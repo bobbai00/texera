@@ -93,7 +93,7 @@ which Node 24 includes: run `corepack enable` once. Node 25 and later come witho
 
 ```bash
 yarn install
-yarn stack:up   # a small Texera backend in Docker, behind a gateway at http://127.0.0.1:18080
+yarn stack:up   # a Texera backend in Docker, at http://127.0.0.1:18080
 yarn dev        # the app at http://localhost:5173/alpha/
 yarn shared-editing   # the shared editing service on port 1235: the workflow editor opens workflows through it
 ```
@@ -101,7 +101,7 @@ yarn shared-editing   # the shared editing service on port 1235: the workflow ed
 `VITE_DEVTOOLS=1 yarn dev` adds the router's and the query cache's devtools, whose buttons sit over the corners of
 the app. `yarn build:shared-editing` builds the service into one file, `dist-shared-editing/main.js`, which Node runs
 with nothing installed beside it; `shared-editing-service/Dockerfile` makes an image of it, and the test backend of
-`yarn stack:up` runs it behind its gateway at `/shared-editing`.
+`yarn stack:up` runs it at `/shared-editing`.
 
 Sign in as `texera` with the password `texera`. `yarn stack:down` stops the backend and deletes its data.
 
@@ -109,7 +109,11 @@ The dev server forwards `/api` and the engine's socket `/wsapi` to the gateway, 
 headers; `/shared-editing` to the shared editing service (`TEXERA_SHARED_EDITING` names another one); and
 `/python-language-server` to the Pyright language service of `pyright-language-service/`, where one is running
 (`TEXERA_LANGUAGE_SERVER`, by default port 3000). Without the language service, code is written without its help.
-Executing a workflow needs a computing unit, which the test backend of `yarn stack:up` does not start.
+
+The test backend is `bin/single-node` as a Compose project of its own (`e2e/stack/`), computing unit included. A
+front serves this app at `/alpha/` and the shared editing service, and hands everything else to the deployment's own
+gateway (Envoy), which checks who may reach the computing unit before it passes the unit's socket on, as every
+deployment does. `IMAGE_REGISTRY` and `IMAGE_TAG` choose Texera's images, as they do for `bin/single-node`.
 Set `TEXERA_GATEWAY`, for the dev server and for the shared editing service alike, to use
 another gateway, or `TEXERA_LOCAL_DEV=1` to use the services of a `bin/local-dev.sh` stack. `REACT_GATEWAY_PORT` and
 `REACT_S3_PORT` move the test backend from ports 18080 and 19000; then point `TEXERA_GATEWAY` and `E2E_GATEWAY` at the
@@ -204,10 +208,13 @@ that enters no room, and check in Chrome what jsdom cannot see: where cards and 
 that no text is under 12px. Each checks that it asked the backend nothing, not even for a socket.
 
 The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/hub/` are of what only this app has: building a workflow, the
-columns each operator is offered, executing, writing a Python UDF and its parameters, two people editing one
-workflow, an execution watched from a second browser, the canvas's menu and comments, a workflow's history and
-executions, computing units, and the hub. They need a backend with a running computing unit and the shared editing
-service, so they run against a full Texera, with the app on a dev server:
+columns each operator is offered, executing, pausing, resuming and stopping an execution, writing a Python UDF and its
+parameters, two people editing one workflow, an execution watched from a second browser, the canvas's menu and
+comments, a workflow's history and
+executions, computing units, and the hub. They run against the backend of `yarn stack:up` too: before the tests,
+`e2e/support/global-setup.ts` makes the test user a computing unit, "End-to-end tests", and where the deployment
+asks for one a warehouse for the results, both of which it keeps. To run them
+against another Texera, with the app on a dev server:
 
 ```bash
 TEXERA_GATEWAY=http://127.0.0.1:8080 yarn shared-editing
@@ -218,6 +225,7 @@ E2E_GATEWAY=http://127.0.0.1:8080 E2E_REACT_URL=http://localhost:5173/alpha/ yar
 The Angular app under test is the build inside the Dashboard Service image, not the code in `frontend/`, and
 `yarn stack:up` does not pull a newer image. To refresh it, run this from the repository root:
 `docker compose -f bin/single-node/docker-compose.yml -f frontend-react/e2e/stack/compose.yml pull dashboard-service`.
+To test the backend of a branch, build its images and point `IMAGE_REGISTRY` and `IMAGE_TAG` at them.
 
 `yarn typecheck`, `yarn lint` and `yarn format` check the code, and `yarn format:fix` formats it.
 

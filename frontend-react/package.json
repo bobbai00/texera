@@ -23,7 +23,7 @@
     "build-storybook": "storybook build",
     "shared-editing": "tsx shared-editing-service/main.ts",
     "build:shared-editing": "vite build --config shared-editing-service/vite.config.ts",
-    "stack:up": "cd .. && docker compose -f bin/single-node/docker-compose.yml -f frontend-react/e2e/stack/compose.yml up -d --wait postgres rustfs lakefs file-service config-service dashboard-service shared-editing-service nginx",
+    "stack:up": "cd .. && docker compose -f bin/single-node/docker-compose.yml -f frontend-react/e2e/stack/compose.yml up -d --wait --build front",
     "stack:down": "cd .. && docker compose -f bin/single-node/docker-compose.yml -f frontend-react/e2e/stack/compose.yml down -v"
   },
   "dependencies": {

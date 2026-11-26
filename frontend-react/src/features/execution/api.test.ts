@@ -24,7 +24,7 @@ import { db } from "@/testing/mock-api";
 import { addExecutionRecord } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { signInAs } from "@/testing/session";
-import { executionHistoryQuery } from "./api";
+import { executionHistoryQuery, historyRefetchInterval, openExecutionPollMs } from "./api";
 
 describe("executionHistoryQuery", () => {
   it("names where each execution stands: one no unit has started yet, and one whose state was not read", async () => {
@@ -60,5 +60,27 @@ describe("executionHistoryQuery", () => {
       { status: "Created", reason: undefined, updatedAt: 9_000 },
       { status: "Failed", reason: "unit lost", updatedAt: 5_000 },
     ]);
+  });
+
+  it("is asked for again while an execution in it has not ended, and no longer once each one has", async () => {
+    signInAs(admin);
+    const { wid } = addWorkflow(db, { name: "Iris" });
+    addExecutionRecord(db, { wid, status: 3 });
+    const queryClient = new QueryClient();
+    const interval = async () =>
+      historyRefetchInterval(await queryClient.fetchQuery({ ...executionHistoryQuery(wid), staleTime: 0 }));
+
+    expect(await interval()).toBe(false);
+    expect(historyRefetchInterval(undefined)).toBe(false);
+
+    // The unit's record of a run that has just ended can land after its socket said so: it reads Running a moment.
+    for (const status of [6, 0, 1, 2, -1]) {
+      const { eid } = addExecutionRecord(db, { wid, status });
+      expect(await interval()).toBe(openExecutionPollMs);
+      db.executionRecords = db.executionRecords.filter(record => record.eid !== eid);
+    }
+
+    for (const status of [4, 5]) addExecutionRecord(db, { wid, status });
+    expect(await interval()).toBe(false);
   });
 });

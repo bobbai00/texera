@@ -110,10 +110,27 @@ interface PastExecutionAnswer {
 /** The key of a workflow's executions, under which each one's statistics are kept too. */
 export const executionsKey = (workflowId: number) => ["executions", workflowId] as const;
 
+/** Where an ended execution stands: its history holds one of these once the Dashboard service has closed it. */
+const endings: ReadonlySet<PastExecutionStatus> = new Set(["Completed", "Failed", "Killed"]);
+
+/** How often a workflow's executions are asked for again while one of them has not ended. */
+export const openExecutionPollMs = 2_000;
+
+/**
+ * How often to ask again for a workflow's executions, as they were last answered: while one of them has not ended,
+ * every so often, since such an execution changes with no word to this page. Its unit records each change of its
+ * state, which can land a moment after the unit's socket has said so, and the Dashboard service closes one that no
+ * unit holds any longer.
+ */
+export function historyRefetchInterval(executions: PastExecution[] | undefined): number | false {
+  return executions?.some(({ status }) => !endings.has(status)) ? openExecutionPollMs : false;
+}
+
 /** A workflow's executions, newest first. Someone who may not see the workflow is told of none. */
 export function executionHistoryQuery(workflowId: number) {
   return queryOptions({
     queryKey: executionsKey(workflowId),
+    refetchInterval: query => historyRefetchInterval(query.state.data),
     queryFn: async (): Promise<PastExecution[]> =>
       (await api<PastExecutionAnswer[]>(`/executions/${workflowId}`)).map(answer => ({
         id: answer.eId,

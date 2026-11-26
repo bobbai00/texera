@@ -48,8 +48,9 @@ here: everything below is either in the branch or listed under What Is Left.
 
 ## Where The Plan Stands
 
-1. Branch: Done. The React app's checks pass on the branch. The engine's end-to-end tests have not been run on a
-   stack of the branch's own.
+1. Branch: Done. The React app's checks pass on the branch, and its end-to-end tests pass on a stack of the branch's
+   own images (30 of 30 on November 25, 2026, among them executing, pausing, resuming and stopping through the Envoy
+   gateway). The engine harness's own scenarios have not been run on the branch.
 2. Contract and sign-in: Not started. It waits for open questions 1 (Scala or Go for the catalog), 4 (ids on the
    wire) and 6 (accounts into Keycloak).
 3. Catalog: Not started.
@@ -128,8 +129,10 @@ build are clean. Storybook shows the canvas without a backend: compact and detai
 card, a held card, the chips and their popover, results, and the dark theme.
 
 The dev server needs a backend: `TEXERA_GATEWAY` pointing at a gateway, or `TEXERA_LOCAL_DEV=1` with the services of
-`bin/local-dev.sh`. The end-to-end tests have never run on this branch: their stack (`frontend-react/e2e/stack`,
-behind nginx) still needs porting to the engine branch's Envoy compose.
+`bin/local-dev.sh`. The end-to-end tests run on `corepack yarn stack:up` (`frontend-react/e2e/stack`): bin/single-node
+as a project of its own, computing unit included, with a front that serves the React app and the shared editing
+service before the deployment's Envoy gateway. `IMAGE_REGISTRY` and `IMAGE_TAG` pick the images; the branch's were
+built as thin layers on the published ones, by the engine harness's `images/build.sh` with the result service added.
 
 The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`, given the `STORAGE_JDBC_*` and
 `STORAGE_ICEBERG_CATALOG_*` settings of a Postgres that holds `sql/texera_ddl.sql` (`texera_db` and
@@ -149,8 +152,11 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    resource chip; a `--presence-foreground` token in place of `text-white` in `presence.ts`; the contrast of the
    result chip's edge; comment lines over 120 columns in `workflow-canvas.tsx` and `workflow-editor.tsx`.
 3. A final review of the whole canvas change, for bugs, the design, the rules and the tests, has not run.
-4. End-to-end: Port `frontend-react/e2e/stack` to the engine branch's Envoy compose, then run
-   `corepack yarn test:e2e`.
+4. Engine end to end: the harness (`sce-e2e-harness` on the fork) follows the engine up to `92383e2b6`. Bring it up to
+   `736a3fbfc` (a create starts the execution, Envoy in Docker, a namespace and a token per execution) and run its
+   gate, for what the React tests do not reach: the debugger, retry, a lost unit, expiry. A unit still calls a
+   service in two places: a Python UDF's `DatasetFileDocument` asks the file service with its owner's token, and a
+   mount asks the access control service.
 5. Left out by design until a later stage: the agent's operators arriving on the canvas as it adds them (#9464),
    "Read from" for rows reused from an earlier execution, the columns a model reads and adds (no such metadata before
    the catalog), and the size of text when the canvas is zoomed out.

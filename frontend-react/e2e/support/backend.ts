@@ -74,6 +74,12 @@ export interface WorkflowContent {
 /** Every dataset and workflow a test makes has a name that starts with this, so that the tests can delete them all. */
 const testDatasetPrefix = "e2e-";
 
+/** The computing unit the tests execute on. Its name does not start with the prefix: it is kept, not deleted. */
+const testUnitName = "End-to-end tests";
+
+/** The warehouse executions keep their results in, where the deployment asks for one. It is kept too. */
+const testWarehouseName = "end-to-end-tests";
+
 /**
  * The Texera API, signed in as one user. Tests use it to set up what a scenario starts from and to check what
  * the apps do not show. A test deletes no dataset itself, as the Angular app's dataset list fails when a dataset
@@ -197,6 +203,41 @@ export class Backend {
   async accessList(dataset: Dataset): Promise<Access[]> {
     const response = await this.api.get(`/api/access/dataset/list/${dataset.did}`);
     return (await response.json()) as Access[];
+  }
+
+  /**
+   * Makes sure the user has a computing unit to execute on, as the editor executes on the first of the user's units
+   * that is running and a new backend has none. It is a unit that runs elsewhere, at an address: in single-node that
+   * is the deployment's one unit, wherever its record says it is. It stays for the next run of the tests.
+   */
+  async ensureComputingUnit(): Promise<void> {
+    const response = await this.api.get("/api/computing-unit");
+    const units = (await response.json()) as { computingUnit: { name: string } }[];
+    if (units.some(({ computingUnit }) => computingUnit.name === testUnitName)) return;
+    // The service reads every field, and takes "NaN" for a limit that does not apply to the type.
+    await this.api.post("/api/computing-unit/create", {
+      data: {
+        unitType: "local",
+        name: testUnitName,
+        cpuLimit: "NaN",
+        memoryLimit: "NaN",
+        gpuLimit: "NaN",
+        jvmMemorySize: "NaN",
+        shmSize: "NaN",
+        uri: "http://localhost:8085",
+      },
+    });
+  }
+
+  /**
+   * Makes sure the user has a warehouse for executions to keep their results in, where the deployment keeps them in
+   * each user's own warehouses (single-node does, with its Iceberg REST catalog): the editor executes only then.
+   */
+  async ensureWarehouse(): Promise<void> {
+    const response = await this.api.get("/api/warehouse/status");
+    const { enabled, warehouses } = (await response.json()) as { enabled: boolean; warehouses: unknown[] };
+    if (!enabled || warehouses.length > 0) return;
+    await this.api.post("/api/warehouse", { data: { name: testWarehouseName } });
   }
 
   /** Registers an account, which starts inactive. An account that exists already is fine. */

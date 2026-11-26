@@ -15,66 +15,103 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# A small Texera backend for the React app's end-to-end tests: the services of
-# bin/single-node that sign-in and datasets need, as their own Compose project.
+# A Texera backend for the React app's end-to-end tests: the services of bin/single-node that
+# sign-in, datasets and executions need, as their own Compose project.
 #
 # Use it on top of the single-node file, from the repository root:
 #   docker compose -f bin/single-node/docker-compose.yml -f frontend-react/e2e/stack/compose.yml \
-#     up -d --wait postgres rustfs lakefs file-service config-service dashboard-service nginx
-# (`yarn stack:up` and `yarn stack:down` in frontend-react/ run exactly this.)
+#     up -d --wait --build front
+# (`yarn stack:up` and `yarn stack:down` in frontend-react/ run exactly this.) IMAGE_REGISTRY and
+# IMAGE_TAG pick Texera's images, as they do for bin/single-node.
+#
+# Requests come in through `front`: it serves the React app at /alpha/ and the shared editing
+# service's rooms, and hands everything else to the deployment's own gateway, which routes it as
+# single-node does. So a computing unit's websocket is checked by the access control service before
+# it reaches the unit, here as in every deployment.
 #
 # Relative paths resolve against bin/single-node/, the directory of the first file.
-# Every container gets its own name and the project its own network, so the stack
+# Every container gets its own name and the project its own networks, so the stack
 # runs beside a bin/local-dev.sh or bin/single-node.sh stack on the same machine.
 name: texera-react
 networks:
   default: { name: texera-react }
+  unit: { name: texera-react-unit }
+  authz: { name: texera-react-authz }
 services:
-  # Old container names that bin/single-node/.env uses as host names stay as aliases.
-  postgres: { container_name: texera-react-postgres, networks: { default: { aliases: [texera-postgres] } } }
+  # The host names bin/single-node/.env uses stay as aliases, on each network a caller uses them on.
+  postgres:
+    container_name: texera-react-postgres
+    networks: { default: { aliases: [texera-postgres] }, authz: { aliases: [texera-postgres] } }
   rustfs:
     container_name: texera-react-rustfs
-    networks: { default: { aliases: [texera-rustfs] } }
+    networks: { default: { aliases: [texera-rustfs] }, unit: { aliases: [texera-rustfs] } }
     # The browser downloads files through presigned URLs that point here.
     ports: !override ["127.0.0.1:${REACT_S3_PORT:-19000}:9000"]
+  rustfs-init: { container_name: texera-react-rustfs-init }
   lakefs:
     container_name: texera-react-lakefs
     networks: { default: { aliases: [texera-lakefs] } }
     environment: { LAKEFS_BLOCKSTORE_S3_PRE_SIGNED_ENDPOINT: "${TEXERA_HOST}:${REACT_S3_PORT:-19000}" }
-  lakekeeper: { container_name: texera-react-lakekeeper, networks: { default: { aliases: [texera-lakekeeper] } } }
-  jupyter: { container_name: texera-react-jupyter, networks: { default: { aliases: [texera-jupyter] } }, ports: !reset [] }
-  dashboard-service:
-    container_name: texera-react-dashboard-service
-    # The base file also waits for the compiling and execution services, which datasets do not need.
-    depends_on: !override { postgres: { condition: service_healthy } }
-  nginx:
-    container_name: texera-react-nginx
-    ports: !override ["127.0.0.1:${REACT_GATEWAY_PORT:-18080}:8080"]
-    depends_on: !override
-      dashboard-service: { condition: service_healthy }
-      file-service: { condition: service_healthy }
-      config-service: { condition: service_healthy }
-    volumes: !override
-      - ../../frontend-react/e2e/stack/nginx.conf:/etc/nginx/nginx.conf:ro
-      # The React app is served at /alpha/ from its build output, frontend-react/dist.
-      - { type: bind, source: ../../frontend-react, target: /srv/frontend-react, read_only: true, bind: { create_host_path: false } }
+  openfga-migrate: { container_name: texera-react-openfga-migrate }
+  openfga:
+    container_name: texera-react-openfga
+    networks: { authz: { aliases: [texera-openfga] } }
+  lakekeeper-migrate: { container_name: texera-react-lakekeeper-migrate }
+  lakekeeper:
+    container_name: texera-react-lakekeeper
+    networks:
+      default: { aliases: [texera-lakekeeper] }
+      unit: { aliases: [texera-lakekeeper] }
+      authz: {}
   file-service: { container_name: texera-react-file-service }
+  config-service: { container_name: texera-react-config-service }
+  access-control-service: { container_name: texera-react-access-control-service }
+  workflow-computing-unit-managing-service: { container_name: texera-react-workflow-computing-unit-managing-service }
+  workflow-compiling-service: { container_name: texera-react-workflow-compiling-service }
+  workflow-runtime-coordinator-service:
+    container_name: texera-react-workflow-runtime-coordinator-service
+    # The unit has no healthcheck of its own; with this one, `up --wait` returns once it takes executions.
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8085/api/execution/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 20s
+  dashboard-service: { container_name: texera-react-dashboard-service }
+  result-service: { container_name: texera-react-result-service }
+  gateway:
+    container_name: texera-react-gateway
+    # Reached through `front`, never from the host.
+    ports: !reset []
+    # The services these tests use: not the agent and notebook services, which the base file also waits for.
+    depends_on: !override
+      - workflow-compiling-service
+      - file-service
+      - dashboard-service
+      - workflow-runtime-coordinator-service
+      - config-service
+      - access-control-service
+      - workflow-computing-unit-managing-service
+      - result-service
   # Built from frontend-react/; it opens and saves workflows as each person, through the Dashboard Service.
   shared-editing-service:
     container_name: texera-react-shared-editing-service
     build: { context: ../../frontend-react, dockerfile: shared-editing-service/Dockerfile }
     environment: { TEXERA_GATEWAY: "http://dashboard-service:8080" }
-  config-service: { container_name: texera-react-config-service }
-  rustfs-init: { container_name: texera-react-rustfs-init }
-  lakekeeper-migrate: { container_name: texera-react-lakekeeper-migrate }
-  lakekeeper-init: { container_name: texera-react-lakekeeper-init }
-  access-control-service: { container_name: texera-react-access-control-service }
-  workflow-computing-unit-managing-service: { container_name: texera-react-workflow-computing-unit-managing-service }
-  workflow-compiling-service: { container_name: texera-react-workflow-compiling-service }
-  workflow-runtime-coordinator-service: { container_name: texera-react-workflow-runtime-coordinator-service }
+  front:
+    image: nginx:1.30.5-alpine
+    container_name: texera-react-front
+    depends_on: [gateway, shared-editing-service]
+    ports: ["127.0.0.1:${REACT_GATEWAY_PORT:-18080}:8080"]
+    volumes:
+      - ../../frontend-react/e2e/stack/nginx.conf:/etc/nginx/nginx.conf:ro
+      # The React app is served at /alpha/ from its build output, frontend-react/dist.
+      - { type: bind, source: ../../frontend-react, target: /srv/frontend-react, read_only: true, bind: { create_host_path: false } }
+  # Not started by `yarn stack:up`, renamed all the same so that no container name is shared.
   litellm: { container_name: texera-react-litellm }
   agent-service: { container_name: texera-react-agent-service }
   notebook-migration-service: { container_name: texera-react-notebook-migration-service }
+  jupyter: { container_name: texera-react-jupyter, networks: { default: { aliases: [texera-jupyter] } }, ports: !reset [] }
   otel-collector: { container_name: texera-react-otel-collector }
   loki: { container_name: texera-react-loki, ports: !reset [] }
   grafana: { container_name: texera-react-grafana, ports: !reset [] }

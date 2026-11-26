@@ -27,6 +27,9 @@ export default defineConfig<Options>({
   testDir: "./e2e",
   globalSetup: "./e2e/support/global-setup.ts",
   fullyParallel: true,
+  // The backend runs on the same machine as the browsers: with more of them at once, it slows past the tests' waits
+  // (a save, an upload, a run's record). --workers sets another number.
+  workers: 2,
   // Executing a workflow on a computing unit that is busy with the other tests' can take a while.
   timeout: 90_000,
   forbidOnly: !!process.env.CI,

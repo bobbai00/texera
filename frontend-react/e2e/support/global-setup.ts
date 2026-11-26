@@ -21,13 +21,16 @@ import { request } from "@playwright/test";
 import { admin, Backend, gateway, reader } from "./backend.ts";
 
 /**
- * Runs once before all tests: checks that the backend answers, registers the person tests share with, and deletes
- * the datasets of a run that stopped early. The function it returns runs after all tests, and deletes their datasets.
+ * Runs once before all tests: checks that the backend answers, registers the person tests share with, makes sure
+ * there is a computing unit to execute on and a warehouse for the results, and deletes the datasets of a run that
+ * stopped early. The function it returns runs after all tests, and deletes their datasets.
  */
 export default async function globalSetup(): Promise<() => Promise<void>> {
   await asAdmin(async backend => {
     await backend.registerUser(reader);
     await backend.activateUser(reader.username);
+    await backend.ensureComputingUnit();
+    await backend.ensureWarehouse();
     await deleteWhatTestsMade(backend);
   });
   return () => asAdmin(deleteWhatTestsMade);
