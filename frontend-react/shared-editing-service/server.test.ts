@@ -192,6 +192,19 @@ describe("the shared editing service", () => {
     expect(later.document.content()).toEqual(saved);
   });
 
+  it("lets go of a room in which nothing was changed without saving it, so what was saved another way stays", async () => {
+    startSharedEditing({ roomStaysMs: 100 });
+    const { wid } = addWorkflow(db, { name: "Iris", content: saved });
+    const ada = await open(admin, wid);
+    ada.room.leave();
+    // Meanwhile the workflow is saved without the room, as the agent saves it.
+    const elsewhere = workflowContent([operator("Sort", "sort")]);
+    db.workflows.find(workflow => workflow.wid === wid)!.content = JSON.stringify(elsewhere);
+
+    await vi.waitFor(() => expect(openRooms()).toEqual([]));
+    expect(savedContent(wid)).toEqual(elsewhere);
+  });
+
   it("keeps a room whose workflow could not be saved until it is saved, after the last person has left", async () => {
     startSharedEditing({ roomStaysMs: 100 });
     const { wid } = addWorkflow(db, { name: "Iris", content: saved });

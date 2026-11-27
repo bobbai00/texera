@@ -84,6 +84,12 @@ export function createSharedEditingServer(
     }, roomStaysMs);
     keeping.timer.unref();
   };
+  /**
+   * How far each room has come by what the backend holds of it: by its filling from the saved workflow, and then by
+   * each save. A room that has come no further holds nothing to save, and saving it anyway, as letting go of it
+   * would, writes over whatever was saved another way since, as the agent saves.
+   */
+  const savedUpTo = new WeakMap<Document, string>();
   // Letting go saves the room first; a room whose save fails is kept again (onStoreDocument).
   const letGo = async (room: string) => {
     const keeping = kept.get(room);
@@ -112,6 +118,7 @@ export function createSharedEditingServer(
     async onLoadDocument({ document, documentName, context }) {
       const { content } = await backend.open(workflowOf(documentName), context.token);
       writeContent(document, content);
+      savedUpTo.set(document, progressOf(document));
     },
 
     connected({ documentName, instance, context }) {
@@ -128,8 +135,10 @@ export function createSharedEditingServer(
       const tell = (notice: SaveNotice) => document.broadcastStateless(JSON.stringify(notice));
       // What is saved is the room as it is now; whatever changes while the backend saves it is for the next save.
       const upTo = progressOf(document);
+      if (savedUpTo.get(document) === upTo) return;
       try {
         await backend.save(workflowOf(documentName), readContent(document), lastContext.token);
+        savedUpTo.set(document, upTo);
         tell({ saved: true, upTo });
       } catch (error) {
         tell({ saved: false, reason: error instanceof Error ? error.message : String(error) });
