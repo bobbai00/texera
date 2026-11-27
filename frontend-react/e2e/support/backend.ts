@@ -176,6 +176,12 @@ export class Backend {
     return JSON.parse(((await response.json()) as { content: string }).content) as WorkflowContent;
   }
 
+  /** The Jupyter notebook a workflow was made of, if it was, and which of its cells each operator came from. */
+  async notebookOf({ wid }: Workflow): Promise<{ exists: boolean; notebook?: unknown; mapping?: unknown }> {
+    const response = await this.api.post("/api/notebook-migration/fetch-notebook-and-mapping", { data: { wid } });
+    return (await response.json()) as { exists: boolean; notebook?: unknown; mapping?: unknown };
+  }
+
   /** Lets someone else open a workflow: to look at it ("READ"), or to change it too ("WRITE"). */
   async shareWorkflow({ wid }: Workflow, email: string, privilege: Privilege): Promise<void> {
     await this.api.put(`/api/access/workflow/grant/${wid}/${encodeURIComponent(email)}/${privilege}`);
@@ -189,6 +195,18 @@ export class Backend {
       .filter(({ workflow, isOwner }) => isOwner && workflow.name.startsWith(testDatasetPrefix))
       .map(({ workflow }) => workflow.wid);
     if (wids.length > 0) await this.api.post("/api/workflow/delete", { data: { wids } });
+  }
+
+  /**
+   * Deletes every agent on a workflow a test made, as the workflow's name tells. The agents' panel of the Angular
+   * app lists the agents of other workflows too, as locked tabs, which get in the way of making a new one.
+   */
+  async deleteTestAgents(): Promise<void> {
+    const response = await this.api.get("/api/agents");
+    const { agents } = (await response.json()) as { agents: { id: string; delegate?: { workflowName?: string } }[] };
+    for (const { id, delegate } of agents) {
+      if (delegate?.workflowName?.startsWith(testDatasetPrefix)) await this.api.delete(`/api/agents/${id}`);
+    }
   }
 
   /** Deletes every dataset of this user's that a test made, as its name tells. */

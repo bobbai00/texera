@@ -44,19 +44,25 @@ here: everything below is either in the branch or listed under What Is Left.
 | `a3b05cdb2` | The React app (`frontend-react/`, from `test/frontend-react-skeleton` at `4c7e75520`) merged |
 | `1af562a04` | The React app starts and controls executions through the engine branch's API |
 | `f9c98dc43` | The canvas: operator cards, editing in the card, holds, and lineage chips |
-| This commit | Follow-ups from the review of the stories, the docs and the end-to-end page object, and this handover |
+| `e351bbec9` | Follow-ups from the review of the stories, the docs and the end-to-end page object, and this handover |
+| `bc2f85fc5` | The end-to-end tests on a stack of the branch's own images, behind its Envoy gateway; the execution history asks again while an execution in it is open |
+| The newest commits | A room of the shared editing service that nobody changed is no longer saved when it is let go; every service single-node runs by default in the test stack; end-to-end tests of the agent and of the notebook migration tool with a real model |
 
 ## Where The Plan Stands
 
 1. Branch: Done. The React app's checks pass on the branch, and its end-to-end tests pass on a stack of the branch's
-   own images (30 of 30 on November 25, 2026, among them executing, pausing, resuming and stopping through the Envoy
-   gateway). The engine harness's own scenarios have not been run on the branch.
+   own images: 34 of 34 on November 26, 2026, on a stack started from nothing with every service single-node runs by
+   default. Among them are executing, pausing, resuming and stopping through the Envoy gateway, the agent building,
+   changing and executing workflows with a real model, and the notebook migration tool. The engine harness's own
+   scenarios have not been run on the branch.
 2. Contract and sign-in: Not started. It waits for open questions 1 (Scala or Go for the catalog), 4 (ids on the
    wire) and 6 (accounts into Keycloak).
 3. Catalog: Not started.
 4. Executions in the catalog: Not started.
 5. Agent: Not started (the conversation, skill, MCP server and credential kinds, the Texera MCP Server, the Agent
-   Service on them, OpenBao).
+   Service on them, OpenBao). The agent service as it is, upstream's with the engine branch's way of executing, works
+   on the branch: the tests in `frontend-react/e2e/ai/` have it build, change and execute workflows with a real
+   model, in the Angular app's chat, and have the notebook migration tool make a workflow of a notebook.
 6. Chat-centric interface: The canvas part is built (`f9c98dc43`). The chat on every page, the home page as a chat,
    and the Lineage tab of each resource page are not.
 
@@ -133,6 +139,10 @@ The dev server needs a backend: `TEXERA_GATEWAY` pointing at a gateway, or `TEXE
 as a project of its own, computing unit included, with a front that serves the React app and the shared editing
 service before the deployment's Envoy gateway. `IMAGE_REGISTRY` and `IMAGE_TAG` pick the images; the branch's were
 built as thin layers on the published ones, by the engine harness's `images/build.sh` with the result service added.
+The stack runs every service single-node runs by default. The agent service is built from the checkout, since the
+published image starts its executions the old way. The notebook migration service and Jupyter are the published
+images: this branch changes nothing of them but the name of a database connection. The tests in `e2e/ai/` need
+`ANTHROPIC_API_KEY`, both where the stack starts and where the tests run; without it they are skipped.
 
 The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`, given the `STORAGE_JDBC_*` and
 `STORAGE_ICEBERG_CATALOG_*` settings of a Postgres that holds `sql/texera_ddl.sql` (`texera_db` and
@@ -141,7 +151,7 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
 ## What Is Left
 
 1. Review of the stories, docs and end-to-end page object: Its one major finding is fixed. A fixer addressed most of
-   its 16 minor findings in this commit (the docs' words, the end-to-end row checks, opening the canvas menu on an
+   its 16 minor findings in `e351bbec9` (the docs' words, the end-to-end row checks, opening the canvas menu on an
    open card, the shared-execution chip check, the story checks, unused helper options), and stopped before it
    reported. Check each against the code.
 2. Leftovers of the canvas: one `Size` type for `canvas-geometry.ts` and `components/floating/geometry.ts`;
@@ -157,10 +167,17 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    gate, for what the React tests do not reach: the debugger, retry, a lost unit, expiry. A unit still calls a
    service in two places: a Python UDF's `DatasetFileDocument` asks the file service with its owner's token, and a
    mount asks the access control service.
-5. Left out by design until a later stage: the agent's operators arriving on the canvas as it adds them (#9464),
-   "Read from" for rows reused from an earlier execution, the columns a model reads and adds (no such metadata before
-   the catalog), and the size of text when the canvas is zoomed out.
-6. Engine branch: Merge each of its new commits into this branch. While it has work in progress, leave its paths
+5. The agent and the rooms: the agent saves the workflow it edits through the Dashboard Service
+   (`/api/workflow/persist`), not in the workflow's room on the shared editing service. Someone who has the workflow
+   open in the React app sees none of its changes, and the room's next save writes over them: on November 26, 2026,
+   an edit made in the room after the agent's left only that edit. Until then a room saved when it was let go even
+   if nobody had changed anything, so that only looking at the workflow wrote over the agent's work five minutes
+   later; it no longer does. The agent has to edit in the room, as a person does: its tools changing the room's Yjs
+   document, and reading the room as its context. Its operators then also arrive on the canvas as it adds them
+   (#9464).
+6. Left out by design until a later stage: "Read from" for rows reused from an earlier execution, the columns a model
+   reads and adds (no such metadata before the catalog), and the size of text when the canvas is zoomed out.
+7. Engine branch: Merge each of its new commits into this branch. While it has work in progress, leave its paths
    alone: `bin/single-node`, `bin/k8s`, `bin/local-dev`, `common/auth`, `common/config`, the storage code of
    `workflow-core`, `access-control-service` and `result-service`.
-7. Stages 2 to 6 of the plan, and the design's open questions.
+8. Stages 2 to 6 of the plan, and the design's open questions.

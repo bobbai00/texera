@@ -49,7 +49,7 @@ export default defineConfig<Options>({
       name: "angular",
       use: { appKind: "angular", baseURL: `${gateway}/` },
       // What the React app does beside the Angular one, and its workflow editor, which is its own.
-      testIgnore: ["migration/**", "workflow/**", "compute/**", "hub/**"],
+      testIgnore: ["migration/**", "workflow/**", "compute/**", "hub/**", "ai/**"],
     },
   ],
 });

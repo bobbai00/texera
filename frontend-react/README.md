@@ -110,14 +110,17 @@ headers; `/shared-editing` to the shared editing service (`TEXERA_SHARED_EDITING
 `/python-language-server` to the Pyright language service of `pyright-language-service/`, where one is running
 (`TEXERA_LANGUAGE_SERVER`, by default port 3000). Without the language service, code is written without its help.
 
-The test backend is `bin/single-node` as a Compose project of its own (`e2e/stack/`), computing unit included. A
+The test backend is `bin/single-node` as a Compose project of its own (`e2e/stack/`), with every service it runs by
+default, from the computing unit to the agent and Jupyter. A
 front serves this app at `/alpha/` and the shared editing service, and hands everything else to the deployment's own
 gateway (Envoy), which checks who may reach the computing unit before it passes the unit's socket on, as every
-deployment does. `IMAGE_REGISTRY` and `IMAGE_TAG` choose Texera's images, as they do for `bin/single-node`.
-Set `TEXERA_GATEWAY`, for the dev server and for the shared editing service alike, to use
-another gateway, or `TEXERA_LOCAL_DEV=1` to use the services of a `bin/local-dev.sh` stack. `REACT_GATEWAY_PORT` and
-`REACT_S3_PORT` move the test backend from ports 18080 and 19000; then point `TEXERA_GATEWAY` and `E2E_GATEWAY` at the
-new gateway.
+deployment does. `IMAGE_REGISTRY` and `IMAGE_TAG` choose Texera's images, as they do for `bin/single-node`. The
+agent service is built from the checkout, as the shared editing service is. Its model calls go through LiteLLM, which
+takes the key of the model `bin/single-node/litellm-config.yaml` lists from the environment `yarn stack:up` runs in:
+`ANTHROPIC_API_KEY`. Set `TEXERA_GATEWAY`, for the dev server and for the shared editing service alike, to use
+another gateway, or `TEXERA_LOCAL_DEV=1` to use the services of a `bin/local-dev.sh` stack. `REACT_GATEWAY_PORT`,
+`REACT_S3_PORT` and `REACT_JUPYTER_PORT` move the test backend from ports 18080, 19000 and 19100 (the browser
+reaches the object store and Jupyter directly); then point `TEXERA_GATEWAY` and `E2E_GATEWAY` at the new gateway.
 
 ## The Canvas
 
@@ -152,6 +155,11 @@ workflow, passes each change on to the others, and saves, a moment after the las
 leaves, in the name of whoever changed the workflow last. So no browser loads or saves a workflow, and someone who
 may only view a workflow cannot change it, whatever their browser sends. The layout of the Yjs document is in
 `src/lib/workflow/document.ts`, which the app and the service both use.
+
+The room is the only writer that knows of the others. What the agent, the Angular app or anything else saves through
+the Dashboard Service while the room is open is not seen in the room, and the room's next save writes over it: the
+save after the next change made in the room. A room in which nothing was changed since it was filled or saved is let
+go without being saved.
 
 Each time the service fills a room from the saved workflow, the room starts a lineage. Two documents filled from
 the same saved workflow are two histories to Yjs, and bringing them together would keep one or the other by chance,
@@ -220,6 +228,18 @@ against another Texera, with the app on a dev server:
 TEXERA_GATEWAY=http://127.0.0.1:8080 yarn shared-editing
 TEXERA_GATEWAY=http://127.0.0.1:8080 yarn dev
 E2E_GATEWAY=http://127.0.0.1:8080 E2E_REACT_URL=http://localhost:5173/alpha/ yarn playwright test e2e/workflow e2e/compute e2e/hub --project=react
+```
+
+The tests in `e2e/ai/` need a real model. They ask the agent to build a workflow that reads a dataset's file and to
+execute it, to change one of its operators after the user's feedback on that operator, and to write a Python UDF;
+and they have the notebook migration tool make a workflow of a Jupyter notebook, which then shows beside it in
+Jupyter. They check what was saved and executed, in this app too. The agent's chat and the tool are in the Angular
+app only, so the tests drive them there, one after another. Start the backend with `ANTHROPIC_API_KEY` set and run
+the tests with it set too, or they are skipped. Each test costs a few cents of the model's use.
+
+```bash
+ANTHROPIC_API_KEY=<key> yarn stack:up
+ANTHROPIC_API_KEY=<key> yarn test:e2e --project=react
 ```
 
 The Angular app under test is the build inside the Dashboard Service image, not the code in `frontend/`, and

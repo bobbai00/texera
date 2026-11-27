@@ -33,11 +33,11 @@ test("user makes a workflow public, finds it in the hub, looks inside it, and co
   await page.goto("workflows");
   await page.getByRole("button", { name: `More actions for ${workflow.name}` }).click();
   await page.getByRole("menuitem", { name: "Share" }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("checkbox", { name: /Public/ })
-    .click();
-  await expect(page.getByRole("dialog").getByRole("checkbox", { name: /Public/ })).toBeChecked();
+  const visibility = page.getByRole("dialog").getByRole("checkbox", { name: /Public/ });
+  await visibility.click();
+  // The box shows what was asked for at once, and takes no click until the server has made it so.
+  await expect(visibility).toBeChecked();
+  await expect(visibility).toBeEnabled();
   await page.keyboard.press("Escape");
 
   await page.goto("hub");

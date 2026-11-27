@@ -83,7 +83,7 @@ services:
     container_name: texera-react-gateway
     # Reached through `front`, never from the host.
     ports: !reset []
-    # The services these tests use: not the agent and notebook services, which the base file also waits for.
+    # Every service of the deployment, as `yarn stack:up` starts only what the front needs.
     depends_on: !override
       - workflow-compiling-service
       - file-service
@@ -93,6 +93,10 @@ services:
       - access-control-service
       - workflow-computing-unit-managing-service
       - result-service
+      - agent-service
+      - litellm
+      - notebook-migration-service
+      - jupyter
   # Built from frontend-react/; it opens and saves workflows as each person, through the Dashboard Service.
   shared-editing-service:
     container_name: texera-react-shared-editing-service
@@ -107,11 +111,27 @@ services:
       - ../../frontend-react/e2e/stack/nginx.conf:/etc/nginx/nginx.conf:ro
       # The React app is served at /alpha/ from its build output, frontend-react/dist.
       - { type: bind, source: ../../frontend-react, target: /srv/frontend-react, read_only: true, bind: { create_host_path: false } }
-  # Not started by `yarn stack:up`, renamed all the same so that no container name is shared.
+  # The agent's model calls go through the access control service to LiteLLM, which takes the key of the model
+  # bin/single-node/litellm-config.yaml lists from the environment the stack starts in: ANTHROPIC_API_KEY, which the
+  # agent's tests need too.
   litellm: { container_name: texera-react-litellm }
-  agent-service: { container_name: texera-react-agent-service }
-  notebook-migration-service: { container_name: texera-react-notebook-migration-service }
-  jupyter: { container_name: texera-react-jupyter, networks: { default: { aliases: [texera-jupyter] } }, ports: !reset [] }
+  # Built from the checkout, as the shared editing service is: on this branch an agent starts its executions
+  # through the Dashboard Service and waits for them on the unit, which the published image does not.
+  agent-service:
+    container_name: texera-react-agent-service
+    image: texera-react-agent-service
+    build: { context: ../.., dockerfile: bin/dockerfiles/agent-service.dockerfile }
+  # The notebook migration tool. The browser frames Jupyter, from its own port, and Jupyter lets only the app's
+  # origin frame it.
+  notebook-migration-service:
+    container_name: texera-react-notebook-migration-service
+    environment: { STORAGE_JUPYTER_PUBLIC_URL: "http://127.0.0.1:${REACT_JUPYTER_PORT:-19100}" }
+  jupyter:
+    container_name: texera-react-jupyter
+    networks: { default: { aliases: [texera-jupyter] } }
+    ports: !override ["127.0.0.1:${REACT_JUPYTER_PORT:-19100}:8888"]
+    environment: { TEXERA_ORIGIN: "http://127.0.0.1:${REACT_GATEWAY_PORT:-18080}" }
+  # The opt-in profiles, not started; renamed all the same so that no container name is shared.
   otel-collector: { container_name: texera-react-otel-collector }
   loki: { container_name: texera-react-loki, ports: !reset [] }
   grafana: { container_name: texera-react-grafana, ports: !reset [] }

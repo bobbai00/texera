@@ -22,8 +22,8 @@ import { admin, Backend, gateway, reader } from "./backend.ts";
 
 /**
  * Runs once before all tests: checks that the backend answers, registers the person tests share with, makes sure
- * there is a computing unit to execute on and a warehouse for the results, and deletes the datasets of a run that
- * stopped early. The function it returns runs after all tests, and deletes their datasets.
+ * there is a computing unit to execute on and a warehouse for the results, and deletes the datasets, workflows and
+ * agents of a run that stopped early. The function it returns runs after all tests, and deletes theirs.
  */
 export default async function globalSetup(): Promise<() => Promise<void>> {
   await asAdmin(async backend => {
@@ -37,6 +37,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 }
 
 async function deleteWhatTestsMade(backend: Backend): Promise<void> {
+  await backend.deleteTestAgents();
   await backend.deleteTestDatasets();
   await backend.deleteTestWorkflows();
 }

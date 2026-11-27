@@ -17,8 +17,8 @@
  * under the License.
  */
 
-import type { Download, Locator, Page } from "@playwright/test";
-import type { Credentials, Dataset, FilePayload, Privilege } from "../backend.ts";
+import { expect, type Download, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import type { Credentials, Dataset, FilePayload, Privilege, Workflow } from "../backend.ts";
 import type { DatasetApp } from "./dataset-app.ts";
 
 /**
@@ -28,6 +28,10 @@ import type { DatasetApp } from "./dataset-app.ts";
 export class AngularApp implements DatasetApp {
   readonly signInError: Locator;
   readonly datasetsHeading: Locator;
+  /** Where the user writes to the agent whose chat is shown: enabled only while the agent is not working. */
+  readonly agentInput: Locator;
+  /** What the agent whose chat is shown said, a message for each of its steps, oldest first. */
+  readonly agentMessages: Locator;
   private readonly page: Page;
   /** ng-zorro's dialogs have no accessible name, so they are told apart by their text. */
   private readonly shareDialog: Locator;
@@ -38,6 +42,13 @@ export class AngularApp implements DatasetApp {
     this.signInError = page.locator("p.error").filter({ hasText: /\S/ });
     this.datasetsHeading = page.getByRole("heading", { name: "Datasets", exact: true });
     this.shareDialog = page.getByRole("dialog").filter({ hasText: "Share this dataset with others" });
+    // The panel of agents has no role, but an id. Each agent it lists has a tab, whose panel holds its chat: the
+    // tab panels not shown are hidden from the accessibility tree, and so left out by getByRole.
+    const agentChat = page.locator("#agent-container").getByRole("tabpanel");
+    // The input has a placeholder but no label.
+    this.agentInput = agentChat.getByPlaceholder("Ask me anything about your data science tasks...");
+    // The messages have no role. While the agent works, one more says "Thinking...".
+    this.agentMessages = agentChat.locator(".message.ai-message:not(.loading-message)");
   }
 
   async signIn({ username, password }: Credentials): Promise<void> {
@@ -129,5 +140,90 @@ export class AngularApp implements DatasetApp {
 
   personWithAccess(email: string): Locator {
     return this.shareDialog.getByRole("listitem").filter({ hasText: email });
+  }
+
+  /** Opens a workflow in the workspace, which connects to the first running computing unit and its first warehouse. */
+  async openWorkflow({ wid }: Workflow): Promise<void> {
+    await this.page.goto(`/user/workflow/${wid}`);
+  }
+
+  /** Opens the panel of AI agents and creates an agent on the workflow that answers with the model named. */
+  async createAgent(model: string): Promise<void> {
+    // The button that opens the panel is named after its "robot" icon, as the agents' own icons are.
+    await this.page.locator("#agent-docked-button").click();
+    // The models are cards, which have no role, under the names the panel gives the model list's ids.
+    await this.page.locator(".model-card").filter({ hasText: model }).click();
+    // The new agent's chat takes a message at once, but drops it, with no word on the page, until the agent's socket
+    // is open: wait for the socket's first frame, which the agent service sends as it opens.
+    let opened: Promise<unknown> = Promise.resolve();
+    const socket = this.page.waitForEvent("websocket", webSocket => {
+      const ours = /\/api\/agents\/[^/]+\/react$/.test(new URL(webSocket.url()).pathname);
+      if (ours) opened = webSocket.waitForEvent("framereceived");
+      return ours;
+    });
+    // The button is enabled once the workspace has connected to its computing unit.
+    await this.page.getByRole("button", { name: "Create Agent" }).click();
+    await socket;
+    await opened;
+    await expect(this.agentInput).toBeEnabled();
+  }
+
+  /** Asks the agent something, and waits until it has answered: its last message is then the answer. */
+  async askAgent(request: string): Promise<void> {
+    await this.agentInput.fill(request);
+    // Enter sends it. The panel can reach below the window, out of reach of a click on the send button.
+    await this.agentInput.press("Enter");
+    await this.agentAnswered();
+  }
+
+  /**
+   * Tells the agent something about an operator on the canvas, in the box the operator's chat button opens, and
+   * waits until the agent has answered.
+   */
+  async sendFeedback(operatorId: string, feedback: string): Promise<void> {
+    // The canvas is JointJS's SVG: an operator is a group with its id, and has no role. The mini-map draws it too.
+    // Selecting it shows its buttons, which are drawn as SVG as well.
+    const operator = this.page.locator("texera-workflow-editor").locator(`g[model-id="${operatorId}"]`);
+    await operator.click();
+    await operator.locator(".chat-button").click();
+    // The box has a placeholder but no label. It sends to the agent whose chat is open.
+    const box = this.page.getByPlaceholder("Send feedback to agent about this operator...");
+    await box.fill(feedback);
+    await box.press("Control+Enter");
+    await this.agentAnswered();
+  }
+
+  /**
+   * Has the AI make a workflow of a Jupyter notebook with the model named, from the button on the workflows page.
+   * Once the workflow is made and saved, it opens in the workspace.
+   */
+  async generateWorkflowFromNotebook(notebook: FilePayload, model: string): Promise<void> {
+    await this.page.goto("/user/workflow");
+    // The button is named after its "robot" icon; its title says what it does.
+    await this.page.getByTitle("AI generate a workflow from source code").click();
+    // ng-zorro's dialogs have no accessible name.
+    const dialog = this.page.getByRole("dialog").filter({ hasText: "AI Generate Workflow from Source Code" });
+    const fileChooser = this.page.waitForEvent("filechooser");
+    // ng-zorro's upload wraps the labelled button in another element of the same role and name.
+    await dialog.locator('button[aria-label="Upload notebook"]').click();
+    await (await fileChooser).setFiles(notebook);
+    // The select has no label, and its options open outside the dialog.
+    await dialog.locator('nz-select[formcontrolname="model"]').click();
+    await this.page.locator("nz-option-item").filter({ hasText: model }).click();
+    await dialog.getByRole("button", { name: "Submit" }).click();
+  }
+
+  /** Opens the panel beside a workflow made of a notebook, and returns the frame in which Jupyter shows the notebook. */
+  async openNotebook(): Promise<FrameLocator> {
+    // The button is named after its "code" icon; its title says what it does.
+    await this.page.getByTitle("expand uploaded source code").click();
+    return this.page.frameLocator('iframe[title="Uploaded Source Code"]');
+  }
+
+  /** Waits for the agent to start on what it was sent and finish: its input is disabled while it works. */
+  private async agentAnswered(): Promise<void> {
+    await expect(this.agentInput).toBeDisabled();
+    // It calls its model several times, and its tools in between, such as executing the workflow.
+    await expect(this.agentInput).toBeEnabled({ timeout: 240_000 });
   }
 }
