@@ -69,6 +69,13 @@ export interface ConsoleMessage {
 export interface ExecutionSnapshot {
   /** Whether the socket is open. Nothing can be started while it is not, and what is asked meanwhile waits for it. */
   connected: boolean;
+  /**
+   * Whether the unit has said all it holds over its socket: not from the moment a socket is opened, the first or
+   * one in place of one that dropped, until the unit has. It tells a socket that opens the state of no execution at
+   * once, and what it holds, ending with the state that names the execution, only after reading it, which takes a
+   * second or more: until then the state of no execution does not say that it holds none.
+   */
+  settled: boolean;
   state: ExecutionState;
   /**
    * The execution shown, which a pause, a resume and a stop name: the one the unit names, or else the one the
@@ -127,6 +134,7 @@ const commands = new Set<ExecutionRequest["type"]>([
 
 const disconnected: ExecutionSnapshot = {
   connected: false,
+  settled: false,
   state: "Uninitialized",
   followedAtDashboard: false,
   operators: {},
@@ -183,6 +191,8 @@ export class ExecutionClient {
   /** Opens the socket, and opens it again whenever it closes, until close() is called. */
   connect(): void {
     this.closed = false;
+    // The unit tells a socket that opens what it holds anew, from the start: its last word is not that any longer.
+    if (this.current.settled) this.update({ settled: false });
     const session = getSession();
     const url = new URL("/wsapi/workflow-websocket", window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -538,6 +548,11 @@ export class ExecutionClient {
         this.pages.delete(event.requestID);
         return;
       }
+      case "ClusterStatusUpdateEvent":
+        // The last thing a unit tells a socket that opens, after all it holds (WorkflowWebsocketResource.myOnOpen).
+        // It tells of its cluster again whenever that changes, which changes nothing here.
+        if (!this.current.connected || !this.current.settled) this.update({ connected: true, settled: true });
+        return;
       default:
         if (!this.current.connected) this.update({ connected: true });
     }
@@ -627,7 +642,7 @@ const underWayStates: Record<number, ExecutionState> = { 0: "Initializing", 1: "
  * failed, when it says. Undefined for an answer that says nothing of where it stands, while it is open: created and
  * started by no unit yet, or a state that could not be read.
  */
-function answeredState({
+export function answeredState({
   status,
   open,
   reason,
@@ -644,7 +659,7 @@ function answeredState({
  * The operators as they stand for an execution in a state. Once an execution has completed, so has each of its
  * operators: the engine's last word on an operator can be older than its last word on the execution.
  */
-function operatorsAt(
+export function operatorsAt(
   state: ExecutionState,
   operators: Record<string, OperatorProgress>
 ): Record<string, OperatorProgress> {

@@ -24,6 +24,7 @@ import { useStoredState } from "@/components/use-stored-state";
 import { activeStates, ExecutionClient, type ExecutionSnapshot } from "@/lib/execution/client";
 import { can } from "@/lib/resource";
 import { type Warehouse, warehouseListQuery, type Warehouses } from "./api";
+import { type RecordedExecution, useRecordedExecution } from "./recorded";
 
 /** A workflow's execution on the computing unit that is chosen for it. */
 export interface Execution {
@@ -43,7 +44,13 @@ export interface Execution {
   warehouseMissing: boolean;
   /** The connection to the unit, once a unit is chosen. Starting, stopping and paging results go through it. */
   client: ExecutionClient | undefined;
+  /** The execution to show: the one on the unit, or else the user's last one as it is recorded. */
   snapshot: ExecutionSnapshot;
+  /**
+   * The last execution the user started, as it is recorded, when that is the one shown, because the unit shows
+   * none. Its results are read from where it keeps them, not through the unit.
+   */
+  recorded?: RecordedExecution;
 }
 
 /**
@@ -73,6 +80,7 @@ export function unitProblem({
 
 const noSnapshot: ExecutionSnapshot = {
   connected: false,
+  settled: false,
   state: "Uninitialized",
   followedAtDashboard: false,
   operators: {},
@@ -89,10 +97,12 @@ const unitKey = (workflowId: number) => `computing-unit-of-workflow-${workflowId
 
 /**
  * Follows the execution of a workflow. The unit is the one last chosen for the workflow in this browser, or
- * else the first one that is running; the connection to it stays open while the page is.
+ * else the first one that is running; the connection to it stays open while the page is. Once the unit has said
+ * that it holds no execution of the workflow, and with no unit, the last execution the user started is shown as it
+ * is recorded: a unit keeps an execution only while someone watches it, and a little longer.
  */
 export function useExecution(workflowId: number): Execution {
-  const { data: units = [] } = useQuery(computingUnitListQuery());
+  const { data: units = [], isPending: unitsPending } = useQuery(computingUnitListQuery());
   const [chosenId, chooseUnit] = useStoredState(unitKey(workflowId), kept =>
     typeof kept === "number" ? kept : undefined
   );
@@ -109,7 +119,41 @@ export function useExecution(workflowId: number): Execution {
     client?.connect();
     return () => client?.close();
   }, [client]);
-  const snapshot = useSyncExternalStore(client?.subscribe ?? never, client?.snapshot ?? (() => noSnapshot));
+  const onUnit = useSyncExternalStore(client?.subscribe ?? never, client?.snapshot ?? (() => noSnapshot));
+  // The last execution a unit showed here: the record may know of none as new, until it is asked again.
+  const [lastOnUnit, setLastOnUnit] = useState<number>();
+  if (onUnit.executionId !== undefined && onUnit.executionId !== lastOnUnit) setLastOnUnit(onUnit.executionId);
+  // The state of no execution: what a unit that holds none says, and all there is to say without a unit. A start
+  // that failed before any unit took it is not that: it shows why.
+  const none = onUnit.state === "Uninitialized" && onUnit.executionId === undefined && onUnit.errors.length === 0;
+  // Whether the unit holds no execution, as far as it is known. An execution it names, and a start, are known at
+  // once. That it holds none is known only once it has said all it holds: it tells a socket that opens the state of
+  // no execution first, whatever it holds. Until then what was known before stands, so that the record is not asked
+  // in place of an execution the unit is about to name, and is not put away for a moment either. Before a unit's
+  // first word nothing is known, and nothing is shown.
+  const [known, setKnown] = useState({ client, holdsNone: false });
+  const before = known.client === client && known.holdsNone;
+  const holdsNone = none && (onUnit.settled || before);
+  if (known.client !== client || known.holdsNone !== holdsNone) setKnown({ client, holdsNone });
+  // Without a unit there is none to wait for, once the units are known: one of them may be the workflow's.
+  const fromRecord = client ? holdsNone : none && !unitsPending;
+  const recorded = useRecordedExecution(workflowId, fromRecord, lastOnUnit);
+  const snapshot = useMemo(
+    (): ExecutionSnapshot =>
+      recorded
+        ? {
+            ...onUnit,
+            state: recorded.state,
+            operators: recorded.operators,
+            results: recorded.results,
+            errors: recorded.errors,
+            // It is the services' word, not the unit's: the unit cannot be asked to pause or stop it, and may be
+            // asked to start another.
+            followedAtDashboard: true,
+          }
+        : onUnit,
+    [onUnit, recorded]
+  );
 
   const { data: { required, warehouses } = noWarehouses } = useQuery(warehouseListQuery());
   const [warehouseId, setWarehouseId] = useState<number>();
@@ -125,5 +169,6 @@ export function useExecution(workflowId: number): Execution {
     warehouseMissing: required && warehouses.length === 0,
     client,
     snapshot,
+    recorded,
   };
 }

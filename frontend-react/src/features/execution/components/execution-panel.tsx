@@ -33,8 +33,11 @@ import {
   type ExecutionClient,
   type ExecutionSnapshot,
   type OperatorResult,
+  type ResultPage,
 } from "@/lib/execution/client";
-import { formatRows } from "@/lib/format";
+import { formatRows, formatTime } from "@/lib/format";
+import { keptResultPage } from "../api";
+import type { RecordedExecution } from "../recorded";
 
 /** A choice of the result to show: the operator's whose result it is. */
 export interface ResultChoice {
@@ -45,6 +48,11 @@ export interface ExecutionPanelProps {
   /** The connection the results are asked through. */
   client: ExecutionClient | undefined;
   snapshot: ExecutionSnapshot;
+  /**
+   * The last execution the user started, as it is recorded, when the snapshot is of that one, because no unit shows
+   * an execution: the panel says so, and reads its results from where it keeps them.
+   */
+  recorded?: RecordedExecution;
   /** The name of each operator on the canvas, by its id. */
   operatorNames: Record<string, string>;
   /** The operator selected on the canvas, whose result is shown while none is chosen. */
@@ -65,8 +73,20 @@ const pageSize = 20;
  * over the canvas, docked to its bottom edge, and an execution that starts shows it again if it was minimized, as a
  * result chosen does, on the result.
  */
-export function ExecutionPanel({ client, snapshot, operatorNames, operatorId, chosen, onChoose }: ExecutionPanelProps) {
+export function ExecutionPanel({
+  client,
+  snapshot,
+  recorded,
+  operatorNames,
+  operatorId,
+  chosen,
+  onChoose,
+}: ExecutionPanelProps) {
   const { state, results, errors, console: printed } = snapshot;
+  // A recorded execution's pages come from the result service, and those of one on a unit from the unit.
+  const readPage: PageReader | undefined = recorded
+    ? (id, pageIndex) => keptResultPage(recorded.id, id, pageIndex, pageSize)
+    : client && ((id, pageIndex) => client.page(id, pageIndex, pageSize));
   const panel = useFloatingPanel({ id: "workflow-execution", dock: "bottom", size: { width: 720, height: 300 } });
   const active = activeStates.has(state);
   const { setMinimized } = panel;
@@ -113,6 +133,12 @@ export function ExecutionPanel({ client, snapshot, operatorNames, operatorId, ch
             <TabsTrigger value="console">Console{lines.length > 0 && ` (${lines.length})`}</TabsTrigger>
             <TabsTrigger value="errors">Errors{errors.length > 0 && ` (${errors.length})`}</TabsTrigger>
           </TabsList>
+          {recorded && (
+            // Which execution this is, since no unit shows it.
+            <p className="min-w-0 truncate text-xs text-muted-foreground">
+              Your last execution · ended {formatTime(recorded.endedAt)}
+            </p>
+          )}
           {shown && (
             <Select
               value={shown}
@@ -139,17 +165,21 @@ export function ExecutionPanel({ client, snapshot, operatorNames, operatorId, ch
         <TabsContent
           value="result"
           className="min-h-0 overflow-auto">
-          {shown && client ? (
+          {shown && readPage ? (
             <OperatorResultView
-              // Another operator's result, or a newer one of the same operator, starts on its first page.
-              key={`${shown}/${results[shown].revision}`}
-              client={client}
-              executionId={snapshot.executionId}
+              // Another operator's result, a newer one of the same operator, or the same operator's in a recorded
+              // execution in place of the unit's, starts on its first page.
+              key={`${recorded ? recorded.id : "unit"}/${shown}/${results[shown].revision}`}
+              readPage={readPage}
+              // A recorded execution's pages are tried again as any call to a service is, and a unit's are not.
+              retried={recorded !== undefined}
+              executionId={recorded ? recorded.id : snapshot.executionId}
               operatorId={shown}
               result={results[shown]}
             />
           ) : (
-            <EmptyState title={state === "Completed" ? "No operator kept a result" : "No result yet"} />
+            // Nothing is said of a recorded execution's results while they are being read.
+            recorded?.kept !== "reading" && <EmptyState title={noResult(state, recorded)} />
           )}
         </TabsContent>
         <TabsContent
@@ -188,15 +218,30 @@ export function ExecutionPanel({ client, snapshot, operatorNames, operatorId, ch
   );
 }
 
+/**
+ * Why there is no result to show. A recorded execution keeps its results for a time, and until its unit executes the
+ * workflow again: after that it keeps none.
+ */
+function noResult(state: ExecutionSnapshot["state"], recorded: RecordedExecution | undefined): string {
+  if (recorded) return recorded.kept === "unreadable" ? "Its results could not be read" : "None of its results is kept";
+  return state === "Completed" ? "No operator kept a result" : "No result yet";
+}
+
+/** Reads one page of an operator's result, pages counting from 1. */
+type PageReader = (operatorId: string, pageIndex: number) => Promise<ResultPage>;
+
 /** One operator's result: a visualization as the page it is, or a table, a page of rows at a time. */
 function OperatorResultView({
-  client,
+  readPage,
+  retried,
   executionId,
   operatorId,
   result,
 }: {
-  client: ExecutionClient;
-  /** The execution whose result it is, while its unit names it. */
+  readPage: PageReader;
+  /** Whether a page that could not be read is asked for again, by the app's rule for its calls. */
+  retried: boolean;
+  /** The execution whose result it is: the recorded one, or the one its unit names, while it names one. */
   executionId: number | undefined;
   operatorId: string;
   result: OperatorResult;
@@ -209,12 +254,12 @@ function OperatorResultView({
     // read while the unit names no execution, as a socket that opens is told the results before the execution they
     // are of.
     queryKey: ["executionResult", executionId, operatorId, result.revision, pageIndex],
-    queryFn: () => client.page(operatorId, pageIndex, pageSize),
+    queryFn: () => readPage(operatorId, pageIndex),
     enabled: result.kind === "table" && executionId !== undefined,
     // The page on screen stays until the next one is there.
     placeholderData: keepPreviousData,
     staleTime: Infinity,
-    retry: false,
+    ...(retried ? {} : { retry: false }),
   });
 
   if (result.kind === "visualization") {

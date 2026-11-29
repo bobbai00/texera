@@ -124,6 +124,11 @@ export interface MockExecutionRecord {
   bookmarked: boolean;
   /** Its runtime statistics: each operator's running totals, sampled while it ran. */
   statistics: MockStatistics[];
+  /**
+   * The results it kept, by operator, where the result service reads them (operator_port_executions and the tables
+   * its rows name). They outlast the unit's hold on the execution.
+   */
+  results: Record<string, MockTable>;
   /** How much of its results, statistics and logs the backend keeps, in bytes. */
   kept: { resultBytes: number; runTimeStatsBytes: number; logBytes: number };
 }
@@ -235,12 +240,35 @@ export function addExecutionRecord(
     lastUpdateTime: Date.UTC(2026, 10, 18, 10, 0, 12),
     bookmarked: false,
     statistics: [],
+    results: {},
     kept: { resultBytes: 0, runTimeStatsBytes: 0, logBytes: 0 },
     ...seed,
   };
   db.executionRecords.push(record);
   return record;
 }
+
+/**
+ * Has the unit let go of a workflow's execution, as a real one does half a minute after the last socket on the
+ * workflow has closed: a socket that opens next is told of no execution. What the backend recorded of it stays.
+ */
+export function forgetExecution(db: MockDb, wid: number): void {
+  delete db.executions[wid];
+}
+
+/**
+ * What the service's closing job does every half minute: it closes each execution whose log shows an ending, which
+ * from then on is one that has finished.
+ */
+export function closeEndedExecutions(db: MockDb): void {
+  for (const record of db.executionRecords) if (endedStatuses.has(record.status)) record.closed = true;
+}
+
+/** Whether a table is a visualization: a page of HTML in the one cell of its last row. */
+const isVisualization = ({ columns }: MockTable) => columns.length === 1 && columns[0].attributeName === "html-content";
+
+/** The most rows the result service gives in one page (ResultResource.MaxPageSize). */
+const largestPage = 1000;
 
 interface Client {
   send: (data: string) => void;
@@ -262,6 +290,20 @@ export function executionHandlers(db: MockDb) {
   const mayRead = (wid: number, uid: number) => {
     const workflow = workflowResource(wid);
     return workflow.isPublic || privilegeOf(workflow, uid) !== "NONE";
+  };
+  /**
+   * The execution whose results a request asks the result service for, if its user may read them: whoever started
+   * it, and whoever may use the unit it ran on (ResultResource.requireReadable). Access to the workflow is not
+   * enough. Anyone else is refused, as for an execution there is not, so that ids cannot be probed.
+   */
+  const readableRecord = (request: Request, eid: number): MockExecutionRecord | Response => {
+    const user = signedInUser(db, request);
+    if (user instanceof Response) return user;
+    const record = db.executionRecords.find(each => each.eid === eid);
+    const unit = record && unitResource(record.cuid);
+    return record && (record.uid === user.uid || (unit !== undefined && privilegeOf(unit, user.uid) !== "NONE"))
+      ? record
+      : errorResponse(403, `you cannot read the results of execution ${eid}`);
   };
   // Who is connected to each workflow. Sockets are not records: they end with their test, not with a reset.
   const clients = new Map<number, Set<Client>>();
@@ -361,22 +403,20 @@ export function executionHandlers(db: MockDb) {
     }));
     // The engine keeps the output of the operators marked for viewing, and of those nothing reads from.
     const kept = ids.filter(id => plan.opsToViewResult.includes(id) || !plan.links.some(link => link.fromOpId === id));
+    record.results = {};
+    for (const id of kept) {
+      const table = outputs[id];
+      if (table) record.results[id] = table;
+    }
     broadcast(wid, {
       type: "WebResultUpdateEvent",
       updates: Object.fromEntries(
-        kept.flatMap(id => {
-          const table = outputs[id];
-          if (!table) return [];
-          const isVisualization = table.columns.length === 1 && table.columns[0].attributeName === "html-content";
-          return [
-            [
-              id,
-              isVisualization
-                ? { mode: { type: "SetSnapshotMode" as const }, table: table.rows }
-                : { mode: { type: "PaginationMode" as const }, totalNumTuples: table.rows.length },
-            ],
-          ];
-        })
+        Object.entries(record.results).map(([id, table]) => [
+          id,
+          isVisualization(table)
+            ? { mode: { type: "SetSnapshotMode" as const }, table: table.rows }
+            : { mode: { type: "PaginationMode" as const }, totalNumTuples: table.rows.length },
+        ])
       ),
     });
     setState(wid, "Completed");
@@ -597,6 +637,57 @@ export function executionHandlers(db: MockDb) {
       return HttpResponse.json(record.statistics);
     }),
 
+    // GET /results/workflows/{wid}/latest-execution -> {eid}: the newest execution of the workflow that the user
+    // started and the service has closed, however it ended, or 404 (ResultResource.getLatestExecution).
+    http.get<{ wid: string }>("/api/results/workflows/:wid/latest-execution", ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const wid = Number(params.wid);
+      const own = db.executionRecords.filter(each => each.wid === wid && each.uid === user.uid && each.closed);
+      if (own.length === 0) return errorResponse(404, `you have no finished execution of workflow ${wid}`);
+      return HttpResponse.json({ eid: Math.max(...own.map(each => each.eid)) });
+    }),
+
+    // GET /results/executions/{eid} -> the results the execution keeps, each with how it was written and no count of
+    // its rows, which is not recorded (ResultResource.getResults in result-service/).
+    http.get<{ eid: string }>("/api/results/executions/:eid", ({ request, params }) => {
+      const record = readableRecord(request, Number(params.eid));
+      if (record instanceof Response) return record;
+      return HttpResponse.json(
+        Object.keys(record.results)
+          .sort()
+          .map(operatorId => ({
+            operatorId,
+            portIndex: 0,
+            outputMode: isVisualization(record.results[operatorId]) ? "SINGLE_SNAPSHOT" : "SET_SNAPSHOT",
+            rowCount: null,
+          }))
+      );
+    }),
+
+    // GET /results/executions/{eid}/operators/{operatorId}/pages?pageIndex&pageSize -> {table, schema, rowCount}: one
+    // page of a result, pages counting from 1, with how many rows the whole result has (ResultResource.getPage). A
+    // page out of bounds is a 400, and an operator that kept no result a 404.
+    http.get<{ eid: string; operatorId: string }>(
+      "/api/results/executions/:eid/operators/:operatorId/pages",
+      ({ request, params }) => {
+        const record = readableRecord(request, Number(params.eid));
+        if (record instanceof Response) return record;
+        const asked = new URL(request.url).searchParams;
+        const pageIndex = Number(asked.get("pageIndex") ?? 1);
+        const pageSize = Number(asked.get("pageSize") ?? 10);
+        if (!(pageIndex >= 1) || !(pageSize >= 1) || pageSize > largestPage)
+          return errorResponse(400, "the page or column range is out of bounds");
+        const table = record.results[params.operatorId] as MockTable | undefined;
+        if (!table) return errorResponse(404, `no result for operator ${params.operatorId}, port 0`);
+        return HttpResponse.json({
+          table: table.rows.slice((pageIndex - 1) * pageSize, pageIndex * pageSize),
+          schema: table.columns,
+          rowCount: table.rows.length,
+        });
+      }
+    ),
+
     // POST /executions/update_execution_name {wid, eId, executionName}, by someone who may change the workflow.
     http.post("/api/executions/update_execution_name", async ({ request }) => {
       const user = signedInUser(db, request);
@@ -653,16 +744,28 @@ export function executionHandlers(db: MockDb) {
       }
       const connected = clients.get(wid) ?? new Set<Client>();
       clients.set(wid, connected.add(client));
-      // Every connection starts with the state of no execution; where a running execution stands follows it.
+      // Every connection starts with the state of no execution; where a running execution stands follows it, once
+      // the unit has read it, and the cluster's status ends what a new connection is told
+      // (WorkflowWebsocketResource.myOnOpen).
       client.send(JSON.stringify({ type: "WorkflowStateEvent", state: "Uninitialized" }));
-      for (const event of db.executions[wid]?.standing ?? []) client.send(JSON.stringify(event));
+      let open = true;
+      const tellWhatItHolds = () => {
+        if (!open) return;
+        for (const event of db.executions[wid]?.standing ?? []) client.send(JSON.stringify(event));
+        client.send(JSON.stringify({ type: "ClusterStatusUpdateEvent", numWorkers: 1 }));
+      };
+      if (db.unitReadsMs > 0) setTimeout(tellWhatItHolds, db.unitReadsMs);
+      else tellWhatItHolds();
       // A refusal goes to whoever asked, and to no one else: the execution is as it was.
       const refuse = (message: string, request?: string, executionId?: number) => {
         const refusal: ExecutionEvent = { type: "RequestRefusedEvent", request, executionId, message };
         client.send(JSON.stringify(refusal));
       };
 
-      client.addEventListener("close", () => connected.delete(client));
+      client.addEventListener("close", () => {
+        open = false;
+        connected.delete(client);
+      });
       client.addEventListener("message", event => {
         let frame: { type?: unknown } | null;
         try {

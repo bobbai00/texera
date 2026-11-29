@@ -28,7 +28,7 @@ import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
 import { signInAs } from "@/testing/session";
 import { link, operator, workflowContent } from "@/testing/workflow";
-import { dashboardFollowMs, ExecutionClient } from "./client";
+import { dashboardFollowMs, ExecutionClient, type ExecutionSnapshot } from "./client";
 import type { ExecutionRequest, ExecutionState } from "./protocol";
 
 const penguins = {
@@ -181,6 +181,43 @@ describe("ExecutionClient", () => {
     const client = await connect();
 
     expect(client.snapshot()).toMatchObject({ state: "Uninitialized", operators: {}, results: {}, errors: [] });
+  });
+
+  it("is settled once its unit has said all it holds, and not by the state of no execution it is told first", async () => {
+    const first = await connect();
+    await first.start(plan, defaultSettings);
+    await vi.waitFor(() => expect(first.snapshot().state).toBe("Completed"));
+    const second = new ExecutionClient(wid, cuid);
+    onTestFinished(() => second.close());
+    const seen: ExecutionSnapshot[] = [];
+    second.subscribe(() => seen.push(second.snapshot()));
+    expect(second.snapshot().settled).toBe(false);
+
+    second.connect();
+
+    await vi.waitFor(() => expect(second.snapshot().settled).toBe(true));
+    // A unit tells a new socket the state of no execution before what it holds: that is not its last word.
+    expect(seen.some(each => each.connected && !each.settled && each.executionId === undefined)).toBe(true);
+    expect(seen.filter(each => each.settled).every(each => each.executionId === latestExecution().eid)).toBe(true);
+    expect(second.snapshot().state).toBe("Completed");
+  });
+
+  it("stays settled while its socket is down, and is not while one that opens anew is told what the unit holds", async () => {
+    const connections = engineConnections();
+    const client = await connect();
+    await vi.waitFor(() => expect(client.snapshot().settled).toBe(true));
+    const seen: ExecutionSnapshot[] = [];
+    client.subscribe(() => seen.push(client.snapshot()));
+    fakeClock();
+
+    connections.drop();
+    await vi.waitFor(() => expect(client.snapshot().connected).toBe(false));
+
+    // What the unit said last stands until it is asked again.
+    expect(client.snapshot().settled).toBe(true);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.waitFor(() => expect(client.snapshot()).toMatchObject({ connected: true, settled: true }));
+    expect(seen.some(each => each.connected && !each.settled)).toBe(true);
   });
 
   it("is told nothing by a unit the user may not use, whose socket closes before it opens", async () => {

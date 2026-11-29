@@ -22,7 +22,8 @@
 // unit's socket follows, is lib/execution/client.ts; the units themselves are resources (components/resource/api.ts).
 
 import { queryOptions } from "@tanstack/react-query";
-import { api } from "@/lib/api-client";
+import { api, ApiError } from "@/lib/api-client";
+import type { ExecutionStateAnswer } from "@/lib/execution/protocol";
 
 /** A warehouse: where an execution keeps its results, on a deployment that gives each user their own. */
 export interface Warehouse {
@@ -184,9 +185,17 @@ export interface OperatorStatistics {
   workers: number;
   /** How many rows it had put out by each moment it was sampled, in epoch milliseconds. */
   samples: { at: number; rows: number }[];
+  /**
+   * Where it stood when it was last sampled, in the words of an execution's status: one that had not started yet
+   * reads "Initializing", as the service gives both the one code.
+   */
+  status: PastExecutionStatus;
 }
 
-/** A sample of an operator's running totals (WorkflowRuntimeStatistics). Times are in nanoseconds. */
+/**
+ * A sample of an operator's running totals (WorkflowRuntimeStatistics). Times are in nanoseconds, and the status is
+ * the operator's state as a code of an execution's status (Utils.maptoStatusCode).
+ */
 interface StatisticsAnswer {
   operatorId: string;
   timestamp: number;
@@ -194,6 +203,7 @@ interface StatisticsAnswer {
   outputTupleCount: number;
   dataProcessingTime: number;
   numWorkers: number;
+  status?: number;
 }
 
 /**
@@ -220,9 +230,125 @@ export function executionStatisticsQuery(workflowId: number, executionId: number
           processingMs: last.dataProcessingTime / 1e6,
           workers: last.numWorkers,
           samples: taken.map(sample => ({ at: sample.timestamp, rows: sample.outputTupleCount })),
+          status: statuses[last.status ?? -1] ?? "Unknown",
         };
       });
     },
+    staleTime: Infinity,
+  });
+}
+
+/**
+ * The newest execution of a workflow that this user started and that has ended, by its id, or null when there is
+ * none: the result service names it, since only whoever started an execution, or may use the unit it ran on, reads
+ * what it kept.
+ */
+export function ownLatestExecutionQuery(workflowId: number) {
+  return queryOptions({
+    queryKey: ["ownLatestExecution", workflowId],
+    queryFn: async (): Promise<number | null> => {
+      try {
+        return (await api<{ eid: number }>(`/results/workflows/${workflowId}/latest-execution`)).eid;
+      } catch (error) {
+        // The service's word for none.
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+  });
+}
+
+/** Where the Dashboard service has an execution stand, whether or not a unit still shows it. */
+export function executionStateQuery(executionId: number) {
+  return queryOptions({
+    queryKey: ["executionState", executionId],
+    queryFn: () => api<ExecutionStateAnswer>(`/executions/${executionId}/state`),
+  });
+}
+
+/** One page of a result that an execution kept, and how many rows the whole result has. */
+export interface KeptResultPage {
+  rows: Record<string, unknown>[];
+  columns: { attributeName: string; attributeType: string }[];
+  totalRows: number;
+}
+
+/** A page as the result service answers it (ResultResource.ResultPage). */
+interface ResultPageAnswer {
+  table: Record<string, unknown>[];
+  schema: { attributeName: string; attributeType: string }[];
+  rowCount: number;
+}
+
+/**
+ * One page of the result an operator kept in an execution, from the result service, which reads it where the
+ * execution stored it: no computing unit is asked. Pages count from 1.
+ */
+export async function keptResultPage(
+  executionId: number,
+  operatorId: string,
+  pageIndex: number,
+  pageSize: number
+): Promise<KeptResultPage> {
+  const page = await api<ResultPageAnswer>(
+    `/results/executions/${executionId}/operators/${encodeURIComponent(operatorId)}/pages`,
+    { query: { pageIndex, pageSize } }
+  );
+  return { rows: page.table, columns: page.schema, totalRows: page.rowCount };
+}
+
+/** A result that an execution kept, as the result service lists it: whose it is, and whether it is a visualization. */
+export interface KeptResultEntry {
+  operatorId: string;
+  visualization: boolean;
+}
+
+/** A result as the result service lists it (ResultResource.PortResult). It records no count of rows. */
+interface PortResultAnswer {
+  operatorId: string;
+  portIndex: number;
+  /** How the result was written: "SINGLE_SNAPSHOT" is a visualization, a page of HTML in one cell. */
+  outputMode: string | null;
+}
+
+/** The key of what an execution kept, under which each of its results is kept too. */
+const keptResultsKey = (executionId: number) => ["executionResults", executionId] as const;
+
+/**
+ * The results an execution keeps: the first output of each operator that has one. The service lets someone read them
+ * who started the execution or may use the unit it ran on, and refuses anyone else. An execution keeps its results
+ * for as long as the deployment keeps them, a day unless it is told otherwise, and until its unit starts a later
+ * execution of the workflow: after that it has none.
+ */
+export function keptResultsQuery(executionId: number) {
+  return queryOptions({
+    queryKey: keptResultsKey(executionId),
+    queryFn: async (): Promise<KeptResultEntry[]> =>
+      (await api<PortResultAnswer[]>(`/results/executions/${executionId}`))
+        .filter(({ portIndex }) => portIndex === 0)
+        .map(({ operatorId, outputMode }) => ({ operatorId, visualization: outputMode === "SINGLE_SNAPSHOT" })),
+  });
+}
+
+/** A result an execution kept: a table of so many rows, or a visualization as a page of HTML. */
+export type KeptResult = { kind: "table"; totalRows: number } | { kind: "visualization"; html: string };
+
+/**
+ * One result an execution kept, as much of it as says what it is: how many rows a table has, which a page of it
+ * tells, or a visualization's page of HTML, which is its last row, as its unit sends it.
+ */
+export function keptResultQuery(executionId: number, { operatorId, visualization }: KeptResultEntry) {
+  return queryOptions({
+    queryKey: [...keptResultsKey(executionId), operatorId],
+    queryFn: async (): Promise<KeptResult> => {
+      const first = await keptResultPage(executionId, operatorId, 1, 1);
+      if (!visualization) return { kind: "table", totalRows: first.totalRows };
+      const { rows } = first.totalRows > 1 ? await keptResultPage(executionId, operatorId, first.totalRows, 1) : first;
+      const html = rows.at(-1)?.["html-content"];
+      if (typeof html !== "string") throw new Error(`The visualization of ${operatorId} has no page to show.`);
+      return { kind: "visualization", html };
+    },
+    // A result of an execution that has ended does not change while it is kept.
     staleTime: Infinity,
   });
 }

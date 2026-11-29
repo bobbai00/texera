@@ -19,12 +19,21 @@
 
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
-import { admin } from "@/testing/fixtures";
+import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
-import { addExecutionRecord } from "@/testing/mock-api/execution";
+import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { signInAs } from "@/testing/session";
-import { executionHistoryQuery, historyRefetchInterval, openExecutionPollMs } from "./api";
+import {
+  executionHistoryQuery,
+  executionStatisticsQuery,
+  historyRefetchInterval,
+  keptResultPage,
+  keptResultQuery,
+  keptResultsQuery,
+  openExecutionPollMs,
+  ownLatestExecutionQuery,
+} from "./api";
 
 describe("executionHistoryQuery", () => {
   it("names where each execution stands: one no unit has started yet, and one whose state was not read", async () => {
@@ -82,5 +91,120 @@ describe("executionHistoryQuery", () => {
 
     for (const status of [4, 5]) addExecutionRecord(db, { wid, status });
     expect(await interval()).toBe(false);
+  });
+});
+
+describe("executionStatisticsQuery", () => {
+  it("says where each operator stood when it was last sampled, whatever order the samples come in", async () => {
+    signInAs(admin);
+    const { wid } = addWorkflow(db, { name: "Iris" });
+    const sample = (operatorId: string, timestamp: number, status: number, outputTupleCount: number) => ({
+      operatorId,
+      timestamp,
+      inputTupleCount: 0,
+      outputTupleCount,
+      dataProcessingTime: 0,
+      controlProcessingTime: 0,
+      idleTime: 0,
+      numWorkers: 1,
+      status,
+    });
+    const { eid } = addExecutionRecord(db, {
+      wid,
+      statistics: [sample("scan", 2_000, 3, 3), sample("scan", 1_000, 1, 1), sample("filter", 1_000, 0, 0)],
+    });
+
+    const statistics = await new QueryClient().fetchQuery(executionStatisticsQuery(wid, eid));
+
+    expect(statistics.map(({ operatorId, status, outputRows }) => ({ operatorId, status, outputRows }))).toEqual([
+      { operatorId: "scan", status: "Completed", outputRows: 3 },
+      // An operator that has not started has the code of an execution that is initializing.
+      { operatorId: "filter", status: "Initializing", outputRows: 0 },
+    ]);
+  });
+});
+
+describe("ownLatestExecutionQuery", () => {
+  it("names the newest execution of the workflow that the user started and that has ended, if there is one", async () => {
+    const { wid } = addWorkflow(db, { name: "Iris", grants: [{ uid: reader.uid, privilege: "WRITE" }] });
+    const mine = addExecutionRecord(db, { wid, status: 4 });
+    // Newer ones: someone else's, and one of the user's own that is still under way.
+    addExecutionRecord(db, { wid, uid: reader.uid });
+    addExecutionRecord(db, { wid, status: 1 });
+    const other = addWorkflow(db, { name: "Never executed" });
+    signInAs(admin);
+
+    expect(await new QueryClient().fetchQuery(ownLatestExecutionQuery(wid))).toBe(mine.eid);
+    expect(await new QueryClient().fetchQuery(ownLatestExecutionQuery(other.wid))).toBeNull();
+  });
+});
+
+describe("the results an execution keeps", () => {
+  const penguins = {
+    columns: [
+      { attributeName: "species", attributeType: "string" },
+      { attributeName: "mass", attributeType: "integer" },
+    ],
+    rows: [
+      { species: "Adelie", mass: 3750 },
+      { species: "Gentoo", mass: 5000 },
+      { species: "Chinstrap", mass: 3500 },
+    ],
+  };
+  // A visualization is written as snapshots: its last row is the page to show.
+  const chart = {
+    columns: [{ attributeName: "html-content", attributeType: "string" }],
+    rows: [{ "html-content": "<p>half drawn</p>" }, { "html-content": "<p>bars</p>" }],
+  };
+
+  it("lists them, and reads how many rows a table has and the page a visualization is", async () => {
+    signInAs(admin);
+    const { wid } = addWorkflow(db, { name: "Penguins" });
+    const { eid } = addExecutionRecord(db, { wid, results: { limit: penguins, chart } });
+    const queryClient = new QueryClient();
+
+    const entries = await queryClient.fetchQuery(keptResultsQuery(eid));
+
+    expect(entries).toEqual([
+      { operatorId: "chart", visualization: true },
+      { operatorId: "limit", visualization: false },
+    ]);
+    expect(await queryClient.fetchQuery(keptResultQuery(eid, entries[1]))).toEqual({ kind: "table", totalRows: 3 });
+    expect(await queryClient.fetchQuery(keptResultQuery(eid, entries[0]))).toEqual({
+      kind: "visualization",
+      html: "<p>bars</p>",
+    });
+  });
+
+  it("reads a result a page at a time, each with how many rows there are in all", async () => {
+    signInAs(admin);
+    const { wid } = addWorkflow(db, { name: "Penguins" });
+    const { eid } = addExecutionRecord(db, { wid, results: { limit: penguins } });
+
+    expect(await keptResultPage(eid, "limit", 2, 2)).toEqual({
+      rows: [{ species: "Chinstrap", mass: 3500 }],
+      columns: penguins.columns,
+      totalRows: 3,
+    });
+    await expect(keptResultPage(eid, "filter", 1, 2)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("refuses someone who neither started the execution nor may use its unit, though they may open the workflow", async () => {
+    const { wid } = addWorkflow(db, { name: "Penguins", grants: [{ uid: reader.uid, privilege: "WRITE" }] });
+    const mine = addComputingUnit(db, { name: "Mine" });
+    const shared = addComputingUnit(db, { name: "Shared", grants: [{ uid: reader.uid, privilege: "READ" }] });
+    const kept = { results: { limit: penguins } };
+    const onMine = addExecutionRecord(db, { wid, cuid: mine.cuid, ...kept });
+    const onShared = addExecutionRecord(db, { wid, cuid: shared.cuid, ...kept });
+    const theirs = addExecutionRecord(db, { wid, cuid: mine.cuid, uid: reader.uid, ...kept });
+    signInAs(reader);
+    const read = (eid: number) => new QueryClient().fetchQuery(keptResultsQuery(eid));
+
+    await expect(read(onMine.eid)).rejects.toMatchObject({ status: 403 });
+    await expect(keptResultPage(onMine.eid, "limit", 1, 1)).rejects.toMatchObject({ status: 403 });
+    expect(await read(onShared.eid)).toHaveLength(1);
+    expect(await read(theirs.eid)).toHaveLength(1);
+    // An execution there is not is refused the same, so that ids cannot be probed.
+    await expect(read(999)).rejects.toMatchObject({ status: 403 });
   });
 });

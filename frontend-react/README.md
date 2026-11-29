@@ -153,6 +153,19 @@ the viewer may read it, with a link to its page. Under a card stands the chip of
 execution shown, which shows the result in the execution's panel when it is clicked. "Show datasets, models and
 results" in the menu hides the chips. The browser keeps both choices, for every canvas.
 
+The execution shown is the one the workflow's computing unit holds, which the page follows over the unit's socket
+(`src/lib/execution/client.ts`). A unit holds a workflow's execution only while someone watches it, and for half a
+minute after. Once the unit has said that it holds none, and with no unit at all, the page shows the last execution
+that the user started and that has ended, as the services recorded it (`src/features/execution/recorded.ts`): how it
+ended and why, what each operator did, and the results it still keeps, which the result service reads where the
+execution stored them. The panel then says "Your last execution". It is the user's own, since only whoever started
+an execution, or may use the unit it ran on, reads its results. An execution keeps its results for as long as the
+deployment keeps them, a day by default, and until its unit executes the workflow again: after that the cards still
+say what each operator did, and the panel says that none of its results is kept. A unit tells a socket that opens
+the state of no execution first, and what it holds a second or more later, ending with its cluster's status: the
+page waits for that before it takes the unit to hold none. With `TEXERA_LOCAL_DEV=1` there is no result service to
+ask, so no recorded execution is shown.
+
 ## Editing Together
 
 A workflow is edited in its room on the shared editing service (`shared-editing-service/`, built on Hocuspocus, a

@@ -18,9 +18,10 @@
  */
 
 import { EditorView } from "@codemirror/view";
+import type { QueryClient } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse, ws } from "msw";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { readPiece } from "@/lib/workflow/clipboard";
 import { codeProperty } from "@/lib/workflow/code";
@@ -33,7 +34,12 @@ import { dragOnCanvas } from "@/testing/canvas";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
-import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
+import {
+  addComputingUnit,
+  addExecutionRecord,
+  closeEndedExecutions,
+  forgetExecution,
+} from "@/testing/mock-api/execution";
 import { cutSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
@@ -1584,6 +1590,230 @@ describe("the workflow's executions", () => {
       await screen.findByText("This workflow has no version 99 to show.", {}, { timeout: 5000 })
     ).toBeInTheDocument();
     expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+  });
+});
+
+describe("the user's last execution, while no unit shows one", () => {
+  /** The engine's socket, as a test sees it beside the fake engine. */
+  const engine = ws.link(`ws://${window.location.host}/wsapi/workflow-websocket`);
+  /** Whether something was ever asked of the backend: what is only waited for is known to the cache, and not asked. */
+  const askedFor = (queryClient: QueryClient, key: unknown[]) => {
+    const state = queryClient.getQueryState(key);
+    return state !== undefined && (state.fetchStatus !== "idle" || state.dataUpdateCount + state.errorUpdateCount > 0);
+  };
+  const sample = (operatorId: string, status: number, inputTupleCount: number, outputTupleCount: number) => ({
+    operatorId,
+    timestamp: Date.UTC(2026, 10, 18, 10, 0, 10),
+    inputTupleCount,
+    outputTupleCount,
+    dataProcessingTime: 1e9,
+    controlProcessingTime: 0,
+    idleTime: 0,
+    numWorkers: 1,
+    status,
+  });
+  /** What the heavy penguins leave once their workflow has completed: what each operator did, and the limit's rows. */
+  const completed = {
+    statistics: [sample("scan", 3, 0, 3), sample("filter", 3, 3, 2), sample("limit", 3, 2, 2)],
+    results: { limit: { columns: penguins.columns, rows: penguins.rows.filter(row => row.mass > 3600) } },
+  };
+  const resultChip = (name: RegExp | string) =>
+    within(screen.getByLabelText("Workflow canvas")).queryByRole("button", { name });
+
+  it("is shown as it was recorded when the workflow is opened once its unit has let go of it", async () => {
+    const { wid } = addPenguinWorkflow();
+    const first = await openEditor(wid);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
+    await first.user.click(screen.getByRole("button", { name: "Execute" }));
+    await within(await screen.findByRole("region", { name: "Execution" })).findByText("Completed");
+    first.unmount();
+    // Half a minute later: the service has closed the execution, and the unit, which nobody watches, has let go of it.
+    closeEndedExecutions(db);
+    forgetExecution(db, wid);
+
+    await openEditor(wid);
+
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    expect(within(execution).getByRole("status")).toHaveTextContent("Completed");
+    expect(execution).toHaveTextContent(/Your last execution · ended /);
+    expect(await within(cardOf("Filter")).findByText("3 → 2 rows")).toBeInTheDocument();
+    expect(within(cardOf("Filter")).getByText("Completed")).toBeInTheDocument();
+    await waitFor(() => expect(resultChip("Result of Limit: 2 rows")).toBeInTheDocument());
+    const rows = await within(execution).findAllByRole("row");
+    expect(rows.map(row => row.textContent)).toEqual(["species stringmass integer", "Adelie3750", "Gentoo5000"]);
+    expect(execution).toHaveTextContent("2 rows · page 1 of 1");
+    // Nothing is under way on the unit, which can be asked to execute the workflow again.
+    expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+  });
+
+  it("is shown with no computing unit, its result a page at a time", async () => {
+    const { wid } = addPenguinWorkflow({ unit: false });
+    const rows = Array.from({ length: 45 }, (_, index) => ({ species: `Penguin ${index + 1}`, mass: 3000 + index }));
+    addExecutionRecord(db, { wid, ...completed, results: { limit: { columns: penguins.columns, rows } } });
+
+    const { user } = await openEditor(wid);
+
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText("45 rows · page 1 of 3")).toBeInTheDocument();
+    expect(within(execution).getByRole("cell", { name: "Penguin 20" })).toBeInTheDocument();
+    await user.click(within(execution).getByRole("button", { name: "Next" }));
+    expect(await within(execution).findByText("45 rows · page 2 of 3")).toBeInTheDocument();
+    expect(await within(execution).findByRole("cell", { name: "Penguin 21" })).toBeInTheDocument();
+    await user.click(resultChip("Result of Limit: 45 rows")!);
+    expect(within(execution).getByRole("combobox", { name: "Result of" })).toHaveTextContent("Limit");
+  });
+
+  it("opens on why it failed, with each operator that was still at work ended as it did", async () => {
+    const { wid } = addPenguinWorkflow();
+    addExecutionRecord(db, {
+      wid,
+      status: 4,
+      reason: "unit lost",
+      statistics: [sample("scan", 3, 0, 3), sample("filter", 1, 3, 1)],
+    });
+
+    await openEditor(wid);
+
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    expect(await within(execution).findByRole("alert")).toHaveTextContent("unit lost");
+    expect(within(execution).getByRole("tab", { name: "Errors (1)" })).toHaveAttribute("aria-selected", "true");
+    expect(await within(cardOf("Filter")).findByText("Failed")).toBeInTheDocument();
+    expect(within(cardOf("CSV File Scan")).getByText("Completed")).toBeInTheDocument();
+  });
+
+  it("still tells what each operator did once it keeps none of its results, and says that it keeps none", async () => {
+    const { wid } = addPenguinWorkflow();
+    // Its results went when they were a day old, or when its unit executed the workflow again.
+    addExecutionRecord(db, { wid, ...completed, results: {} });
+
+    await openEditor(wid);
+
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText("None of its results is kept")).toBeInTheDocument();
+    expect(await within(cardOf("Filter")).findByText("3 → 2 rows")).toBeInTheDocument();
+    expect(resultChip(/^Result of/)).not.toBeInTheDocument();
+  });
+
+  it("says that its results could not be read when the service that keeps them does not answer", async () => {
+    const { wid } = addPenguinWorkflow();
+    addExecutionRecord(db, { wid, ...completed });
+    server.use(http.get("/api/results/executions/:eid", () => new HttpResponse(null, { status: 503 })));
+
+    await openEditor(wid);
+
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText("Its results could not be read")).toBeInTheDocument();
+    expect(within(cardOf("Filter")).getByText("3 → 2 rows")).toBeInTheDocument();
+  });
+
+  it("says the same when the results it lists cannot be read, as when the lake does not answer", async () => {
+    const { wid } = addPenguinWorkflow();
+    addExecutionRecord(db, { wid, ...completed });
+    server.use(
+      http.get(
+        "/api/results/executions/:eid/operators/:operatorId/pages",
+        () => new HttpResponse(null, { status: 503 })
+      )
+    );
+
+    await openEditor(wid);
+
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText("Its results could not be read")).toBeInTheDocument();
+    expect(resultChip(/^Result of/)).not.toBeInTheDocument();
+  });
+
+  it("is the user's own: nothing is shown of an execution that someone else started", async () => {
+    const { wid } = addPenguinWorkflow({ grants: [{ uid: reader.uid, privilege: "WRITE" }] });
+    const theirs = addComputingUnit(db, { name: "Their unit", ownerUid: reader.uid });
+    addExecutionRecord(db, { wid, uid: reader.uid, cuid: theirs.cuid, ...completed });
+
+    const { queryClient } = await openEditor(wid);
+
+    await waitFor(() => expect(queryClient.getQueryState(["ownLatestExecution", wid, 0])?.status).toBe("success"));
+    expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
+    expect(within(cardOf("Filter")).queryByText("Completed")).not.toBeInTheDocument();
+  });
+
+  it("is not shown in place of an execution that the unit holds, while the unit has not named it yet", async () => {
+    const { wid } = addPenguinWorkflow();
+    addExecutionRecord(db, { wid, status: 4, reason: "unit lost" });
+    const first = await openEditor(wid);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
+    await first.user.click(screen.getByRole("button", { name: "Execute" }));
+    await within(await screen.findByRole("region", { name: "Execution" })).findByText("Completed");
+    first.unmount();
+    // A unit tells a socket that opens the state of no execution at once, and what it holds once it has read it.
+    db.unitReadsMs = 150;
+
+    // Within half a minute: the unit still holds what it executed, which the service has not closed yet.
+    const { queryClient } = await openEditor(wid);
+
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
+    expect(within(execution).getByRole("status")).toHaveTextContent("Completed");
+    expect(within(execution).queryByText(/Your last execution/)).not.toBeInTheDocument();
+    expect(within(execution).queryByRole("alert")).not.toBeInTheDocument();
+    // The record was never asked: the failed execution before this one would have shown until the unit named its own.
+    expect(askedFor(queryClient, ["ownLatestExecution", wid, 0])).toBe(false);
+  });
+
+  it("stays as it is while a socket that opens anew is told what the unit holds", async () => {
+    const sockets: { close: () => void }[] = [];
+    server.use(engine.addEventListener("connection", ({ client }) => void sockets.push(client)));
+    const { wid } = addPenguinWorkflow();
+    addExecutionRecord(db, { wid, status: 4, reason: "unit lost" });
+    const { user, queryClient } = await openEditor(wid);
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText(/Your last execution/)).toBeInTheDocument();
+    db.unitReadsMs = 150;
+
+    // The socket drops, and the one that opens three seconds later is told the state of no execution first.
+    sockets.splice(0).forEach(socket => socket.close());
+    await waitFor(() => expect(sockets).toHaveLength(1), { timeout: 6000 });
+
+    // The record is not put away meanwhile, and the unit, which holds none, leaves it where it is.
+    expect(within(execution).getByText(/Your last execution/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
+    expect(within(execution).getByText(/Your last execution/)).toBeInTheDocument();
+
+    // An execution the unit holds is not put away for the record either, when its socket opens anew.
+    await user.click(screen.getByRole("button", { name: "Execute" }));
+    await within(execution).findByText("Completed");
+    const executed = db.executionRecords.at(-1)!.eid;
+    sockets.splice(0).forEach(socket => socket.close());
+    await waitFor(() => expect(sockets).toHaveLength(1), { timeout: 6000 });
+    await waitFor(() => expect(within(execution).getByRole("status")).toHaveTextContent("Completed"));
+    expect(within(execution).queryByText(/Your last execution/)).not.toBeInTheDocument();
+    expect(askedFor(queryClient, ["ownLatestExecution", wid, executed])).toBe(false);
+  }, 20_000);
+
+  it("gives way to an execution that is started here", async () => {
+    const { wid } = addPenguinWorkflow();
+    addExecutionRecord(db, { wid, status: 4, reason: "unit lost" });
+    const { user } = await openEditor(wid);
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText(/Your last execution/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Execute" }));
+
+    await within(execution).findByText("Completed");
+    expect(within(execution).queryByText(/Your last execution/)).not.toBeInTheDocument();
+    expect(within(execution).queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(within(execution).getByRole("tab", { name: "Result" }));
+    expect(await within(execution).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
+  });
+
+  it("is none for a workflow the user has not executed, or whose execution no unit has started", async () => {
+    const { wid } = addPenguinWorkflow();
+    addExecutionRecord(db, { wid, status: 6 });
+
+    const { queryClient } = await openEditor(wid);
+
+    await waitFor(() => expect(queryClient.getQueryState(["ownLatestExecution", wid, 0])?.status).toBe("success"));
+    expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
   });
 });
 

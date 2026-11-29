@@ -64,6 +64,11 @@ export interface MockDb {
   clones: number[];
   /** How long an execution stays in "Running" before it completes. 0 completes it at once. */
   executionMs: number;
+  /**
+   * How long a unit takes to read what it holds before it tells it to a socket that opens, after the state of no
+   * execution, which it tells at once. A real unit takes a second or more; 0 tells it all at once.
+   */
+  unitReadsMs: number;
   /** Whether people may make their own accounts, and whether a code is emailed to them first. */
   signUp: { local: boolean; emailCode: boolean };
   /** The kinds of computing unit the deployment makes: a single-node one makes local units only. */
@@ -90,6 +95,7 @@ export const db: MockDb = {
   likes: [],
   clones: [],
   executionMs: 0,
+  unitReadsMs: 0,
   unitTypes: ["local"],
   signUp: { local: true, emailCode: false },
   warehouses: undefined,
@@ -112,6 +118,7 @@ export function resetMockApi(): void {
   db.likes = [];
   db.clones = [];
   db.executionMs = 0;
+  db.unitReadsMs = 0;
   db.unitTypes = ["local"];
   db.signUp = { local: true, emailCode: false };
   db.warehouses = undefined;

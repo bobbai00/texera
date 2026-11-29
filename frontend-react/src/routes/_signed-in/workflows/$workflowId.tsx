@@ -154,6 +154,7 @@ function WorkflowRoute() {
           <ExecutionPanel
             client={execution.client}
             snapshot={execution.snapshot}
+            recorded={execution.recorded}
             operatorNames={operatorNames}
             operatorId={selectedIds.at(0)}
             chosen={chosenResult}
