@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { autoLayoutWorkflow } from "./auto-layout";
+import { autoLayoutWorkflow, placeOperator } from "./auto-layout";
 import { WorkflowState } from "../workflow-state";
 import type { OperatorPredicate, OperatorLink } from "../../types/workflow";
 
@@ -159,5 +159,72 @@ describe("autoLayoutWorkflow", () => {
     expect(top.x).toBe(bottom.x);
     // ...but dagre separates them vertically by nodesep.
     expect(top.y).not.toBe(bottom.y);
+  });
+});
+
+describe("placeOperator", () => {
+  /** A workflow whose operators are where people put them. */
+  function arranged(places: Record<string, { x: number; y: number }>, links: [string, string][] = []) {
+    const state = new WorkflowState();
+    for (const [id, place] of Object.entries(places)) state.addOperator(makeOperator(id), place);
+    links.forEach(([from, to], index) => state.addLink(makeLink(`l${index}`, from, to)));
+    return state;
+  }
+  const placesOf = (state: WorkflowState) =>
+    Object.fromEntries(
+      state.getAllOperators().map(({ operatorID }) => [operatorID, state.getOperatorPosition(operatorID)])
+    );
+
+  test("puts the first operator of a workflow at its top left", () => {
+    const state = arranged({});
+    state.addOperator(makeOperator("op1"));
+
+    placeOperator(state, "op1");
+
+    expect(state.getOperatorPosition("op1")).toEqual({ x: 80, y: 80 });
+  });
+
+  test("puts an operator a column to the right of the one it reads from, level with it, and moves no other", () => {
+    const state = arranged({ scan: { x: 100, y: 240 }, other: { x: 900, y: 900 } });
+    state.addOperator(makeOperator("filter"));
+    state.addLink(makeLink("l", "scan", "filter"));
+
+    placeOperator(state, "filter");
+
+    expect(placesOf(state)).toEqual({
+      scan: { x: 100, y: 240 },
+      other: { x: 900, y: 900 },
+      filter: { x: 420, y: 240 },
+    });
+  });
+
+  test("puts an operator that reads from two between them, to the right of the one further right", () => {
+    const state = arranged({ model: { x: 80, y: 80 }, data: { x: 400, y: 432 } });
+    state.addOperator(makeOperator("apply"));
+    state.addLink(makeLink("l1", "model", "apply"));
+    state.addLink(makeLink("l2", "data", "apply"));
+
+    placeOperator(state, "apply");
+
+    expect(state.getOperatorPosition("apply")).toEqual({ x: 720, y: 256 });
+  });
+
+  test("goes below what is in its place already, as a second operator reading from the same one", () => {
+    const state = arranged({ scan: { x: 80, y: 80 }, first: { x: 400, y: 80 } }, [["scan", "first"]]);
+    state.addOperator(makeOperator("second"));
+    state.addLink(makeLink("l", "scan", "second"));
+
+    placeOperator(state, "second");
+
+    expect(state.getOperatorPosition("second")).toEqual({ x: 400, y: 256 });
+  });
+
+  test("puts an operator that reads from none under the others that read from none", () => {
+    const state = arranged({ scan: { x: 80, y: 80 }, filter: { x: 400, y: 80 } }, [["scan", "filter"]]);
+    state.addOperator(makeOperator("model"));
+
+    placeOperator(state, "model");
+
+    expect(state.getOperatorPosition("model")).toEqual({ x: 80, y: 256 });
   });
 });

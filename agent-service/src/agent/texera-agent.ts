@@ -47,13 +47,29 @@ import {
   TOOL_NAME_EXECUTE_OPERATOR,
   type ExecutionConfig,
 } from "./tools/workflow-execution-tools";
-import { assembleContext } from "./util/context-utils";
+import { assembleContext, informingTools } from "./util/context-utils";
+import { outsideTools } from "../mcp/mcp-tools";
+import { env } from "../config/env";
 import { compileWorkflowAsync, type WorkflowCompilationResponse } from "../api/compile-api";
 import { createLogger } from "../logger";
 import type { Logger } from "pino";
-import { isErrorResult } from "./tools/tools-utility";
+import { createErrorResult, isErrorResult } from "./tools/tools-utility";
+import { changeRoom, readRoom, roomsInUse, tellPresence } from "../api/room-api";
+import { listComputingUnits, warehouseFor } from "../api/resource-api";
+import type { WorkflowContent } from "../types/workflow";
+import { createConversationTools } from "./tools/conversation-tools";
+import { createResourceTools } from "./tools/resource-tools";
+import type { ResourceReference } from "../types/chat";
 
 const PERSIST_DEBOUNCE_MS = 500;
+
+/** What an agent that chooses its computing unit is told when it executes before it has chosen one. */
+const NO_COMPUTING_UNIT =
+  "No computing unit is chosen for this chat's executions. Call listComputingUnits, then choose one with " +
+  "useComputingUnit, or make one with createComputingUnit.";
+
+/** The tools that change the workflow, whose changes are made in its room where a deployment edits in rooms. */
+const WORKFLOW_CHANGING_TOOLS = new Set([TOOL_NAME_ADD_OPERATOR, TOOL_NAME_MODIFY_OPERATOR, TOOL_NAME_DELETE_OPERATOR]);
 
 export interface TexeraAgentConfig {
   model: LanguageModel;
@@ -63,6 +79,25 @@ export interface TexeraAgentConfig {
   systemPrompt?: string;
   /** JWT of the user the agent acts for, sent on backend calls that are not tied to a workflow. */
   userToken?: string;
+  /**
+   * Makes the model in the name of the user a turn is for, when several people talk to one agent: each turn then
+   * works with the token of whoever sent its message. Without it every turn works for the user the agent was made for.
+   */
+  modelFor?: (token: string) => LanguageModel;
+  /**
+   * Whether the agent talks with people in a chat that shows its questions and the datasets and models it finds:
+   * it may then ask the user to choose, and choose the computing unit it executes on.
+   */
+  conversational?: boolean;
+}
+
+/** Who a turn is for, when several people talk to one agent: the person whose message it answers. */
+export interface TurnOptions {
+  /** Their token: everything the turn does, it does in their name. */
+  token: string;
+  author: UserInfo;
+  /** The datasets and models they picked to go with their message. */
+  references?: ResourceReference[];
 }
 
 export interface AgentMessageResult {
@@ -102,6 +137,17 @@ export class TexeraAgent {
 
   private model: LanguageModel;
   private readonly userToken?: string;
+  private readonly modelFor?: (token: string) => LanguageModel;
+  private readonly conversational: boolean;
+  /**
+   * What the workflow's room held when the agent last read it, as the agent writes a workflow: what its next change
+   * is made from, so that only what the agent changed since is changed in the room.
+   */
+  private roomBase: WorkflowContent | undefined;
+  /** The computing unit each person's turns execute on, by their id, in a chat several people write in. */
+  private readonly unitOf = new Map<number, number>();
+  /** The tools the agent has from outside Texera, by name: those of the MCP servers the deployment names. */
+  private outside: Record<string, any> = {};
   private systemPrompt: string;
   private settings: AgentSettings;
 
@@ -137,6 +183,8 @@ export class TexeraAgent {
     this.createdAt = new Date();
     this.model = config.model;
     this.userToken = config.userToken;
+    this.modelFor = config.modelFor;
+    this.conversational = config.conversational ?? false;
     this.systemPrompt = config.systemPrompt || "";
     this.log = createLogger("TexeraAgent", { agentId: this.agentId });
 
@@ -171,6 +219,13 @@ export class TexeraAgent {
         await this.metadataStore.initializeFromBackend();
       }
 
+      // An agent in a chat also has the tools of the servers the deployment names, such as a search of the
+      // literature: what they answer is what the agent learned, so it is kept whole in what it reads at each step.
+      if (this.conversational) {
+        this.outside = (await outsideTools(env.AGENT_MCP_SERVERS, Object.keys(this.createTools()))).tools;
+        for (const name of Object.keys(this.outside)) informingTools.add(name);
+      }
+
       this.rebuildSystemPrompt();
 
       this.tools = this.createTools();
@@ -181,8 +236,68 @@ export class TexeraAgent {
   }
 
   private rebuildSystemPrompt(): void {
-    this.systemPrompt = buildSystemPrompt(this.metadataStore, this.settings.allowedOperatorTypes);
+    this.systemPrompt = buildSystemPrompt(this.metadataStore, this.settings.allowedOperatorTypes, {
+      conversational: this.conversational,
+      outsideTools: Object.keys(this.outside),
+    });
     this.settings.systemPrompt = this.systemPrompt;
+  }
+
+  /** What holds now besides the dataflow, for an agent that chooses where it executes: whether it has chosen. */
+  private situation(): string[] {
+    if (!this.conversational) return [];
+    const unit = this.delegateConfig?.computingUnitId;
+    return [
+      unit === undefined
+        ? "No computing unit is chosen for this chat's executions yet."
+        : `This chat's executions run on the computing unit with id ${unit}.`,
+    ];
+  }
+
+  /** Whether the agent edits the workflow in its room, where the people who have it open see each change at once. */
+  private get inRoom(): boolean {
+    return roomsInUse() && this.delegateConfig?.workflowId !== undefined;
+  }
+
+  /** Takes the workflow as its room holds it now, with what people changed since the agent last read it. */
+  private async readFromRoom(): Promise<void> {
+    const { userToken, workflowId } = this.delegateConfig!;
+    const { content } = await readRoom(userToken, workflowId);
+    this.workflowState.setWorkflowContent(content);
+    // As the agent writes a workflow, so that only what it changes from here differs from the base.
+    this.roomBase = this.workflowState.getWorkflowContent();
+  }
+
+  /**
+   * Makes in the room what the agent changed since it last read it, and takes back what the room holds then, with
+   * what people changed meanwhile.
+   */
+  private async writeToRoom(): Promise<void> {
+    const changed = this.workflowState.getWorkflowContent();
+    if (!this.roomBase || JSON.stringify(changed) === JSON.stringify(this.roomBase)) return;
+    const { userToken, workflowId } = this.delegateConfig!;
+    this.workflowState.setWorkflowContent(await changeRoom(userToken, workflowId, this.roomBase, changed));
+    this.roomBase = this.workflowState.getWorkflowContent();
+  }
+
+  /** Shows the people in the room where the agent is at work: on the operators it just added or changed. */
+  private async showInRoom(operatorIds: string[] = []): Promise<void> {
+    if (!this.inRoom) return;
+    const { userToken, workflowId } = this.delegateConfig!;
+    const last = operatorIds.at(-1);
+    const position = last === undefined ? undefined : this.workflowState.getOperatorPosition(last);
+    await tellPresence(userToken, workflowId, {
+      name: this.agentName,
+      selection: operatorIds,
+      // A little inside the operator's card, as a person's pointer would be on it.
+      ...(position && { pointer: { x: position.x + 40, y: position.y + 24 } }),
+    });
+  }
+
+  /** The agent is done in the room: it is no longer shown among the people there. */
+  private async leaveRoom(): Promise<void> {
+    if (!this.inRoom) return;
+    await tellPresence(this.delegateConfig!.userToken, this.delegateConfig!.workflowId, null);
   }
 
   private buildExecutionConfig(): ExecutionConfig | undefined {
@@ -212,6 +327,7 @@ export class TexeraAgent {
 
     const context: ToolContext = {
       metadataStore: this.metadataStore,
+      placeOnlyNew: this.conversational,
       settings: {
         maxOperatorResultCharLimit: this.settings.maxOperatorResultCharLimit,
         toolTimeoutMs: this.settings.toolTimeoutMs,
@@ -232,6 +348,33 @@ export class TexeraAgent {
         (opId, operatorInfo) => {
           this.workflowResultState.set(opId, this.head, operatorInfo);
         }
+      );
+    }
+
+    // What the agent finds and asks beyond the workflow, in a chat that shows it: the user's datasets and models,
+    // the computing units, and a question with its choices.
+    if (this.conversational) {
+      // Such an agent chooses where it executes: until it has, an execution is refused with what to do about it.
+      const execute = tools[TOOL_NAME_EXECUTE_OPERATOR];
+      if (execute) {
+        tools[TOOL_NAME_EXECUTE_OPERATOR] = {
+          ...execute,
+          execute: (args: unknown, options: unknown) =>
+            this.delegateConfig?.computingUnitId === undefined
+              ? createErrorResult(NO_COMPUTING_UNIT)
+              : execute.execute(args, options),
+        };
+      }
+      const token = () => this.delegateConfig?.userToken ?? this.userToken;
+      Object.assign(
+        tools,
+        createResourceTools({ token, workflowState: this.workflowState }),
+        createConversationTools({
+          token,
+          computingUnitId: () => this.delegateConfig?.computingUnitId,
+          useComputingUnit: computingUnitId => this.setDelegateComputingUnit(computingUnitId),
+        }),
+        this.outside
       );
     }
 
@@ -407,6 +550,16 @@ export class TexeraAgent {
   }
 
   async refreshWorkflowFromBackend(): Promise<void> {
+    // A workflow edited in a room is whatever the room holds now: people change it between the agent's turns.
+    if (this.inRoom) {
+      try {
+        await this.readFromRoom();
+      } catch (error) {
+        this.log.warn({ err: error }, "failed to read the workflow from its room");
+      }
+      return;
+    }
+
     // HEAD at a real step means the workflow is determined by that step's snapshot;
     // only reload from backend when HEAD is the initial sentinel.
     if (this.head !== INITIAL_STEP_ID) {
@@ -454,6 +607,34 @@ export class TexeraAgent {
     this.delegateConfig = { ...this.delegateConfig, warehouseId };
   }
 
+  /** Makes a computing unit the one the agent executes on from here on, as the user or the agent chose it. */
+  setDelegateComputingUnit(computingUnitId: number | undefined): void {
+    if (!this.delegateConfig || this.delegateConfig.computingUnitId === computingUnitId) {
+      return;
+    }
+    this.delegateConfig = { ...this.delegateConfig, computingUnitId };
+    // It is the choice of whoever the agent works for now: their next turns execute there too.
+    const uid = this.delegateConfig.userInfo?.uid;
+    if (uid !== undefined && computingUnitId !== undefined) this.unitOf.set(uid, computingUnitId);
+  }
+
+  /**
+   * The unit a person's turn executes on: the one chosen in a turn of theirs, or else the one the chat executed on
+   * last, if they may execute on it too, as on a unit that is shared with them. None when they have yet to choose:
+   * a unit is its owner's, so one person's choice is not another's.
+   */
+  private async unitFor({ token, author }: TurnOptions): Promise<number | undefined> {
+    const candidate = this.unitOf.get(author.uid) ?? this.delegateConfig?.computingUnitId;
+    if (candidate === undefined) return undefined;
+    try {
+      const units = await listComputingUnits(token);
+      return units.some(unit => unit.id === candidate && unit.status === "Running") ? candidate : undefined;
+    } catch (error) {
+      this.log.warn({ err: error }, "could not list the user's computing units");
+      return undefined;
+    }
+  }
+
   getDelegateConfig():
     | {
         userToken: string;
@@ -475,7 +656,9 @@ export class TexeraAgent {
     const subscription = new Subscription();
     const workflowChanged$ = this.workflowState.getWorkflowChangedStream();
 
-    if (this.delegateConfig?.workflowId && this.delegateConfig.userToken) {
+    // A workflow edited in a room is saved by the shared editing service, as each change is made there: saving it
+    // here as well would write over what people changed in the room meanwhile.
+    if (!this.inRoom && this.delegateConfig?.workflowId && this.delegateConfig.userToken) {
       const persistSubscription = workflowChanged$.pipe(debounceTime(PERSIST_DEBOUNCE_MS)).subscribe(async () => {
         if (!this.delegateConfig?.workflowId || !this.delegateConfig.userToken) {
           return;
@@ -503,19 +686,37 @@ export class TexeraAgent {
     this.workflowState.addSubscription(subscription);
   }
 
-  async sendMessage(userMessage: string, messageSource?: "chat" | "feedback"): Promise<AgentMessageResult> {
+  async sendMessage(
+    userMessage: string,
+    messageSource?: "chat" | "feedback",
+    turn?: TurnOptions
+  ): Promise<AgentMessageResult> {
     const messageId = `msg-${this.agentId}-${++this.messageCounter}-${Date.now()}`;
     let stepIndex = 0;
 
-    await this.refreshWorkflowFromBackend();
-
-    this.abortController = new AbortController();
-
+    // The agent is busy from here on: whoever asks its state meanwhile is told so. Whatever fails after this, the
+    // end of the turn makes it available again.
     this.state = AgentStateEnum.GENERATING;
-
+    this.abortController = new AbortController();
     this.currentMessageId = messageId;
 
     try {
+      // The turn is for whoever wrote the message: everything it does, it does in their name.
+      if (turn && this.delegateConfig) {
+        const computingUnitId = this.conversational ? await this.unitFor(turn) : this.delegateConfig.computingUnitId;
+        this.delegateConfig = { ...this.delegateConfig, userToken: turn.token, userInfo: turn.author, computingUnitId };
+        if (this.modelFor) this.model = this.modelFor(turn.token);
+      }
+      // Where each user's executions keep their results in a warehouse of theirs and their page named none, the
+      // agent executes into their first one.
+      if (this.conversational && this.delegateConfig && this.delegateConfig.warehouseId === undefined) {
+        const warehouseId = await warehouseFor(this.delegateConfig.userToken).catch(() => undefined);
+        this.delegateConfig = { ...this.delegateConfig, warehouseId };
+      }
+
+      await this.refreshWorkflowFromBackend();
+      void this.showInRoom();
+
       let beforeStepContent = this.workflowState.getWorkflowContent();
 
       const estimatedInputTokens = Math.ceil(userMessage.length / 4);
@@ -531,6 +732,8 @@ export class TexeraAgent {
         isBegin: true,
         isEnd: true,
         messageSource,
+        ...(turn && { author: turn.author }),
+        ...(turn?.references?.length && { references: turn.references }),
         beforeWorkflowContent: beforeStepContent,
         afterWorkflowContent: beforeStepContent,
         usage: {
@@ -555,7 +758,15 @@ export class TexeraAgent {
         tools: this.getEnabledTools(),
         temperature: 0.2,
         stopWhen: stepCountIs(this.settings.maxSteps),
-        prepareStep: async ({ stepNumber, messages: currentMessages }) => {
+        prepareStep: async () => {
+          // Each step starts from what the room holds: someone may have changed the workflow since the last one.
+          if (this.inRoom) {
+            try {
+              await this.readFromRoom();
+            } catch (error) {
+              this.log.warn({ err: error }, "failed to read the workflow from its room");
+            }
+          }
           let compilationResult: WorkflowCompilationResponse | null = null;
           if (this.workflowState.getAllOperators().length > 0) {
             try {
@@ -575,7 +786,8 @@ export class TexeraAgent {
             this.workflowState,
             this.getFormattedResultsForDAG(),
             false,
-            compilationResult
+            compilationResult,
+            this.situation()
           );
           lastPreparedMessages = processed;
           return { messages: processed };
@@ -611,6 +823,27 @@ export class TexeraAgent {
             }));
           const toolResultsByCallId = new Map(formattedToolResults.map(result => [result.toolCallId, result]));
 
+          // What the step changed is made in the room before anyone is told of the step. A change the room refuses,
+          // as one by a user who may only look at the workflow, is undone here, and the model is told so in place
+          // of the tool's own word that it was made.
+          let roomProblem: string | undefined;
+          if (this.inRoom) {
+            try {
+              await this.writeToRoom();
+            } catch (error) {
+              roomProblem = error instanceof Error ? error.message : String(error);
+              this.log.warn({ err: error }, "failed to change the workflow in its room");
+              if (this.roomBase) this.workflowState.setWorkflowContent(this.roomBase);
+              for (const call of toolCalls ?? []) {
+                const result = toolResultsByCallId.get(call.toolCallId);
+                if (result && !result.isError && WORKFLOW_CHANGING_TOOLS.has(call.toolName)) {
+                  result.output = createErrorResult(`The workflow was not changed: ${roomProblem}`);
+                  result.isError = true;
+                }
+              }
+            }
+          }
+
           const afterStepContent = this.workflowState.getWorkflowContent();
 
           const agentStepId = this.generateStepId();
@@ -641,8 +874,14 @@ export class TexeraAgent {
           this.addStep(agentStep);
           this.head = agentStepId;
 
+          const touched = this.getOperatorIdsFromStep(agentStep);
+          const touchedIds = [...touched.added, ...touched.modified];
+          if (touchedIds.length > 0) void this.showInRoom(touchedIds);
+
           const execConfig = this.buildExecutionConfig();
-          if (execConfig && toolCalls) {
+          // An agent that chooses its computing unit executes nothing before it has chosen one.
+          const unitChosen = !this.conversational || execConfig?.computingUnitId !== undefined;
+          if (execConfig && toolCalls && !roomProblem && unitChosen) {
             const EXECUTE_AFTER_TOOLS = new Set([TOOL_NAME_ADD_OPERATOR, TOOL_NAME_MODIFY_OPERATOR]);
 
             for (const tc of toolCalls) {
@@ -748,6 +987,7 @@ export class TexeraAgent {
       this.abortController = null;
       this.currentMessageId = undefined;
       this.state = AgentStateEnum.AVAILABLE;
+      void this.leaveRoom();
     }
   }
 

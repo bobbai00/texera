@@ -18,6 +18,7 @@
  */
 
 import type { WorkflowContent } from "./workflow";
+import type { ResourceReference } from "./chat";
 
 export enum AgentState {
   UNAVAILABLE = "UNAVAILABLE",
@@ -58,6 +59,10 @@ export interface ReActStep {
   usage?: TokenUsage;
   inputMessages?: any[];
   messageSource?: "chat" | "feedback";
+  /** Who wrote a user's message, in a chat that several people write in. */
+  author?: UserInfo;
+  /** The datasets and models its author picked to go with a user's message. */
+  references?: ResourceReference[];
   beforeWorkflowContent?: WorkflowContent;
   afterWorkflowContent?: WorkflowContent;
 }

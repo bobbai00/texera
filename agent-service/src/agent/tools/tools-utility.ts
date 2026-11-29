@@ -184,6 +184,26 @@ export function isErrorResult(output: unknown): boolean {
   return typeof output === "string" && output.startsWith("[ERROR]");
 }
 
+/**
+ * A tool's result that a chat shows as more than text, such as the datasets a search found, drawn as cards: `text` is
+ * what the model reads, and the rest is what the app draws from.
+ */
+export interface RichToolResult {
+  text: string;
+  [key: string]: unknown;
+}
+
+export function isRichToolResult(output: unknown): output is RichToolResult {
+  return typeof output === "object" && output !== null && typeof (output as RichToolResult).text === "string";
+}
+
+/** What the model reads of a tool's result. */
+export function toolResultText(output: unknown): string {
+  if (typeof output === "string") return output;
+  if (isRichToolResult(output)) return output.text;
+  return output === undefined ? "" : JSON.stringify(output);
+}
+
 function formatLinkDescription(sourceOperatorId: string, targetOperatorId: string): string {
   return `${sourceOperatorId} --> ${targetOperatorId}`;
 }

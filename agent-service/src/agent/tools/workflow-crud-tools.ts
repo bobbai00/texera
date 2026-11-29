@@ -20,7 +20,7 @@
 import { z } from "zod";
 import { tool } from "ai";
 import { WorkflowState } from "../workflow-state";
-import { autoLayoutWorkflow } from "../util/auto-layout";
+import { autoLayoutWorkflow, placeOperator } from "../util/auto-layout";
 import { WorkflowUtilService } from "../util/workflow-utils";
 import type { OperatorLink, PortDescription } from "../../types/workflow";
 import {
@@ -38,6 +38,11 @@ import {
 
 export interface ToolContext {
   metadataStore?: WorkflowSystemMetadata;
+  /**
+   * Whether an operator that is added is put on the canvas by itself, the others staying where they are, as on a
+   * workflow that people have open and arranged. Otherwise the whole workflow is laid out anew at each change.
+   */
+  placeOnlyNew?: boolean;
   settings?: {
     maxOperatorResultCharLimit?: number;
     toolTimeoutMs?: number;
@@ -204,7 +209,9 @@ Examples:
           createdLinkPairs.push({ source: link.source.operatorID, target: args.operatorId });
         }
 
-        autoLayoutWorkflow(workflowState);
+        // On a workflow people have open, only the new operator is placed: theirs stay where they put them.
+        if (context?.placeOnlyNew) placeOperator(workflowState, operator.operatorID);
+        else autoLayoutWorkflow(workflowState);
 
         const finalOperator = workflowState.getOperator(operator.operatorID) || operator;
         const numInputPorts = finalOperator.inputPorts.length;
@@ -309,7 +316,7 @@ Examples:
             createdLinkPairs.push({ source: link.source.operatorID, target: args.operatorId });
           }
 
-          autoLayoutWorkflow(workflowState);
+          if (!context?.placeOnlyNew) autoLayoutWorkflow(workflowState);
         }
 
         let resultMsg = formatModifyOperatorResult(

@@ -17,6 +17,7 @@
   "dependencies": {
     "@ai-sdk/openai": "4.0.118",
     "@elysiajs/cors": "1.4.3",
+    "@modelcontextprotocol/sdk": "1.29.0",
     "ai": "7.0.173",
     "ajv": "8.20.0",
     "dagre": "0.8.5",

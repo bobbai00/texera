@@ -33,6 +33,48 @@ const LAYOUT_CONFIG: dagre.GraphLabel = {
 const NODE_WIDTH = 200;
 const NODE_HEIGHT = 80;
 
+/**
+ * How far apart operators are put on a canvas that draws each as a card, with the datasets it reads above it and
+ * its results below: one column of cards from the next, and one row from the next.
+ */
+const CARD_COLUMN_GAP = 320;
+const CARD_ROW_GAP = 176;
+
+/**
+ * Puts one operator that was just added on the canvas, and leaves every other where it is, as on a workflow that
+ * people have open and arranged: a column to the right of the operators it reads from, level with them, and below
+ * whatever is there already; an operator that reads from none goes under the others that read from none.
+ */
+export function placeOperator(workflowState: WorkflowState, operatorId: string): void {
+  const others = workflowState
+    .getAllOperators()
+    .filter(operator => operator.operatorID !== operatorId)
+    .flatMap(operator => {
+      const position = workflowState.getOperatorPosition(operator.operatorID);
+      return position ? [{ id: operator.operatorID, ...position }] : [];
+    });
+  const links = workflowState.getAllLinks();
+  const sources = links
+    .filter(link => link.target.operatorID === operatorId)
+    .flatMap(link => others.filter(other => other.id === link.source.operatorID));
+  let x: number;
+  let y: number;
+  if (sources.length > 0) {
+    x = Math.max(...sources.map(source => source.x)) + CARD_COLUMN_GAP;
+    y = sources.reduce((sum, source) => sum + source.y, 0) / sources.length;
+  } else {
+    const fed = new Set(links.map(link => link.target.operatorID));
+    const roots = others.filter(other => !fed.has(other.id));
+    x = roots.length > 0 ? Math.min(...roots.map(root => root.x)) : 80;
+    y = roots.length > 0 ? Math.max(...roots.map(root => root.y)) + CARD_ROW_GAP : 80;
+  }
+  // Below whatever is in its place already.
+  const taken = (at: number) =>
+    others.some(other => Math.abs(other.x - x) < CARD_COLUMN_GAP / 2 && Math.abs(other.y - at) < CARD_ROW_GAP);
+  while (taken(y)) y += CARD_ROW_GAP;
+  workflowState.updateOperatorPosition(operatorId, { x: Math.round(x), y: Math.round(y) });
+}
+
 export function autoLayoutWorkflow(workflowState: WorkflowState): void {
   const operators = workflowState.getAllOperators();
   const links = workflowState.getAllLinks();

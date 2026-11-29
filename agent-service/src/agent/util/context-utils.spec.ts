@@ -307,3 +307,119 @@ describe("assembleContext — dataflow serialization", () => {
     expect(content).toContain("Compilation Error: attribute x not found");
   });
 });
+
+describe("assembleContext — a chat that people write in", () => {
+  const alice = { uid: 3, name: "Alice Liddell", email: "alice@example.com", role: "REGULAR" };
+
+  test("says whose each request is, and what they picked to go with it", () => {
+    const request: ReActStep = {
+      ...step("m1", "user", 0, "Apply this model to this dataset", true),
+      author: alice,
+      references: [
+        {
+          kind: "model",
+          id: 1,
+          name: "Onset-risk",
+          ownerEmail: "alice@example.com",
+          path: "/model/alice@example.com/Onset-risk/v1 - fitted",
+        },
+        { kind: "dataset", id: 2, name: "Cohort", ownerEmail: "bob@example.com" },
+      ],
+    };
+
+    const content = contentOf(assembleContext([request], new WorkflowState(), new Map()));
+
+    expect(content).toContain("### User request (from Alice Liddell)\n\nApply this model to this dataset");
+    expect(content).toContain(
+      "Picked to go with this message:\n" +
+        "- model Onset-risk (owner: alice@example.com), newest version: /model/alice@example.com/Onset-risk/v1 - fitted\n" +
+        "- dataset Cohort (owner: bob@example.com)"
+    );
+  });
+
+  test("keeps the whole of what a tool that finds or reads something said, with what it was asked, up to a length", () => {
+    const listing = "2 models:\n- Onset-risk\n  Who develops diabetes\n- Readmission-risk";
+    const long = `header\n${"x".repeat(9000)}`;
+    const found: ReActStep = {
+      ...step("m1", "agent", 1, "", false),
+      toolCalls: [
+        { toolName: "listResources", toolCallId: "c1", input: { kind: "model" } },
+        { toolName: "readFile", toolCallId: "c2", input: { path: "/dataset/a/b/v1/big.csv" } },
+      ],
+      toolResults: [
+        { toolCallId: "c1", output: { text: listing, resources: [{ name: "Onset-risk" }] } },
+        { toolCallId: "c2", output: long },
+      ],
+    };
+
+    const content = contentOf(
+      assembleContext([step("m1", "user", 0, "What is there?", true), found], new WorkflowState(), new Map())
+    );
+
+    expect(content).toContain(
+      '- listResources (succeeded)\n  - Input: {"kind":"model"}\n  - Output:\n    2 models:\n    - Onset-risk\n      Who develops diabetes'
+    );
+    // What the chat draws from, such as the cards' data, is not the model's to read.
+    expect(content).not.toContain("resources");
+    expect(content).toContain("… (cut here: ask again for more)");
+    expect(content).not.toContain("x".repeat(8100));
+  });
+
+  test("keeps less of it once the task is done", () => {
+    const found: ReActStep = {
+      ...step("m1", "agent", 1, "There are many.", true),
+      toolCalls: [{ toolName: "readFile", toolCallId: "c1", input: { path: "/dataset/a/b/v1/big.csv" } }],
+      toolResults: [{ toolCallId: "c1", output: "y".repeat(5000) }],
+    };
+
+    const content = contentOf(
+      assembleContext([step("m1", "user", 0, "What is in it?", true), found], new WorkflowState(), new Map())
+    );
+
+    expect(content).toContain("y".repeat(1500));
+    expect(content).not.toContain("y".repeat(1501));
+  });
+
+  test("tells a question the agent asked as asked, with its choices, not as a call that failed", () => {
+    const asked: ReActStep = {
+      ...step("m1", "agent", 1, "", true),
+      toolCalls: [
+        {
+          toolName: "askUser",
+          toolCallId: "c1",
+          input: {
+            question: "Where should this run?",
+            options: [{ label: "Local unit" }, { label: "A new Small unit" }],
+          },
+        },
+      ],
+      toolResults: [],
+    };
+
+    const content = contentOf(
+      assembleContext(
+        [step("m1", "user", 0, "Build it", true), asked, step("m2", "user", 0, "Local unit", true)],
+        new WorkflowState(),
+        new Map()
+      )
+    );
+
+    expect(content).toContain(
+      "- askUser (asked; the person's answer is the next request)\n" +
+        "  - Question: Where should this run?\n" +
+        "  - Choices: Local unit | A new Small unit"
+    );
+    expect(content).not.toContain("askUser (failed)");
+    expect(content).toContain("# Ongoing Task\n## Task (ongoing)\n\n### User request\n\nLocal unit");
+  });
+
+  test("says last what holds now besides the dataflow", () => {
+    const content = contentOf(
+      assembleContext([step("m1", "user", 0, "Run it", true)], new WorkflowState(), new Map(), false, null, [
+        "No computing unit is chosen for this chat's executions yet.",
+      ])
+    );
+
+    expect(content.trimEnd()).toEndWith("# Now\n- No computing unit is chosen for this chat's executions yet.");
+  });
+});

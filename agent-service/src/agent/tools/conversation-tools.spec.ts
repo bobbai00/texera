@@ -1,0 +1,158 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+  createConversationTools,
+  TOOL_NAME_ASK_USER,
+  TOOL_NAME_CREATE_COMPUTING_UNIT,
+  TOOL_NAME_LIST_COMPUTING_UNITS,
+  TOOL_NAME_USE_COMPUTING_UNIT,
+} from "./conversation-tools";
+import type { RichToolResult } from "./tools-utility";
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const unit = (cuid: number, name: string, status: string, type = "local", resource = "{}") => ({
+  computingUnit: { cuid, name, type, resource },
+  status,
+  isOwner: true,
+});
+
+/** The computing unit service of a deployment: what units the user has, and what kinds it makes. */
+function unitService(units: unknown[], types: string[] = ["local"]) {
+  const created: Record<string, unknown>[] = [];
+  spyOn(globalThis, "fetch").mockImplementation((async (url: URL | string, init: RequestInit = {}) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/api/computing-unit") return json(units);
+    if (path === "/api/computing-unit/types") return json({ typeOptions: types });
+    if (path === "/api/computing-unit/limits") {
+      return json({ cpuLimitOptions: ["1", "2", "4"], memoryLimitOptions: ["2Gi", "4Gi", "8Gi"] });
+    }
+    if (path === "/api/computing-unit/create") {
+      const asked = JSON.parse(init.body as string) as Record<string, unknown>;
+      created.push(asked);
+      return json(
+        unit(12, String(asked.name), types.includes("kubernetes") ? "Pending" : "Running", String(asked.unitType))
+      );
+    }
+    return new Response("no such route", { status: 404 });
+  }) as any);
+  return created;
+}
+
+let chosen: number | undefined;
+const tools = createConversationTools({
+  token: () => "tok-123",
+  computingUnitId: () => chosen,
+  useComputingUnit: id => (chosen = id),
+});
+const run = (name: string, input: Record<string, unknown> = {}) =>
+  (tools as unknown as Record<string, { execute: (input: any, options: any) => Promise<RichToolResult | string> }>)[
+    name
+  ].execute(input, {});
+
+beforeEach(() => {
+  chosen = undefined;
+});
+afterEach(() => {
+  mock.restore();
+});
+
+describe("askUser", () => {
+  test("is not run by the agent: calling it ends the answer, and the person's choice is their next message", () => {
+    expect((tools[TOOL_NAME_ASK_USER] as { execute?: unknown }).execute).toBeUndefined();
+  });
+});
+
+describe("listComputingUnits", () => {
+  test("lists the user's units with their status, and marks the one executions run on", async () => {
+    unitService([unit(4, "Local unit", "Running"), unit(9, "Other", "Pending")]);
+    chosen = 4;
+
+    const result = (await run(TOOL_NAME_LIST_COMPUTING_UNITS)) as RichToolResult;
+
+    expect(result.text).toContain("2 computing units:");
+    expect(result.text).toContain("- Local unit (id 4): Running <- the one executions run on now");
+    expect(result.text).toContain("- Other (id 9): Pending");
+    expect(result.text).toContain("it runs on this deployment's own engine");
+    expect(result.units).toHaveLength(2);
+  });
+
+  test("says that a new unit comes in sizes where the deployment makes units of its own", async () => {
+    unitService([], ["kubernetes"]);
+
+    const result = (await run(TOOL_NAME_LIST_COMPUTING_UNITS)) as RichToolResult;
+
+    expect(result.text).toContain("The user has no computing unit.");
+    expect(result.text).toContain("A new unit can be made in one of these sizes: Small, Medium, Large.");
+  });
+});
+
+describe("useComputingUnit", () => {
+  test("makes a running unit the one the chat's executions run on", async () => {
+    unitService([unit(4, "Local unit", "Running")]);
+
+    const result = (await run(TOOL_NAME_USE_COMPUTING_UNIT, { computingUnitId: 4 })) as RichToolResult;
+
+    expect(result.text).toBe("Executions now run on Local unit (id 4).");
+    expect(chosen).toBe(4);
+  });
+
+  test("refuses a unit that is not running, and one the user does not have", async () => {
+    unitService([unit(9, "Other", "Pending")]);
+
+    expect(await run(TOOL_NAME_USE_COMPUTING_UNIT, { computingUnitId: 9 })).toBe(
+      "[ERROR] Other is Pending, not Running: nothing can be executed on it yet."
+    );
+    expect(await run(TOOL_NAME_USE_COMPUTING_UNIT, { computingUnitId: 5 })).toBe(
+      "[ERROR] The user has no computing unit with id 5."
+    );
+    expect(chosen).toBeUndefined();
+  });
+});
+
+describe("createComputingUnit", () => {
+  test("makes a unit that shares the deployment's engine, and chooses it, since it is running at once", async () => {
+    const created = unitService([]);
+
+    const result = (await run(TOOL_NAME_CREATE_COMPUTING_UNIT, { name: "My unit" })) as RichToolResult;
+
+    expect(created[0]).toMatchObject({ unitType: "local", name: "My unit", cpuLimit: "NaN" });
+    expect(result.text).toBe("Made My unit (id 12). It is Running, and executions now run on it.");
+    expect(chosen).toBe(12);
+  });
+
+  test("makes a cluster's unit of the size asked for, which is chosen only once it runs", async () => {
+    const created = unitService([], ["kubernetes"]);
+
+    const large = (await run(TOOL_NAME_CREATE_COMPUTING_UNIT, { name: "Large unit", size: "Large" })) as RichToolResult;
+    await run(TOOL_NAME_CREATE_COMPUTING_UNIT, { name: "Medium unit", size: "Medium" });
+    await run(TOOL_NAME_CREATE_COMPUTING_UNIT, { name: "Small unit" });
+
+    expect(created.map(each => [each.cpuLimit, each.memoryLimit])).toEqual([
+      ["4", "8Gi"],
+      ["2", "4Gi"],
+      ["1", "2Gi"],
+    ]);
+    expect(large.text).toContain(
+      "It is Pending: choose it with useComputingUnit once listComputingUnits says it is Running."
+    );
+    expect(chosen).toBeUndefined();
+  });
+});

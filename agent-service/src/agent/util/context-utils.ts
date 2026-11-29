@@ -28,15 +28,31 @@ import type { ReActStep } from "../../types/agent";
 import type { WorkflowCompilationResponse, WorkflowFatalError } from "../../api/compile-api";
 import { extractOperatorInputPortSchemaMap } from "./workflow-utils";
 import { createLogger } from "../../logger";
+import { RESOURCE_TOOL_NAMES } from "../tools/resource-tools";
+import { CONVERSATION_TOOL_NAMES, TOOL_NAME_ASK_USER } from "../tools/conversation-tools";
+import { toolResultText } from "../tools/tools-utility";
 
 const log = createLogger("ContextAssembler");
 
+/**
+ * The tools whose results are what the agent learned: it reads them whole again, not only their first line. The
+ * tools an agent has from outside, such as a search of the literature, are added as they are found.
+ */
+export const informingTools = new Set<string>([...RESOURCE_TOOL_NAMES, ...CONVERSATION_TOOL_NAMES]);
+/** How much of such a result is kept: of the task under way, and of a task that is done. */
+const INFORMING_OUTPUT_LIMIT = { ongoing: 8000, completed: 1500 };
+
+/**
+ * @param situation what holds now besides the dataflow, each in a sentence, such as the computing unit that
+ *                  executions run on: told last, under its own heading
+ */
 export function assembleContext(
   visibleSteps: ReActStep[],
   workflowState: WorkflowState,
   operatorExecutionResults: Map<string, string>,
   useRedact: boolean = false,
-  compilationResult?: WorkflowCompilationResponse | null
+  compilationResult?: WorkflowCompilationResponse | null,
+  situation: string[] = []
 ): ModelMessage[] {
   const messageIds: string[] = [];
   const stepsByMessage = new Map<string, ReActStep[]>();
@@ -86,6 +102,12 @@ export function assembleContext(
     sections.push(dagSection);
   }
 
+  if (situation.length > 0) {
+    sections.push("");
+    sections.push("# Now");
+    sections.push(...situation.map(each => `- ${each}`));
+  }
+
   const content = sections.join("\n");
 
   log.debug(
@@ -110,9 +132,20 @@ function serializeTask(steps: ReActStep[], status: "completed" | "ongoing"): str
   const assistantSteps = steps.filter(s => s.role === "agent");
 
   if (userStep) {
-    lines.push("### User request");
+    // In a chat several people write in, each request says whose it is.
+    lines.push(userStep.author ? `### User request (from ${userStep.author.name})` : "### User request");
     lines.push("");
     lines.push(userStep.content);
+    if (userStep.references && userStep.references.length > 0) {
+      lines.push("");
+      lines.push("Picked to go with this message:");
+      for (const reference of userStep.references) {
+        lines.push(
+          `- ${reference.kind} ${reference.name} (owner: ${reference.ownerEmail})` +
+            (reference.path ? `, newest version: ${reference.path}` : "")
+        );
+      }
+    }
     lines.push("");
   }
 
@@ -125,9 +158,21 @@ function serializeTask(steps: ReActStep[], status: "completed" | "ongoing"): str
       const toolResultsByCallId = new Map(step.toolResults?.map(result => [result.toolCallId, result]));
       for (const tc of step.toolCalls) {
         const tr = toolResultsByCallId.get(tc.toolCallId);
+        if (tc.toolName === TOOL_NAME_ASK_USER) {
+          // A question is not run: it ended the answer, and what the person picked is the next request.
+          lines.push(`- ${tc.toolName} (asked; the person's answer is the next request)`);
+          lines.push(...serializeQuestion(tc.input));
+          continue;
+        }
         const statusAttr = !tr || tr.isError ? "failed" : "succeeded";
         lines.push(`- ${tc.toolName} (${statusAttr})`);
-        lines.push(...serializeToolCallDetails(tc.input, tr));
+        lines.push(
+          ...serializeToolCallDetails(
+            tc.input,
+            tr,
+            informingTools.has(tc.toolName) ? INFORMING_OUTPUT_LIMIT[status] : undefined
+          )
+        );
       }
     }
     lines.push("");
@@ -136,23 +181,45 @@ function serializeTask(steps: ReActStep[], status: "completed" | "ongoing"): str
   return lines.join("\n").trimEnd();
 }
 
+/** The question the agent asked a person, with the choices it gave. */
+function serializeQuestion(input: any): string[] {
+  const lines: string[] = [];
+  if (typeof input?.question === "string") lines.push(`  - Question: ${input.question}`);
+  const labels = Array.isArray(input?.options) ? input.options.map((option: any) => option?.label).filter(Boolean) : [];
+  if (labels.length > 0) lines.push(`  - Choices: ${labels.join(" | ")}`);
+  return lines;
+}
+
 /**
  * The `Summary` / `Output` / `Error` lines under a past tool call, in the layout the system prompt
  * describes. Output keeps only its first line: an operator's data is already in the dataflow
  * section, and the first line is the tool's one-line result. An error is kept whole, since it is
  * what the model needs to avoid repeating the call.
  */
-function serializeToolCallDetails(input: any, result: { output: any; isError?: boolean } | undefined): string[] {
+function serializeToolCallDetails(
+  input: any,
+  result: { output: any; isError?: boolean } | undefined,
+  wholeUpTo?: number
+): string[] {
   const lines: string[] = [];
   if (typeof input?.summary === "string" && input.summary) {
     lines.push(`  - Summary: ${input.summary}`);
   }
+  // What a tool that finds or reads something was asked is how its result is read: which kind, which file.
+  if (wholeUpTo !== undefined && input && Object.keys(input).length > 0) {
+    lines.push(`  - Input: ${JSON.stringify(input)}`);
+  }
   if (!result) return lines;
-  const text = typeof result.output === "string" ? result.output : JSON.stringify(result.output);
-  if (text === undefined || text === "") return lines;
+  const text = toolResultText(result.output);
+  if (text === "") return lines;
   if (result.isError) {
     lines.push("  - Error:");
     lines.push(...text.split("\n").map(line => `    ${line}`));
+  } else if (wholeUpTo !== undefined) {
+    // The result of a tool that finds or reads something is what the agent learned: it is kept, up to a length.
+    const kept = text.length > wholeUpTo ? `${text.slice(0, wholeUpTo)}\n… (cut here: ask again for more)` : text;
+    lines.push("  - Output:");
+    lines.push(...kept.split("\n").map(line => `    ${line}`));
   } else {
     lines.push(`  - Output: ${text.split("\n")[0]}`);
   }

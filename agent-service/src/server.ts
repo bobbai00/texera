@@ -27,6 +27,7 @@ import { retrieveWorkflow } from "./api/workflow-api";
 import { WorkflowSystemMetadata } from "./agent/util/workflow-system-metadata";
 import { env } from "./config/env";
 import { createLogger } from "./logger";
+import { chatSocket, chatsPath, chatsRouter } from "./chat/chat-routes";
 
 const log = createLogger("Server");
 const wsLog = createLogger("WS");
@@ -435,7 +436,9 @@ export function buildApp() {
           timestamp: new Date().toISOString(),
         }))
         .use(agentsRouter)
+        .use(chatsRouter)
     )
+    .ws(`${env.API_PREFIX}${chatsPath}/:id/socket`, chatSocket as any)
     .ws(`${env.API_PREFIX}/agents/:id/react`, {
       open(ws) {
         const agentId = (ws.data as any).params?.id;
