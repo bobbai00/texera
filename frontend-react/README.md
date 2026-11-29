@@ -73,6 +73,7 @@ frontend-react/
     ├── features/       # one folder per feature: its backend calls and its components
     │   ├── workflow/   #   the editor: canvas, cards, chips, menu, comments, code, history, who else is there
     │   ├── execution/  #   executing a workflow: unit, controls, results, console, errors, past executions
+    │   ├── agent/      #   the workflow's chat with the agent: its socket, turns, cards, questions, what is picked
     │   ├── computing-unit/  # the user's computing units, and making one
     │   ├── hub/        #   what is public: the lists, a public workflow, likes and copies
     │   ├── admin/      #   users, executions, computing units and settings of the deployment
@@ -115,12 +116,17 @@ default, from the computing unit to the agent and Jupyter. A
 front serves this app at `/alpha/` and the shared editing service, and hands everything else to the deployment's own
 gateway (Envoy), which checks who may reach the computing unit before it passes the unit's socket on, as every
 deployment does. `IMAGE_REGISTRY` and `IMAGE_TAG` choose Texera's images, as they do for `bin/single-node`. The
-agent service is built from the checkout, as the shared editing service is. Its model calls go through LiteLLM, which
-takes the key of the model `bin/single-node/litellm-config.yaml` lists from the environment `yarn stack:up` runs in:
-`ANTHROPIC_API_KEY`. Set `TEXERA_GATEWAY`, for the dev server and for the shared editing service alike, to use
-another gateway, or `TEXERA_LOCAL_DEV=1` to use the services of a `bin/local-dev.sh` stack. `REACT_GATEWAY_PORT`,
-`REACT_S3_PORT` and `REACT_JUPYTER_PORT` move the test backend from ports 18080, 19000 and 19100 (the browser
-reaches the object store and Jupyter directly); then point `TEXERA_GATEWAY` and `E2E_GATEWAY` at the new gateway.
+agent service is built from the checkout, as the shared editing service is, and is told where that service is
+(`SHARED_EDITING_ENDPOINT`), so that it edits workflows in their rooms. Its model calls go through LiteLLM, which
+takes the key of its models from the environment `yarn stack:up` runs in: `ANTHROPIC_API_KEY`. The stack lists two
+models (`e2e/stack/litellm-config.yaml`): the one single-node lists, and a stronger one, which a workflow's chat uses
+unless another is picked. The stack also runs the Bio MCP service (`bio-mcp-service/`), whose tools the agent has
+besides its own (`AGENT_MCP_SERVERS`): it searches PubMed over the internet.
+
+Set `TEXERA_GATEWAY`, for the dev server and for the shared editing service alike, to use another gateway, or
+`TEXERA_LOCAL_DEV=1` to use the services of a `bin/local-dev.sh` stack. `REACT_GATEWAY_PORT`, `REACT_S3_PORT` and
+`REACT_JUPYTER_PORT` move the test backend from ports 18080, 19000 and 19100 (the browser reaches the object store
+and Jupyter directly); then point `TEXERA_GATEWAY` and `E2E_GATEWAY` at the new gateway.
 
 ## The Canvas
 
@@ -156,10 +162,18 @@ leaves, in the name of whoever changed the workflow last. So no browser loads or
 may only view a workflow cannot change it, whatever their browser sends. The layout of the Yjs document is in
 `src/lib/workflow/document.ts`, which the app and the service both use.
 
-The room is the only writer that knows of the others. What the agent, the Angular app or anything else saves through
-the Dashboard Service while the room is open is not seen in the room, and the room's next save writes over it: the
-save after the next change made in the room. A room in which nothing was changed since it was filled or saved is let
-go without being saved.
+The room is the only writer that knows of the others. What the Angular app or anything else saves through the
+Dashboard Service while the room is open is not seen in the room, and the room's next save writes over it: the save
+after the next change made in the room. A room in which nothing was changed since it was filled or saved is let go
+without being saved.
+
+Someone who is not in the room changes the workflow through the rooms' API, as the agent does
+(`shared-editing-service/room-api.ts`, on the service's own port, as the user whose token is presented): it reads
+what the room holds, saved or not, and gives back what it read with what it made of it. The service makes only the
+difference in the room (`applyChanges` in `src/lib/workflow/document.ts`), so what someone changed meanwhile stays,
+everyone sees the change at once, and it is saved before the call returns. A room nobody is in is opened for it and
+let go of again. While it works, the agent also shows itself among the people in the room, with what it selected
+and where it points, through the room's own presence.
 
 Each time the service fills a room from the saved workflow, the room starts a lineage. Two documents filled from
 the same saved workflow are two histories to Yjs, and bringing them together would keep one or the other by chance,
@@ -186,6 +200,33 @@ it, link it and type in its code, which is shared text. A hold stops changing, n
 people in the app only: the service takes every change, and undo, redo and restoring a version do not look at holds.
 Someone who may only view the workflow, or who looks at a version, holds nothing.
 
+## The Agent
+
+The editor's **Agent** panel is the workflow's chat with the agent (`src/features/agent/`, and `agent-service/src/chat`
+on the other side). A chat belongs to a workflow: everyone who may open the workflow reads it and writes in it, and
+everyone who has it open sees each message and each step of the answer as it comes, over one socket per chat. The
+agent answers one message at a time, in the name of whoever wrote it: with their token it finds their datasets and
+models, changes the workflow in its room, and executes it on a computing unit of theirs. The Agent Service keeps
+chats in memory, so they are gone when it restarts.
+
+1. **Cards.** The datasets and models the agent found are drawn as cards under its answer: those the answer names, or
+   all it found. A card's **+** picks it to go with the next message, so that "this model" is that one. What is
+   picked stands above the message box, and a message that was sent says what went with it.
+2. **A file.** The paperclip brings a file: it becomes a private dataset of the user's, named after the file
+   (`src/features/dataset/file-dataset.ts`), and is picked. The agent gives it a name and a description when the user
+   asks to keep it, and the workflow goes on reading it by its new name.
+3. **Questions.** Where a choice is the person's, such as which of several computing units to execute on, the agent's
+   answer ends on a question with its choices. Picking one says it in the chat, as their next message.
+4. **What it did** is told a line a step while it works, and folds into one line once it has answered.
+5. **The canvas follows it.** While the agent works it is in the room, and the editor follows it as it would a person
+   (`guide` in `workflow-editor.tsx`): each operator is brought into view as it is added. Doing anything on the canvas
+   stops following, until the agent comes anew.
+6. **The execution on the page** is the agent's, since the page executes on the unit the chat chose when that unit is
+   one of the user's own.
+
+The page wires the three features together (`src/routes/_signed-in/workflows/$workflowId.tsx`): the chat is told the
+warehouse the page chose, tells the page the unit the agent chose, and is given the way to make a dataset of a file.
+
 ## A Workflow's History
 
 The backend keeps a workflow as it is saved now, and for each save a JSON patch back to the save before it. The
@@ -208,8 +249,9 @@ everyone, changing only what differs, and undone in one step.
 
 The story and end-to-end tests use the installed Google Chrome. The end-to-end tests run each user task on this app
 (the Playwright project `react`) and on the Angular app (`angular`), so the two are held to the same behavior;
-`yarn test:e2e --project=react` runs one of them. `E2E_GATEWAY` points the tests at another gateway, and
-`E2E_REACT_URL` at this app on a dev server, such as `http://localhost:5173/alpha/`.
+`yarn test:e2e --project=react` runs one of them. A third project, `demo`, is one long scenario on this app, which
+runs once the other two are over. `E2E_GATEWAY` points the tests at another gateway, and `E2E_REACT_URL` at this app
+on a dev server, such as `http://localhost:5173/alpha/`.
 
 The stories of the workflow canvas and of the editor draw them from literal data, the editor on a workflow of its own
 that enters no room, and check in Chrome what jsdom cannot see: where cards and chips are drawn, what is seen, and
@@ -230,16 +272,32 @@ TEXERA_GATEWAY=http://127.0.0.1:8080 yarn dev
 E2E_GATEWAY=http://127.0.0.1:8080 E2E_REACT_URL=http://localhost:5173/alpha/ yarn playwright test e2e/workflow e2e/compute e2e/hub --project=react
 ```
 
-The tests in `e2e/ai/` need a real model. They ask the agent to build a workflow that reads a dataset's file and to
-execute it, to change one of its operators after the user's feedback on that operator, and to write a Python UDF;
-and they have the notebook migration tool make a workflow of a Jupyter notebook, which then shows beside it in
-Jupyter. They check what was saved and executed, in this app too. The agent's chat and the tool are in the Angular
-app only, so the tests drive them there, one after another. Start the backend with `ANTHROPIC_API_KEY` set and run
-the tests with it set too, or they are skipped. Each test costs a few cents of the model's use.
+The tests in `e2e/ai/` need a real model. Start the backend with `ANTHROPIC_API_KEY` set and run the tests with it
+set too, or they are skipped.
+
+1. `agent.spec.ts` and `notebook-to-workflow.spec.ts` drive the Angular app, which has its own chat with the agent and
+   the notebook migration tool: the agent builds a workflow that reads a dataset's file and executes it, changes an
+   operator after the user's feedback on it, and writes a Python UDF; and the tool makes a workflow of a Jupyter
+   notebook, which then shows beside it in Jupyter. They check what was saved and executed, in this app too. Each
+   costs a few cents of the model's use.
+2. `diabetes-demo.spec.ts` is the demo of `bin/texera-2-0/examples/diabetes`, in this app's Agent panel, in two
+   stories. In the first, in two browsers, the agent finds the team's models and data, builds and executes the
+   workflow that applies one to the other while the canvas shows it, and a second person finds the chat, asks, and
+   adds an operator. In the second, a file is brought to the chat: the agent applies the model that fits it, says
+   what is published, from PubMed, and keeps the file as a dataset. It needs the demo's data, which that folder's
+   `load.py` loads, and skips itself without it. It takes about eight minutes and the stronger model. It is the
+   project `demo`, which waits for the other tests: its agent executes one workflow after another on the one engine,
+   and beside it the other tests' executions outlast their waits.
 
 ```bash
 ANTHROPIC_API_KEY=<key> yarn stack:up
-ANTHROPIC_API_KEY=<key> yarn test:e2e --project=react
+ANTHROPIC_API_KEY=<key> yarn test:e2e
+```
+
+The demo alone, without the tests it waits for:
+
+```bash
+ANTHROPIC_API_KEY=<key> yarn playwright test --project=demo --no-deps
 ```
 
 The Angular app under test is the build inside the Dashboard Service image, not the code in `frontend/`, and
