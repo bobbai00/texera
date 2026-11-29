@@ -22,6 +22,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useSession } from "@/app/use-session";
 import { FullPageShell } from "@/components/layout/shell";
+import { AgentPanel } from "@/features/agent/components/agent-panel";
+import { agentName, type ResourceReference } from "@/features/agent/protocol";
+import { createDatasetOfFile } from "@/features/dataset/file-dataset";
 import { DatasetFilePicker, DatasetVersionPicker } from "@/features/dataset/components/dataset-path-picker";
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
@@ -32,6 +35,7 @@ import { operatorMetadataQuery, workflowQuery } from "@/features/workflow/api";
 import { WorkflowEditor } from "@/features/workflow/components/workflow-editor";
 import { operatorName } from "@/features/workflow/operator-name";
 import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
+import { resourcePath } from "@/lib/resource-path";
 
 export const Route = createFileRoute("/_signed-in/workflows/$workflowId")({
   params: {
@@ -57,6 +61,25 @@ export const Route = createFileRoute("/_signed-in/workflows/$workflowId")({
 // An operator that reads a file is given one of a dataset's: the editor gets the way to pick it from datasets.
 const propertyControls = { datasetFile: DatasetFilePicker, datasetVersion: DatasetVersionPicker };
 
+/**
+ * A file brought to the chat with the agent becomes a dataset of the user's, which the agent and a workflow read as
+ * any dataset: the chat gets it as what goes with the next message. Its description says where it came from, until
+ * the agent gives it one of its own when the user asks to keep it.
+ */
+async function attachedDataset(file: File): Promise<ResourceReference> {
+  const { dataset, version } = await createDatasetOfFile(file, `Attached to a chat with the agent: ${file.name}`);
+  const { id, name, owner, description } = dataset;
+  return {
+    kind: "dataset",
+    id,
+    name,
+    ownerEmail: owner,
+    description,
+    version: version.name,
+    path: resourcePath({ kind: "dataset", owner, name, version: version.name }),
+  };
+}
+
 function WorkflowRoute() {
   const { workflowId } = Route.useParams();
   const { version } = Route.useSearch();
@@ -64,8 +87,8 @@ function WorkflowRoute() {
   const session = useSession();
   const { data: workflow } = useSuspenseQuery(workflowQuery(workflowId));
   const { data: metadata } = useSuspenseQuery(operatorMetadataQuery());
-  // The page is two features side by side: editing the workflow, and executing it. Each is given what it needs
-  // of the other here, so that neither knows the other.
+  // The page is three features side by side: editing the workflow, executing it, and the chat with the agent, which
+  // does both. Each is given what it needs of the others here, so that none knows another.
   const editing = useWorkflowEditing(workflowId, metadata, session?.name ?? "");
   const execution = useExecution(workflowId);
   const { content, problems, schemas } = editing;
@@ -111,6 +134,20 @@ function WorkflowRoute() {
             execution={execution}
             content={content}
             executable={Object.keys(problems).length === 0}
+          />
+        }
+        // While the agent works it is in the workflow's room, and the canvas follows it to each operator it adds.
+        guide={agentName}
+        agent={
+          <AgentPanel
+            workflowId={workflowId}
+            userId={session.userId}
+            warehouseId={execution.warehouse?.id}
+            // The agent executes on a unit of whoever it answers: the page follows it onto a unit of this user's own.
+            onUnit={unitId => {
+              if (execution.units.some(unit => unit.id === unitId)) execution.chooseUnit(unitId);
+            }}
+            attach={attachedDataset}
           />
         }
         panel={

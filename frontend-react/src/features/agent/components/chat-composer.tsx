@@ -1,0 +1,180 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { ArrowUpIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon } from "lucide-react";
+import { type FormEvent, type KeyboardEvent, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import type { ResourceReference } from "../protocol";
+import { ResourceChip } from "./resource-card";
+
+export interface ChatComposerProps {
+  /** The datasets and models picked to go with the message, which it says it is about. */
+  picked: ResourceReference[];
+  onUnpick: (resource: ResourceReference) => void;
+  /** Says the message in the chat. */
+  onSay: (content: string) => void;
+  /** Whether the agent is answering: a message waits, and the answer can be stopped. */
+  working: boolean;
+  /** Whose message the agent is answering, to say so, when it is someone else's. */
+  answering?: string;
+  onStop: () => void;
+  /** Why nothing can be said now, such as a connection that is away. */
+  blocked?: string;
+  /** Brings a file to the chat: it then stands among what is picked. Without it, no file is offered to bring. */
+  onAttach?: (file: File) => void;
+  /** The name of the file that is being brought, while it is. */
+  attaching?: string;
+}
+
+/**
+ * Where a message to the agent is written: sent with Enter, a new line with Shift and Enter. What is picked from the
+ * agent's cards, and a file that is brought, stands above the words and goes with them. While the agent answers, the
+ * button stops it.
+ */
+export function ChatComposer({
+  picked,
+  onUnpick,
+  onSay,
+  working,
+  answering,
+  onStop,
+  blocked,
+  onAttach,
+  attaching,
+}: ChatComposerProps) {
+  const [text, setText] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  const content = text.trim();
+  // A message waits for the file that is to go with it.
+  const canSay = content !== "" && !working && blocked === undefined && attaching === undefined;
+
+  function submit(event?: FormEvent) {
+    event?.preventDefault();
+    if (!canSay) return;
+    onSay(content);
+    setText("");
+  }
+  function handleKeyDown(event: KeyboardEvent) {
+    // Enter sends, as in a chat; while a word is being composed, as in Chinese or Japanese, Enter is the composer's.
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      submit();
+    }
+  }
+
+  return (
+    <form
+      className="shrink-0 space-y-2 border-t p-3"
+      onSubmit={submit}>
+      {picked.length > 0 && (
+        <ul
+          aria-label="Picked to go with your message"
+          className="flex flex-wrap gap-1">
+          {picked.map(resource => (
+            <li
+              key={`${resource.kind}/${resource.id}`}
+              className="max-w-full">
+              <ResourceChip
+                resource={resource}
+                onRemove={() => onUnpick(resource)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {attaching !== undefined && (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <LoaderCircleIcon
+            aria-hidden
+            className="size-3 animate-spin"
+          />
+          Bringing {attaching}…
+        </p>
+      )}
+      <div className="flex items-end gap-2">
+        {onAttach && (
+          <>
+            <input
+              ref={file}
+              type="file"
+              aria-label="File to attach"
+              className="sr-only"
+              tabIndex={-1}
+              onChange={event => {
+                const chosen = event.target.files?.[0];
+                if (chosen) onAttach(chosen);
+                // The same file can be chosen again, as after it was taken out of the message.
+                event.target.value = "";
+              }}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Attach a file"
+              title="Attach a file: it becomes a dataset of yours that the agent can read"
+              disabled={attaching !== undefined}
+              onClick={() => file.current?.click()}>
+              <PaperclipIcon />
+            </Button>
+          </>
+        )}
+        <Textarea
+          aria-label="Message the agent"
+          placeholder={working ? "The agent is working…" : "Ask the agent, or tell it what to build…"}
+          rows={2}
+          value={text}
+          className="max-h-40 min-h-0 resize-none"
+          onChange={event => setText(event.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+        {working ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label="Stop the agent"
+            title="Stop the agent"
+            onClick={onStop}>
+            <SquareIcon />
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            size="icon"
+            aria-label="Send"
+            title="Send"
+            disabled={!canSay}>
+            <ArrowUpIcon />
+          </Button>
+        )}
+      </div>
+      {(blocked ?? (working && answering)) && (
+        <p
+          role="status"
+          className="text-xs text-muted-foreground">
+          {blocked ?? `The agent is answering ${answering}.`}
+        </p>
+      )}
+    </form>
+  );
+}

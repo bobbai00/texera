@@ -81,6 +81,17 @@ export interface WorkflowEditorProps {
   /** A panel of another feature's that floats over the canvas beside the editor's own, such as the results of an
    * execution: a `FloatingPanel`. */
   panel?: ReactNode;
+  /**
+   * The workflow's chat with the agent, from another feature: a `FloatingPanel` too. Unlike the execution's panel it
+   * stays while a version is shown: the chat is about the workflow, whichever of its versions is looked at.
+   */
+  agent?: ReactNode;
+  /**
+   * Someone to follow whenever they are in the room, by their name, without being asked to: the agent, which is in
+   * the room while it works, so that the canvas shows each operator as it adds it. Whoever goes their own way on the
+   * canvas meanwhile is not led again until that someone comes anew.
+   */
+  guide?: string;
   /** The controls of an operator's properties that come from another feature, such as picking a dataset's file. */
   propertyControls?: PropertyControls;
   /**
@@ -131,6 +142,8 @@ export function WorkflowEditor({
   onShowResult,
   toolbar,
   panel,
+  agent,
+  guide,
   propertyControls,
   executeUpTo,
   executions,
@@ -160,7 +173,17 @@ export function WorkflowEditor({
   const [openedCode, setOpenedCode] = useState<string>();
   /** The person this user follows: the canvas selects what they select, and their code opens when they open it. */
   const [followedId, setFollowedId] = useState<number>();
-  const followed = collaborators.find(each => each.clientId === followedId);
+  /** The one the page says to follow, while they are in the room. */
+  const guiding = guide === undefined ? undefined : collaborators.find(each => each.name === guide);
+  /** Whether this user went their own way while the guide was here: they are led again once the guide comes anew. */
+  const [ownWay, setOwnWay] = useState(false);
+  if (!guiding && ownWay) setOwnWay(false);
+  const followed = collaborators.find(each => each.clientId === followedId) ?? (ownWay ? undefined : guiding);
+  /** Follows no one from here on: not whom this user chose to follow, and not the guide while they stay. */
+  function goOwnWay() {
+    setFollowedId(undefined);
+    if (guiding) setOwnWay(true);
+  }
   /** What the canvas is to select and bring into view: what this user added or pasted, or a change they asked for. */
   const [revealed, setRevealed] = useState<string[]>();
 
@@ -273,7 +296,7 @@ export function WorkflowEditor({
    * is opened again.
    */
   function edit(operatorId: string | undefined, added = false) {
-    setFollowedId(undefined);
+    goOwnWay();
     setOpenCard(operatorId === undefined ? undefined : { operatorId, added, toRead: held.has(operatorId) });
     if (openedCode !== operatorId) setOpenedCode(undefined);
   }
@@ -300,7 +323,7 @@ export function WorkflowEditor({
     room.select(ids);
     onSelect?.(ids);
     // Selecting anything but what the followed person has selected is this user going their own way.
-    if (followed && !sameIds(ids, followed.selection)) setFollowedId(undefined);
+    if (followed && !sameIds(ids, followed.selection)) goOwnWay();
     if (ids.length + next.commentBoxes.length + next.links.length > 0) setDraftComment(undefined);
   }
 
@@ -319,7 +342,7 @@ export function WorkflowEditor({
    * one after it.
    */
   function setCodeOpen(open: boolean) {
-    setFollowedId(undefined);
+    goOwnWay();
     setOpenedCode(open ? opened?.operatorID : undefined);
   }
 
@@ -369,7 +392,7 @@ export function WorkflowEditor({
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    if (event.key === "Escape") setFollowedId(undefined);
+    if (event.key === "Escape") goOwnWay();
     if (onlyLooking || typing(event.target) || !undoing(event)) return;
     event.preventDefault();
     if (event.shiftKey) document.redo();
@@ -720,6 +743,7 @@ export function WorkflowEditor({
             {workspacePanel}
             {detailsPanel()}
             {!viewing && panel}
+            {agent}
           </>
         }>
         <div

@@ -28,6 +28,7 @@ import { configHandlers, defaultSettings } from "./config";
 import { datasetHandlers, type MockDataset } from "./dataset";
 import type { MockTable } from "./engine";
 import { adminHandlers } from "./admin";
+import { agentHandlers, type MockAgent, newAgent } from "./agent";
 import { hubHandlers, type MockLike } from "./hub";
 import { type MockEnvironment, quotaHandlers } from "./quota";
 import { executionHandlers, type MockComputingUnit, type MockExecution, type MockExecutionRecord } from "./execution";
@@ -71,6 +72,8 @@ export interface MockDb {
   warehouses: { whid: number; name: string }[] | undefined;
   /** The settings an admin can change, such as the largest file a dataset takes. */
   settings: typeof defaultSettings;
+  /** The Agent Service: the workflows' chats, and how the agent answers. A test adds a chat with addChat() from ./agent. */
+  agent: MockAgent;
 }
 
 export const db: MockDb = {
@@ -91,6 +94,7 @@ export const db: MockDb = {
   signUp: { local: true, emailCode: false },
   warehouses: undefined,
   settings: defaultSettings,
+  agent: newAgent(),
 };
 
 /** Puts the records back to the fixtures; testing/setup.ts calls it before each test. */
@@ -112,6 +116,7 @@ export function resetMockApi(): void {
   db.signUp = { local: true, emailCode: false };
   db.warehouses = undefined;
   db.settings = { ...defaultSettings };
+  db.agent = newAgent();
 }
 
 export const handlers = [
@@ -128,4 +133,5 @@ export const handlers = [
   ...sharedEditingHandlers(),
   ...languageServerHandlers(),
   ...modelHandlers(db),
+  ...agentHandlers(db),
 ];

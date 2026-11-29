@@ -1,0 +1,161 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { describe, expect, it } from "vitest";
+import type { ChatStep, ResourceReference } from "./protocol";
+import { chosenOf, turnsOf } from "./turns";
+
+let ids = 0;
+const said = (messageId: string, content: string): ChatStep => ({
+  id: `step-${++ids}`,
+  messageId,
+  role: "user",
+  content,
+  timestamp: 0,
+  isEnd: true,
+  author: { uid: 3, name: "Alice Liddell" },
+});
+const step = (messageId: string, more: Partial<ChatStep> = {}): ChatStep => ({
+  id: `step-${++ids}`,
+  messageId,
+  role: "agent",
+  content: "",
+  timestamp: 0,
+  isEnd: false,
+  ...more,
+});
+const model = (id: number, name: string): ResourceReference => ({
+  kind: "model",
+  id,
+  name,
+  ownerEmail: "alice@example.com",
+});
+const found = (toolCallId: string, resources: ResourceReference[]) => ({
+  toolCalls: [{ toolName: "listResources", toolCallId, input: { kind: "model", query: "diabetes" } }],
+  toolResults: [{ toolCallId, output: { text: `${resources.length} models`, resources } }],
+});
+
+describe("turnsOf", () => {
+  it("reads a chat turn by turn: each message with the answer to it", () => {
+    const turns = turnsOf([
+      said("m1", "What models are there?"),
+      step("m1", { content: "Two models.", isEnd: true }),
+      said("m2", "And data?"),
+    ]);
+
+    expect(turns.map(turn => [turn.id, turn.message?.content, turn.answer, turn.done])).toEqual([
+      ["m1", "What models are there?", "Two models.", true],
+      ["m2", "And data?", "", false],
+    ]);
+  });
+
+  it("says what the agent did in a line each, and how each went", () => {
+    const [turn] = turnsOf([
+      said("m1", "Build it"),
+      step("m1", {
+        content: "I'll read the file first.",
+        toolCalls: [{ toolName: "readFile", toolCallId: "c1", input: { path: "/dataset/a@b/Pima/v1/pima.csv" } }],
+        toolResults: [{ toolCallId: "c1", output: "pima.csv (2 KB):\na,b" }],
+      }),
+      step("m1", {
+        toolCalls: [
+          {
+            toolName: "addOperator",
+            toolCallId: "c2",
+            input: { operatorId: "op1", operatorType: "CSVFileScan", summary: "Load the cohort" },
+          },
+        ],
+        toolResults: [{ toolCallId: "c2", output: "[ERROR] Unknown operator type", isError: true }],
+      }),
+      step("m1", { toolCalls: [{ toolName: "executeOperator", toolCallId: "c3", input: { operatorId: "op1" } }] }),
+    ]);
+
+    expect(turn.activities).toEqual([
+      { id: "c1", label: "Read a file", detail: "pima.csv", state: "done" },
+      {
+        id: "c2",
+        label: "Added an operator",
+        detail: "Load the cohort (op1)",
+        state: "failed",
+        problem: "Unknown operator type",
+      },
+      { id: "c3", label: "Executed the workflow", detail: "up to op1", state: "running" },
+    ]);
+    // What it says before its last step is said on the way; there is no answer until it is done.
+    expect(turn.thoughts).toEqual(["I'll read the file first."]);
+    expect(turn.answer).toBe("");
+    expect(turn.done).toBe(false);
+  });
+
+  it("calls a tool the chat has no words for by its own name, made readable, and one never answered by the end failed", () => {
+    const [turn] = turnsOf([
+      said("m1", "Go"),
+      step("m1", { toolCalls: [{ toolName: "get_gene_info", toolCallId: "c1", input: {} }], isEnd: true }),
+    ]);
+
+    expect(turn.activities).toEqual([{ id: "c1", label: "Get gene info", state: "failed" }]);
+  });
+
+  it("shows as cards the datasets and models the answer names, of those the agent found", () => {
+    const all = [model(1, "Onset-risk"), model(2, "Readmission-risk"), model(3, "Progression")];
+    const [turn] = turnsOf([
+      said("m1", "Which models screen for diabetes?"),
+      step("m1", found("c1", all)),
+      step("m1", { content: "**Onset-risk** fits; Progression is for people who have it already.", isEnd: true }),
+    ]);
+
+    expect(turn.cards.map(card => card.name)).toEqual(["Onset-risk", "Progression"]);
+  });
+
+  it("shows all it found when the answer names none, each once", () => {
+    const [turn] = turnsOf([
+      said("m1", "What is there?"),
+      step("m1", found("c1", [model(1, "Onset-risk"), model(2, "Readmission-risk")])),
+      step("m1", found("c2", [model(2, "Readmission-risk")])),
+      step("m1", { content: "There are two.", isEnd: true }),
+    ]);
+
+    expect(turn.cards.map(card => card.name)).toEqual(["Onset-risk", "Readmission-risk"]);
+  });
+
+  it("ends an answer on the question the agent asked, which is no step of its work", () => {
+    const question = {
+      question: "Where should this run?",
+      options: [{ label: "Local unit", description: "Running now" }, { label: "A new Small unit" }],
+    };
+    const [turn] = turnsOf([
+      said("m1", "Build it"),
+      step("m1", { toolCalls: [{ toolName: "askUser", toolCallId: "c1", input: question }], isEnd: true }),
+    ]);
+
+    expect(turn.question).toEqual(question);
+    expect(turn.activities).toEqual([]);
+    expect(turn.done).toBe(true);
+  });
+});
+
+describe("chosenOf", () => {
+  const question = { question: "Where?", options: [{ label: "Local unit" }, { label: "A new Small unit" }] };
+
+  it("is the choice the next message picked, and none when the person said something else", () => {
+    expect(chosenOf(question, turnsOf([said("m2", "A new Small unit")])[0])).toBe("A new Small unit");
+    expect(chosenOf(question, turnsOf([said("m2", "Neither, wait")])[0])).toBeUndefined();
+    expect(chosenOf(question, undefined)).toBeUndefined();
+  });
+});
