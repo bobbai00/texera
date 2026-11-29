@@ -53,13 +53,15 @@ date on November 29, 2026. Everything below is either in the branch or listed un
 | `b32b1b337` | The Bio MCP service (`bio-mcp-service/`), from the prototype |
 | `fc49c77ee` | The React editor's Agent panel: the chat, cards of datasets and models, files brought to the chat, questions, and the canvas following the agent |
 | `f16ac687f` | The prototype's diabetes demo: its data scripts, its end-to-end test as the Playwright project `demo`, and the test stack's stronger model and Bio MCP service |
-| The newest commit | This handover and the React app's README, brought up to date |
+| `b376ac928` | This handover and the React app's README, brought up to the agent |
+| `39d3e6a6a` | A workflow opened after its unit let go of the execution shows the user's last execution, from the services' record |
+| The newest commit | This handover, brought up to date |
 
 ## Where The Plan Stands
 
 1. Branch: Done. The React app's checks pass on the branch, and its end-to-end tests pass on a stack of the branch's
-   own images: 36 of 36 on November 27, 2026, in one run of `yarn test:e2e`, with every service single-node runs by
-   default. Among them are executing, pausing, resuming and stopping through the Envoy gateway, the agent building,
+   own images: 37 of 37 on November 29, 2026, in one run of `yarn test:e2e` (15.7 minutes), with every service
+   single-node runs by default. Among them are executing, pausing, resuming and stopping through the Envoy gateway, the agent building,
    changing and executing workflows with a real model, the notebook migration tool, and the diabetes demo in two
    browsers. The engine harness's own scenarios have not been run on the branch.
 2. Contract and sign-in: Not started. It waits for open questions 1 (Scala or Go for the catalog), 4 (ids on the
@@ -174,6 +176,43 @@ Choices made while building, which nobody has confirmed yet:
 5. The model's file: A model is read as a file, not as a mounted folder, since a unit mounts resources in Kubernetes
    only.
 
+## The Last Execution When A Workflow Is Opened Later
+
+A computing unit holds a workflow's execution only while someone watches it, and for 30 seconds after
+(`workflow-state-cleanup-in-seconds`). Before, a workflow opened later showed no execution on its cards. Now:
+
+1. Which execution: Once the unit has said that it holds none, and with no unit, the page shows the last execution of
+   the workflow that the user started and that has ended. The result service names it
+   (`GET /api/results/workflows/<wid>/latest-execution`).
+2. What is shown: How it ended and why (`/api/executions/<eid>/state`), what each operator did
+   (`/api/executions/<wid>/stats/<eid>`), and the results it still keeps, with their pages, from the result service
+   (`/api/results/executions/<eid>`, `.../operators/<id>/pages`). The Execution panel says "Your last execution" and
+   when it ended.
+3. Results expire: The Dashboard service drops an execution's results a day after it ended
+   (`result-cleanup.ttl-in-seconds`), and as soon as its unit starts a later execution of the workflow. The cards then
+   still say what each operator did, and the panel says "None of its results is kept".
+4. No flash of an older execution: A unit tells a socket that opens the state of no execution at once, and what it
+   holds more than a second later on the test stack, ending with `ClusterStatusUpdateEvent`. The page waits for that
+   event before it takes the unit to hold none (`settled` in the client's snapshot). While a socket that opens anew
+   is told what the unit holds, what was shown before stays. An engine that did not send the event would never be
+   taken to hold none, and no recorded execution would show beside it. The fake backend of the unit tests told a
+   socket everything at once, which hid the flash: it can now take as long as a test says (`db.unitReadsMs`).
+
+Where the code is: `frontend-react/src/features/execution/recorded.ts` (the record as a snapshot),
+`use-execution.ts` (when it is shown), `api.ts` (the calls), `components/execution-panel.tsx` (the panel reads its
+pages from the result service), `src/lib/execution/client.ts` (`settled`), and the fake backend's result routes in
+`src/testing/mock-api/execution.ts`. The end-to-end test is `e2e/workflow/last-execution.spec.ts`.
+
+Choices made while building, which nobody has confirmed yet:
+
+1. Whose execution: The user's own, not the workflow's newest. On the demo's shared workflow the newest was Bob's, and
+   the result service refused Alice its results (403), while her own were hers to read.
+2. A unit can show a result that the record does not list. On the demo's workflow the unit showed four, the model
+   file's among them, and the result service listed three. Why was not looked into: my guess is that the engine
+   stores the model file to feed the UDF's second input, and the record lists only the results the workflow keeps.
+3. An operator that was still at work when a failed or stopped execution was last sampled is shown as the execution
+   ended, "Failed" or "Killed".
+
 ## How To Run And Check
 
 From `frontend-react/`, with Node 24 and Yarn 4.14.1 through corepack:
@@ -194,11 +233,12 @@ corepack yarn build-storybook && corepack yarn test:stories
 corepack yarn storybook
 ```
 
-On November 29, 2026, with Node 24, 1,111 unit tests pass (`--maxWorkers=3`), and typecheck, lint and format are
-clean; the build was last run on November 27. The route's tests (`$workflowId.test.tsx`) are sensitive to a busy
-machine: with other work going on, one to three of them fail in a full run and pass alone, and
-`corepack yarn test --maxWorkers=3` passes. One of them types a name while offline and expects it on the canvas, and
-on a busy machine the connection is back before the typing is over. The 29 story tests and the Storybook build were
+On November 29, 2026, with Node 24, 1,135 unit tests pass (`--maxWorkers=3`), and typecheck, lint, format and the
+build are clean. The route's tests (`$workflowId.test.tsx`) are sensitive to a busy machine: with other work going
+on, one to three of them fail in a full run and pass alone. With `corepack yarn test --maxWorkers=3`, four of five
+full runs passed that day, and one failed a single test, which passed on the next run. That test types a name while
+offline and expects it on the canvas, and on a busy machine the connection is back before the typing is over. The 29
+story tests and the Storybook build were
 last run at `e351bbec9`; the agent's panel has no stories. Storybook shows the canvas without a backend: compact and
 detailed cards, status rows, an open card, a held card, the chips and their popover, results, and the dark theme.
 
@@ -274,14 +314,11 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    9. The React chat has no way yet to tell the agent about one operator, as the Angular app's "Send feedback to
       agent about this operator" does, and the agent has no skills.
    10. No review of this change has run: of the code, of the chat's design, or of its words.
-   11. Unfinished: the newest execution when a workflow is opened later. A unit shows a workflow's execution only
-       while someone watches it and for 30 seconds after (`workflow-state-cleanup-in-seconds`), so a workflow opened
-       later shows no execution on its cards, though its Executions view lists it. The services hold what is needed:
-       the history (`/api/executions/<wid>`), each operator's counts (`/api/executions/<wid>/stats/<eid>`), and the
-       kept results and their pages from the result service (`/api/results/executions/<eid>`, `.../operators/<id>/pages`).
-       A first draft that shows the newest recorded execution instead was written and taken out again, since it
-       broke five unit tests and was never run in the app. It is not in the branch. It needs the fake backend's
-       result routes (`src/testing/mock-api/execution.ts`), unit tests, and an end-to-end test.
+   11. The last execution on reopening ([its section](#the-last-execution-when-a-workflow-is-opened-later)) shows
+       the user's own. Someone who opens a workflow that only others have executed sees no execution on its cards,
+       though its Executions view lists them all: the result service gives an execution's results to whoever started
+       it or may use its unit. The dev server with `TEXERA_LOCAL_DEV=1` shows none either, as `bin/local-dev.sh`
+       routes no result service. No review of this change has run.
 6. Left out by design until a later stage: "Read from" for rows reused from an earlier execution, the columns a model
    reads and adds (no such metadata before the catalog), and the size of text when the canvas is zoomed out.
 7. Engine branch: Merge each of its new commits into this branch. While it has work in progress, leave its paths
