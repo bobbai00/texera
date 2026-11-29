@@ -22,7 +22,12 @@ import { gateway } from "./e2e/support/backend.ts";
 import type { Options } from "./e2e/support/fixtures.ts";
 
 // The end-to-end tests run against a real backend, `yarn stack:up`, whose gateway serves both apps.
-// Each project runs the same scenarios: "react" on this app, "angular" on the app it replaces.
+// Each project runs the same scenarios: "react" on this app, "angular" on the app it replaces. "demo" is one long
+// scenario on this app, which runs once the others are over.
+const reactApp = { appKind: "react", baseURL: process.env.E2E_REACT_URL ?? `${gateway}/alpha/` } as const;
+/** The demo of bin/texera-2-0/examples/diabetes: for minutes, its agent executes one workflow after another. */
+const demo = "ai/diabetes-demo.spec.ts";
+
 export default defineConfig<Options>({
   testDir: "./e2e",
   globalSetup: "./e2e/support/global-setup.ts",
@@ -43,13 +48,22 @@ export default defineConfig<Options>({
     {
       name: "react",
       // The build at /alpha/ on the gateway, or a dev server: E2E_REACT_URL=http://localhost:5173/alpha/
-      use: { appKind: "react", baseURL: process.env.E2E_REACT_URL ?? `${gateway}/alpha/` },
+      use: reactApp,
+      testIgnore: [demo],
     },
     {
       name: "angular",
       use: { appKind: "angular", baseURL: `${gateway}/` },
       // What the React app does beside the Angular one, and its workflow editor, which is its own.
       testIgnore: ["migration/**", "workflow/**", "compute/**", "hub/**", "ai/**"],
+    },
+    {
+      // Beside the other tests, the demo's executions keep the one engine busy past their waits, and they its own.
+      // --project=demo --no-deps runs it alone.
+      name: "demo",
+      use: reactApp,
+      testMatch: [demo],
+      dependencies: ["react", "angular"],
     },
   ],
 });

@@ -187,6 +187,11 @@ export class Backend {
     await this.api.put(`/api/access/workflow/grant/${wid}/${encodeURIComponent(email)}/${privilege}`);
   }
 
+  /** Deletes one workflow of this user's: what a test does when others of the user's tests may be going on. */
+  async deleteWorkflow({ wid }: Workflow): Promise<void> {
+    await this.api.post("/api/workflow/delete", { data: { wids: [wid] }, failOnStatusCode: false });
+  }
+
   /** Deletes every workflow of this user's that a test made, as its name tells. */
   async deleteTestWorkflows(): Promise<void> {
     const response = await this.api.get("/api/workflow/list");
@@ -245,6 +250,31 @@ export class Backend {
         uri: "http://localhost:8085",
       },
     });
+  }
+
+  /** Whether this user may read a dataset or a model of that name, their own or one shared with them. */
+  async has(kind: "dataset" | "model", name: string): Promise<boolean> {
+    const response = await this.api.get(`/api/${kind}/list`);
+    const listed = (await response.json()) as Record<string, { name: string } | undefined>[];
+    return listed.some(each => each[kind]?.name === name);
+  }
+
+  /** Deletes the datasets of this user's own whose names a test says, such as one a test's agent named. */
+  async deleteDatasets(named: (name: string) => boolean): Promise<void> {
+    const response = await this.api.get("/api/dataset/list");
+    for (const { dataset, isOwner } of (await response.json()) as DashboardDataset[]) {
+      if (isOwner && named(dataset.name)) await this.api.delete(`/api/dataset/${dataset.did}`);
+    }
+  }
+
+  /** Ends every chat with the agent about a workflow, which only whoever started each may. */
+  async deleteChats({ wid }: Workflow): Promise<void> {
+    const response = await this.api.get(`/api/agents/workflows/${wid}/chats`, { failOnStatusCode: false });
+    if (!response.ok()) return;
+    const { chats } = (await response.json()) as { chats: { id: string }[] };
+    for (const { id } of chats) {
+      await this.api.delete(`/api/agents/workflows/${wid}/chats/${id}`, { failOnStatusCode: false });
+    }
   }
 
   /**

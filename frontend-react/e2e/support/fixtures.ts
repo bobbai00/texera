@@ -43,7 +43,7 @@ interface Fixtures {
 }
 
 /** What a browser starts with for someone who is signed in: both apps read the token from localStorage. */
-function signedIn(baseURL: string, token: string) {
+export function signedIn(baseURL: string, token: string) {
   const origin = new URL(baseURL).origin;
   return { cookies: [], origins: [{ origin, localStorage: [{ name: "access_token", value: token }] }] };
 }

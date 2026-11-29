@@ -97,6 +97,7 @@ services:
       - litellm
       - notebook-migration-service
       - jupyter
+      - bio-mcp-service
   # Built from frontend-react/; it opens and saves workflows as each person, through the Dashboard Service.
   shared-editing-service:
     container_name: texera-react-shared-editing-service
@@ -114,13 +115,34 @@ services:
   # The agent's model calls go through the access control service to LiteLLM, which takes the key of the model
   # bin/single-node/litellm-config.yaml lists from the environment the stack starts in: ANTHROPIC_API_KEY, which the
   # agent's tests need too.
-  litellm: { container_name: texera-react-litellm }
+  # The stack lists a stronger model beside single-node's, for a workflow's chat (litellm-config.yaml here).
+  litellm:
+    container_name: texera-react-litellm
+    volumes: !override
+      - ../../frontend-react/e2e/stack/litellm-config.yaml:/app/config.yaml:ro
   # Built from the checkout, as the shared editing service is: on this branch an agent starts its executions
-  # through the Dashboard Service and waits for them on the unit, which the published image does not.
+  # through the Dashboard Service and waits for them on the unit, which the published image does not. It edits a
+  # workflow in its room on the shared editing service, where whoever has the workflow open sees each change.
+  # It also has the tools of the Bio MCP service, to say what is published on what it finds.
   agent-service:
     container_name: texera-react-agent-service
     image: texera-react-agent-service
     build: { context: ../.., dockerfile: bin/dockerfiles/agent-service.dockerfile }
+    environment:
+      SHARED_EDITING_ENDPOINT: "http://shared-editing-service:1235"
+      AGENT_MCP_SERVERS: '{"biomcp": {"url": "http://bio-mcp-service:23010/bio-mcp"}}'
+  # Biomedical tools for the agent over MCP, such as a search of PubMed (bio-mcp-service/). It asks the sources it
+  # searches over the internet, so an answer that cites the literature needs the stack to be online.
+  bio-mcp-service:
+    container_name: texera-react-bio-mcp-service
+    image: texera-react-bio-mcp-service
+    build: { context: ../.., dockerfile: bio-mcp-service/Dockerfile }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:23010/healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   # The notebook migration tool. The browser frames Jupyter, from its own port, and Jupyter lets only the app's
   # origin frame it.
   notebook-migration-service:

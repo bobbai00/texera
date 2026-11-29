@@ -49,7 +49,9 @@ export class WorkflowEditor {
 
   async open({ wid }: Workflow): Promise<void> {
     await this.page.goto(`workflows/${wid}`);
-    await expect(this.canvas).toBeVisible();
+    // A first load brings the app, the workflow and its room: on a machine busy with the other tests it has taken
+    // longer than the five seconds an expectation waits by default.
+    await expect(this.canvas).toBeVisible({ timeout: 20_000 });
   }
 
   /** Waits until the toolbar says that everything on the canvas is saved. */
