@@ -117,6 +117,43 @@ export function writeContent(doc: Y.Doc, content: WorkflowContent): void {
   });
 }
 
+/**
+ * Makes in a document the changes that turn one workflow into another, and only those, as one change: what anyone
+ * else changed in the document since `base` was read stays, unless they changed the very same thing. This is how
+ * someone who is not in the room changes the workflow, as an agent does: it reads what the room holds, changes its
+ * own copy, and gives back what it started from with what it made of it. Code is retyped where it differs, and an
+ * operator someone else removed meanwhile stays removed.
+ */
+export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent, origin?: unknown): void {
+  const { operators, positions, links, commentBoxes, rest } = partsOf(doc);
+  const before = new Map(base.operators.map(operator => [operator.operatorID, operator]));
+  doc.transact(() => {
+    for (const id of before.keys()) {
+      if (!next.operators.some(operator => operator.operatorID === id)) operators.delete(id);
+    }
+    for (const operator of next.operators) {
+      const was = before.get(operator.operatorID);
+      const shared = operators.get(operator.operatorID);
+      if (!was) operators.set(operator.operatorID, sharedOperator(operator));
+      else if (shared) changeOperator(shared, was, operator);
+    }
+    changeEntries(positions, base.operatorPositions, next.operatorPositions);
+    changeEntries(
+      links,
+      byId(base.links, link => link.linkID),
+      byId(next.links, link => link.linkID)
+    );
+    const boxesBefore = byId(base.commentBoxes, box => box.commentBoxID);
+    for (const id of Object.keys(boxesBefore)) {
+      if (!next.commentBoxes.some(box => box.commentBoxID === id)) commentBoxes.delete(id);
+    }
+    for (const box of next.commentBoxes) {
+      if (!sameValue(boxesBefore[box.commentBoxID], box)) commentBoxes.set(box.commentBoxID, sharedCommentBox(box));
+    }
+    changeEntries(rest, restOf(base), restOf(next));
+  }, origin);
+}
+
 /** The filling that a document's content came from. Undefined for a document that was never filled. */
 export function lineageOf(doc: Y.Doc): string | undefined {
   return doc.getMap<string>("room").get("lineage");
@@ -361,7 +398,7 @@ export class WorkflowDocument {
           this.commentBoxes.set(box.commentBoxID, sharedCommentBox(box));
         }
       }
-      restoreMap(this.rest, Object.fromEntries(Object.entries(content).filter(([key]) => !contentKeys.has(key))));
+      restoreMap(this.rest, restOf(content));
     });
   }
 
@@ -425,6 +462,77 @@ function restoreOperator(shared: Y.Map<unknown>, { operatorProperties, ...operat
     if (current instanceof Y.Text && typeof value === "string") retype(current, value);
     else if (!sameValue(current, value)) properties.set(key, value);
   }
+}
+
+/** Makes in a shared operator the changes that turn one operator into another, and only those (applyChanges). */
+function changeOperator(
+  shared: Y.Map<unknown>,
+  { operatorProperties: propertiesBefore, ...before }: Operator,
+  { operatorProperties: propertiesAfter, ...after }: Operator
+): void {
+  changeEntries(shared, before, after);
+  const properties = shared.get("operatorProperties") as Y.Map<unknown>;
+  for (const key of Object.keys(propertiesBefore)) if (!(key in propertiesAfter)) properties.delete(key);
+  for (const [key, value] of Object.entries(propertiesAfter)) {
+    const was = propertiesBefore[key];
+    if (sameValue(was, value)) continue;
+    const current = properties.get(key);
+    if (current instanceof Y.Text && typeof value === "string")
+      retypeEdit(current, typeof was === "string" ? was : "", value);
+    else properties.set(key, value);
+  }
+}
+
+/** How much of what text holds on each side of an edit finds where the edit goes, once others typed in it. */
+const editContext = 16;
+
+/**
+ * Makes in text the one edit that turns `base`, what it held when it was read, into `next`: where the text was typed
+ * in since, the edit goes where what surrounded it in `base` still is, and the typing stays. Where that cannot be
+ * found once and only once, the text becomes `next`.
+ */
+function retypeEdit(text: Y.Text, base: string, next: string): void {
+  const current = text.toJSON();
+  if (current === base) {
+    retype(text, next);
+    return;
+  }
+  let start = 0;
+  while (start < base.length && start < next.length && base[start] === next[start]) start++;
+  let end = 0;
+  while (
+    end < base.length - start &&
+    end < next.length - start &&
+    base[base.length - 1 - end] === next[next.length - 1 - end]
+  ) {
+    end++;
+  }
+  const removed = base.slice(start, base.length - end);
+  const before = base.slice(Math.max(0, start - editContext), start);
+  const around = before + removed + base.slice(base.length - end, base.length - end + editContext);
+  const at = current.indexOf(around);
+  if (at < 0 || current.includes(around, at + 1)) {
+    retype(text, next);
+    return;
+  }
+  text.delete(at + before.length, removed.length);
+  text.insert(at + before.length, next.slice(start, next.length - end));
+}
+
+/** Makes in a map the changes that turn one set of entries into another, and only those (applyChanges). */
+function changeEntries<T>(map: Y.Map<T>, before: Record<string, T>, after: Record<string, T>): void {
+  for (const key of Object.keys(before)) if (!(key in after)) map.delete(key);
+  for (const [key, value] of Object.entries(after)) if (!sameValue(before[key], value)) map.set(key, value);
+}
+
+/** What is kept by id in content, as a record. */
+function byId<T>(items: T[], idOf: (item: T) => string): Record<string, T> {
+  return Object.fromEntries(items.map(item => [idOf(item), item]));
+}
+
+/** The parts of content that are not drawn, such as its settings. */
+function restOf(content: WorkflowContent): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(content).filter(([key]) => !contentKeys.has(key)));
 }
 
 /** Makes a map hold exactly these values, changing only those that differ. */

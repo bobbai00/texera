@@ -24,6 +24,7 @@
 import { ws } from "msw";
 import { sharedEditingPath } from "@/lib/workflow/shared-editing";
 import { texeraBackend } from "../../../shared-editing-service/backend";
+import { answerRoomRequest, type RoomAnswer, type RoomRequest } from "../../../shared-editing-service/room-api";
 import { createSharedEditingServer, type SharedEditingOptions } from "../../../shared-editing-service/server";
 
 /** How long after a change the service saves, in a test. */
@@ -36,6 +37,11 @@ let service = createSharedEditingServer(texeraBackend(window.location.origin), d
 /** Starts the service with other settings, for the test that is running: such as rooms that stay a while. */
 export function startSharedEditing(options: SharedEditingOptions): void {
   service = createSharedEditingServer(texeraBackend(window.location.origin), { ...defaults, ...options });
+}
+
+/** Asks the service's rooms' API something, as the agent does over HTTP (room-api.ts). */
+export function askRoom(request: RoomRequest): Promise<RoomAnswer> {
+  return answerRoomRequest(request, service.server.hocuspocus, texeraBackend(window.location.origin));
 }
 
 /** The rooms the service holds, by their names. */

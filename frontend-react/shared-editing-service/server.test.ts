@@ -27,10 +27,10 @@ import { roomName } from "@/lib/workflow/shared-editing";
 import { admin, newcomer, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { errorResponse } from "@/testing/mock-api/access";
-import { openRooms, startSharedEditing } from "@/testing/mock-api/shared-editing";
+import { askRoom, openRooms, startSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { sessionFor, signInAs } from "@/testing/session";
 import { link, operator, piece, workflowContent } from "@/testing/workflow";
 
 // The service is tested as it is used: people enter a workflow's room with the app's own WorkflowRoom, and the
@@ -258,5 +258,101 @@ describe("the shared editing service", () => {
     await vi.waitFor(() => expect(ada.document.code("udf")!.toJSON()).toBe(merged));
     await vi.waitFor(() => expect(grace.document.code("udf")!.toJSON()).toBe(merged));
     await vi.waitFor(() => expect(savedContent(wid).operators[0].operatorProperties[codeProperty]).toBe(merged));
+  });
+});
+
+describe("the rooms' API, for someone outside the room", () => {
+  const bearer = (user: TestUser) => `Bearer ${sessionFor(user).token}`;
+  const read = (user: TestUser, wid: number) =>
+    askRoom({ method: "GET", path: `/rooms/${wid}`, authorization: bearer(user) });
+  const change = (user: TestUser, wid: number, base: WorkflowContent, content: WorkflowContent) =>
+    askRoom({
+      method: "POST",
+      path: `/rooms/${wid}/changes`,
+      authorization: bearer(user),
+      body: JSON.stringify({ base, content }),
+    });
+  const withSort = (content: WorkflowContent): WorkflowContent => ({
+    ...content,
+    operators: [...content.operators, operator("Sort", "sort")],
+    operatorPositions: { ...content.operatorPositions, sort: { x: 600, y: 0 } },
+    links: [...content.links, link("limit", "sort")],
+  });
+
+  it("reads what the room holds, saved or not", async () => {
+    const { wid } = addWorkflow(db, { name: "Iris", content: saved });
+    const ada = await open(admin, wid);
+    ada.document.add(piece([operator("Distinct", "distinct")]));
+
+    const answer = await read(admin, wid);
+
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ readonly: false });
+    expect((answer.body as { content: WorkflowContent }).content).toEqual(ada.document.content());
+  });
+
+  it("makes its changes in the room, where everyone sees them at once, keeps what changed meanwhile, and saves", async () => {
+    const { wid } = addWorkflow(db, { name: "Iris", content: saved });
+    const ada = await open(admin, wid);
+    const { content: base } = (await read(admin, wid)).body as { content: WorkflowContent };
+    // Meanwhile Ada renames the scan.
+    ada.document.patchOperator("scan", { customDisplayName: "Read the flowers" });
+
+    const answer = await change(admin, wid, base, withSort(base));
+
+    expect(answer.status).toBe(200);
+    await vi.waitFor(() => expect(ids(ada.document)).toEqual(["limit", "scan", "sort"]));
+    expect(ada.document.content().operators.find(each => each.operatorID === "scan")?.customDisplayName).toBe(
+      "Read the flowers"
+    );
+    expect((answer.body as { content: WorkflowContent }).content).toEqual(ada.document.content());
+    await vi.waitFor(() => expect(savedContent(wid)).toEqual(ada.document.content()));
+  });
+
+  it("opens a room nobody is in for a change, saves it, and lets go of the room", async () => {
+    const { wid } = addWorkflow(db, { name: "Iris", content: saved });
+
+    const answer = await change(admin, wid, saved, withSort(saved));
+
+    expect(answer.status).toBe(200);
+    expect(savedContent(wid).operators.map(each => each.operatorID)).toEqual(["limit", "scan", "sort"]);
+    await vi.waitFor(() => expect(openRooms()).toEqual([]));
+  });
+
+  it("turns away someone who may not open the workflow, and a change by someone who may only look at it", async () => {
+    const { wid } = addWorkflow(db, { name: "Iris", content: saved, grants: [{ uid: reader.uid, privilege: "READ" }] });
+
+    expect((await read(newcomer, wid)).status).toBeGreaterThanOrEqual(400);
+    expect((await read(reader, wid)).body).toMatchObject({ readonly: true });
+    expect((await change(reader, wid, saved, withSort(saved))).status).toBe(403);
+    expect(savedContent(wid)).toEqual(saved);
+    expect((await askRoom({ method: "GET", path: `/rooms/${wid}` })).status).toBe(401);
+  });
+
+  it("shows who is at work in the room to everyone in it, until they are done", async () => {
+    const { wid } = addWorkflow(db, { name: "Iris", content: saved });
+    const ada = await open(admin, wid);
+    const tell = (presence: unknown) =>
+      askRoom({
+        method: "PUT",
+        path: `/rooms/${wid}/presence`,
+        authorization: bearer(admin),
+        body: JSON.stringify(presence),
+      });
+
+    const at = {
+      name: "Texera Agent",
+      selection: ["limit"],
+      pointer: { x: 4, y: 5 },
+      editing: { operatorId: "limit" },
+    };
+    expect((await tell(at)).status).toBe(200);
+    await vi.waitFor(() => expect(ada.room.state().collaborators).toHaveLength(1));
+    const [agent] = ada.room.state().collaborators;
+    expect(agent).toMatchObject({ name: "Texera Agent", selection: ["limit"], pointer: { x: 4, y: 5 } });
+    expect(agent.editing?.operatorId).toBe("limit");
+
+    await tell(null);
+    await vi.waitFor(() => expect(ada.room.state().collaborators).toEqual([]));
   });
 });

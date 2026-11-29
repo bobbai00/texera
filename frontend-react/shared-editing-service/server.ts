@@ -28,13 +28,15 @@
 //   - passes each change, and where each person is, on to the others in the room;
 //   - saves the workflow a moment after it last changed, and when the last person leaves, in the name of the
 //     person who changed it last, and tells the room how that went;
-//   - lets go of a room only once what it holds is saved, or can never be, as when the workflow was deleted.
+//   - lets go of a room only once what it holds is saved, or can never be, as when the workflow was deleted;
+//   - lets someone who is not in a room, such as the agent, read it and change it over HTTP (room-api.ts).
 // Keeping documents in step and passing presence on is Hocuspocus's work; what is Texera's own is in the hooks.
 
 import { type DirectConnection, type Document, type Hocuspocus, Server } from "@hocuspocus/server";
 import { lineageOf, progressOf, readContent, writeContent } from "@/lib/workflow/document";
 import { type Entry, roomRefilled, type SaveNotice, workflowIdOf } from "@/lib/workflow/shared-editing";
 import { type Backend, BackendError } from "./backend";
+import { answerHttpRequest } from "./room-api";
 
 /** What the service remembers of a person in a room: the token it works for them with. */
 interface Member {
@@ -102,6 +104,14 @@ export function createSharedEditingServer(
     quiet: true,
     debounce: saveDelayMs,
     maxDebounce: longestUnsavedMs,
+
+    async onRequest({ request, response, instance }) {
+      // A request the rooms' API answered goes no further: Hocuspocus takes a rejection without a reason to mean so.
+      if (await answerHttpRequest(request, response, instance, backend)) {
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the way Hocuspocus is told
+        return Promise.reject();
+      }
+    },
 
     async onAuthenticate({ token: presented, documentName, connectionConfig, instance }): Promise<Member> {
       const { token, lineage } = JSON.parse(presented) as Entry;
