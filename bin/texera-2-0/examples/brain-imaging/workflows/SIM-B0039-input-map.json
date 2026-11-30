@@ -1,0 +1,1067 @@
+{
+  "name": "SIM-B0039 input map",
+  "description": "Simulated brain SIM-B0039: applies the labeled neuron classifier to its cell candidates and counts the neurons in each brain region, plots them as seen from the front, and works out each region's connection strength index beside the published ones of Sun et al. 2014. Built with the agent.",
+  "content": {
+    "operators": [
+      {
+        "operatorID": "op1",
+        "operatorType": "CSVFileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load cell candidates",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true,
+          "fileName": "{{dataset:SIM-B0039-cell-candidates/SIM-B0039_cell_candidates.csv}}"
+        }
+      },
+      {
+        "operatorID": "op10",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "model",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": [
+              {
+                "id": 0,
+                "internal": false
+              }
+            ]
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Classify starter cells",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "code": "from pytexera import *\nimport io\nimport joblib\nimport pandas as pd\n\nclass ProcessTableOperator(UDFTableOperator):\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            self.model = joblib.load(io.BytesIO(table[\"model\"].iloc[0]))\n            return\n        df: pd.DataFrame = table\n        features = [\"mean_red\", \"mean_green\", \"mean_blue\", \"mean_far_red\"]\n        X = df[features]\n        df[\"predicted_starter\"] = self.model.predict(X).astype(int)\n        df[\"starter_probability\"] = self.model.predict_proba(X)[:, 1]\n        yield df\n",
+          "workers": 1,
+          "retainInputColumns": true,
+          "defaultEnv": true,
+          "outputColumns": [
+            {
+              "attributeName": "predicted_starter",
+              "attributeType": "long"
+            },
+            {
+              "attributeName": "starter_probability",
+              "attributeType": "double"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op11",
+        "operatorType": "Filter",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Keep starter cells",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "predicates": [
+            {
+              "attribute": "predicted_starter",
+              "condition": "=",
+              "value": "1"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op12",
+        "operatorType": "Filter",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Keep input neurons only",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "predicates": [
+            {
+              "attribute": "predicted_starter",
+              "condition": "=",
+              "value": "0"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op13",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Count input neurons by region, side",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "count",
+              "result attribute": "input_neurons"
+            }
+          ],
+          "groupByKeys": [
+            "region",
+            "side"
+          ]
+        }
+      },
+      {
+        "operatorID": "op14",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Count starter cells",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "count",
+              "result attribute": "starter_neurons"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op15",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "model",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": [
+              {
+                "id": 0,
+                "internal": false
+              }
+            ]
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Compute CSI per region and side",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "code": "from pytexera import *\nimport pandas as pd\n\nclass ProcessTableOperator(UDFTableOperator):\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            self.starters = int(table[\"starter_neurons\"].iloc[0])\n            return\n        df: pd.DataFrame = table\n        # Connection-strength-index model: CSI = input_neurons / starter_neurons, rounded to 2 decimals\n        df[\"starter_neurons\"] = self.starters\n        starters = df[\"starter_neurons\"].astype(float)\n        df[\"connection_strength_index\"] = (df[\"input_neurons\"].astype(float) / starters.where(starters > 0)).round(2)\n        yield df\n",
+          "workers": 1,
+          "retainInputColumns": true,
+          "defaultEnv": true,
+          "outputColumns": [
+            {
+              "attributeName": "starter_neurons",
+              "attributeType": "integer"
+            },
+            {
+              "attributeName": "connection_strength_index",
+              "attributeType": "double"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op16",
+        "operatorType": "CSVFileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load Sun 2014 CSI values",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true,
+          "fileName": "{{dataset:CA1-input-strengths-Sun-2014/ca1_input_strengths.csv}}"
+        }
+      },
+      {
+        "operatorID": "op17",
+        "operatorType": "PythonUDFV2",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Map regions to Sun sources",
+        "dynamicInputPorts": true,
+        "dynamicOutputPorts": true,
+        "operatorProperties": {
+          "code": "from pytexera import *\nimport pandas as pd\n\nclass ProcessTableOperator(UDFTableOperator):\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        df: pd.DataFrame = table\n        # Map Allen CCF regions to the sources named by Sun et al. 2014\n        mapping = {\"CA3\": \"CA3\", \"CA1\": \"CA1\", \"CA2\": \"CA2\", \"ENTl\": \"EC\", \"ENTm\": \"EC\",\n                   \"SUB\": \"subiculum\", \"MS\": \"MS-DB\", \"NDB\": \"MS-DB\"}\n        df[\"source\"] = df[\"region\"].map(mapping)\n        yield df[df[\"source\"].notna()]\n",
+          "workers": 1,
+          "retainInputColumns": true,
+          "defaultEnv": true,
+          "outputColumns": [
+            {
+              "attributeName": "source",
+              "attributeType": "string"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op18",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Sum inputs by Sun source, side",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "sum",
+              "attribute": "input_neurons",
+              "result attribute": "our_input_neurons"
+            },
+            {
+              "aggFunction": "max",
+              "attribute": "starter_neurons",
+              "result attribute": "starter_neurons"
+            }
+          ],
+          "groupByKeys": [
+            "source",
+            "side"
+          ]
+        }
+      },
+      {
+        "operatorID": "op19",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "model",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": [
+              {
+                "id": 0,
+                "internal": false
+              }
+            ]
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Compare our CSI with Sun 2014",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "code": "from pytexera import *\nimport pandas as pd\nimport numpy as np\n\nclass ProcessTableOperator(UDFTableOperator):\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            self.sun = table.copy()\n            return\n        ours = table.copy()\n        sun = self.sun\n        # Sun gives no side for subiculum and MS-DB: add our two sides together for those.\n        not_stated = set(sun.loc[sun[\"side\"] == \"not stated\", \"source\"])\n        ours.loc[ours[\"source\"].isin(not_stated), \"side\"] = \"not stated\"\n        ours = ours.groupby([\"source\", \"side\"], as_index=False).agg(\n            our_input_neurons=(\"our_input_neurons\", \"sum\"),\n            starter_neurons=(\"starter_neurons\", \"max\"))\n        ours[\"our_csi\"] = (ours[\"our_input_neurons\"].astype(float) / ours[\"starter_neurons\"].astype(float)).round(2)\n        # Sun gives several cell types for one source and side: add their indices, and their errors in quadrature.\n        sun = sun.assign(se2=sun[\"standard_error\"].astype(float) ** 2)\n        sun = sun.groupby([\"source\", \"side\"], as_index=False).agg(\n            sun_csi=(\"connection_strength_index\", \"sum\"), se2=(\"se2\", \"sum\"))\n        sun[\"sun_standard_error\"] = np.sqrt(sun[\"se2\"]).round(3)\n        sun[\"sun_csi\"] = sun[\"sun_csi\"].round(2)\n        out = ours.merge(sun[[\"source\", \"side\", \"sun_csi\", \"sun_standard_error\"]], on=[\"source\", \"side\"], how=\"outer\")\n        out[\"ratio_to_sun\"] = (out[\"our_csi\"] / out[\"sun_csi\"]).round(2)\n        out[\"our_input_neurons\"] = out[\"our_input_neurons\"].astype(\"Int64\")\n        out[\"starter_neurons\"] = out[\"starter_neurons\"].astype(\"Int64\")\n        out = out.sort_values(\"our_csi\", ascending=False)\n        yield out[[\"source\", \"side\", \"our_input_neurons\", \"starter_neurons\", \"our_csi\", \"sun_csi\", \"sun_standard_error\", \"ratio_to_sun\"]]\n",
+          "workers": 1,
+          "retainInputColumns": false,
+          "defaultEnv": true,
+          "outputColumns": [
+            {
+              "attributeName": "source",
+              "attributeType": "string"
+            },
+            {
+              "attributeName": "side",
+              "attributeType": "string"
+            },
+            {
+              "attributeName": "our_input_neurons",
+              "attributeType": "integer"
+            },
+            {
+              "attributeName": "starter_neurons",
+              "attributeType": "integer"
+            },
+            {
+              "attributeName": "our_csi",
+              "attributeType": "double"
+            },
+            {
+              "attributeName": "sun_csi",
+              "attributeType": "double"
+            },
+            {
+              "attributeName": "sun_standard_error",
+              "attributeType": "double"
+            },
+            {
+              "attributeName": "ratio_to_sun",
+              "attributeType": "double"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op2",
+        "operatorType": "FileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load model file",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "encoding": "UTF_8",
+          "extract": false,
+          "outputFileName": false,
+          "attributeType": "binary",
+          "attributeName": "model",
+          "fileName": "{{model:Labeled-neuron-classifier/model.joblib}}"
+        }
+      },
+      {
+        "operatorID": "op3",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "model",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": [
+              {
+                "id": 0,
+                "internal": false
+              }
+            ]
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Apply classifier to candidates",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "code": "from pytexera import *\nimport io\nimport joblib\nimport pandas as pd\n\nclass ProcessTableOperator(UDFTableOperator):\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            self.model = joblib.load(io.BytesIO(table[\"model\"].iloc[0]))\n            return\n        df: pd.DataFrame = table\n        features = [\"diameter_um\", \"circularity\", \"mean_red\", \"mean_green\", \"mean_blue\", \"mean_far_red\", \"local_contrast\", \"seam_distance_um\"]\n        X = df[features]\n        df[\"predicted_neuron\"] = self.model.predict(X).astype(int)\n        df[\"neuron_probability\"] = self.model.predict_proba(X)[:, 1]\n        yield df\n",
+          "workers": 1,
+          "retainInputColumns": true,
+          "defaultEnv": true,
+          "outputColumns": [
+            {
+              "attributeName": "predicted_neuron",
+              "attributeType": "long"
+            },
+            {
+              "attributeName": "neuron_probability",
+              "attributeType": "double"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op4",
+        "operatorType": "Filter",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Keep predicted neurons",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "predicates": [
+            {
+              "attribute": "predicted_neuron",
+              "condition": "=",
+              "value": "1"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op5",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Count neurons per region",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "count",
+              "result attribute": "neuron_count"
+            }
+          ],
+          "groupByKeys": [
+            "region"
+          ]
+        }
+      },
+      {
+        "operatorID": "op6",
+        "operatorType": "Sort",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Rank regions by count",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "attributes": [
+            {
+              "attribute": "neuron_count",
+              "sortPreference": "DESC"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op7",
+        "operatorType": "PythonUDFV2",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Flip axes for front view",
+        "dynamicInputPorts": true,
+        "dynamicOutputPorts": true,
+        "operatorProperties": {
+          "code": "from pytexera import *\nimport pandas as pd\n\nclass ProcessTableOperator(UDFTableOperator):\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        df: pd.DataFrame = table\n        # Allen CCF: ml 0 = left side, 11400 um wide; dv 0 = top, 8000 um tall.\n        # Seen from the front, the animal's right is on the viewer's left, so flip ml.\n        df[\"view_x_um\"] = 11400.0 - df[\"ml_um\"]\n        # Top of the brain up: flip dv so larger = higher.\n        df[\"view_y_um\"] = 8000.0 - df[\"dv_um\"]\n        yield df\n",
+          "workers": 1,
+          "retainInputColumns": true,
+          "defaultEnv": true,
+          "outputColumns": [
+            {
+              "attributeName": "view_x_um",
+              "attributeType": "double"
+            },
+            {
+              "attributeName": "view_y_um",
+              "attributeType": "double"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op8",
+        "operatorType": "Scatterplot",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": true,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Front view scatterplot of neurons",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "alpha": 0.4,
+          "xLogScale": false,
+          "yLogScale": false,
+          "xColumn": "view_x_um",
+          "yColumn": "view_y_um",
+          "colorColumn": "side",
+          "hoverName": "region"
+        }
+      },
+      {
+        "operatorID": "op9",
+        "operatorType": "FileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load starter-cell model",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "encoding": "UTF_8",
+          "extract": false,
+          "outputFileName": false,
+          "attributeType": "binary",
+          "attributeName": "model",
+          "fileName": "{{model:Starter-cell-classifier/model.joblib}}"
+        }
+      }
+    ],
+    "operatorPositions": {
+      "op1": {
+        "x": 80,
+        "y": 80
+      },
+      "op2": {
+        "x": 80,
+        "y": 256
+      },
+      "op3": {
+        "x": 400,
+        "y": 168
+      },
+      "op4": {
+        "x": 720,
+        "y": 168
+      },
+      "op5": {
+        "x": 1040,
+        "y": 168
+      },
+      "op6": {
+        "x": 1360,
+        "y": 168
+      },
+      "op7": {
+        "x": 1040,
+        "y": 344
+      },
+      "op8": {
+        "x": 1360,
+        "y": 344
+      },
+      "op9": {
+        "x": 80,
+        "y": 432
+      },
+      "op10": {
+        "x": 1040,
+        "y": 652
+      },
+      "op11": {
+        "x": 1360,
+        "y": 652
+      },
+      "op12": {
+        "x": 1360,
+        "y": 828
+      },
+      "op13": {
+        "x": 1680,
+        "y": 828
+      },
+      "op14": {
+        "x": 1680,
+        "y": 652
+      },
+      "op15": {
+        "x": 2000,
+        "y": 740
+      },
+      "op16": {
+        "x": 80,
+        "y": 608
+      },
+      "op17": {
+        "x": 2320,
+        "y": 740
+      },
+      "op18": {
+        "x": 2640,
+        "y": 740
+      },
+      "op19": {
+        "x": 2960,
+        "y": 674
+      }
+    },
+    "links": [
+      {
+        "linkID": "link-1",
+        "source": {
+          "operatorID": "op2",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-10",
+        "source": {
+          "operatorID": "op10",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op11",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-11",
+        "source": {
+          "operatorID": "op10",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op12",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-12",
+        "source": {
+          "operatorID": "op12",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op13",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-13",
+        "source": {
+          "operatorID": "op11",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op14",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-14",
+        "source": {
+          "operatorID": "op14",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op15",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-15",
+        "source": {
+          "operatorID": "op13",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op15",
+          "portID": "input-1"
+        }
+      },
+      {
+        "linkID": "link-16",
+        "source": {
+          "operatorID": "op15",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op17",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-17",
+        "source": {
+          "operatorID": "op17",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op18",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-18",
+        "source": {
+          "operatorID": "op16",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op19",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-19",
+        "source": {
+          "operatorID": "op18",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op19",
+          "portID": "input-1"
+        }
+      },
+      {
+        "linkID": "link-2",
+        "source": {
+          "operatorID": "op1",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-1"
+        }
+      },
+      {
+        "linkID": "link-3",
+        "source": {
+          "operatorID": "op3",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op4",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-4",
+        "source": {
+          "operatorID": "op4",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op5",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-5",
+        "source": {
+          "operatorID": "op5",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op6",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-6",
+        "source": {
+          "operatorID": "op4",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op7",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-7",
+        "source": {
+          "operatorID": "op7",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op8",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-8",
+        "source": {
+          "operatorID": "op9",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op10",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-9",
+        "source": {
+          "operatorID": "op4",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op10",
+          "portID": "input-1"
+        }
+      }
+    ],
+    "commentBoxes": [],
+    "settings": {
+      "dataTransferBatchSize": 400
+    }
+  }
+}

@@ -233,9 +233,12 @@ export class Backend {
    * that is running and a new backend has none. It is a unit that runs elsewhere, at an address: in single-node that
    * is the deployment's one unit, wherever its record says it is. It stays for the next run of the tests.
    */
-  async ensureComputingUnit(): Promise<void> {
+  async ensureComputingUnit({ unlessAny = false } = {}): Promise<void> {
     const response = await this.api.get("/api/computing-unit");
     const units = (await response.json()) as { computingUnit: { name: string } }[];
+    // Someone who has a unit of another name is given no second one where a test asks so: with two, the agent asks
+    // which to execute on.
+    if (unlessAny && units.length > 0) return;
     if (units.some(({ computingUnit }) => computingUnit.name === testUnitName)) return;
     // The service reads every field, and takes "NaN" for a limit that does not apply to the type.
     await this.api.post("/api/computing-unit/create", {
@@ -257,6 +260,13 @@ export class Backend {
     const response = await this.api.get(`/api/${kind}/list`);
     const listed = (await response.json()) as Record<string, { name: string } | undefined>[];
     return listed.some(each => each[kind]?.name === name);
+  }
+
+  /** A dataset of that name that this user may read, their own or one shared with them, if there is one. */
+  async datasetNamed(name: string): Promise<Dataset | undefined> {
+    const response = await this.api.get("/api/dataset/list");
+    const found = ((await response.json()) as DashboardDataset[]).find(({ dataset }) => dataset.name === name);
+    return found && { did: found.dataset.did, name, ownerEmail: found.ownerEmail };
   }
 
   /** Deletes the datasets of this user's own whose names a test says, such as one a test's agent named. */

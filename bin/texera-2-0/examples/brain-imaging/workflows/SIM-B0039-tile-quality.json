@@ -1,0 +1,368 @@
+{
+  "name": "SIM-B0039 tile quality",
+  "description": "Simulated brain SIM-B0039: applies the tile quality classifier to its 43,120 tiles, counts the tiles of each class, and lists the sections with tiles out of focus. Built with the agent.",
+  "content": {
+    "operators": [
+      {
+        "operatorID": "op1",
+        "operatorType": "CSVFileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load tile features",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true,
+          "fileName": "{{dataset:SIM-B0039-tile-features/SIM-B0039_tile_features.csv}}"
+        }
+      },
+      {
+        "operatorID": "op2",
+        "operatorType": "FileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load classifier file",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "encoding": "UTF_8",
+          "extract": false,
+          "outputFileName": false,
+          "attributeType": "binary",
+          "attributeName": "model",
+          "fileName": "{{model:Tile-quality-classifier/model.joblib}}"
+        }
+      },
+      {
+        "operatorID": "op3",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "model",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": [
+              {
+                "id": 0,
+                "internal": false
+              }
+            ]
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Classify tiles with model",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "code": "from pytexera import *\nimport io\nimport joblib\nimport pandas as pd\n\nclass ProcessTableOperator(UDFTableOperator):\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            self.model = joblib.load(io.BytesIO(table[\"model\"].iloc[0]))\n            return\n        df: pd.DataFrame = table\n        features = [\"mean_red\", \"mean_green\", \"mean_blue\", \"mean_far_red\", \"std_red\", \"focus_red\", \"saturated_fraction\"]\n        X = df[features]\n        df[\"tile_class\"] = self.model.predict(X)\n        proba = self.model.predict_proba(X)\n        classes = list(self.model.classes_)\n        df[\"usable_probability\"] = proba[:, classes.index(\"tissue\")]\n        yield df\n",
+          "workers": 1,
+          "retainInputColumns": true,
+          "defaultEnv": true,
+          "outputColumns": [
+            {
+              "attributeName": "tile_class",
+              "attributeType": "string"
+            },
+            {
+              "attributeName": "usable_probability",
+              "attributeType": "double"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op4",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Count tiles per class",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "count",
+              "result attribute": "tiles"
+            }
+          ],
+          "groupByKeys": [
+            "tile_class"
+          ]
+        }
+      },
+      {
+        "operatorID": "op5",
+        "operatorType": "Filter",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Keep out-of-focus tiles",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "predicates": [
+            {
+              "attribute": "tile_class",
+              "condition": "=",
+              "value": "out of focus"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op6",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Count out-of-focus tiles per section",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "count",
+              "result attribute": "out_of_focus_tiles"
+            }
+          ],
+          "groupByKeys": [
+            "section"
+          ]
+        }
+      },
+      {
+        "operatorID": "op7",
+        "operatorType": "Sort",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Sort sections by out-of-focus count",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "attributes": [
+            {
+              "attribute": "out_of_focus_tiles",
+              "sortPreference": "DESC"
+            },
+            {
+              "attribute": "section",
+              "sortPreference": "ASC"
+            }
+          ]
+        }
+      }
+    ],
+    "operatorPositions": {
+      "op1": {
+        "x": 80,
+        "y": 80
+      },
+      "op2": {
+        "x": 80,
+        "y": 256
+      },
+      "op3": {
+        "x": 400,
+        "y": 168
+      },
+      "op4": {
+        "x": 720,
+        "y": 168
+      },
+      "op5": {
+        "x": 720,
+        "y": 344
+      },
+      "op6": {
+        "x": 1040,
+        "y": 344
+      },
+      "op7": {
+        "x": 1360,
+        "y": 344
+      }
+    },
+    "links": [
+      {
+        "linkID": "link-1",
+        "source": {
+          "operatorID": "op2",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-2",
+        "source": {
+          "operatorID": "op1",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-1"
+        }
+      },
+      {
+        "linkID": "link-3",
+        "source": {
+          "operatorID": "op3",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op4",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-4",
+        "source": {
+          "operatorID": "op3",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op5",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-5",
+        "source": {
+          "operatorID": "op5",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op6",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-6",
+        "source": {
+          "operatorID": "op6",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op7",
+          "portID": "input-0"
+        }
+      }
+    ],
+    "commentBoxes": [],
+    "settings": {
+      "dataTransferBatchSize": 400
+    }
+  }
+}

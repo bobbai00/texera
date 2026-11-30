@@ -22,11 +22,14 @@ import { gateway } from "./e2e/support/backend.ts";
 import type { Options } from "./e2e/support/fixtures.ts";
 
 // The end-to-end tests run against a real backend, `yarn stack:up`, whose gateway serves both apps.
-// Each project runs the same scenarios: "react" on this app, "angular" on the app it replaces. "demo" is one long
-// scenario on this app, which runs once the others are over.
+// Each project runs the same scenarios: "react" on this app, "angular" on the app it replaces. "demo" and
+// "brain-imaging-demo" are each one long scenario on this app, which run once the others are over, one after the
+// other.
 const reactApp = { appKind: "react", baseURL: process.env.E2E_REACT_URL ?? `${gateway}/alpha/` } as const;
 /** The demo of bin/texera-2-0/examples/diabetes: for minutes, its agent executes one workflow after another. */
 const demo = "ai/diabetes-demo.spec.ts";
+/** The demo of bin/texera-2-0/examples/brain-imaging, which does the same in neuroscience. */
+const brainImagingDemo = "ai/brain-imaging-demo.spec.ts";
 
 export default defineConfig<Options>({
   testDir: "./e2e",
@@ -49,7 +52,7 @@ export default defineConfig<Options>({
       name: "react",
       // The build at /alpha/ on the gateway, or a dev server: E2E_REACT_URL=http://localhost:5173/alpha/
       use: reactApp,
-      testIgnore: [demo],
+      testIgnore: [demo, brainImagingDemo],
     },
     {
       name: "angular",
@@ -64,6 +67,13 @@ export default defineConfig<Options>({
       use: reactApp,
       testMatch: [demo],
       dependencies: ["react", "angular"],
+    },
+    {
+      // After the other demo, for the same reason: --project=brain-imaging-demo --no-deps runs it alone.
+      name: "brain-imaging-demo",
+      use: reactApp,
+      testMatch: [brainImagingDemo],
+      dependencies: ["demo"],
     },
   ],
 });
