@@ -22,16 +22,33 @@ import type { APIRequest, APIRequestContext } from "@playwright/test";
 /** The gateway of the test backend (e2e/stack/): it serves the API, the Angular app at / and this app at /alpha/. */
 export const gateway = process.env.E2E_GATEWAY ?? "http://127.0.0.1:18080";
 
+/**
+ * Where the unit the tests execute on runs. "local" is single-node's one unit, which the tests only record.
+ * "kubernetes" (E2E_UNIT=kubernetes) is a pod that a deployment on Kubernetes starts for the user, the only kind
+ * such a deployment offers.
+ */
+const unitType = process.env.E2E_UNIT === "kubernetes" ? "kubernetes" : "local";
+
 export interface Credentials {
   username: string;
   password: string;
 }
 
-/** The administrator the Dashboard Service creates on its first start. Its email is "texera" too. */
-export const admin: Credentials = { username: "texera", password: "texera" };
+/**
+ * The administrator the Dashboard Service creates on its first start. Its email is "texera" too. A deployment
+ * others can reach gives it a password of its own, which the tests take from E2E_ADMIN_PASSWORD.
+ */
+export const admin: Credentials = { username: "texera", password: process.env.E2E_ADMIN_PASSWORD ?? "texera" };
 
-/** A second person to share datasets with. global-setup.ts registers the account. */
-export const reader = { username: "e2e-reader", email: "e2e-reader@example.com", password: "e2e-reader-password" };
+/**
+ * A second person to share datasets with. global-setup.ts registers the account. On a deployment others can
+ * reach, E2E_READER_PASSWORD gives it a password that is not in this file.
+ */
+export const reader = {
+  username: "e2e-reader",
+  email: "e2e-reader@example.com",
+  password: process.env.E2E_READER_PASSWORD ?? "e2e-reader-password",
+};
 
 export interface Dataset {
   did: number;
@@ -170,6 +187,13 @@ export class Backend {
     return { wid: workflow.wid, name: workflow.name };
   }
 
+  /** A workflow this user may open, by its id: what a test knows of one that the agent started. */
+  async workflow(wid: number): Promise<Workflow> {
+    const response = await this.api.get(`/api/workflow/${wid}`);
+    const { name } = (await response.json()) as { name: string };
+    return { wid, name };
+  }
+
   /** What is saved of a workflow. */
   async workflowContent({ wid }: Workflow): Promise<WorkflowContent> {
     const response = await this.api.get(`/api/workflow/${wid}`);
@@ -240,6 +264,7 @@ export class Backend {
     // which to execute on.
     if (unlessAny && units.length > 0) return;
     if (units.some(({ computingUnit }) => computingUnit.name === testUnitName)) return;
+    if (unitType === "kubernetes") return this.startKubernetesUnit();
     // The service reads every field, and takes "NaN" for a limit that does not apply to the type.
     await this.api.post("/api/computing-unit/create", {
       data: {
@@ -253,6 +278,42 @@ export class Backend {
         uri: "http://localhost:8085",
       },
     });
+  }
+
+  /**
+   * Starts the user's unit as a pod, of the smallest size the deployment offers, and waits until it runs: the editor
+   * executes only on a unit that is running, and a pod takes about a minute to start.
+   */
+  private async startKubernetesUnit(): Promise<void> {
+    const limits = (await (await this.api.get("/api/computing-unit/limits")).json()) as {
+      cpuLimitOptions: string[];
+      memoryLimitOptions: string[];
+      gpuLimitOptions: string[];
+    };
+    const created = await this.api.post("/api/computing-unit/create", {
+      data: {
+        unitType,
+        name: testUnitName,
+        cpuLimit: limits.cpuLimitOptions[0],
+        memoryLimit: limits.memoryLimitOptions[0],
+        gpuLimit: limits.gpuLimitOptions[0],
+        jvmMemorySize: "1G",
+        shmSize: "64Mi",
+      },
+      failOnStatusCode: false,
+    });
+    if (!created.ok()) throw new Error(`Could not start a computing unit: ${created.status()} ${await created.text()}`);
+    const deadline = Date.now() + 5 * 60_000;
+    for (;;) {
+      const listed = (await (await this.api.get("/api/computing-unit")).json()) as {
+        computingUnit: { name: string };
+        status: string;
+      }[];
+      const status = listed.find(({ computingUnit }) => computingUnit.name === testUnitName)?.status;
+      if (status === "Running") return;
+      if (Date.now() > deadline) throw new Error(`The computing unit did not start within five minutes: ${status}`);
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
   }
 
   /** Whether this user may read a dataset or a model of that name, their own or one shared with them. */
@@ -277,14 +338,18 @@ export class Backend {
     }
   }
 
-  /** Ends every chat with the agent about a workflow, which only whoever started each may. */
-  async deleteChats({ wid }: Workflow): Promise<void> {
-    const response = await this.api.get(`/api/agents/workflows/${wid}/chats`, { failOnStatusCode: false });
+  /**
+   * Ends every chat with the agent about a workflow, or, with none, every chat of the user's own, which only whoever
+   * started each may.
+   */
+  async deleteChats(workflow?: Workflow): Promise<void> {
+    const response = await this.api.get("/api/agents/chats", {
+      ...(workflow && { params: { workflowId: workflow.wid } }),
+      failOnStatusCode: false,
+    });
     if (!response.ok()) return;
     const { chats } = (await response.json()) as { chats: { id: string }[] };
-    for (const { id } of chats) {
-      await this.api.delete(`/api/agents/workflows/${wid}/chats/${id}`, { failOnStatusCode: false });
-    }
+    for (const { id } of chats) await this.api.delete(`/api/agents/chats/${id}`, { failOnStatusCode: false });
   }
 
   /**

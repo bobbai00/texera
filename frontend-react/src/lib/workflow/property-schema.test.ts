@@ -23,7 +23,7 @@ import {
   columnChoices,
   columnTypeWarnings,
   delimiterMode,
-  extraChoice,
+  extraChoices,
   fieldKind,
   fieldLabel,
   missingColumn,
@@ -161,9 +161,21 @@ describe("what a schema says in Texera's own keywords", () => {
     };
     const input = [[{ attributeName: "species", attributeType: "string" }]];
 
-    expect(extraChoice(schema.properties.name)).toBe("Add New Column");
+    expect(extraChoices({ key: "name", schema: schema.properties.name, required: false })).toEqual(["Add New Column"]);
     expect(missingColumn(schema, schema, { name: "Add New Column" }, input)).toBeUndefined();
     expect(missingColumn(schema, schema, { name: "island" }, input)).toBe("island");
+  });
+
+  it("takes the default of a column field that may be left out as naming no column, as the bar chart's", () => {
+    const chart = schemaOf("BarChart").jsonSchema;
+    const input = [[{ attributeName: "species", attributeType: "string" }]];
+    const values = { value: "species", fields: "species", categoryColumn: "No Selection" };
+
+    expect(missingColumn(chart, chart, values, input)).toBeUndefined();
+    expect(missingColumn(chart, chart, { ...values, categoryColumn: "island" }, input)).toBe("island");
+    // A field the operator needs offers no such choice.
+    const needed = { ...chart.properties!.categoryColumn, default: "No Selection" };
+    expect(extraChoices({ key: "categoryColumn", schema: needed, required: true })).toEqual([]);
   });
 });
 

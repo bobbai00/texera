@@ -17,8 +17,8 @@
  * under the License.
  */
 
-// The calls the app makes about a workflow's chats with the agent (the Agent Service's chat-routes.ts), and the
-// models an agent can be given, which the Access Control Service lists from the deployment's model gateway.
+// The calls the app makes about the chats with the agent (the Agent Service's chat-routes.ts), and the models an
+// agent can be given, which the Access Control Service lists from the deployment's model gateway.
 
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
@@ -27,22 +27,39 @@ import type { ChatInfo } from "./protocol";
 /** The key every query about a workflow's chats starts with. */
 export const chatsKey = (workflowId: number) => ["workflow-chats", workflowId] as const;
 
+/** The key of the chats the user started. */
+export const ownChatsKey = ["own-chats"] as const;
+
 /** A workflow's chats, oldest first. They are everyone's who may open the workflow. */
 export function chatListQuery(workflowId: number) {
   return queryOptions({
     queryKey: chatsKey(workflowId),
-    queryFn: async () => (await api<{ chats: ChatInfo[] }>(`/agents/workflows/${workflowId}/chats`)).chats,
+    queryFn: async () => (await api<{ chats: ChatInfo[] }>("/agents/chats", { query: { workflowId } })).chats,
   });
 }
 
-/** Starts a chat about a workflow, with the model its agent thinks with. */
-export function createChat(workflowId: number, modelType: string): Promise<ChatInfo> {
-  return api<ChatInfo>(`/agents/workflows/${workflowId}/chats`, { method: "POST", json: { modelType } });
+/** The chats the user started, newest first: on the start page, and in the editor of a workflow. */
+export function ownChatsQuery() {
+  return queryOptions({
+    queryKey: ownChatsKey,
+    queryFn: async () => (await api<{ chats: ChatInfo[] }>("/agents/chats")).chats.toReversed(),
+  });
+}
+
+/**
+ * Starts a chat with an agent that thinks with this model: a chat of a workflow, or, with none, a chat of the user's
+ * own, whose agent starts a workflow when asked to build one.
+ */
+export function createChat(modelType: string, workflowId?: number): Promise<ChatInfo> {
+  return api<ChatInfo>("/agents/chats", {
+    method: "POST",
+    json: { modelType, ...(workflowId !== undefined && { workflowId }) },
+  });
 }
 
 /** Ends a chat, for everyone. Only whoever started it may. */
-export function deleteChat(workflowId: number, chatId: string): Promise<void> {
-  return api(`/agents/workflows/${workflowId}/chats/${chatId}`, { method: "DELETE", responseType: "void" });
+export function deleteChat(chatId: string): Promise<void> {
+  return api(`/agents/chats/${chatId}`, { method: "DELETE", responseType: "void" });
 }
 
 /** The models this deployment offers an agent, by their ids, in the order the deployment lists them. */

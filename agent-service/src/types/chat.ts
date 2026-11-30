@@ -17,9 +17,10 @@
  * under the License.
  */
 
-// A workflow's chats: what the agent service and the app say to each other about them. A chat belongs to a workflow,
-// and everyone who may open the workflow may read it and write in it; the agent answers each message in the name of
-// the person who wrote it. The app's copy of these shapes is frontend-react/src/features/agent/protocol.ts.
+// The chats with the agent: what the agent service and the app say to each other about them. A chat without a
+// workflow is its creator's alone; a chat of a workflow is for everyone who may open the workflow. The agent answers
+// each message in the name of the person who wrote it. The app's copy of these shapes is
+// frontend-react/src/features/agent/protocol.ts.
 
 import type { AgentState } from "./agent";
 
@@ -65,7 +66,8 @@ export interface ChatStep {
 /** A chat, as a list of chats shows it. */
 export interface ChatInfo {
   id: string;
-  workflowId: number;
+  /** The workflow the chat builds: none for a chat started on the start page, until its agent starts one. */
+  workflowId?: number;
   title: string;
   modelType: string;
   createdBy: ChatAuthor;

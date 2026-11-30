@@ -24,6 +24,12 @@ litellm_settings:
   drop_params: true
 
 model_list:
+  - model_name: claude-haiku-5.5
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_key: "os.environ/ANTHROPIC_API_KEY"
+      # The agent sets a temperature, which this model takes only at its default.
+      additional_drop_params: ["temperature"]
   - model_name: claude-sonnet-5.5
     litellm_params:
       model: anthropic/claude-sonnet-5-5

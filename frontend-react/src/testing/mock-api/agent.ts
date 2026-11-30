@@ -17,10 +17,12 @@
  * under the License.
  */
 
-// A fake Agent Service, for a workflow's chats (agent-service/src/chat): it keeps chats in memory, lets in whoever
-// may open the workflow, and tells everyone who has a chat open each message and each step of the answer. There is
-// no model behind it: a test says how the agent answers (`db.agent.answer`), step by step, and the fake tells the
-// steps as the real service does, the last one again once the answer is over.
+// A fake Agent Service, for the chats with the agent (agent-service/src/chat): it keeps chats in memory, lets into a
+// workflow's chat whoever may open the workflow and into a chat without one only its creator, and tells everyone who
+// has a chat open each message and each step of the answer. There is no model behind it: a test says how the agent
+// answers (`db.agent.answer`), step by step, and the fake tells the steps as the real service does, the last one again
+// once the answer is over. An agent in a chat without a workflow starts one when a test says so
+// (`db.agent.startsWorkflow`), as the real one does with its start_workflow tool.
 
 import { http, HttpResponse, ws } from "msw";
 import type {
@@ -36,6 +38,7 @@ import type { TestUser } from "../fixtures";
 import { privilegeOf } from "./access";
 import { signedInUser } from "./auth";
 import type { MockDb } from "./index";
+import { addWorkflow } from "./workflow";
 
 /** One step of the agent's answer, as a test scripts it. */
 export interface AnswerStep {
@@ -59,6 +62,8 @@ export interface MockAgent {
   stepMs: number;
   /** The computing unit the agent chooses with its first answer in a chat, if it is to choose one. */
   choosesUnit?: number;
+  /** The name of the workflow the agent starts, in a chat that has none, before the first step of its answer. */
+  startsWorkflow?: string;
 }
 
 export const newAgent = (): MockAgent => ({
@@ -70,7 +75,7 @@ export const newAgent = (): MockAgent => ({
 
 let ids = 0;
 
-/** A chat that is there already, as one a teammate started. */
+/** A chat that is there already, as one a teammate started: of a workflow, or with none, of its creator's own. */
 export function addChat(
   db: MockDb,
   {
@@ -78,12 +83,12 @@ export function addChat(
     by,
     title = "New chat",
     steps = [],
-  }: { workflowId: number; by: TestUser; title?: string; steps?: ChatStep[] }
+  }: { workflowId?: number; by: TestUser; title?: string; steps?: ChatStep[] }
 ): MockChat {
   const chat: MockChat = {
     info: {
       id: `chat-${++ids}`,
-      workflowId,
+      ...(workflowId !== undefined && { workflowId }),
       title,
       modelType: db.agent.models[0],
       createdBy: { uid: by.uid, name: by.name },
@@ -97,18 +102,18 @@ export function addChat(
 }
 
 export function agentHandlers(db: MockDb) {
-  const socket = ws.link(/\/api\/agents\/workflows\/\d+\/chats\/[^/]+\/socket/);
+  const socket = ws.link(/\/api\/agents\/chats\/[^/]+\/socket/);
   /** Who has each chat open. */
   const open = new Map<string, Set<{ send: (data: string) => void }>>();
   const tell = (chat: MockChat, event: ChatEvent) => {
     for (const client of open.get(chat.info.id) ?? []) client.send(JSON.stringify(event));
   };
-  /** Whether a user may open a workflow, which is whether they may read its chats (memberOf in workflow-chat.ts). */
+  /** Whether a user may open a workflow, which is whether they may read its chats (memberOf in chat.ts). */
   const mayOpen = (workflowId: number, uid: number) => {
     const workflow = db.resources.find(resource => resource.type === "workflow" && resource.id === workflowId);
     return workflow !== undefined && (workflow.isPublic || privilegeOf(workflow, uid) !== "NONE");
   };
-  /** The user of a request to a workflow's chats, or the refusal they get. */
+  /** The user of a request about a workflow's chats, or the refusal they get. */
   const member = (request: Request, workflowId: number): TestUser | Response => {
     const user = signedInUser(db, request);
     if (user instanceof Response) return HttpResponse.json({ error: "A valid token is needed." }, { status: 401 });
@@ -116,6 +121,16 @@ export function agentHandlers(db: MockDb) {
       return HttpResponse.json({ error: "This user may not open the workflow." }, { status: 403 });
     }
     return user;
+  };
+  /** The user of a request about a chat, if they may read it (readerOf in chat.ts), or the refusal they get. */
+  const reader = (request: Request, chat: MockChat | undefined): TestUser | Response => {
+    const user = signedInUser(db, request);
+    if (user instanceof Response) return HttpResponse.json({ error: "A valid token is needed." }, { status: 401 });
+    const { workflowId } = chat?.info ?? {};
+    if (!chat || (workflowId === undefined && chat.info.createdBy.uid !== user.uid)) {
+      return HttpResponse.json({ error: "There is no such chat." }, { status: 404 });
+    }
+    return workflowId === undefined ? user : member(request, workflowId);
   };
 
   async function answer(chat: MockChat, by: TestUser, content: string, references: ResourceReference[]) {
@@ -138,6 +153,11 @@ export function agentHandlers(db: MockDb) {
     if (chat.info.title === "New chat") chat.info.title = content.slice(0, 60);
     chat.info = { ...chat.info, state: "GENERATING", turnOf: { uid: by.uid, name: by.name } };
     tell(chat, { type: "chat", chat: chat.info });
+    if (chat.info.workflowId === undefined && db.agent.startsWorkflow !== undefined) {
+      const started = addWorkflow(db, { name: db.agent.startsWorkflow, ownerUid: by.uid });
+      chat.info = { ...chat.info, workflowId: started.wid };
+      tell(chat, { type: "chat", chat: chat.info });
+    }
     tellStep(
       step("user", {
         content,
@@ -169,31 +189,38 @@ export function agentHandlers(db: MockDb) {
     // The models the Access Control Service lists from the deployment's model gateway.
     http.get("/api/models", () => HttpResponse.json({ data: db.agent.models.map(id => ({ id, object: "model" })) })),
 
-    http.get("/api/agents/workflows/:wid/chats", ({ request, params }) => {
-      const workflowId = Number(params.wid);
-      const user = member(request, workflowId);
-      if (user instanceof Response) return user;
+    // ?workflowId=<id>: a workflow's chats, for whoever may open it; without it, the chats the user started.
+    http.get("/api/agents/chats", ({ request }) => {
+      const asked = new URL(request.url).searchParams.get("workflowId");
+      if (asked !== null) {
+        const workflowId = Number(asked);
+        const user = member(request, workflowId);
+        if (user instanceof Response) return user;
+        return HttpResponse.json({
+          chats: db.agent.chats.filter(chat => chat.info.workflowId === workflowId).map(chat => chat.info),
+        });
+      }
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return HttpResponse.json({ error: "A valid token is needed." }, { status: 401 });
       return HttpResponse.json({
-        chats: db.agent.chats.filter(chat => chat.info.workflowId === workflowId).map(chat => chat.info),
+        chats: db.agent.chats.filter(chat => chat.info.createdBy.uid === user.uid).map(chat => chat.info),
       });
     }),
 
-    http.post("/api/agents/workflows/:wid/chats", async ({ request, params }) => {
-      const workflowId = Number(params.wid);
-      const user = member(request, workflowId);
+    http.post("/api/agents/chats", async ({ request }) => {
+      const { modelType, workflowId } = (await request.clone().json()) as { modelType: string; workflowId?: number };
+      const user = workflowId === undefined ? signedInUser(db, request) : member(request, workflowId);
       if (user instanceof Response) return user;
-      const { modelType } = (await request.json()) as { modelType: string };
       const chat = addChat(db, { workflowId, by: user });
       chat.info.modelType = modelType;
       return HttpResponse.json(chat.info);
     }),
 
-    http.delete("/api/agents/workflows/:wid/chats/:id", ({ request, params }) => {
-      const user = member(request, Number(params.wid));
-      if (user instanceof Response) return user;
+    http.delete("/api/agents/chats/:id", ({ request, params }) => {
       const chat = db.agent.chats.find(each => each.info.id === params.id);
-      if (!chat) return HttpResponse.json({ error: "There is no such chat." }, { status: 404 });
-      if (chat.info.createdBy.uid !== user.uid) {
+      const user = reader(request, chat);
+      if (user instanceof Response) return user;
+      if (chat!.info.createdBy.uid !== user.uid) {
         return HttpResponse.json({ error: "Only whoever started a chat may end it." }, { status: 403 });
       }
       db.agent.chats = db.agent.chats.filter(each => each !== chat);
@@ -201,10 +228,10 @@ export function agentHandlers(db: MockDb) {
     }),
 
     socket.addEventListener("connection", ({ client }) => {
-      const [, wid, chatId] = /workflows\/(\d+)\/chats\/([^/]+)\/socket/.exec(client.url.pathname) ?? [];
+      const [, chatId] = /chats\/([^/]+)\/socket/.exec(client.url.pathname) ?? [];
       const token = client.url.searchParams.get("access-token") ?? "";
-      const user = member(new Request(client.url, { headers: { Authorization: `Bearer ${token}` } }), Number(wid));
-      const chat = db.agent.chats.find(each => each.info.id === chatId && each.info.workflowId === Number(wid));
+      const chat = db.agent.chats.find(each => each.info.id === chatId);
+      const user = reader(new Request(client.url, { headers: { Authorization: `Bearer ${token}` } }), chat);
       if (user instanceof Response || !chat) {
         client.send(JSON.stringify({ type: "error", message: "There is no such chat." } satisfies ChatEvent));
         client.close(1008, "refused");

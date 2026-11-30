@@ -1,0 +1,57 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# The shared editing service: the rooms in which the React app's editor, and the agent, edit a workflow
+# together. It opens and saves a workflow as each person, through the Dashboard Service.
+{{- if .Values.sharedEditingService.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-shared-editing-service
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ .Release.Name }}-shared-editing-service
+spec:
+  # A room lives in the memory of the one pod everyone editing the workflow is connected to: never two
+  # pods at once, also not while a new version starts.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}-shared-editing-service
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}-shared-editing-service
+    spec:
+      containers:
+        - name: shared-editing-service
+          image: {{ .Values.texera.imageRegistry }}/{{ .Values.sharedEditingService.imageName }}:{{ .Values.texera.imageTag }}
+          imagePullPolicy: {{ .Values.texeraImages.pullPolicy }}
+          ports:
+            - containerPort: 1235
+          env:
+            - name: TEXERA_GATEWAY
+              value: http://{{ .Values.webserver.name }}-svc:{{ .Values.webserver.service.port }}
+          readinessProbe:
+            tcpSocket:
+              port: 1235
+            periodSeconds: 5
+---
+{{ include "texera.releaseService" (dict "release" .Release "name" "shared-editing-service" "serviceType" "ClusterIP" "port" 1235 "portName" "http") }}
+{{- end }}

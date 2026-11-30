@@ -26,7 +26,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 test("user signs in", async ({ app }) => {
   await app.signIn(admin);
 
-  await expect(app.datasetsHeading).toBeVisible();
+  await expect(app.landed).toBeVisible();
 });
 
 test("wrong password shows an error", async ({ app }) => {

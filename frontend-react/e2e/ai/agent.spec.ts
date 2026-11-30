@@ -41,8 +41,8 @@ test.afterEach(async ({ backend }) => {
   await backend.deleteTestAgents();
 });
 
-/** The model bin/single-node/litellm-config.yaml lists, by the name the agents' panel gives it. */
-const model = "Claude Haiku 4.5";
+/** The first model e2e/stack/litellm-config.yaml lists, by the name the agents' panel gives it. */
+const model = "Claude Haiku 5.5";
 
 /** An empty workflow, and a dataset whose first version has a CSV file of fruits and how many there are of each. */
 async function fruits(backend: Backend): Promise<{ dataset: Dataset; file: string; workflow: Workflow }> {

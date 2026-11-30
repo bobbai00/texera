@@ -179,9 +179,15 @@ export function delimiterMode(schema: JsonSchema): DelimiterMode {
   return widget?.formlyConfig?.props?.delimiterMode === "regex" ? "regex" : "char";
 }
 
-/** The choice a field offers beside the columns of its input, such as "Add New Column". */
-export function extraChoice(schema: JsonSchema): string | undefined {
-  return typeof schema.additionalEnumValue === "string" ? schema.additionalEnumValue : undefined;
+/**
+ * The choices a field offers beside the columns of its input: one its schema adds, such as "Add New Column", and, for
+ * a field that may be left out, its default, such as the charts' "No Selection", which names no column. The Angular
+ * app offers the same (setOperatorInputAttrs).
+ */
+export function extraChoices({ schema, required }: PropertyField): string[] {
+  const added = typeof schema.additionalEnumValue === "string" ? [schema.additionalEnumValue] : [];
+  const none = !required && typeof schema.default === "string" && schema.default !== "" ? [schema.default] : [];
+  return [...added, ...none];
 }
 
 /** The columns a field can name: those arriving at the input port the schema points to. Undefined while unknown. */
@@ -200,15 +206,17 @@ export function missingColumn(
   values: Record<string, unknown>,
   inputSchemas: (Attribute[] | undefined)[]
 ): string | undefined {
-  for (const { key, schema: field } of visibleFields(schema, root, values)) {
+  for (const property of visibleFields(schema, root, values)) {
+    const { key, schema: field } = property;
     const value = values[key];
-    const kind = fieldKind({ key, schema: field });
+    const kind = fieldKind(property);
     if (kind === "column" || kind === "columns") {
       const columns = columnChoices(field, inputSchemas)?.map(column => column.attributeName);
       const named = (kind === "column" ? [value] : Array.isArray(value) ? value : []).filter(
         (name): name is string => typeof name === "string" && name !== ""
       );
-      const missing = columns && named.find(name => !columns.includes(name) && name !== extraChoice(field));
+      const extras = extraChoices(property);
+      const missing = columns && named.find(name => !columns.includes(name) && !extras.includes(name));
       if (missing !== undefined) return missing;
     }
     const inner =

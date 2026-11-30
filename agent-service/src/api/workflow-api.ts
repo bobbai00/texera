@@ -75,6 +75,30 @@ export async function persistWorkflow(
   return data;
 }
 
+/** Makes a new workflow of the user's, with this name and content, as the apps do: through the Dashboard Service. */
+export async function createWorkflow(token: string, name: string, content: WorkflowContent): Promise<Workflow> {
+  const config = getBackendConfig();
+  const url = `${config.apiEndpoint}/api/${WORKFLOW_BASE_URL}/create`;
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: createAuthHeaders(token),
+    body: JSON.stringify({ name, description: "", content: JSON.stringify(content) }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Failed to create workflow: ${response.status} ${response.statusText} - ${errorText}`);
+  }
+
+  // The answer is the workflow as a dashboard lists it, with the workflow itself inside.
+  const { workflow } = (await response.json()) as { workflow: Workflow };
+  if (typeof workflow.content === "string") {
+    workflow.content = JSON.parse(workflow.content as unknown as string);
+  }
+  return workflow;
+}
+
 export async function retrieveWorkflow(token: string, wid: number): Promise<Workflow> {
   const config = getBackendConfig();
   const url = `${config.apiEndpoint}/api/${WORKFLOW_BASE_URL}/${wid}`;

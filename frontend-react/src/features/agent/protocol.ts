@@ -17,9 +17,10 @@
  * under the License.
  */
 
-// What the app and the Agent Service say to each other about a workflow's chats, as the service defines it
-// (agent-service/src/types/chat.ts). A chat belongs to a workflow: everyone who may open the workflow may read it and
-// write in it, and the agent answers each message in the name of the person who wrote it.
+// What the app and the Agent Service say to each other about the chats with the agent, as the service defines it
+// (agent-service/src/types/chat.ts). A chat started on the start page has no workflow and is its creator's alone,
+// until the agent starts a workflow for it. A chat of a workflow is for everyone who may open the workflow. The agent
+// answers each message in the name of the person who wrote it.
 
 /** A dataset or a model, as the agent and the people in a chat name one to each other. */
 export interface ResourceReference {
@@ -79,7 +80,8 @@ export interface ChatStep {
 /** A chat, as a list of chats shows it. */
 export interface ChatInfo {
   id: string;
-  workflowId: number;
+  /** The workflow the chat builds: none for a chat started on the start page, until its agent starts one. */
+  workflowId?: number;
   title: string;
   modelType: string;
   createdBy: ChatAuthor;

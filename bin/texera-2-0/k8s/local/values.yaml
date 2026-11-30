@@ -14,24 +14,17 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Neuron density: how densely a brain region is labelled.
 
-    neurons_per_mm3 = neurons / volume_mm3
+# What differs on the local cluster up.sh makes.
 
-with neurons the labelled neurons counted in the region, and volume_mm3 the region's volume, as
-the dataset of the Allen CCF's brain regions gives it for both hemispheres together. A large
-region holds more neurons than a small one that is labelled as densely: the density is what
-compares them. It has no meaning for a region of no volume, and is left empty there.
-"""
+# The images are loaded into the cluster's node from the local Docker, so none of them is pulled.
+texeraImages:
+  pullPolicy: IfNotPresent
 
-import pandas as pd
+# Its image is not among the branch's.
+exampleDataLoader:
+  enabled: false
 
-
-def load(directory):
-    return None
-
-
-def predict(model, frame):
-    neurons = frame["neurons"].astype(float)
-    volume = frame["volume_mm3"].astype(float)
-    return pd.DataFrame({"neurons_per_mm3": (neurons / volume.where(volume > 0)).round(1)})
+# The node's port 30080 is mapped to a port of this machine.
+gatewayNodePort:
+  enabled: true

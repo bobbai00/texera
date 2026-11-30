@@ -17,11 +17,13 @@
  * under the License.
  */
 
-// A workflow's chats with the agent. A chat belongs to a workflow: everyone who may open the workflow may read the
-// chat and write in it, and everyone who has it open sees each message and each step of the agent's answer as it
-// comes. The agent answers one message at a time, in the name of the person who wrote it: with their token it reads
-// their datasets and models, changes the workflow, and executes it. Chats are kept in memory, as this service's
-// other agents are, until the catalog keeps conversations.
+// The chats with the agent. A chat starts on its creator's start page, with no workflow, or in a workflow's editor,
+// as that workflow's. Without a workflow it is its creator's alone; the agent starts one when asked to build, and from
+// then on the chat is the workflow's, as a chat started in the editor is: everyone who may open the workflow may read
+// it and write in it. Everyone who has a chat open sees each message and each step of the agent's answer as it comes.
+// The agent answers one message at a time, in the name of the person who wrote it: with their token it reads their
+// datasets and models, changes the workflow, and executes it. Chats are kept in memory, as this service's other
+// agents are, until the catalog keeps conversations.
 
 import { createOpenAI } from "@ai-sdk/openai";
 import { TexeraAgent } from "../agent/texera-agent";
@@ -32,7 +34,7 @@ import { createLogger } from "../logger";
 import { AgentState, DEFAULT_AGENT_SETTINGS, type ReActStep, type UserInfo } from "../types/agent";
 import type { ChatAuthor, ChatCommand, ChatEvent, ChatInfo, ChatStep, ResourceReference } from "../types/chat";
 
-const log = createLogger("WorkflowChat");
+const log = createLogger("Chat");
 
 /** The name the agent goes by in a chat, and in the workflow's room while it works there. */
 export const chatAgentName = "Texera Agent";
@@ -58,19 +60,38 @@ export interface ChatMember {
   send: (data: string) => void;
 }
 
+/** Who a token is for, if it is one. */
+export function userOf(token: string | undefined): UserInfo {
+  if (!token || !validateToken(token)) throw new ChatRefusal(401, "A valid token is needed.");
+  return extractUserFromToken(token);
+}
+
 /**
- * Who a token is for, once the backend has let them open the workflow with it. Every request to a workflow's chats is
- * checked so: the Dashboard service verifies the token, and refuses someone who may not open the workflow.
+ * Who a token is for, once the backend has let them open the workflow with it. Every request about a workflow's
+ * chats is checked so: the Dashboard service verifies the token, and refuses someone who may not open the workflow.
  */
 export async function memberOf(token: string | undefined, workflowId: number): Promise<UserInfo> {
-  if (!token || !validateToken(token)) throw new ChatRefusal(401, "A valid token is needed.");
+  const user = userOf(token);
   if (!Number.isInteger(workflowId)) throw new ChatRefusal(404, "There is no such workflow.");
   try {
-    await retrieveWorkflow(token, workflowId);
+    await retrieveWorkflow(token!, workflowId);
   } catch {
     throw new ChatRefusal(403, "This user may not open the workflow.");
   }
-  return extractUserFromToken(token);
+  return user;
+}
+
+/**
+ * Who a token is for, once they may read the chat: its creator, for a chat without a workflow, and anyone the backend
+ * lets open the workflow, for a chat of one. Someone else is told there is no such chat, as there is none for them.
+ */
+export async function readerOf(token: string | undefined, chat: Chat | undefined): Promise<UserInfo> {
+  const user = userOf(token);
+  if (!chat) throw new ChatRefusal(404, "There is no such chat.");
+  const { workflowId } = chat;
+  if (workflowId !== undefined) return memberOf(token, workflowId);
+  if (chat.createdBy.uid !== user.uid) throw new ChatRefusal(404, "There is no such chat.");
+  return user;
 }
 
 const authorOf = ({ uid, name }: UserInfo): ChatAuthor => ({ uid, name });
@@ -119,9 +140,8 @@ function referencesOf(sent: unknown): ResourceReference[] {
   });
 }
 
-export class WorkflowChat {
+export class Chat {
   readonly id: string;
-  readonly workflowId: number;
   readonly modelType: string;
   readonly createdBy: ChatAuthor;
   readonly createdAt = Date.now();
@@ -130,22 +150,26 @@ export class WorkflowChat {
   private readonly members = new Map<string, ChatMember>();
   /** Whose message the agent is answering, while it is. One message is answered at a time. */
   private turnOf: ChatAuthor | undefined;
-  /** The computing unit everyone was last told the agent executes on. */
-  private toldUnit: number | undefined;
+  /** The workflow and the computing unit everyone was last told the chat has. */
+  private told: { workflowId?: number; computingUnitId?: number } = {};
 
-  constructor(id: string, workflowId: number, modelType: string, creator: UserInfo, agent: TexeraAgent) {
+  constructor(id: string, modelType: string, creator: UserInfo, agent: TexeraAgent) {
     this.id = id;
-    this.workflowId = workflowId;
     this.modelType = modelType;
     this.createdBy = authorOf(creator);
     this.agent = agent;
   }
 
+  /** The workflow the chat builds: the one it was started in, or the one its agent started. None before that. */
+  get workflowId(): number | undefined {
+    return this.agent.getDelegateConfig()?.workflowId;
+  }
+
   info(): ChatInfo {
-    const computingUnitId = this.agent.getDelegateConfig()?.computingUnitId;
+    const { workflowId, computingUnitId } = this.agent.getDelegateConfig() ?? {};
     return {
       id: this.id,
-      workflowId: this.workflowId,
+      ...(workflowId !== undefined && { workflowId }),
       title: this.title,
       modelType: this.modelType,
       createdBy: this.createdBy,
@@ -213,8 +237,9 @@ export class WorkflowChat {
     this.agent.setDelegateWarehouse(typeof warehouseId === "number" ? warehouseId : undefined);
     this.agent.setStepCallback(step => {
       this.broadcast({ type: "step", step: chatStepOf(step) });
-      // A step may have chosen where the agent executes: everyone's page then follows that unit.
-      if (this.agent.getDelegateConfig()?.computingUnitId !== this.toldUnit) this.tellChat();
+      // A step may have started the workflow, or chosen where the agent executes: everyone's page then follows.
+      const { workflowId, computingUnitId } = this.agent.getDelegateConfig() ?? {};
+      if (workflowId !== this.told.workflowId || computingUnitId !== this.told.computingUnitId) this.tellChat();
     });
     this.tellChat();
     try {
@@ -234,7 +259,7 @@ export class WorkflowChat {
 
   private tellChat(): void {
     const chat = this.info();
-    this.toldUnit = chat.computingUnitId;
+    this.told = { workflowId: chat.workflowId, computingUnitId: chat.computingUnitId };
     this.broadcast({ type: "chat", chat });
   }
 
@@ -261,19 +286,22 @@ export class WorkflowChat {
   }
 }
 
-const chats = new Map<string, WorkflowChat>();
+const chats = new Map<string, Chat>();
 let chatCounter = 0;
 
-/** Starts a chat about a workflow, for someone who may open it. */
-export async function createChat(workflowId: number, modelType: string, token: string): Promise<WorkflowChat> {
-  const creator = await memberOf(token, workflowId);
+/**
+ * Starts a chat: of a workflow, for someone who may open it, or, with none, one of the person's own, whose agent
+ * starts a workflow when asked to build.
+ */
+export async function createChat(modelType: string, token: string | undefined, workflowId?: number): Promise<Chat> {
+  const creator = workflowId === undefined ? userOf(token) : await memberOf(token, workflowId);
   const { modelsEndpoint } = getBackendConfig();
   // The model is reached in the name of whoever a turn is for: the gateway takes their token, not a key of ours.
   const modelFor = (userToken: string) =>
     createOpenAI({ baseURL: `${modelsEndpoint}/api`, apiKey: userToken }).chat(modelType);
   const id = `chat-${++chatCounter}-${crypto.randomUUID().slice(0, 8)}`;
   const agent = new TexeraAgent({
-    model: modelFor(token),
+    model: modelFor(token!),
     modelType,
     agentId: id,
     agentName: chatAgentName,
@@ -282,26 +310,30 @@ export async function createChat(workflowId: number, modelType: string, token: s
     conversational: true,
   });
   await agent.initialize();
-  agent.setDelegateConfig({ userToken: token, userInfo: creator, workflowId });
+  agent.setDelegateConfig({ userToken: token!, userInfo: creator, ...(workflowId !== undefined && { workflowId }) });
   agent.updateSettings({ allowedOperatorTypes: chatOperatorTypes });
-  const chat = new WorkflowChat(id, workflowId, modelType, creator, agent);
+  const chat = new Chat(id, modelType, creator, agent);
   chats.set(id, chat);
   log.info({ chatId: id, workflowId, userId: creator.uid }, "created chat");
   return chat;
 }
 
+/** A chat, by its id, whoever may read it. */
+export function chatOf(id: string): Chat | undefined {
+  return chats.get(id);
+}
+
 /** A workflow's chats, oldest first. */
-export function chatsOf(workflowId: number): WorkflowChat[] {
+export function chatsOf(workflowId: number): Chat[] {
   return [...chats.values()].filter(chat => chat.workflowId === workflowId);
 }
 
-/** A chat of a workflow, by its id. Undefined for a chat of another workflow, as for one that is not there. */
-export function chatOf(workflowId: number, id: string): WorkflowChat | undefined {
-  const chat = chats.get(id);
-  return chat?.workflowId === workflowId ? chat : undefined;
+/** The chats someone started, oldest first, with a workflow or without. */
+export function chatsBy(uid: number): Chat[] {
+  return [...chats.values()].filter(chat => chat.createdBy.uid === uid);
 }
 
-export function deleteChat(chat: WorkflowChat): void {
+export function deleteChat(chat: Chat): void {
   chat.destroy();
   chats.delete(chat.id);
 }

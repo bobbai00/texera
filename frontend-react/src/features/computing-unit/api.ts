@@ -59,6 +59,20 @@ export type NewUnit =
   | { type: "kubernetes"; name: string; cpu: string; memory: string; gpu: string }
   | { type: "local"; name: string; uri: string };
 
+/** The shared memory a unit of the cluster gets, the Angular app's default. The dialog does not ask. */
+const sharedMemory = "64Mi";
+
+/**
+ * The memory the engine's JVM takes of a unit of the cluster's memory limit, as the Angular app chooses it by
+ * default: 1G of a unit of one gibibyte or less, 2G of a larger one. The dialog does not ask, and the service
+ * makes no unit without it.
+ */
+export function engineMemoryOf(memoryLimit: string): string {
+  const [, amount = "", unit = ""] = /^(\d+(?:\.\d+)?)(Gi|Mi)?$/.exec(memoryLimit.trim()) ?? [];
+  const gibibytes = unit === "Gi" ? Number(amount) : unit === "Mi" ? Math.floor(Number(amount) / 1024) : 1;
+  return gibibytes > 1 ? "2G" : "1G";
+}
+
 /** Makes a unit for the user, and returns its id. The server says why it will not, as for a unit too many. */
 export async function createComputingUnit(unit: NewUnit): Promise<number> {
   // The service reads every field, and takes "NaN" for one that does not apply to the type.
@@ -70,8 +84,8 @@ export async function createComputingUnit(unit: NewUnit): Promise<number> {
           cpuLimit: unit.cpu,
           memoryLimit: unit.memory,
           gpuLimit: unit.gpu,
-          jvmMemorySize: "NaN",
-          shmSize: "NaN",
+          jvmMemorySize: engineMemoryOf(unit.memory),
+          shmSize: sharedMemory,
           uri: "",
         }
       : {

@@ -1,0 +1,52 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# The Bio MCP service: biomedical tools for the agent over MCP, such as a search of PubMed. Only the agent
+# service calls it (agentService.extraEnv names its address), so the gateway has no route to it. It asks
+# the sources it searches over the internet.
+{{- if .Values.bioMcpService.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-bio-mcp-service
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ .Release.Name }}-bio-mcp-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}-bio-mcp-service
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}-bio-mcp-service
+    spec:
+      containers:
+        - name: bio-mcp-service
+          image: {{ .Values.texera.imageRegistry }}/{{ .Values.bioMcpService.imageName }}:{{ .Values.texera.imageTag }}
+          imagePullPolicy: {{ .Values.texeraImages.pullPolicy }}
+          ports:
+            - containerPort: 23010
+          readinessProbe:
+            httpGet:
+              path: /healthcheck
+              port: 23010
+            periodSeconds: 5
+---
+{{ include "texera.releaseService" (dict "release" .Release "name" "bio-mcp-service" "serviceType" "ClusterIP" "port" 23010 "portName" "http") }}
+{{- end }}

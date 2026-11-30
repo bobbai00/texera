@@ -16,14 +16,13 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Puts a neural-circuit lab's project on whole-brain imaging, as prepare.py wrote it, into a Texera deployment:
-each folder of datasets/ becomes a dataset of the File Service, each folder of models/ a model, fitted or a
-published formula, each with all its files in one version, and each file of workflows/ beside this script a
-workflow. They are nora's, and dan may read them.
+"""Puts a brain-imaging lab's demo, as prepare.py wrote it, into a Texera deployment: each folder of datasets/
+becomes a dataset of the File Service, and each folder of models/ a model, each with all its files in one version.
+They are nora's, and dan may read them.
 
     python3 load.py                                  # ~/texera-brain-imaging into http://127.0.0.1:18080
     python3 load.py --data ~/texera-brain-imaging --gw http://127.0.0.1:18080
-    python3 load.py --replace                        # nora's datasets, models and workflows of these names made again
+    python3 load.py --replace                        # nora's datasets and models of these names made again
 
 nora, a neuroscientist, and dan, a data scientist, sign in with a password, which this script prints. Where an
 administrator signs in (--admin-user and --admin-password, texera and texera on a single-node stack), they are
@@ -37,25 +36,19 @@ deployment that keeps them in each user's own.
 What nora already has by a name is left as it is, and only dan's access to it is checked, so a second run adds
 only what is missing.
 
-A workflow's file holds its name and its content, in which a dataset's or a model's file is written as
-{{dataset:<name>/<file>}} or {{model:<name>/<file>}}: it is loaded with the path of that file in the newest
-version nora has.
-
-uploads/SIM-B0041_cell_candidates.csv stays a file on disk, for the demo to attach.
+uploads/another_brain_spots.csv stays a file on disk, for someone to bring to the chat.
 
 Only the standard library is used. The loading itself is ../loading.py, which the examples share.
 """
 
 from __future__ import annotations
 
-import json
 import pathlib
-import re
 import sys
 import urllib.error
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from loading import ID, Api, Failure, arguments, load_team, owned, share  # noqa: E402
+from loading import Api, Failure, arguments, load_team  # noqa: E402
 
 # The team. Each signs in with the login name and the password; the display name is what the apps show.
 PEOPLE = {
@@ -63,7 +56,6 @@ PEOPLE = {
     "dan": {"name": "Dan Okafor", "email": "dan@example.com", "password": "dan-password"},
 }
 OWNER, READER = "nora", "dan"
-WORKFLOWS = pathlib.Path(__file__).resolve().parent / "workflows"
 UNIT_NAME = "Local unit"
 WAREHOUSE_NAME = "default"
 
@@ -84,40 +76,6 @@ def ready_to_execute(api: Api, login: str, unit_uri: str) -> None:
     print(f"   {login}: " + (", ".join(done) + " made" if done else "has what executing takes, or the deployment gives none"))
 
 
-def newest_path(api: Api, mine: dict, kind: str, name: str, file: str) -> str:
-    """The path of a file in the newest version of a dataset or model of the owner's."""
-    if name not in mine[kind]:
-        raise Failure(f"a workflow reads the {kind} {name}, which {OWNER} does not have")
-    found = mine[kind][name]
-    versions = api.must("GET", f"/{kind}/{found[kind][ID[kind]]}/version/list")
-    newest = max(versions, key=lambda version: version["creationTime"])["name"]
-    return f"/{kind}/{found['ownerEmail']}/{name}/{newest}/{file}"
-
-
-def load_workflow(api: Api, file: pathlib.Path, mine: dict, existing: dict, reader: str, replace: bool) -> str:
-    """Makes the workflow of a file, unless the owner has one of its name, and lets the reader open it."""
-    template = json.loads(file.read_text())
-    name = template["name"]
-    found = existing.get(name)
-    if found and not replace:
-        let = share(api, "workflow", found["wid"], reader)
-        print(f"   {name}: there" + (f"; {READER} may open it now" if let else ""))
-        return "there"
-    if found:
-        api.must("POST", "/workflow/delete", json_body={"wids": [found["wid"]]})
-    content = re.sub(
-        r"\{\{(dataset|model):([^/}]+)/([^}]+)\}\}",
-        lambda match: newest_path(api, mine, match[1], match[2], match[3]),
-        json.dumps(template["content"]),
-    )
-    made = api.must("POST", "/workflow/create", json_body={"name": name, "content": content})["workflow"]
-    if template.get("description"):
-        api.must("POST", "/workflow/update/description", json_body={"wid": made["wid"], "description": template["description"]})
-    share(api, "workflow", made["wid"], reader)
-    print(f"   {name}: {'made again' if found else 'made'}, {len(template['content']['operators'])} operators")
-    return "made"
-
-
 def main() -> None:
     parser = arguments(__doc__, pathlib.Path.home() / "texera-brain-imaging", OWNER)
     parser.add_argument(
@@ -133,32 +91,18 @@ def main() -> None:
 
     try:
         team, outcomes = load_team(args, PEOPLE, OWNER, READER)
-        owner = team[OWNER]
         print("== what executing takes")
         for login, api in team.items():
             ready_to_execute(api, login, args.unit_uri)
-        files = sorted(WORKFLOWS.glob("*.json")) if WORKFLOWS.is_dir() else []
-        print(f"== workflows, {OWNER}'s; {READER} may open each" + ("" if files else ": none"))
-        mine = {kind: owned(owner, kind) for kind in ("dataset", "model")}
-        existing = {
-            answer["workflow"]["name"]: answer["workflow"]
-            for answer in owner.must("GET", "/workflow/list")
-            if answer["isOwner"]
-        }
-        reader = team[READER].claims["email"]
-        workflows = [load_workflow(owner, file, mine, existing, reader, args.replace) for file in files]
     except Failure as failure:
         sys.exit(f"load.py: {failure}")
     except urllib.error.URLError as error:
         sys.exit(f"load.py: cannot reach {gw}: {error.reason}")
 
     print("== not loaded")
-    print(f"   {data / 'uploads' / 'SIM-B0041_cell_candidates.csv'}: a file on disk, for the demo to attach")
+    print(f"   {data / 'uploads' / 'another_brain_spots.csv'}: a file on disk, for someone to bring to the chat")
     made = len(outcomes) - outcomes.count("there")
-    print(
-        f"\n{len(outcomes)} datasets and models: {made} made, {outcomes.count('there')} there already. "
-        f"Workflows: {workflows.count('made')} made, {workflows.count('there')} there already."
-    )
+    print(f"\n{len(outcomes)} datasets and models: {made} made, {outcomes.count('there')} there already.")
     logins = ", or ".join(f"{login} ({who['password']})" for login, who in PEOPLE.items())
     print(f"Sign in at {gw} as {logins}.")
 

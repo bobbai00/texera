@@ -17,23 +17,29 @@
  * under the License.
  */
 
-import { useMutation } from "@tanstack/react-query";
 import { MessageSquarePlusIcon, SparklesIcon } from "lucide-react";
-import { useState } from "react";
-import { ErrorAlert } from "@/components/feedback/error-alert";
+import { useEffect } from "react";
 import { FloatingPanel } from "@/components/floating/floating-panel";
 import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { agentName, type ResourceReference, sameResource } from "../protocol";
+import type { ResourceReference } from "../protocol";
 import { useAgentChat } from "../use-agent-chat";
-import { ChatComposer } from "./chat-composer";
-import { ChatThread } from "./chat-thread";
+import { ChatBody } from "./chat-body";
+import { ModelChoice } from "./model-choice";
+
+/**
+ * What the chat is called where it moves from one page to another, as from the start page into a workflow's editor:
+ * the browser moves it from where it was to where it lands.
+ */
+export const chatTransitionName = "agent-chat";
 
 export interface AgentPanelProps {
   workflowId: number;
   /** The signed-in user. */
   userId: number;
+  /** The chat to open first, by its id, as the one the user started on the start page. */
+  chatId?: string;
   /** The warehouse the page chose for the user's executions, where the deployment has them. */
   warehouseId?: number;
   /** Told the computing unit the agent executes on, once it has chosen one, for the page to execute there too. */
@@ -51,63 +57,32 @@ export interface AgentPanelProps {
  * The chat is the workflow's: everyone who may open the workflow reads it and writes in it, and the agent answers
  * each message in the name of whoever wrote it.
  */
-export function AgentPanel({ workflowId, userId, warehouseId, onUnit, attach }: AgentPanelProps) {
+export function AgentPanel({ workflowId, userId, chatId, warehouseId, onUnit, attach }: AgentPanelProps) {
   const panel = useFloatingPanel({ id: "workflow-agent", dock: "right", size: { width: 400, height: 640 } });
-  const chat = useAgentChat(workflowId, warehouseId, onUnit);
-  /** The datasets and models picked from the agent's cards to go with the next message. */
-  const [picked, setPicked] = useState<ResourceReference[]>([]);
-  const { turns, working } = chat;
-
-  function say(content: string) {
-    chat.say(content, picked);
-    setPicked([]);
-  }
-  function pick(resource: ResourceReference, on: boolean) {
-    setPicked(current => [...current.filter(each => !sameResource(each, resource)), ...(on ? [resource] : [])]);
-  }
-  function open(chatId?: string) {
-    chat.open(chatId);
-    setPicked([]);
-  }
-  /** A file brought to the chat is picked to go with the next message, once it is something the agent can read. */
-  const attaching = useMutation({
-    mutationFn: (file: File) => {
-      if (!attach) throw new Error("This chat takes no files.");
-      return attach(file);
-    },
-    onSuccess: reference => pick(reference, true),
-  });
-  const problem = chat.problem ?? attaching.error;
-
+  const chat = useAgentChat(workflowId, warehouseId, onUnit, chatId);
   const starting = chat.chat === undefined;
+
+  // A chat that the page was opened with is the one the user is in: its panel shows, however they left it last.
+  const { setMinimized } = panel;
+  useEffect(() => {
+    if (chatId !== undefined) setMinimized(false);
+  }, [chatId, setMinimized]);
+
   return (
     <FloatingPanel
       panel={panel}
       title="Agent"
       icon={SparklesIcon}
-      status={working ? <span role="status">Working</span> : undefined}
+      transitionName={chatTransitionName}
+      status={chat.working ? <span role="status">Working</span> : undefined}
       actions={
         <>
           {chat.chats.length > 1 && chat.chat && (
-            <Select
-              value={chat.chat.id}
-              onValueChange={open}>
-              <SelectTrigger
-                size="sm"
-                aria-label="Chat"
-                className="mr-1 max-w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {chat.chats.map(each => (
-                  <SelectItem
-                    key={each.id}
-                    value={each.id}>
-                    {each.title}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ChatChoice
+              chats={chat.chats}
+              chatId={chat.chat.id}
+              onOpen={chat.open}
+            />
           )}
           {!starting && (
             <Button
@@ -115,71 +90,66 @@ export function AgentPanel({ workflowId, userId, warehouseId, onUnit, attach }: 
               size="icon-sm"
               aria-label="New chat"
               title="Start a new chat"
-              onClick={() => open()}>
+              onClick={() => chat.open()}>
               <MessageSquarePlusIcon />
             </Button>
           )}
         </>
       }>
-      <div className="flex h-full min-h-72 flex-col">
-        {turns.length === 0 ? (
-          <div className="flex min-h-0 flex-1 flex-col justify-center gap-3 p-4 text-sm">
+      <ChatBody
+        key={chat.chat?.id ?? "new"}
+        chat={chat}
+        userId={userId}
+        attach={attach}
+        empty={
+          <div className="flex min-h-72 flex-col justify-center gap-3 p-4 text-sm">
             <p className="font-medium">Ask the agent about this workflow</p>
             <p className="text-muted-foreground">
               It finds your datasets and models, builds the workflow here on the canvas, executes it, and tells you what
               it found. Everyone who has this workflow open sees this chat and can write in it.
             </p>
-            {starting && chat.models.length > 1 && (
-              <label className="flex items-center gap-2 text-muted-foreground">
-                Model
-                <Select
-                  value={chat.model}
-                  onValueChange={chat.chooseModel}>
-                  <SelectTrigger
-                    size="sm"
-                    aria-label="Model">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {chat.models.map(model => (
-                      <SelectItem
-                        key={model}
-                        value={model}>
-                        {model}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </label>
+            {starting && (
+              <ModelChoice
+                models={chat.models}
+                model={chat.model}
+                onChoose={chat.chooseModel}
+              />
             )}
           </div>
-        ) : (
-          <ChatThread
-            turns={turns}
-            agentName={agentName}
-            userId={userId}
-            picked={picked}
-            onPick={pick}
-            onAnswer={working || !chat.connected ? undefined : say}
-          />
-        )}
-        {problem && (
-          <div className="shrink-0 px-3 pb-2">
-            <ErrorAlert error={problem} />
-          </div>
-        )}
-        <ChatComposer
-          picked={picked}
-          onUnpick={resource => pick(resource, false)}
-          onSay={say}
-          working={working}
-          answering={chat.chat?.turnOf && chat.chat.turnOf.uid !== userId ? chat.chat.turnOf.name : undefined}
-          onStop={chat.stop}
-          blocked={chat.connected ? undefined : "Connecting to the agent…"}
-          onAttach={attach && (file => attaching.mutate(file))}
-          attaching={attaching.isPending ? attaching.variables.name : undefined}
-        />
-      </div>
+        }
+      />
     </FloatingPanel>
+  );
+}
+
+function ChatChoice({
+  chats,
+  chatId,
+  onOpen,
+}: {
+  chats: { id: string; title: string }[];
+  chatId: string;
+  onOpen: (chatId: string) => void;
+}) {
+  return (
+    <Select
+      value={chatId}
+      onValueChange={onOpen}>
+      <SelectTrigger
+        size="sm"
+        aria-label="Chat"
+        className="mr-1 max-w-40">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {chats.map(each => (
+          <SelectItem
+            key={each.id}
+            value={each.id}>
+            {each.title}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

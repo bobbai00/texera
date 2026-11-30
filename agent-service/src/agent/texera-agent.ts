@@ -56,6 +56,7 @@ import type { Logger } from "pino";
 import { createErrorResult, isErrorResult } from "./tools/tools-utility";
 import { changeRoom, readRoom, roomsInUse, tellPresence } from "../api/room-api";
 import { listComputingUnits, warehouseFor } from "../api/resource-api";
+import { createWorkflow } from "../api/workflow-api";
 import type { WorkflowContent } from "../types/workflow";
 import { createConversationTools } from "./tools/conversation-tools";
 import { createResourceTools } from "./tools/resource-tools";
@@ -68,8 +69,23 @@ const NO_COMPUTING_UNIT =
   "No computing unit is chosen for this chat's executions. Call listComputingUnits, then choose one with " +
   "useComputingUnit, or make one with createComputingUnit.";
 
+/** What an agent in a chat is told when it changes or executes a workflow before the chat has one. */
+const NO_WORKFLOW =
+  "This chat has no workflow yet. Call start_workflow with a short name for it first, then add its operators.";
+
 /** The tools that change the workflow, whose changes are made in its room where a deployment edits in rooms. */
 const WORKFLOW_CHANGING_TOOLS = new Set([TOOL_NAME_ADD_OPERATOR, TOOL_NAME_MODIFY_OPERATOR, TOOL_NAME_DELETE_OPERATOR]);
+
+/** Who the agent works for, and on what: the workflow, which a chat may not have yet, and where it executes. */
+export interface DelegateConfig {
+  userToken: string;
+  userInfo?: UserInfo;
+  /** The workflow the agent builds. A chat that starts on the start page has none until the agent starts one. */
+  workflowId?: number;
+  workflowName?: string;
+  computingUnitId?: number;
+  warehouseId?: number;
+}
 
 export interface TexeraAgentConfig {
   model: LanguageModel;
@@ -155,14 +171,7 @@ export class TexeraAgent {
 
   private currentMessageId: string | undefined = undefined;
 
-  private delegateConfig?: {
-    userToken: string;
-    userInfo?: UserInfo;
-    workflowId: number;
-    workflowName?: string;
-    computingUnitId?: number;
-    warehouseId?: number;
-  };
+  private delegateConfig?: DelegateConfig;
 
   private stepCallback: ReActStepCallback | null = null;
 
@@ -243,26 +252,41 @@ export class TexeraAgent {
     this.settings.systemPrompt = this.systemPrompt;
   }
 
-  /** What holds now besides the dataflow, for an agent that chooses where it executes: whether it has chosen. */
+  /**
+   * What holds now besides the dataflow, for an agent in a chat: whether the chat has a workflow yet, and whether it
+   * has chosen where it executes.
+   */
   private situation(): string[] {
     if (!this.conversational) return [];
-    const unit = this.delegateConfig?.computingUnitId;
+    const { workflowId, workflowName, computingUnitId } = this.delegateConfig ?? {};
     return [
-      unit === undefined
+      workflowId === undefined
+        ? "This chat has no workflow yet. When the person asks you to build one, call start_workflow first."
+        : `This chat builds the workflow with id ${workflowId}${workflowName ? `, ${workflowName}` : ""}.`,
+      computingUnitId === undefined
         ? "No computing unit is chosen for this chat's executions yet."
-        : `This chat's executions run on the computing unit with id ${unit}.`,
+        : `This chat's executions run on the computing unit with id ${computingUnitId}.`,
     ];
   }
 
-  /** Whether the agent edits the workflow in its room, where the people who have it open see each change at once. */
+  /**
+   * The workflow's room, where the agent edits the workflow and the people who have it open see each change at once,
+   * with the token the agent does so with. None where the deployment has no rooms, or the chat no workflow yet.
+   */
+  private get room(): { token: string; workflowId: number } | undefined {
+    const config = this.delegateConfig;
+    if (!roomsInUse() || config?.workflowId === undefined) return undefined;
+    return { token: config.userToken, workflowId: config.workflowId };
+  }
+
   private get inRoom(): boolean {
-    return roomsInUse() && this.delegateConfig?.workflowId !== undefined;
+    return this.room !== undefined;
   }
 
   /** Takes the workflow as its room holds it now, with what people changed since the agent last read it. */
   private async readFromRoom(): Promise<void> {
-    const { userToken, workflowId } = this.delegateConfig!;
-    const { content } = await readRoom(userToken, workflowId);
+    const { token, workflowId } = this.room!;
+    const { content } = await readRoom(token, workflowId);
     this.workflowState.setWorkflowContent(content);
     // As the agent writes a workflow, so that only what it changes from here differs from the base.
     this.roomBase = this.workflowState.getWorkflowContent();
@@ -275,18 +299,18 @@ export class TexeraAgent {
   private async writeToRoom(): Promise<void> {
     const changed = this.workflowState.getWorkflowContent();
     if (!this.roomBase || JSON.stringify(changed) === JSON.stringify(this.roomBase)) return;
-    const { userToken, workflowId } = this.delegateConfig!;
-    this.workflowState.setWorkflowContent(await changeRoom(userToken, workflowId, this.roomBase, changed));
+    const { token, workflowId } = this.room!;
+    this.workflowState.setWorkflowContent(await changeRoom(token, workflowId, this.roomBase, changed));
     this.roomBase = this.workflowState.getWorkflowContent();
   }
 
   /** Shows the people in the room where the agent is at work: on the operators it just added or changed. */
   private async showInRoom(operatorIds: string[] = []): Promise<void> {
-    if (!this.inRoom) return;
-    const { userToken, workflowId } = this.delegateConfig!;
+    const room = this.room;
+    if (!room) return;
     const last = operatorIds.at(-1);
     const position = last === undefined ? undefined : this.workflowState.getOperatorPosition(last);
-    await tellPresence(userToken, workflowId, {
+    await tellPresence(room.token, room.workflowId, {
       name: this.agentName,
       selection: operatorIds,
       // A little inside the operator's card, as a person's pointer would be on it.
@@ -296,17 +320,20 @@ export class TexeraAgent {
 
   /** The agent is done in the room: it is no longer shown among the people there. */
   private async leaveRoom(): Promise<void> {
-    if (!this.inRoom) return;
-    await tellPresence(this.delegateConfig!.userToken, this.delegateConfig!.workflowId, null);
+    const room = this.room;
+    if (!room) return;
+    await tellPresence(room.token, room.workflowId, null);
   }
 
+  /** Where and as whom the workflow is executed. None while a chat has no workflow to execute. */
   private buildExecutionConfig(): ExecutionConfig | undefined {
-    if (!this.delegateConfig) return undefined;
+    const config = this.delegateConfig;
+    if (config?.workflowId === undefined) return undefined;
     return {
-      userToken: this.delegateConfig.userToken,
-      workflowId: this.delegateConfig.workflowId,
-      computingUnitId: this.delegateConfig.computingUnitId,
-      warehouseId: this.delegateConfig.warehouseId,
+      userToken: config.userToken,
+      workflowId: config.workflowId,
+      computingUnitId: config.computingUnitId,
+      warehouseId: config.warehouseId,
       maxOperatorResultCharLimit: this.settings.maxOperatorResultCharLimit,
       maxOperatorResultCellCharLimit: this.settings.maxOperatorResultCellCharLimit,
       executionTimeoutMs: this.settings.executionTimeoutMs,
@@ -352,19 +379,28 @@ export class TexeraAgent {
     }
 
     // What the agent finds and asks beyond the workflow, in a chat that shows it: the user's datasets and models,
-    // the computing units, and a question with its choices.
+    // the computing units, the workflow it starts, and a question with its choices.
     if (this.conversational) {
-      // Such an agent chooses where it executes: until it has, an execution is refused with what to do about it.
-      const execute = tools[TOOL_NAME_EXECUTE_OPERATOR];
-      if (execute) {
-        tools[TOOL_NAME_EXECUTE_OPERATOR] = {
-          ...execute,
-          execute: (args: unknown, options: unknown) =>
-            this.delegateConfig?.computingUnitId === undefined
-              ? createErrorResult(NO_COMPUTING_UNIT)
-              : execute.execute(args, options),
+      // A tool that cannot be used yet is refused with what to do about it: one that changes or executes the
+      // workflow while the chat has none, and an execution before the agent has chosen where it runs. The tools stay
+      // the same from the first step on, as what the model is given is kept for its next request.
+      const refusedWhile = (name: string, problem: () => string | undefined) => {
+        const original = tools[name];
+        if (!original) return;
+        tools[name] = {
+          ...original,
+          execute: (args: unknown, options: unknown) => {
+            const why = problem();
+            return why === undefined ? original.execute(args, options) : createErrorResult(why);
+          },
         };
-      }
+      };
+      const noWorkflow = () => (this.delegateConfig?.workflowId === undefined ? NO_WORKFLOW : undefined);
+      for (const name of WORKFLOW_CHANGING_TOOLS) refusedWhile(name, noWorkflow);
+      refusedWhile(
+        TOOL_NAME_EXECUTE_OPERATOR,
+        () => noWorkflow() ?? (this.delegateConfig?.computingUnitId === undefined ? NO_COMPUTING_UNIT : undefined)
+      );
       const token = () => this.delegateConfig?.userToken ?? this.userToken;
       Object.assign(
         tools,
@@ -373,6 +409,11 @@ export class TexeraAgent {
           token,
           computingUnitId: () => this.delegateConfig?.computingUnitId,
           useComputingUnit: computingUnitId => this.setDelegateComputingUnit(computingUnitId),
+          workflow: () => {
+            const { workflowId, workflowName } = this.delegateConfig ?? {};
+            return workflowId === undefined ? undefined : { id: workflowId, name: workflowName ?? `#${workflowId}` };
+          },
+          startWorkflow: name => this.startWorkflow(name),
         }),
         this.outside
       );
@@ -580,19 +621,31 @@ export class TexeraAgent {
     }
   }
 
-  setDelegateConfig(config: {
-    userToken: string;
-    userInfo?: UserInfo;
-    workflowId: number;
-    workflowName?: string;
-    computingUnitId?: number;
-    warehouseId?: number;
-  }): void {
+  setDelegateConfig(config: DelegateConfig): void {
     this.delegateConfig = config;
 
     this.tools = this.createTools();
 
     this.setupWorkflowChangeHandlers();
+  }
+
+  /**
+   * Makes a new workflow of the user's, named so, and builds it from here on: for a chat that started without one.
+   * What the agent changes then goes into that workflow (into its room, where the deployment edits in rooms), and
+   * its executions are that workflow's.
+   */
+  async startWorkflow(name: string): Promise<{ id: number; name: string }> {
+    const config = this.delegateConfig;
+    if (!config) throw new Error("There is no user to make a workflow for.");
+    if (config.workflowId !== undefined)
+      throw new Error(`This agent builds the workflow ${config.workflowId} already.`);
+    const workflow = await createWorkflow(config.userToken, name, this.workflowState.getWorkflowContent());
+    this.delegateConfig = { ...config, workflowId: workflow.wid, workflowName: workflow.name };
+    this.setupWorkflowChangeHandlers();
+    // The room holds the new workflow as the Dashboard Service saved it: the agent's next change is made from it.
+    if (this.inRoom) await this.readFromRoom();
+    this.log.info({ workflowId: workflow.wid }, "started a workflow");
+    return { id: workflow.wid, name: workflow.name };
   }
 
   /**
@@ -635,16 +688,7 @@ export class TexeraAgent {
     }
   }
 
-  getDelegateConfig():
-    | {
-        userToken: string;
-        userInfo?: UserInfo;
-        workflowId: number;
-        workflowName?: string;
-        computingUnitId?: number;
-        warehouseId?: number;
-      }
-    | undefined {
+  getDelegateConfig(): DelegateConfig | undefined {
     return this.delegateConfig;
   }
 

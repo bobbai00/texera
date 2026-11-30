@@ -35,8 +35,8 @@ test.skip(
 // The model turns every cell into operators in one long answer.
 test.setTimeout(300_000);
 
-/** The model bin/single-node/litellm-config.yaml lists, by the id the tool names it by. */
-const model = "claude-haiku-4.5";
+/** The first model e2e/stack/litellm-config.yaml lists, by the id the tool names it by. */
+const model = "claude-haiku-5.5";
 
 /** A Python notebook of code cells, as Jupyter saves one. */
 function notebook(name: string, cells: string[]): FilePayload {

@@ -17,9 +17,9 @@
  * under the License.
  */
 
-// A workflow's chats, over their routes and their socket, with the Dashboard service faked: it says who may open
-// which workflow. The agent's own work is stubbed, so that what is tested is the chat: who is let in, who is told
-// what, and in whose name the agent is asked to answer.
+// The chats, over their routes and their socket, with the Dashboard service faked: it says who may open which
+// workflow, and makes the workflows an agent starts. The agent's own work is stubbed, so that what is tested is the
+// chat: who is let in, who is told what, and in whose name the agent is asked to answer.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { env } from "../config/env";
@@ -27,7 +27,7 @@ import { buildApp } from "../server";
 import { AgentState, type ReActStep } from "../types/agent";
 import type { ChatEvent, ChatInfo } from "../types/chat";
 import type { TurnOptions } from "../agent/texera-agent";
-import { _resetChatsForTests, chatOf } from "./workflow-chat";
+import { _resetChatsForTests, chatOf } from "./chat";
 
 const API = env.API_PREFIX;
 const WORKFLOW = 7;
@@ -47,6 +47,8 @@ let app: ReturnType<typeof buildApp>;
 let port: number;
 let fetchSpy: ReturnType<typeof spyOn>;
 const sockets: WebSocket[] = [];
+/** The workflows the Dashboard service was asked to make, by name. */
+let made: string[];
 
 beforeAll(() => {
   app = buildApp().listen(0);
@@ -56,6 +58,7 @@ afterAll(() => {
   void app.stop();
 });
 beforeEach(() => {
+  made = [];
   // The service's calls to the backend: opening the workflow as the user is how it checks them.
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (url: URL | string, init: RequestInit = {}) => {
     const { pathname } = new URL(String(url));
@@ -70,6 +73,12 @@ beforeEach(() => {
     }
     if (pathname === "/api/resources/operator-metadata")
       return new Response(JSON.stringify({ operators: [], groups: [] }));
+    // A workflow an agent starts is made as the workflow everyone on the team may open.
+    if (pathname === "/api/workflow/create" && init.method === "POST") {
+      const { name } = JSON.parse(String(init.body)) as { name: string };
+      made.push(name);
+      return new Response(JSON.stringify({ workflow: { wid: WORKFLOW, name, content: "{}" } }));
+    }
     return new Response("no such route", { status: 404 });
   }) as any);
 });
@@ -81,7 +90,7 @@ afterEach(() => {
 
 function call(method: string, path: string, token?: string, body?: unknown): Promise<Response> {
   return app.handle(
-    new Request(`http://localhost${API}/agents/workflows/${path}`, {
+    new Request(`http://localhost${API}/agents/chats${path}`, {
       method,
       headers: {
         ...(token && { Authorization: `Bearer ${token}` }),
@@ -92,18 +101,25 @@ function call(method: string, path: string, token?: string, body?: unknown): Pro
   );
 }
 
+/** Starts a chat of the workflow. */
 async function startChat(token = alice): Promise<ChatInfo> {
-  const response = await call("POST", `${WORKFLOW}/chats`, token, { modelType: "test-model" });
+  return started(await call("POST", "", token, { modelType: "test-model", workflowId: WORKFLOW }));
+}
+
+/** Starts a chat of the person's own, with no workflow, as the start page does. */
+async function startOwnChat(token = alice): Promise<ChatInfo> {
+  return started(await call("POST", "", token, { modelType: "test-model" }));
+}
+
+async function started(response: Response): Promise<ChatInfo> {
   expect(response.status).toBe(200);
   return (await response.json()) as ChatInfo;
 }
 
 /** A socket on a chat, with what it was told so far, and a way to wait for something it is told. */
-function open(chatId: string, token: string | undefined, workflowId = WORKFLOW) {
+function open(chatId: string, token: string | undefined) {
   const query = token === undefined ? "" : `?access-token=${token}`;
-  const socket = new WebSocket(
-    `ws://localhost:${port}${API}/agents/workflows/${workflowId}/chats/${chatId}/socket${query}`
-  );
+  const socket = new WebSocket(`ws://localhost:${port}${API}/agents/chats/${chatId}/socket${query}`);
   sockets.push(socket);
   const told: ChatEvent[] = [];
   const waiting: { wanted: (event: ChatEvent) => boolean; found: (event: ChatEvent) => void }[] = [];
@@ -141,7 +157,7 @@ function open(chatId: string, token: string | undefined, workflowId = WORKFLOW) 
  * is over once `finish` is called.
  */
 function scriptAnswer(chatId: string) {
-  const agent = chatOf(WORKFLOW, chatId)!.agent;
+  const agent = chatOf(chatId)!.agent;
   const asked: { content: string; turn?: TurnOptions }[] = [];
   let finish: () => void = () => {};
   let steps = 0;
@@ -174,12 +190,12 @@ function scriptAnswer(chatId: string) {
 
 describe("a workflow's chats, over HTTP", () => {
   test("are listed and started only by someone the backend lets open the workflow", async () => {
-    expect((await call("GET", `${WORKFLOW}/chats`)).status).toBe(401);
-    expect((await call("GET", `${WORKFLOW}/chats`, tokenOf(3, "Alice", -10))).status).toBe(401);
-    expect((await call("GET", `${WORKFLOW}/chats`, stranger)).status).toBe(403);
-    expect((await call("POST", `${WORKFLOW}/chats`, stranger, { modelType: "m" })).status).toBe(403);
-    expect((await call("POST", `${WORKFLOW}/chats`, undefined, { modelType: "m" })).status).toBe(401);
-    expect((await call("POST", `${WORKFLOW}/chats`, alice, {})).status).toBe(400);
+    expect((await call("GET", `?workflowId=${WORKFLOW}`)).status).toBe(401);
+    expect((await call("GET", `?workflowId=${WORKFLOW}`, tokenOf(3, "Alice", -10))).status).toBe(401);
+    expect((await call("GET", `?workflowId=${WORKFLOW}`, stranger)).status).toBe(403);
+    expect((await call("POST", "", stranger, { modelType: "m", workflowId: WORKFLOW })).status).toBe(403);
+    expect((await call("POST", "", undefined, { modelType: "m", workflowId: WORKFLOW })).status).toBe(401);
+    expect((await call("POST", "", alice, { workflowId: WORKFLOW })).status).toBe(400);
 
     const chat = await startChat();
 
@@ -191,32 +207,103 @@ describe("a workflow's chats, over HTTP", () => {
       state: "AVAILABLE",
     });
     // Everyone on the workflow finds it, whoever started it.
-    const listed = (await (await call("GET", `${WORKFLOW}/chats`, bob)).json()) as { chats: ChatInfo[] };
+    const listed = (await (await call("GET", `?workflowId=${WORKFLOW}`, bob)).json()) as { chats: ChatInfo[] };
     expect(listed.chats.map(each => each.id)).toEqual([chat.id]);
   });
 
   test("are ended only by whoever started them", async () => {
     const chat = await startChat();
 
-    expect((await call("DELETE", `${WORKFLOW}/chats/${chat.id}`, bob)).status).toBe(403);
-    expect((await call("DELETE", `${WORKFLOW}/chats/nope`, alice)).status).toBe(404);
-    expect((await call("DELETE", `${WORKFLOW}/chats/${chat.id}`, alice)).status).toBe(200);
-    expect(chatOf(WORKFLOW, chat.id)).toBeUndefined();
+    expect((await call("DELETE", `/${chat.id}`, bob)).status).toBe(403);
+    expect((await call("DELETE", "/nope", alice)).status).toBe(404);
+    expect((await call("DELETE", `/${chat.id}`, alice)).status).toBe(200);
+    expect(chatOf(chat.id)).toBeUndefined();
   });
 
-  test("give the agent the tools of a chat: finding data and models, asking, and choosing where to execute", async () => {
+  test("give the agent the tools of a chat: finding data and models, asking, starting a workflow, and choosing where to execute", async () => {
     const chat = await startChat();
 
-    const tools = chatOf(WORKFLOW, chat.id)!
+    const tools = chatOf(chat.id)!
       .agent.getSystemInfo()
       .tools.map(tool => tool.name);
 
     expect(tools).toEqual(
-      expect.arrayContaining(["listResources", "describeResource", "readFile", "askUser", "listComputingUnits"])
+      expect.arrayContaining([
+        "listResources",
+        "describeResource",
+        "readFile",
+        "askUser",
+        "start_workflow",
+        "listComputingUnits",
+      ])
     );
-    expect(chatOf(WORKFLOW, chat.id)!.agent.getSettings().allowedOperatorTypes).toEqual(
+    expect(chatOf(chat.id)!.agent.getSettings().allowedOperatorTypes).toEqual(
       expect.arrayContaining(["FileScan", "DualInputPortsPythonUDFV2", "CSVFileScan"])
     );
+  });
+});
+
+describe("a chat started on the start page, with no workflow", () => {
+  test("is its creator's alone: no one else finds it, opens it, or ends it", async () => {
+    const chat = await startOwnChat();
+
+    expect(chat.workflowId).toBeUndefined();
+    expect(chat.createdBy).toEqual({ uid: 3, name: "Alice" });
+    const hers = (await (await call("GET", "", alice)).json()) as { chats: ChatInfo[] };
+    expect(hers.chats.map(each => each.id)).toEqual([chat.id]);
+    const his = (await (await call("GET", "", bob)).json()) as { chats: ChatInfo[] };
+    expect(his.chats).toEqual([]);
+    expect((await call("GET", "")).status).toBe(401);
+
+    const refused = open(chat.id, bob);
+    expect((await refused.next("error")).message).toBe("There is no such chat.");
+    expect(await refused.closed).toBe(1008);
+    expect((await call("DELETE", `/${chat.id}`, bob)).status).toBe(404);
+    expect((await open(chat.id, alice).next("snapshot")).chat.id).toBe(chat.id);
+  });
+
+  test("becomes the workflow's once its agent starts one, and everyone who has it open is told", async () => {
+    const chat = await startOwnChat();
+    const { agent, finish } = scriptAnswer(chat.id);
+    const hers = open(chat.id, alice);
+    await hers.next("snapshot");
+
+    hers.say({ type: "prompt", content: "Use this model on these patients" });
+    await hers.next("chat", event => event.chat.state === "GENERATING");
+    await agent.startWorkflow("High-risk new patients");
+    finish();
+
+    expect(made).toEqual(["High-risk new patients"]);
+    const told = await hers.next("chat", event => event.chat.workflowId === WORKFLOW);
+    expect(told.chat).toMatchObject({ id: chat.id, workflowId: WORKFLOW });
+    expect(agent.getDelegateConfig()).toMatchObject({ workflowId: WORKFLOW, workflowName: "High-risk new patients" });
+    // From now on it is the workflow's: its team finds it and opens it, and its creator still finds it as hers.
+    const listed = (await (await call("GET", `?workflowId=${WORKFLOW}`, bob)).json()) as { chats: ChatInfo[] };
+    expect(listed.chats.map(each => each.id)).toEqual([chat.id]);
+    expect((await open(chat.id, bob).next("snapshot")).chat.workflowId).toBe(WORKFLOW);
+    const hersStill = (await (await call("GET", "", alice)).json()) as { chats: ChatInfo[] };
+    expect(hersStill.chats.map(each => each.workflowId)).toEqual([WORKFLOW]);
+  });
+
+  test("has an agent that starts one workflow at most, and changes nothing before it has one", async () => {
+    const chat = await startOwnChat();
+    const agent = chatOf(chat.id)!.agent;
+    const tools = (agent as any).getEnabledTools() as Record<
+      string,
+      { execute: (input: unknown, options: unknown) => unknown }
+    >;
+
+    expect(await tools.addOperator.execute({ operatorType: "CSVFileScan" }, {})).toBe(
+      "[ERROR] This chat has no workflow yet. Call start_workflow with a short name for it first, then add its operators."
+    );
+    expect(String(await tools.executeOperator.execute({ operatorId: "x" }, {}))).toContain("no workflow yet");
+
+    await agent.startWorkflow("Mine");
+
+    expect(String(await tools.start_workflow.execute({ name: "Another" }, {}))).toContain(
+      `This chat builds the workflow Mine (id ${WORKFLOW}) already`
+    );
+    expect(made).toEqual(["Mine"]);
   });
 });
 

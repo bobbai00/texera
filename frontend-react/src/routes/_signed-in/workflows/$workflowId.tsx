@@ -20,11 +20,11 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { attachToChat } from "@/app/attach-to-chat";
 import { useSession } from "@/app/use-session";
 import { FullPageShell } from "@/components/layout/shell";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
-import { agentName, type ResourceReference } from "@/features/agent/protocol";
-import { createDatasetOfFile } from "@/features/dataset/file-dataset";
+import { agentName } from "@/features/agent/protocol";
 import { DatasetFilePicker, DatasetVersionPicker } from "@/features/dataset/components/dataset-path-picker";
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
@@ -35,7 +35,6 @@ import { operatorMetadataQuery, workflowQuery } from "@/features/workflow/api";
 import { WorkflowEditor } from "@/features/workflow/components/workflow-editor";
 import { operatorName } from "@/features/workflow/operator-name";
 import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
-import { resourcePath } from "@/lib/resource-path";
 
 export const Route = createFileRoute("/_signed-in/workflows/$workflowId")({
   params: {
@@ -43,10 +42,14 @@ export const Route = createFileRoute("/_signed-in/workflows/$workflowId")({
     parse: ({ workflowId }) => (/^\d+$/.test(workflowId) ? { workflowId: Number(workflowId) } : false),
     stringify: ({ workflowId }) => ({ workflowId: String(workflowId) }),
   },
-  // A version of the workflow is shown in its place: ?version=681.
-  validateSearch: (search: Record<string, unknown>): { version?: number } => {
+  // A version of the workflow is shown in its place: ?version=681. The chat with the agent to open first, as the one
+  // the user started on the start page: ?chat=chat-3-1f2e.
+  validateSearch: (search: Record<string, unknown>): { version?: number; chat?: string } => {
     const version = Number(search.version);
-    return Number.isInteger(version) && version > 0 ? { version } : {};
+    return {
+      ...(Number.isInteger(version) && version > 0 && { version }),
+      ...(typeof search.chat === "string" && search.chat !== "" && { chat: search.chat }),
+    };
   },
   loader: ({ context: { queryClient }, params: { workflowId } }) =>
     Promise.all([
@@ -61,28 +64,9 @@ export const Route = createFileRoute("/_signed-in/workflows/$workflowId")({
 // An operator that reads a file is given one of a dataset's: the editor gets the way to pick it from datasets.
 const propertyControls = { datasetFile: DatasetFilePicker, datasetVersion: DatasetVersionPicker };
 
-/**
- * A file brought to the chat with the agent becomes a dataset of the user's, which the agent and a workflow read as
- * any dataset: the chat gets it as what goes with the next message. Its description says where it came from, until
- * the agent gives it one of its own when the user asks to keep it.
- */
-async function attachedDataset(file: File): Promise<ResourceReference> {
-  const { dataset, version } = await createDatasetOfFile(file, `Attached to a chat with the agent: ${file.name}`);
-  const { id, name, owner, description } = dataset;
-  return {
-    kind: "dataset",
-    id,
-    name,
-    ownerEmail: owner,
-    description,
-    version: version.name,
-    path: resourcePath({ kind: "dataset", owner, name, version: version.name }),
-  };
-}
-
 function WorkflowRoute() {
   const { workflowId } = Route.useParams();
-  const { version } = Route.useSearch();
+  const { version, chat } = Route.useSearch();
   const navigate = Route.useNavigate();
   const session = useSession();
   const { data: workflow } = useSuspenseQuery(workflowQuery(workflowId));
@@ -101,7 +85,9 @@ function WorkflowRoute() {
   const operatorNames = Object.fromEntries(
     content.operators.map(each => [each.operatorID, operatorName(each, schemas)])
   );
-  const showVersion = (id: number | undefined) => void navigate({ search: id === undefined ? {} : { version: id } });
+  // The chat the page was opened with stays in its address, for a reload to open it again.
+  const showVersion = (id: number | undefined) =>
+    void navigate({ search: { ...(id !== undefined && { version: id }), ...(chat !== undefined && { chat }) } });
   const showResult = (operatorId: string) => setChosenResult({ operatorId });
 
   return (
@@ -142,12 +128,13 @@ function WorkflowRoute() {
           <AgentPanel
             workflowId={workflowId}
             userId={session.userId}
+            chatId={chat}
             warehouseId={execution.warehouse?.id}
             // The agent executes on a unit of whoever it answers: the page follows it onto a unit of this user's own.
             onUnit={unitId => {
               if (execution.units.some(unit => unit.id === unitId)) execution.chooseUnit(unitId);
             }}
-            attach={attachedDataset}
+            attach={attachToChat}
           />
         }
         panel={

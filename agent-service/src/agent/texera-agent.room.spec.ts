@@ -114,6 +114,10 @@ function services({ refuseChanges = false } = {}) {
       );
     }
     if (pathname === "/api/warehouse/status") return json({ enabled: false, warehouses: [] });
+    // A workflow the agent starts, which the room then holds.
+    if (pathname === "/api/workflow/create") {
+      return json({ workflow: { wid: WORKFLOW, name: body.name, content: JSON.stringify(state.room) } });
+    }
     // Compiling, and anything else: the agent goes on without.
     return new Response("not here", { status: 404 });
   }) as any);
@@ -125,7 +129,8 @@ const settings = env as { SHARED_EDITING_ENDPOINT?: string };
 let endpoint: string | undefined;
 const agents: TexeraAgent[] = [];
 
-function chatAgent(model: MockLanguageModelV4) {
+/** An agent in a chat, of the workflow or, with `workflow` false, of a chat started with no workflow. */
+function chatAgent(model: MockLanguageModelV4, { workflow = true } = {}) {
   const modelsFor: string[] = [];
   const agent = new TexeraAgent({
     model,
@@ -140,7 +145,7 @@ function chatAgent(model: MockLanguageModelV4) {
     },
     conversational: true,
   });
-  agent.setDelegateConfig({ userToken: "creator-token", workflowId: WORKFLOW });
+  agent.setDelegateConfig({ userToken: "creator-token", ...(workflow && { workflowId: WORKFLOW }) });
   agents.push(agent);
   return { agent, modelsFor };
 }
@@ -224,6 +229,44 @@ describe("an agent that edits in the workflow's room", () => {
   });
 });
 
+describe("an agent in a chat that starts with no workflow", () => {
+  test("changes nothing before it starts one, then makes it as the person and builds it in its room", async () => {
+    const state = services();
+    const { agent } = chatAgent(
+      scripted(
+        { tool: "deleteOperator", input: { operatorId: "op1" } },
+        { tool: "start_workflow", input: { name: "Screening" } },
+        { tool: "deleteOperator", input: { operatorId: "op1" } },
+        "Built it."
+      ),
+      { workflow: false }
+    );
+
+    const result = await agent.sendMessage("Build it", "chat", alice);
+    await settled();
+
+    expect(result.response).toBe("Built it.");
+    const [refused, started, removed] = agent.getAllSteps().slice(1, 4);
+    expect(refused.toolResults?.[0]).toMatchObject({
+      output: expect.stringContaining("no workflow yet"),
+      isError: true,
+    });
+    expect(refused.inputMessages?.[0]?.content).toContain(
+      "# Now\n- This chat has no workflow yet. When the person asks you to build one, call start_workflow first."
+    );
+    expect(started.toolResults?.[0]).toMatchObject({ isError: false });
+    expect(removed.toolResults?.[0]?.isError).toBe(false);
+    // The workflow is made in the name of the person the agent answers, and is the agent's from then on.
+    const made = state.asked.filter(each => each.path === "/api/workflow/create");
+    expect(made).toMatchObject([{ method: "POST", token: "alice-token", body: { name: "Screening" } }]);
+    expect(agent.getDelegateConfig()).toMatchObject({ workflowId: WORKFLOW, workflowName: "Screening" });
+    // What it changes after starting the workflow is made in that workflow's room, and nothing before.
+    const changes = state.asked.filter(each => each.path.endsWith("/changes"));
+    expect(changes).toHaveLength(1);
+    expect(changes[0].body.content.operators).toEqual([]);
+  });
+});
+
 describe("an agent that several people talk to", () => {
   test("answers each in their own name: with their token, as the model's key too, and says whose the message is", async () => {
     const state = services();
@@ -270,7 +313,7 @@ describe("an agent that several people talk to", () => {
     });
     expect(state.asked.some(each => each.path === "/api/executions")).toBe(false);
     expect(agent.getAllSteps()[2].inputMessages?.[0]?.content).toContain(
-      "# Now\n- No computing unit is chosen for this chat's executions yet."
+      `# Now\n- This chat builds the workflow with id ${WORKFLOW}.\n- No computing unit is chosen for this chat's executions yet.`
     );
   });
 

@@ -23,6 +23,7 @@ import {
   TOOL_NAME_ASK_USER,
   TOOL_NAME_CREATE_COMPUTING_UNIT,
   TOOL_NAME_LIST_COMPUTING_UNITS,
+  TOOL_NAME_START_WORKFLOW,
   TOOL_NAME_USE_COMPUTING_UNIT,
 } from "./conversation-tools";
 import type { RichToolResult } from "./tools-utility";
@@ -57,10 +58,21 @@ function unitService(units: unknown[], types: string[] = ["local"]) {
 }
 
 let chosen: number | undefined;
+/** The workflow the chat builds, once one is started, and the names it was asked to start one with. */
+let building: { id: number; name: string } | undefined;
+let started: string[];
+let refuseToStart: string | undefined;
 const tools = createConversationTools({
   token: () => "tok-123",
   computingUnitId: () => chosen,
   useComputingUnit: id => (chosen = id),
+  workflow: () => building,
+  startWorkflow: async name => {
+    started.push(name);
+    if (refuseToStart) throw new Error(refuseToStart);
+    building = { id: 31, name };
+    return building;
+  },
 });
 const run = (name: string, input: Record<string, unknown> = {}) =>
   (tools as unknown as Record<string, { execute: (input: any, options: any) => Promise<RichToolResult | string> }>)[
@@ -69,6 +81,9 @@ const run = (name: string, input: Record<string, unknown> = {}) =>
 
 beforeEach(() => {
   chosen = undefined;
+  building = undefined;
+  started = [];
+  refuseToStart = undefined;
 });
 afterEach(() => {
   mock.restore();
@@ -77,6 +92,33 @@ afterEach(() => {
 describe("askUser", () => {
   test("is not run by the agent: calling it ends the answer, and the person's choice is their next message", () => {
     expect((tools[TOOL_NAME_ASK_USER] as { execute?: unknown }).execute).toBeUndefined();
+  });
+});
+
+describe("start_workflow", () => {
+  test("starts the chat's workflow, with the name the agent gives it", async () => {
+    const result = (await run(TOOL_NAME_START_WORKFLOW, { name: "High-risk new patients" })) as RichToolResult;
+
+    expect(started).toEqual(["High-risk new patients"]);
+    expect(result.text).toBe("Started the workflow High-risk new patients (id 31). It is empty: add its operators.");
+    expect(result.workflow).toEqual({ id: 31, name: "High-risk new patients" });
+  });
+
+  test("starts no second workflow: the agent adds to the one the chat builds", async () => {
+    building = { id: 7, name: "Screening" };
+
+    const result = await run(TOOL_NAME_START_WORKFLOW, { name: "Another" });
+
+    expect(started).toEqual([]);
+    expect(result).toBe("[ERROR] This chat builds the workflow Screening (id 7) already: add to it.");
+  });
+
+  test("says why a workflow could not be made", async () => {
+    refuseToStart = "Failed to create workflow: 403 Forbidden";
+
+    const result = await run(TOOL_NAME_START_WORKFLOW, { name: "Mine" });
+
+    expect(result).toBe("[ERROR] Failed to create workflow: 403 Forbidden");
   });
 });
 

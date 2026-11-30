@@ -17,26 +17,26 @@
  * under the License.
  */
 
-// The routes of a workflow's chats (workflow-chat.ts), under /agents/workflows/<workflow id>/chats:
+// The routes of the chats (chat.ts), under /agents/chats:
 //
-//   GET    /                 the workflow's chats
-//   POST   /                 { modelType }: starts one
-//   DELETE /<chat id>        ends one, for its creator
-//   WS     /<chat id>/socket the chat, live: ChatEvent out, ChatCommand in (types/chat.ts)
+//   GET    /                  ?workflowId=<id>: a workflow's chats; without it, the chats the caller started
+//   POST   /                  { modelType, workflowId? }: starts one, of a workflow or, without one, of the caller's own
+//   DELETE /<chat id>         ends one, for its creator
+//   WS     /<chat id>/socket  the chat, live: ChatEvent out, ChatCommand in (types/chat.ts)
 //
 // Every request names the user by their token, in the Authorization header, or for the socket, which a browser
-// opens without headers, in the `access-token` query parameter, as the computing unit's socket takes it. Each is
-// refused unless the backend lets that user open the workflow.
+// opens without headers, in the `access-token` query parameter, as the computing unit's socket takes it. A chat of a
+// workflow is for whoever the backend lets open the workflow; a chat without one is its creator's alone.
 
 import { Elysia, t } from "elysia";
 import { extractBearerToken } from "../api/auth-api";
 import { createLogger } from "../logger";
 import type { ChatCommand } from "../types/chat";
-import { chatOf, chatsOf, ChatRefusal, createChat, deleteChat, memberOf } from "./workflow-chat";
+import { chatOf, chatsBy, chatsOf, ChatRefusal, createChat, deleteChat, memberOf, readerOf, userOf } from "./chat";
 
 const log = createLogger("ChatRoutes");
 
-export const chatsPath = "/agents/workflows/:wid/chats";
+export const chatsPath = "/agents/chats";
 
 export const chatsRouter = new Elysia({ prefix: chatsPath })
   .onError(({ code, error, set }) => {
@@ -54,36 +54,40 @@ export const chatsRouter = new Elysia({ prefix: chatsPath })
     return { error: message || "Internal server error" };
   })
 
-  .get("/", async ({ params: { wid }, headers }) => {
-    const workflowId = Number(wid);
-    await memberOf(extractBearerToken(headers.authorization), workflowId);
-    return { chats: chatsOf(workflowId).map(chat => chat.info()) };
-  })
+  .get(
+    "/",
+    async ({ query: { workflowId }, headers }) => {
+      const token = extractBearerToken(headers.authorization);
+      if (workflowId !== undefined) {
+        await memberOf(token, workflowId);
+        return { chats: chatsOf(workflowId).map(chat => chat.info()) };
+      }
+      return { chats: chatsBy(userOf(token).uid).map(chat => chat.info()) };
+    },
+    { query: t.Object({ workflowId: t.Optional(t.Numeric()) }) }
+  )
 
   .post(
     "/",
-    async ({ params: { wid }, headers, body }) => {
+    async ({ headers, body }) => {
       const token = extractBearerToken(headers.authorization);
-      if (!token) throw new ChatRefusal(401, "A valid token is needed.");
-      return (await createChat(Number(wid), body.modelType, token)).info();
+      return (await createChat(body.modelType, token, body.workflowId)).info();
     },
-    { body: t.Object({ modelType: t.String({ minLength: 1 }) }) }
+    { body: t.Object({ modelType: t.String({ minLength: 1 }), workflowId: t.Optional(t.Integer()) }) }
   )
 
-  .delete("/:id", async ({ params: { wid, id }, headers }) => {
-    const workflowId = Number(wid);
-    const user = await memberOf(extractBearerToken(headers.authorization), workflowId);
-    const chat = chatOf(workflowId, id);
-    if (!chat) throw new ChatRefusal(404, "There is no such chat.");
-    if (chat.createdBy.uid !== user.uid) throw new ChatRefusal(403, "Only whoever started a chat may end it.");
-    deleteChat(chat);
+  .delete("/:id", async ({ params: { id }, headers }) => {
+    const chat = chatOf(id);
+    const user = await readerOf(extractBearerToken(headers.authorization), chat);
+    if (chat!.createdBy.uid !== user.uid) throw new ChatRefusal(403, "Only whoever started a chat may end it.");
+    deleteChat(chat!);
     return { deleted: true };
   });
 
 /** What Elysia gives a socket's handlers, as far as it is read here. */
 interface ChatSocket {
   id: string;
-  data: { params?: { wid?: string; id?: string }; query?: Record<string, string | undefined> };
+  data: { params?: { id?: string }; query?: Record<string, string | undefined> };
   send(data: string): unknown;
   close(code?: number, reason?: string): unknown;
 }
@@ -93,13 +97,11 @@ const say = (socket: ChatSocket, message: string) => socket.send(JSON.stringify(
 /** The chat's socket: whoever opens it is told the chat as it is, then each thing as it happens. */
 export const chatSocket = {
   async open(socket: ChatSocket) {
-    const workflowId = Number(socket.data.params?.wid);
     const token = socket.data.query?.["access-token"];
+    const chat = chatOf(socket.data.params?.id ?? "");
     try {
-      const user = await memberOf(token, workflowId);
-      const chat = chatOf(workflowId, socket.data.params?.id ?? "");
-      if (!chat) throw new ChatRefusal(404, "There is no such chat.");
-      chat.join(socket.id, { user, token: token!, send: data => socket.send(data) });
+      const user = await readerOf(token, chat);
+      chat!.join(socket.id, { user, token: token!, send: data => socket.send(data) });
     } catch (error) {
       say(socket, error instanceof Error ? error.message : String(error));
       socket.close(1008, "refused");
@@ -107,7 +109,7 @@ export const chatSocket = {
   },
 
   async message(socket: ChatSocket, sent: unknown) {
-    const chat = chatOf(Number(socket.data.params?.wid), socket.data.params?.id ?? "");
+    const chat = chatOf(socket.data.params?.id ?? "");
     if (!chat) {
       say(socket, "There is no such chat.");
       return;
@@ -123,6 +125,6 @@ export const chatSocket = {
   },
 
   close(socket: ChatSocket) {
-    chatOf(Number(socket.data.params?.wid), socket.data.params?.id ?? "")?.leave(socket.id);
+    chatOf(socket.data.params?.id ?? "")?.leave(socket.id);
   },
 };

@@ -18,11 +18,11 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { chatListQuery, chatModelsQuery, chatsKey, createChat } from "./api";
-import { ChatClient, type ChatSnapshot } from "./chat-client";
 import type { ChatInfo, ResourceReference } from "./protocol";
 import { type Turn, turnsOf } from "./turns";
+import { useLiveChat } from "./use-live-chat";
 
 /** A workflow's chat with the agent, as the page has it open. */
 export interface AgentChat {
@@ -49,55 +49,48 @@ export interface AgentChat {
   problem: string | undefined;
 }
 
-const noChat: ChatSnapshot = { connected: false, steps: [] };
-const never = () => () => {};
-
 /** How often the workflow's chats are listed again, to find one that someone else started. */
 const listEveryMs = 15_000;
 
 /**
- * The chat of a workflow that the page has open: the newest of its chats, unless the user opened another or asked for
- * a new one. The chat's socket stays open while the page is.
+ * The chat of a workflow that the page has open: the one the page was opened with, as when the person comes from the
+ * chat they started on the start page, or else the newest of the workflow's chats, unless the user opened another or
+ * asked for a new one. The chat's socket stays open while the page is.
  *
  * @param warehouseId the warehouse the page chose for the user's executions, which the agent's go into too
  * @param onUnit told the computing unit the agent executes on, once it has chosen one, for the page to follow
+ * @param openWith the chat to open first, by its id
  */
 export function useAgentChat(
   workflowId: number,
   warehouseId: number | undefined,
-  onUnit?: (computingUnitId: number) => void
+  onUnit?: (computingUnitId: number) => void,
+  openWith?: string
 ): AgentChat {
   const queryClient = useQueryClient();
   const { data: chats = [] } = useQuery({ ...chatListQuery(workflowId), refetchInterval: listEveryMs });
   const { data: models = [] } = useQuery(chatModelsQuery());
   const [chosenModel, chooseModel] = useState<string>();
   const model = chosenModel ?? models.at(0);
-  /** The chat the user opened: one by its id, or a new one, with no id yet. Until they say, the newest there is. */
-  const [opened, setOpened] = useState<{ chatId: string | undefined }>();
+  /**
+   * The chat the user opened: one by its id, or a new one, with no id yet. Until they say, the one the page was opened
+   * with, or else the newest there is. The one the page was opened with is opened before the list has it: it may be
+   * the chat that just became the workflow's.
+   */
+  const [opened, setOpened] = useState<{ chatId: string | undefined } | undefined>(
+    openWith === undefined ? undefined : { chatId: openWith }
+  );
   const chatId =
     opened && opened.chatId === undefined
       ? undefined
-      : (chats.find(chat => chat.id === opened?.chatId)?.id ?? chats.at(-1)?.id);
-
-  /** The message that started a chat, to say in it once its socket is there. */
-  const first = useRef<{ chatId: string; content: string; references: ResourceReference[]; warehouseId?: number }>(
-    undefined
-  );
-  const client = useMemo(
-    () => (chatId === undefined ? undefined : new ChatClient(workflowId, chatId)),
-    [workflowId, chatId]
-  );
-  useEffect(() => {
-    if (!client) return;
-    client.connect();
-    const started = first.current;
-    if (started && started.chatId === chatId) {
-      first.current = undefined;
-      client.say(started.content, started.references, started.warehouseId);
-    }
-    return () => client.close();
-  }, [client, chatId]);
-  const snapshot = useSyncExternalStore(client?.subscribe ?? never, client?.snapshot ?? (() => noChat));
+      : opened?.chatId === openWith && openWith !== undefined
+        ? openWith
+        : (chats.find(chat => chat.id === opened?.chatId)?.id ?? chats.at(-1)?.id);
+  const { snapshot, client, sayFirst } = useLiveChat(chatId, warehouseId);
+  // A chat the page was opened with that is another workflow's, as an old address names it, is not this page's: the
+  // page opens the workflow's own instead, as soon as the chat says whose it is.
+  const foreign = snapshot.chat !== undefined && snapshot.chat.workflowId !== workflowId;
+  if (foreign && chatId === openWith && opened?.chatId === openWith) setOpened(undefined);
 
   /**
    * Finds where a message that has no chat yet belongs, and says it there. Someone quick may write before the page
@@ -110,10 +103,10 @@ export function useAgentChat(
       if (newest) return newest;
       const thinksWith = chosenModel ?? (await queryClient.fetchQuery(chatModelsQuery())).at(0);
       if (thinksWith === undefined) throw new Error("This deployment offers the agent no model.");
-      return createChat(workflowId, thinksWith);
+      return createChat(thinksWith, workflowId);
     },
     onSuccess: (chat, { content, references }) => {
-      first.current = { chatId: chat.id, content, references, warehouseId };
+      sayFirst(chat.id, content, references);
       queryClient.setQueryData<ChatInfo[]>(chatsKey(workflowId), (listed = []) =>
         listed.some(each => each.id === chat.id) ? listed : [...listed, chat]
       );
@@ -130,8 +123,12 @@ export function useAgentChat(
   const turns = useMemo(() => turnsOf(snapshot.steps), [snapshot.steps]);
   const chat = snapshot.chat ?? chats.find(each => each.id === chatId);
   return {
-    // The chat that is open is listed as its socket last told it: its title comes with its first message.
-    chats: chats.map(each => (each.id === chat?.id ? chat : each)),
+    // The chat that is open is listed as its socket last told it: its title comes with its first message. One that
+    // became the workflow's since the list was read is listed too.
+    chats:
+      chat && !chats.some(each => each.id === chat.id)
+        ? [...chats, chat]
+        : chats.map(each => (each.id === chat?.id ? chat : each)),
     chat,
     open: id => setOpened({ chatId: id }),
     models,

@@ -25,12 +25,15 @@ import type { DatasetApp } from "./dataset-app.ts";
  * The React app, found by roles, labels and text alone. Paths are relative to the base URL, which ends in /alpha/.
  */
 export class ReactApp implements DatasetApp {
+  readonly landed: Locator;
   readonly signInError: Locator;
   readonly datasetsHeading: Locator;
   private readonly page: Page;
 
   constructor(page: Page) {
     this.page = page;
+    // The app opens on a chat with the agent.
+    this.landed = page.getByRole("region", { name: "Agent", exact: true });
     this.signInError = page.getByRole("alert");
     this.datasetsHeading = page.getByRole("heading", { name: "Datasets", exact: true });
   }

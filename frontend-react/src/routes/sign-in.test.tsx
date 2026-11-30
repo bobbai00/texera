@@ -36,13 +36,13 @@ async function signIn(user: UserEvent, { name, password }: Pick<TestUser, "name"
 }
 
 describe("the sign-in page", () => {
-  it("signs the user in and opens the datasets", async () => {
+  it("signs the user in and opens the chat with the agent", async () => {
     const { user, router } = renderApp("/sign-in");
 
     await signIn(user, reader);
 
-    expect(await screen.findByRole("heading", { name: "Datasets" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/datasets");
+    expect(await screen.findByRole("region", { name: "Agent" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
     expect(getSession()?.name).toBe(reader.name);
   });
 
@@ -93,14 +93,14 @@ describe("the sign-in page", () => {
 
     await signIn(user, admin);
 
-    expect(await screen.findByRole("heading", { name: "Datasets" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/datasets");
+    expect(await screen.findByRole("region", { name: "Agent" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
   });
 
   it("sends a user who is already signed in on", async () => {
     renderApp("/sign-in", { session: sessionFor(admin) });
 
-    expect(await screen.findByRole("heading", { name: "Datasets" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Agent" })).toBeInTheDocument();
   });
 
   it("sends an account that is not active yet to the inactive page", async () => {

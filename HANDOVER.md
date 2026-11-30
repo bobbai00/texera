@@ -125,9 +125,11 @@ Choices made while building, which the design leaves open and nobody has confirm
 The prototype's demo (`bin/texera-2-0/examples/diabetes`, with a README of its own) runs in the React app's workflow
 editor. What is built:
 
-1. Chat: The editor has an Agent panel. A chat belongs to its workflow: everyone who may open the workflow sees the
+1. Chat: The editor has an Agent panel. A chat of a workflow is for everyone who may open the workflow: they see the
    same messages, each under its author's name, and the agent's answer as it arrives. The agent answers one person at
-   a time. A chat lives in the agent service's memory.
+   a time. A chat lives in the agent service's memory. A chat can also start on the start page, with no workflow
+   ([Starting From A Chat](#starting-from-a-chat)), and becomes the workflow's when the agent
+   starts one.
 2. Cards and picks: The agent shows the datasets and models it finds as cards. A card's button puts it with the next
    message, and the agent receives it as a reference with its owner, version and path.
 3. Questions: The agent can end an answer on a question whose choices are buttons, such as which computing unit to
@@ -153,7 +155,9 @@ Where the code is:
 | A file as a dataset | `frontend-react/src/features/dataset/file-dataset.ts` |
 | The rooms' HTTP API | `frontend-react/shared-editing-service/room-api.ts`, `server.ts` (`onRequest`) |
 | Applying only what changed | `frontend-react/src/lib/workflow/document.ts` (`applyChanges`) |
-| Chats and their socket | `agent-service/src/chat/` (`workflow-chat.ts`, `chat-routes.ts`), `src/types/chat.ts` |
+| Chats and their socket | `agent-service/src/chat/` (`chat.ts`, `chat-routes.ts`), `src/types/chat.ts` |
+| The start page and its move | `frontend-react/src/features/agent/components/start-chat.tsx`, `start-deck.tsx`, `chat-body.tsx`, `use-own-chat.ts`; `src/routes/_signed-in/_dashboard/index.tsx` |
+| Starting a workflow | `agent-service/src/agent/tools/conversation-tools.ts` (`start_workflow`), `texera-agent.ts` (`startWorkflow`) |
 | The agent in a room | `agent-service/src/agent/texera-agent.ts` (`readFromRoom`, `writeToRoom`, `showInRoom`), `src/api/room-api.ts` |
 | Datasets, models, files and units | `agent-service/src/api/resource-api.ts`, `src/agent/tools/resource-tools.ts`, `conversation-tools.ts` |
 | What the agent is told | `agent-service/src/agent/prompts.ts` (`CONVERSATION_INSTRUCTIONS`), `src/agent/util/context-utils.ts` |
@@ -164,8 +168,8 @@ Where the code is:
 
 Choices made while building, which nobody has confirmed yet:
 
-1. The routes: A workflow's chats are at `/api/agents/workflows/<wid>/chats`, each with a socket. Every call checks
-   that the token's user may open the workflow.
+1. The routes: The chats are at `/api/agents/chats`, each with a socket. A call about a workflow's chat checks that
+   the token's user may open the workflow; a chat without a workflow is its creator's alone.
 2. The rooms' API: `GET /rooms/<wid>`, `POST /rooms/<wid>/changes` with what the agent started from and what it made,
    and `PUT /rooms/<wid>/presence`. The service makes only the difference, so a person's edit to another operator in
    the meantime stays. A change someone may not make is refused, and the agent is told that the workflow was not
@@ -216,42 +220,66 @@ Choices made while building, which nobody has confirmed yet:
 
 ## The Brain-Imaging Demo
 
-A second demo, in neuroscience (`bin/texera-2-0/examples/brain-imaging`, with a README of its own). It follows the use
-case of Ding et al., "Brain image data processing using collaborative data workflows on Texera" (Frontiers in Neural
+The demo in neuroscience (`bin/texera-2-0/examples/brain-imaging`, with a README of its own). It follows the use case
+of Ding et al., "Brain image data processing using collaborative data workflows on Texera" (Frontiers in Neural
 Circuits 2024, doi:10.3389/fncir.2024.1398884), and adds a machine-learning step to it. Nothing of the product was
-changed for it: it is data, a test and a video.
+changed for it: it is data and a test.
 
-1. The use case: The paper's brain B0039 was traced from dorsal CA1 with a rabies virus, which labels every neuron
-   that sends input to the injected cells. A detector finds candidates in the red channel, a classifier tells the
-   labelled neurons from artifacts, and the neurons are counted in each region of the Allen atlas: the map of CA1's
-   inputs. The paper does no machine learning; it names registration to the atlas and cell counting as what comes
-   next.
+Made simpler on November 30, 2026, as asked: an easier dataset and question, three resources with plain names, and
+the start in a chat ([Starting From A Chat](#starting-from-a-chat)). The brain, the model that finds its neurons, and
+the count by brain region are the same as before.
+
+1. The use case: A lab wants to know which parts of a mouse brain send signals to CA1, a spot in the hippocampus. A
+   virus made every neuron that does glow red, and a scan of the brain found 21,715 bright spots. Most are not
+   neurons but dust, blood vessels, the seams between the microscope's tiles, and the tissue's edge. A model tells
+   the neurons apart, and they are counted in each brain region. The paper does no machine learning; it names
+   counting cells as what comes next.
 2. The data: The paper's images are not public. `prepare.py` downloads the real Allen atlas (CCFv3, 100 um) and
    simulates four brains in it, with as many neurons in each region as the connection strengths that Sun et al.
-   published (Cell Reports 2014) give, among artifacts. It fits three small scikit-learn models and writes two
-   formulas. Every simulated dataset is named `SIM-B00xx` and says "Simulated" first. Agreement with the published
-   strengths shows that the pipeline recovers what was put in, and the README says so.
-3. The team: `load.py` loads 7 datasets, 5 models and the workflows of `workflows/` as nora (a neuroscientist), with
-   dan (a data scientist) reading, and gives each a computing unit and a warehouse. It shares its code with the
-   diabetes demo's loader in `bin/texera-2-0/examples/loading.py`.
-4. The scenario: Nora looks at a dataset on its page, opens a workflow, asks the agent what the lab has on the brain
-   and which model fits, picks the dataset and the model from the cards, and has the agent apply the model and count
-   the neurons by region. She shares the workflow with Dan in the app. He opens it, finds the chat, asks the agent
-   for a plot of the neurons seen from the front, opens the plot, and adds an operator that she sees arrive.
-5. The test: `frontend-react/e2e/ai/brain-imaging-demo.spec.ts`, the Playwright project `brain-imaging-demo`, which
-   runs after `demo`. It skips itself without the project or without a model key.
-6. The saved workflows: `workflows/SIM-B0039-input-map.json` (the map, the plot, and the connection strengths beside
-   the published ones, 19 operators) and `workflows/SIM-B0039-tile-quality.json` (7 operators), as the agent built
-   them in two chats. A dataset or model is named in them without its owner and version, and `load.py` writes in the
-   newest version's path. Both were loaded and executed to the end as nora.
-7. The video: `demo-videos/brain-imaging-demo.mp4`, 84 seconds, cut from two takes (`brain-imaging.flow.mjs`,
-   `brain-imaging-together.flow.mjs`, `brain-imaging.storyboard.mjs`). The folder is not in the branch. It ends on
-   Dan's plot, and does not show him adding an operator by hand.
-8. What the agent found was checked against the same models applied apart from Texera, by `prepare.py` and by
-   scripts that are not kept: 5,909 neurons in the brain, with 3,075 in CA3; 294 starter cells; 29,965 empty tiles
-   and 118 out of focus; and 4,624 neurons in the file brought to the chat.
+   published (Cell Reports 2014) give, among the junk. It fits the one model. Each card says "Simulated" first.
+3. What is loaded: `load.py` loads three things as nora's (a neuroscientist), with dan (a data scientist) reading,
+   and gives each of them a computing unit and a warehouse. It shares its code with the diabetes demo's loader in
+   `bin/texera-2-0/examples/loading.py`.
 
-What the demo showed about the product, none of it changed here:
+| Kind | Name | What it is |
+| --- | --- | --- |
+| dataset | Mouse-brain-spots | The 21,715 bright spots of the brain to study: where each is, its brain region, and its size, shape and colour |
+| dataset | Checked-spots | 10,000 spots of two other brains, each checked by eye: a neuron or not. The model learned from them |
+| model | Neuron-finder | Whether a spot is a neuron, from its size, shape and colour. On a brain it never saw, it finds 95% of the neurons, and 97% of what it calls a neuron is one |
+
+4. The scenario:
+   1. Nora signs in and lands in the chat. She asks "What data and models do we have?", and gets the three as cards.
+   2. She picks Mouse-brain-spots and Neuron-finder, and asks: "Use this model to find the real neurons among these
+      spots. How many are there, and which brain region has the most?"
+   3. The agent starts the workflow, and the page moves to its canvas with the chat on the right. The agent builds
+      and executes it, and answers: 5,909 neurons, the most of them in CA3 (3,075), the next part of the hippocampus.
+   4. She shares the workflow with Dan in the app. He opens it, finds the chat, and asks: "Show the ten regions with
+      the most neurons as a bar chart." The chart's operators arrive on both canvases. He executes the workflow
+      himself and opens the chart.
+   5. Dan adds an operator himself, which arrives on her canvas.
+5. More to try, in the README: a fourth brain's spots as a file to bring to the chat, `uploads/another_brain_spots.csv`
+   (4,624 neurons of 17,103 spots, CA3 first with 2,757).
+6. The test: `frontend-react/e2e/ai/brain-imaging-demo.spec.ts`, the Playwright project `brain-imaging-demo`, which
+   runs after `demo`. It skips itself without the data or without a model key. It passed on November 30, 2026, in 3.8
+   and in 4.0 minutes on Haiku 5.5 (a run between them failed: item 8). In the first, the agent named the workflow "Real neurons in Mouse-brain-spots" and built it of six
+   operators (the spots, the model, scoring, keeping the neurons, counting by region, sorting). It answered that 5,909
+   of the 21,715 spots are neurons, CA3 the most with 3,075, then CA1 with 1,852, and said the spots are simulated. For
+   Dan it added a horizontal bar chart of the ten regions with the most.
+7. Taken out to make it simpler, and in the branch's history at `51287d67e`: the atlas's regions and the published
+   strengths as datasets, the tiles and the sections, the models of starter cells and of tile quality, the two
+   formulas, the two saved workflows, and the first look at a dataset's page. The video of that version,
+   `demo-videos/brain-imaging-demo.mp4` (84 seconds, not in the branch), shows Dan's plot of the neurons seen from
+   the front.
+8. What running it showed, on November 30, 2026:
+   - Dan's bar chart leaves its optional Category Column at its default, "No Selection", and the React app marked
+     the operator red: `The input has no column "No Selection"`. It now takes the default of a column property that
+     may be left out as naming no column, and offers it as a choice, as the Angular app does (`extraChoices` in
+     `frontend-react/src/lib/workflow/property-schema.ts`).
+   - In one of two runs the agent, after executing the chart, executed the workflow again only up to the operator
+     before it, to read the numbers for its answer. The canvas shows the last execution, so the chart's result was
+     gone. The test now has Dan execute the whole workflow himself before he opens the chart.
+
+What the fuller demo showed about the product, none of it changed here:
 
 1. A result belongs to who executed: The agent executes for whoever asks, on that person's unit. In the recording the
    executions for the plot were Dan's, on his unit, and the result service refuses Nora their results (403): a
@@ -272,10 +300,80 @@ What the demo showed about the product, none of it changed here:
 Choices made while building, which nobody has confirmed yet:
 
 1. New people, nora and dan, so that their lists hold only neuroscience, beside alice and bob of the diabetes demo.
-2. The classifier works on measured features of each candidate, not on images. A pipeline on real brains classifies
+2. The classifier works on measured features of each spot, not on images. A pipeline on real brains classifies
    image cubes with a deep network (Tyson et al. 2021).
 3. Three numbers the paper of Sun et al. does not give are assumptions of `prepare.py`, marked there: how the
    entorhinal cortex and the septum split into their parts, and a strength for the three sources the paper calls weak.
+4. The simpler version's names ("spots", Mouse-brain-spots, Checked-spots, Neuron-finder) and its choice of the three
+   resources and of Dan's bar chart are mine (November 30, 2026). The data and the model's numbers did not change.
+
+## Starting From A Chat
+
+Asked on November 30, 2026: after signing in, people land in a chat; they find their data and models there, pick
+what they want, and ask for a workflow; once the agent starts building it, the chat moves to the right and the canvas
+takes the page. The demo that goes with it is the brain-imaging demo, made simpler the same day
+([The Brain-Imaging Demo](#the-brain-imaging-demo)). The design doc ("Texera 2.0: Design And Plan") is in another
+organization than the session that built this, so it does not have this yet.
+
+Built and checked on November 30, 2026: agent service 473 tests, React app 1,177, lint, format and types clean, and
+all 38 end-to-end tests on Haiku 5.5: the 35 of the projects `react` and `angular` in 1.6 minutes, the diabetes demo's
+two in 5.0, and the brain-imaging demo in 4.0.
+
+1. Landing: The app opens on a chat: Texera's logo over four cards that roll through the person's datasets, models,
+   workflows and recent chats, as the prototype's start page does, and the chat box under them.
+2. A chat without a workflow: The first message starts a chat that only its creator sees. The agent lists datasets
+   and models as cards, and a card's button takes it with the next message.
+3. Starting the workflow: Asked to build, the agent first calls `start_workflow` with a name. The new workflow is the
+   creator's, and the chat belongs to it from then on, like a chat started in the editor.
+4. The move: The page goes to the workflow's editor in one view transition: the chat becomes the editor's Agent panel
+   on the right, and the canvas takes the page, where each operator appears as the agent adds it.
+5. Coming back: The landing page lists the person's recent chats. A chat that has a workflow opens in its editor.
+
+| Chat | Who reads and writes in it | Where it opens |
+| --- | --- | --- |
+| Without a workflow | its creator | the start page, `/?chat=<id>` |
+| With a workflow | everyone who may open the workflow | the workflow's editor, in its Agent panel |
+
+The chats are one collection of the agent service, which replaces `/api/agents/workflows/<wid>/chats`:
+`GET /api/agents/chats?workflowId=<wid>` (a workflow's chats; without it, the caller's own),
+`POST /api/agents/chats {modelType, workflowId?}`, `DELETE /api/agents/chats/<id>` (its creator), and the socket
+`/api/agents/chats/<id>/socket`.
+
+## Kubernetes And AWS
+
+Until November 30, 2026, only the Docker Compose test stack ran everything of this branch. It now runs on
+Kubernetes too, and one deployment is up on AWS.
+
+1. The layer: `bin/texera-2-0/k8s` adds to the chart in `bin/k8s` what it lacked: the React app, its shared
+   editing service, the result service, the Bio MCP service, their routes, and the addresses the agent
+   service needs. Its templates are written as the chart's own and laid over it at install time
+   (`install.sh`), since `bin/k8s` is the engine branch's to change (item 7 of What Is Left). The chart has
+   two small changes of its own: `agentService.extraEnv` and `gatewayConfig.infrastructure`. Its README
+   says the rest.
+2. A local cluster: `bin/texera-2-0/k8s/local/up.sh <registry>/<tag>` makes a kind cluster and installs
+   there. With `E2E_UNIT=kubernetes` the end-to-end tests execute on units that are pods: 34 passed, and
+   both of the demo's tests (`--project=demo --no-deps`), on Haiku 5.5. The notebook migration tool is off
+   in the chart, so its test fails there.
+3. AWS: `bin/texera-2-0/aws` (Terraform in `cluster/`, and `deploy.sh`) made an EKS cluster `texera-beta` in
+   us-west-2 with two Graviton nodes, S3 as the object store, and an application load balancer with a
+   certificate. Texera answers at https://texera-beta.dknet-ai.org, the React app at `/alpha/`. Against
+   it, 31 of 31 end-to-end tests passed without a model (the 4 that need one are skipped): no model key is
+   on the deployment. Its README says what is made, what is not done, and that Terraform's state is a
+   local file that git does not hold.
+4. What running there showed, and what was changed for it:
+   - The React app could not make a computing unit of a cluster: it sent no memory for the engine and no
+     shared memory. It now sends the Angular app's defaults (`engineMemoryOf` in
+     `src/features/computing-unit/api.ts`).
+   - On S3 itself, a result that a Python UDF writes was refused: botocore's default checksum trailer does
+     not go with the catalog's signing. `create_rest_catalog` (`iceberg_utils.py`) now asks for a checksum
+     only where an operation requires one. RustFS took either.
+   - On Kubernetes the agent service asked the access control service for datasets and models, and found
+     none: it is now told where the gateway and the File Service are.
+   - The React app's image is built from the repository root (`frontend-react/Dockerfile`), since the app
+     takes its logo and the operators' icons from the Angular app's assets.
+5. Images: The backend's are the thin layers of `b376ac928`, tagged again, since nothing of the backend
+   changed since; the unit's has the changed `iceberg_utils.py` copied in. Nothing builds the whole set
+   from this checkout in one step yet.
 
 ## How To Run And Check
 
@@ -334,15 +432,16 @@ ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
 
 The brain-imaging demo needs its project likewise: `bin/texera-2-0/examples/brain-imaging/README.md` says how
 `prepare.py` makes it and `load.py` loads it, as nora with dan on her team. Its test is the project
-`brain-imaging-demo`, which runs after `demo`. Alone it passed on November 29, 2026, in 10.5 minutes:
+`brain-imaging-demo`, which runs after `demo`. The simpler version passed alone on November 30, 2026, in about four
+minutes (the fuller one took 10.5):
 
 ```bash
 ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=brain-imaging-demo --no-deps
 ```
 
-To try it by hand, open http://127.0.0.1:18080/alpha/ as alice (`alice-password`), open a workflow, and ask the agent
-in the Agent panel. Open the same workflow as bob (`bob-password`) in another browser to work on it together. For the
-brain-imaging demo the two are nora (`nora-password`) and dan (`dan-password`).
+To try it by hand, open http://127.0.0.1:18080/alpha/ as alice (`alice-password`) and ask the agent in the chat the
+app opens on, or in the Agent panel of a workflow. Open the same workflow as bob (`bob-password`) in another browser to
+work on it together. For the brain-imaging demo the two are nora (`nora-password`) and dan (`dan-password`).
 
 The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`, given the `STORAGE_JDBC_*` and
 `STORAGE_ICEBERG_CATALOG_*` settings of a Postgres that holds `sql/texera_ddl.sql` (`texera_db` and
@@ -374,7 +473,9 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    3. Only the test stack sets `SHARED_EDITING_ENDPOINT`. Without it every agent saves through the Dashboard
       Service, as upstream's does, and a room's next save writes over what it saved. With it the Angular app's agents
       (`/api/agents`) edit in the room too. bin/single-node and bin/k8s do not run the React app's shared editing
-      service: bin/k8s runs the Angular app's (`shared-editing-server`), which has no rooms API.
+      service: bin/k8s runs the Angular app's (`shared-editing-server`), which has no rooms API. On Kubernetes
+      the layer in `bin/texera-2-0/k8s` runs it and sets the endpoint
+      ([Kubernetes And AWS](#kubernetes-and-aws)).
    4. A file brought to the chat is a dataset at once, named after the file and the time, whether or not it is kept.
    5. A unit is used by its owner only (`COMPUTING_UNIT_SHARING_ENABLED` is off), so each person the agent answers
       needs a unit of their own.

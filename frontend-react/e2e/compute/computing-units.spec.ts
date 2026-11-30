@@ -31,7 +31,8 @@ test("user makes a computing unit, sees it running, and ends it", async ({ edito
   await dialog.getByRole("button", { name: "Make it" }).click();
 
   const unit = list.getByRole("listitem").filter({ hasText: name });
-  await expect(unit).toContainText("Running");
+  // A unit of a cluster is a pod, which takes about a minute to start; single-node's is there at once.
+  await expect(unit).toContainText("Running", { timeout: 180_000 });
   await page.getByRole("button", { name: `More actions for ${name}` }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();

@@ -50,6 +50,11 @@ export interface FloatingPanelProps {
   onClose?: () => void;
   /** Says what closing does, as "Close the code". */
   closeLabel?: string;
+  /**
+   * What the panel is called when the page changes in a view transition: the same name on the page before moves that
+   * element into the panel, as a chat that moves into it from another page.
+   */
+  transitionName?: string;
   children: ReactNode;
 }
 
@@ -94,6 +99,7 @@ export function FloatingPanel({
   rail,
   onClose,
   closeLabel = `Close ${title}`,
+  transitionName,
   children,
 }: FloatingPanelProps) {
   const area = useFloatingArea();
@@ -235,6 +241,7 @@ export function FloatingPanel({
     width: live?.width ?? width,
     height: live?.height ?? height,
     ...(at && { left: at.x, top: at.y }),
+    ...(transitionName && { viewTransitionName: transitionName }),
   };
 
   return (

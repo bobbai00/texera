@@ -36,6 +36,12 @@ metadata:
     {{- end }}
 spec:
   gatewayClassName: eg
+  {{- with .Values.gatewayConfig.infrastructure }}
+  # How the gateway's proxy is deployed, where a deployment says: gatewayConfig.infrastructure, the Gateway's
+  # own field of that name, such as a parametersRef to an EnvoyProxy.
+  infrastructure:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   listeners:
     - name: http
       protocol: HTTP

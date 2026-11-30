@@ -26,8 +26,10 @@ import type { Credentials, Dataset, FilePayload, Privilege } from "../backend.ts
  * tests. Methods act; locators are for the scenarios' assertions.
  */
 export interface DatasetApp {
-  /** Opens the sign-in page and signs in. The app then shows the datasets page, or signInError. */
+  /** Opens the sign-in page and signs in. The app then shows where it lands, or signInError. */
   signIn(user: Credentials): Promise<void>;
+  /** Where the app lands once someone has signed in: the React app's chat with the agent, the Angular app's datasets. */
+  readonly landed: Locator;
   /** Why the sign-in failed. */
   readonly signInError: Locator;
 

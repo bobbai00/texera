@@ -27,7 +27,7 @@ export const Route = createFileRoute("/inactive")({
   beforeLoad: () => {
     const session = getSession();
     if (!session) throw redirect({ to: "/sign-in" });
-    if (isActive(session)) throw redirect({ to: "/datasets" });
+    if (isActive(session)) throw redirect({ to: "/" });
   },
   component: InactivePage,
 });

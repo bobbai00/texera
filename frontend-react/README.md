@@ -215,8 +215,14 @@ Someone who may only view the workflow, or who looks at a version, holds nothing
 
 ## The Agent
 
+The app opens on a chat with the agent (`src/routes/_signed-in/_dashboard/index.tsx`): four cards roll through the
+user's datasets, models, workflows and recent chats over the message box, and the first message starts a chat that only
+its creator sees, named in the address (`?chat=`). The agent finds the user's data and models there. Asked to build, it
+starts a workflow (its `start_workflow` tool), and the page moves to that workflow's editor in a view transition: the
+chat becomes the editor's **Agent** panel on the right, and the canvas takes the page.
+
 The editor's **Agent** panel is the workflow's chat with the agent (`src/features/agent/`, and `agent-service/src/chat`
-on the other side). A chat belongs to a workflow: everyone who may open the workflow reads it and writes in it, and
+on the other side). A chat of a workflow is for everyone who may open the workflow: they read it and write in it, and
 everyone who has it open sees each message and each step of the answer as it comes, over one socket per chat. The
 agent answers one message at a time, in the name of whoever wrote it: with their token it finds their datasets and
 models, changes the workflow in its room, and executes it on a computing unit of theirs. The Agent Service keeps
@@ -301,12 +307,14 @@ set too, or they are skipped.
    `load.py` loads, and skips itself without it. It takes about eight minutes and the stronger model. It is the
    project `demo`, which waits for the other tests: its agent executes one workflow after another on the one engine,
    and beside it the other tests' executions outlast their waits.
-3. `brain-imaging-demo.spec.ts` is the demo of `bin/texera-2-0/examples/brain-imaging`, in two browsers. A
-   neuroscientist looks at a dataset on its page, the candidate cells of a traced mouse brain; has the agent apply the
-   lab's classifier to them and count the neurons in each brain region; and shares the workflow from her list of
-   workflows with a data scientist, who finds the chat, asks the agent for a plot of the neurons, opens it, and adds
-   an operator. It needs that folder's project, which its `load.py` loads, and skips itself without it. It is the
-   project `brain-imaging-demo`, which waits for `demo`.
+3. `brain-imaging-demo.spec.ts` is the demo of `bin/texera-2-0/examples/brain-imaging`, in two browsers, from the
+   chat the app opens on. A neuroscientist asks what the lab has, picks the bright spots a scan found in a mouse brain
+   and the model that finds the neurons among them, and asks how many neurons there are and which brain region has
+   the most. The agent starts the workflow, the page moves to it with the chat on the right, and the agent builds and
+   executes it. She shares the workflow from her list of workflows with a data scientist, who finds the chat, asks
+   the agent for a bar chart, executes the workflow and opens the chart, and adds an operator. It needs that folder's
+   demo, which its `load.py` loads, and skips itself without it. It is the project `brain-imaging-demo`, which waits
+   for `demo`.
 
 ```bash
 ANTHROPIC_API_KEY=<key> yarn stack:up

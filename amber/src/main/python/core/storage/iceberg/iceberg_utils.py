@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import os
 import re
 from pathlib import PureWindowsPath
 from urllib.parse import urlparse
@@ -244,6 +245,13 @@ def create_rest_catalog(
     # PyIceberg caches filesystems per FileIO thread. The additional global S3
     # cache shares mutable signers between them: apache/iceberg-python#3896.
     fsspec_conf.setdefault("s3", {})["skip_instance_cache"] = True
+    # The catalog signs each S3 request for its tables without the payload. Since
+    # 1.36 botocore sends a checksum in a trailer with every upload by default,
+    # which S3 itself refuses beside such a signature ("aws-chunked encoding is
+    # not supported when x-amz-content-sha256 UNSIGNED-PAYLOAD is supplied"),
+    # though stores that only speak S3's protocol take it. A checksum only where
+    # an operation requires one leaves an upload as the catalog signed it.
+    os.environ.setdefault("AWS_REQUEST_CHECKSUM_CALCULATION", "when_required")
     # No Windows-local normalization here (unlike create_postgres_catalog):
     # `warehouse_name` is a logical warehouse identifier resolved by the REST
     # server, whose I/O goes through S3FileIO, not the local filesystem.

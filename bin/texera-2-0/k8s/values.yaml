@@ -1,0 +1,83 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# What Texera 2.0 adds to the chart in bin/k8s, which install.sh lays over it: the React app, the shared
+# editing service its editor works in, the result service, and the Bio MCP service whose tools the agent
+# has. The templates beside this file read the chart's own values too (texera.imageRegistry,
+# texera.imageTag, texeraImages.pullPolicy, texeraEnvVars), so one registry and one tag name every image.
+
+# The React app, served at /alpha/ (frontend-react/Dockerfile).
+reactFrontend:
+  enabled: true
+  numOfPods: 1
+  imageName: texera-react-frontend
+
+# The rooms the React app's editor edits workflows in (frontend-react/shared-editing-service). It keeps a
+# room in memory while the workflow is open, so it runs as one pod.
+sharedEditingService:
+  enabled: true
+  imageName: texera-shared-editing-service
+
+# Serves the results of executions without a computing unit (result-service/).
+resultService:
+  enabled: true
+  numOfPods: 1
+  imageName: texera-result-service
+
+# Biomedical tools for the agent over MCP (bio-mcp-service/). It asks the sources it searches over the
+# internet.
+bioMcpService:
+  enabled: true
+  imageName: texera-bio-mcp-service
+
+# What the agent service is told besides the chart's settings. It finds datasets, models and computing
+# units as the user through the gateway (templates/gateway.yaml), and reads the start of a file from the
+# File Service. It edits a workflow in its room on the shared editing service, and has the Bio MCP
+# service's tools: leave out the one of these two whose service is off.
+agentService:
+  extraEnv:
+    - name: TEXERA_GATEWAY_ENDPOINT
+      value: http://gateway-svc
+    - name: FILE_SERVICE_ENDPOINT
+      value: http://file-service-svc:9092
+    - name: SHARED_EDITING_ENDPOINT
+      value: http://shared-editing-service-svc:1235
+    - name: AGENT_MCP_SERVERS
+      value: '{"biomcp": {"url": "http://bio-mcp-service-svc:23010/bio-mcp"}}'
+
+# The gateway on one port of every node, for a load balancer made outside the cluster, or a local
+# cluster's port mapping, to send to; the cluster is then asked for no load balancer. Off: the gateway is
+# reached as the chart leaves it, through the load balancer the cluster makes.
+gatewayNodePort:
+  enabled: false
+  port: 30080
+
+# The gateway's proxy is deployed as templates/gateway.yaml says, for the setting above.
+gatewayConfig:
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: texera-gateway-proxy
+
+# Settings of Texera's services, by name. The chart keeps them as a list (texeraEnvVars), and a list in a
+# values file replaces the whole of it, so install.sh writes these into the chart's list instead: an entry
+# of the same name gets the value, any other name is added.
+texeraEnv:
+  # The chart asks for a mailed code at registration and configures no sender of mail, which refuses
+  # every registration. A deployment that sets USER_SYS_GOOGLE_SMTP_GMAIL can ask for the code again.
+  USER_SYS_EMAIL_VERIFICATION: "false"

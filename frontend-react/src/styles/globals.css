@@ -68,6 +68,39 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  /* A card of the start page that rolls to its next resource: the next comes up from below, the last goes up. */
+  --animate-roll-in: roll-in 0.5s ease-out both;
+  --animate-roll-out: roll-out 0.5s ease-in both;
+
+  @keyframes roll-in {
+    from {
+      transform: translateY(100%);
+      opacity: 0;
+    }
+  }
+  @keyframes roll-out {
+    to {
+      transform: translateY(-100%);
+      opacity: 0;
+    }
+  }
+}
+
+/*
+ * A chat that moves from one page to the next in a view transition, as from the start page into a workflow's editor,
+ * where it is the Agent panel on the right: it takes long enough to be seen moving, and none for someone who asks for
+ * less motion.
+ */
+::view-transition-group(agent-chat) {
+  animation-duration: 0.5s;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }
 
 @layer base {

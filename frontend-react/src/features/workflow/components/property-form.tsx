@@ -40,7 +40,7 @@ import {
   columnChoices,
   columnTypeWarnings,
   delimiterMode,
-  extraChoice,
+  extraChoices,
   fieldKind,
   fieldLabel,
   type PropertyField,
@@ -267,10 +267,9 @@ function PropertyControl({ field, value, warning, context, onChange }: ControlPr
       const columns = columnChoices(schema, context.inputSchemas);
       // Without the input's columns a column is typed in, as it may be one the input will have.
       if (kind === "column" && !columns) break;
-      const extra = extraChoice(schema);
       const options =
         kind === "column"
-          ? [...columns!.map(column => column.attributeName), ...(extra ? [extra] : [])]
+          ? [...columns!.map(column => column.attributeName), ...extraChoices(field)]
           : (schema.enum as unknown[]).map(String);
       return (
         <Field>

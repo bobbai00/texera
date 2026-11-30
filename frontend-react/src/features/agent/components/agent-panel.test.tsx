@@ -68,13 +68,15 @@ const finds = (resources: ResourceReference[], words: string): AnswerStep[] => [
 function open(
   user: TestUser = admin,
   onUnit?: (unit: number) => void,
-  attach?: (file: File) => Promise<ResourceReference>
+  attach?: (file: File) => Promise<ResourceReference>,
+  chatOf?: (workflowId: number) => string
 ) {
   const { wid } = addWorkflow(db, {
     name: "Screening",
     content: workflowContent([]),
     grants: [{ uid: reader.uid, privilege: "WRITE" }],
   });
+  const chatId = chatOf?.(wid);
   const view = renderWithProviders(
     <FloatingArea
       className="h-200 w-300"
@@ -82,6 +84,7 @@ function open(
         <AgentPanel
           workflowId={wid}
           userId={user.uid}
+          chatId={chatId}
           onUnit={onUnit}
           attach={attach}
         />
@@ -132,7 +135,7 @@ describe("AgentPanel", () => {
     const { wid } = addWorkflow(db, { name: "Theirs", content: workflowContent([]) });
     const theirs = addChat(db, { workflowId: wid, by: admin, title: "Earlier" });
     server.use(
-      http.get(`/api/agents/workflows/${wid}/chats`, async () => {
+      http.get("/api/agents/chats", async () => {
         await delay(150);
         return HttpResponse.json({ chats: [theirs.info] });
       })
@@ -345,6 +348,61 @@ describe("AgentPanel", () => {
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Thanks");
     expect(db.agent.chats).toHaveLength(1);
     expect(db.agent.chats[0].steps.at(-2)).toMatchObject({ content: "Thanks", author: { uid: reader.uid } });
+  });
+
+  it("opens the chat the page was opened with, as one that moved here from the start page, before the newest", async () => {
+    let moved = "";
+    open(admin, undefined, undefined, wid => {
+      addChat(db, { workflowId: wid, by: admin, title: "Newer", steps: [] });
+      moved = addChat(db, {
+        workflowId: wid,
+        by: admin,
+        title: "From the start page",
+        steps: [
+          {
+            id: "s1",
+            messageId: "m1",
+            role: "user",
+            content: "Use this model on these patients",
+            timestamp: Date.now(),
+            isEnd: true,
+            author: { uid: admin.uid, name: admin.name },
+          },
+        ],
+      }).info.id;
+      db.agent.chats.reverse();
+      return moved;
+    });
+
+    expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent(
+      "Use this model on these patients"
+    );
+    expect(moved).not.toBe("");
+  });
+
+  it("opens the workflow's own chat in place of another workflow's that the page was opened with", async () => {
+    const { wid: elsewhere } = addWorkflow(db, { name: "Elsewhere", content: workflowContent([]) });
+    open(admin, undefined, undefined, wid => {
+      addChat(db, {
+        workflowId: wid,
+        by: admin,
+        title: "This one's",
+        steps: [
+          {
+            id: "s2",
+            messageId: "m2",
+            role: "user",
+            content: "Hello here",
+            timestamp: Date.now(),
+            isEnd: true,
+            author: { uid: admin.uid, name: admin.name },
+          },
+        ],
+      });
+      return addChat(db, { workflowId: elsewhere, by: admin, title: "Elsewhere's" }).info.id;
+    });
+
+    expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Hello here");
   });
 
   it("lets the answer be stopped while the agent works, and says whose message it is answering", async () => {

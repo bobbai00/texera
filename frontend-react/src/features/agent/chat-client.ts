@@ -17,7 +17,7 @@
  * under the License.
  */
 
-// One chat of a workflow, live: its socket on the Agent Service, which tells everyone who has the chat open each
+// One chat with the agent, live: its socket on the Agent Service, which tells everyone who has the chat open each
 // message and each step of the agent's answer as it comes. The service tells a new socket the whole chat first, so
 // a socket that comes back after the connection was away starts again from what the chat holds.
 
@@ -53,11 +53,9 @@ export class ChatClient {
   private unsaid: ChatCommand | undefined;
   private reconnect: ReturnType<typeof setTimeout> | undefined;
   private readonly listeners = new Set<() => void>();
-  private readonly workflowId: number;
   private readonly chatId: string;
 
-  constructor(workflowId: number, chatId: string) {
-    this.workflowId = workflowId;
+  constructor(chatId: string) {
     this.chatId = chatId;
   }
 
@@ -72,7 +70,7 @@ export class ChatClient {
   /** Opens the socket, and opens it again whenever it closes, until close() is called or the service refuses it. */
   connect(): void {
     this.closed = false;
-    const url = new URL(`/api/agents/workflows/${this.workflowId}/chats/${this.chatId}/socket`, window.location.href);
+    const url = new URL(`/api/agents/chats/${this.chatId}/socket`, window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     // A browser opens a socket without headers: the token goes in the address, as for a computing unit's socket.
     url.search = new URLSearchParams({ "access-token": getSession()?.token ?? "" }).toString();
@@ -88,7 +86,9 @@ export class ChatClient {
       // A socket that another has replaced says nothing of the connection.
       if (this.socket !== socket) return;
       this.told = false;
-      this.update({ connected: false });
+      // A refused socket says why, if the service's word came before the socket closed.
+      const why = event.code === refused ? (this.current.problem ?? "This chat cannot be opened.") : undefined;
+      this.update({ connected: false, ...(why !== undefined && { problem: why }) });
       if (this.closed || event.code === refused) return;
       this.reconnect = setTimeout(() => this.connect(), reconnectMs);
     };

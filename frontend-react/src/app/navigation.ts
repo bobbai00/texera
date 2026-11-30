@@ -19,6 +19,7 @@
 
 import {
   GaugeIcon,
+  MessageSquareIcon,
   ImagesIcon,
   MailIcon,
   PackageIcon,
@@ -43,6 +44,8 @@ export function navigationFor(session: Pick<Session, "role"> | null, settings: S
   const yourWork: NavigationGroup = {
     label: "Your work",
     items: [
+      // Where the app opens: the chat with the agent. Only the start page itself is it, not every page under "/".
+      { label: "Chat", icon: MessageSquareIcon, page: linkOptions({ to: "/", activeOptions: { exact: true } }) },
       {
         label: kinds.workflow.plural,
         icon: kinds.workflow.icon,

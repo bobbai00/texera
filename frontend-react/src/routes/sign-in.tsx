@@ -32,7 +32,7 @@ export const Route = createFileRoute("/sign-in")({
   }),
   // A signed-in user goes on at once. This runs again right after signing in (see __root.tsx).
   beforeLoad: ({ search }) => {
-    if (getSession()) throw redirect({ href: search.redirect ?? "/datasets" });
+    if (getSession()) throw redirect({ href: search.redirect ?? "/" });
   },
   component: SignInPage,
 });

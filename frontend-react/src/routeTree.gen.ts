@@ -28,13 +28,13 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
 import { Route as SignedInRouteImport } from './routes/_signed-in'
 import { Route as HubRouteImport } from './routes/hub'
 import { Route as InactiveRouteImport } from './routes/inactive'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignedInDashboardRouteImport } from './routes/_signed-in/_dashboard'
 import { Route as HubIndexRouteImport } from './routes/hub/index'
+import { Route as SignedInDashboardIndexRouteImport } from './routes/_signed-in/_dashboard/index'
 import { Route as SignedInDashboardAdminRouteImport } from './routes/_signed-in/_dashboard/admin'
 import { Route as SignedInWorkflowsWorkflowIdRouteImport } from './routes/_signed-in/workflows/$workflowId'
 import { Route as HubWorkflowsWorkflowIdRouteImport } from './routes/hub/workflows.$workflowId'
@@ -50,11 +50,6 @@ import { Route as SignedInDashboardModelsIndexRouteImport } from './routes/_sign
 import { Route as SignedInDashboardQuotaIndexRouteImport } from './routes/_signed-in/_dashboard/quota/index'
 import { Route as SignedInDashboardWorkflowsIndexRouteImport } from './routes/_signed-in/_dashboard/workflows/index'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SignedInRoute = SignedInRouteImport.update({
   id: '/_signed-in',
   getParentRoute: () => rootRouteImport,
@@ -82,6 +77,11 @@ const HubIndexRoute = HubIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => HubRoute,
+} as any)
+const SignedInDashboardIndexRoute = SignedInDashboardIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => SignedInDashboardRoute,
 } as any)
 const SignedInDashboardAdminRoute = SignedInDashboardAdminRouteImport.update({
   id: '/admin',
@@ -167,7 +167,7 @@ const SignedInDashboardWorkflowsIndexRoute =
   } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
+  '/': typeof SignedInDashboardIndexRoute
   '/hub': typeof HubRouteWithChildren
   '/inactive': typeof InactiveRoute
   '/sign-in': typeof SignInRoute
@@ -188,7 +188,7 @@ export interface FileRoutesByFullPath {
   '/workflows/': typeof SignedInDashboardWorkflowsIndexRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
+  '/': typeof SignedInDashboardIndexRoute
   '/inactive': typeof InactiveRoute
   '/sign-in': typeof SignInRoute
   '/hub': typeof HubIndexRoute
@@ -209,7 +209,6 @@ export interface FileRoutesByTo {
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
   '/_signed-in': typeof SignedInRouteWithChildren
   '/hub': typeof HubRouteWithChildren
   '/inactive': typeof InactiveRoute
@@ -219,6 +218,7 @@ export interface FileRoutesById {
   '/_signed-in/_dashboard/admin': typeof SignedInDashboardAdminRouteWithChildren
   '/_signed-in/workflows/$workflowId': typeof SignedInWorkflowsWorkflowIdRoute
   '/hub/workflows/$workflowId': typeof HubWorkflowsWorkflowIdRoute
+  '/_signed-in/_dashboard/': typeof SignedInDashboardIndexRoute
   '/_signed-in/_dashboard/admin/computing-units': typeof SignedInDashboardAdminComputingUnitsRoute
   '/_signed-in/_dashboard/admin/executions': typeof SignedInDashboardAdminExecutionsRoute
   '/_signed-in/_dashboard/admin/settings': typeof SignedInDashboardAdminSettingsRoute
@@ -275,7 +275,6 @@ export interface FileRouteTypes {
     | '/workflows'
   id:
     | '__root__'
-    | '/'
     | '/_signed-in'
     | '/hub'
     | '/inactive'
@@ -285,6 +284,7 @@ export interface FileRouteTypes {
     | '/_signed-in/_dashboard/admin'
     | '/_signed-in/workflows/$workflowId'
     | '/hub/workflows/$workflowId'
+    | '/_signed-in/_dashboard/'
     | '/_signed-in/_dashboard/admin/computing-units'
     | '/_signed-in/_dashboard/admin/executions'
     | '/_signed-in/_dashboard/admin/settings'
@@ -299,7 +299,6 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
   SignedInRoute: typeof SignedInRouteWithChildren
   HubRoute: typeof HubRouteWithChildren
   InactiveRoute: typeof InactiveRoute
@@ -308,13 +307,6 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/_signed-in': {
       id: '/_signed-in'
       path: ''
@@ -356,6 +348,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/hub/'
       preLoaderRoute: typeof HubIndexRouteImport
       parentRoute: typeof HubRoute
+    }
+    '/_signed-in/_dashboard/': {
+      id: '/_signed-in/_dashboard/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof SignedInDashboardIndexRouteImport
+      parentRoute: typeof SignedInDashboardRoute
     }
     '/_signed-in/_dashboard/admin': {
       id: '/_signed-in/_dashboard/admin'
@@ -482,6 +481,7 @@ const SignedInDashboardAdminRouteWithChildren =
 
 interface SignedInDashboardRouteChildren {
   SignedInDashboardAdminRoute: typeof SignedInDashboardAdminRouteWithChildren
+  SignedInDashboardIndexRoute: typeof SignedInDashboardIndexRoute
   SignedInDashboardDatasetsDatasetIdRoute: typeof SignedInDashboardDatasetsDatasetIdRoute
   SignedInDashboardComputingUnitsIndexRoute: typeof SignedInDashboardComputingUnitsIndexRoute
   SignedInDashboardDatasetsIndexRoute: typeof SignedInDashboardDatasetsIndexRoute
@@ -493,6 +493,7 @@ interface SignedInDashboardRouteChildren {
 
 const SignedInDashboardRouteChildren: SignedInDashboardRouteChildren = {
   SignedInDashboardAdminRoute: SignedInDashboardAdminRouteWithChildren,
+  SignedInDashboardIndexRoute: SignedInDashboardIndexRoute,
   SignedInDashboardDatasetsDatasetIdRoute:
     SignedInDashboardDatasetsDatasetIdRoute,
   SignedInDashboardComputingUnitsIndexRoute:
@@ -535,7 +536,6 @@ const HubRouteChildren: HubRouteChildren = {
 const HubRouteWithChildren = HubRoute._addFileChildren(HubRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
   SignedInRoute: SignedInRouteWithChildren,
   HubRoute: HubRouteWithChildren,
   InactiveRoute: InactiveRoute,

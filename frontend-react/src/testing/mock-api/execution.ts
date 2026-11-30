@@ -267,6 +267,9 @@ export function closeEndedExecutions(db: MockDb): void {
 /** Whether a table is a visualization: a page of HTML in the one cell of its last row. */
 const isVisualization = ({ columns }: MockTable) => columns.length === 1 && columns[0].attributeName === "html-content";
 
+/** Whether Kubernetes reads the text as an amount of memory, such as "64Mi" or "2G". */
+const isQuantity = (text: string) => /^\d+(\.\d+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$/.test(text);
+
 /** The most rows the result service gives in one page (ResultResource.MaxPageSize). */
 const largestPage = 1000;
 
@@ -482,10 +485,16 @@ export function executionHandlers(db: MockDb) {
         cpuLimit: string;
         memoryLimit: string;
         gpuLimit: string;
+        jvmMemorySize: string;
+        shmSize: string;
       };
       if (!db.unitTypes.includes(body.unitType))
         return errorResponse(403, `Unit type ${body.unitType} is not supported.`);
       if (!body.name.trim()) return errorResponse(403, "Name of the computing unit cannot be empty.");
+      // A unit of the cluster needs the memory of its engine and its shared memory. The service fails on one
+      // that is no quantity, such as the "NaN" it takes for a unit that runs elsewhere.
+      if (body.unitType === "kubernetes" && ![body.jvmMemorySize, body.shmSize].every(isQuantity))
+        return errorResponse(500, "There was an error processing your request. It has been logged (ID fake).");
       const unit = addComputingUnit(db, {
         name: body.name,
         ownerUid: user.uid,

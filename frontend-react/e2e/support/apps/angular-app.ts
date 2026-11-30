@@ -26,6 +26,7 @@ import type { DatasetApp } from "./dataset-app.ts";
  * by, a comment says so and a CSS selector is used. Paths are absolute: the app is at the root of the gateway.
  */
 export class AngularApp implements DatasetApp {
+  readonly landed: Locator;
   readonly signInError: Locator;
   readonly datasetsHeading: Locator;
   /** Where the user writes to the agent whose chat is shown: enabled only while the agent is not working. */
@@ -41,6 +42,8 @@ export class AngularApp implements DatasetApp {
     // A paragraph, not an alert, and in the page, empty, until a sign-in fails.
     this.signInError = page.locator("p.error").filter({ hasText: /\S/ });
     this.datasetsHeading = page.getByRole("heading", { name: "Datasets", exact: true });
+    // The app opens on the user's datasets.
+    this.landed = this.datasetsHeading;
     this.shareDialog = page.getByRole("dialog").filter({ hasText: "Share this dataset with others" });
     // The panel of agents has no role, but an id. Each agent it lists has a tab, whose panel holds its chat: the
     // tab panels not shown are hidden from the accessibility tree, and so left out by getByRole.

@@ -1,0 +1,112 @@
+<!--
+  ~ Licensed to the Apache Software Foundation (ASF) under one
+  ~ or more contributor license agreements.  See the NOTICE file
+  ~ distributed with this work for additional information
+  ~ regarding copyright ownership.  The ASF licenses this file
+  ~ to you under the Apache License, Version 2.0 (the
+  ~ "License"); you may not use this file except in compliance
+  ~ with the License.  You may obtain a copy of the License at
+  ~
+  ~   http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing,
+  ~ software distributed under the License is distributed on an
+  ~ "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+  ~ KIND, either express or implied.  See the License for the
+  ~ specific language governing permissions and limitations
+  ~ under the License.
+-->
+
+# Texera 2.0 On Kubernetes
+
+The chart in `bin/k8s` runs what upstream Texera runs. This folder adds what Texera 2.0 runs besides, which
+until now only the Docker Compose test stack had (`frontend-react/e2e/stack`):
+
+1. The React app: Its build, served at `/alpha/` (`frontend-react/Dockerfile`).
+2. The shared editing service: The rooms the React app's editor and the agent edit a workflow in.
+3. The result service: The results of executions, read without a computing unit.
+4. The Bio MCP service: The biomedical tools the agent has.
+
+It also gives the gateway its routes to the first three, and a Service of a fixed name (`gateway-svc`), and
+tells the agent service where the gateway, the File Service, the shared editing service and the Bio MCP
+service are. Without the first two of those addresses the agent finds no dataset or model on Kubernetes.
+
+## How It Is Laid Over The Chart
+
+`templates/` holds chart templates, written as if they were in `bin/k8s/templates`: they use the chart's
+helpers and values. `install.sh` copies the chart, puts these templates beside its own, and installs the
+result as one Helm release. They are kept here because `bin/k8s` is the engine branch's to change for now
+(HANDOVER.md, What Is Left, item 7); moving them into the chart later is a move of files.
+
+The chart itself has two changes, both a setting it now takes: `agentService.extraEnv`, since the agent
+service's settings were a fixed list, and `gatewayConfig.infrastructure`, the Gateway's own field of that
+name, through which `templates/gateway.yaml` says how the gateway's proxy is deployed.
+
+## How The Gateway Is Reached
+
+As the chart leaves it, Envoy Gateway asks the cluster for a load balancer, whose name the cluster picks and
+changes whenever it makes the load balancer again. With `gatewayNodePort.enabled`, the gateway listens on one
+port of every node instead (30080), and the cluster is asked for no load balancer: one made outside the
+cluster sends to that port and keeps its name. `../aws` does that, and so does the local cluster below with
+a port of this machine.
+
+## Install
+
+```
+bin/texera-2-0/k8s/install.sh -f my-values.yaml
+```
+
+It installs into the cluster `kubectl` points at, or upgrades what is there, as release `texera` in the
+namespace `NAMESPACE` (default `texera`). Value flags follow as for `helm`, after this folder's `values.yaml`.
+`RENDER=<file>` writes what would be installed and installs nothing.
+
+A values file names where the images are, as for the chart: `texera.imageRegistry` and `texera.imageTag`. The
+chart's own images come from `bin/dockerfiles`, and this folder's from:
+
+| Image | Built with |
+|---|---|
+| `texera-react-frontend` | `docker build -f frontend-react/Dockerfile .` |
+| `texera-shared-editing-service` | `docker build -f shared-editing-service/Dockerfile .` in `frontend-react/` |
+| `texera-result-service` | `bin/dockerfiles/result-service.dockerfile` |
+| `texera-bio-mcp-service` | `docker build -f bio-mcp-service/Dockerfile .` |
+
+Single settings of Texera's services go in `texeraEnv`, a map by name. The chart keeps them as a list, which a
+values file can only replace whole, so `install.sh` writes the map into the list:
+
+```
+--set texeraEnv.USER_SYS_INVITE_ONLY=false
+```
+
+## A Local Cluster
+
+```
+bin/texera-2-0/k8s/local/up.sh t20/62592d44e     # the images, as the local Docker names them
+bin/texera-2-0/k8s/local/down.sh                 # removes the cluster and its data
+```
+
+`up.sh` makes a one-node kind cluster named `texera-2-0` with a kubeconfig of its own
+(`.build/kubeconfig`), loads the images into it, installs, and waits. Texera then answers on
+`http://127.0.0.1:18280`, the React app at `/alpha/`, and the object store on port 31000, where the chart
+points the links a browser downloads a dataset's file through. With `ANTHROPIC_API_KEY` set, the agent has a
+model.
+
+The end-to-end tests take the deployment's address and the kind of unit it offers. The notebook migration
+tool is off in the chart, so its test fails there, and the demo's tests, which wait for the others, are run
+on their own:
+
+```
+cd frontend-react
+E2E_GATEWAY=http://127.0.0.1:18280 E2E_UNIT=kubernetes ANTHROPIC_API_KEY=<key> corepack yarn playwright test
+E2E_GATEWAY=http://127.0.0.1:18280 E2E_UNIT=kubernetes ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
+```
+
+On a deployment others can reach, `E2E_ADMIN_PASSWORD` is the administrator's password and
+`E2E_READER_PASSWORD` the one the tests give their second account.
+
+## What Running On Kubernetes Showed
+
+1. Units: The React app could not make a computing unit of the cluster: it sent no memory for the engine
+   and no shared memory, and the unit manager failed. It now sends the Angular app's defaults.
+2. Registration: The chart asks for a mailed code and configures no sender of mail, which refuses every
+   registration. `values.yaml` here turns the code off.
+3. Images: `texera/pylsp`, the Angular editor's Python language server, is published for x86 only.

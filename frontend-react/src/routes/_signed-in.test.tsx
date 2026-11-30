@@ -60,6 +60,7 @@ describe("the pages for signed-in users", () => {
       .getAllByRole("link")
       .map(link => [link.textContent, link.getAttribute("href")]);
     expect(links).toEqual([
+      ["Chat", "/"],
       ["Workflows", "/workflows"],
       ["Datasets", "/datasets"],
       ["Models", "/models"],
@@ -89,11 +90,12 @@ describe("the pages for signed-in users", () => {
     ]);
   });
 
-  it("open the datasets from the home page", async () => {
+  it("open a chat with the agent at the home page", async () => {
     const { router } = renderApp("/", { session: sessionFor(admin) });
 
-    expect(await screen.findByRole("heading", { name: "Datasets" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/datasets");
+    const chat = await screen.findByRole("region", { name: "Agent" });
+    expect(within(chat).getByRole("textbox", { name: "Message the agent" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
   });
 
   it("go to sign in when the session ends in another tab or in the Angular app", async () => {

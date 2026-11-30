@@ -17,10 +17,10 @@
  * under the License.
  */
 
-// The tools of an agent that talks with people in a chat: it asks them to choose where the choice is theirs, and it
-// finds, makes and chooses the computing unit the workflow is executed on. The question is the one tool the agent
-// does not run: calling it ends the agent's answer, the chat shows the question with its choices, and what the
-// person picks is their next message.
+// The tools of an agent that talks with people in a chat: it asks them to choose where the choice is theirs, it
+// starts the workflow of a chat that has none, and it finds, makes and chooses the computing unit the workflow is
+// executed on. The question is the one tool the agent does not run: calling it ends the agent's answer, the chat
+// shows the question with its choices, and what the person picks is their next message.
 
 import { z } from "zod";
 import { tool } from "ai";
@@ -31,12 +31,14 @@ export const TOOL_NAME_ASK_USER = "askUser";
 export const TOOL_NAME_LIST_COMPUTING_UNITS = "listComputingUnits";
 export const TOOL_NAME_USE_COMPUTING_UNIT = "useComputingUnit";
 export const TOOL_NAME_CREATE_COMPUTING_UNIT = "createComputingUnit";
+export const TOOL_NAME_START_WORKFLOW = "start_workflow";
 
 /** The tools whose results are what the agent learned, which it reads whole again at each step of its answer. */
 export const CONVERSATION_TOOL_NAMES = [
   TOOL_NAME_LIST_COMPUTING_UNITS,
   TOOL_NAME_USE_COMPUTING_UNIT,
   TOOL_NAME_CREATE_COMPUTING_UNIT,
+  TOOL_NAME_START_WORKFLOW,
 ];
 
 /** What the agent asks a person to choose between. */
@@ -52,6 +54,10 @@ export interface ConversationToolContext {
   computingUnitId: () => number | undefined;
   /** Makes a unit the one the agent executes on from here on. */
   useComputingUnit: (computingUnitId: number) => void;
+  /** The workflow the chat builds, once it has one. */
+  workflow: () => { id: number; name: string } | undefined;
+  /** Makes a new workflow of the user's, named so, which the chat builds from here on. */
+  startWorkflow: (name: string) => Promise<{ id: number; name: string }>;
 }
 
 /** The sizes a person is offered for a unit of their own, where the deployment makes units of a size. */
@@ -94,6 +100,38 @@ export function createConversationTools(context: ConversationToolContext) {
           .min(2)
           .max(4),
       }),
+    }),
+
+    [TOOL_NAME_START_WORKFLOW]: tool({
+      description:
+        "Start the workflow this chat builds: a new, empty workflow of the user's. Call it once, when the person asks " +
+        "you to build something and the chat has no workflow yet, before your first operator. The person's page then " +
+        "shows the workflow's canvas, where each operator appears as you add it.",
+      inputSchema: z.object({
+        name: z
+          .string()
+          .trim()
+          .min(1)
+          .max(100)
+          .describe("A short name that says what the workflow does, such as 'High-risk new patients'"),
+      }),
+      execute: async ({ name }: { name: string }): Promise<RichToolResult | string> => {
+        const building = context.workflow();
+        if (building) {
+          return createErrorResult(
+            `This chat builds the workflow ${building.name} (id ${building.id}) already: add to it.`
+          );
+        }
+        try {
+          const started = await context.startWorkflow(name);
+          return {
+            text: `Started the workflow ${started.name} (id ${started.id}). It is empty: add its operators.`,
+            workflow: started,
+          };
+        } catch (error) {
+          return createErrorResult(error instanceof Error ? error.message : String(error));
+        }
+      },
     }),
 
     [TOOL_NAME_LIST_COMPUTING_UNITS]: tool({
