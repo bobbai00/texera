@@ -262,9 +262,9 @@ everyone, changing only what differs, and undone in one step.
 
 The story and end-to-end tests use the installed Google Chrome. The end-to-end tests run each user task on this app
 (the Playwright project `react`) and on the Angular app (`angular`), so the two are held to the same behavior;
-`yarn test:e2e --project=react` runs one of them. A third project, `demo`, is one long scenario on this app, which
-runs once the other two are over. `E2E_GATEWAY` points the tests at another gateway, and `E2E_REACT_URL` at this app
-on a dev server, such as `http://localhost:5173/alpha/`.
+`yarn test:e2e --project=react` runs one of them. Two more projects, `demo` and `brain-imaging-demo`, are each one
+long scenario on this app, which run once the other two are over, one after the other. `E2E_GATEWAY` points the tests
+at another gateway, and `E2E_REACT_URL` at this app on a dev server, such as `http://localhost:5173/alpha/`.
 
 The stories of the workflow canvas and of the editor draw them from literal data, the editor on a workflow of its own
 that enters no room, and check in Chrome what jsdom cannot see: where cards and chips are drawn, what is seen, and
@@ -301,16 +301,26 @@ set too, or they are skipped.
    `load.py` loads, and skips itself without it. It takes about eight minutes and the stronger model. It is the
    project `demo`, which waits for the other tests: its agent executes one workflow after another on the one engine,
    and beside it the other tests' executions outlast their waits.
+3. `brain-imaging-demo.spec.ts` is the demo of `bin/texera-2-0/examples/brain-imaging`, in two browsers. A
+   neuroscientist looks at a dataset on its page, the candidate cells of a traced mouse brain; has the agent apply the
+   lab's classifier to them and count the neurons in each brain region; and shares the workflow from her list of
+   workflows with a data scientist, who finds the chat, asks the agent for a plot of the neurons, opens it, and adds
+   an operator. It needs that folder's project, which its `load.py` loads, and skips itself without it. It is the
+   project `brain-imaging-demo`, which waits for `demo`.
 
 ```bash
 ANTHROPIC_API_KEY=<key> yarn stack:up
 ANTHROPIC_API_KEY=<key> yarn test:e2e
 ```
 
-The demo alone, without the tests it waits for:
+A demo alone, without the tests it waits for:
 
 ```bash
 ANTHROPIC_API_KEY=<key> yarn playwright test --project=demo --no-deps
+```
+
+```bash
+ANTHROPIC_API_KEY=<key> yarn playwright test --project=brain-imaging-demo --no-deps
 ```
 
 The Angular app under test is the build inside the Dashboard Service image, not the code in `frontend/`, and

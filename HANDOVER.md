@@ -55,7 +55,8 @@ date on November 29, 2026. Everything below is either in the branch or listed un
 | `f16ac687f` | The prototype's diabetes demo: its data scripts, its end-to-end test as the Playwright project `demo`, and the test stack's stronger model and Bio MCP service |
 | `b376ac928` | This handover and the React app's README, brought up to the agent |
 | `39d3e6a6a` | A workflow opened after its unit let go of the execution shows the user's last execution, from the services' record |
-| The newest commit | This handover, brought up to date |
+| `51287d67e` | The brain-imaging demo: its project in `bin/texera-2-0/examples/brain-imaging`, the loader the two demos share, and its end-to-end test as the Playwright project `brain-imaging-demo` |
+| The newest commit | This handover and the React app's README, brought up to date |
 
 ## Where The Plan Stands
 
@@ -213,6 +214,69 @@ Choices made while building, which nobody has confirmed yet:
 3. An operator that was still at work when a failed or stopped execution was last sampled is shown as the execution
    ended, "Failed" or "Killed".
 
+## The Brain-Imaging Demo
+
+A second demo, in neuroscience (`bin/texera-2-0/examples/brain-imaging`, with a README of its own). It follows the use
+case of Ding et al., "Brain image data processing using collaborative data workflows on Texera" (Frontiers in Neural
+Circuits 2024, doi:10.3389/fncir.2024.1398884), and adds a machine-learning step to it. Nothing of the product was
+changed for it: it is data, a test and a video.
+
+1. The use case: The paper's brain B0039 was traced from dorsal CA1 with a rabies virus, which labels every neuron
+   that sends input to the injected cells. A detector finds candidates in the red channel, a classifier tells the
+   labelled neurons from artifacts, and the neurons are counted in each region of the Allen atlas: the map of CA1's
+   inputs. The paper does no machine learning; it names registration to the atlas and cell counting as what comes
+   next.
+2. The data: The paper's images are not public. `prepare.py` downloads the real Allen atlas (CCFv3, 100 um) and
+   simulates four brains in it, with as many neurons in each region as the connection strengths that Sun et al.
+   published (Cell Reports 2014) give, among artifacts. It fits three small scikit-learn models and writes two
+   formulas. Every simulated dataset is named `SIM-B00xx` and says "Simulated" first. Agreement with the published
+   strengths shows that the pipeline recovers what was put in, and the README says so.
+3. The team: `load.py` loads 7 datasets, 5 models and the workflows of `workflows/` as nora (a neuroscientist), with
+   dan (a data scientist) reading, and gives each a computing unit and a warehouse. It shares its code with the
+   diabetes demo's loader in `bin/texera-2-0/examples/loading.py`.
+4. The scenario: Nora looks at a dataset on its page, opens a workflow, asks the agent what the lab has on the brain
+   and which model fits, picks the dataset and the model from the cards, and has the agent apply the model and count
+   the neurons by region. She shares the workflow with Dan in the app. He opens it, finds the chat, asks the agent
+   for a plot of the neurons seen from the front, opens the plot, and adds an operator that she sees arrive.
+5. The test: `frontend-react/e2e/ai/brain-imaging-demo.spec.ts`, the Playwright project `brain-imaging-demo`, which
+   runs after `demo`. It skips itself without the project or without a model key.
+6. The saved workflows: `workflows/SIM-B0039-input-map.json` (the map, the plot, and the connection strengths beside
+   the published ones, 19 operators) and `workflows/SIM-B0039-tile-quality.json` (7 operators), as the agent built
+   them in two chats. A dataset or model is named in them without its owner and version, and `load.py` writes in the
+   newest version's path. Both were loaded and executed to the end as nora.
+7. The video: `demo-videos/brain-imaging-demo.mp4`, 84 seconds, cut from two takes (`brain-imaging.flow.mjs`,
+   `brain-imaging-together.flow.mjs`, `brain-imaging.storyboard.mjs`). The folder is not in the branch. It ends on
+   Dan's plot, and does not show him adding an operator by hand.
+8. What the agent found was checked against the same models applied apart from Texera, by `prepare.py` and by
+   scripts that are not kept: 5,909 neurons in the brain, with 3,075 in CA3; 294 starter cells; 29,965 empty tiles
+   and 118 out of focus; and 4,624 neurons in the file brought to the chat.
+
+What the demo showed about the product, none of it changed here:
+
+1. A result belongs to who executed: The agent executes for whoever asks, on that person's unit. In the recording the
+   executions for the plot were Dan's, on his unit, and the result service refuses Nora their results (403): a
+   workflow she opens again shows her own last execution, without the plot. It is the rule that item 5.11 of What Is
+   Left names. While both had the workflow open she did see the plot arrive. Her token does not open the socket of
+   his unit (tried), so my reading is that the socket of her own unit told her: on the test stack every local unit
+   is the one engine. With an engine for each unit, as in Kubernetes, she would then not see it; that was not tried.
+2. The Execution panel opens 300 pixels tall, and a plot needs about 560: the person drags the panel's top edge.
+3. The agent executes the workflow after each operator it adds. Its seven-operator answer on the 43,120 tiles took
+   eight and a half minutes on the test stack, and the finished workflow executes in a minute and a half.
+4. When the second person asked, the first step of the agent's answer, "Chose a computing unit", failed, and stands
+   in red in the chat's list of steps on both screens. It then looked for computing units and chose one. My reading
+   is that it first tried the unit the chat already executed on, which is the first person's.
+5. A recording lost what a page painted last: Chrome's screencast sends no frame until the one before is taken, and
+   a page that then stops painting sends none. The dataset page's README showed only when the pointer next moved.
+   The recorder now keeps a dot in the corner changing five times a second (`demo-videos/tools/lib/recorder.mjs`).
+
+Choices made while building, which nobody has confirmed yet:
+
+1. New people, nora and dan, so that their lists hold only neuroscience, beside alice and bob of the diabetes demo.
+2. The classifier works on measured features of each candidate, not on images. A pipeline on real brains classifies
+   image cubes with a deep network (Tyson et al. 2021).
+3. Three numbers the paper of Sun et al. does not give are assumptions of `prepare.py`, marked there: how the
+   entorhinal cortex and the septum split into their parts, and a strength for the three sources the paper calls weak.
+
 ## How To Run And Check
 
 From `frontend-react/`, with Node 24 and Yarn 4.14.1 through corepack:
@@ -268,8 +332,17 @@ The demo alone:
 ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
 ```
 
+The brain-imaging demo needs its project likewise: `bin/texera-2-0/examples/brain-imaging/README.md` says how
+`prepare.py` makes it and `load.py` loads it, as nora with dan on her team. Its test is the project
+`brain-imaging-demo`, which runs after `demo`. Alone it passed on November 29, 2026, in 10.5 minutes:
+
+```bash
+ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=brain-imaging-demo --no-deps
+```
+
 To try it by hand, open http://127.0.0.1:18080/alpha/ as alice (`alice-password`), open a workflow, and ask the agent
-in the Agent panel. Open the same workflow as bob (`bob-password`) in another browser to work on it together.
+in the Agent panel. Open the same workflow as bob (`bob-password`) in another browser to work on it together. For the
+brain-imaging demo the two are nora (`nora-password`) and dan (`dan-password`).
 
 The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`, given the `STORAGE_JDBC_*` and
 `STORAGE_ICEBERG_CATALOG_*` settings of a Postgres that holds `sql/texera_ddl.sql` (`texera_db` and
