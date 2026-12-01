@@ -54,28 +54,35 @@ public final class Permissions {
 
   static {
     Map<String, Permission> byOperation = new LinkedHashMap<>();
+    byOperation.put("addExternalResource", Permission.SELF);
     byOperation.put("appendMessages", Permission.WRITE);
     byOperation.put("createConversation", Permission.SELF);
     byOperation.put("deleteConversation", Permission.OWN);
+    byOperation.put("deleteExternalResource", Permission.OWN);
     byOperation.put("deleteResource", Permission.OWN);
     byOperation.put("evaluateAccess", Permission.SELF);
     byOperation.put("findUser", Permission.SELF);
     byOperation.put("getConversation", Permission.READ);
     byOperation.put("getConversationResources", Permission.READ);
     byOperation.put("getCurrentUser", Permission.SELF);
+    byOperation.put("getExternalResource", Permission.READ);
     byOperation.put("getResource", Permission.READ);
     byOperation.put("getResourceOfKind", Permission.READ);
     byOperation.put("getVersion", Permission.READ);
     byOperation.put("grantAccess", Permission.WRITE);
     byOperation.put("listAccess", Permission.READ);
     byOperation.put("listConversations", Permission.LIST);
+    byOperation.put("listExternalResourceFiles", Permission.READ);
+    byOperation.put("listExternalResources", Permission.LIST);
     byOperation.put("listMessages", Permission.READ);
     byOperation.put("listResources", Permission.LIST);
     byOperation.put("listVersions", Permission.READ);
+    byOperation.put("readExternalResourceFile", Permission.READ);
     byOperation.put("recordRead", Permission.WRITE);
     byOperation.put("revokeAccess", Permission.READ);
     byOperation.put("searchResources", Permission.LIST);
     byOperation.put("updateConversation", Permission.WRITE);
+    byOperation.put("updateExternalResource", Permission.WRITE);
     byOperation.put("updateResource", Permission.WRITE);
     BY_OPERATION = Collections.unmodifiableMap(byOperation);
 
@@ -90,6 +97,13 @@ public final class Permissions {
     byRoute.put("POST /v1/conversations/{rid}/messages", Permission.WRITE);
     byRoute.put("POST /v1/conversations/{rid}/reads", Permission.WRITE);
     byRoute.put("GET /v1/conversations/{rid}/resources", Permission.READ);
+    byRoute.put("GET /v1/external-resources", Permission.LIST);
+    byRoute.put("POST /v1/external-resources", Permission.SELF);
+    byRoute.put("GET /v1/external-resources/{rid}", Permission.READ);
+    byRoute.put("PATCH /v1/external-resources/{rid}", Permission.WRITE);
+    byRoute.put("DELETE /v1/external-resources/{rid}", Permission.OWN);
+    byRoute.put("GET /v1/external-resources/{rid}/file", Permission.READ);
+    byRoute.put("GET /v1/external-resources/{rid}/files", Permission.READ);
     byRoute.put("GET /v1/resources", Permission.LIST);
     byRoute.put("GET /v1/resources/{rid}", Permission.READ);
     byRoute.put("GET /v1/users", Permission.SELF);

@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AppendMessagesData, AppendMessagesErrors, AppendMessagesResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteResourceData, DeleteResourceErrors, DeleteResourceResponses, EvaluateAccessData, EvaluateAccessErrors, EvaluateAccessResponses, FindUserData, FindUserErrors, FindUserResponses, GetConversationData, GetConversationErrors, GetConversationResourcesData, GetConversationResourcesErrors, GetConversationResourcesResponses, GetConversationResponses, GetCurrentUserData, GetCurrentUserErrors, GetCurrentUserResponses, GetResourceData, GetResourceErrors, GetResourceOfKindData, GetResourceOfKindErrors, GetResourceOfKindResponses, GetResourceResponses, GetVersionData, GetVersionErrors, GetVersionResponses, GrantAccessData, GrantAccessErrors, GrantAccessResponses, ListAccessData, ListAccessErrors, ListAccessResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListMessagesData, ListMessagesErrors, ListMessagesResponses, ListResourcesData, ListResourcesErrors, ListResourcesResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, RecordReadData, RecordReadErrors, RecordReadResponses, RevokeAccessData, RevokeAccessErrors, RevokeAccessResponses, SearchResourcesData, SearchResourcesErrors, SearchResourcesResponses, UpdateConversationData, UpdateConversationErrors, UpdateConversationResponses, UpdateResourceData, UpdateResourceErrors, UpdateResourceResponses } from './types.gen';
+import type { AddExternalResourceData, AddExternalResourceErrors, AddExternalResourceResponses, AppendMessagesData, AppendMessagesErrors, AppendMessagesResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteExternalResourceData, DeleteExternalResourceErrors, DeleteExternalResourceResponses, DeleteResourceData, DeleteResourceErrors, DeleteResourceResponses, EvaluateAccessData, EvaluateAccessErrors, EvaluateAccessResponses, FindUserData, FindUserErrors, FindUserResponses, GetConversationData, GetConversationErrors, GetConversationResourcesData, GetConversationResourcesErrors, GetConversationResourcesResponses, GetConversationResponses, GetCurrentUserData, GetCurrentUserErrors, GetCurrentUserResponses, GetExternalResourceData, GetExternalResourceErrors, GetExternalResourceResponses, GetResourceData, GetResourceErrors, GetResourceOfKindData, GetResourceOfKindErrors, GetResourceOfKindResponses, GetResourceResponses, GetVersionData, GetVersionErrors, GetVersionResponses, GrantAccessData, GrantAccessErrors, GrantAccessResponses, ListAccessData, ListAccessErrors, ListAccessResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListExternalResourceFilesData, ListExternalResourceFilesErrors, ListExternalResourceFilesResponses, ListExternalResourcesData, ListExternalResourcesErrors, ListExternalResourcesResponses, ListMessagesData, ListMessagesErrors, ListMessagesResponses, ListResourcesData, ListResourcesErrors, ListResourcesResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, ReadExternalResourceFileData, ReadExternalResourceFileErrors, ReadExternalResourceFileResponses, RecordReadData, RecordReadErrors, RecordReadResponses, RevokeAccessData, RevokeAccessErrors, RevokeAccessResponses, SearchResourcesData, SearchResourcesErrors, SearchResourcesResponses, UpdateConversationData, UpdateConversationErrors, UpdateConversationResponses, UpdateExternalResourceData, UpdateExternalResourceErrors, UpdateExternalResourceResponses, UpdateResourceData, UpdateResourceErrors, UpdateResourceResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -125,6 +125,77 @@ export const recordRead = <ThrowOnError extends boolean = false>(options: Option
 export const getConversationResources = <ThrowOnError extends boolean = false>(options: Options<GetConversationResourcesData, ThrowOnError>): RequestResult<GetConversationResourcesResponses, GetConversationResourcesErrors, ThrowOnError> => (options.client ?? client).get<GetConversationResourcesResponses, GetConversationResourcesErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/v1/conversations/{rid}/resources',
+    ...options
+});
+
+/**
+ * List the external resources the caller may read.
+ */
+export const listExternalResources = <ThrowOnError extends boolean = false>(options?: Options<ListExternalResourcesData, ThrowOnError>): RequestResult<ListExternalResourcesResponses, ListExternalResourcesErrors, ThrowOnError> => (options?.client ?? client).get<ListExternalResourcesResponses, ListExternalResourcesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/external-resources',
+    ...options
+});
+
+/**
+ * Add an external resource, which the caller owns, by its address, pinned at the revision it is at now. Adding one the caller already added gives that one back as it is.
+ */
+export const addExternalResource = <ThrowOnError extends boolean = false>(options: Options<AddExternalResourceData, ThrowOnError>): RequestResult<AddExternalResourceResponses, AddExternalResourceErrors, ThrowOnError> => (options.client ?? client).post<AddExternalResourceResponses, AddExternalResourceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/external-resources',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete an external resource: what Texera keeps of it. The resource itself stays where it is kept.
+ */
+export const deleteExternalResource = <ThrowOnError extends boolean = false>(options: Options<DeleteExternalResourceData, ThrowOnError>): RequestResult<DeleteExternalResourceResponses, DeleteExternalResourceErrors, ThrowOnError> => (options.client ?? client).delete<DeleteExternalResourceResponses, DeleteExternalResourceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/external-resources/{rid}',
+    ...options
+});
+
+/**
+ * Read one external resource.
+ */
+export const getExternalResource = <ThrowOnError extends boolean = false>(options: Options<GetExternalResourceData, ThrowOnError>): RequestResult<GetExternalResourceResponses, GetExternalResourceErrors, ThrowOnError> => (options.client ?? client).get<GetExternalResourceResponses, GetExternalResourceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/external-resources/{rid}',
+    ...options
+});
+
+/**
+ * Change what every kind has in common: the name, the description, whether it is public.
+ */
+export const updateExternalResource = <ThrowOnError extends boolean = false>(options: Options<UpdateExternalResourceData, ThrowOnError>): RequestResult<UpdateExternalResourceResponses, UpdateExternalResourceErrors, ThrowOnError> => (options.client ?? client).patch<UpdateExternalResourceResponses, UpdateExternalResourceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/external-resources/{rid}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Read one file of an external resource at its revision.
+ */
+export const readExternalResourceFile = <ThrowOnError extends boolean = false>(options: Options<ReadExternalResourceFileData, ThrowOnError>): RequestResult<ReadExternalResourceFileResponses, ReadExternalResourceFileErrors, ThrowOnError> => (options.client ?? client).get<ReadExternalResourceFileResponses, ReadExternalResourceFileErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/external-resources/{rid}/file',
+    ...options
+});
+
+/**
+ * List the files of an external resource at its revision.
+ */
+export const listExternalResourceFiles = <ThrowOnError extends boolean = false>(options: Options<ListExternalResourceFilesData, ThrowOnError>): RequestResult<ListExternalResourceFilesResponses, ListExternalResourceFilesErrors, ThrowOnError> => (options.client ?? client).get<ListExternalResourceFilesResponses, ListExternalResourceFilesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/external-resources/{rid}/files',
     ...options
 });
 

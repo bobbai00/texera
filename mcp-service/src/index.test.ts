@@ -193,6 +193,8 @@ describe("a tool call", () => {
       q: "iris",
       email: "bob@example.org",
       privilege: "READ",
+      url: "https://github.com/brainglobe/brainglobe-utils",
+      path: "brainglobe_utils/brainmapper/analysis.py",
     };
 
     for (const tool of TOOLS) {

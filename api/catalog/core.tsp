@@ -36,7 +36,8 @@ namespace Texera;
     #{ kind: "warehouse", plural: "warehouses", versioned: false },
     #{ kind: "environment", plural: "environments", versioned: false },
     #{ kind: "execution", plural: "executions", versioned: false },
-    #{ kind: "conversation", plural: "conversations", versioned: false }
+    #{ kind: "conversation", plural: "conversations", versioned: false },
+    #{ kind: "external-resource", plural: "external-resources", versioned: false }
   ]
 )
 enum ResourceKind {
@@ -48,6 +49,7 @@ enum ResourceKind {
   environment,
   execution,
   conversation,
+  externalResource: "external-resource",
 }
 
 @doc("A kind as a path names it: its plural.")
@@ -60,6 +62,7 @@ enum KindPlural {
   environments,
   executions,
   conversations,
+  externalResources: "external-resources",
 }
 
 @doc("What a resource's access list gives a user: to read it, or to read and change it.")

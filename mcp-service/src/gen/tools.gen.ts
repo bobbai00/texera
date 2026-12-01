@@ -35,6 +35,34 @@ export interface Tool {
 /** Every tool, by name. */
 export const TOOLS: Tool[] = [
   {
+    "name": "add_external_resource",
+    "description": "Add a public GitHub repository as an external resource, by its address, pinned at its current commit, and get it back: its rid, name, description, commit and number of files. Adding one already added gives that one back.",
+    "readOnly": false,
+    "destructive": false,
+    "idempotent": true,
+    "operationId": "addExternalResource",
+    "method": "POST",
+    "path": "/v1/external-resources",
+    "pathParams": [],
+    "queryParams": [],
+    "bodyParams": [
+      "url"
+    ],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The address of a public repository on GitHub: https://github.com/<owner>/<repository>, or the address of a branch, folder or file in it, which pins the repository at the head of that branch."
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "find_user",
     "description": "Find a user by their exact email address, to share a resource with them.",
     "readOnly": true,
@@ -138,7 +166,8 @@ export const TOOLS: Tool[] = [
             "warehouses",
             "environments",
             "executions",
-            "conversations"
+            "conversations",
+            "external-resources"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },
@@ -149,6 +178,38 @@ export const TOOLS: Tool[] = [
       },
       "required": [
         "kind",
+        "rid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_external_resource_files",
+    "description": "List the files of an external resource at its commit, each with its path and size. Give a folder's path to list only what is in it.",
+    "readOnly": true,
+    "operationId": "listExternalResourceFiles",
+    "method": "GET",
+    "path": "/v1/external-resources/{rid}/files",
+    "pathParams": [
+      "rid"
+    ],
+    "queryParams": [
+      "prefix"
+    ],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the external resource."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Only the files under this folder, such as `src/`."
+        }
+      },
+      "required": [
         "rid"
       ],
       "additionalProperties": false
@@ -180,7 +241,8 @@ export const TOOLS: Tool[] = [
             "warehouses",
             "environments",
             "executions",
-            "conversations"
+            "conversations",
+            "external-resources"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },
@@ -192,6 +254,39 @@ export const TOOLS: Tool[] = [
       "required": [
         "kind",
         "rid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "read_external_resource_file",
+    "description": "Read one file of an external resource at its commit, by its path: its text, or why there is none, as for a binary file.",
+    "readOnly": true,
+    "operationId": "readExternalResourceFile",
+    "method": "GET",
+    "path": "/v1/external-resources/{rid}/file",
+    "pathParams": [
+      "rid"
+    ],
+    "queryParams": [
+      "path"
+    ],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the external resource."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file's path from the resource's root, such as `src/analysis.py`."
+        }
+      },
+      "required": [
+        "rid",
+        "path"
       ],
       "additionalProperties": false
     }
@@ -226,7 +321,8 @@ export const TOOLS: Tool[] = [
             "warehouse",
             "environment",
             "execution",
-            "conversation"
+            "conversation",
+            "external-resource"
           ],
           "description": "Only resources of one kind."
         },
@@ -286,7 +382,8 @@ export const TOOLS: Tool[] = [
             "warehouses",
             "environments",
             "executions",
-            "conversations"
+            "conversations",
+            "external-resources"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },
@@ -345,7 +442,8 @@ export const TOOLS: Tool[] = [
             "warehouses",
             "environments",
             "executions",
-            "conversations"
+            "conversations",
+            "external-resources"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },

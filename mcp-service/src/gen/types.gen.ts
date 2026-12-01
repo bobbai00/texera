@@ -66,6 +66,16 @@ export type AccessList = {
 };
 
 /**
+ * An external resource to add, by its address.
+ */
+export type AddExternalResource = {
+    /**
+     * The address of a public repository on GitHub: https://github.com/<owner>/<repository>, or the address of a branch, folder or file in it, which pins the repository at the head of that branch.
+     */
+    url: string;
+};
+
+/**
  * Messages to append to a conversation, in their order.
  */
 export type AppendMessages = {
@@ -156,6 +166,93 @@ export type Error = {
 };
 
 /**
+ * A file of an external resource at its revision.
+ */
+export type ExternalFile = {
+    /**
+     * The file's path from the resource's root, such as `src/analysis.py`.
+     */
+    path: string;
+    /**
+     * Its size, in bytes.
+     */
+    size: number;
+};
+
+/**
+ * One file of an external resource at its revision.
+ */
+export type ExternalFileContent = {
+    path: string;
+    /**
+     * The revision it was read at: the resource's.
+     */
+    revision: string;
+    /**
+     * Its size, in bytes.
+     */
+    size: number;
+    /**
+     * Its text: absent when it is not text, or longer than can be read at once.
+     */
+    text?: string;
+    /**
+     * Why there is no text, when there is none.
+     */
+    withheld?: string;
+};
+
+/**
+ * The files of an external resource at its revision, in the order of their paths.
+ */
+export type ExternalFileList = {
+    items: Array<ExternalFile>;
+    /**
+     * Whether the provider gave fewer files than the resource holds, as for a very large repository.
+     */
+    truncated: boolean;
+};
+
+/**
+ * Where an external resource is kept.
+ */
+export type ExternalProvider = 'github';
+
+/**
+ * Something kept outside Texera that Texera refers to, pinned at one revision: for now a repository on GitHub. Its name and description are the provider's when it is added.
+ */
+export type ExternalResource = Resource & {
+    provider: ExternalProvider;
+    /**
+     * Its address, as a person opens it: https://github.com/<owner>/<repository>.
+     */
+    url: string;
+    /**
+     * The revision it is pinned at: a commit, for a repository. Whatever Texera reads of it is read at this revision.
+     */
+    revision: string;
+    /**
+     * The branch or tag whose head the revision was when it was added.
+     */
+    ref?: string;
+    /**
+     * How many files it holds at its revision.
+     */
+    fileCount: number;
+};
+
+/**
+ * One page of a list.
+ */
+export type ExternalResourcePage = {
+    items: Array<ExternalResource>;
+    /**
+     * Where the next page starts, to send back as `cursor`. Absent on the last page.
+     */
+    nextCursor?: string;
+};
+
+/**
  * What to give a user on a resource.
  */
 export type GrantAccess = {
@@ -165,7 +262,7 @@ export type GrantAccess = {
 /**
  * A kind as a path names it: its plural.
  */
-export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations';
+export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations' | 'external-resources';
 
 /**
  * One message of a conversation.
@@ -297,7 +394,7 @@ export type Resource = {
 /**
  * The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
  */
-export type ResourceKind = 'workflow' | 'dataset' | 'model' | 'computing-unit' | 'warehouse' | 'environment' | 'execution' | 'conversation';
+export type ResourceKind = 'workflow' | 'dataset' | 'model' | 'computing-unit' | 'warehouse' | 'environment' | 'execution' | 'conversation' | 'external-resource';
 
 /**
  * One page of a list.
@@ -406,6 +503,11 @@ export type ConversationContext = Rid;
  * The rid of the conversation.
  */
 export type ConversationPath = Rid;
+
+/**
+ * The rid of the external resource.
+ */
+export type ExternalResourcePath = Rid;
 
 /**
  * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
@@ -759,6 +861,267 @@ export type GetConversationResourcesResponses = {
 };
 
 export type GetConversationResourcesResponse = GetConversationResourcesResponses[keyof GetConversationResourcesResponses];
+
+export type ListExternalResourcesData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Words to look for in the names and the descriptions.
+         */
+        q?: string;
+        /**
+         * True for only what others shared with the caller: what the caller may read and does not own.
+         */
+        shared?: boolean;
+        /**
+         * Only what one conversation made: the rid of that conversation.
+         */
+        createdIn?: Rid;
+        /**
+         * The most items to answer with.
+         */
+        limit?: number;
+        /**
+         * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
+         */
+        cursor?: string;
+    };
+    url: '/v1/external-resources';
+};
+
+export type ListExternalResourcesErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListExternalResourcesError = ListExternalResourcesErrors[keyof ListExternalResourcesErrors];
+
+export type ListExternalResourcesResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ExternalResourcePage;
+};
+
+export type ListExternalResourcesResponse = ListExternalResourcesResponses[keyof ListExternalResourcesResponses];
+
+export type AddExternalResourceData = {
+    body: AddExternalResource;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/external-resources';
+};
+
+export type AddExternalResourceErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type AddExternalResourceError = AddExternalResourceErrors[keyof AddExternalResourceErrors];
+
+export type AddExternalResourceResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ExternalResource;
+};
+
+export type AddExternalResourceResponse = AddExternalResourceResponses[keyof AddExternalResourceResponses];
+
+export type DeleteExternalResourceData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the external resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/external-resources/{rid}';
+};
+
+export type DeleteExternalResourceErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type DeleteExternalResourceError = DeleteExternalResourceErrors[keyof DeleteExternalResourceErrors];
+
+export type DeleteExternalResourceResponses = {
+    /**
+     * There is no content to send for this request, but the headers may be useful.
+     */
+    204: void;
+};
+
+export type DeleteExternalResourceResponse = DeleteExternalResourceResponses[keyof DeleteExternalResourceResponses];
+
+export type GetExternalResourceData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The rid of the external resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/external-resources/{rid}';
+};
+
+export type GetExternalResourceErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetExternalResourceError = GetExternalResourceErrors[keyof GetExternalResourceErrors];
+
+export type GetExternalResourceResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ExternalResource;
+};
+
+export type GetExternalResourceResponse = GetExternalResourceResponses[keyof GetExternalResourceResponses];
+
+export type UpdateExternalResourceData = {
+    body: UpdateResource;
+    path: {
+        /**
+         * The rid of the external resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/external-resources/{rid}';
+};
+
+export type UpdateExternalResourceErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type UpdateExternalResourceError = UpdateExternalResourceErrors[keyof UpdateExternalResourceErrors];
+
+export type UpdateExternalResourceResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ExternalResource;
+};
+
+export type UpdateExternalResourceResponse = UpdateExternalResourceResponses[keyof UpdateExternalResourceResponses];
+
+export type ReadExternalResourceFileData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The rid of the external resource.
+         */
+        rid: Rid;
+    };
+    query: {
+        /**
+         * The file's path from the resource's root, such as `src/analysis.py`.
+         */
+        path: string;
+    };
+    url: '/v1/external-resources/{rid}/file';
+};
+
+export type ReadExternalResourceFileErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ReadExternalResourceFileError = ReadExternalResourceFileErrors[keyof ReadExternalResourceFileErrors];
+
+export type ReadExternalResourceFileResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ExternalFileContent;
+};
+
+export type ReadExternalResourceFileResponse = ReadExternalResourceFileResponses[keyof ReadExternalResourceFileResponses];
+
+export type ListExternalResourceFilesData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The rid of the external resource.
+         */
+        rid: Rid;
+    };
+    query?: {
+        /**
+         * Only the files under this folder, such as `src/`.
+         */
+        prefix?: string;
+    };
+    url: '/v1/external-resources/{rid}/files';
+};
+
+export type ListExternalResourceFilesErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListExternalResourceFilesError = ListExternalResourceFilesErrors[keyof ListExternalResourceFilesErrors];
+
+export type ListExternalResourceFilesResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ExternalFileList;
+};
+
+export type ListExternalResourceFilesResponse = ListExternalResourceFilesResponses[keyof ListExternalResourceFilesResponses];
 
 export type SearchResourcesData = {
     body?: never;

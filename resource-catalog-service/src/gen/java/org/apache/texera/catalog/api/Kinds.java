@@ -51,7 +51,8 @@ public final class Kinds {
         new Kind(ResourceKind.fromValue("warehouse"), KindPlural.fromValue("warehouses"), false),
         new Kind(ResourceKind.fromValue("environment"), KindPlural.fromValue("environments"), false),
         new Kind(ResourceKind.fromValue("execution"), KindPlural.fromValue("executions"), false),
-        new Kind(ResourceKind.fromValue("conversation"), KindPlural.fromValue("conversations"), false)));
+        new Kind(ResourceKind.fromValue("conversation"), KindPlural.fromValue("conversations"), false),
+        new Kind(ResourceKind.fromValue("external-resource"), KindPlural.fromValue("external-resources"), false)));
 
   /** The kind that a resource says. */
   public static Kind of(ResourceKind kind) {

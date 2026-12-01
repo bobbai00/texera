@@ -8,6 +8,7 @@ tags:
   - name: Access
   - name: Users
   - name: Conversations
+  - name: External resources
 paths:
   /v1/access/evaluation:
     post:
@@ -272,6 +273,201 @@ paths:
       x-mcp:
         tool: get_conversation_resources
         description: What a chat made and what it read.
+        readOnlyHint: true
+      x-texera-permission: read
+  /v1/external-resources:
+    post:
+      operationId: addExternalResource
+      description: Add an external resource, which the caller owns, by its address, pinned at the revision it is at now. Adding one the caller already added gives that one back as it is.
+      parameters:
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalResource'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - External resources
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddExternalResource'
+      x-mcp:
+        tool: add_external_resource
+        description: 'Add a public GitHub repository as an external resource, by its address, pinned at its current commit, and get it back: its rid, name, description, commit and number of files. Adding one already added gives that one back.'
+        readOnlyHint: false
+        destructiveHint: false
+        idempotentHint: true
+      x-texera-permission: self
+    get:
+      operationId: listExternalResources
+      description: List the external resources the caller may read.
+      parameters:
+        - $ref: '#/components/parameters/ResourceFilter.q'
+        - $ref: '#/components/parameters/ResourceFilter.shared'
+        - $ref: '#/components/parameters/ResourceFilter.createdIn'
+        - $ref: '#/components/parameters/Paging.limit'
+        - $ref: '#/components/parameters/Paging.cursor'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalResourcePage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - External resources
+      x-texera-permission: list
+  /v1/external-resources/{rid}:
+    get:
+      operationId: getExternalResource
+      description: Read one external resource.
+      parameters:
+        - $ref: '#/components/parameters/ExternalResourcePath'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalResource'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - External resources
+      x-texera-permission: read
+    patch:
+      operationId: updateExternalResource
+      description: 'Change what every kind has in common: the name, the description, whether it is public.'
+      parameters:
+        - $ref: '#/components/parameters/ExternalResourcePath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalResource'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - External resources
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateResource'
+      x-texera-permission: write
+    delete:
+      operationId: deleteExternalResource
+      description: 'Delete an external resource: what Texera keeps of it. The resource itself stays where it is kept.'
+      parameters:
+        - $ref: '#/components/parameters/ExternalResourcePath'
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - External resources
+      x-texera-permission: own
+  /v1/external-resources/{rid}/file:
+    get:
+      operationId: readExternalResourceFile
+      description: Read one file of an external resource at its revision.
+      parameters:
+        - $ref: '#/components/parameters/ExternalResourcePath'
+        - name: path
+          in: query
+          required: true
+          description: The file's path from the resource's root, such as `src/analysis.py`.
+          schema:
+            type: string
+          explode: false
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalFileContent'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - External resources
+      x-mcp:
+        tool: read_external_resource_file
+        description: 'Read one file of an external resource at its commit, by its path: its text, or why there is none, as for a binary file.'
+        readOnlyHint: true
+      x-texera-permission: read
+  /v1/external-resources/{rid}/files:
+    get:
+      operationId: listExternalResourceFiles
+      description: List the files of an external resource at its revision.
+      parameters:
+        - $ref: '#/components/parameters/ExternalResourcePath'
+        - name: prefix
+          in: query
+          required: false
+          description: Only the files under this folder, such as `src/`.
+          schema:
+            type: string
+          explode: false
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalFileList'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - External resources
+      x-mcp:
+        tool: list_external_resource_files
+        description: List the files of an external resource at its commit, each with its path and size. Give a folder's path to list only what is in it.
         readOnlyHint: true
       x-texera-permission: read
   /v1/resources:
@@ -659,6 +855,13 @@ components:
       description: The rid of the conversation.
       schema:
         $ref: '#/components/schemas/Rid'
+    ExternalResourcePath:
+      name: rid
+      in: path
+      required: true
+      description: The rid of the external resource.
+      schema:
+        $ref: '#/components/schemas/Rid'
     KindPath:
       name: kind
       in: path
@@ -795,6 +998,15 @@ components:
             - $ref: '#/components/schemas/ResourceRef'
           description: 'For a resource made in a conversation: that conversation, whose people reach the resource too.'
       description: 'Who may reach a resource: its owner, everyone if it is public, and the users it is shared with.'
+    AddExternalResource:
+      type: object
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          description: 'The address of a public repository on GitHub: https://github.com/<owner>/<repository>, or the address of a branch, folder or file in it, which pins the repository at the head of that branch.'
+      description: An external resource to add, by its address.
     AppendMessages:
       type: object
       required:
@@ -892,6 +1104,101 @@ components:
           type: string
           description: What went wrong, for a person to read.
       description: What a request that failed is answered with, whatever its status.
+    ExternalFile:
+      type: object
+      required:
+        - path
+        - size
+      properties:
+        path:
+          type: string
+          description: The file's path from the resource's root, such as `src/analysis.py`.
+        size:
+          type: integer
+          format: int64
+          description: Its size, in bytes.
+      description: A file of an external resource at its revision.
+    ExternalFileContent:
+      type: object
+      required:
+        - path
+        - revision
+        - size
+      properties:
+        path:
+          type: string
+        revision:
+          type: string
+          description: "The revision it was read at: the resource's."
+        size:
+          type: integer
+          format: int64
+          description: Its size, in bytes.
+        text:
+          type: string
+          description: 'Its text: absent when it is not text, or longer than can be read at once.'
+        withheld:
+          type: string
+          description: Why there is no text, when there is none.
+      description: One file of an external resource at its revision.
+    ExternalFileList:
+      type: object
+      required:
+        - items
+        - truncated
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExternalFile'
+        truncated:
+          type: boolean
+          description: Whether the provider gave fewer files than the resource holds, as for a very large repository.
+      description: The files of an external resource at its revision, in the order of their paths.
+    ExternalProvider:
+      type: string
+      enum:
+        - github
+      description: Where an external resource is kept.
+    ExternalResource:
+      type: object
+      required:
+        - provider
+        - url
+        - revision
+        - fileCount
+      properties:
+        provider:
+          $ref: '#/components/schemas/ExternalProvider'
+        url:
+          type: string
+          description: 'Its address, as a person opens it: https://github.com/<owner>/<repository>.'
+        revision:
+          type: string
+          description: 'The revision it is pinned at: a commit, for a repository. Whatever Texera reads of it is read at this revision.'
+        ref:
+          type: string
+          description: The branch or tag whose head the revision was when it was added.
+        fileCount:
+          type: integer
+          format: int32
+          description: How many files it holds at its revision.
+      allOf:
+        - $ref: '#/components/schemas/Resource'
+      description: "Something kept outside Texera that Texera refers to, pinned at one revision: for now a repository on GitHub. Its name and description are the provider's when it is added."
+    ExternalResourcePage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExternalResource'
+        nextCursor:
+          type: string
+          description: Where the next page starts, to send back as `cursor`. Absent on the last page.
+      description: One page of a list.
     GrantAccess:
       type: object
       required:
@@ -911,6 +1218,7 @@ components:
         - environments
         - executions
         - conversations
+        - external-resources
       description: 'A kind as a path names it: its plural.'
     Message:
       type: object
@@ -1067,6 +1375,7 @@ components:
         - environment
         - execution
         - conversation
+        - external-resource
       description: The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
       x-texera-kind:
         - kind: workflow
@@ -1092,6 +1401,9 @@ components:
           versioned: false
         - kind: conversation
           plural: conversations
+          versioned: false
+        - kind: external-resource
+          plural: external-resources
           versioned: false
     ResourcePage:
       type: object

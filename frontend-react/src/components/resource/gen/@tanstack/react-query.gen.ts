@@ -3,8 +3,8 @@
 import { type InfiniteData, infiniteQueryOptions, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { appendMessages, createConversation, deleteConversation, deleteResource, evaluateAccess, findUser, getConversation, getConversationResources, getCurrentUser, getResource, getResourceOfKind, getVersion, grantAccess, listAccess, listConversations, listMessages, listResources, listVersions, type Options, recordRead, revokeAccess, searchResources, updateConversation, updateResource } from '../sdk.gen';
-import type { AppendMessagesData, AppendMessagesError, AppendMessagesResponse, CreateConversationData, CreateConversationError, CreateConversationResponse, DeleteConversationData, DeleteConversationError, DeleteConversationResponse, DeleteResourceData, DeleteResourceError, DeleteResourceResponse, EvaluateAccessData, EvaluateAccessError, EvaluateAccessResponse, FindUserData, FindUserError, FindUserResponse, GetConversationData, GetConversationError, GetConversationResourcesData, GetConversationResourcesError, GetConversationResourcesResponse, GetConversationResponse, GetCurrentUserData, GetCurrentUserError, GetCurrentUserResponse, GetResourceData, GetResourceError, GetResourceOfKindData, GetResourceOfKindError, GetResourceOfKindResponse, GetResourceResponse, GetVersionData, GetVersionError, GetVersionResponse, GrantAccessData, GrantAccessError, GrantAccessResponse, ListAccessData, ListAccessError, ListAccessResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListMessagesData, ListMessagesError, ListMessagesResponse, ListResourcesData, ListResourcesError, ListResourcesResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, RecordReadData, RecordReadError, RecordReadResponse, RevokeAccessData, RevokeAccessError, RevokeAccessResponse, SearchResourcesData, SearchResourcesError, SearchResourcesResponse, UpdateConversationData, UpdateConversationError, UpdateConversationResponse, UpdateResourceData, UpdateResourceError, UpdateResourceResponse } from '../types.gen';
+import { addExternalResource, appendMessages, createConversation, deleteConversation, deleteExternalResource, deleteResource, evaluateAccess, findUser, getConversation, getConversationResources, getCurrentUser, getExternalResource, getResource, getResourceOfKind, getVersion, grantAccess, listAccess, listConversations, listExternalResourceFiles, listExternalResources, listMessages, listResources, listVersions, type Options, readExternalResourceFile, recordRead, revokeAccess, searchResources, updateConversation, updateExternalResource, updateResource } from '../sdk.gen';
+import type { AddExternalResourceData, AddExternalResourceError, AddExternalResourceResponse, AppendMessagesData, AppendMessagesError, AppendMessagesResponse, CreateConversationData, CreateConversationError, CreateConversationResponse, DeleteConversationData, DeleteConversationError, DeleteConversationResponse, DeleteExternalResourceData, DeleteExternalResourceError, DeleteExternalResourceResponse, DeleteResourceData, DeleteResourceError, DeleteResourceResponse, EvaluateAccessData, EvaluateAccessError, EvaluateAccessResponse, FindUserData, FindUserError, FindUserResponse, GetConversationData, GetConversationError, GetConversationResourcesData, GetConversationResourcesError, GetConversationResourcesResponse, GetConversationResponse, GetCurrentUserData, GetCurrentUserError, GetCurrentUserResponse, GetExternalResourceData, GetExternalResourceError, GetExternalResourceResponse, GetResourceData, GetResourceError, GetResourceOfKindData, GetResourceOfKindError, GetResourceOfKindResponse, GetResourceResponse, GetVersionData, GetVersionError, GetVersionResponse, GrantAccessData, GrantAccessError, GrantAccessResponse, ListAccessData, ListAccessError, ListAccessResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListExternalResourceFilesData, ListExternalResourceFilesError, ListExternalResourceFilesResponse, ListExternalResourcesData, ListExternalResourcesError, ListExternalResourcesResponse, ListMessagesData, ListMessagesError, ListMessagesResponse, ListResourcesData, ListResourcesError, ListResourcesResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, ReadExternalResourceFileData, ReadExternalResourceFileError, ReadExternalResourceFileResponse, RecordReadData, RecordReadError, RecordReadResponse, RevokeAccessData, RevokeAccessError, RevokeAccessResponse, SearchResourcesData, SearchResourcesError, SearchResourcesResponse, UpdateConversationData, UpdateConversationError, UpdateConversationResponse, UpdateExternalResourceData, UpdateExternalResourceError, UpdateExternalResourceResponse, UpdateResourceData, UpdateResourceError, UpdateResourceResponse } from '../types.gen';
 
 /**
  * Check the caller's access to one resource, for a service that must decide before it serves them.
@@ -300,6 +300,159 @@ export const getConversationResourcesOptions = (options: Options<GetConversation
         return data;
     },
     queryKey: getConversationResourcesQueryKey(options)
+});
+
+export const listExternalResourcesQueryKey = (options?: Options<ListExternalResourcesData>) => createQueryKey('listExternalResources', options);
+
+/**
+ * List the external resources the caller may read.
+ */
+export const listExternalResourcesOptions = (options?: Options<ListExternalResourcesData>) => queryOptions<ListExternalResourcesResponse, ListExternalResourcesError, ListExternalResourcesResponse, ReturnType<typeof listExternalResourcesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listExternalResources({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listExternalResourcesQueryKey(options)
+});
+
+export const listExternalResourcesInfiniteQueryKey = (options?: Options<ListExternalResourcesData>): QueryKey<Options<ListExternalResourcesData>> => createQueryKey('listExternalResources', options, true);
+
+/**
+ * List the external resources the caller may read.
+ */
+export const listExternalResourcesInfiniteOptions = (options?: Options<ListExternalResourcesData>) => {
+    const opts = infiniteQueryOptions<ListExternalResourcesResponse, ListExternalResourcesError, InfiniteData<ListExternalResourcesResponse>, QueryKey<Options<ListExternalResourcesData>>, string | Pick<QueryKey<Options<ListExternalResourcesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<ListExternalResourcesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await listExternalResources({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: listExternalResourcesInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+/**
+ * Add an external resource, which the caller owns, by its address, pinned at the revision it is at now. Adding one the caller already added gives that one back as it is.
+ */
+export const addExternalResourceMutation = (options?: Partial<Options<AddExternalResourceData>>): UseMutationOptions<AddExternalResourceResponse, AddExternalResourceError, Options<AddExternalResourceData>> => {
+    const mutationOptions: UseMutationOptions<AddExternalResourceResponse, AddExternalResourceError, Options<AddExternalResourceData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await addExternalResource({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Delete an external resource: what Texera keeps of it. The resource itself stays where it is kept.
+ */
+export const deleteExternalResourceMutation = (options?: Partial<Options<DeleteExternalResourceData>>): UseMutationOptions<DeleteExternalResourceResponse, DeleteExternalResourceError, Options<DeleteExternalResourceData>> => {
+    const mutationOptions: UseMutationOptions<DeleteExternalResourceResponse, DeleteExternalResourceError, Options<DeleteExternalResourceData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await deleteExternalResource({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const getExternalResourceQueryKey = (options: Options<GetExternalResourceData>) => createQueryKey('getExternalResource', options);
+
+/**
+ * Read one external resource.
+ */
+export const getExternalResourceOptions = (options: Options<GetExternalResourceData>) => queryOptions<GetExternalResourceResponse, GetExternalResourceError, GetExternalResourceResponse, ReturnType<typeof getExternalResourceQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getExternalResource({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getExternalResourceQueryKey(options)
+});
+
+/**
+ * Change what every kind has in common: the name, the description, whether it is public.
+ */
+export const updateExternalResourceMutation = (options?: Partial<Options<UpdateExternalResourceData>>): UseMutationOptions<UpdateExternalResourceResponse, UpdateExternalResourceError, Options<UpdateExternalResourceData>> => {
+    const mutationOptions: UseMutationOptions<UpdateExternalResourceResponse, UpdateExternalResourceError, Options<UpdateExternalResourceData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await updateExternalResource({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const readExternalResourceFileQueryKey = (options: Options<ReadExternalResourceFileData>) => createQueryKey('readExternalResourceFile', options);
+
+/**
+ * Read one file of an external resource at its revision.
+ */
+export const readExternalResourceFileOptions = (options: Options<ReadExternalResourceFileData>) => queryOptions<ReadExternalResourceFileResponse, ReadExternalResourceFileError, ReadExternalResourceFileResponse, ReturnType<typeof readExternalResourceFileQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await readExternalResourceFile({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: readExternalResourceFileQueryKey(options)
+});
+
+export const listExternalResourceFilesQueryKey = (options: Options<ListExternalResourceFilesData>) => createQueryKey('listExternalResourceFiles', options);
+
+/**
+ * List the files of an external resource at its revision.
+ */
+export const listExternalResourceFilesOptions = (options: Options<ListExternalResourceFilesData>) => queryOptions<ListExternalResourceFilesResponse, ListExternalResourceFilesError, ListExternalResourceFilesResponse, ReturnType<typeof listExternalResourceFilesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listExternalResourceFiles({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listExternalResourceFilesQueryKey(options)
 });
 
 export const searchResourcesQueryKey = (options?: Options<SearchResourcesData>) => createQueryKey('searchResources', options);

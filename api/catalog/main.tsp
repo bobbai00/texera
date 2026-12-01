@@ -23,3 +23,4 @@ import "./resources.tsp";
 import "./access.tsp";
 import "./users.tsp";
 import "./kinds/conversation.tsp";
+import "./kinds/external-resource.tsp";
