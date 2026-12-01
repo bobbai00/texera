@@ -180,6 +180,27 @@ class ConversationsSpec
     Conversations.nameFrom(parts) shouldBe Some("Count the neurons")
   }
 
+  it should "take a NUL character in what a person wrote, and refuse one in what goes with it" in {
+    val cid = Conversations.create(ctx, bob.getUid, None, "m", None)
+    Conversations.append(ctx, cid, bob.getUid, Seq(text("user", "Count\u0000 the\tneurons")), None)
+    Resources.find(ctx, cid).get.getName shouldBe "Count the neurons"
+    json.readTree(Conversations.messages(ctx, cid, 0, 10).head.getContent.data()).asText() shouldBe
+      "Count\u0000 the\tneurons"
+    val withNul = Conversations.NewMessage(
+      "user",
+      json.valueToTree[com.fasterxml.jackson.databind.JsonNode]("again"),
+      Some(json.readTree("""{"note":"a\\u0000b"}"""))
+    )
+    a[BadRequestException] should be thrownBy Conversations.append(
+      ctx,
+      cid,
+      bob.getUid,
+      Seq(withNul),
+      None
+    )
+    Conversations.messages(ctx, cid, 0, 10).size shouldBe 1
+  }
+
   it should "be refused when the writer has not read what was appended meanwhile" in {
     val cid = Conversations.create(ctx, bob.getUid, None, "m", None)
     Conversations.append(ctx, cid, bob.getUid, Seq(text("user", "one")), Some(0))

@@ -203,6 +203,9 @@ object Conversations {
         )
       if (message.content == null || message.content.isNull || message.content.isMissingNode)
         throw new BadRequestException("A message needs its content.")
+      // What goes with a message is stored as JSONB, which holds no NUL character.
+      if (message.meta.exists(meta => json.writeValueAsString(meta).contains("\\u0000")))
+        throw new BadRequestException("What goes with a message cannot hold a NUL character.")
     }
     if (messages.isEmpty) return Seq.empty
     SqlServer.withTransaction(ctx) { tx =>
@@ -308,7 +311,8 @@ object Conversations {
           .map(_.path("text").asText(""))
           .mkString(" ")
       else ""
-    val words = text.trim.replaceAll("\\s+", " ")
+    // A name is one line of plain text: no control character of the message is in it.
+    val words = text.replaceAll("\\p{Cntrl}", " ").trim.replaceAll("\\s+", " ")
     if (words.isEmpty) None
     else if (words.length <= NameLength) Some(words)
     else {
