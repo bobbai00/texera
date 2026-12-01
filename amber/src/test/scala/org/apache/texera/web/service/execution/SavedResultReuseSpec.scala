@@ -22,6 +22,7 @@ package org.apache.texera.web.service.execution
 import org.apache.texera.amber.core.storage.model.VirtualDocument
 import org.apache.texera.amber.core.storage.{
   DocumentFactory,
+  ExecutionLabel,
   ExecutionLogEntry,
   ExecutionLogStore,
   ExecutionTables,
@@ -56,7 +57,9 @@ import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.jooq.generated.Tables.{
+  COMPUTING_UNIT_USER_ACCESS,
   OPERATOR_PORT_EXECUTIONS,
+  WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_OF_USER,
   WORKFLOW_USER_ACCESS
@@ -64,6 +67,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserRoleEnum,
+  WorkflowComputingUnitTerminationReasonEnum,
   WorkflowComputingUnitTypeEnum
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.{
@@ -82,6 +86,7 @@ import org.apache.texera.dao.{MockTexeraDB, WorkflowExecutionStatus}
 import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
 import org.apache.texera.web.service.WorkflowEmailNotifier
 import org.apache.texera.web.service.execution.ComputingUnitClient.Refused
+import org.apache.texera.web.service.execution.ExecutionClosing.Ending
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -91,8 +96,10 @@ import java.nio.file.Files
 import java.sql.Timestamp
 import java.util.UUID
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
-import java.util.concurrent.{CountDownLatch, Executor, Executors, TimeUnit}
+import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, Executor, Executors, TimeUnit}
 import javax.ws.rs.WebApplicationException
+import scala.concurrent.duration.{DurationInt, FiniteDuration}
+import scala.jdk.CollectionConverters._
 import scala.util.Try
 
 /**
@@ -290,17 +297,29 @@ class SavedResultReuseSpec
 
   // --- creates ---
 
+  /** A closer that sends no email, whose lake calls are the stores' unless `label` is given. */
+  private def quietCloser(
+      label: URI => Option[ExecutionLabel] = ExecutionLogStore.label
+  ): ExecutionCloser =
+    new ExecutionCloser(
+      label = label,
+      emails = new WorkflowEmailNotifier((_, _) => Right(())),
+      emailThread = _.run()
+    )
+
   /**
-    * The Dashboard service's creator, bound to the fixture files: it closes the earlier
-    * executions that ended on the thread of the create, with a closer that sends no email, and
-    * lets go of what gives way with an expiry that deletes no large binary.
+    * The Dashboard service's creator, bound to the fixture files: it looks at the earlier
+    * executions on the thread of the create, with a closer that sends no email, and lets go of
+    * what gives way with an expiry that deletes no large binary, unless a case says otherwise.
     */
   private def creator(
       linker: InputLinker = FixtureInputs.linker,
       units: ComputingUnitClient = handedOver,
       logRoot: Option[URI] = None,
       background: Executor = _.run(),
-      expiring: ExecutionExpiry = expiry
+      expiring: ExecutionExpiry = expiry,
+      closer: ExecutionCloser = quietCloser(),
+      lookLimit: FiniteDuration = ExecutionCreator.LookLimit
   ): ExecutionCreator =
     new ExecutionCreator(
       compiling = new FixtureCompilingService(),
@@ -312,12 +331,10 @@ class SavedResultReuseSpec
         override def load(wid: Long, uid: Int) = None
       },
       background = background,
-      closer = new ExecutionCloser(
-        emails = new WorkflowEmailNotifier((_, _) => Right(())),
-        emailThread = _.run()
-      ),
+      closer = closer,
       expiry = expiring,
-      access = catalogAccess
+      access = catalogAccess,
+      lookLimit = lookLimit
     )
 
   private val expiry =
@@ -425,9 +442,17 @@ class SavedResultReuseSpec
         )
       }
     )
-    val log = ExecutionLogStore.logUri(workflowId, executionId, None)
+    logged(wid, execution, Seq("READY", "RUNNING", ending))
+    computed
+  }
+
+  /** Makes the log of `execution` of `wid`, as its unit does, with a row for each of `states`. */
+  private def logged(wid: Int, execution: CreatedExecution, states: Seq[String]): URI = {
+    val atMs = System.currentTimeMillis()
+    val log =
+      ExecutionLogStore.logUri(WorkflowIdentity(wid), ExecutionIdentity(execution.eid), None)
     ExecutionLogStore.create(log, atMs, 30000L)
-    Seq("READY", "RUNNING", ending).zipWithIndex.foreach {
+    states.zipWithIndex.foreach {
       case (state, index) =>
         ExecutionLogStore.append(
           log,
@@ -435,8 +460,23 @@ class SavedResultReuseSpec
           atMs + index
         )
     }
-    computed
+    log
   }
+
+  /** Stamps unit `cuid` terminated, as the unit manager does when it is swept. */
+  private def terminate(cuid: Int): Unit =
+    getDSLContext
+      .update(WORKFLOW_COMPUTING_UNIT)
+      .set(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME, new Timestamp(System.currentTimeMillis()))
+      .set(
+        WORKFLOW_COMPUTING_UNIT.TERMINATION_REASON,
+        WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED
+      )
+      .where(WORKFLOW_COMPUTING_UNIT.CUID.eq(Integer.valueOf(cuid)))
+      .execute()
+
+  private def closingOf(execution: CreatedExecution): Option[ClosingRecord] =
+    ExecutionRecords.find(execution.eid).flatMap(_.closing)
 
   /** The select grants that reading the result at `uri`, with the state of its port, takes. */
   private def readGrantsOf(uri: URI): Map[String, Seq[String]] =
@@ -700,6 +740,144 @@ class SavedResultReuseSpec
       thread.shutdown()
       thread.awaitTermination(60, TimeUnit.SECONDS) shouldBe true
     }
+  }
+
+  it should "close the user's execution that ended, on whatever unit, before it looks for saved results, and read the result it kept" in {
+    val (wid, firstUnit, otherUnit) = (freshWorkflow(), freshUnit(), freshUnit())
+    val first = created(wid, firstUnit)
+    val Seq(saved) = ran(wid, first, rows = 5)
+    // Its unit ended it, and no closing job has closed it: nothing of it is offered yet.
+    closingOf(first) shouldBe None
+    saved.rowCount shouldBe None
+
+    val second = created(wid, otherUnit)
+
+    // Closed with the ending its log shows, which counted its result.
+    closingOf(first).map(closing => (closing.outcome, closing.fromLog)) shouldBe
+      Some((WorkflowExecutionStatus.Completed, true))
+    KeptResults.of(first.eid) shouldBe Seq(saved.copy(rowCount = Some(5L)))
+    // The second reads that result: its row names the first's table, written by the first.
+    readBy(second) shouldBe
+      Map(searchPort -> CachedResult(VFSURIFactory.portBaseOf(saved.uri), Some(5L)))
+    skippedBy(second) shouldBe Set("scan", "search")
+    KeptResults.of(second.eid) shouldBe Seq(KeptResult(second.eid, searchPort, saved.uri, Some(5L)))
+    keyAndWriterOf(second.eid, searchPort)._2 shouldBe Some(first.eid)
+  }
+
+  it should "leave to the closing job an execution whose log shows no ending, and read nothing of it" in {
+    val (wid, cuid, goneUnit) = (freshWorkflow(), freshUnit(), freshUnit())
+    val executing = created(wid, cuid)
+    logged(wid, executing, Seq("READY", "RUNNING"))
+    // Its unit is gone: the job closes it as lost, unless the rows of its log hold an ending.
+    val ofGoneUnit = created(wid, goneUnit)
+    logged(wid, ofGoneUnit, Seq("READY", "RUNNING"))
+    terminate(goneUnit)
+
+    val next = created(wid, cuid)
+
+    Seq(executing, ofGoneUnit).foreach { earlier =>
+      withClue(s"execution ${earlier.eid}: ") {
+        closingOf(earlier) shouldBe None
+        KeptResults.of(earlier.eid).map(_.rowCount) shouldBe Seq(None)
+      }
+    }
+    readBy(next) shouldBe empty
+    skippedBy(next) shouldBe empty
+    KeptResults.of(next.eid).map(_.writer) shouldBe Seq(next.eid)
+  }
+
+  it should "go on without reuse when the look at an execution before it fails" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    ran(wid, first, rows = 5)
+    val lakeDown = quietCloser(label = _ => throw new IllegalStateException("the lake is down"))
+    val databaseDown = new ExecutionCloser(
+      emails = new WorkflowEmailNotifier((_, _) => Right(())),
+      emailThread = _.run()
+    ) {
+      override def close(execution: ExecutionRecord, ending: Ending, fromLog: Boolean): Boolean =
+        throw new IllegalStateException("the database is down")
+    }
+
+    Seq(lakeDown, databaseDown).foreach { closer =>
+      val next = created(wid, cuid, by = creator(closer = closer))
+
+      withClue(s"execution ${next.eid}: ") {
+        closingOf(first) shouldBe None
+        KeptResults.of(first.eid).map(_.rowCount) shouldBe Seq(None)
+        readBy(next) shouldBe empty
+        KeptResults.of(next.eid).map(_.writer) shouldBe Seq(next.eid)
+      }
+    }
+    // Left as it was: a look that succeeds closes it.
+    readBy(created(wid, cuid)).keySet shouldBe Set(searchPort)
+  }
+
+  it should "go on without the look at an execution before it once that takes longer than its limit, and leave the look to close it" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    val Seq(saved) = ran(wid, first, rows = 5)
+    val firstLog =
+      ExecutionLogStore.logUri(WorkflowIdentity(wid), ExecutionIdentity(first.eid), None)
+    // The lake answers the read of the first's log once the case lets it.
+    val (reading, answer) = (new CountDownLatch(1), new CountDownLatch(1))
+    val slow = quietCloser(label = uri => {
+      if (uri == firstLog) {
+        reading.countDown()
+        answer.await(60, TimeUnit.SECONDS)
+      }
+      ExecutionLogStore.label(uri)
+    })
+    val thread = Executors.newSingleThreadExecutor()
+    try {
+      val second =
+        created(wid, cuid, by = creator(background = thread, closer = slow, lookLimit = 200.millis))
+
+      // Answered while the look was reading: nothing of the first is counted, or read.
+      reading.await(30, TimeUnit.SECONDS) shouldBe true
+      answer.getCount shouldBe 1L
+      closingOf(first) shouldBe None
+      readBy(second) shouldBe empty
+      KeptResults.of(second.eid).map(_.writer) shouldBe Seq(second.eid)
+
+      // The look goes on once the lake answers, and closes the first.
+      answer.countDown()
+      val looked = new CountDownLatch(1)
+      thread.execute(() => looked.countDown())
+      looked.await(60, TimeUnit.SECONDS) shouldBe true
+      closingOf(first).map(_.fromLog) shouldBe Some(true)
+      KeptResults.of(first.eid) shouldBe Seq(saved.copy(rowCount = Some(5L)))
+    } finally {
+      answer.countDown()
+      thread.shutdown()
+      thread.awaitTermination(60, TimeUnit.SECONDS) shouldBe true
+    }
+  }
+
+  it should "not look at another user's open execution of the workflow, though it is on the same unit" in {
+    val (wid, shared) = (freshWorkflow(), freshUnit())
+    getDSLContext
+      .insertInto(COMPUTING_UNIT_USER_ACCESS)
+      .set(COMPUTING_UNIT_USER_ACCESS.CUID, Integer.valueOf(shared))
+      .set(COMPUTING_UNIT_USER_ACCESS.UID, Integer.valueOf(readerUid))
+      .set(COMPUTING_UNIT_USER_ACCESS.PRIVILEGE, PrivilegeEnum.WRITE)
+      .execute()
+    val owners = created(wid, shared)
+    ran(wid, owners, rows = 5)
+    val read = new ConcurrentLinkedQueue[URI]()
+    val noting = quietCloser(label = uri => {
+      read.add(uri)
+      ExecutionLogStore.label(uri)
+    })
+
+    val readers = created(wid, shared, uid = readerUid, by = creator(closer = noting))
+
+    read.asScala shouldBe empty
+    closingOf(owners) shouldBe None
+    KeptResults.of(owners.eid).map(_.rowCount) shouldBe Seq(None)
+    readBy(readers) shouldBe empty
+    // The owner's next create closes it, and reads its result.
+    readBy(created(wid, shared)).keySet shouldBe Set(searchPort)
   }
 
   // --- a saved result that goes while a create is under way ---

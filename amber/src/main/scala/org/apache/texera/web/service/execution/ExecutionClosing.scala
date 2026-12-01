@@ -26,8 +26,8 @@ import org.apache.texera.dao.jooq.generated.enums.WorkflowComputingUnitTerminati
 
 /**
   * What the closing job does about an execution, decided from what it read. Nothing here reads
-  * or writes anything: [[ExecutionCloser]] acts on a decision, and [[ExecutionClosingJob]] puts
-  * the two together.
+  * or writes anything: [[ExecutionCloser]] acts on a decision, and [[OpenExecutionLook]] puts
+  * the two together, for the job and for a create.
   *
   * An execution is closed with the ending its log holds. One whose log holds none is closed by
   * a verdict of the Dashboard service's own, when its warehouse is gone, when its computing

@@ -104,11 +104,11 @@ object ExecutionCloser {
   * about once more, since the first email, if any, said it had failed. An email that cannot be
   * sent is logged, and changes nothing of the close.
   *
-  * A lake call that throws is thrown on, never taken for "no log" or "no ending":
-  * the job logs it and looks at the execution again on its next tick. The exceptions are the
-  * counting of a closed execution's results and the measuring of its tables, whose failures are
-  * logged here, since the execution is closed by then: a result that was not counted is not
-  * reused.
+  * A lake call that throws is thrown on, never taken for "no log" or "no ending": whoever
+  * looked logs it, and the job looks at the execution again on its next tick. The exceptions
+  * are the counting of a closed execution's results and the measuring of its tables, whose
+  * failures are logged here, since the execution is closed by then: a result that was not
+  * counted is not reused.
   *
   * @param now         the Dashboard service's clock, in epoch milliseconds
   * @param emailThread runs each send, off the thread that closes
@@ -163,12 +163,6 @@ class ExecutionCloser(
           failure
         )
     }
-
-  /** Closes `execution` with the ending its log's label shows, if it shows one. */
-  def closeIfEnded(execution: ExecutionRecord): Boolean =
-    label(execution.logUri)
-      .flatMap(ExecutionClosing.endingIn)
-      .exists(close(execution, _, fromLog = true))
 
   /**
     * Closes `execution`, which no unit started in time, as failed: "never started". Nothing is

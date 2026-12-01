@@ -358,7 +358,7 @@ class ExecutionClosingJobSpec
     background = _ => (),
     expiry = new NotingExpiry(),
     access = catalogAccess,
-    closingPatience = Duration.Zero
+    lookLimit = Duration.Zero
   )
 
   private val requestUri = new URI("http://texera.example:4200/api/executions")
@@ -639,26 +639,19 @@ class ExecutionClosingJobSpec
   }
 
   /** Runs `body`, and answers the level and the message of every line the closer logged. */
-  private def logged(body: => Unit): Seq[(Level, String)] = {
-    val logger = LoggerFactory.getLogger(classOf[ExecutionCloser]).asInstanceOf[LogbackLogger]
-    val appender = new ListAppender[ILoggingEvent]
-    val level = logger.getLevel
-    appender.start()
-    logger.addAppender(appender)
-    logger.setLevel(Level.ALL)
-    try {
-      body
-      appender.list.asScala.toList.map(event => (event.getLevel, event.getFormattedMessage))
-    } finally {
-      logger.setLevel(level)
-      logger.detachAppender(appender)
-      appender.stop()
-    }
-  }
+  private def logged(body: => Unit): Seq[(Level, String)] =
+    loggedBy(classOf[ExecutionCloser])(body)
 
   /** Runs `body`, and answers the level and the message of every line the job logged. */
-  private def jobLogged(body: => Unit): Seq[(Level, String)] = {
-    val logger = LoggerFactory.getLogger(classOf[ExecutionClosingJob]).asInstanceOf[LogbackLogger]
+  private def jobLogged(body: => Unit): Seq[(Level, String)] =
+    loggedBy(classOf[ExecutionClosingJob])(body)
+
+  /** Runs `body`, and answers the level and the message of every line a look logged. */
+  private def lookLogged(body: => Unit): Seq[(Level, String)] =
+    loggedBy(classOf[OpenExecutionLook])(body)
+
+  private def loggedBy(source: Class[_])(body: => Unit): Seq[(Level, String)] = {
+    val logger = LoggerFactory.getLogger(source).asInstanceOf[LogbackLogger]
     val appender = new ListAppender[ILoggingEvent]
     val level = logger.getLevel
     appender.start()
@@ -1576,19 +1569,25 @@ class ExecutionClosingJobSpec
     row(young).getResultsExpiredAt shouldBe new Timestamp(fixture.clock.get())
   }
 
-  // --- closing on request ---
+  // --- closing at a create ---
 
-  "ExecutionCloser.closeIfEnded" should "close an execution whose label shows an ending, and no other" in {
+  /** The look a create takes, at the fixture's closer and clock, noting what it has let go of. */
+  private def createsLook(fixture: Fixture, released: ExecutionRecord => Unit): OpenExecutionLook =
+    new OpenExecutionLook(settings, fixture.closer, released, () => fixture.clock.get())
+
+  "OpenExecutionLook.closeIfEnded" should "close an execution whose label shows an ending, and no other" in {
     val fixture = new Fixture()
+    val released = new ConcurrentLinkedQueue[Long]()
+    val look = createsLook(fixture, execution => released.add(execution.eid))
     val ended = running()
     append(ended, "KILLED", 9000L, reason = Some("replaced by execution 7"))
     val underWay = running()
     val unstarted = created()
 
-    fixture.closer.closeIfEnded(ended) shouldBe true
-    fixture.closer.closeIfEnded(ended) shouldBe false
-    fixture.closer.closeIfEnded(underWay) shouldBe false
-    fixture.closer.closeIfEnded(unstarted) shouldBe false
+    look.closeIfEnded(ended) shouldBe true
+    look.closeIfEnded(ended) shouldBe false
+    look.closeIfEnded(underWay) shouldBe false
+    look.closeIfEnded(unstarted) shouldBe false
 
     closingOf(ended) shouldBe Some(
       ClosingRecord(
@@ -1601,6 +1600,53 @@ class ExecutionClosingJobSpec
     closingOf(underWay) shouldBe None
     closingOf(unstarted) shouldBe None
     fixture.measured.asScala.toList shouldBe List(ended.eid)
+    // What gives way to the results of the one it closed, as after the job's close.
+    released.asScala.toList shouldBe List(ended.eid)
+  }
+
+  it should "leave to the job what it decides about an execution whose log shows no ending" in {
+    val fixture = new Fixture()
+    val look = createsLook(fixture, execution => fail(s"execution ${execution.eid} was closed"))
+    val goneUnit = freshUnit()
+    val ofGoneUnit = running(goneUnit)
+    terminate(goneUnit, GARBAGE_COLLECTED)
+    val neverStarted = created()
+    val unreachable = withLog(inserted(warehouse = Some(whid)))
+    append(unreachable, "COMPLETED", 9000L)
+    fixture.clock.set(neverStarted.startingTimeMs + 600000L)
+
+    Seq(ofGoneUnit, neverStarted, unreachable).foreach { execution =>
+      withClue(s"execution ${execution.eid}: ") {
+        look.closeIfEnded(execution) shouldBe false
+        closingOf(execution) shouldBe None
+      }
+    }
+    fixture.readLabelOf(unreachable) shouldBe false
+
+    // The job decides about each as before.
+    fixture.tick()
+    closingOf(ofGoneUnit).flatMap(_.reason) shouldBe Some(ExecutionClosing.UnitLost)
+    closingOf(neverStarted).flatMap(_.reason) shouldBe Some(ExecutionClosing.NeverStarted)
+    closingOf(unreachable).flatMap(_.reason) shouldBe Some(ExecutionClosing.WarehouseUnavailable)
+  }
+
+  it should "close nothing, and log it, when the label cannot be read" in {
+    val fixture = new Fixture(label = _ => throw new Outage)
+    val look = createsLook(fixture, execution => fail(s"execution ${execution.eid} was closed"))
+    val ended = running()
+    append(ended, "COMPLETED", 9000L)
+
+    val lines = lookLogged { look.closeIfEnded(ended) shouldBe false }
+
+    closingOf(ended) shouldBe None
+    lines shouldBe Seq(
+      (
+        Level.WARN,
+        s"The log of execution ${ended.eid} could not be read, so nothing is decided about it " +
+          "for now: org.apache.texera.web.service.execution.ExecutionClosingJobSpec$Outage: " +
+          "the lake is out of reach"
+      )
+    )
   }
 
   // --- a verdict gives way to the log ---
@@ -1987,7 +2033,8 @@ class ExecutionClosingJobSpec
     append(execution, "COMPLETED", 9000L)
 
     try {
-      closer.closeIfEnded(execution) shouldBe true
+      new OpenExecutionLook(settings, closer, _ => (), () => System.currentTimeMillis())
+        .closeIfEnded(execution) shouldBe true
 
       // Closed and measured, with the email still on its way.
       sending.await(30, TimeUnit.SECONDS) shouldBe true

@@ -128,11 +128,15 @@ object ExecutionRecords {
         .and(WORKFLOW_EXECUTIONS.ENDED_AT.ge(timeOf(sinceMs)))
     )
 
-  /** The open executions of workflow `wid` on unit `cuid` made before `before`, oldest first. */
-  def openBefore(wid: Long, cuid: Int, before: Long): Seq[ExecutionRecord] =
+  /**
+    * The open executions of workflow `wid` that user `uid` created before execution `before`,
+    * oldest first, on whatever unit.
+    */
+  def openBefore(wid: Long, uid: Int, before: Long): Seq[ExecutionRecord] =
     select(
       WORKFLOW_EXECUTIONS.ENDED_AT.isNull
-        .and(onUnit(wid, cuid))
+        .and(WORKFLOW_VERSION.WID.eq(Integer.valueOf(Math.toIntExact(wid))))
+        .and(WORKFLOW_EXECUTIONS.UID.eq(Integer.valueOf(uid)))
         .and(WORKFLOW_EXECUTIONS.EID.lt(Integer.valueOf(Math.toIntExact(before))))
     )
 
@@ -344,11 +348,6 @@ object ExecutionRecords {
 
   private def rowOf(eid: Long): Condition =
     WORKFLOW_EXECUTIONS.EID.eq(Integer.valueOf(Math.toIntExact(eid)))
-
-  private def onUnit(wid: Long, cuid: Int): Condition =
-    WORKFLOW_VERSION.WID
-      .eq(Integer.valueOf(Math.toIntExact(wid)))
-      .and(WORKFLOW_EXECUTIONS.CUID.eq(Integer.valueOf(cuid)))
 
   /**
     * The condition that a row is closed and its results are not marked expired; with
