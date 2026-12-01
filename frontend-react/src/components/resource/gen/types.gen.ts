@@ -1,0 +1,1267 @@
+// Generated from the Texera API contract (api/) by @hey-api/openapi-ts. Do not edit.
+
+export type ClientOptions = {
+    baseUrl: `${string}://${string}/api` | (string & {});
+};
+
+/**
+ * A question about the caller's access: do they hold at least this level on this resource?
+ */
+export type AccessCheck = {
+    rid: Rid;
+    /**
+     * The level asked about.
+     */
+    level: AccessLevel;
+};
+
+/**
+ * The answer to an access check.
+ */
+export type AccessDecision = {
+    /**
+     * Whether the caller holds at least the level asked about.
+     */
+    decision: boolean;
+    /**
+     * The level the caller does hold.
+     */
+    level: AccessLevel;
+};
+
+/**
+ * One user a resource is shared with, and what they were given.
+ */
+export type AccessEntry = {
+    user: UserRef;
+    privilege: Privilege;
+};
+
+/**
+ * What a user may do with a resource. Each level includes the ones before it: with READ they read it, with WRITE they also change it and who it is shared with, and with OWN they also delete it.
+ */
+export type AccessLevel = 'NONE' | 'READ' | 'WRITE' | 'OWN';
+
+/**
+ * Who may reach a resource: its owner, everyone if it is public, and the users it is shared with.
+ */
+export type AccessList = {
+    owner: UserRef;
+    /**
+     * Whether every signed-in user may read the resource.
+     */
+    isPublic: boolean;
+    /**
+     * The users the resource is shared with.
+     */
+    entries: Array<AccessEntry>;
+    /**
+     * For a conversation: the resources it made, which are shared with everyone the conversation is shared with.
+     */
+    follows?: Array<ResourceRef>;
+    /**
+     * For a resource made in a conversation: that conversation, whose people reach the resource too.
+     */
+    through?: ResourceRef;
+};
+
+/**
+ * Messages to append to a conversation, in their order.
+ */
+export type AppendMessages = {
+    messages: Array<NewMessage>;
+    /**
+     * The seq of the last message the caller knows of, 0 for none. When given, the messages are appended only if it is still the conversation's last, and refused otherwise.
+     */
+    expectedLastSeq?: number;
+};
+
+/**
+ * A conversation with the agent: a resource with what a chat adds to one.
+ */
+export type Conversation = Resource & {
+    /**
+     * The model that answers in the conversation, as the deployment names it.
+     */
+    modelType: string;
+    /**
+     * The workflow the conversation is about, once it has one.
+     */
+    workflow?: ResourceRef;
+    /**
+     * When its last message was appended. Absent while it holds none.
+     */
+    lastMessageTime?: string;
+    /**
+     * How many messages it holds.
+     */
+    messageCount: number;
+};
+
+/**
+ * One page of a list.
+ */
+export type ConversationPage = {
+    items: Array<Conversation>;
+    /**
+     * Where the next page starts, to send back as `cursor`. Absent on the last page.
+     */
+    nextCursor?: string;
+};
+
+/**
+ * What a conversation made and what it read.
+ */
+export type ConversationResources = {
+    /**
+     * The resources made in the conversation.
+     */
+    created: Array<Resource>;
+    /**
+     * The resources the conversation read.
+     */
+    read: Array<ReadResource>;
+};
+
+/**
+ * A conversation to start.
+ */
+export type CreateConversation = {
+    /**
+     * What to call it. Left out, the service names it.
+     */
+    name?: string;
+    /**
+     * The model that answers in the conversation, as the deployment names it.
+     */
+    modelType: string;
+    /**
+     * The rid of the workflow the conversation is about, when it starts with one.
+     */
+    workflow?: Rid;
+};
+
+/**
+ * What a request that failed is answered with, whatever its status.
+ */
+export type Error = {
+    /**
+     * A short, stable word for what went wrong, for code to read, such as `not_found`.
+     */
+    code: string;
+    /**
+     * What went wrong, for a person to read.
+     */
+    message: string;
+};
+
+/**
+ * What to give a user on a resource.
+ */
+export type GrantAccess = {
+    privilege: Privilege;
+};
+
+/**
+ * A kind as a path names it: its plural.
+ */
+export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations';
+
+/**
+ * One message of a conversation.
+ */
+export type Message = {
+    /**
+     * The message's place in its conversation, starting at 1.
+     */
+    seq: number;
+    role: MessageRole;
+    /**
+     * The content, in the AI SDK's own shape for a message of its role (text, or a list of parts), stored as it is.
+     */
+    content: unknown;
+    /**
+     * The user who sent the message, for one a person sent.
+     */
+    sender?: UserRef;
+    /**
+     * When the message was appended.
+     */
+    creationTime: string;
+    /**
+     * What is kept beside the content, such as what the model's answer used.
+     */
+    meta?: {
+        [key: string]: unknown;
+    };
+};
+
+/**
+ * Messages of a conversation, in their order.
+ */
+export type MessagePage = {
+    items: Array<Message>;
+    /**
+     * The seq of the conversation's last message, 0 while it holds none: a reader who has it has read them all.
+     */
+    lastSeq: number;
+};
+
+/**
+ * Who a message is from, as the AI SDK names the roles.
+ */
+export type MessageRole = 'system' | 'user' | 'assistant' | 'tool';
+
+/**
+ * A message to append.
+ */
+export type NewMessage = {
+    role: MessageRole;
+    /**
+     * The content, in the AI SDK's own shape for a message of its role, stored as it is.
+     */
+    content: unknown;
+    /**
+     * What to keep beside the content.
+     */
+    meta?: {
+        [key: string]: unknown;
+    };
+};
+
+/**
+ * What a resource's access list gives a user: to read it, or to read and change it.
+ */
+export type Privilege = 'READ' | 'WRITE';
+
+/**
+ * A resource that a conversation read.
+ */
+export type ReadResource = {
+    resource: Resource;
+    /**
+     * The version it read, where it read one.
+     */
+    vno?: Vno;
+};
+
+/**
+ * A resource that a conversation read, to record.
+ */
+export type RecordRead = {
+    rid: Rid;
+    /**
+     * The version it read, where it read one.
+     */
+    vno?: Vno;
+};
+
+/**
+ * A resource of any kind, with what every kind has in common, as the caller sees it.
+ */
+export type Resource = {
+    rid: Rid;
+    kind: ResourceKind;
+    name: string;
+    description?: string;
+    /**
+     * When the resource was made.
+     */
+    creationTime: string;
+    /**
+     * The user who made the resource, where that is recorded.
+     */
+    createdBy?: UserRef;
+    /**
+     * The user who owns the resource.
+     */
+    owner: UserRef;
+    /**
+     * Whether every signed-in user may read the resource.
+     */
+    isPublic: boolean;
+    /**
+     * The conversation that made the resource, for a resource made in one.
+     */
+    createdIn?: ResourceRef;
+    /**
+     * The caller's own level on the resource.
+     */
+    accessLevel: AccessLevel;
+    /**
+     * The conversation that gives the caller their level, when it comes through one: the resource was made in that conversation, which is shared with the caller.
+     */
+    sharedThrough?: ResourceRef;
+};
+
+/**
+ * The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
+ */
+export type ResourceKind = 'workflow' | 'dataset' | 'model' | 'computing-unit' | 'warehouse' | 'environment' | 'execution' | 'conversation';
+
+/**
+ * One page of a list.
+ */
+export type ResourcePage = {
+    items: Array<Resource>;
+    /**
+     * Where the next page starts, to send back as `cursor`. Absent on the last page.
+     */
+    nextCursor?: string;
+};
+
+/**
+ * A resource by its rid, with its kind and its name: enough to show it and to link to it.
+ */
+export type ResourceRef = {
+    rid: Rid;
+    kind: ResourceKind;
+    name: string;
+};
+
+/**
+ * The id of a resource. One sequence numbers the resources of every kind, so a rid names one resource whatever its kind.
+ */
+export type Rid = number;
+
+/**
+ * The id of a user.
+ */
+export type Uid = number;
+
+/**
+ * What of a conversation to change. A field that is left out stays as it is.
+ */
+export type UpdateConversation = {
+    name?: string;
+    description?: string;
+    /**
+     * Whether every signed-in user may read the conversation.
+     */
+    isPublic?: boolean;
+    /**
+     * The rid of the workflow the conversation is about.
+     */
+    workflow?: Rid;
+};
+
+/**
+ * What of a resource to change. A field that is left out stays as it is.
+ */
+export type UpdateResource = {
+    name?: string;
+    description?: string;
+    /**
+     * Whether every signed-in user may read the resource.
+     */
+    isPublic?: boolean;
+};
+
+/**
+ * A user, as much as another user may see of them.
+ */
+export type UserRef = {
+    uid: Uid;
+    /**
+     * The name the user goes by.
+     */
+    name: string;
+    email?: string;
+};
+
+/**
+ * A version of a resource: a state of it that was kept, read again by its number.
+ */
+export type Version = {
+    rid: Rid;
+    vno: Vno;
+    /**
+     * When the version was made.
+     */
+    creationTime: string;
+    /**
+     * The name the version was given, where it has one.
+     */
+    name?: string;
+};
+
+/**
+ * The versions of a resource, newest first.
+ */
+export type VersionPage = {
+    items: Array<Version>;
+};
+
+/**
+ * The number of a version within its resource, starting at 1.
+ */
+export type Vno = number;
+
+/**
+ * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+ */
+export type ConversationContext = Rid;
+
+/**
+ * The rid of the conversation.
+ */
+export type ConversationPath = Rid;
+
+/**
+ * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+ */
+export type KindPath = KindPlural;
+
+/**
+ * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
+ */
+export type PagingCursor = string;
+
+/**
+ * The most items to answer with.
+ */
+export type PagingLimit = number;
+
+/**
+ * Only what one conversation made: the rid of that conversation.
+ */
+export type ResourceFilterCreatedIn = Rid;
+
+/**
+ * Words to look for in the names and the descriptions.
+ */
+export type ResourceFilterQ = string;
+
+/**
+ * True for only what others shared with the caller: what the caller may read and does not own.
+ */
+export type ResourceFilterShared = boolean;
+
+/**
+ * The rid of the resource.
+ */
+export type ResourcePathRid = Rid;
+
+/**
+ * The uid of the user. `find_user` finds it from an email address.
+ */
+export type UserPath = Uid;
+
+export type EvaluateAccessData = {
+    body: AccessCheck;
+    path?: never;
+    query?: never;
+    url: '/v1/access/evaluation';
+};
+
+export type EvaluateAccessErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type EvaluateAccessError = EvaluateAccessErrors[keyof EvaluateAccessErrors];
+
+export type EvaluateAccessResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: AccessDecision;
+};
+
+export type EvaluateAccessResponse = EvaluateAccessResponses[keyof EvaluateAccessResponses];
+
+export type ListConversationsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Only the conversations about one workflow: the rid of that workflow.
+         */
+        workflow?: Rid;
+        /**
+         * The most items to answer with.
+         */
+        limit?: number;
+        /**
+         * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
+         */
+        cursor?: string;
+    };
+    url: '/v1/conversations';
+};
+
+export type ListConversationsErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListConversationsError = ListConversationsErrors[keyof ListConversationsErrors];
+
+export type ListConversationsResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ConversationPage;
+};
+
+export type ListConversationsResponse = ListConversationsResponses[keyof ListConversationsResponses];
+
+export type CreateConversationData = {
+    body: CreateConversation;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/conversations';
+};
+
+export type CreateConversationErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type CreateConversationError = CreateConversationErrors[keyof CreateConversationErrors];
+
+export type CreateConversationResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Conversation;
+};
+
+export type CreateConversationResponse = CreateConversationResponses[keyof CreateConversationResponses];
+
+export type DeleteConversationData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the conversation.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/conversations/{rid}';
+};
+
+export type DeleteConversationErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type DeleteConversationError = DeleteConversationErrors[keyof DeleteConversationErrors];
+
+export type DeleteConversationResponses = {
+    /**
+     * There is no content to send for this request, but the headers may be useful.
+     */
+    204: void;
+};
+
+export type DeleteConversationResponse = DeleteConversationResponses[keyof DeleteConversationResponses];
+
+export type GetConversationData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the conversation.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/conversations/{rid}';
+};
+
+export type GetConversationErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetConversationError = GetConversationErrors[keyof GetConversationErrors];
+
+export type GetConversationResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Conversation;
+};
+
+export type GetConversationResponse = GetConversationResponses[keyof GetConversationResponses];
+
+export type UpdateConversationData = {
+    body: UpdateConversation;
+    path: {
+        /**
+         * The rid of the conversation.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/conversations/{rid}';
+};
+
+export type UpdateConversationErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type UpdateConversationError = UpdateConversationErrors[keyof UpdateConversationErrors];
+
+export type UpdateConversationResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Conversation;
+};
+
+export type UpdateConversationResponse = UpdateConversationResponses[keyof UpdateConversationResponses];
+
+export type ListMessagesData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the conversation.
+         */
+        rid: Rid;
+    };
+    query?: {
+        /**
+         * Only the messages after this seq. Left out for all of them.
+         */
+        after?: number;
+        /**
+         * The most messages to answer with.
+         */
+        limit?: number;
+    };
+    url: '/v1/conversations/{rid}/messages';
+};
+
+export type ListMessagesErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListMessagesError = ListMessagesErrors[keyof ListMessagesErrors];
+
+export type ListMessagesResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: MessagePage;
+};
+
+export type ListMessagesResponse = ListMessagesResponses[keyof ListMessagesResponses];
+
+export type AppendMessagesData = {
+    body: AppendMessages;
+    path: {
+        /**
+         * The rid of the conversation.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/conversations/{rid}/messages';
+};
+
+export type AppendMessagesErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type AppendMessagesError = AppendMessagesErrors[keyof AppendMessagesErrors];
+
+export type AppendMessagesResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: MessagePage;
+};
+
+export type AppendMessagesResponse = AppendMessagesResponses[keyof AppendMessagesResponses];
+
+export type RecordReadData = {
+    body: RecordRead;
+    path: {
+        /**
+         * The rid of the conversation.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/conversations/{rid}/reads';
+};
+
+export type RecordReadErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type RecordReadError = RecordReadErrors[keyof RecordReadErrors];
+
+export type RecordReadResponses = {
+    /**
+     * There is no content to send for this request, but the headers may be useful.
+     */
+    204: void;
+};
+
+export type RecordReadResponse = RecordReadResponses[keyof RecordReadResponses];
+
+export type GetConversationResourcesData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the conversation.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/conversations/{rid}/resources';
+};
+
+export type GetConversationResourcesErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetConversationResourcesError = GetConversationResourcesErrors[keyof GetConversationResourcesErrors];
+
+export type GetConversationResourcesResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ConversationResources;
+};
+
+export type GetConversationResourcesResponse = GetConversationResourcesResponses[keyof GetConversationResourcesResponses];
+
+export type SearchResourcesData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Only resources of one kind.
+         */
+        kind?: ResourceKind;
+        /**
+         * Words to look for in the names and the descriptions.
+         */
+        q?: string;
+        /**
+         * True for only what others shared with the caller: what the caller may read and does not own.
+         */
+        shared?: boolean;
+        /**
+         * Only what one conversation made: the rid of that conversation.
+         */
+        createdIn?: Rid;
+        /**
+         * The most items to answer with.
+         */
+        limit?: number;
+        /**
+         * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
+         */
+        cursor?: string;
+    };
+    url: '/v1/resources';
+};
+
+export type SearchResourcesErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type SearchResourcesError = SearchResourcesErrors[keyof SearchResourcesErrors];
+
+export type SearchResourcesResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ResourcePage;
+};
+
+export type SearchResourcesResponse = SearchResourcesResponses[keyof SearchResourcesResponses];
+
+export type GetResourceData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/resources/{rid}';
+};
+
+export type GetResourceErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetResourceError = GetResourceErrors[keyof GetResourceErrors];
+
+export type GetResourceResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Resource;
+};
+
+export type GetResourceResponse = GetResourceResponses[keyof GetResourceResponses];
+
+export type FindUserData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * The user's email address, in full.
+         */
+        email: string;
+    };
+    url: '/v1/users';
+};
+
+export type FindUserErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type FindUserError = FindUserErrors[keyof FindUserErrors];
+
+export type FindUserResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: UserRef;
+};
+
+export type FindUserResponse = FindUserResponses[keyof FindUserResponses];
+
+export type GetCurrentUserData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/users/me';
+};
+
+export type GetCurrentUserErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetCurrentUserError = GetCurrentUserErrors[keyof GetCurrentUserErrors];
+
+export type GetCurrentUserResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: UserRef;
+};
+
+export type GetCurrentUserResponse = GetCurrentUserResponses[keyof GetCurrentUserResponses];
+
+export type ListResourcesData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+    };
+    query?: {
+        /**
+         * Words to look for in the names and the descriptions.
+         */
+        q?: string;
+        /**
+         * True for only what others shared with the caller: what the caller may read and does not own.
+         */
+        shared?: boolean;
+        /**
+         * Only what one conversation made: the rid of that conversation.
+         */
+        createdIn?: Rid;
+        /**
+         * The most items to answer with.
+         */
+        limit?: number;
+        /**
+         * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
+         */
+        cursor?: string;
+    };
+    url: '/v1/{kind}';
+};
+
+export type ListResourcesErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListResourcesError = ListResourcesErrors[keyof ListResourcesErrors];
+
+export type ListResourcesResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ResourcePage;
+};
+
+export type ListResourcesResponse = ListResourcesResponses[keyof ListResourcesResponses];
+
+export type DeleteResourceData = {
+    body?: never;
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}';
+};
+
+export type DeleteResourceErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type DeleteResourceError = DeleteResourceErrors[keyof DeleteResourceErrors];
+
+export type DeleteResourceResponses = {
+    /**
+     * There is no content to send for this request, but the headers may be useful.
+     */
+    204: void;
+};
+
+export type DeleteResourceResponse = DeleteResourceResponses[keyof DeleteResourceResponses];
+
+export type GetResourceOfKindData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}';
+};
+
+export type GetResourceOfKindErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetResourceOfKindError = GetResourceOfKindErrors[keyof GetResourceOfKindErrors];
+
+export type GetResourceOfKindResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Resource;
+};
+
+export type GetResourceOfKindResponse = GetResourceOfKindResponses[keyof GetResourceOfKindResponses];
+
+export type UpdateResourceData = {
+    body: UpdateResource;
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}';
+};
+
+export type UpdateResourceErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type UpdateResourceError = UpdateResourceErrors[keyof UpdateResourceErrors];
+
+export type UpdateResourceResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Resource;
+};
+
+export type UpdateResourceResponse = UpdateResourceResponses[keyof UpdateResourceResponses];
+
+export type ListAccessData = {
+    body?: never;
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}/access';
+};
+
+export type ListAccessErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListAccessError = ListAccessErrors[keyof ListAccessErrors];
+
+export type ListAccessResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: AccessList;
+};
+
+export type ListAccessResponse = ListAccessResponses[keyof ListAccessResponses];
+
+export type RevokeAccessData = {
+    body?: never;
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+        /**
+         * The uid of the user. `find_user` finds it from an email address.
+         */
+        uid: Uid;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}/access/{uid}';
+};
+
+export type RevokeAccessErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type RevokeAccessError = RevokeAccessErrors[keyof RevokeAccessErrors];
+
+export type RevokeAccessResponses = {
+    /**
+     * There is no content to send for this request, but the headers may be useful.
+     */
+    204: void;
+};
+
+export type RevokeAccessResponse = RevokeAccessResponses[keyof RevokeAccessResponses];
+
+export type GrantAccessData = {
+    body: GrantAccess;
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+        /**
+         * The uid of the user. `find_user` finds it from an email address.
+         */
+        uid: Uid;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}/access/{uid}';
+};
+
+export type GrantAccessErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GrantAccessError = GrantAccessErrors[keyof GrantAccessErrors];
+
+export type GrantAccessResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: AccessEntry;
+};
+
+export type GrantAccessResponse = GrantAccessResponses[keyof GrantAccessResponses];
+
+export type ListVersionsData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}/versions';
+};
+
+export type ListVersionsErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListVersionsError = ListVersionsErrors[keyof ListVersionsErrors];
+
+export type ListVersionsResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: VersionPage;
+};
+
+export type ListVersionsResponse = ListVersionsResponses[keyof ListVersionsResponses];
+
+export type GetVersionData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+        /**
+         * The number of the version.
+         */
+        vno: Vno;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}/versions/{vno}';
+};
+
+export type GetVersionErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetVersionError = GetVersionErrors[keyof GetVersionErrors];
+
+export type GetVersionResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Version;
+};
+
+export type GetVersionResponse = GetVersionResponses[keyof GetVersionResponses];

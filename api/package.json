@@ -1,0 +1,28 @@
+{
+  "name": "@texera/api",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The Texera API contract: its TypeSpec source, and the generators of everything derived from it",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "generate": "bun run scripts/generate.ts",
+    "check-drift": "bun run scripts/generate.ts --check",
+    "test": "bun test",
+    "format": "tsp format \"**/*.tsp\"",
+    "format:check": "tsp format --check \"**/*.tsp\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@hey-api/openapi-ts": "0.99.0",
+    "@openapitools/openapi-generator-cli": "2.44.0",
+    "@types/bun": "1.4.4",
+    "@typespec/compiler": "1.17.0",
+    "@typespec/http": "1.17.0",
+    "@typespec/openapi": "1.17.0",
+    "@typespec/openapi3": "1.17.0",
+    "@typespec/rest": "0.87.0",
+    "typescript": "5.9.3"
+  },
+  "packageManager": "bun@1.3.14"
+}

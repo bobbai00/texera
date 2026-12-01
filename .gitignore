@@ -35,6 +35,11 @@ catalog/
 plan/
 plan_files/
 query-results/
+# The resource catalog's sources are in folders named after their package (org.apache.texera.catalog),
+# which are not that data folder.
+!resource-catalog-service/src/**/catalog/
+# Nor is the catalog's part of the API contract.
+!api/catalog/
 
 # Ignoring Mac OSX specific files
 .DS_Store

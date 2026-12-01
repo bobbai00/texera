@@ -1,0 +1,1211 @@
+# Generated from the Texera API contract (api/) by tsp compile. Do not edit.
+openapi: 3.0.0
+info:
+  title: Texera API
+  version: 1.0.0
+tags:
+  - name: Resources
+  - name: Access
+  - name: Users
+  - name: Conversations
+paths:
+  /v1/access/evaluation:
+    post:
+      operationId: evaluateAccess
+      description: Check the caller's access to one resource, for a service that must decide before it serves them.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessDecision'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Access
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccessCheck'
+      x-texera-permission: self
+  /v1/conversations:
+    post:
+      operationId: createConversation
+      description: Start a conversation, which the caller owns.
+      parameters:
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Conversations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConversation'
+      x-texera-permission: self
+    get:
+      operationId: listConversations
+      description: List the conversations the caller may read, the one with the newest activity first.
+      parameters:
+        - name: workflow
+          in: query
+          required: false
+          description: 'Only the conversations about one workflow: the rid of that workflow.'
+          schema:
+            $ref: '#/components/schemas/Rid'
+          explode: false
+        - $ref: '#/components/parameters/Paging.limit'
+        - $ref: '#/components/parameters/Paging.cursor'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationPage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Conversations
+      x-texera-permission: list
+  /v1/conversations/{rid}:
+    get:
+      operationId: getConversation
+      description: Read one conversation.
+      parameters:
+        - $ref: '#/components/parameters/ConversationPath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Conversations
+      x-texera-permission: read
+    patch:
+      operationId: updateConversation
+      description: 'Change a conversation: its name, its description, whether it is public, the workflow it is about.'
+      parameters:
+        - $ref: '#/components/parameters/ConversationPath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Conversations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateConversation'
+      x-texera-permission: write
+    delete:
+      operationId: deleteConversation
+      description: Delete a conversation, with its messages.
+      parameters:
+        - $ref: '#/components/parameters/ConversationPath'
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Conversations
+      x-texera-permission: own
+  /v1/conversations/{rid}/messages:
+    get:
+      operationId: listMessages
+      description: Read the messages of a conversation, in their order.
+      parameters:
+        - $ref: '#/components/parameters/ConversationPath'
+        - name: after
+          in: query
+          required: false
+          description: Only the messages after this seq. Left out for all of them.
+          schema:
+            type: integer
+            format: int32
+          explode: false
+        - name: limit
+          in: query
+          required: false
+          description: The most messages to answer with.
+          schema:
+            type: integer
+            format: int32
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Conversations
+      x-texera-permission: read
+    post:
+      operationId: appendMessages
+      description: Append messages to a conversation. The answer holds only the messages appended, as they were stored.
+      parameters:
+        - $ref: '#/components/parameters/ConversationPath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Conversations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppendMessages'
+      x-texera-permission: write
+  /v1/conversations/{rid}/reads:
+    post:
+      operationId: recordRead
+      description: Record that a conversation read a resource.
+      parameters:
+        - $ref: '#/components/parameters/ConversationPath'
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Conversations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordRead'
+      x-texera-permission: write
+  /v1/conversations/{rid}/resources:
+    get:
+      operationId: getConversationResources
+      description: Read what a conversation made and what it read.
+      parameters:
+        - $ref: '#/components/parameters/ConversationPath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationResources'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Conversations
+      x-mcp:
+        tool: get_conversation_resources
+        description: What a chat made and what it read.
+        readOnlyHint: true
+      x-texera-permission: read
+  /v1/resources:
+    get:
+      operationId: searchResources
+      description: Search the resources the caller may read, across kinds.
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: Only resources of one kind.
+          schema:
+            $ref: '#/components/schemas/ResourceKind'
+          explode: false
+        - $ref: '#/components/parameters/ResourceFilter.q'
+        - $ref: '#/components/parameters/ResourceFilter.shared'
+        - $ref: '#/components/parameters/ResourceFilter.createdIn'
+        - $ref: '#/components/parameters/Paging.limit'
+        - $ref: '#/components/parameters/Paging.cursor'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourcePage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      x-mcp:
+        tool: search_resources
+        description: 'Search the resources the caller can read, across kinds: workflows, datasets, models, computing units, conversations.'
+        readOnlyHint: true
+      x-texera-permission: list
+  /v1/resources/{rid}:
+    get:
+      operationId: getResource
+      description: Read one resource of any kind, by its rid alone.
+      parameters:
+        - name: rid
+          in: path
+          required: true
+          description: The rid of the resource.
+          schema:
+            $ref: '#/components/schemas/Rid'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resource'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      x-mcp:
+        tool: get_resource
+        description: 'Get one resource by its rid: its kind, name, description and owner, whether it is public, the conversation that made it, and what the caller may do with it.'
+        readOnlyHint: true
+      x-texera-permission: read
+  /v1/users:
+    get:
+      operationId: findUser
+      description: Find the user who has an email address. Not found when no user has it.
+      parameters:
+        - name: email
+          in: query
+          required: true
+          description: The user's email address, in full.
+          schema:
+            type: string
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserRef'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Users
+      x-mcp:
+        tool: find_user
+        description: Find a user by their exact email address, to share a resource with them.
+        readOnlyHint: true
+      x-texera-permission: self
+  /v1/users/me:
+    get:
+      operationId: getCurrentUser
+      description: Read who the caller is.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserRef'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Users
+      x-texera-permission: self
+  /v1/{kind}:
+    get:
+      operationId: listResources
+      description: List the resources of one kind that the caller may read.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourceFilter.q'
+        - $ref: '#/components/parameters/ResourceFilter.shared'
+        - $ref: '#/components/parameters/ResourceFilter.createdIn'
+        - $ref: '#/components/parameters/Paging.limit'
+        - $ref: '#/components/parameters/Paging.cursor'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourcePage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      x-texera-permission: list
+  /v1/{kind}/{rid}:
+    get:
+      operationId: getResourceOfKind
+      description: Read one resource under its kind. Not found when the rid is of another kind.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resource'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      x-texera-permission: read
+    patch:
+      operationId: updateResource
+      description: 'Change what every kind has in common: the name, the description, whether it is public.'
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resource'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateResource'
+      x-texera-permission: write
+    delete:
+      operationId: deleteResource
+      description: Delete a resource.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      x-texera-permission: own
+  /v1/{kind}/{rid}/access:
+    get:
+      operationId: listAccess
+      description: Read who a resource is shared with.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessList'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Access
+      x-mcp:
+        tool: list_access
+        description: 'List who can reach a resource: its owner, whether it is public, and each user it is shared with and whether they may read or write.'
+        readOnlyHint: true
+      x-texera-permission: read
+  /v1/{kind}/{rid}/access/{uid}:
+    put:
+      operationId: grantAccess
+      description: Share a resource with a user, or change what they were given.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+        - $ref: '#/components/parameters/UserPath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessEntry'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Access
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantAccess'
+      x-mcp:
+        tool: share_resource
+        description: "Share a resource with a user: give them READ, to read it, or WRITE, to read and change it. Find the user's uid with find_user."
+        readOnlyHint: false
+        destructiveHint: false
+        idempotentHint: true
+      x-texera-permission: write
+    delete:
+      operationId: revokeAccess
+      description: Stop sharing a resource with a user. Write to take back someone else's access; read is enough to give up your own.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+        - $ref: '#/components/parameters/UserPath'
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Access
+      x-mcp:
+        tool: unshare_resource
+        description: 'Stop sharing a resource with a user: they lose what they were given on it.'
+        readOnlyHint: false
+        destructiveHint: true
+        idempotentHint: true
+      x-texera-permission: read
+  /v1/{kind}/{rid}/versions:
+    get:
+      operationId: listVersions
+      description: List the versions of a resource, newest first. A resource of a kind that keeps no versions has none.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionPage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      x-mcp:
+        tool: list_versions
+        description: List the versions of a workflow, a dataset or a model, newest first, each with its number, when it was made and its name.
+        readOnlyHint: true
+      x-texera-permission: read
+  /v1/{kind}/{rid}/versions/{vno}:
+    get:
+      operationId: getVersion
+      description: Read one version of a resource.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+        - name: vno
+          in: path
+          required: true
+          description: The number of the version.
+          schema:
+            $ref: '#/components/schemas/Vno'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Version'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      x-texera-permission: read
+security:
+  - BearerAuth: []
+components:
+  parameters:
+    ConversationContext:
+      name: Texera-Conversation
+      in: header
+      required: false
+      description: 'The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.'
+      schema:
+        $ref: '#/components/schemas/Rid'
+    ConversationPath:
+      name: rid
+      in: path
+      required: true
+      description: The rid of the conversation.
+      schema:
+        $ref: '#/components/schemas/Rid'
+    KindPath:
+      name: kind
+      in: path
+      required: true
+      description: 'The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.'
+      schema:
+        $ref: '#/components/schemas/KindPlural'
+    Paging.cursor:
+      name: cursor
+      in: query
+      required: false
+      description: 'Where the page starts: the `nextCursor` of the page before it. Left out for the first page.'
+      schema:
+        type: string
+      explode: false
+    Paging.limit:
+      name: limit
+      in: query
+      required: false
+      description: The most items to answer with.
+      schema:
+        type: integer
+        format: int32
+      explode: false
+    ResourceFilter.createdIn:
+      name: createdIn
+      in: query
+      required: false
+      description: 'Only what one conversation made: the rid of that conversation.'
+      schema:
+        $ref: '#/components/schemas/Rid'
+      explode: false
+    ResourceFilter.q:
+      name: q
+      in: query
+      required: false
+      description: Words to look for in the names and the descriptions.
+      schema:
+        type: string
+      explode: false
+    ResourceFilter.shared:
+      name: shared
+      in: query
+      required: false
+      description: 'True for only what others shared with the caller: what the caller may read and does not own.'
+      schema:
+        type: boolean
+      explode: false
+    ResourcePath.rid:
+      name: rid
+      in: path
+      required: true
+      description: The rid of the resource.
+      schema:
+        $ref: '#/components/schemas/Rid'
+    UserPath:
+      name: uid
+      in: path
+      required: true
+      description: The uid of the user. `find_user` finds it from an email address.
+      schema:
+        $ref: '#/components/schemas/Uid'
+  schemas:
+    AccessCheck:
+      type: object
+      required:
+        - rid
+        - level
+      properties:
+        rid:
+          $ref: '#/components/schemas/Rid'
+        level:
+          allOf:
+            - $ref: '#/components/schemas/AccessLevel'
+          description: The level asked about.
+      description: "A question about the caller's access: do they hold at least this level on this resource?"
+    AccessDecision:
+      type: object
+      required:
+        - decision
+        - level
+      properties:
+        decision:
+          type: boolean
+          description: Whether the caller holds at least the level asked about.
+        level:
+          allOf:
+            - $ref: '#/components/schemas/AccessLevel'
+          description: The level the caller does hold.
+      description: The answer to an access check.
+    AccessEntry:
+      type: object
+      required:
+        - user
+        - privilege
+      properties:
+        user:
+          $ref: '#/components/schemas/UserRef'
+        privilege:
+          $ref: '#/components/schemas/Privilege'
+      description: One user a resource is shared with, and what they were given.
+    AccessLevel:
+      type: string
+      enum:
+        - NONE
+        - READ
+        - WRITE
+        - OWN
+      description: 'What a user may do with a resource. Each level includes the ones before it: with READ they read it, with WRITE they also change it and who it is shared with, and with OWN they also delete it.'
+    AccessList:
+      type: object
+      required:
+        - owner
+        - isPublic
+        - entries
+      properties:
+        owner:
+          $ref: '#/components/schemas/UserRef'
+        isPublic:
+          type: boolean
+          description: Whether every signed-in user may read the resource.
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccessEntry'
+          description: The users the resource is shared with.
+        follows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResourceRef'
+          description: 'For a conversation: the resources it made, which are shared with everyone the conversation is shared with.'
+        through:
+          allOf:
+            - $ref: '#/components/schemas/ResourceRef'
+          description: 'For a resource made in a conversation: that conversation, whose people reach the resource too.'
+      description: 'Who may reach a resource: its owner, everyone if it is public, and the users it is shared with.'
+    AppendMessages:
+      type: object
+      required:
+        - messages
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/NewMessage'
+        expectedLastSeq:
+          type: integer
+          format: int32
+          description: The seq of the last message the caller knows of, 0 for none. When given, the messages are appended only if it is still the conversation's last, and refused otherwise.
+      description: Messages to append to a conversation, in their order.
+    Conversation:
+      type: object
+      required:
+        - modelType
+        - messageCount
+      properties:
+        modelType:
+          type: string
+          description: The model that answers in the conversation, as the deployment names it.
+        workflow:
+          allOf:
+            - $ref: '#/components/schemas/ResourceRef'
+          description: The workflow the conversation is about, once it has one.
+        lastMessageTime:
+          type: string
+          format: date-time
+          description: When its last message was appended. Absent while it holds none.
+        messageCount:
+          type: integer
+          format: int32
+          description: How many messages it holds.
+      allOf:
+        - $ref: '#/components/schemas/Resource'
+      description: 'A conversation with the agent: a resource with what a chat adds to one.'
+    ConversationPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Conversation'
+        nextCursor:
+          type: string
+          description: Where the next page starts, to send back as `cursor`. Absent on the last page.
+      description: One page of a list.
+    ConversationResources:
+      type: object
+      required:
+        - created
+        - read
+      properties:
+        created:
+          type: array
+          items:
+            $ref: '#/components/schemas/Resource'
+          description: The resources made in the conversation.
+        read:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReadResource'
+          description: The resources the conversation read.
+      description: What a conversation made and what it read.
+    CreateConversation:
+      type: object
+      required:
+        - modelType
+      properties:
+        name:
+          type: string
+          description: What to call it. Left out, the service names it.
+        modelType:
+          type: string
+          description: The model that answers in the conversation, as the deployment names it.
+        workflow:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The rid of the workflow the conversation is about, when it starts with one.
+      description: A conversation to start.
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: A short, stable word for what went wrong, for code to read, such as `not_found`.
+        message:
+          type: string
+          description: What went wrong, for a person to read.
+      description: What a request that failed is answered with, whatever its status.
+    GrantAccess:
+      type: object
+      required:
+        - privilege
+      properties:
+        privilege:
+          $ref: '#/components/schemas/Privilege'
+      description: What to give a user on a resource.
+    KindPlural:
+      type: string
+      enum:
+        - workflows
+        - datasets
+        - models
+        - computing-units
+        - warehouses
+        - environments
+        - executions
+        - conversations
+      description: 'A kind as a path names it: its plural.'
+    Message:
+      type: object
+      required:
+        - seq
+        - role
+        - content
+        - creationTime
+      properties:
+        seq:
+          type: integer
+          format: int32
+          description: The message's place in its conversation, starting at 1.
+        role:
+          $ref: '#/components/schemas/MessageRole'
+        content:
+          description: The content, in the AI SDK's own shape for a message of its role (text, or a list of parts), stored as it is.
+        sender:
+          allOf:
+            - $ref: '#/components/schemas/UserRef'
+          description: The user who sent the message, for one a person sent.
+        creationTime:
+          type: string
+          format: date-time
+          description: When the message was appended.
+        meta:
+          type: object
+          additionalProperties: {}
+          description: What is kept beside the content, such as what the model's answer used.
+      description: One message of a conversation.
+    MessagePage:
+      type: object
+      required:
+        - items
+        - lastSeq
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        lastSeq:
+          type: integer
+          format: int32
+          description: "The seq of the conversation's last message, 0 while it holds none: a reader who has it has read them all."
+      description: Messages of a conversation, in their order.
+    MessageRole:
+      type: string
+      enum:
+        - system
+        - user
+        - assistant
+        - tool
+      description: Who a message is from, as the AI SDK names the roles.
+    NewMessage:
+      type: object
+      required:
+        - role
+        - content
+      properties:
+        role:
+          $ref: '#/components/schemas/MessageRole'
+        content:
+          description: The content, in the AI SDK's own shape for a message of its role, stored as it is.
+        meta:
+          type: object
+          additionalProperties: {}
+          description: What to keep beside the content.
+      description: A message to append.
+    Privilege:
+      type: string
+      enum:
+        - READ
+        - WRITE
+      description: "What a resource's access list gives a user: to read it, or to read and change it."
+    ReadResource:
+      type: object
+      required:
+        - resource
+      properties:
+        resource:
+          $ref: '#/components/schemas/Resource'
+        vno:
+          allOf:
+            - $ref: '#/components/schemas/Vno'
+          description: The version it read, where it read one.
+      description: A resource that a conversation read.
+    RecordRead:
+      type: object
+      required:
+        - rid
+      properties:
+        rid:
+          $ref: '#/components/schemas/Rid'
+        vno:
+          allOf:
+            - $ref: '#/components/schemas/Vno'
+          description: The version it read, where it read one.
+      description: A resource that a conversation read, to record.
+    Resource:
+      type: object
+      required:
+        - rid
+        - kind
+        - name
+        - creationTime
+        - owner
+        - isPublic
+        - accessLevel
+      properties:
+        rid:
+          $ref: '#/components/schemas/Rid'
+        kind:
+          $ref: '#/components/schemas/ResourceKind'
+        name:
+          type: string
+        description:
+          type: string
+        creationTime:
+          type: string
+          format: date-time
+          description: When the resource was made.
+        createdBy:
+          allOf:
+            - $ref: '#/components/schemas/UserRef'
+          description: The user who made the resource, where that is recorded.
+        owner:
+          allOf:
+            - $ref: '#/components/schemas/UserRef'
+          description: The user who owns the resource.
+        isPublic:
+          type: boolean
+          description: Whether every signed-in user may read the resource.
+        createdIn:
+          allOf:
+            - $ref: '#/components/schemas/ResourceRef'
+          description: The conversation that made the resource, for a resource made in one.
+        accessLevel:
+          allOf:
+            - $ref: '#/components/schemas/AccessLevel'
+          description: The caller's own level on the resource.
+        sharedThrough:
+          allOf:
+            - $ref: '#/components/schemas/ResourceRef'
+          description: 'The conversation that gives the caller their level, when it comes through one: the resource was made in that conversation, which is shared with the caller.'
+      description: A resource of any kind, with what every kind has in common, as the caller sees it.
+    ResourceKind:
+      type: string
+      enum:
+        - workflow
+        - dataset
+        - model
+        - computing-unit
+        - warehouse
+        - environment
+        - execution
+        - conversation
+      description: The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
+      x-texera-kind:
+        - kind: workflow
+          plural: workflows
+          versioned: true
+        - kind: dataset
+          plural: datasets
+          versioned: true
+        - kind: model
+          plural: models
+          versioned: true
+        - kind: computing-unit
+          plural: computing-units
+          versioned: false
+        - kind: warehouse
+          plural: warehouses
+          versioned: false
+        - kind: environment
+          plural: environments
+          versioned: false
+        - kind: execution
+          plural: executions
+          versioned: false
+        - kind: conversation
+          plural: conversations
+          versioned: false
+    ResourcePage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Resource'
+        nextCursor:
+          type: string
+          description: Where the next page starts, to send back as `cursor`. Absent on the last page.
+      description: One page of a list.
+    ResourceRef:
+      type: object
+      required:
+        - rid
+        - kind
+        - name
+      properties:
+        rid:
+          $ref: '#/components/schemas/Rid'
+        kind:
+          $ref: '#/components/schemas/ResourceKind'
+        name:
+          type: string
+      description: 'A resource by its rid, with its kind and its name: enough to show it and to link to it.'
+    Rid:
+      type: integer
+      format: int32
+      description: The id of a resource. One sequence numbers the resources of every kind, so a rid names one resource whatever its kind.
+    Uid:
+      type: integer
+      format: int32
+      description: The id of a user.
+    UpdateConversation:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        isPublic:
+          type: boolean
+          description: Whether every signed-in user may read the conversation.
+        workflow:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The rid of the workflow the conversation is about.
+      description: What of a conversation to change. A field that is left out stays as it is.
+    UpdateResource:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        isPublic:
+          type: boolean
+          description: Whether every signed-in user may read the resource.
+      description: What of a resource to change. A field that is left out stays as it is.
+    UserRef:
+      type: object
+      required:
+        - uid
+        - name
+      properties:
+        uid:
+          $ref: '#/components/schemas/Uid'
+        name:
+          type: string
+          description: The name the user goes by.
+        email:
+          type: string
+      description: A user, as much as another user may see of them.
+    Version:
+      type: object
+      required:
+        - rid
+        - vno
+        - creationTime
+      properties:
+        rid:
+          $ref: '#/components/schemas/Rid'
+        vno:
+          $ref: '#/components/schemas/Vno'
+        creationTime:
+          type: string
+          format: date-time
+          description: When the version was made.
+        name:
+          type: string
+          description: The name the version was given, where it has one.
+      description: 'A version of a resource: a state of it that was kept, read again by its number.'
+    VersionPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Version'
+      description: The versions of a resource, newest first.
+    Vno:
+      type: integer
+      format: int32
+      description: The number of a version within its resource, starting at 1.
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: Bearer
+servers:
+  - url: /api
+    description: Where every Texera service mounts the API.
+    variables: {}

@@ -43,7 +43,8 @@ function restrictedImports(message, group) {
 }
 
 export default defineConfig([
-  // Generated code is kept as its generator writes it: the route tree, and the shadcn/ui components.
+  // Generated code is kept as its generator writes it: the route tree, the shadcn/ui components, and the client of
+  // the Texera API (api/).
   globalIgnores([
     "dist",
     "storybook-static",
@@ -52,6 +53,7 @@ export default defineConfig([
     "playwright-report",
     "src/routeTree.gen.ts",
     "src/components/ui",
+    "src/components/resource/gen",
   ]),
   {
     files: ["**/*.{ts,tsx}"],

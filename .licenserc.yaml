@@ -60,6 +60,13 @@ header:
     - 'frontend/src/app/common/formly/null.type.ts'
     # shadcn/ui components, kept as its CLI generates them (MIT License) - see LICENSE file for attribution
     - 'frontend-react/src/components/ui/**'
+    # Generated from the Texera API contract (api/) by `bun run generate`, and kept as the generators
+    # write them: each file says in its first line that it is generated.
+    - 'api/gen/**'
+    - 'resource-catalog-service/src/gen/**'
+    - 'frontend-react/src/components/resource/gen/**'
+    - 'agent-service/src/api/v1/gen/**'
+    - 'mcp-service/src/gen/**'
     # Apple trademark artwork, required by Apple for the Sign in with Apple button. An ASF header
     # here would assert Apache-2.0 over Apple's mark, which is why it is ignored rather than
     # headed - see LICENSE file for attribution.

@@ -42,6 +42,11 @@ ignore:
   - "amber/src/main/python/proto/**"
   - "frontend/src/app/common/type/proto/**"
   - "**/src_managed/**"          # sbt JOOQ / scalapb-generated sources
+  # Generated from the Texera API contract (api/): interfaces, models and clients.
+  - "resource-catalog-service/src/gen/**"
+  - "frontend-react/src/components/resource/gen/**"
+  - "agent-service/src/api/v1/gen/**"
+  - "mcp-service/src/gen/**"
   # Build / install output — never source-of-truth.
   - "**/target/**"
   - "frontend/dist/**"

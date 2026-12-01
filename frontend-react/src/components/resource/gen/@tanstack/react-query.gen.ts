@@ -1,0 +1,593 @@
+// Generated from the Texera API contract (api/) by @hey-api/openapi-ts. Do not edit.
+
+import { type InfiniteData, infiniteQueryOptions, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
+
+import { client } from '../client.gen';
+import { appendMessages, createConversation, deleteConversation, deleteResource, evaluateAccess, findUser, getConversation, getConversationResources, getCurrentUser, getResource, getResourceOfKind, getVersion, grantAccess, listAccess, listConversations, listMessages, listResources, listVersions, type Options, recordRead, revokeAccess, searchResources, updateConversation, updateResource } from '../sdk.gen';
+import type { AppendMessagesData, AppendMessagesError, AppendMessagesResponse, CreateConversationData, CreateConversationError, CreateConversationResponse, DeleteConversationData, DeleteConversationError, DeleteConversationResponse, DeleteResourceData, DeleteResourceError, DeleteResourceResponse, EvaluateAccessData, EvaluateAccessError, EvaluateAccessResponse, FindUserData, FindUserError, FindUserResponse, GetConversationData, GetConversationError, GetConversationResourcesData, GetConversationResourcesError, GetConversationResourcesResponse, GetConversationResponse, GetCurrentUserData, GetCurrentUserError, GetCurrentUserResponse, GetResourceData, GetResourceError, GetResourceOfKindData, GetResourceOfKindError, GetResourceOfKindResponse, GetResourceResponse, GetVersionData, GetVersionError, GetVersionResponse, GrantAccessData, GrantAccessError, GrantAccessResponse, ListAccessData, ListAccessError, ListAccessResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListMessagesData, ListMessagesError, ListMessagesResponse, ListResourcesData, ListResourcesError, ListResourcesResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, RecordReadData, RecordReadError, RecordReadResponse, RevokeAccessData, RevokeAccessError, RevokeAccessResponse, SearchResourcesData, SearchResourcesError, SearchResourcesResponse, UpdateConversationData, UpdateConversationError, UpdateConversationResponse, UpdateResourceData, UpdateResourceError, UpdateResourceResponse } from '../types.gen';
+
+/**
+ * Check the caller's access to one resource, for a service that must decide before it serves them.
+ */
+export const evaluateAccessMutation = (options?: Partial<Options<EvaluateAccessData>>): UseMutationOptions<EvaluateAccessResponse, EvaluateAccessError, Options<EvaluateAccessData>> => {
+    const mutationOptions: UseMutationOptions<EvaluateAccessResponse, EvaluateAccessError, Options<EvaluateAccessData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await evaluateAccess({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export type QueryKey<TOptions extends Options> = [
+    Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
+        _id: string;
+        _infinite?: boolean;
+        tags?: ReadonlyArray<string>;
+    }
+];
+
+const createQueryKey = <TOptions extends Options>(id: string, options?: TOptions, infinite?: boolean, tags?: ReadonlyArray<string>): [
+    QueryKey<TOptions>[0]
+] => {
+    const params: QueryKey<TOptions>[0] = { _id: id, baseUrl: options?.baseUrl || (options?.client ?? client).getConfig().baseUrl } as QueryKey<TOptions>[0];
+    if (infinite) {
+        params._infinite = infinite;
+    }
+    if (tags) {
+        params.tags = tags;
+    }
+    if (options?.body) {
+        params.body = options.body;
+    }
+    if (options?.headers) {
+        params.headers = options.headers;
+    }
+    if (options?.path) {
+        params.path = options.path;
+    }
+    if (options?.query) {
+        params.query = options.query;
+    }
+    return [params];
+};
+
+export const listConversationsQueryKey = (options?: Options<ListConversationsData>) => createQueryKey('listConversations', options);
+
+/**
+ * List the conversations the caller may read, the one with the newest activity first.
+ */
+export const listConversationsOptions = (options?: Options<ListConversationsData>) => queryOptions<ListConversationsResponse, ListConversationsError, ListConversationsResponse, ReturnType<typeof listConversationsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listConversations({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listConversationsQueryKey(options)
+});
+
+const createInfiniteParams = <K extends Pick<QueryKey<Options>[0], 'body' | 'headers' | 'path' | 'query'>>(queryKey: QueryKey<Options>, page: K) => {
+    const params = { ...queryKey[0] };
+    if (page.body) {
+        params.body = {
+            ...queryKey[0].body as any,
+            ...page.body as any
+        };
+    }
+    if (page.headers) {
+        params.headers = {
+            ...queryKey[0].headers,
+            ...page.headers
+        };
+    }
+    if (page.path) {
+        params.path = {
+            ...queryKey[0].path as any,
+            ...page.path as any
+        };
+    }
+    if (page.query) {
+        params.query = {
+            ...queryKey[0].query as any,
+            ...page.query as any
+        };
+    }
+    return params as unknown as typeof page;
+};
+
+export const listConversationsInfiniteQueryKey = (options?: Options<ListConversationsData>): QueryKey<Options<ListConversationsData>> => createQueryKey('listConversations', options, true);
+
+/**
+ * List the conversations the caller may read, the one with the newest activity first.
+ */
+export const listConversationsInfiniteOptions = (options?: Options<ListConversationsData>) => {
+    const opts = infiniteQueryOptions<ListConversationsResponse, ListConversationsError, InfiniteData<ListConversationsResponse>, QueryKey<Options<ListConversationsData>>, string | Pick<QueryKey<Options<ListConversationsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<ListConversationsData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await listConversations({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: listConversationsInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+/**
+ * Start a conversation, which the caller owns.
+ */
+export const createConversationMutation = (options?: Partial<Options<CreateConversationData>>): UseMutationOptions<CreateConversationResponse, CreateConversationError, Options<CreateConversationData>> => {
+    const mutationOptions: UseMutationOptions<CreateConversationResponse, CreateConversationError, Options<CreateConversationData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await createConversation({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Delete a conversation, with its messages.
+ */
+export const deleteConversationMutation = (options?: Partial<Options<DeleteConversationData>>): UseMutationOptions<DeleteConversationResponse, DeleteConversationError, Options<DeleteConversationData>> => {
+    const mutationOptions: UseMutationOptions<DeleteConversationResponse, DeleteConversationError, Options<DeleteConversationData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await deleteConversation({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const getConversationQueryKey = (options: Options<GetConversationData>) => createQueryKey('getConversation', options);
+
+/**
+ * Read one conversation.
+ */
+export const getConversationOptions = (options: Options<GetConversationData>) => queryOptions<GetConversationResponse, GetConversationError, GetConversationResponse, ReturnType<typeof getConversationQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getConversation({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getConversationQueryKey(options)
+});
+
+/**
+ * Change a conversation: its name, its description, whether it is public, the workflow it is about.
+ */
+export const updateConversationMutation = (options?: Partial<Options<UpdateConversationData>>): UseMutationOptions<UpdateConversationResponse, UpdateConversationError, Options<UpdateConversationData>> => {
+    const mutationOptions: UseMutationOptions<UpdateConversationResponse, UpdateConversationError, Options<UpdateConversationData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await updateConversation({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const listMessagesQueryKey = (options: Options<ListMessagesData>) => createQueryKey('listMessages', options);
+
+/**
+ * Read the messages of a conversation, in their order.
+ */
+export const listMessagesOptions = (options: Options<ListMessagesData>) => queryOptions<ListMessagesResponse, ListMessagesError, ListMessagesResponse, ReturnType<typeof listMessagesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listMessages({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listMessagesQueryKey(options)
+});
+
+export const listMessagesInfiniteQueryKey = (options: Options<ListMessagesData>): QueryKey<Options<ListMessagesData>> => createQueryKey('listMessages', options, true);
+
+/**
+ * Read the messages of a conversation, in their order.
+ */
+export const listMessagesInfiniteOptions = (options: Options<ListMessagesData>) => {
+    const opts = infiniteQueryOptions<ListMessagesResponse, ListMessagesError, InfiniteData<ListMessagesResponse>, QueryKey<Options<ListMessagesData>>, number | Pick<QueryKey<Options<ListMessagesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<ListMessagesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    after: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await listMessages({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: listMessagesInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+/**
+ * Append messages to a conversation. The answer holds only the messages appended, as they were stored.
+ */
+export const appendMessagesMutation = (options?: Partial<Options<AppendMessagesData>>): UseMutationOptions<AppendMessagesResponse, AppendMessagesError, Options<AppendMessagesData>> => {
+    const mutationOptions: UseMutationOptions<AppendMessagesResponse, AppendMessagesError, Options<AppendMessagesData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await appendMessages({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Record that a conversation read a resource.
+ */
+export const recordReadMutation = (options?: Partial<Options<RecordReadData>>): UseMutationOptions<RecordReadResponse, RecordReadError, Options<RecordReadData>> => {
+    const mutationOptions: UseMutationOptions<RecordReadResponse, RecordReadError, Options<RecordReadData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await recordRead({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const getConversationResourcesQueryKey = (options: Options<GetConversationResourcesData>) => createQueryKey('getConversationResources', options);
+
+/**
+ * Read what a conversation made and what it read.
+ */
+export const getConversationResourcesOptions = (options: Options<GetConversationResourcesData>) => queryOptions<GetConversationResourcesResponse, GetConversationResourcesError, GetConversationResourcesResponse, ReturnType<typeof getConversationResourcesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getConversationResources({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getConversationResourcesQueryKey(options)
+});
+
+export const searchResourcesQueryKey = (options?: Options<SearchResourcesData>) => createQueryKey('searchResources', options);
+
+/**
+ * Search the resources the caller may read, across kinds.
+ */
+export const searchResourcesOptions = (options?: Options<SearchResourcesData>) => queryOptions<SearchResourcesResponse, SearchResourcesError, SearchResourcesResponse, ReturnType<typeof searchResourcesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await searchResources({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: searchResourcesQueryKey(options)
+});
+
+export const searchResourcesInfiniteQueryKey = (options?: Options<SearchResourcesData>): QueryKey<Options<SearchResourcesData>> => createQueryKey('searchResources', options, true);
+
+/**
+ * Search the resources the caller may read, across kinds.
+ */
+export const searchResourcesInfiniteOptions = (options?: Options<SearchResourcesData>) => {
+    const opts = infiniteQueryOptions<SearchResourcesResponse, SearchResourcesError, InfiniteData<SearchResourcesResponse>, QueryKey<Options<SearchResourcesData>>, string | Pick<QueryKey<Options<SearchResourcesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<SearchResourcesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await searchResources({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: searchResourcesInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+export const getResourceQueryKey = (options: Options<GetResourceData>) => createQueryKey('getResource', options);
+
+/**
+ * Read one resource of any kind, by its rid alone.
+ */
+export const getResourceOptions = (options: Options<GetResourceData>) => queryOptions<GetResourceResponse, GetResourceError, GetResourceResponse, ReturnType<typeof getResourceQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getResource({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getResourceQueryKey(options)
+});
+
+export const findUserQueryKey = (options: Options<FindUserData>) => createQueryKey('findUser', options);
+
+/**
+ * Find the user who has an email address. Not found when no user has it.
+ */
+export const findUserOptions = (options: Options<FindUserData>) => queryOptions<FindUserResponse, FindUserError, FindUserResponse, ReturnType<typeof findUserQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await findUser({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: findUserQueryKey(options)
+});
+
+export const getCurrentUserQueryKey = (options?: Options<GetCurrentUserData>) => createQueryKey('getCurrentUser', options);
+
+/**
+ * Read who the caller is.
+ */
+export const getCurrentUserOptions = (options?: Options<GetCurrentUserData>) => queryOptions<GetCurrentUserResponse, GetCurrentUserError, GetCurrentUserResponse, ReturnType<typeof getCurrentUserQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getCurrentUser({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getCurrentUserQueryKey(options)
+});
+
+export const listResourcesQueryKey = (options: Options<ListResourcesData>) => createQueryKey('listResources', options);
+
+/**
+ * List the resources of one kind that the caller may read.
+ */
+export const listResourcesOptions = (options: Options<ListResourcesData>) => queryOptions<ListResourcesResponse, ListResourcesError, ListResourcesResponse, ReturnType<typeof listResourcesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listResources({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listResourcesQueryKey(options)
+});
+
+export const listResourcesInfiniteQueryKey = (options: Options<ListResourcesData>): QueryKey<Options<ListResourcesData>> => createQueryKey('listResources', options, true);
+
+/**
+ * List the resources of one kind that the caller may read.
+ */
+export const listResourcesInfiniteOptions = (options: Options<ListResourcesData>) => {
+    const opts = infiniteQueryOptions<ListResourcesResponse, ListResourcesError, InfiniteData<ListResourcesResponse>, QueryKey<Options<ListResourcesData>>, string | Pick<QueryKey<Options<ListResourcesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<ListResourcesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await listResources({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: listResourcesInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+/**
+ * Delete a resource.
+ */
+export const deleteResourceMutation = (options?: Partial<Options<DeleteResourceData>>): UseMutationOptions<DeleteResourceResponse, DeleteResourceError, Options<DeleteResourceData>> => {
+    const mutationOptions: UseMutationOptions<DeleteResourceResponse, DeleteResourceError, Options<DeleteResourceData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await deleteResource({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const getResourceOfKindQueryKey = (options: Options<GetResourceOfKindData>) => createQueryKey('getResourceOfKind', options);
+
+/**
+ * Read one resource under its kind. Not found when the rid is of another kind.
+ */
+export const getResourceOfKindOptions = (options: Options<GetResourceOfKindData>) => queryOptions<GetResourceOfKindResponse, GetResourceOfKindError, GetResourceOfKindResponse, ReturnType<typeof getResourceOfKindQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getResourceOfKind({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getResourceOfKindQueryKey(options)
+});
+
+/**
+ * Change what every kind has in common: the name, the description, whether it is public.
+ */
+export const updateResourceMutation = (options?: Partial<Options<UpdateResourceData>>): UseMutationOptions<UpdateResourceResponse, UpdateResourceError, Options<UpdateResourceData>> => {
+    const mutationOptions: UseMutationOptions<UpdateResourceResponse, UpdateResourceError, Options<UpdateResourceData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await updateResource({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const listAccessQueryKey = (options: Options<ListAccessData>) => createQueryKey('listAccess', options);
+
+/**
+ * Read who a resource is shared with.
+ */
+export const listAccessOptions = (options: Options<ListAccessData>) => queryOptions<ListAccessResponse, ListAccessError, ListAccessResponse, ReturnType<typeof listAccessQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listAccess({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listAccessQueryKey(options)
+});
+
+/**
+ * Stop sharing a resource with a user. Write to take back someone else's access; read is enough to give up your own.
+ */
+export const revokeAccessMutation = (options?: Partial<Options<RevokeAccessData>>): UseMutationOptions<RevokeAccessResponse, RevokeAccessError, Options<RevokeAccessData>> => {
+    const mutationOptions: UseMutationOptions<RevokeAccessResponse, RevokeAccessError, Options<RevokeAccessData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await revokeAccess({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Share a resource with a user, or change what they were given.
+ */
+export const grantAccessMutation = (options?: Partial<Options<GrantAccessData>>): UseMutationOptions<GrantAccessResponse, GrantAccessError, Options<GrantAccessData>> => {
+    const mutationOptions: UseMutationOptions<GrantAccessResponse, GrantAccessError, Options<GrantAccessData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await grantAccess({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const listVersionsQueryKey = (options: Options<ListVersionsData>) => createQueryKey('listVersions', options);
+
+/**
+ * List the versions of a resource, newest first. A resource of a kind that keeps no versions has none.
+ */
+export const listVersionsOptions = (options: Options<ListVersionsData>) => queryOptions<ListVersionsResponse, ListVersionsError, ListVersionsResponse, ReturnType<typeof listVersionsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listVersions({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listVersionsQueryKey(options)
+});
+
+export const getVersionQueryKey = (options: Options<GetVersionData>) => createQueryKey('getVersion', options);
+
+/**
+ * Read one version of a resource.
+ */
+export const getVersionOptions = (options: Options<GetVersionData>) => queryOptions<GetVersionResponse, GetVersionError, GetVersionResponse, ReturnType<typeof getVersionQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getVersion({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getVersionQueryKey(options)
+});
