@@ -21,96 +21,125 @@ package org.apache.texera.web.resource.dashboard
 
 import com.typesafe.scalalogging.LazyLogging
 import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
-import org.apache.texera.dao.jooq.generated.Tables.{DATASET, MODEL}
-import org.apache.texera.auth.util.OwnerAccess
+import org.apache.texera.amber.core.storage.{
+  DatasetEntry,
+  Datasets,
+  ModelEntry,
+  Models,
+  RepositoryKind
+}
+import org.apache.texera.dao.SqlServer
+import org.apache.texera.dao.jooq.generated.Tables.RESOURCE
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.User.USER
-import org.apache.texera.dao.jooq.generated.tables.pojos.{Dataset, Model, User}
-import org.apache.texera.dao.jooq.generated.tables.records.{DatasetRecord, ModelRecord}
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.ResourceAccess.Reached
+import org.apache.texera.resource.{AccessLevel, ResourceAccess}
 import org.apache.texera.web.resource.dashboard.DashboardResource.{
   DashboardClickableFileEntry,
   SearchQueryParams
 }
-import org.apache.texera.web.resource.dashboard.hub.EntityTables.{AccessTable, BaseEntityTable}
+import org.apache.texera.web.resource.dashboard.hub.EntityTables.BaseEntityTable
 import org.apache.texera.web.resource.dashboard.user.dataset.DatasetResource.DashboardDataset
 import org.apache.texera.web.resource.dashboard.user.model.ModelResource.DashboardModel
-import org.jooq._
-import org.jooq.impl.DSL
+import org.jooq.{Field, Record, Table}
 
 import java.sql.Timestamp
 
 /**
-  * Names the columns of one LakeFS-backed resource (dataset, model) so unified search and the
-  * hub are written once. A new resource type is one descriptor plus one `EntityTables` entry.
+  * Names the rows and the columns of one kind of LakeFS-backed resource (dataset, model) so
+  * unified search and the hub are written once. A new kind is one descriptor plus one
+  * `EntityTables` entry.
+  *
+  * A kind's rows are its own beside their resource rows, which hold the name, the description,
+  * the owner and whether it is public. Who is listed them, and what each viewer may do with
+  * one, is what the one access rule says (`ResourceAccess.reached`).
+  *
+  * @tparam E what the service answers one of the kind as
   */
-trait VersionedResourceTables[Rec <: Record, P] extends BaseEntityTable with LazyLogging {
-  override type R = Rec
-  override val table: Table[Rec]
-  override val idColumn: TableField[Rec, Integer]
-  override val isPublicColumn: TableField[Rec, java.lang.Boolean]
-
+abstract class VersionedResourceTables[E](kind: RepositoryKind[_ <: Record])
+    extends BaseEntityTable
+    with LazyLogging {
   val resourceType: String
-  val nameColumn: TableField[Rec, String]
-  val descriptionColumn: TableField[Rec, String]
-  val creationTimeColumn: TableField[Rec, Timestamp]
-  val ownerUidColumn: TableField[Rec, Integer]
-  val access: AccessTable
+
+  override def table: Table[_ <: Record] = kind.joined
+  override val idColumn: Field[Integer] = kind.id
+  override val isPublicColumn: Field[java.lang.Boolean] = RESOURCE.IS_PUBLIC
+  val nameColumn: Field[String] = RESOURCE.NAME
+  val descriptionColumn: Field[String] = RESOURCE.DESCRIPTION
+  val creationTimeColumn: Field[Timestamp] = RESOURCE.CREATION_TIME
+  val ownerUidColumn: Field[Integer] = RESOURCE.OWNER_UID
+
+  /** In the rows of [[listedFor]], the rank of the viewer's level (`AccessLevel.ofRank`). */
+  val accessLevelColumn: Field[Integer] = Reached.LEVEL
+
+  final override def joinWithOwner: Table[_ <: Record] =
+    kind.joined.join(USER).on(USER.UID.eq(RESOURCE.OWNER_UID))
+
+  /**
+    * The rows a viewer is listed, each beside its owner's USER row and the viewer's level.
+    *
+    * @param uid        the viewer, or null for one who is not signed in
+    * @param withPublic whether every public one is among them, or only what is the viewer's and
+    *                   what is shared with them
+    */
+  final def listedFor(uid: Integer, withPublic: Boolean): Table[_ <: Record] =
+    kind.joined
+      .join(
+        ResourceAccess.reached(
+          SqlServer.getInstance().createDSLContext(),
+          uid,
+          ResourceAccess.R.KIND.eq(kind.kind),
+          withPublic
+        )
+      )
+      .on(Reached.RID.eq(kind.id))
+      .leftJoin(USER)
+      .on(USER.UID.eq(RESOURCE.OWNER_UID))
+
+  /**
+    * What the viewer may do with the resource of a listed row, in the words of an access list,
+    * and whether they own it.
+    */
+  final def accessIn(record: Record): (PrivilegeEnum, Boolean) = {
+    val level = AccessLevel.ofRank(record.get(accessLevelColumn).intValue)
+    (level.privilege, level == AccessLevel.Own)
+  }
 
   def searchIds(params: SearchQueryParams): java.util.List[Integer]
 
-  def pojo(record: Record): P
-  def idOf(resource: P): Integer
-  def ownerUidOf(resource: P): Integer
-  def repositoryNameOf(resource: P): String
+  /** The resource in a row that holds the kind's own columns and its resource row's. */
+  def resourceIn(record: Record): E
+  def idOf(resource: E): Integer
+  def repositoryNameOf(resource: E): String
 
   def entry(
-      resource: P,
+      resource: E,
       ownerEmail: String,
       accessPrivilege: PrivilegeEnum,
       isOwner: Boolean,
       size: Long
   ): DashboardClickableFileEntry
 
-  /** Owner-only; `joinWithAccessAndOwner` would fan out a row per grant. */
-  final override def joinWithOwner: Table[_ <: Record] =
-    table.join(USER).on(USER.UID.eq(ownerUidColumn))
-
-  /** `accessCondition` narrows the access join: search to the caller, the hub to nothing. */
-  final def joinWithAccessAndOwner(accessCondition: Option[Condition]): Table[Record] = {
-    val accessJoin = table
-      .leftJoin(access.table)
-      .on(access.idColumn.eq(idColumn))
-    val filtered = accessCondition.map(condition => accessJoin.and(condition)).getOrElse(accessJoin)
-    filtered
-      .leftJoin(USER)
-      .on(USER.UID.eq(ownerUidColumn))
-  }
-
-  /** The access join narrowed to `uid`'s own grant, or to none for an anonymous viewer. */
-  final def joinWithViewerAccessAndOwner(uid: Integer): Table[Record] =
-    joinWithAccessAndOwner(
-      Some(if (uid == null) DSL.falseCondition() else access.uidColumn.eq(uid))
-    )
-
-  /** `None` when LakeFS cannot size the resource; callers drop it and report a mismatch. */
-  final def hydrate(
-      record: Record,
-      uid: Integer
-  ): Option[(Integer, DashboardClickableFileEntry)] = {
-    val resource = pojo(record)
-    val isOwner = ownerUidOf(resource) == uid
+  /**
+    * The entry of a listed row. `None` when LakeFS cannot size the resource; callers drop it and
+    * report a mismatch.
+    */
+  final def hydrate(record: Record): Option[(Integer, DashboardClickableFileEntry)] = {
+    val resource = resourceIn(record)
+    val (accessPrivilege, isOwner) = accessIn(record)
     repositorySize(resource).map { size =>
       idOf(resource) -> entry(
         resource,
         record.into(USER).into(classOf[User]).getEmail,
-        OwnerAccess.privilege(isOwner, record.get(access.privilegeColumn, classOf[PrivilegeEnum])),
+        accessPrivilege,
         isOwner,
         size
       )
     }
   }
 
-  final def repositorySize(resource: P): Option[Long] = {
+  final def repositorySize(resource: E): Option[Long] = {
     val repositoryName = repositoryNameOf(resource)
     try {
       Some(LakeFSStorageClient.retrieveRepositorySize(repositoryName))
@@ -127,26 +156,17 @@ trait VersionedResourceTables[Rec <: Record, P] extends BaseEntityTable with Laz
 
 object VersionedResourceTables {
 
-  case object DatasetTables extends VersionedResourceTables[DatasetRecord, Dataset] {
+  case object DatasetTables extends VersionedResourceTables[DatasetEntry](Datasets) {
     override val resourceType: String = SearchQueryBuilder.DATASET_RESOURCE_TYPE
-    override val table: Table[DatasetRecord] = DATASET
-    override val idColumn: TableField[DatasetRecord, Integer] = DATASET.DID
-    override val isPublicColumn: TableField[DatasetRecord, java.lang.Boolean] = DATASET.IS_PUBLIC
-    override val nameColumn: TableField[DatasetRecord, String] = DATASET.NAME
-    override val descriptionColumn: TableField[DatasetRecord, String] = DATASET.DESCRIPTION
-    override val creationTimeColumn: TableField[DatasetRecord, Timestamp] = DATASET.CREATION_TIME
-    override val ownerUidColumn: TableField[DatasetRecord, Integer] = DATASET.OWNER_UID
-    override val access: AccessTable = AccessTable.DatasetAccessTable
 
     override def searchIds(params: SearchQueryParams): java.util.List[Integer] = params.datasetIds
 
-    override def pojo(record: Record): Dataset = record.into(DATASET).into(classOf[Dataset])
-    override def idOf(resource: Dataset): Integer = resource.getDid
-    override def ownerUidOf(resource: Dataset): Integer = resource.getOwnerUid
-    override def repositoryNameOf(resource: Dataset): String = resource.getRepositoryName
+    override def resourceIn(record: Record): DatasetEntry = Datasets.entryIn(record)
+    override def idOf(resource: DatasetEntry): Integer = resource.did
+    override def repositoryNameOf(resource: DatasetEntry): String = resource.repositoryName
 
     override def entry(
-        resource: Dataset,
+        resource: DatasetEntry,
         ownerEmail: String,
         accessPrivilege: PrivilegeEnum,
         isOwner: Boolean,
@@ -158,26 +178,17 @@ object VersionedResourceTables {
       )
   }
 
-  case object ModelTables extends VersionedResourceTables[ModelRecord, Model] {
+  case object ModelTables extends VersionedResourceTables[ModelEntry](Models) {
     override val resourceType: String = SearchQueryBuilder.MODEL_RESOURCE_TYPE
-    override val table: Table[ModelRecord] = MODEL
-    override val idColumn: TableField[ModelRecord, Integer] = MODEL.MID
-    override val isPublicColumn: TableField[ModelRecord, java.lang.Boolean] = MODEL.IS_PUBLIC
-    override val nameColumn: TableField[ModelRecord, String] = MODEL.NAME
-    override val descriptionColumn: TableField[ModelRecord, String] = MODEL.DESCRIPTION
-    override val creationTimeColumn: TableField[ModelRecord, Timestamp] = MODEL.CREATION_TIME
-    override val ownerUidColumn: TableField[ModelRecord, Integer] = MODEL.OWNER_UID
-    override val access: AccessTable = AccessTable.ModelAccessTable
 
     override def searchIds(params: SearchQueryParams): java.util.List[Integer] = params.modelIds
 
-    override def pojo(record: Record): Model = record.into(MODEL).into(classOf[Model])
-    override def idOf(resource: Model): Integer = resource.getMid
-    override def ownerUidOf(resource: Model): Integer = resource.getOwnerUid
-    override def repositoryNameOf(resource: Model): String = resource.getRepositoryName
+    override def resourceIn(record: Record): ModelEntry = Models.entryIn(record)
+    override def idOf(resource: ModelEntry): Integer = resource.mid
+    override def repositoryNameOf(resource: ModelEntry): String = resource.repositoryName
 
     override def entry(
-        resource: Model,
+        resource: ModelEntry,
         ownerEmail: String,
         accessPrivilege: PrivilegeEnum,
         isOwner: Boolean,

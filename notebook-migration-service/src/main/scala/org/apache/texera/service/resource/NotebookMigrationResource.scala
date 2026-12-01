@@ -33,6 +33,8 @@ import org.jooq.impl.DSL
 import org.apache.texera.dao.jooq.generated.tables.Notebook
 import org.apache.texera.dao.jooq.generated.tables.WorkflowNotebookMapping
 import org.apache.texera.dao.jooq.generated.tables.WorkflowVersion
+import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
+import org.apache.texera.resource.{AccessLevel, ResourceAccess}
 import java.net.{HttpURLConnection, URL}
 import java.nio.charset.StandardCharsets
 import scala.util.control.NonFatal
@@ -46,6 +48,18 @@ import org.apache.texera.service.util.{
 object NotebookMigrationResource extends LazyLogging {
 
   private val mapper: ObjectMapper = new ObjectMapper().registerModule(DefaultScalaModule)
+
+  /**
+    * Whether the user may change the workflow, by the access rule. That a workflow is public
+    * lets nobody change it.
+    */
+  private def mayWrite(wid: Integer, uid: Integer): Boolean =
+    ResourceAccess.levelOf(
+      SqlServer.getInstance().createDSLContext(),
+      wid,
+      uid,
+      ResourceKindEnum.WORKFLOW
+    ) >= AccessLevel.Write
 
   // Build an error response body via the mapper so the message is JSON-escaped; interpolating
   // e.getMessage directly produces malformed JSON when it contains quotes, backslashes, or newlines.
@@ -323,7 +337,7 @@ object NotebookMigrationResource extends LazyLogging {
       val notebookNode = json.get("notebook")
 
       // Only a user with write access to the workflow may store its notebook.
-      if (!WorkflowAccessResource.hasWriteAccess(wid, uid)) {
+      if (!mayWrite(wid, uid)) {
         return Response
           .status(Response.Status.FORBIDDEN)
           .entity(errorJson(s"No write access to workflow $wid"))
@@ -429,7 +443,7 @@ object NotebookMigrationResource extends LazyLogging {
         case Right(w)         => w
       }
       // Only a user with write access to the workflow may fetch its notebook.
-      if (!WorkflowAccessResource.hasWriteAccess(wid, uid)) {
+      if (!mayWrite(wid, uid)) {
         return Response
           .status(Response.Status.FORBIDDEN)
           .entity(errorJson(s"No write access to workflow $wid"))
@@ -507,7 +521,7 @@ object NotebookMigrationResource extends LazyLogging {
       }
 
       // Only a user with write access to the workflow may delete its notebook.
-      if (!WorkflowAccessResource.hasWriteAccess(wid, uid)) {
+      if (!mayWrite(wid, uid)) {
         return Response
           .status(Response.Status.FORBIDDEN)
           .entity(errorJson(s"No write access to workflow $wid"))

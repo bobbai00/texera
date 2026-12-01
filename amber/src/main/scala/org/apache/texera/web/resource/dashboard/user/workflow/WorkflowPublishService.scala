@@ -22,10 +22,9 @@ package org.apache.texera.web.resource.dashboard.user.workflow
 import com.typesafe.scalalogging.LazyLogging
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.dao.SqlServer
-import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW
-import org.apache.texera.dao.jooq.generated.enums.DefaultViewEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.WorkflowDao
-import org.apache.texera.dao.jooq.generated.tables.pojos.Workflow
+import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, WORKFLOW}
+import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, ResourceKindEnum}
+import org.apache.texera.dao.jooq.generated.tables.records.ResourceRecord
 import org.jooq.{Condition, DSLContext}
 
 import javax.ws.rs.{BadRequestException, NotFoundException}
@@ -39,9 +38,15 @@ import scala.util.Try
   * pins the version they have now: the public then keeps seeing that frozen copy while the author's
   * later edits stay in the workflow's own columns until they pin again.
   *
-  * `is_public` stays the on/off switch; `published_content` is the pin, NULL while following. A pin
-  * freezes everything on public show -- the graph, the title, the description and the view it opens
-  * in -- because a copy that froze only its graph would still advertise a title nobody published.
+  * `is_public`, of the workflow's resource row, stays the on/off switch; `published_content` is
+  * the pin, NULL while following. A pin freezes everything on public show -- the graph, the title,
+  * the description and the view it opens in -- because a copy that froze only its graph would still
+  * advertise a title nobody published.
+  *
+  * A pin only means something while the workflow is public. The switch and the pin are in two
+  * tables, so no constraint can hold them together: every change of either is made here, holding
+  * the lock on the workflow's resource row ([[withSwitchLocked]]). Whatever else turns
+  * `is_public` off for a workflow must do it through [[unpublish]].
   *
   * Not to be confused with sharing: a user granted access always tracks the author's latest, pin or
   * no pin. Only viewers who arrive because the workflow is public are held at the frozen copy.
@@ -71,9 +76,27 @@ object WorkflowPublishService extends LazyLogging {
     a == b || Try(objectMapper.readTree(a) == objectMapper.readTree(b)).getOrElse(false)
 
   /** The workflow, or a 404. */
-  private def requireWorkflow(wid: Integer): Workflow =
-    Option(new WorkflowDao(context.configuration).fetchOneByWid(wid))
-      .getOrElse(throw new NotFoundException(s"Workflow $wid not found"))
+  private def requireWorkflow(wid: Integer): WorkflowEntry =
+    Workflows.find(wid).getOrElse(throw new NotFoundException(s"Workflow $wid not found"))
+
+  /**
+    * Runs `write` in a transaction that holds the lock on the workflow's resource row, where
+    * the switch is and the title and the description are. So a pin is written against the switch
+    * as it stands, and an unpublish and a pin cannot pass each other.
+    *
+    * @return None when there is no such workflow
+    */
+  private def withSwitchLocked[T](
+      wid: Integer
+  )(write: (DSLContext, ResourceRecord) => T): Option[T] =
+    SqlServer.withTransaction(context) { tx =>
+      Option(
+        tx.selectFrom(RESOURCE)
+          .where(RESOURCE.RID.eq(wid).and(RESOURCE.KIND.eq(ResourceKindEnum.WORKFLOW)))
+          .forNoKeyUpdate()
+          .fetchOne()
+      ).map(write(tx, _))
+    }
 
   /**
     * Turns publishing on, and touches nothing else. A workflow coming back from private is
@@ -83,9 +106,9 @@ object WorkflowPublishService extends LazyLogging {
     */
   def publish(wid: Integer): PublishStatus = {
     val updated = context
-      .update(WORKFLOW)
-      .set(WORKFLOW.IS_PUBLIC, java.lang.Boolean.TRUE)
-      .where(WORKFLOW.WID.eq(wid))
+      .update(RESOURCE)
+      .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.TRUE)
+      .where(RESOURCE.RID.eq(wid).and(RESOURCE.KIND.eq(ResourceKindEnum.WORKFLOW)))
       .execute()
     if (updated == 0) {
       throw new NotFoundException(s"Workflow $wid not found")
@@ -103,67 +126,58 @@ object WorkflowPublishService extends LazyLogging {
     * rides inside the content -- serving the live preference over a frozen graph would open a form
     * on a copy that has none.
     *
-    * Each column is copied from its own row rather than from a workflow read a moment earlier, so
-    * there is no window in which the author's next save lands and the pin freezes the version
-    * before it -- which would leave them looking at "you have unpublished changes" the instant
-    * after they pinned.
+    * The content and the view are copied from their own row rather than from a workflow read a
+    * moment earlier, and the title and the description from the resource row this holds the lock
+    * on: so there is no window in which the author's next save lands and the pin freezes the
+    * version before it -- which would leave them looking at "you have unpublished changes" the
+    * instant after they pinned.
     *
     * Publishing is a condition, not something this writes: asking to be published and pinning are
-    * two statements, so a `/private` landing between them would otherwise be undone here, putting a
-    * workflow the author had just taken down back on show under a frozen copy.
+    * two requests, and a `/private` landing between them is not undone here.
     *
-    * @return how many rows it matched -- zero for a workflow that is missing or not published.
+    * @return whether it pinned -- false for a workflow that is not published, None for one that
+    *         is missing.
     */
-  private def writePin(wid: Integer): Int =
-    context
-      .update(WORKFLOW)
-      .set(WORKFLOW.PUBLISHED_CONTENT, WORKFLOW.CONTENT)
-      .set(WORKFLOW.PUBLISHED_NAME, WORKFLOW.NAME)
-      .set(WORKFLOW.PUBLISHED_DESCRIPTION, WORKFLOW.DESCRIPTION)
-      .set(WORKFLOW.PUBLISHED_DEFAULT_VIEW, WORKFLOW.DEFAULT_VIEW)
-      .where(WORKFLOW.WID.eq(wid).and(WORKFLOW.IS_PUBLIC.isTrue))
-      .execute()
+  private def writePin(wid: Integer): Option[Boolean] =
+    withSwitchLocked(wid) { (tx, resource) =>
+      resource.getIsPublic.booleanValue() && tx
+        .update(WORKFLOW)
+        .set(WORKFLOW.PUBLISHED_CONTENT, WORKFLOW.CONTENT)
+        .set(WORKFLOW.PUBLISHED_NAME, resource.getName)
+        .set(WORKFLOW.PUBLISHED_DESCRIPTION, resource.getDescription)
+        .set(WORKFLOW.PUBLISHED_DEFAULT_VIEW, WORKFLOW.DEFAULT_VIEW)
+        .where(WORKFLOW.WID.eq(wid))
+        .execute() > 0
+    }
 
   /**
-    * Clears the pinned copy in one statement, optionally unpublishing too: the constraint accepts a
-    * row only with every frozen column set on a public workflow, or with every one of them NULL, so
-    * clearing them one at a time -- or clearing them after `is_public` -- would be rejected.
+    * Clears the pinned copy in one statement: the constraint accepts a row only with every frozen
+    * column set, or with every one of them NULL, so clearing them one at a time would be rejected.
     *
     * `published_version_id` is named by that constraint as well but is not touched here, for the
     * same reason [[writePin]] does not set it: nothing writes it yet, so it is NULL on every row.
-    *
-    * Dropping a pin is offered on a published workflow only, so that condition travels in the same
-    * statement: a `/private` landing between the guard and here cannot be answered with "unpinned,
-    * following latest" about a workflow that is now down. Unpublishing carries no such condition --
-    * taking down what is already down is a no-op, not an error.
-    *
-    * @return how many rows it matched, so a missing workflow is distinguishable from a done one.
     */
-  private def clearPin(wid: Integer, alsoUnpublish: Boolean = false): Int = {
-    val cleared = context
-      .update(WORKFLOW)
+  private def clearPin(tx: DSLContext, wid: Integer): Unit =
+    tx.update(WORKFLOW)
       .set(WORKFLOW.PUBLISHED_CONTENT, null.asInstanceOf[String])
       .set(WORKFLOW.PUBLISHED_NAME, null.asInstanceOf[String])
       .set(WORKFLOW.PUBLISHED_DESCRIPTION, null.asInstanceOf[String])
       .set(WORKFLOW.PUBLISHED_DEFAULT_VIEW, null.asInstanceOf[DefaultViewEnum])
-    val statement =
-      if (alsoUnpublish) cleared.set(WORKFLOW.IS_PUBLIC, java.lang.Boolean.FALSE) else cleared
-    val scope =
-      if (alsoUnpublish) WORKFLOW.WID.eq(wid)
-      else WORKFLOW.WID.eq(wid).and(WORKFLOW.IS_PUBLIC.isTrue)
-    statement.where(scope).execute()
-  }
+      .where(WORKFLOW.WID.eq(wid))
+      .execute()
 
   /**
     * Pins the current content as the public copy. Moving a pin forward is the same operation.
     *
-    * Only a published workflow can be pinned, and that is decided by the write itself. Nothing
-    * matching means one of two things, and the caller is told which.
+    * Only a published workflow can be pinned, and that is decided under the lock the write is
+    * made under. A workflow that cannot be pinned is missing or not published, and the caller is
+    * told which.
     */
   def pinLatest(wid: Integer): PublishStatus = {
-    if (writePin(wid) == 0) {
-      requireWorkflow(wid) // 404s if it is gone
-      throw new BadRequestException(s"Workflow $wid is not published")
+    writePin(wid) match {
+      case None        => throw new NotFoundException(s"Workflow $wid not found")
+      case Some(false) => throw new BadRequestException(s"Workflow $wid is not published")
+      case Some(true)  =>
     }
     logger.info(s"Workflow $wid pinned to its latest content")
     statusOf(wid)
@@ -171,11 +185,21 @@ object WorkflowPublishService extends LazyLogging {
 
   /**
     * Drops the pin, so the public follows the author's latest again. The workflow stays public.
+    *
+    * Dropping a pin is offered on a published workflow only, and that is decided under the lock:
+    * a `/private` landing first is not answered with "unpinned, following latest" about a workflow
+    * that is now down.
     */
   def unpin(wid: Integer): PublishStatus = {
-    if (clearPin(wid) == 0) {
-      requireWorkflow(wid) // 404s if it is gone
-      throw new BadRequestException(s"Workflow $wid is not published")
+    val unpinned = withSwitchLocked(wid) { (tx, resource) =>
+      val published = resource.getIsPublic.booleanValue()
+      if (published) clearPin(tx, wid)
+      published
+    }
+    unpinned match {
+      case None        => throw new NotFoundException(s"Workflow $wid not found")
+      case Some(false) => throw new BadRequestException(s"Workflow $wid is not published")
+      case Some(true)  =>
     }
     logger.info(s"Workflow $wid unpinned, following latest")
     statusOf(wid)
@@ -184,21 +208,26 @@ object WorkflowPublishService extends LazyLogging {
   /**
     * Turns publishing off and drops the pin. Publishing again starts in the following state; the
     * previous frozen copy is deliberately not remembered, so an unpublish/re-publish cycle cannot
-    * silently restore old public content.
+    * silently restore old public content. Taking down what is already down is a no-op, not an
+    * error.
     */
   def unpublish(wid: Integer): Unit = {
-    if (clearPin(wid, alsoUnpublish = true) == 0) {
-      throw new NotFoundException(s"Workflow $wid not found")
-    }
+    withSwitchLocked(wid) { (tx, _) =>
+      tx.update(RESOURCE)
+        .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.FALSE)
+        .where(RESOURCE.RID.eq(wid))
+        .execute()
+      clearPin(tx, wid)
+    }.getOrElse(throw new NotFoundException(s"Workflow $wid not found"))
     logger.info(s"Workflow $wid unpublished")
   }
 
   /** Whether a version is pinned, and whether it is holding edits back. */
   def statusOf(wid: Integer): PublishStatus = {
     val workflow = requireWorkflow(wid)
-    val pinned = workflow.getPublishedContent != null
+    val pinned = workflow.publishedContent != null
     PublishStatus(
-      isPublished = workflow.getIsPublic,
+      isPublished = workflow.isPublic,
       isPinned = pinned,
       // Literally "what the public sees is not what you have": whatever [[publicCopyOf]] freezes is
       // what this compares, on values rather than version ids, so an edit and its undo cancel out.
@@ -230,36 +259,32 @@ object WorkflowPublishService extends LazyLogging {
   )
 
   /** What every public surface must serve, as a group so no field is the one that gets forgotten. */
-  def publicCopyOf(workflow: Workflow): PublicCopy =
-    if (workflow.getPublishedContent == null) workingCopyOf(workflow)
+  def publicCopyOf(workflow: WorkflowEntry): PublicCopy =
+    if (workflow.publishedContent == null) workingCopyOf(workflow)
     else
       PublicCopy(
-        workflow.getPublishedName,
-        workflow.getPublishedDescription,
-        workflow.getPublishedContent,
-        workflow.getPublishedDefaultView
+        workflow.publishedName,
+        workflow.publishedDescription,
+        workflow.publishedContent,
+        workflow.publishedDefaultView
       )
 
   /** The author's own copy, in the same shape. */
-  private def workingCopyOf(workflow: Workflow): PublicCopy =
-    PublicCopy(
-      workflow.getName,
-      workflow.getDescription,
-      workflow.getContent,
-      workflow.getDefaultView
-    )
+  def workingCopyOf(workflow: WorkflowEntry): PublicCopy =
+    PublicCopy(workflow.name, workflow.description, workflow.content, workflow.defaultView)
 
   /**
     * [[differs]] as a condition, for the listings that ask about many workflows at once: the same
     * fields, so a card and the share dialog can never disagree about whether edits are held back.
     * Only meaningful on a row that is pinned -- while following, every frozen column is NULL and
-    * `isDistinctFrom` would read that as drift.
+    * `isDistinctFrom` would read that as drift. A condition on [[Workflows.joined]]: the title and
+    * the description it compares are the resource row's.
     */
   val pinDiffersFromWorkingCopy: Condition =
     WORKFLOW.PUBLISHED_CONTENT
       .isDistinctFrom(WORKFLOW.CONTENT)
-      .or(WORKFLOW.PUBLISHED_NAME.isDistinctFrom(WORKFLOW.NAME))
-      .or(WORKFLOW.PUBLISHED_DESCRIPTION.isDistinctFrom(WORKFLOW.DESCRIPTION))
+      .or(WORKFLOW.PUBLISHED_NAME.isDistinctFrom(RESOURCE.NAME))
+      .or(WORKFLOW.PUBLISHED_DESCRIPTION.isDistinctFrom(RESOURCE.DESCRIPTION))
       .or(WORKFLOW.PUBLISHED_DEFAULT_VIEW.isDistinctFrom(WORKFLOW.DEFAULT_VIEW))
 
   /**
@@ -292,7 +317,7 @@ object WorkflowPublishService extends LazyLogging {
           WORKFLOW.PUBLISHED_DEFAULT_VIEW,
           drifted
         )
-        .from(WORKFLOW)
+        .from(Workflows.joined)
         .where(WORKFLOW.WID.in(wids: _*).and(WORKFLOW.PUBLISHED_CONTENT.isNotNull))
         .fetch()
         .asScala
@@ -310,7 +335,7 @@ object WorkflowPublishService extends LazyLogging {
   /** As [[publicCopyOf]], for callers holding only a wid. 404s unless the workflow is public. */
   def publicCopyOf(wid: Integer): PublicCopy = {
     val workflow = requireWorkflow(wid)
-    if (!workflow.getIsPublic) {
+    if (!workflow.isPublic) {
       throw new NotFoundException(s"Workflow $wid is not public")
     }
     publicCopyOf(workflow)

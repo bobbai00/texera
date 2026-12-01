@@ -20,7 +20,7 @@
 package org.apache.texera.web.resource.dashboard
 
 import org.apache.texera.dao.SqlServer
-import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, PrivilegeEnum}
+import org.apache.texera.dao.jooq.generated.enums.DefaultViewEnum
 import org.apache.texera.web.resource.dashboard.UnifiedResourceSchema.context
 import org.jooq.impl.DSL
 import org.jooq.{Field, Record}
@@ -62,7 +62,7 @@ object UnifiedResourceSchema {
       executionTime: Field[Timestamp] = DSL.cast(null, classOf[Timestamp]),
       ownerId: Field[Integer] = DSL.cast(null, classOf[Integer]),
       wid: Field[Integer] = DSL.cast(null, classOf[Integer]),
-      workflowUserAccess: Field[PrivilegeEnum] = DSL.castNull(classOf[PrivilegeEnum]),
+      accessLevel: Field[Integer] = DSL.cast(null, classOf[Integer]),
       uid: Field[Integer] = DSL.cast(null, classOf[Integer]),
       userName: Field[String] = DSL.inline(""),
       userEmail: Field[String] = DSL.inline(""),
@@ -73,7 +73,6 @@ object UnifiedResourceSchema {
         DSL.cast(null, classOf[java.lang.Boolean]),
       isVersionedResourceDownloadable: Field[java.lang.Boolean] =
         DSL.cast(null, classOf[java.lang.Boolean]),
-      versionedResourceUserAccess: Field[PrivilegeEnum] = DSL.castNull(classOf[PrivilegeEnum]),
       versionedResourceCoverImage: Field[String] = DSL.cast(null, classOf[String]),
       workflowCoverImage: Field[String] = DSL.cast(null, classOf[String]),
       // Workflow-only: which view the workflow opens in by default, so the listing can
@@ -99,7 +98,7 @@ object UnifiedResourceSchema {
         executionTime -> executionTime.as(resourceExecutionTimeAlias),
         ownerId -> ownerId.as(resourceOwnerIdAlias),
         wid -> wid.as("wid"),
-        workflowUserAccess -> workflowUserAccess.as("workflow_privilege"),
+        accessLevel -> accessLevel.as("access_level"),
         uid -> uid.as("uid"),
         userName -> userName.as("userName"),
         userEmail -> userEmail.as("email"),
@@ -110,8 +109,6 @@ object UnifiedResourceSchema {
           .as("is_versioned_resource_public"),
         isVersionedResourceDownloadable -> isVersionedResourceDownloadable
           .as("is_versioned_resource_downloadable"),
-        versionedResourceUserAccess -> versionedResourceUserAccess
-          .as("user_versioned_resource_access"),
         versionedResourceCoverImage -> versionedResourceCoverImage
           .as("versioned_resource_cover_image"),
         workflowCoverImage -> workflowCoverImage.as("workflow_cover_image"),
@@ -141,10 +138,11 @@ object UnifiedResourceSchema {
   * - `creationTime`: The timestamp when the resource was created, as a `Timestamp`.
   * - `lastModifiedTime`: The timestamp of the last modification to the resource, as a `Timestamp` (applicable to workflows).
   * - `ownerId`: The identifier of the resource's owner, as an `Integer`.
+  * - `accessLevel`: The rank of what the viewer may do with the row's resource by the access rule
+  *   (`AccessLevel.ofRank`), as an `Integer`.
   *
   * Attributes specific to workflows:
   * - `wid`: Workflow ID, as an `Integer`.
-  * - `workflowUserAccess`: Access privileges associated with the workflow, as a `PrivilegeEnum`.
   * - `uid`: User ID associated with the workflow, as an `Integer`.
   * - `userName`: Name of the user associated with the workflow, as a `String`.
   * - `userEmail`: Email of the user associated with the workflow, as a `String`.
@@ -157,7 +155,6 @@ object UnifiedResourceSchema {
   * - `repositoryName`: The name of the repository where the resource is stored, as a `String`.
   * - `isVersionedResourcePublic`: Indicates if the resource is public, as a `Boolean`.
   * - `isVersionedResourceDownloadable`: Indicates if the resource is downloadable, as a `Boolean`.
-  * - `versionedResourceUserAccess`: Access privileges for the resource, as a `PrivilegeEnum`
   * - `versionedResourceCoverImage`: Cover image path of the resource, as a `String`.
   *
   * Attributes specific to models:

@@ -23,12 +23,11 @@ import com.flipkart.zjsonpatch.{JsonDiff, JsonPatch}
 import io.dropwizard.auth.Auth
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.auth.util.WorkflowAccess
 import org.apache.texera.common.config.UserSystemConfig
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_VERSION
-import org.apache.texera.dao.jooq.generated.tables.daos.{WorkflowDao, WorkflowVersionDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{Workflow, WorkflowVersion}
+import org.apache.texera.dao.jooq.generated.tables.pojos.WorkflowVersion
+import org.apache.texera.resource.{AccessLevel, Resources, Versions}
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.{
   DashboardWorkflow,
   assignNewOperatorIds,
@@ -53,8 +52,6 @@ object WorkflowVersionResource {
     SqlServer
       .getInstance()
       .createDSLContext()
-  private def workflowVersionDao = new WorkflowVersionDao(context.configuration)
-  private def workflowDao = new WorkflowDao(context.configuration)
 
   /**
     * Whether this user may read the workflow's revision history.
@@ -65,9 +62,8 @@ object WorkflowVersionResource {
     * public viewer would hand them the edits the pin is holding back.
     */
   private def canReadHistory(wid: Integer, uid: Integer): Boolean =
-    WorkflowAccess.hasGrantedAccess(wid, uid) ||
-      (WorkflowAccess.hasReadAccess(wid, uid) &&
-        Option(workflowDao.fetchOneByWid(wid)).forall(_.getPublishedContent == null))
+    Workflows.levelOf(wid, uid) >= AccessLevel.Read &&
+      (Workflows.reaches(wid, uid) || Workflows.find(wid).forall(_.publishedContent == null))
   // constant to indicate versions should be aggregated if they are within the specified time limit
   private final val AGGREGATE_TIME_LIMIT_MILLSEC =
     UserSystemConfig.workflowVersionCollapseIntervalInMinutes * 60000
@@ -76,27 +72,22 @@ object WorkflowVersionResource {
   private final val SNAPSHOT_UNIMPORTANCE_RULES = List("replace")
 
   /**
-    * This function does the check of the difference between the current workflow and its previous version if it exists and inserts a new version
-    *
-    * @param workflow
-    * @param insertingNewWorkflow indicates if the workflow didn't exist before
+    * Records that the workflow's content is now `content`: a version that holds the patch
+    * leading from it back to `previous`. A new workflow (`previous` is None) gets a version
+    * even when it is empty; a saved one gets a version only when its content changed.
     */
-  def insertVersion(workflow: Workflow, insertingNewWorkflow: Boolean): Unit = {
-    val wid = workflow.getWid
-    // retrieve current workflow from DB
-    val currentWorkflow = workflowDao.fetchOneByWid(wid)
-    // if the workflow is new then previous workflow is empty
-    val existingWorkflowContent = if (insertingNewWorkflow) "{}" else currentWorkflow.getContent
-    // compute diff
+  def insertVersion(
+      ctx: DSLContext,
+      wid: Integer,
+      content: String,
+      previous: Option[String]
+  ): Unit = {
     val patch = JsonDiff.asJson(
-      objectMapper.readTree(workflow.getContent),
-      objectMapper.readTree(existingWorkflowContent)
+      objectMapper.readTree(content),
+      objectMapper.readTree(previous.getOrElse("{}"))
     )
-
-    // if we are creating a new workflow, even if it is empty, create a new version
-    // otherwise, only when there is a diff we would create a new version
-    if (insertingNewWorkflow || !patch.isEmpty) {
-      insertNewVersion(wid, patch.toString)
+    if (previous.isEmpty || !patch.isEmpty) {
+      insertNewVersion(ctx, wid, patch.toString)
     }
   }
 
@@ -124,17 +115,22 @@ object WorkflowVersionResource {
   }
 
   /**
-    * This function inserts a new version for a workflow
+    * Inserts a version of workflow `wid`, numbered after the versions it has.
     *
-    * @param wid
+    * @param ctx the transaction to insert in, so that the number it takes stays its own
     */
-  def insertNewVersion(wid: Integer, content: String = "[]"): WorkflowVersion = {
-    val workflowVersion = new WorkflowVersion()
-    workflowVersion.setContent(content)
-    workflowVersion.setWid(wid)
-    workflowVersionDao.insert(workflowVersion)
-    workflowVersion
-  }
+  def insertNewVersion(ctx: DSLContext, wid: Integer, content: String): WorkflowVersion =
+    SqlServer.withTransaction(ctx) { tx =>
+      val version = tx.newRecord(WORKFLOW_VERSION)
+      version.setWid(wid)
+      version.setVno(Versions.next(tx, wid, WORKFLOW_VERSION.WID, WORKFLOW_VERSION.VNO))
+      version.setContent(content)
+      version.insert()
+      version.into(classOf[WorkflowVersion])
+    }
+
+  def insertNewVersion(wid: Integer, content: String = "[]"): WorkflowVersion =
+    insertNewVersion(context, wid, content)
 
   /**
     * This function retrieves the content of versions from a specific workflow in a range
@@ -297,23 +293,20 @@ object WorkflowVersionResource {
     * @param workflow beginning workflow ( more recent)
     * @return the (old) workflow is computed after applying all the patches
     */
-  def applyPatch(versions: List[WorkflowVersion], workflow: Workflow): Workflow = {
-    // loop all versions and apply the patch
-    for (patch <- versions) {
-      workflow.setContent(
-        JsonPatch
+  def applyPatch(versions: List[WorkflowVersion], workflow: WorkflowEntry): WorkflowEntry =
+    // loop all versions and apply the patch; the checked out version is returned
+    versions.foldLeft(workflow) { (current, patch) =>
+      current.copy(
+        content = JsonPatch
           .apply(
             objectMapper.readTree(patch.getContent),
-            objectMapper.readTree(workflow.getContent)
+            objectMapper.readTree(current.content)
           )
-          .toString
+          .toString,
+        creationTime = patch.getCreationTime,
+        lastModifiedTime = patch.getCreationTime
       )
-      workflow.setCreationTime(patch.getCreationTime)
-      workflow.setLastModifiedTime(patch.getCreationTime)
     }
-    // the checked out version is returned
-    workflow
-  }
 
   /**
     * This class is to add version importance encoding to the existing `VersionEntry` from DB
@@ -383,18 +376,18 @@ class WorkflowVersionResource {
       @PathParam("wid") wid: Integer,
       @PathParam("vid") vid: Integer,
       @Auth sessionUser: SessionUser
-  ): Workflow = {
+  ): WorkflowEntry = {
     val user = sessionUser.getUser
     if (!canReadHistory(wid, user.getUid)) {
       throw new ForbiddenException("No sufficient access privilege.")
     } else {
       // fetch all versions equal to and subsequent to the specified version
       val versionEntries = fetchSubsequentVersions(wid, vid, context)
-      // apply patch
-      val currentWorkflow = workflowDao.fetchOneByWid(wid)
+      val currentWorkflow = Workflows
+        .find(wid)
+        .getOrElse(throw new NotFoundException(s"Workflow with id $wid not found"))
       // return particular version of the workflow
-      val res: Workflow = applyPatch(versionEntries, currentWorkflow)
-      res
+      applyPatch(versionEntries, currentWorkflow)
     }
   }
 
@@ -405,7 +398,8 @@ class WorkflowVersionResource {
   def cloneVersion(
       @PathParam("vid") vid: Integer,
       @Auth sessionUser: SessionUser,
-      requestBody: java.util.Map[String, Int]
+      requestBody: java.util.Map[String, Int],
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
   ): Integer = {
     val displayedVersionId = requestBody.get("displayedVersionId")
 
@@ -423,7 +417,7 @@ class WorkflowVersionResource {
     // Use retrieveWorkflowVersion to get the specified version of the workflow
     val workflowVersion = retrieveWorkflowVersion(wid, vid, sessionUser)
     // Generate a new name for the cloned workflow
-    val newWorkflowName = s"${workflowVersion.getName}_v${displayedVersionId}_copy"
+    val newWorkflowName = s"${workflowVersion.name}_v${displayedVersionId}_copy"
     // Create a new workflow based on the retrieved version
     val workflowResource = new WorkflowResource()
     val newWorkflow: DashboardWorkflow =
@@ -431,19 +425,23 @@ class WorkflowVersionResource {
         workflowResource.createWorkflow(
           newUnpublishedWorkflow(
             newWorkflowName,
-            workflowVersion.getDescription,
-            assignNewOperatorIds(workflowVersion.getContent),
+            workflowVersion.description,
+            assignNewOperatorIds(workflowVersion.content),
             // carry the workflow's current default-view preference onto the clone
-            workflowVersion.getDefaultView
+            workflowVersion.defaultView
           ),
-          sessionUser
+          sessionUser,
+          conversation
         )
       } catch {
+        // A request the service refuses, such as a conversation the user may not write in, is
+        // answered as that refusal.
+        case refusal: ClientErrorException => throw refusal
         case e: Exception =>
           throw new InternalServerErrorException(
             "An error occurred while creating the cloned workflow."
           )
       }
-    newWorkflow.workflow.getWid
+    newWorkflow.workflow.wid
   }
 }

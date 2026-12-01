@@ -23,10 +23,10 @@ import io.dropwizard.auth.AuthValueFactoryProvider
 import io.dropwizard.testing.junit5.ResourceExtension
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{DatasetDao, DatasetVersionDao, UserDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{Dataset, DatasetVersion, User}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature
 import org.scalatest.TestSuite
 
@@ -75,21 +75,19 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
     userDao.insert(owner)
     userDao.insert(otherUser)
 
-    val dataset = new Dataset
-    dataset.setDid(Integer.valueOf(1))
-    dataset.setName("private_dataset")
-    dataset.setRepositoryName(privateDatasetRepositoryName)
-    dataset.setDescription("private dataset for test")
-    dataset.setIsPublic(false)
-    dataset.setOwnerUid(owner.getUid)
-    new DatasetDao(configuration).insert(dataset)
-
-    val version = new DatasetVersion
-    version.setDid(dataset.getDid)
-    version.setDvid(Integer.valueOf(1))
-    version.setName("v1")
-    version.setCreatorUid(owner.getUid)
-    version.setVersionHash(privateDatasetVersionHash)
-    new DatasetVersionDao(configuration).insert(version)
+    val did = ResourceFixtures.dataset(
+      getDSLContext,
+      owner.getUid,
+      name = "private_dataset",
+      description = "private dataset for test",
+      repositoryName = privateDatasetRepositoryName
+    )
+    ResourceFixtures.datasetVersion(
+      getDSLContext,
+      did,
+      owner.getUid,
+      name = "v1",
+      versionHash = privateDatasetVersionHash
+    )
   }
 }

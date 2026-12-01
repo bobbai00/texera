@@ -21,6 +21,8 @@ package org.apache.texera.web.resource.dashboard.user.quota
 
 import org.apache.iceberg.catalog.{Namespace, SupportsNamespaces}
 import org.apache.texera.amber.core.storage.{
+  DatasetEntry,
+  Datasets,
   DocumentFactory,
   ExecutionLogStore,
   ExecutionNamespace,
@@ -38,27 +40,11 @@ import org.apache.texera.amber.core.virtualidentity.{
 import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity}
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  DatasetDao,
-  UserDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowOfUserDao,
-  WorkflowUserAccessDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  Dataset,
-  User,
-  Workflow,
-  WorkflowExecutions,
-  WorkflowOfUser,
-  WorkflowUserAccess,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions, WorkflowVersion}
 import org.apache.texera.web.service.execution.{
   ExecutionCatalogAccess,
   ExecutionExpiry,
@@ -78,17 +64,15 @@ class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with Mock
 
   private val testUid = 4000 + scala.util.Random.nextInt(1000)
   private val testWid = 5000 + scala.util.Random.nextInt(1000)
+  // Whose the test workflow is until a test gives it to the test user: every workflow has an
+  // owner, and the test user starts with none and with no workflow shared with them.
+  private val otherOwnerUid = testUid + 200000
 
   private var userDao: UserDao = _
-  private var workflowDao: WorkflowDao = _
-  private var workflowVersionDao: WorkflowVersionDao = _
-  private var workflowOfUserDao: WorkflowOfUserDao = _
-  private var workflowUserAccessDao: WorkflowUserAccessDao = _
   private var workflowExecutionsDao: WorkflowExecutionsDao = _
-  private var datasetDao: DatasetDao = _
 
   private var testUser: User = _
-  private var testWorkflow: Workflow = _
+  private var testWorkflowName: String = _
   private var testVersion: WorkflowVersion = _
 
   /** The executions whose large binaries a delete would have deleted: none is, in this suite. */
@@ -112,12 +96,7 @@ class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with Mock
     initializeDBAndReplaceDSLContext()
 
     userDao = new UserDao(getDSLContext.configuration())
-    workflowDao = new WorkflowDao(getDSLContext.configuration())
-    workflowVersionDao = new WorkflowVersionDao(getDSLContext.configuration())
-    workflowOfUserDao = new WorkflowOfUserDao(getDSLContext.configuration())
-    workflowUserAccessDao = new WorkflowUserAccessDao(getDSLContext.configuration())
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
-    datasetDao = new DatasetDao(getDSLContext.configuration())
   }
 
   override protected def afterAll(): Unit = shutdownDB()
@@ -133,20 +112,26 @@ class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with Mock
     testUser.setEmail("quota@example.com")
     userDao.insert(testUser)
 
-    testWorkflow = new Workflow
-    testWorkflow.setWid(testWid)
-    testWorkflow.setName("quota_workflow_" + UUID.randomUUID().toString.substring(0, 8))
-    testWorkflow.setContent("{}")
-    testWorkflow.setDescription("desc")
-    testWorkflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    testWorkflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    workflowDao.insert(testWorkflow)
+    val otherOwner = new User
+    otherOwner.setUid(otherOwnerUid)
+    otherOwner.setName("quota_other_owner")
+    otherOwner.setEmail("quota-other-owner@example.com")
+    userDao.insert(otherOwner)
 
-    testVersion = new WorkflowVersion
-    testVersion.setWid(testWid)
-    testVersion.setContent("{}")
-    testVersion.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflowVersionDao.insert(testVersion)
+    testWorkflowName = "quota_workflow_" + UUID.randomUUID().toString.substring(0, 8)
+    ResourceFixtures.workflow(
+      getDSLContext,
+      otherOwnerUid,
+      name = testWorkflowName,
+      description = "desc",
+      wid = testWid
+    )
+    testVersion = ResourceFixtures.workflowVersion(
+      getDSLContext,
+      testWid,
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
   }
 
   private def cleanupTestData(): Unit = {
@@ -159,41 +144,31 @@ class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with Mock
       .deleteFrom(WORKFLOW_EXECUTIONS)
       .where(WORKFLOW_EXECUTIONS.VID.in(vidSubquery))
       .execute()
-    getDSLContext.deleteFrom(WORKFLOW_VERSION).where(WORKFLOW_VERSION.WID.eq(testWid)).execute()
+    // The workflow's own row, its versions and its access list go with its resource row.
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(testWid)).execute()
+    // The test user's datasets, each with its own row.
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.OWNER_UID.eq(testUid)).execute()
     getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.UID.eq(testUid))
+      .deleteFrom(USER)
+      .where(USER.UID.in(Integer.valueOf(testUid), Integer.valueOf(otherOwnerUid)))
       .execute()
-    getDSLContext.deleteFrom(WORKFLOW_OF_USER).where(WORKFLOW_OF_USER.UID.eq(testUid)).execute()
-    getDSLContext.deleteFrom(WORKFLOW).where(WORKFLOW.WID.eq(testWid)).execute()
-    getDSLContext.deleteFrom(DATASET).where(DATASET.OWNER_UID.eq(testUid)).execute()
-    getDSLContext.deleteFrom(USER).where(USER.UID.eq(testUid)).execute()
   }
 
   // ─── helpers ──────────────────────────────────────────────────────────────
 
-  private def insertOwnership(): Unit = {
-    val ownership = new WorkflowOfUser
-    ownership.setUid(testUid)
-    ownership.setWid(testWid)
-    workflowOfUserDao.insert(ownership)
-  }
+  /** Makes the test user the owner of the test workflow. */
+  private def insertOwnership(): Unit =
+    getDSLContext
+      .update(RESOURCE)
+      .set(RESOURCE.OWNER_UID, Integer.valueOf(testUid))
+      .where(RESOURCE.RID.eq(testWid))
+      .execute()
 
-  private def insertAccess(): Unit = {
-    val access = new WorkflowUserAccess
-    access.setUid(testUid)
-    access.setWid(testWid)
-    access.setPrivilege(PrivilegeEnum.READ)
-    workflowUserAccessDao.insert(access)
-  }
+  private def insertAccess(): Unit =
+    ResourceFixtures.share(getDSLContext, testWid, testUid, PrivilegeEnum.READ)
 
-  private def insertWriteAccess(): Unit = {
-    val access = new WorkflowUserAccess
-    access.setUid(testUid)
-    access.setWid(testWid)
-    access.setPrivilege(PrivilegeEnum.WRITE)
-    workflowUserAccessDao.insert(access)
-  }
+  private def insertWriteAccess(): Unit =
+    ResourceFixtures.share(getDSLContext, testWid, testUid, PrivilegeEnum.WRITE)
 
   private def insertExecution(): WorkflowExecutions = {
     val execution = new WorkflowExecutions
@@ -208,17 +183,15 @@ class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with Mock
     execution
   }
 
-  private def insertDataset(): Dataset = {
-    val dataset = new Dataset
-    dataset.setOwnerUid(testUid)
-    dataset.setName("quota_ds_" + UUID.randomUUID().toString.substring(0, 8))
-    dataset.setRepositoryName("repo-" + UUID.randomUUID().toString.substring(0, 8))
-    dataset.setIsPublic(false)
-    dataset.setIsDownloadable(true)
-    dataset.setDescription("")
-    dataset.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    datasetDao.insert(dataset)
-    dataset
+  private def insertDataset(): DatasetEntry = {
+    val did = ResourceFixtures.dataset(
+      getDSLContext,
+      testUid,
+      name = "quota_ds_" + UUID.randomUUID().toString.substring(0, 8),
+      repositoryName = "repo-" + UUID.randomUUID().toString.substring(0, 8),
+      creationTime = new Timestamp(System.currentTimeMillis())
+    )
+    Datasets.find(getDSLContext, did).get
   }
 
   // ─── getUserCreatedWorkflow ────────────────────────────────────────────────
@@ -238,10 +211,14 @@ class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with Mock
     val w = workflows.head
     assert(w.userId == testUid)
     assert(w.workflowId == testWid)
-    assert(w.workflowName == testWorkflow.getName)
-    // Compare against the DB round-tripped value: Postgres rounds the stored
-    // timestamp, so the in-memory pojo's millis would not match exactly.
-    assert(w.creationTime == workflowDao.fetchOneByWid(testWid).getCreationTime.getTime)
+    assert(w.workflowName == testWorkflowName)
+    // Compare against the stored value, which is the resource row's.
+    val storedCreationTime = getDSLContext
+      .select(RESOURCE.CREATION_TIME)
+      .from(RESOURCE)
+      .where(RESOURCE.RID.eq(testWid))
+      .fetchOne(RESOURCE.CREATION_TIME)
+    assert(w.creationTime == storedCreationTime.getTime)
   }
 
   // ─── getUserAccessedWorkflow ───────────────────────────────────────────────
@@ -296,7 +273,7 @@ class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with Mock
 
     assert(quota.map(_.eid).toList == List(newer.getEid, older.getEid))
     assert(quota.forall(_.workflowId == testWid))
-    assert(quota.forall(_.workflowName == testWorkflow.getName))
+    assert(quota.forall(_.workflowName == testWorkflowName))
     assert(quota.map(_.storedBytes).toList == List(10485760L, stored))
   }
 
@@ -351,7 +328,7 @@ class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with Mock
     val datasets = resource.getCreatedDatasets(new SessionUser(testUser))
 
     assert(datasets.size == 1)
-    assert(datasets.head.name == dataset.getName)
+    assert(datasets.head.name == dataset.name)
     assert(datasets.head.size == 0L)
   }
 

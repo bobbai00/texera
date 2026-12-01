@@ -20,15 +20,15 @@
 package org.apache.texera.web.resource.dashboard.user.workflow
 
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.auth.util.WorkflowAccess
-import org.apache.texera.dao.WorkflowAccessDatabaseSpec
+import org.apache.texera.dao.{ResourceFixtures, WorkflowAccessDatabaseSpec}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowUserAccess}
-import org.apache.texera.dao.jooq.generated.tables.records.WorkflowUserAccessRecord
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.dao.jooq.generated.tables.records.ResourceAccessRecord
+import org.apache.texera.resource.AccessLevel
 
-import javax.ws.rs.{BadRequestException, ForbiddenException}
+import javax.ws.rs.{BadRequestException, ForbiddenException, NotFoundException}
 import scala.jdk.CollectionConverters._
 
 class WorkflowAccessResourceSpec extends WorkflowAccessDatabaseSpec(withTargetUser = true) {
@@ -39,13 +39,11 @@ class WorkflowAccessResourceSpec extends WorkflowAccessDatabaseSpec(withTargetUs
   private var targetUser: User = _
 
   private var userDao: UserDao = _
-  private var workflowDao: WorkflowDao = _
   private var workflowAccessResource: WorkflowAccessResource = _
 
   override protected def beforeEach(): Unit = {
     // Initialize DAOs
     userDao = new UserDao(getDSLContext.configuration())
-    workflowDao = new WorkflowDao(getDSLContext.configuration())
     super.beforeEach()
     workflowAccessResource = new WorkflowAccessResource()
 
@@ -53,7 +51,6 @@ class WorkflowAccessResourceSpec extends WorkflowAccessDatabaseSpec(withTargetUs
     userWithWrite = newUser(userWithWriteUid, "user_with_write", "write@test.com")
     userWithRead = newUser(userWithReadUid, "user_with_read", "read@test.com")
     targetUser = newUser(targetUserUid, "target_user", "target@test.com")
-    val testWorkflow = newWorkflow()
 
     // Clean up before each test
     cleanupTestData()
@@ -63,21 +60,18 @@ class WorkflowAccessResourceSpec extends WorkflowAccessDatabaseSpec(withTargetUs
     userDao.insert(userWithWrite)
     userDao.insert(userWithRead)
     userDao.insert(targetUser)
-    workflowDao.insert(testWorkflow)
 
-    seedOwnerAndGrantees()
-    workflowUserAccessDao.insert(
-      new WorkflowUserAccess(targetUserUid, testWorkflowWid, PrivilegeEnum.WRITE)
-    )
+    seedWorkflowWithOwnerAndGrantees()
+    ResourceFixtures.share(getDSLContext, testWorkflowWid, targetUserUid, PrivilegeEnum.WRITE)
   }
 
   private def grant(email: String, privilege: String, user: SessionUser): Unit =
     workflowAccessResource.grantAccess(testWorkflowWid, email, privilege, user)
 
-  private def accessRow(uid: Int): WorkflowUserAccessRecord =
+  private def accessRow(uid: Int): ResourceAccessRecord =
     getDSLContext
-      .selectFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.eq(testWorkflowWid).and(WORKFLOW_USER_ACCESS.UID.eq(uid)))
+      .selectFrom(RESOURCE_ACCESS)
+      .where(RESOURCE_ACCESS.RID.eq(testWorkflowWid).and(RESOURCE_ACCESS.UID.eq(uid)))
       .fetchOne()
 
   "WorkflowAccessResource.revokeAccess" should "successfully revoke access when user has WRITE permission" in {
@@ -227,10 +221,16 @@ class WorkflowAccessResourceSpec extends WorkflowAccessDatabaseSpec(withTargetUs
     assert(workflowAccessResource.getOwner(testWorkflowWid) == "owner@test.com")
   }
 
+  it should "find no owner for an id that is not a workflow's" in {
+    val conversation = ResourceFixtures.conversation(getDSLContext, ownerUid)
+    assertThrows[NotFoundException](workflowAccessResource.getOwner(conversation))
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(conversation)).execute()
+  }
+
   "WorkflowAccessResource.getAccessList" should "list the granted users with their privilege, excluding the owner" in {
     val byEmail =
       workflowAccessResource
-        .getAccessList(testWorkflowWid)
+        .getAccessList(testWorkflowWid, new SessionUser(userWithRead))
         .asScala
         .map(e => e.email -> e.privilege.getLiteral)
         .toMap
@@ -244,29 +244,42 @@ class WorkflowAccessResourceSpec extends WorkflowAccessDatabaseSpec(withTargetUs
 
   it should "return an empty list when the workflow has no shared access" in {
     getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.eq(testWorkflowWid))
+      .deleteFrom(RESOURCE_ACCESS)
+      .where(RESOURCE_ACCESS.RID.eq(testWorkflowWid))
       .execute()
 
-    assert(workflowAccessResource.getAccessList(testWorkflowWid).isEmpty)
+    assert(workflowAccessResource.getAccessList(testWorkflowWid, new SessionUser(owner)).isEmpty)
   }
 
-  "WorkflowAccessResource.grantAccess" should "grant READ access to a new user, reflected in getPrivilege" in {
+  it should "refuse whoever may not read the workflow" in {
+    val stranger = seedUserWithoutAccess("stranger", "stranger@test.com")
+    assertThrows[ForbiddenException] {
+      workflowAccessResource.getAccessList(testWorkflowWid, new SessionUser(stranger))
+    }
+  }
+
+  "WorkflowAccessResource.grantAccess" should "grant READ access to a new user, reflected in their level" in {
     seedUserWithoutAccess("new_grantee", "newgrantee@test.com")
 
     grant("newgrantee@test.com", "READ", new SessionUser(userWithWrite))
 
-    assert(
-      WorkflowAccess.getPrivilege(testWorkflowWid, newGranteeUid) == PrivilegeEnum.READ
-    )
+    assert(Workflows.levelOf(testWorkflowWid, newGranteeUid) == AccessLevel.Read)
   }
 
   it should "change an existing grantee's privilege on re-grant (READ -> WRITE)" in {
     grant("read@test.com", "WRITE", new SessionUser(userWithWrite))
 
-    assert(
-      WorkflowAccess.getPrivilege(testWorkflowWid, userWithReadUid) == PrivilegeEnum.WRITE
-    )
+    assert(Workflows.levelOf(testWorkflowWid, userWithReadUid) == AccessLevel.Write)
+  }
+
+  it should "refuse a privilege that is neither READ nor WRITE, and leave the access list as it was" in {
+    assertThrows[BadRequestException] {
+      grant("read@test.com", "NONE", new SessionUser(userWithWrite))
+    }
+    assertThrows[BadRequestException] {
+      grant("read@test.com", "OWN", new SessionUser(userWithWrite))
+    }
+    assert(accessRow(userWithReadUid).getPrivilege == PrivilegeEnum.READ)
   }
 
   it should "throw ForbiddenException when the caller lacks WRITE access" in {

@@ -19,7 +19,7 @@
 
 package org.apache.texera.resource
 
-import jakarta.ws.rs.{BadRequestException, NotFoundException}
+import jakarta.ws.rs.NotFoundException
 import org.apache.texera.dao.jooq.generated.Tables.RESOURCE
 import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
 import org.apache.texera.dao.jooq.generated.tables.records.ResourceRecord
@@ -33,6 +33,12 @@ import org.jooq.DSLContext
 object Resources {
 
   val MaxNameLength = 256
+
+  /**
+    * The header of a request that makes a resource, naming the conversation it is made in: the
+    * rid to pass as `createdIn`.
+    */
+  final val ConversationHeader = "Texera-Conversation"
 
   /**
     * Makes the shared row of a new resource, owned by `creator`.
@@ -50,18 +56,27 @@ object Resources {
       description: Option[String] = None,
       isPublic: Boolean = false,
       createdIn: Option[Integer] = None
-  ): Integer = {
-    createdIn.foreach { cid =>
-      val (conversation, _) = ResourceAccess.require(ctx, cid, creator, AccessLevel.Write)
-      if (conversation.getKind != ResourceKindEnum.CONVERSATION)
-        throw new BadRequestException(s"Resource $cid is not a conversation.")
-      if (kind == ResourceKindEnum.CONVERSATION)
-        throw new BadRequestException("A conversation is not made in a conversation.")
-    }
-    ctx
+  ): Integer =
+    tryCreate(ctx, kind, name, creator, description, isPublic, createdIn)
+      .fold(refusal => throw refusal.exception, identity)
+
+  /** As [[create]], answering with the refusal where [[create]] raises it. */
+  def tryCreate(
+      ctx: DSLContext,
+      kind: ResourceKindEnum,
+      name: String,
+      creator: Integer,
+      description: Option[String] = None,
+      isPublic: Boolean = false,
+      createdIn: Option[Integer] = None
+  ): Either[Refusal, Integer] =
+    for {
+      _ <- madeIn(ctx, kind, creator, createdIn)
+      trimmed <- named(name)
+    } yield ctx
       .insertInto(RESOURCE)
       .set(RESOURCE.KIND, kind)
-      .set(RESOURCE.NAME, named(name))
+      .set(RESOURCE.NAME, trimmed)
       .set(RESOURCE.DESCRIPTION, description.orNull)
       .set(RESOURCE.CREATED_BY, creator)
       .set(RESOURCE.OWNER_UID, creator)
@@ -70,7 +85,26 @@ object Resources {
       .returning(RESOURCE.RID)
       .fetchOne()
       .getRid
-  }
+
+  /** Whether `creator` may make a resource of `kind` in the conversation `createdIn`. */
+  private def madeIn(
+      ctx: DSLContext,
+      kind: ResourceKindEnum,
+      creator: Integer,
+      createdIn: Option[Integer]
+  ): Either[Refusal, Unit] =
+    createdIn match {
+      case None => Right(())
+      case Some(cid) =>
+        ResourceAccess.check(ctx, cid, creator, AccessLevel.Write).flatMap {
+          case (conversation, _) =>
+            if (conversation.getKind != ResourceKindEnum.CONVERSATION)
+              Left(Refusal.BadRequest(s"Resource $cid is not a conversation."))
+            else if (kind == ResourceKindEnum.CONVERSATION)
+              Left(Refusal.BadRequest("A conversation is not made in a conversation."))
+            else Right(())
+        }
+    }
 
   def find(ctx: DSLContext, rid: Integer): Option[ResourceRecord] =
     Option(ctx.selectFrom(RESOURCE).where(RESOURCE.RID.eq(rid)).fetchOne())
@@ -92,23 +126,38 @@ object Resources {
       name: Option[String] = None,
       description: Option[Option[String]] = None,
       isPublic: Option[Boolean] = None
-  ): Unit = {
-    val changes = new java.util.HashMap[org.jooq.Field[_], Any]()
-    name.foreach(value => changes.put(RESOURCE.NAME, named(value)))
-    description.foreach(value => changes.put(RESOURCE.DESCRIPTION, value.orNull))
-    isPublic.foreach(value => changes.put(RESOURCE.IS_PUBLIC, java.lang.Boolean.valueOf(value)))
-    if (!changes.isEmpty) ctx.update(RESOURCE).set(changes).where(RESOURCE.RID.eq(rid)).execute()
-  }
+  ): Unit =
+    tryUpdate(ctx, rid, name, description, isPublic).foreach(refusal => throw refusal.exception)
+
+  /** As [[update]], answering with the refusal where [[update]] raises it. */
+  def tryUpdate(
+      ctx: DSLContext,
+      rid: Integer,
+      name: Option[String] = None,
+      description: Option[Option[String]] = None,
+      isPublic: Option[Boolean] = None
+  ): Option[Refusal] =
+    name.map(named) match {
+      case Some(Left(refusal)) => Some(refusal)
+      case valid =>
+        val changes = new java.util.HashMap[org.jooq.Field[_], Any]()
+        valid.foreach(_.foreach(value => changes.put(RESOURCE.NAME, value)))
+        description.foreach(value => changes.put(RESOURCE.DESCRIPTION, value.orNull))
+        isPublic.foreach(value => changes.put(RESOURCE.IS_PUBLIC, java.lang.Boolean.valueOf(value)))
+        if (!changes.isEmpty)
+          ctx.update(RESOURCE).set(changes).where(RESOURCE.RID.eq(rid)).execute()
+        None
+    }
 
   /** Deletes the shared row, and with it the kind's row and whatever references either. */
   def delete(ctx: DSLContext, rid: Integer): Unit =
     ctx.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(rid)).execute()
 
-  private def named(name: String): String = {
+  private def named(name: String): Either[Refusal, String] = {
     val trimmed = Option(name).map(_.trim).getOrElse("")
-    if (trimmed.isEmpty) throw new BadRequestException("A resource needs a name.")
-    if (trimmed.length > MaxNameLength)
-      throw new BadRequestException(s"A name is at most $MaxNameLength characters.")
-    trimmed
+    if (trimmed.isEmpty) Left(Refusal.BadRequest("A resource needs a name."))
+    else if (trimmed.length > MaxNameLength)
+      Left(Refusal.BadRequest(s"A name is at most $MaxNameLength characters."))
+    else Right(trimmed)
   }
 }

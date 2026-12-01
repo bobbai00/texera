@@ -20,15 +20,11 @@
 package org.apache.texera.web.resource
 
 import org.apache.texera.amber.util.JSONUtils
-import org.apache.texera.dao.MockTexeraDB
-import org.apache.texera.dao.jooq.generated.Tables.{USER, WORKFLOW, WORKFLOW_USER_ACCESS}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, USER}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowDao,
-  WorkflowUserAccessDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, Workflow, WorkflowUserAccess}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.model.collab.request._
 import org.apache.texera.web.resource.CollaborationResource._
 import org.scalamock.scalatest.MockFactory
@@ -36,16 +32,15 @@ import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import java.sql.Timestamp
 import java.util.concurrent.{Future => JFuture}
 import javax.websocket.{RemoteEndpoint, Session}
 import scala.collection.mutable.ArrayBuffer
 
 // Unit tests for CollaborationResource's session bookkeeping, message fan-out
 // and lock-request handling. Most cases drive a mocked javax.websocket.Session
-// with no external collaborators; the TryLockRequest cases that reach
-// WorkflowAccess.hasWriteAccess additionally mix in MockTexeraDB and
-// seed a workflow_user_access row so the privilege check reads a real value.
+// with no external collaborators; the TryLockRequest cases that reach the
+// access rule (Workflows.levelOf) additionally mix in MockTexeraDB and share
+// a seeded workflow with the user so the privilege check reads a real value.
 // The lock hand-off inside myOnClose consults the same privilege check, so some
 // of the myOnClose cases at the bottom of this file also mix in MockTexeraDB.
 // When the candidate privilege needs to be observable, they seed two users (one
@@ -69,11 +64,14 @@ class CollaborationResourceSpec
 
   private var resource: CollaborationResource = _
 
-  // Fixed ids for the DB-backed lock tests; a user, a workflow and one
-  // workflow_user_access row are seeded per test so checkIsReadOnly ->
-  // WorkflowAccess.hasWriteAccess reads a real privilege.
+  // Fixed ids for the DB-backed lock tests; a user, a workflow and the user's
+  // row in the workflow's access list are seeded per test so checkIsReadOnly ->
+  // Workflows.levelOf reads a real privilege.
   private val accessUid = 8201
   private val accessWid = 8301
+  // The workflow's owner, who opens no session: the users under test hold
+  // only what its access list gives them.
+  private val ownerUid = 8203
   // A second user on the SAME workflow, seeded with READ only. Needed because
   // the hand-off loop in myOnClose consults checkIsReadOnly per candidate
   // session: with one uid the privilege predicate cannot be observed at all.
@@ -104,45 +102,49 @@ class CollaborationResourceSpec
     cleanupAccess()
   }
 
-  // Seeds user accessUid + workflow accessWid + a workflow_user_access row with
-  // the given privilege, so WorkflowAccess.getPrivilege(accessWid,
-  // accessUid) returns it.
-  private def seedAccess(privilege: PrivilegeEnum): Unit = {
-    val workflow = new Workflow
-    workflow.setWid(Integer.valueOf(accessWid))
-    workflow.setName("collab-lock-wf")
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowDao(getDSLContext.configuration()).insert(workflow)
-
-    seedUserAccess(accessUid, "collab_lock_user", privilege)
-  }
-
-  // Adds one more (uid, accessWid) row. WORKFLOW_USER_ACCESS is keyed on the
-  // pair, so several users can hold different privileges on one workflow.
-  private def seedUserAccess(uid: Int, name: String, privilege: PrivilegeEnum): Unit = {
+  private def seedUser(uid: Int, name: String): Unit = {
     val user = new User
     user.setUid(Integer.valueOf(uid))
     user.setName(name)
     user.setRole(UserRoleEnum.REGULAR)
     new UserDao(getDSLContext.configuration()).insert(user)
+  }
 
-    new WorkflowUserAccessDao(getDSLContext.configuration())
-      .insert(
-        new WorkflowUserAccess(Integer.valueOf(uid), Integer.valueOf(accessWid), privilege)
-      )
+  // Seeds workflow accessWid with its owner, and user accessUid with the given
+  // privilege in the workflow's access list, so Workflows.levelOf(accessWid,
+  // accessUid) is that privilege's level.
+  private def seedAccess(privilege: PrivilegeEnum): Unit = {
+    seedUser(ownerUid, "collab_lock_owner")
+    ResourceFixtures.workflow(
+      getDSLContext,
+      Integer.valueOf(ownerUid),
+      "collab-lock-wf",
+      description = "",
+      wid = Integer.valueOf(accessWid)
+    )
+
+    seedUserAccess(accessUid, "collab_lock_user", privilege)
+  }
+
+  // Adds one more user to accessWid's access list. The list is keyed on the
+  // (workflow, user) pair, so several users can hold different privileges on
+  // one workflow.
+  private def seedUserAccess(uid: Int, name: String, privilege: PrivilegeEnum): Unit = {
+    seedUser(uid, name)
+    ResourceFixtures.share(
+      getDSLContext,
+      Integer.valueOf(accessWid),
+      Integer.valueOf(uid),
+      privilege
+    )
   }
 
   private def cleanupAccess(): Unit = {
-    getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.eq(accessWid))
-      .execute()
-    getDSLContext.deleteFrom(WORKFLOW).where(WORKFLOW.WID.eq(accessWid)).execute()
+    // The workflow's own row and its access list go with its resource row.
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(accessWid)).execute()
     getDSLContext.deleteFrom(USER).where(USER.UID.eq(accessUid)).execute()
     getDSLContext.deleteFrom(USER).where(USER.UID.eq(readOnlyUid)).execute()
+    getDSLContext.deleteFrom(USER).where(USER.UID.eq(ownerUid)).execute()
   }
 
   // A session already registered on accessWid, ready to TryLock. Defaults to
@@ -416,7 +418,7 @@ class CollaborationResourceSpec
       resource.myOnMsg(session, send(AcquireLockRequest()))
   }
 
-  // -- locking that consults WorkflowAccessResource (DB-backed) ---------------
+  // -- locking that consults the access rule (DB-backed) ----------------------
 
   "TryLockRequest from a read-only user" should "reject the lock and mark the workflow read-only" in {
     seedAccess(PrivilegeEnum.READ)

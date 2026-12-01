@@ -151,7 +151,6 @@ class CatalogApiSpec
     ctx
       .insertInto(WORKFLOW)
       .set(WORKFLOW.WID, wid)
-      .set(WORKFLOW.NAME, name)
       .set(WORKFLOW.CONTENT, "{}")
       .execute()
     wid

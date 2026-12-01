@@ -35,8 +35,8 @@ import scala.jdk.CollectionConverters.CollectionHasAsScala
   * concrete builder supplies only its [[VersionedResourceTables]] descriptor and the three
   * projected columns the descriptor does not already name.
   */
-abstract class VersionedResourceSearchQueryBuilder[Rec <: Record, P](
-    tables: VersionedResourceTables[Rec, P]
+abstract class VersionedResourceSearchQueryBuilder[E](
+    tables: VersionedResourceTables[E]
 ) extends SearchQueryBuilder {
 
   /** The resource's LakeFS repository name, which [[VersionedResourceTables.hydrate]] sizes. */
@@ -71,41 +71,28 @@ abstract class VersionedResourceSearchQueryBuilder[Rec <: Record, P](
       description = tables.descriptionColumn,
       creationTime = tables.creationTimeColumn,
       ownerId = tables.ownerUidColumn,
+      accessLevel = tables.accessLevelColumn,
       userEmail = USER.EMAIL,
       versionedResourceId = tables.idColumn,
       repositoryName = repositoryNameColumn,
       isVersionedResourcePublic = tables.isPublicColumn,
       isVersionedResourceDownloadable = isDownloadableColumn,
-      versionedResourceUserAccess = tables.access.privilegeColumn,
       versionedResourceCoverImage = coverImageColumn,
       modelFramework = frameworkColumn,
       modelFormat = formatColumn
     )
 
   /**
-    * `uid` is null for anonymous callers. Visibility: public only when `uid` is null;
-    * owned or explicitly granted only when `includePublic` is false; both when it is true.
+    * `uid` is null for anonymous callers, who are listed what is public whatever is asked. A
+    * signed-in caller is listed what is theirs and what is shared with them, and with
+    * `includePublic` what is public too.
     */
   override protected def constructFromClause(
       uid: Integer,
       params: DashboardResource.SearchQueryParams,
       includePublic: Boolean = false
-  ): TableLike[_] = {
-    val baseJoin = tables.joinWithViewerAccessAndOwner(uid)
-
-    val condition: Condition =
-      if (uid == null) {
-        tables.isPublicColumn.eq(true)
-      } else {
-        val ownedOrGranted = tables.access.uidColumn.isNotNull.or(tables.ownerUidColumn.eq(uid))
-        if (includePublic) {
-          tables.isPublicColumn.eq(true).or(ownedOrGranted)
-        } else {
-          ownedOrGranted
-        }
-      }
-    baseJoin.where(condition)
-  }
+  ): TableLike[_] =
+    tables.listedFor(uid, withPublic = includePublic || uid == null)
 
   override protected def constructWhereClause(
       uid: Integer,
@@ -138,5 +125,5 @@ abstract class VersionedResourceSearchQueryBuilder[Rec <: Record, P](
       record: Record
   ): DashboardResource.DashboardClickableFileEntry =
     // null = mismatch; searchAllResources drops it and flips hasMismatch.
-    tables.hydrate(record, uid).map(_._2).orNull
+    tables.hydrate(record).map(_._2).orNull
 }

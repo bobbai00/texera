@@ -53,7 +53,6 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   USER_WAREHOUSE,
   WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS,
-  WORKFLOW_OF_USER,
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.WorkflowComputingUnitTerminationReasonEnum.{
@@ -69,18 +68,14 @@ import org.apache.texera.dao.jooq.generated.enums.{
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   UserDao,
   WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   User,
-  Workflow,
   WorkflowComputingUnit,
-  WorkflowExecutions,
-  WorkflowVersion
+  WorkflowExecutions
 }
-import org.apache.texera.dao.{MockTexeraDB, WorkflowExecutionStatus}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
 import org.apache.texera.web.resource.EmailMessage
 import org.apache.texera.web.service.WorkflowEmailNotifier
@@ -187,24 +182,21 @@ class ExecutionClosingJobSpec
     val cfg = getDSLContext.configuration()
     new UserDao(cfg).insert(owner)
 
-    val workflow = new Workflow
-    workflow.setWid(testWid)
-    workflow.setName("execution-closing-spec-workflow")
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowDao(cfg).insert(workflow)
-    val version = new WorkflowVersion
-    version.setWid(testWid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowVersionDao(cfg).insert(version)
-    getDSLContext
-      .insertInto(WORKFLOW_OF_USER)
-      .set(WORKFLOW_OF_USER.UID, Integer.valueOf(ownerUid))
-      .set(WORKFLOW_OF_USER.WID, Integer.valueOf(testWid))
-      .execute()
+    ResourceFixtures.workflow(
+      getDSLContext,
+      Integer.valueOf(ownerUid),
+      "execution-closing-spec-workflow",
+      description = "",
+      wid = Integer.valueOf(testWid),
+      creationTime = new Timestamp(System.currentTimeMillis()),
+      lastModifiedTime = new Timestamp(System.currentTimeMillis())
+    )
+    ResourceFixtures.workflowVersion(
+      getDSLContext,
+      Integer.valueOf(testWid),
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
 
     insertUnit(liveCuid)
 

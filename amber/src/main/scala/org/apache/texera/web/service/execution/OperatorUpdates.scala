@@ -23,13 +23,15 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.typesafe.scalalogging.LazyLogging
 import org.apache.texera.amber.core.virtualidentity.OperatorIdentity
 import org.apache.texera.amber.core.workflow.PhysicalPlanCodec
-import org.apache.texera.auth.util.{ComputingUnitAccess, WorkflowAccess}
+import org.apache.texera.auth.util.ComputingUnitAccess
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.{WORKFLOW_EXECUTIONS, WORKFLOW_VERSION}
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.AccessLevel
 import org.apache.texera.web.model.http.request.execution.OperatorUpdateRequestBody
 import org.apache.texera.web.model.http.response.execution.OperatorUpdateResponse
+import org.apache.texera.web.resource.dashboard.user.workflow.Workflows
 import org.apache.texera.web.service.execution.ComputingUnitClient.{
   Refused,
   Taken,
@@ -226,7 +228,9 @@ class OperatorUpdates(
         s"Only the user who created execution $eid may change its operators."
       )
     }
-    if (!WorkflowAccess.hasReadAccess(Integer.valueOf(Math.toIntExact(execution.wid)), uid)) {
+    if (
+      Workflows.levelOf(Integer.valueOf(Math.toIntExact(execution.wid)), uid) < AccessLevel.Read
+    ) {
       throw new ForbiddenException(s"You do not have access to workflow ${execution.wid}.")
     }
     val cuid = execution.cuid.getOrElse {

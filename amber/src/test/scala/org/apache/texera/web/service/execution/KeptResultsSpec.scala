@@ -39,15 +39,14 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowDao, WorkflowVersionDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, Workflow, WorkflowVersion}
-import org.apache.texera.dao.{MockTexeraDB, WorkflowExecutionStatus}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import java.net.URI
-import java.sql.Timestamp
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
@@ -101,19 +100,8 @@ class KeptResultsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll w
     GlobalPortIdentity(PhysicalOpIdentity(OperatorIdentity(operator), "main"), PortIdentity(number))
 
   private def workflow(wid: Int): Int = {
-    val cfg = getDSLContext.configuration()
-    val workflow = new Workflow
-    workflow.setWid(wid)
-    workflow.setName(s"kept-results-spec-$wid")
-    workflow.setContent("{}")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowDao(cfg).insert(workflow)
-    val version = new WorkflowVersion
-    version.setWid(wid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowVersionDao(cfg).insert(version)
+    ResourceFixtures.workflow(getDSLContext, testUid, s"kept-results-spec-$wid", wid = wid)
+    ResourceFixtures.workflowVersion(getDSLContext, wid, "{}")
     wid
   }
 

@@ -60,7 +60,6 @@ class ConversationsSpec
     ctx
       .insertInto(WORKFLOW)
       .set(WORKFLOW.WID, wid)
-      .set(WORKFLOW.NAME, "w")
       .set(WORKFLOW.CONTENT, "{}")
       .execute()
     wid

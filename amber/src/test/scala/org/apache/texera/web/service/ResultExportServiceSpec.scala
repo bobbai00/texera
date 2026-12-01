@@ -42,12 +42,8 @@ import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity, 
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.util.ArrowUtils
 import org.apache.texera.auth.{JwtAuth, SessionUser}
-import org.apache.texera.dao.{MockTexeraDB, WorkflowExecutionStatus}
-import org.apache.texera.dao.jooq.generated.Tables.{
-  USER_WAREHOUSE,
-  WORKFLOW_EXECUTIONS,
-  WORKFLOW_USER_ACCESS
-}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
+import org.apache.texera.dao.jooq.generated.Tables.{USER_WAREHOUSE, WORKFLOW_EXECUTIONS}
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserWarehouseFlavorEnum,
@@ -56,13 +52,10 @@ import org.apache.texera.dao.jooq.generated.enums.{
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   UserDao,
   WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   User,
-  Workflow,
   WorkflowComputingUnit,
   WorkflowExecutions,
   WorkflowVersion
@@ -420,6 +413,9 @@ class ResultExportServiceSpec
   // A second workflow, so a test can build the service for an execution that is real and
   // belongs to a workflow other than the one it exports.
   private val otherWorkflowWid = 5003
+  // Who the two workflows belong to. The user who exports is not their owner: the first
+  // workflow is shared with them, to read.
+  private val ownerUserId = 5004
 
   private var testUser: User = _
   private var testVersion: WorkflowVersion = _
@@ -428,21 +424,21 @@ class ResultExportServiceSpec
   private var workflowExecutionsDao: WorkflowExecutionsDao = _
 
   private def insertWorkflow(wid: Int): WorkflowVersion = {
-    val workflow = new Workflow
-    workflow.setWid(wid)
-    workflow.setName("wf-" + UUID.randomUUID().toString.substring(0, 8))
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowDao(getDSLContext.configuration()).insert(workflow)
-
-    val version = new WorkflowVersion
-    version.setWid(wid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowVersionDao(getDSLContext.configuration()).insert(version)
-    version
+    ResourceFixtures.workflow(
+      getDSLContext,
+      ownerUserId,
+      "wf-" + UUID.randomUUID().toString.substring(0, 8),
+      description = "",
+      wid = wid,
+      creationTime = new Timestamp(System.currentTimeMillis()),
+      lastModifiedTime = new Timestamp(System.currentTimeMillis())
+    )
+    ResourceFixtures.workflowVersion(
+      getDSLContext,
+      wid,
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
   }
 
   override protected def beforeAll(): Unit = {
@@ -453,16 +449,16 @@ class ResultExportServiceSpec
     testUser.setName("export_user")
     testUser.setEmail("export@example.com")
     new UserDao(getDSLContext.configuration()).insert(testUser)
+    val owner = new User
+    owner.setUid(ownerUserId)
+    owner.setName("export_owner")
+    owner.setEmail("export-owner@example.com")
+    new UserDao(getDSLContext.configuration()).insert(owner)
 
     testVersion = insertWorkflow(testWorkflowWid)
     otherVersion = insertWorkflow(otherWorkflowWid)
     // The export routes ask for the right to read the workflow before they build the service.
-    getDSLContext
-      .insertInto(WORKFLOW_USER_ACCESS)
-      .set(WORKFLOW_USER_ACCESS.WID, Integer.valueOf(testWorkflowWid))
-      .set(WORKFLOW_USER_ACCESS.UID, Integer.valueOf(testUserId))
-      .set(WORKFLOW_USER_ACCESS.PRIVILEGE, PrivilegeEnum.READ)
-      .execute()
+    ResourceFixtures.share(getDSLContext, testWorkflowWid, testUserId, PrivilegeEnum.READ)
 
     testComputingUnit = new WorkflowComputingUnit
     testComputingUnit.setUid(testUserId)

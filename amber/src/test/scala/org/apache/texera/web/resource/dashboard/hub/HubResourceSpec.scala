@@ -20,21 +20,13 @@
 package org.apache.texera.web.resource.dashboard.hub
 
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowDao,
-  WorkflowOfUserDao,
-  WorkflowUserAccessDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowOfUser,
-  WorkflowUserAccess
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.AccessLevel
+import org.apache.texera.resource.ResourceAccess.Reached
 import org.apache.texera.web.resource.dashboard.VersionedResourceTables
 import org.apache.texera.web.resource.dashboard.hub.HubResource._
 import org.scalamock.scalatest.MockFactory
@@ -65,9 +57,6 @@ class HubResourceSpec
   private val Wf: EntityType = EntityType.Workflow
 
   private var userDao: UserDao = _
-  private var workflowDao: WorkflowDao = _
-  private var workflowOfUserDao: WorkflowOfUserDao = _
-  private var workflowUserAccessDao: WorkflowUserAccessDao = _
 
   // A request whose remote address is a valid IPv4 so recordUserAction stores it.
   private def req: HttpServletRequest = {
@@ -149,93 +138,79 @@ class HubResourceSpec
 
   /**
     * Inserts a workflow with an explicit wid (the serial sequence is left alone so
-    * these ids never collide with anything jOOQ generates). `withOwnerRows` also
-    * seeds the WORKFLOW_OF_USER / WORKFLOW_USER_ACCESS rows that
-    * `mapWorkflowEntries` dereferences for ownerName, ownerId and accessLevel.
+    * these ids never collide with anything jOOQ generates), owned by `owner`: its own
+    * row, and the resource row with the same id that holds its name, its owner and
+    * whether it is public. Its owner is on no access list: owning it is the access.
     */
   private def seedWorkflow(
       wfId: Int,
       name: String,
       isPublic: Boolean = true,
-      owner: Int = ownerUid,
-      withOwnerRows: Boolean = true
-  ): Integer = {
-    getDSLContext
-      .insertInto(WORKFLOW)
-      .set(WORKFLOW.WID, Integer.valueOf(wfId))
-      .set(WORKFLOW.NAME, name)
-      .set(WORKFLOW.DESCRIPTION, s"desc of $name")
-      .set(WORKFLOW.CONTENT, "{}")
-      .set(WORKFLOW.IS_PUBLIC, java.lang.Boolean.valueOf(isPublic))
-      .execute()
-    if (withOwnerRows) {
-      getDSLContext
-        .insertInto(WORKFLOW_OF_USER)
-        .set(WORKFLOW_OF_USER.UID, Integer.valueOf(owner))
-        .set(WORKFLOW_OF_USER.WID, Integer.valueOf(wfId))
-        .execute()
-      grantWorkflowAccess(wfId, owner, PrivilegeEnum.WRITE)
-    }
-    Integer.valueOf(wfId)
-  }
+      owner: Int = ownerUid
+  ): Integer =
+    ResourceFixtures.workflow(
+      getDSLContext,
+      Integer.valueOf(owner),
+      name,
+      description = s"desc of $name",
+      isPublic = isPublic,
+      wid = Integer.valueOf(wfId)
+    )
 
+  /**
+    * Inserts a dataset with an explicit did, owned by `owner`: its own row and the resource
+    * row with the same id. A workflow and a dataset draw their ids from one sequence, so no
+    * dataset here has the id of a workflow.
+    */
   private def seedDataset(
       dsId: Int,
       name: String,
       isPublic: Boolean = true,
       owner: Int = ownerUid
-  ): Integer = {
-    getDSLContext
-      .insertInto(DATASET)
-      .set(DATASET.DID, Integer.valueOf(dsId))
-      .set(DATASET.OWNER_UID, Integer.valueOf(owner))
-      .set(DATASET.NAME, name)
-      .set(DATASET.DESCRIPTION, s"desc of $name")
-      .set(DATASET.IS_PUBLIC, java.lang.Boolean.valueOf(isPublic))
-      .execute()
-    Integer.valueOf(dsId)
-  }
+  ): Integer =
+    ResourceFixtures.dataset(
+      getDSLContext,
+      Integer.valueOf(owner),
+      name,
+      description = s"desc of $name",
+      isPublic = isPublic,
+      did = Integer.valueOf(dsId)
+    )
 
+  /**
+    * Inserts a model with an explicit mid, owned by `owner`: its own row and the resource row
+    * with the same id. Workflows, datasets and models draw their ids from one sequence, so no
+    * model here has the id of a workflow or of a dataset.
+    */
   private def seedModel(
       modelId: Int,
       name: String,
       isPublic: Boolean = true,
       owner: Int = ownerUid
-  ): Integer = {
-    getDSLContext
-      .insertInto(MODEL)
-      .set(MODEL.MID, Integer.valueOf(modelId))
-      .set(MODEL.OWNER_UID, Integer.valueOf(owner))
-      .set(MODEL.NAME, name)
-      .set(MODEL.DESCRIPTION, s"desc of $name")
-      .set(MODEL.IS_PUBLIC, java.lang.Boolean.valueOf(isPublic))
-      .execute()
-    Integer.valueOf(modelId)
-  }
+  ): Integer =
+    ResourceFixtures.model(
+      getDSLContext,
+      Integer.valueOf(owner),
+      name,
+      description = s"desc of $name",
+      isPublic = isPublic,
+      mid = Integer.valueOf(modelId)
+    )
 
+  /** Shares the workflow with `uid`: a row of its resource's access list. */
   private def grantWorkflowAccess(wfId: Int, uid: Int, privilege: PrivilegeEnum): Unit =
-    getDSLContext
-      .insertInto(WORKFLOW_USER_ACCESS)
-      .set(WORKFLOW_USER_ACCESS.WID, Integer.valueOf(wfId))
-      .set(WORKFLOW_USER_ACCESS.UID, Integer.valueOf(uid))
-      .set(WORKFLOW_USER_ACCESS.PRIVILEGE, privilege)
-      .execute()
+    ResourceFixtures.share(getDSLContext, Integer.valueOf(wfId), Integer.valueOf(uid), privilege)
 
+  private def workflowAccessRows(wfId: Int): Int =
+    getDSLContext.fetchCount(RESOURCE_ACCESS, RESOURCE_ACCESS.RID.eq(Integer.valueOf(wfId)))
+
+  /** Shares the dataset with `uid`: a row of its resource's access list. */
   private def grantDatasetAccess(dsId: Int, uid: Int, privilege: PrivilegeEnum): Unit =
-    getDSLContext
-      .insertInto(DATASET_USER_ACCESS)
-      .set(DATASET_USER_ACCESS.DID, Integer.valueOf(dsId))
-      .set(DATASET_USER_ACCESS.UID, Integer.valueOf(uid))
-      .set(DATASET_USER_ACCESS.PRIVILEGE, privilege)
-      .execute()
+    ResourceFixtures.share(getDSLContext, Integer.valueOf(dsId), Integer.valueOf(uid), privilege)
 
+  /** Shares the model with `uid`: a row of its resource's access list. */
   private def grantModelAccess(modelId: Int, uid: Int, privilege: PrivilegeEnum): Unit =
-    getDSLContext
-      .insertInto(MODEL_USER_ACCESS)
-      .set(MODEL_USER_ACCESS.MID, Integer.valueOf(modelId))
-      .set(MODEL_USER_ACCESS.UID, Integer.valueOf(uid))
-      .set(MODEL_USER_ACCESS.PRIVILEGE, privilege)
-      .execute()
+    ResourceFixtures.share(getDSLContext, Integer.valueOf(modelId), Integer.valueOf(uid), privilege)
 
   private def seedWorkflowLike(wfId: Int, uid: Int): Unit =
     getDSLContext
@@ -374,9 +349,6 @@ class HubResourceSpec
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
     userDao = new UserDao(getDSLContext.configuration())
-    workflowDao = new WorkflowDao(getDSLContext.configuration())
-    workflowOfUserDao = new WorkflowOfUserDao(getDSLContext.configuration())
-    workflowUserAccessDao = new WorkflowUserAccessDao(getDSLContext.configuration())
 
     userDao.insert(makeUser(ownerUid, "hub_owner"))
     userDao.insert(makeUser(likerUid, "hub_liker"))
@@ -387,26 +359,17 @@ class HubResourceSpec
     userDao.insert(makeUser(lastCachedUid, "hub_uid_127"))
     userDao.insert(makeUser(firstUncachedUid, "hub_uid_128"))
 
-    val wf = new Workflow
-    wf.setWid(Integer.valueOf(wid))
-    wf.setName("hub_wf_" + UUID.randomUUID().toString.substring(0, 8))
-    wf.setContent("{}")
-    wf.setDescription("hub test")
-    wf.setIsPublic(true)
-    wf.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    wf.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    workflowDao.insert(wf)
-
-    val ownership = new WorkflowOfUser
-    ownership.setUid(Integer.valueOf(ownerUid))
-    ownership.setWid(Integer.valueOf(wid))
-    workflowOfUserDao.insert(ownership)
-
-    val access = new WorkflowUserAccess
-    access.setUid(Integer.valueOf(ownerUid))
-    access.setWid(Integer.valueOf(wid))
-    access.setPrivilege(PrivilegeEnum.WRITE)
-    workflowUserAccessDao.insert(access)
+    // The fixture workflow: public, and hub_owner's.
+    ResourceFixtures.workflow(
+      getDSLContext,
+      Integer.valueOf(ownerUid),
+      "hub_wf_" + UUID.randomUUID().toString.substring(0, 8),
+      description = "hub test",
+      isPublic = true,
+      wid = Integer.valueOf(wid),
+      creationTime = new Timestamp(System.currentTimeMillis()),
+      lastModifiedTime = new Timestamp(System.currentTimeMillis())
+    )
   }
 
   override protected def afterAll(): Unit = closeConnectionPool()
@@ -422,13 +385,14 @@ class HubResourceSpec
     // 81xxxx / 82xxxx / 83xxxx / 84xxxx ranges) plus audit rows pointing at them. MockTexeraDB
     // never truncates, so those have to go too or a later test would observe an
     // earlier one's rows. Deleting the parents cascades to their like, clone,
-    // view-count, ownership and access children; user_action has no such FK and
-    // needs its own delete. The beforeAll fixture (wid 7001 and its ownership /
-    // access rows) is deliberately spared.
+    // view-count and access children; user_action has no such FK and needs its own
+    // delete. A workflow, a dataset and a model go with their resource rows, which is what is
+    // deleted: deleting only the kind's own row would leave the resource row, and its id,
+    // behind. The beforeAll fixture (wid 7001) is deliberately spared, and left shared
+    // with nobody.
     ctx.deleteFrom(USER_ACTION).where(USER_ACTION.RESOURCE_ID.ne(wid)).execute()
-    ctx.deleteFrom(WORKFLOW).where(WORKFLOW.WID.ne(wid)).execute()
-    ctx.deleteFrom(DATASET).execute()
-    ctx.deleteFrom(MODEL).execute()
+    ctx.deleteFrom(RESOURCE).where(RESOURCE.RID.ne(wid)).execute()
+    ctx.deleteFrom(RESOURCE_ACCESS).where(RESOURCE_ACCESS.RID.eq(wid)).execute()
   }
 
   "recordUserAction" should "insert a user_action row for the entity" in {
@@ -466,17 +430,39 @@ class HubResourceSpec
     auditRows() shouldBe Seq((null, "workflow", 810103, "view", "127.0.0.1"))
   }
 
-  it should "tag each row with its own entity type, keeping equal ids apart" in {
-    // Same numeric id on purpose: only resource_type separates the two rows.
-    seedWorkflow(830001, "wf_shared_id")
-    seedDataset(830001, "ds_shared_id")
-    val shared = Integer.valueOf(830001)
+  it should "tag each row with its own entity type" in {
+    // A workflow, a dataset and a model are all resources, so no two of them share an id: each
+    // row says which kind its id is one of.
+    seedWorkflow(830001, "wf_own_id")
+    seedDataset(830011, "ds_own_id")
+    seedModel(830021, "md_own_id")
 
-    recordUserAction(req, Some(Integer.valueOf(ownerUid)), shared, Wf, ActionType.Like)
-    recordUserAction(req, Some(Integer.valueOf(ownerUid)), shared, Ds, ActionType.Unlike)
+    recordUserAction(
+      req,
+      Some(Integer.valueOf(ownerUid)),
+      Integer.valueOf(830001),
+      Wf,
+      ActionType.Like
+    )
+    recordUserAction(
+      req,
+      Some(Integer.valueOf(ownerUid)),
+      Integer.valueOf(830021),
+      Md,
+      ActionType.Unlike
+    )
+    recordUserAction(
+      req,
+      Some(Integer.valueOf(ownerUid)),
+      Integer.valueOf(830011),
+      Ds,
+      ActionType.Unlike
+    )
 
-    auditRows().map { case (_, resourceType, _, action, _) => (resourceType, action) } shouldBe
-      Seq(("workflow", "like"), ("dataset", "unlike"))
+    auditRows().map {
+      case (_, resourceType, resourceId, action, _) => (resourceType, resourceId, action)
+    } shouldBe
+      Seq(("workflow", 830001, "like"), ("model", 830021, "unlike"), ("dataset", 830011, "unlike"))
   }
 
   "recordLikeAction" should "insert a like the first time and remove it on unlike" in {
@@ -560,36 +546,63 @@ class HubResourceSpec
     workflowLikeUids(810205) shouldBe Set(likerUid)
   }
 
-  it should "route the like to the table for its entity type when a workflow and a dataset share an id" in {
-    seedWorkflow(830001, "wf_like_shared_id")
-    seedDataset(830001, "ds_like_shared_id")
+  // A workflow and a dataset are both resources, so they never share an id. What a like must
+  // still not do is land on the workflow whose id it was sent with under another entity type.
+  it should "route the like to the table for its entity type, and never to a workflow of the id it names" in {
+    seedWorkflow(830001, "wf_like_own_id")
+    seedDataset(830011, "ds_like_own_id")
 
     recordLikeAction(
+      req,
+      Integer.valueOf(ownerUid),
+      UserRequest(Integer.valueOf(830011), Ds),
+      isLike = true
+    ) shouldBe true
+
+    datasetLikeUids(830011) shouldBe Set(ownerUid)
+    workflowLikeUids(830001) shouldBe empty
+    workflowLikeUids(830011) shouldBe empty
+
+    // The workflow's id sent as a dataset's names no dataset: the like is refused by the
+    // dataset table, and the workflow is not liked in its place.
+    an[Exception] should be thrownBy recordLikeAction(
       req,
       Integer.valueOf(ownerUid),
       UserRequest(Integer.valueOf(830001), Ds),
       isLike = true
-    ) shouldBe true
-
-    datasetLikeUids(830001) shouldBe Set(ownerUid)
+    )
     workflowLikeUids(830001) shouldBe empty
+    datasetLikeUids(830001) shouldBe empty
   }
 
-  it should "route the like to the model table when a model shares the id" in {
-    seedWorkflow(830002, "wf_like_shared_with_model")
-    seedDataset(830002, "ds_like_shared_with_model")
-    seedModel(830002, "md_like_shared_id")
+  it should "route a model's like to the model table, and never to a workflow of the id it names" in {
+    seedWorkflow(830002, "wf_like_beside_model")
+    seedDataset(830012, "ds_like_beside_model")
+    seedModel(830022, "md_like_own_id")
 
     recordLikeAction(
       req,
       Integer.valueOf(ownerUid),
-      UserRequest(Integer.valueOf(830002), Md),
+      UserRequest(Integer.valueOf(830022), Md),
       isLike = true
     ) shouldBe true
 
-    modelLikeUids(830002) shouldBe Set(ownerUid)
-    datasetLikeUids(830002) shouldBe empty
+    modelLikeUids(830022) shouldBe Set(ownerUid)
+    datasetLikeUids(830012) shouldBe empty
+    datasetLikeUids(830022) shouldBe empty
     workflowLikeUids(830002) shouldBe empty
+    workflowLikeUids(830022) shouldBe empty
+
+    // The workflow's id sent as a model's names no model: the like is refused by the model
+    // table, and the workflow is not liked in its place.
+    an[Exception] should be thrownBy recordLikeAction(
+      req,
+      Integer.valueOf(ownerUid),
+      UserRequest(Integer.valueOf(830002), Md),
+      isLike = true
+    )
+    workflowLikeUids(830002) shouldBe empty
+    modelLikeUids(830002) shouldBe empty
   }
 
   it should "unlike a model, leaving other likers alone" in {
@@ -711,9 +724,9 @@ class HubResourceSpec
 
   it should "leave non-public workflows out of the count" in {
     // On top of the public fixture workflow (wid 7001) seeded in beforeAll.
-    seedWorkflow(810501, "wf_public_a", isPublic = true, withOwnerRows = false)
-    seedWorkflow(810502, "wf_public_b", isPublic = true, withOwnerRows = false)
-    seedWorkflow(810503, "wf_private", isPublic = false, withOwnerRows = false)
+    seedWorkflow(810501, "wf_public_a", isPublic = true)
+    seedWorkflow(810502, "wf_public_b", isPublic = true)
+    seedWorkflow(810503, "wf_private", isPublic = false)
 
     hub.getCount(Wf).intValue() shouldBe 3
   }
@@ -728,8 +741,8 @@ class HubResourceSpec
 
   it should "count datasets from the dataset table, not the workflow table" in {
     // Deliberately unequal cardinalities so a table mix-up cannot pass.
-    seedWorkflow(810504, "wf_noise_a", isPublic = true, withOwnerRows = false)
-    seedWorkflow(810505, "wf_noise_b", isPublic = true, withOwnerRows = false)
+    seedWorkflow(810504, "wf_noise_a", isPublic = true)
+    seedWorkflow(810505, "wf_noise_b", isPublic = true)
     seedDataset(820501, "ds_public")
     seedDataset(820502, "ds_private", isPublic = false)
 
@@ -777,11 +790,19 @@ class HubResourceSpec
     hub.getPublicOwners(Md).asScala shouldBe empty
   }
 
-  it should "name nobody for a public workflow that has no owner row" in {
-    seedWorkflow(810604, "wf_ownerless", isPublic = true, withOwnerRows = false)
+  // A workflow has exactly one owner, its resource's, so none is without one. Who made it is
+  // kept beside who owns it, and the two part ways when a workflow changes hands.
+  it should "name the owner of a public workflow, and not who made it" in {
+    val id = seedWorkflow(810604, "wf_changed_hands", isPublic = true, owner = thirdUid)
+    getDSLContext
+      .update(RESOURCE)
+      .set(RESOURCE.CREATED_BY, Integer.valueOf(likerUid))
+      .where(RESOURCE.RID.eq(id))
+      .execute()
 
-    // The fixture workflow's owner, and not a null for the ownerless one.
-    hub.getPublicOwners(Wf).asScala shouldBe Seq("hub_owner@test.com")
+    // The fixture workflow's owner and this one's, and not hub_liker, who only made it.
+    hub.getPublicOwners(Wf).asScala should contain theSameElementsAs
+      Seq("hub_owner@test.com", "hub_third@test.com")
   }
 
   "postView" should "increment the view count and record a view action" in {
@@ -829,32 +850,54 @@ class HubResourceSpec
     workflowViewCount(810605) shouldBe Some(1)
   }
 
-  it should "keep workflow and dataset view counts apart when the ids collide" in {
-    seedWorkflow(830001, "wf_view_shared_id")
-    seedDataset(830001, "ds_view_shared_id")
-    val shared = Integer.valueOf(830001)
+  // The ids of a workflow and a dataset never collide, so what is left to keep apart is a view
+  // sent with a workflow's id under the dataset's entity type.
+  it should "keep workflow and dataset view counts apart, each in the table of its entity type" in {
+    seedWorkflow(830001, "wf_view_own_id")
+    seedDataset(830011, "ds_view_own_id")
+    val workflow = Integer.valueOf(830001)
+    val dataset = Integer.valueOf(830011)
 
-    hub.postView(req, ViewRequest(shared, Integer.valueOf(ownerUid), Wf))
-    hub.postView(req, ViewRequest(shared, Integer.valueOf(ownerUid), Wf))
-    hub.postView(req, ViewRequest(shared, Integer.valueOf(ownerUid), Ds))
+    hub.postView(req, ViewRequest(workflow, Integer.valueOf(ownerUid), Wf))
+    hub.postView(req, ViewRequest(workflow, Integer.valueOf(ownerUid), Wf))
+    hub.postView(req, ViewRequest(dataset, Integer.valueOf(ownerUid), Ds))
 
     workflowViewCount(830001) shouldBe Some(2)
-    datasetViewCount(830001) shouldBe Some(1)
+    datasetViewCount(830011) shouldBe Some(1)
+    workflowViewCount(830011) shouldBe None
+
+    // The workflow's id sent as a dataset's names no dataset: nothing is counted for it,
+    // and the workflow's count stays what its own views made it.
+    an[Exception] should be thrownBy
+      hub.postView(req, ViewRequest(workflow, Integer.valueOf(ownerUid), Ds))
+    workflowViewCount(830001) shouldBe Some(2)
+    datasetViewCount(830001) shouldBe None
   }
 
   it should "keep model view counts apart from the dataset and workflow rows" in {
-    seedWorkflow(830003, "wf_view_shared_with_model")
-    seedDataset(830003, "ds_view_shared_with_model")
-    seedModel(830003, "md_view_shared_id")
-    val shared = Integer.valueOf(830003)
+    seedWorkflow(830003, "wf_view_beside_model")
+    seedDataset(830013, "ds_view_beside_model")
+    seedModel(830023, "md_view_own_id")
+    val workflow = Integer.valueOf(830003)
+    val model = Integer.valueOf(830023)
 
-    hub.postView(req, ViewRequest(shared, Integer.valueOf(ownerUid), Md))
-    hub.postView(req, ViewRequest(shared, Integer.valueOf(ownerUid), Md))
-    hub.postView(req, ViewRequest(shared, Integer.valueOf(ownerUid), Ds))
+    hub.postView(req, ViewRequest(model, Integer.valueOf(ownerUid), Md))
+    hub.postView(req, ViewRequest(model, Integer.valueOf(ownerUid), Md))
+    hub.postView(req, ViewRequest(Integer.valueOf(830013), Integer.valueOf(ownerUid), Ds))
+    hub.postView(req, ViewRequest(workflow, Integer.valueOf(ownerUid), Wf))
 
-    modelViewCount(830003) shouldBe Some(2)
-    datasetViewCount(830003) shouldBe Some(1)
-    workflowViewCount(830003) shouldBe None
+    modelViewCount(830023) shouldBe Some(2)
+    datasetViewCount(830013) shouldBe Some(1)
+    workflowViewCount(830003) shouldBe Some(1)
+    workflowViewCount(830023) shouldBe None
+    datasetViewCount(830023) shouldBe None
+
+    // The workflow's id sent as a model's names no model: nothing is counted for it, and the
+    // workflow's count stays what its own view made it.
+    an[Exception] should be thrownBy
+      hub.postView(req, ViewRequest(workflow, Integer.valueOf(ownerUid), Md))
+    workflowViewCount(830003) shouldBe Some(1)
+    modelViewCount(830003) shouldBe None
   }
 
   "getCounts" should "report the like count for the entity" in {
@@ -984,28 +1027,75 @@ class HubResourceSpec
   }
 
   "versionedResourcesByIdsQuery" should "carry only the viewer's own grant, never another user's" in {
+    // hub_owner's public dataset, shared with one user at WRITE and with another at READ.
     val did = seedDataset(820860, "ds_two_grants")
-    for ((uid, privilege) <- Seq(ownerUid -> PrivilegeEnum.WRITE, likerUid -> PrivilegeEnum.READ)) {
-      getDSLContext
-        .insertInto(DATASET_USER_ACCESS)
-        .set(DATASET_USER_ACCESS.DID, did)
-        .set(DATASET_USER_ACCESS.UID, Integer.valueOf(uid))
-        .set(DATASET_USER_ACCESS.PRIVILEGE, privilege)
-        .execute()
-    }
+    grantDatasetAccess(820860, likerUid, PrivilegeEnum.READ)
+    grantDatasetAccess(820860, thirdUid, PrivilegeEnum.WRITE)
     val tables = VersionedResourceTables.DatasetTables
-    def grantsSeenBy(uid: Integer): Seq[PrivilegeEnum] =
+    def levelsSeenBy(uid: Integer): Seq[AccessLevel] =
       HubResource
         .versionedResourcesByIdsQuery(tables, Seq(did), uid)
         .fetch()
         .asScala
-        .map(_.get(DATASET_USER_ACCESS.PRIVILEGE))
+        .map(row => AccessLevel.ofRank(row.get(Reached.LEVEL)))
         .toSeq
 
-    grantsSeenBy(Integer.valueOf(likerUid)) shouldBe Seq(PrivilegeEnum.READ)
-    // A user with no grant, and an anonymous viewer, see one row with no grant at all.
-    grantsSeenBy(Integer.valueOf(thirdUid)) shouldBe Seq(null)
-    grantsSeenBy(null) shouldBe Seq(null)
+    // One row for each viewer, with their own level and not the other grantee's.
+    levelsSeenBy(Integer.valueOf(likerUid)) shouldBe Seq(AccessLevel.Read)
+    levelsSeenBy(Integer.valueOf(thirdUid)) shouldBe Seq(AccessLevel.Write)
+    levelsSeenBy(Integer.valueOf(ownerUid)) shouldBe Seq(AccessLevel.Own)
+    // A user it is not shared with, and an anonymous viewer, see one row: the dataset is on the
+    // hub because it is public, which lets them read it and no more.
+    levelsSeenBy(Integer.valueOf(cachedUid)) shouldBe Seq(AccessLevel.Read)
+    levelsSeenBy(null) shouldBe Seq(AccessLevel.Read)
+  }
+
+  it should "carry only the viewer's own level on a model, never another user's" in {
+    // hub_owner's public model, shared with one user at READ and with another at WRITE.
+    val mid = seedModel(840860, "md_two_grants")
+    grantModelAccess(840860, likerUid, PrivilegeEnum.READ)
+    grantModelAccess(840860, thirdUid, PrivilegeEnum.WRITE)
+    def levelsSeenBy(uid: Integer): Seq[AccessLevel] =
+      HubResource
+        .versionedResourcesByIdsQuery(VersionedResourceTables.ModelTables, Seq(mid), uid)
+        .fetch()
+        .asScala
+        .map(row => AccessLevel.ofRank(row.get(Reached.LEVEL)))
+        .toSeq
+
+    levelsSeenBy(Integer.valueOf(likerUid)) shouldBe Seq(AccessLevel.Read)
+    levelsSeenBy(Integer.valueOf(thirdUid)) shouldBe Seq(AccessLevel.Write)
+    levelsSeenBy(Integer.valueOf(ownerUid)) shouldBe Seq(AccessLevel.Own)
+    // A user it is not shared with, and an anonymous viewer, see one row: the model is on the
+    // hub because it is public, which lets them read it and no more.
+    levelsSeenBy(Integer.valueOf(cachedUid)) shouldBe Seq(AccessLevel.Read)
+    levelsSeenBy(null) shouldBe Seq(AccessLevel.Read)
+  }
+
+  it should "leave out a dataset or a model that is neither public nor the viewer's" in {
+    val did = seedDataset(820861, "ds_private_by_id", isPublic = false)
+    val mid = seedModel(840861, "md_private_by_id", isPublic = false)
+    grantDatasetAccess(820861, likerUid, PrivilegeEnum.READ)
+    grantModelAccess(840861, likerUid, PrivilegeEnum.READ)
+    def listedFor(tables: VersionedResourceTables[_], id: Integer, uid: Integer): Int =
+      HubResource
+        .versionedResourcesByIdsQuery(tables, Seq(id), uid)
+        .fetch()
+        .size()
+
+    Seq[(VersionedResourceTables[_], Integer)](
+      VersionedResourceTables.DatasetTables -> did,
+      VersionedResourceTables.ModelTables -> mid
+    ).foreach {
+      case (tables, id) =>
+        listedFor(tables, id, Integer.valueOf(ownerUid)) shouldBe 1
+        listedFor(tables, id, Integer.valueOf(likerUid)) shouldBe 1
+        listedFor(tables, id, Integer.valueOf(thirdUid)) shouldBe 0
+        listedFor(tables, id, null) shouldBe 0
+    }
+    // Each kind lists its own ids only: the model's id is no dataset, and the dataset's no model.
+    listedFor(VersionedResourceTables.DatasetTables, mid, Integer.valueOf(ownerUid)) shouldBe 0
+    listedFor(VersionedResourceTables.ModelTables, did, Integer.valueOf(ownerUid)) shouldBe 0
   }
 
   "getTops" should "list the liked public entity under the 'like' key" in {
@@ -1013,7 +1103,7 @@ class HubResourceSpec
 
     val tops = new HubResource().getTops(Wf, actions(ActionType.Like), null, null)
     tops.keySet.asScala should contain("like")
-    val likedWids = tops.get("like").asScala.flatMap(_.workflow.map(_.workflow.getWid.intValue()))
+    val likedWids = tops.get("like").asScala.flatMap(_.workflow.map(_.workflow.wid.intValue()))
     likedWids should contain(wid)
   }
 
@@ -1062,7 +1152,7 @@ class HubResourceSpec
 
     // The final entries are re-fetched by wid without an ORDER BY, so only the
     // *selection* (top 2 by like count) is guaranteed -- assert membership, not order.
-    liked.map(_.workflow.get.workflow.getWid).toSet shouldBe Set(hot, warm)
+    liked.map(_.workflow.get.workflow.wid).toSet shouldBe Set(hot, warm)
     liked.map(_.resourceType).toSet shouldBe Set("workflow")
   }
 
@@ -1074,7 +1164,7 @@ class HubResourceSpec
 
     val liked = hub.getTops(Wf, actions(ActionType.Like), null, null).get("like").asScala
 
-    liked.map(_.workflow.get.workflow.getWid) shouldBe Seq(visible)
+    liked.map(_.workflow.get.workflow.wid) shouldBe Seq(visible)
   }
 
   it should "fall back to a limit of 8 when the limit is missing or non-positive" in {
@@ -1107,8 +1197,8 @@ class HubResourceSpec
 
     val tops = hub.getTops(Wf, null, null, Integer.valueOf(1)).asScala
 
-    tops("like").asScala.map(_.workflow.get.workflow.getWid) shouldBe Seq(mostLiked)
-    tops("clone").asScala.map(_.workflow.get.workflow.getWid) shouldBe Seq(mostCloned)
+    tops("like").asScala.map(_.workflow.get.workflow.wid) shouldBe Seq(mostLiked)
+    tops("clone").asScala.map(_.workflow.get.workflow.wid) shouldBe Seq(mostCloned)
   }
 
   "userAccess" should "return the user ids granted access to the entity" in {
@@ -1117,11 +1207,12 @@ class HubResourceSpec
     response.userIds.asScala should contain(Integer.valueOf(ownerUid))
   }
 
-  it should "return each entity's grantees from that entity's own access table" in {
-    seedWorkflow(810901, "wf_access", withOwnerRows = false)
+  it should "return each entity's grantees from that entity's own access list" in {
+    // Each is hub_owner's, who is among its users without a row, and shared with one more
+    // user: both are read from the entity's resource.
+    seedWorkflow(810901, "wf_access")
     seedDataset(820901, "ds_access")
-    // Disjoint grantee sets so reading the wrong access table cannot pass.
-    grantWorkflowAccess(810901, ownerUid, PrivilegeEnum.WRITE)
+    // Disjoint grantee sets so reading the wrong access list cannot pass.
     grantWorkflowAccess(810901, likerUid, PrivilegeEnum.READ)
     grantDatasetAccess(820901, thirdUid, PrivilegeEnum.READ)
 
@@ -1133,14 +1224,14 @@ class HubResourceSpec
 
     byEntity shouldBe Map(
       (Wf, 810901) -> Set(ownerUid, likerUid),
-      (Ds, 820901) -> Set(thirdUid)
+      (Ds, 820901) -> Set(ownerUid, thirdUid)
     )
   }
 
-  it should "read a model's grantees from model_user_access" in {
-    seedModel(840401, "md_access")
+  it should "read a model's grantees from its own access list" in {
+    seedModel(840401, "md_access", owner = cachedUid)
     seedDataset(820910, "ds_access_noise")
-    // Disjoint grantee sets so reading the wrong access table cannot pass.
+    // Disjoint grantee sets, and owners, so reading the wrong access list cannot pass.
     grantModelAccess(840401, likerUid, PrivilegeEnum.WRITE)
     grantDatasetAccess(820910, thirdUid, PrivilegeEnum.READ)
 
@@ -1150,25 +1241,108 @@ class HubResourceSpec
       .map(r => (r.entityType, r.entityId.intValue()) -> r.userIds.asScala.map(_.intValue()).toSet)
       .toMap
 
+    // Each is a resource, whose owner is among its users without a row.
     byEntity shouldBe Map(
-      (Md, 840401) -> Set(likerUid),
-      (Ds, 820910) -> Set(thirdUid)
+      (Md, 840401) -> Set(cachedUid, likerUid),
+      (Ds, 820910) -> Set(ownerUid, thirdUid)
     )
   }
 
-  it should "still emit a response with an empty uid list for an entity nobody can access" in {
-    seedWorkflow(810902, "wf_no_access", withOwnerRows = false)
+  it should "count among a dataset's or a model's users those of the conversation it was made in" in {
+    // hub_liker's conversation, shared with hub_third, made a dataset and a model that are
+    // hub_owner's.
+    val conversation = ResourceFixtures.conversation(getDSLContext, Integer.valueOf(likerUid))
+    ResourceFixtures.share(
+      getDSLContext,
+      conversation,
+      Integer.valueOf(thirdUid),
+      PrivilegeEnum.READ
+    )
+    ResourceFixtures.dataset(
+      getDSLContext,
+      Integer.valueOf(ownerUid),
+      "ds_made_in_a_conversation",
+      createdIn = conversation,
+      did = Integer.valueOf(820904)
+    )
+    ResourceFixtures.model(
+      getDSLContext,
+      Integer.valueOf(ownerUid),
+      "md_made_in_a_conversation",
+      createdIn = conversation,
+      mid = Integer.valueOf(840904)
+    )
 
     hub
-      .userAccess(types(Wf), ids(810902))
+      .userAccess(types(Ds, Md), ids(820904, 840904))
+      .asScala
+      .map(r => (r.entityType, r.entityId.intValue()) -> r.userIds.asScala.map(_.intValue()).toSet)
+      .toMap shouldBe Map(
+      (Ds, 820904) -> Set(ownerUid, likerUid, thirdUid),
+      (Md, 840904) -> Set(ownerUid, likerUid, thirdUid)
+    )
+  }
+
+  it should "answer nobody for an id sent with an entity type that is not its own" in {
+    // A workflow, a dataset and a model are all resources, with ids of one sequence: the people
+    // of one are not answered as the people of another.
+    seedWorkflow(810905, "wf_access_own_kind")
+    seedDataset(820905, "ds_access_own_kind")
+    seedModel(840905, "md_access_own_kind")
+    grantWorkflowAccess(810905, likerUid, PrivilegeEnum.READ)
+    grantDatasetAccess(820905, thirdUid, PrivilegeEnum.READ)
+    grantModelAccess(840905, likerUid, PrivilegeEnum.WRITE)
+
+    hub
+      .userAccess(types(Ds, Wf, Md, Ds), ids(810905, 820905, 820905, 840905))
+      .asScala
+      .map(r => (r.entityType, r.entityId.intValue()) -> r.userIds.asScala.toList)
+      .toMap shouldBe Map(
+      (Ds, 810905) -> List.empty[Integer],
+      (Wf, 820905) -> List.empty[Integer],
+      (Md, 820905) -> List.empty[Integer],
+      (Ds, 840905) -> List.empty[Integer]
+    )
+  }
+
+  // A workflow always has its owner among its users, so the entity nobody can access is the
+  // one that is not there: an id that names no workflow still gets its response.
+  it should "still emit a response with an empty uid list for an entity nobody can access" in {
+    seedWorkflow(810902, "wf_shared_with_nobody")
+
+    hub
+      .userAccess(types(Wf, Wf), ids(810902, 899998))
       .asScala
       .map(r => (r.entityId.intValue(), r.userIds.asScala.toList)) shouldBe
-      Seq((810902, List.empty[Integer]))
+      Seq((810902, List(Integer.valueOf(ownerUid))), (899998, List.empty[Integer]))
+  }
+
+  it should "count among a workflow's users those of the conversation it was made in" in {
+    // hub_liker's conversation, shared with hub_third, made a workflow that is hub_owner's.
+    val conversation = ResourceFixtures.conversation(getDSLContext, Integer.valueOf(likerUid))
+    ResourceFixtures.share(
+      getDSLContext,
+      conversation,
+      Integer.valueOf(thirdUid),
+      PrivilegeEnum.READ
+    )
+    ResourceFixtures.workflow(
+      getDSLContext,
+      Integer.valueOf(ownerUid),
+      "wf_made_in_a_conversation",
+      createdIn = conversation,
+      wid = Integer.valueOf(810904)
+    )
+
+    hub
+      .userAccess(types(Wf), ids(810904))
+      .asScala
+      .map(_.userIds.asScala.map(_.intValue()).toSet) shouldBe
+      Seq(Set(ownerUid, likerUid, thirdUid))
   }
 
   it should "emit a single response when the same entity id is requested twice" in {
-    seedWorkflow(810903, "wf_dup_request", withOwnerRows = false)
-    grantWorkflowAccess(810903, ownerUid, PrivilegeEnum.READ)
+    seedWorkflow(810903, "wf_dup_request")
 
     val responses = hub.userAccess(types(Wf, Wf), ids(810903, 810903)).asScala
 
@@ -1179,7 +1353,7 @@ class HubResourceSpec
   "fetchDashboardWorkflowsByWids" should "return the seeded workflow" in {
     val results =
       fetchDashboardWorkflowsByWids(Seq(Integer.valueOf(wid)), Integer.valueOf(ownerUid))
-    results.map(_.workflow.getWid.intValue()) should contain(wid)
+    results.map(_.workflow.wid.intValue()) should contain(wid)
   }
 
   // As with the dataset twin below, this pins the contract (empty in, empty out) rather
@@ -1197,16 +1371,17 @@ class HubResourceSpec
 
     fetched should have size 1
     val entry = fetched.head
-    entry.workflow.getWid shouldBe id
-    entry.workflow.getName shouldBe "wf_hydrate"
+    entry.workflow.wid shouldBe id
+    entry.workflow.name shouldBe "wf_hydrate"
     entry.ownerName shouldBe "hub_owner"
     entry.ownerId shouldBe Integer.valueOf(ownerUid)
     entry.accessLevel shouldBe "WRITE"
     entry.coverImage shouldBe empty
   }
 
-  // mapWorkflowEntries compares two boxed Integers, so the owner's own request must be
-  // recognised on both sides of the default Integer cache (-128..127).
+  // Who owns a workflow is decided by the access rule, which compares uids in the database.
+  // A comparison of two boxed Integers in this service would go wrong outside the default
+  // Integer cache (-128..127), so the owner's own request is checked on both sides of it.
   it should "set isOwner for the owner's own request when the uid is outside the Integer cache" in {
     val id = seedWorkflow(811003, "wf_mine_uncached", owner = ownerUid)
 
@@ -1245,16 +1420,16 @@ class HubResourceSpec
     fetchDashboardWorkflowsByWids(Seq(id), null).head.isOwner shouldBe false
   }
 
-  // workflow_of_user is LEFT JOINed, so a workflow with no ownership row has a null owner
-  // uid. For the anonymous caller both uids
-  // are null, and Scala's `==` treats two nulls as equal, so the `uid != null` guard in
-  // mapWorkflowEntries is what keeps that one false.
-  it should "clear isOwner for a workflow with no ownership row, for an authenticated and an anonymous caller" in {
-    val id = seedWorkflow(811005, "wf_unowned", withOwnerRows = false)
-    grantWorkflowAccess(id, ownerUid, PrivilegeEnum.READ)
+  // A workflow always has an owner. What an entry must not do is take for the owner someone
+  // the workflow is shared with at WRITE, who is reported the same access level as the owner
+  // is: the owner's id stays the owner's, and isOwner is theirs alone.
+  it should "clear isOwner for a user the workflow is shared with at WRITE, and for an anonymous caller" in {
+    val id = seedWorkflow(811005, "wf_shared_at_write", owner = thirdUid)
+    grantWorkflowAccess(id, ownerUid, PrivilegeEnum.WRITE)
 
     val entry = fetchDashboardWorkflowsByWids(Seq(id), Integer.valueOf(ownerUid)).head
-    entry.ownerId shouldBe null
+    entry.ownerId shouldBe Integer.valueOf(thirdUid)
+    entry.accessLevel shouldBe "WRITE"
     entry.isOwner shouldBe false
     fetchDashboardWorkflowsByWids(Seq(id), null).head.isOwner shouldBe false
   }
@@ -1267,16 +1442,16 @@ class HubResourceSpec
     def levelsSeenBy(uid: Integer) =
       fetchDashboardWorkflowsByWids(Seq(id), uid).map(_.accessLevel)
     levelsSeenBy(Integer.valueOf(likerUid)) shouldBe List("READ")
-    levelsSeenBy(Integer.valueOf(cachedUid)) shouldBe List("NONE")
-    levelsSeenBy(null) shouldBe List("NONE")
+    levelsSeenBy(Integer.valueOf(thirdUid)) shouldBe List("WRITE")
+    // The workflow is on the hub because it is public, which is what whoever it is not shared
+    // with reads it by: their own standing, and no one else's.
+    levelsSeenBy(Integer.valueOf(cachedUid)) shouldBe List("READ")
+    levelsSeenBy(null) shouldBe List("READ")
   }
 
   it should "report WRITE for the owner even without an access row" in {
-    val id = seedWorkflow(811009, "wf_owner_row_removed")
-    getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.eq(id))
-      .execute()
+    val id = seedWorkflow(811009, "wf_owner_has_no_row")
+    workflowAccessRows(id) shouldBe 0
 
     fetchDashboardWorkflowsByWids(Seq(id), Integer.valueOf(ownerUid)).map(_.accessLevel) shouldBe
       List("WRITE")

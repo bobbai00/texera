@@ -32,11 +32,11 @@ import java.util.Optional
   * [[ResourceStorage]] once and keeps the single-line endpoint methods that call these.
   *
   * The storage descriptor is held as an existential because the service methods abstract
-  * over its four record type parameters and use them only to type the descriptor argument.
+  * over its three record type parameters and use them only to type the descriptor argument.
   */
 trait ResourceUploadSupport {
 
-  protected def resourceStorage: ResourceStorage[_ <: Record, _ <: Record, _ <: Record, _ <: Record]
+  protected def resourceStorage: ResourceStorage[_ <: Record, _ <: Record, _ <: Record]
 
   protected def generatePresignedResponse(
       encodedUrl: String,

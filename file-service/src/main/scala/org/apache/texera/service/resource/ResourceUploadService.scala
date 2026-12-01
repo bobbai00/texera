@@ -24,12 +24,16 @@ import jakarta.ws.rs.core.{HttpHeaders, Response, StreamingOutput}
 import org.apache.texera.amber.core.storage.ResourceType
 import org.apache.texera.amber.core.storage.model.OnVersionedFileResource
 import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
-import org.apache.texera.amber.core.storage.{DocumentFactory, FileResolver}
+import org.apache.texera.amber.core.storage.{
+  Datasets,
+  DocumentFactory,
+  FileResolver,
+  Models,
+  RepositoryKind
+}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
-import org.apache.texera.dao.jooq.generated.tables.Dataset.DATASET
-import org.apache.texera.dao.jooq.generated.tables.Model.MODEL
 import org.apache.texera.dao.jooq.generated.tables.ModelUploadSession.MODEL_UPLOAD_SESSION
 import org.apache.texera.dao.jooq.generated.tables.ModelUploadSessionPart.MODEL_UPLOAD_SESSION_PART
 import org.apache.texera.dao.jooq.generated.tables.DatasetUploadSession.DATASET_UPLOAD_SESSION
@@ -38,12 +42,11 @@ import org.apache.texera.dao.jooq.generated.tables.records.{
   DatasetRecord,
   DatasetUploadSessionPartRecord,
   DatasetUploadSessionRecord,
-  DatasetUserAccessRecord,
   ModelRecord,
   ModelUploadSessionPartRecord,
-  ModelUploadSessionRecord,
-  ModelUserAccessRecord
+  ModelUploadSessionRecord
 }
+import org.apache.texera.resource.AccessLevel
 import org.apache.texera.service.`type`.LakeFSFileNode
 import org.apache.texera.service.util.LakeFSExceptionHandler.withLakeFSErrorHandling
 import org.apache.texera.service.util.S3StorageClient
@@ -71,25 +74,21 @@ import scala.jdk.CollectionConverters._
 import scala.util.Try
 
 /**
-  * Describes where a resource's files live and how its in-progress uploads are tracked.
-  *
-  * [[ResourceTables]] names the columns that carry identity, ownership and grants; this adds
-  * the storage side — the LakeFS repository column, the [[UploadLimits]] this type is held to,
-  * and the `*_upload_session` and `*_upload_session_part` tables that back resumable multipart
-  * uploads. Naming them keeps one implementation of the upload engine serving every resource
-  * type, so adding the next one costs a descriptor rather than another copy of the locking,
-  * part-size and resume rules.
+  * Describes where a resource's files live and how its in-progress uploads are tracked: its
+  * [[RepositoryKind]] (the id and LakeFS repository columns, and what a user may do with one),
+  * the [[UploadLimits]] this type is held to, and the `*_upload_session` and
+  * `*_upload_session_part` tables that back resumable multipart uploads. Naming them keeps one
+  * implementation of the upload engine serving every resource type, so adding the next one
+  * costs a descriptor rather than another copy of the locking, part-size and resume rules.
   *
   * @tparam R record type of the resource table
-  * @tparam A record type of the companion user-access table
   * @tparam S record type of the upload-session table
   * @tparam P record type of the upload-session-part table
   */
-case class ResourceStorage[R <: Record, A <: Record, S <: Record, P <: Record](
-    resource: ResourceTables[R, A],
+case class ResourceStorage[R <: Record, S <: Record, P <: Record](
+    kind: RepositoryKind[R],
     resourceType: ResourceType.Value,
     uploadLimits: UploadLimits,
-    repositoryNameField: TableField[R, String],
     sessionResourceId: TableField[S, Integer],
     sessionUid: TableField[S, Integer],
     sessionFilePath: TableField[S, String],
@@ -111,15 +110,13 @@ object ResourceStorage {
 
   val Dataset: ResourceStorage[
     DatasetRecord,
-    DatasetUserAccessRecord,
     DatasetUploadSessionRecord,
     DatasetUploadSessionPartRecord
   ] =
     ResourceStorage(
-      resource = ResourceTables.Dataset,
+      kind = Datasets,
       resourceType = ResourceType.Dataset,
       uploadLimits = UploadLimits.Dataset,
-      repositoryNameField = DATASET.REPOSITORY_NAME,
       sessionResourceId = DATASET_UPLOAD_SESSION.DID,
       sessionUid = DATASET_UPLOAD_SESSION.UID,
       sessionFilePath = DATASET_UPLOAD_SESSION.FILE_PATH,
@@ -136,15 +133,13 @@ object ResourceStorage {
 
   val Model: ResourceStorage[
     ModelRecord,
-    ModelUserAccessRecord,
     ModelUploadSessionRecord,
     ModelUploadSessionPartRecord
   ] =
     ResourceStorage(
-      resource = ResourceTables.Model,
+      kind = Models,
       resourceType = ResourceType.Model,
       uploadLimits = UploadLimits.Model,
-      repositoryNameField = MODEL.REPOSITORY_NAME,
       sessionResourceId = MODEL_UPLOAD_SESSION.MID,
       sessionUid = MODEL_UPLOAD_SESSION.UID,
       sessionFilePath = MODEL_UPLOAD_SESSION.FILE_PATH,
@@ -231,24 +226,24 @@ object ResourceUploadService {
     (nodes, LakeFSFileNode.calculateTotalSize(List(rootNode)))
   }
 
-  private def noAccessMessage[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P]
-  ): String = s"User has no access to this ${s.resource.label}"
+  private def noAccessMessage[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P]
+  ): String = s"User has no access to this ${s.kind.label}"
 
   /** Reads the LakeFS repository backing a resource, or 404s if the resource is gone. */
-  private def repositoryNameOf[R <: Record, A <: Record, S <: Record, P <: Record](
+  private def repositoryNameOf[R <: Record, S <: Record, P <: Record](
       ctx: DSLContext,
-      s: ResourceStorage[R, A, S, P],
+      s: ResourceStorage[R, S, P],
       resourceId: Integer
   ): String =
     Option(
       ctx
-        .select(s.repositoryNameField)
-        .from(s.resource.table)
-        .where(s.resource.idField.eq(resourceId))
-        .fetchOne(s.repositoryNameField)
+        .select(s.kind.repositoryName)
+        .from(s.kind.table)
+        .where(s.kind.id.eq(resourceId))
+        .fetchOne(s.kind.repositoryName)
     ).getOrElse(
-      throw new NotFoundException(s"${s.resource.label.capitalize} $resourceId not found")
+      throw new NotFoundException(s"${s.kind.label.capitalize} $resourceId not found")
     )
 
   /**
@@ -261,8 +256,8 @@ object ResourceUploadService {
     * access, and hand back the triple. `FileResolver` already dispatches on the path's
     * resource-type prefix, so the logical-path route needs nothing resource-specific here.
     */
-  def resolveVersionedFile[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def resolveVersionedFile[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       encodedUrl: String,
       repositoryName: String,
       commitHash: String,
@@ -296,8 +291,8 @@ object ResourceUploadService {
     * The whole presign-download endpoint: resolve the addressed file, check read
     * access, and hand back the signed URL. Both resources' endpoints are this call.
     */
-  def presignedUrlResponse[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def presignedUrlResponse[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       encodedUrl: String,
       repositoryName: String,
       commitHash: String,
@@ -348,19 +343,19 @@ object ResourceUploadService {
   }
 
   /** Read access is checked on the resource that owns the repository, not on the file. */
-  private def requireReadAccessToRepository[R <: Record, A <: Record, S <: Record, P <: Record](
+  private def requireReadAccessToRepository[R <: Record, S <: Record, P <: Record](
       ctx: DSLContext,
-      s: ResourceStorage[R, A, S, P],
+      s: ResourceStorage[R, S, P],
       repositoryName: String,
       uid: Integer
   ): Unit = {
     val id = ctx
-      .select(s.resource.idField)
-      .from(s.resource.table)
-      .where(s.repositoryNameField.eq(repositoryName))
-      .fetchOne(s.resource.idField)
+      .select(s.kind.id)
+      .from(s.kind.table)
+      .where(s.kind.repositoryName.eq(repositoryName))
+      .fetchOne(s.kind.id)
 
-    if (id == null || !ResourceAccess.userHasReadAccess(ctx, s.resource, id, uid)) {
+    if (id == null || s.kind.levelOf(ctx, id, uid) < AccessLevel.Read) {
       throw new ForbiddenException(noAccessMessage(s))
     }
   }
@@ -369,7 +364,7 @@ object ResourceUploadService {
     * Streams every file of one committed version as a ZIP.
     *
     * Resolving which version, and whether the caller may download it, stays with the
-    * resource: the download flag is not part of [[ResourceTables]]. This is the part that
+    * resource: the download flag is not part of [[ResourceStorage]]. This is the part that
     * is identical either way -- listing the version's objects and piping them into a zip.
     */
   def versionZipResponse(
@@ -422,13 +417,13 @@ object ResourceUploadService {
   }
 
   /** Staged (uncommitted) changes in a resource's repository. Requires read access. */
-  def stagedChanges[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def stagedChanges[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       resourceId: Integer,
       uid: Integer
   ): List[org.apache.texera.service.`type`.Diff] =
     withTransaction(context) { ctx =>
-      if (!ResourceAccess.userHasReadAccess(ctx, s.resource, resourceId, uid)) {
+      if (s.kind.levelOf(ctx, resourceId, uid) < AccessLevel.Read) {
         throw new ForbiddenException(noAccessMessage(s))
       }
       val repositoryName = repositoryNameOf(ctx, s, resourceId)
@@ -445,14 +440,14 @@ object ResourceUploadService {
     }
 
   /** Discards one staged change, restoring the file to its last committed state. */
-  def resetStagedChange[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def resetStagedChange[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       resourceId: Integer,
       encodedFilePath: String,
       uid: Integer
   ): Response =
     withTransaction(context) { ctx =>
-      if (!ResourceAccess.userHasWriteAccess(ctx, s.resource, resourceId, uid)) {
+      if (s.kind.levelOf(ctx, resourceId, uid) < AccessLevel.Write) {
         throw new ForbiddenException(noAccessMessage(s))
       }
       val repositoryName = repositoryNameOf(ctx, s, resourceId)
@@ -473,15 +468,15 @@ object ResourceUploadService {
     * The latest committed version is read through `latestVersionHash` because the version
     * table is the one part of this that is resource-specific.
     */
-  def matchExistingUploads[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def matchExistingUploads[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       resourceId: Integer,
       uid: Integer,
       request: org.apache.texera.service.`type`.ExistingUploadFilesRequest,
       latestVersionHash: DSLContext => Option[String]
   ): Response =
     withTransaction(context) { ctx =>
-      if (!ResourceAccess.userHasWriteAccess(ctx, s.resource, resourceId, uid)) {
+      if (s.kind.levelOf(ctx, resourceId, uid) < AccessLevel.Write) {
         throw new ForbiddenException(noAccessMessage(s))
       }
 
@@ -499,7 +494,7 @@ object ResourceUploadService {
       val committed = latestVersionHash(ctx)
         .map { hash =>
           withLakeFSErrorHandling(
-            s"retrieving committed files of ${s.resource.label} $resourceId"
+            s"retrieving committed files of ${s.kind.label} $resourceId"
           ) {
             LakeFSStorageClient
               .retrieveObjectsOfVersion(repositoryName, hash)
@@ -509,7 +504,7 @@ object ResourceUploadService {
         .getOrElse(List.empty)
 
       val staged = withLakeFSErrorHandling(
-        s"retrieving staged files of ${s.resource.label} $resourceId"
+        s"retrieving staged files of ${s.kind.label} $resourceId"
       ) {
         LakeFSStorageClient.retrieveUncommittedObjects(repositoryName)
       }
@@ -529,21 +524,21 @@ object ResourceUploadService {
     }
 
   /** Removes one staged (uncommitted) file from a resource's repository. */
-  def deleteStagedFile[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def deleteStagedFile[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       resourceId: Integer,
       encodedFilePath: String,
       uid: Integer
   ): Response = {
     withTransaction(context) { ctx =>
-      if (!ResourceAccess.userHasWriteAccess(ctx, s.resource, resourceId, uid)) {
+      if (s.kind.levelOf(ctx, resourceId, uid) < AccessLevel.Write) {
         throw new ForbiddenException(noAccessMessage(s))
       }
       val repositoryName = repositoryNameOf(ctx, s, resourceId)
 
       val filePath = URLDecoder.decode(encodedFilePath, StandardCharsets.UTF_8.name())
       withLakeFSErrorHandling(
-        s"deleting file '$filePath' from the ${s.resource.label} repository"
+        s"deleting file '$filePath' from the ${s.kind.label} repository"
       ) {
         LakeFSStorageClient.deleteObject(repositoryName, filePath)
       }
@@ -552,8 +547,8 @@ object ResourceUploadService {
     }
   }
 
-  def uploadOneFile[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def uploadOneFile[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       resourceId: Integer,
       encodedFilePath: String,
       fileStream: InputStream,
@@ -568,7 +563,7 @@ object ResourceUploadService {
 
     try {
       withTransaction(context) { ctx =>
-        if (!ResourceAccess.userHasWriteAccess(ctx, s.resource, resourceId, uid))
+        if (s.kind.levelOf(ctx, resourceId, uid) < AccessLevel.Write)
           throw new ForbiddenException(noAccessMessage(s))
 
         repoName = repositoryNameOf(ctx, s, resourceId)
@@ -662,20 +657,20 @@ object ResourceUploadService {
           case web: WebApplicationException => throw web
           case other =>
             throw new WebApplicationException(
-              s"Failed to upload file to ${s.resource.label}: ${other.getMessage}",
+              s"Failed to upload file to ${s.kind.label}: ${other.getMessage}",
               other
             )
         }
     }
   }
 
-  def listUploads[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def listUploads[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       did: Integer,
       requesterUid: Int
   ): Response = {
     withTransaction(context) { ctx =>
-      if (!ResourceAccess.userHasWriteAccess(ctx, s.resource, did, requesterUid)) {
+      if (s.kind.levelOf(ctx, did, requesterUid) < AccessLevel.Write) {
         throw new ForbiddenException(noAccessMessage(s))
       }
 
@@ -699,8 +694,8 @@ object ResourceUploadService {
     }
   }
 
-  def initUpload[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def initUpload[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       did: Integer,
       encodedFilePath: String,
       fileSizeBytes: Optional[java.lang.Long],
@@ -710,7 +705,7 @@ object ResourceUploadService {
   ): Response = {
 
     withTransaction(context) { ctx =>
-      if (!ResourceAccess.userHasWriteAccess(ctx, s.resource, did, uid)) {
+      if (s.kind.levelOf(ctx, did, uid) < AccessLevel.Write) {
         throw new ForbiddenException(noAccessMessage(s))
       }
 
@@ -983,8 +978,8 @@ object ResourceUploadService {
     }
   }
 
-  def finishUpload[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def finishUpload[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       did: Integer,
       encodedFilePath: String,
       uid: Int
@@ -995,7 +990,7 @@ object ResourceUploadService {
     )
 
     withTransaction(context) { ctx =>
-      if (!ResourceAccess.userHasWriteAccess(ctx, s.resource, did, uid)) {
+      if (s.kind.levelOf(ctx, did, uid) < AccessLevel.Write) {
         throw new ForbiddenException(noAccessMessage(s))
       }
 
@@ -1163,8 +1158,8 @@ object ResourceUploadService {
     }
   }
 
-  def abortUpload[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def abortUpload[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       did: Integer,
       encodedFilePath: String,
       uid: Int
@@ -1175,7 +1170,7 @@ object ResourceUploadService {
     )
 
     val (repoName, uploadId, physicalAddr) = withTransaction(context) { ctx =>
-      if (!ResourceAccess.userHasWriteAccess(ctx, s.resource, did, uid)) {
+      if (s.kind.levelOf(ctx, did, uid) < AccessLevel.Write) {
         throw new ForbiddenException(noAccessMessage(s))
       }
 
@@ -1232,8 +1227,8 @@ object ResourceUploadService {
     Response.ok(Map("message" -> "Multipart upload aborted successfully")).build()
   }
 
-  def uploadPart[R <: Record, A <: Record, S <: Record, P <: Record](
-      s: ResourceStorage[R, A, S, P],
+  def uploadPart[R <: Record, S <: Record, P <: Record](
+      s: ResourceStorage[R, S, P],
       did: Integer,
       uid: Int,
       encodedFilePath: String,
@@ -1260,7 +1255,7 @@ object ResourceUploadService {
         }
 
     withTransaction(context) { ctx =>
-      if (!ResourceAccess.userHasWriteAccess(ctx, s.resource, did, uid))
+      if (s.kind.levelOf(ctx, did, uid) < AccessLevel.Write)
         throw new ForbiddenException(noAccessMessage(s))
 
       val session = ctx

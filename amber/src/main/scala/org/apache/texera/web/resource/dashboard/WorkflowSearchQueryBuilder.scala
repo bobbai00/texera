@@ -19,27 +19,34 @@
 
 package org.apache.texera.web.resource.dashboard
 
-import org.apache.texera.auth.util.OwnerAccess
-import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.tables.pojos.Workflow
+import org.apache.texera.dao.jooq.generated.Tables.{
+  RESOURCE,
+  USER,
+  WORKFLOW,
+  WORKFLOW_COVER_IMAGE,
+  WORKFLOW_EXECUTIONS,
+  WORKFLOW_VERSION
+}
+import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, ResourceKindEnum}
+import org.apache.texera.resource.ResourceAccess.Reached
+import org.apache.texera.resource.{AccessLevel, ResourceAccess}
 import org.apache.texera.web.resource.dashboard.DashboardResource.DashboardClickableFileEntry
 import org.apache.texera.web.resource.dashboard.FulltextSearchQueryUtils._
-import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowPublishService
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.DashboardWorkflow
+import org.apache.texera.web.resource.dashboard.user.workflow.{WorkflowPublishService, Workflows}
 import org.jooq.impl.DSL
 import org.jooq.{Condition, Field, GroupField, Record, TableLike}
 
 import scala.jdk.CollectionConverters.CollectionHasAsScala
-import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, PrivilegeEnum}
 
 object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
 
   override val mappedResourceSchema: UnifiedResourceSchema = {
     UnifiedResourceSchema(
       resourceType = DSL.inline(SearchQueryBuilder.WORKFLOW_RESOURCE_TYPE),
-      name = WORKFLOW.NAME,
-      description = WORKFLOW.DESCRIPTION,
-      creationTime = WORKFLOW.CREATION_TIME,
+      name = RESOURCE.NAME,
+      description = RESOURCE.DESCRIPTION,
+      creationTime = RESOURCE.CREATION_TIME,
       wid = WORKFLOW.WID,
       lastModifiedTime = WORKFLOW.LAST_MODIFIED_TIME,
       executionTime = DSL.field(
@@ -50,9 +57,9 @@ object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
           .on(WORKFLOW_EXECUTIONS.VID.eq(WORKFLOW_VERSION.VID))
           .where(WORKFLOW_VERSION.WID.eq(WORKFLOW.WID))
       ),
-      workflowUserAccess = WORKFLOW_USER_ACCESS.PRIVILEGE,
-      uid = WORKFLOW_OF_USER.UID,
-      ownerId = WORKFLOW_OF_USER.UID,
+      accessLevel = Reached.LEVEL,
+      uid = RESOURCE.OWNER_UID,
+      ownerId = RESOURCE.OWNER_UID,
       userName = USER.NAME,
       workflowCoverImage = DSL.max(WORKFLOW_COVER_IMAGE.IMAGE).as("workflow_cover_image"),
       workflowDefaultView = WORKFLOW.DEFAULT_VIEW.as("workflow_default_view"),
@@ -65,8 +72,8 @@ object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
             .and(WorkflowPublishService.pinDiffersFromWorkingCopy)
         )
         .as("workflow_has_unpublished_changes"),
-      // What a viewer without granted access is shown instead of the author's live metadata. NULL
-      // while following, which the reader treats as "show the live values".
+      // What a viewer who reaches it only as public is shown instead of the author's live metadata.
+      // NULL while following, which the reader treats as "show the live values".
       workflowPublishedName = DSL.max(WORKFLOW.PUBLISHED_NAME).as("workflow_published_name"),
       workflowPublishedDescription =
         DSL.max(WORKFLOW.PUBLISHED_DESCRIPTION).as("workflow_published_description"),
@@ -74,67 +81,80 @@ object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
       // the author's live view would offer a Form View over a graph that carries no form.
       workflowPublishedDefaultView =
         DSL.max(WORKFLOW.PUBLISHED_DEFAULT_VIEW).as("workflow_published_default_view"),
-      // The access join is already restricted to the caller, so this needs no user id of its own.
+      // Whether the workflow is the viewer's or shared with them, by the access rule.
       viewerHasGrantedAccess = DSL
-        .boolOr(WORKFLOW_USER_ACCESS.UID.isNotNull)
+        .boolOr(Reached.SHARED)
         .as("viewer_has_granted_access")
     )
   }
 
+  /**
+    * The workflows the access rule lists for the viewer: what is theirs or shared with them, and
+    * with `includePublic` what is public. A viewer who is not signed in (`uid` is null) reaches
+    * only what is public.
+    */
   override protected def constructFromClause(
       uid: Integer,
       params: DashboardResource.SearchQueryParams,
       includePublic: Boolean = false
   ): TableLike[_] = {
-    val baseQuery = WORKFLOW
-      .leftJoin(WORKFLOW_USER_ACCESS)
-      .on(WORKFLOW_USER_ACCESS.WID.eq(WORKFLOW.WID))
-      .and(if (uid == null) DSL.falseCondition() else WORKFLOW_USER_ACCESS.UID.eq(uid))
-      .leftJoin(WORKFLOW_OF_USER)
-      .on(WORKFLOW_OF_USER.WID.eq(WORKFLOW.WID))
+    val reached = ResourceAccess.reached(
+      SearchQueryBuilder.context,
+      uid,
+      ResourceAccess.R.KIND.eq(ResourceKindEnum.WORKFLOW),
+      withPublic = includePublic || uid == null
+    )
+    Workflows.joined
+      .join(reached)
+      .on(Reached.RID.eq(WORKFLOW.WID))
       .leftJoin(USER)
-      .on(USER.UID.eq(WORKFLOW_OF_USER.UID))
+      .on(USER.UID.eq(RESOURCE.OWNER_UID))
       .leftJoin(WORKFLOW_COVER_IMAGE)
       .on(WORKFLOW_COVER_IMAGE.WID.eq(WORKFLOW.WID))
-
-    var condition: Condition = DSL.trueCondition()
-    if (uid == null) {
-      condition = WORKFLOW.IS_PUBLIC.eq(true)
-    } else {
-      val privateAccessCondition = grantedAccessCondition(uid)
-      if (includePublic) {
-        condition = privateAccessCondition.or(WORKFLOW.IS_PUBLIC.eq(true))
-      } else {
-        condition = privateAccessCondition
-      }
-    }
-
-    baseQuery.where(condition)
   }
-
-  /** Rows the user owns or was granted, as opposed to rows they see only because it is public. */
-  private def grantedAccessCondition(uid: Integer): Condition =
-    if (uid == null) DSL.falseCondition()
-    else WORKFLOW_USER_ACCESS.UID.eq(uid).or(WORKFLOW_OF_USER.UID.eq(uid))
 
   /**
     * The three searchable columns carrying one copy. They travel together because a pin freezes them
     * together: a filter over content alone would match a pinned workflow on a title no public viewer
     * has seen.
+    *
+    * @param indexes the full-text indexes that hold the three: the pinned copy is all the
+    *                workflow's own, and the working copy's name and description are its
+    *                resource row's
     */
   private case class WorkflowCopy(
       name: Field[String],
       description: Field[String],
-      content: Field[String]
+      content: Field[String],
+      indexes: Seq[IndexedColumns]
   )
 
   private val workingCopy =
-    WorkflowCopy(WORKFLOW.NAME, WORKFLOW.DESCRIPTION, WORKFLOW.CONTENT)
+    WorkflowCopy(
+      RESOURCE.NAME,
+      RESOURCE.DESCRIPTION,
+      WORKFLOW.CONTENT,
+      Seq(
+        IndexedColumns(RESOURCE, RESOURCE.RID, List(RESOURCE.NAME, RESOURCE.DESCRIPTION)),
+        IndexedColumns(WORKFLOW, WORKFLOW.WID, List(WORKFLOW.CONTENT))
+      )
+    )
   private val pinnedCopy =
     WorkflowCopy(
       WORKFLOW.PUBLISHED_NAME,
       WORKFLOW.PUBLISHED_DESCRIPTION,
-      WORKFLOW.PUBLISHED_CONTENT
+      WORKFLOW.PUBLISHED_CONTENT,
+      Seq(
+        IndexedColumns(
+          WORKFLOW,
+          WORKFLOW.WID,
+          List(
+            WORKFLOW.PUBLISHED_NAME,
+            WORKFLOW.PUBLISHED_DESCRIPTION,
+            WORKFLOW.PUBLISHED_CONTENT
+          )
+        )
+      )
     )
 
   /**
@@ -147,8 +167,8 @@ object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
       uid: Integer,
       includePublic: Boolean
   )(build: WorkflowCopy => Condition): Condition = {
-    val onWorkingCopy = build(workingCopy).and(grantedAccessCondition(uid))
-    val onPublicCopy = WORKFLOW.IS_PUBLIC
+    val onWorkingCopy = build(workingCopy).and(Reached.SHARED.isTrue)
+    val onPublicCopy = RESOURCE.IS_PUBLIC
       .eq(true)
       .and(
         // Following leaves the pinned columns NULL, and the public copy is then the working one.
@@ -172,7 +192,7 @@ object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
     getDateFilter(
       params.creationStartDate,
       params.creationEndDate,
-      WORKFLOW.CREATION_TIME
+      RESOURCE.CREATION_TIME
     )
       // Apply lastModified_time date filter
       .and(
@@ -199,23 +219,20 @@ object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
         if (splitKeywords.isEmpty) DSL.noCondition()
         else
           onVisibleCopy(uid, includePublic)(copy =>
-            getFullTextSearchFilter(
-              splitKeywords,
-              List(copy.name, copy.description, copy.content)
-            )
+            getFullTextSearchFilterAcross(splitKeywords, WORKFLOW.WID, copy.indexes)
           )
       )
   }
 
   override protected def getGroupByFields: Seq[GroupField] = {
     Seq(
-      WORKFLOW.NAME,
-      WORKFLOW.DESCRIPTION,
-      WORKFLOW.CREATION_TIME,
+      RESOURCE.NAME,
+      RESOURCE.DESCRIPTION,
+      RESOURCE.CREATION_TIME,
       WORKFLOW.WID,
       WORKFLOW.LAST_MODIFIED_TIME,
-      WORKFLOW_USER_ACCESS.PRIVILEGE,
-      WORKFLOW_OF_USER.UID,
+      Reached.LEVEL,
+      RESOURCE.OWNER_UID,
       USER.NAME
     )
   }
@@ -224,35 +241,39 @@ object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
       uid: Integer,
       record: Record
   ): DashboardResource.DashboardClickableFileEntry = {
-    val workflow = record.into(WORKFLOW).into(classOf[Workflow])
-    // The select lists specific columns, so the POJO built from the record does not carry this one.
+    // The select lists specific columns, and the default view comes under a name of its own.
     // Without it the listing forgets the default-view preference on every refresh.
-    workflow.setDefaultView(record.get("workflow_default_view", classOf[DefaultViewEnum]))
+    val listed = Workflows
+      .entryIn(record)
+      .copy(defaultView = record.get("workflow_default_view", classOf[DefaultViewEnum]))
 
     // A viewer here only because the workflow is public sees the pinned name and description, the
     // same copy the detail page serves -- otherwise a listing would advertise a title that opening it
     // does not show. Both are NULL while following, which leaves the live values in place.
-    // Unknown counts as not granted: the reverse is the leak.
-    val isOwner = uid != null && record.into(WORKFLOW_OF_USER).getUid == uid
-    val granted = isOwner || Option(
+    // Unknown counts as not shared: the reverse is the leak.
+    val level = AccessLevel.ofRank(record.get(Reached.LEVEL).intValue)
+    val shared = Option(
       record.get("viewer_has_granted_access", classOf[java.lang.Boolean])
     ).exists(_.booleanValue())
-    if (!granted) {
-      Option(record.get("workflow_published_name", classOf[String])).foreach(workflow.setName)
-      Option(record.get("workflow_published_description", classOf[String]))
-        .foreach(workflow.setDescription)
-      Option(record.get("workflow_published_default_view", classOf[DefaultViewEnum]))
-        .foreach(workflow.setDefaultView)
-    }
+    val workflow =
+      if (shared) listed
+      else
+        listed.copy(
+          name = Option(record.get("workflow_published_name", classOf[String]))
+            .getOrElse(listed.name),
+          description = Option(record.get("workflow_published_description", classOf[String]))
+            .getOrElse(listed.description),
+          defaultView =
+            Option(record.get("workflow_published_default_view", classOf[DefaultViewEnum]))
+              .getOrElse(listed.defaultView)
+        )
 
     val dw = DashboardWorkflow(
-      isOwner,
-      OwnerAccess
-        .privilege(isOwner, record.get(WORKFLOW_USER_ACCESS.PRIVILEGE, classOf[PrivilegeEnum]))
-        .toString,
+      level == AccessLevel.Own,
+      level.privilege.toString,
       record.into(USER).getName,
       workflow,
-      record.into(USER).getUid,
+      record.get(RESOURCE.OWNER_UID),
       Option(record.get("workflow_cover_image", classOf[String])),
       // Null for the resource types that do not define the column at all.
       Option(record.get("workflow_has_unpublished_changes", classOf[java.lang.Boolean]))

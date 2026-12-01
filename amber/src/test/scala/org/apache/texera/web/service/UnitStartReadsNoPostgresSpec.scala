@@ -30,8 +30,7 @@ import org.apache.texera.amber.operator.filter.{
 import org.apache.texera.amber.operator.source.dataset.FileListerSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.file.{FileScanOpDesc, FileScanSourceOpDesc}
 import org.apache.texera.common.compiler.CompileFor
-import org.apache.texera.dao.jooq.generated.tables.daos.{DatasetDao, DatasetVersionDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{Dataset, DatasetVersion}
+import org.apache.texera.dao.ResourceFixtures
 
 import java.net.URI
 import java.nio.file.{Files, Paths}
@@ -66,21 +65,20 @@ class UnitStartReadsNoPostgresSpec
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()
-    val cfg = getDSLContext.configuration()
-    val notes = new Dataset
-    notes.setDid(notesDid)
-    notes.setOwnerUid(creatorUid)
-    notes.setName("unit-start-notes")
-    notes.setRepositoryName(s"dataset-$notesDid")
-    notes.setIsPublic(false)
-    notes.setDescription("")
-    new DatasetDao(cfg).insert(notes)
-    val version = new DatasetVersion
-    version.setDid(notesDid)
-    version.setCreatorUid(creatorUid)
-    version.setName("v1")
-    version.setVersionHash(notesVersionHash)
-    new DatasetVersionDao(cfg).insert(version)
+    ResourceFixtures.dataset(
+      getDSLContext,
+      creatorUid,
+      name = "unit-start-notes",
+      repositoryName = s"dataset-$notesDid",
+      did = notesDid
+    )
+    ResourceFixtures.datasetVersion(
+      getDSLContext,
+      notesDid,
+      creatorUid,
+      name = "v1",
+      versionHash = notesVersionHash
+    )
   }
 
   /**

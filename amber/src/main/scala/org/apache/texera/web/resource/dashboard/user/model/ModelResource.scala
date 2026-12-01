@@ -19,14 +19,14 @@
 
 package org.apache.texera.web.resource.dashboard.user.model
 
-import org.apache.texera.dao.jooq.generated.tables.pojos.Model
+import org.apache.texera.amber.core.storage.ModelEntry
 import org.jooq.EnumType
 
 object ModelResource {
   // Mirrors file-service's ModelResource.DashboardModel; amber does not depend on file-service.
   // TODO: move these community resource definitions to a centralized package, similar to workflow-core
   case class DashboardModel(
-      model: Model,
+      model: ModelEntry,
       ownerEmail: String,
       accessPrivilege: EnumType,
       isOwner: Boolean,

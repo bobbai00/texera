@@ -37,24 +37,10 @@ import org.apache.texera.amber.operator.udf.r.{
   RUDFSourceOpDesc,
   RUdfUiParameterInjector
 }
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  DatasetDao,
-  DatasetUserAccessDao,
-  DatasetVersionDao,
-  ModelDao,
-  ModelVersionDao,
-  UserDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  Dataset,
-  DatasetUserAccess,
-  DatasetVersion,
-  Model,
-  ModelVersion,
-  User
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -85,63 +71,42 @@ class PythonUdfUiParameterSupportSpec
   private val grantee: User = userNamed(2, "grantee", UserRoleEnum.REGULAR)
   private val stranger: User = userNamed(3, "stranger", UserRoleEnum.REGULAR)
 
-  private val dataset: Dataset = {
-    val dataset = new Dataset
-    dataset.setDid(1)
-    dataset.setName("sales")
-    dataset.setRepositoryName("dataset-1")
-    dataset.setDescription("")
-    dataset.setIsPublic(false)
-    dataset.setOwnerUid(owner.getUid)
-    dataset
-  }
-
-  private val datasetVersion: DatasetVersion = {
-    val version = new DatasetVersion
-    version.setDvid(1)
-    version.setDid(dataset.getDid)
-    version.setName("v1")
-    version.setCreatorUid(owner.getUid)
-    version.setVersionHash("d4t4")
-    version
-  }
-
-  private val model: Model = {
-    val model = new Model
-    model.setMid(1)
-    model.setName("iris")
-    model.setRepositoryName("model-1")
-    model.setDescription("")
-    model.setIsPublic(false)
-    model.setIsDownloadable(true)
-    model.setOwnerUid(owner.getUid)
-    model
-  }
-
-  private val modelVersion: ModelVersion = {
-    val version = new ModelVersion
-    version.setMvid(1)
-    version.setMid(model.getMid)
-    version.setName("v2")
-    version.setCreatorUid(owner.getUid)
-    version.setVersionHash("m0d3l")
-    version
-  }
-
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
     val config = getDSLContext.configuration()
     val users = new UserDao(config)
     Seq(owner, grantee, stranger).foreach(users.insert(_))
-    new DatasetDao(config).insert(dataset)
-    new DatasetVersionDao(config).insert(datasetVersion)
-    new ModelDao(config).insert(model)
-    new ModelVersionDao(config).insert(modelVersion)
-    val grant = new DatasetUserAccess
-    grant.setDid(dataset.getDid)
-    grant.setUid(grantee.getUid)
-    grant.setPrivilege(PrivilegeEnum.READ)
-    new DatasetUserAccessDao(config).insert(grant)
+    // The owner's private dataset `sales`, in the repository `dataset-1`, with its version v1,
+    // and the owner's private model `iris`, in the repository `model-1`, with its version v2.
+    // The database numbers the two: their ids are one sequence, whatever their repositories
+    // are called.
+    val did = ResourceFixtures.dataset(
+      getDSLContext,
+      owner.getUid,
+      name = "sales",
+      repositoryName = "dataset-1"
+    )
+    ResourceFixtures.datasetVersion(
+      getDSLContext,
+      did,
+      owner.getUid,
+      name = "v1",
+      versionHash = "d4t4"
+    )
+    val mid = ResourceFixtures.model(
+      getDSLContext,
+      owner.getUid,
+      name = "iris",
+      repositoryName = "model-1"
+    )
+    ResourceFixtures.modelVersion(
+      getDSLContext,
+      mid,
+      owner.getUid,
+      name = "v2",
+      versionHash = "m0d3l"
+    )
+    ResourceFixtures.share(getDSLContext, did, grantee.getUid, PrivilegeEnum.READ)
   }
 
   override protected def afterAll(): Unit = closeConnectionPool()

@@ -45,22 +45,28 @@ class EntityTablesSpec extends AnyFlatSpec with Matchers {
       VersionedResourceTables.ModelTables
   }
 
-  "BaseEntityTable.WorkflowTable" should "wire up id and isPublic columns from WORKFLOW" in {
+  "BaseEntityTable.WorkflowTable" should "wire up the id column from WORKFLOW and isPublic from its RESOURCE row" in {
     val t = EntityTables.BaseEntityTable.WorkflowTable
     t.idColumn.getName shouldBe "wid"
+    t.idColumn.getQualifiedName.qualifier().last() shouldBe "workflow"
     t.isPublicColumn.getName shouldBe "is_public"
+    t.isPublicColumn.getQualifiedName.qualifier().last() shouldBe "resource"
   }
 
-  "VersionedResourceTables.DatasetTables" should "wire up id and isPublic columns from DATASET" in {
+  "VersionedResourceTables.DatasetTables" should "wire up the id column from DATASET and isPublic from its RESOURCE row" in {
     val t = VersionedResourceTables.DatasetTables
     t.idColumn.getName shouldBe "did"
+    t.idColumn.getQualifiedName.qualifier().last() shouldBe "dataset"
     t.isPublicColumn.getName shouldBe "is_public"
+    t.isPublicColumn.getQualifiedName.qualifier().last() shouldBe "resource"
   }
 
-  "VersionedResourceTables.ModelTables" should "wire up id and isPublic columns from MODEL" in {
+  "VersionedResourceTables.ModelTables" should "wire up the id column from MODEL and isPublic from its RESOURCE row" in {
     val t = VersionedResourceTables.ModelTables
     t.idColumn.getName shouldBe "mid"
+    t.idColumn.getQualifiedName.qualifier().last() shouldBe "model"
     t.isPublicColumn.getName shouldBe "is_public"
+    t.isPublicColumn.getQualifiedName.qualifier().last() shouldBe "resource"
   }
 
   // -- LikeTable --------------------------------------------------------------
@@ -126,7 +132,6 @@ class EntityTablesSpec extends AnyFlatSpec with Matchers {
     workflow.base shouldBe EntityTables.BaseEntityTable.WorkflowTable
     workflow.like shouldBe EntityTables.LikeTable.WorkflowLikeTable
     workflow.viewCount shouldBe EntityTables.ViewCountTable.WorkflowViewCountTable
-    workflow.access shouldBe EntityTables.AccessTable.WorkflowAccessTable
     workflow.cloneTable shouldBe Some(EntityTables.CloneTable.WorkflowCloneTable)
     workflow.versionedResource shouldBe None
 
@@ -134,7 +139,6 @@ class EntityTablesSpec extends AnyFlatSpec with Matchers {
     dataset.base shouldBe VersionedResourceTables.DatasetTables
     dataset.like shouldBe EntityTables.LikeTable.DatasetLikeTable
     dataset.viewCount shouldBe EntityTables.ViewCountTable.DatasetViewCountTable
-    dataset.access shouldBe EntityTables.AccessTable.DatasetAccessTable
     dataset.cloneTable shouldBe None
     dataset.versionedResource shouldBe Some(VersionedResourceTables.DatasetTables)
 
@@ -142,7 +146,6 @@ class EntityTablesSpec extends AnyFlatSpec with Matchers {
     model.base shouldBe VersionedResourceTables.ModelTables
     model.like shouldBe EntityTables.LikeTable.ModelLikeTable
     model.viewCount shouldBe EntityTables.ViewCountTable.ModelViewCountTable
-    model.access shouldBe EntityTables.AccessTable.ModelAccessTable
     model.cloneTable shouldBe None
     model.versionedResource shouldBe Some(VersionedResourceTables.ModelTables)
   }
@@ -150,25 +153,6 @@ class EntityTablesSpec extends AnyFlatSpec with Matchers {
   it should "reject a missing entity type" in {
     val error = intercept[BadRequestException](EntityTables(null))
     error.getMessage shouldBe "Missing entityType"
-  }
-
-  // -- AccessTable ------------------------------------------------------------
-
-  "EntityTables.AccessTable" should "expose id, uid and privilege per entity" in {
-    val w = EntityTables.AccessTable(EntityType.Workflow)
-    w.idColumn.getName shouldBe "wid"
-    w.uidColumn.getName shouldBe "uid"
-    w.privilegeColumn.getName shouldBe "privilege"
-
-    val d = EntityTables.AccessTable(EntityType.Dataset)
-    d.idColumn.getName shouldBe "did"
-    d.uidColumn.getName shouldBe "uid"
-    d.privilegeColumn.getName shouldBe "privilege"
-
-    val m = EntityTables.AccessTable(EntityType.Model)
-    m.idColumn.getName shouldBe "mid"
-    m.uidColumn.getName shouldBe "uid"
-    m.privilegeColumn.getName shouldBe "privilege"
   }
 
   // -- ViewCountTable ---------------------------------------------------------

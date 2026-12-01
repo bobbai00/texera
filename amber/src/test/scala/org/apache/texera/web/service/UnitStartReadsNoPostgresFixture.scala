@@ -53,21 +53,11 @@ import org.apache.texera.common.compiler.CompileFor
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.StatementRecorder.Statement
-import org.apache.texera.dao.jooq.generated.Tables.{WORKFLOW_EXECUTIONS, WORKFLOW_OF_USER}
+import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_EXECUTIONS
 import org.apache.texera.dao.jooq.generated.enums.{UserRoleEnum, WorkflowComputingUnitTypeEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  WorkflowComputingUnit,
-  WorkflowVersion,
-  Workflow => WorkflowRow
-}
-import org.apache.texera.dao.{MockTexeraDB, StatementRecorder}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, StatementRecorder}
 import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
 import org.apache.texera.web.model.websocket.event.python.ConsoleUpdateEvent
 import org.apache.texera.web.model.websocket.event.{
@@ -165,24 +155,21 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
     val cfg = getDSLContext.configuration()
 
     new UserDao(cfg).insert(creator)
-    val workflow = new WorkflowRow
-    workflow.setWid(wid)
-    workflow.setName(s"unit-start-workflow-$wid")
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowDao(cfg).insert(workflow)
-    val version = new WorkflowVersion
-    version.setWid(wid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowVersionDao(cfg).insert(version)
-    getDSLContext
-      .insertInto(WORKFLOW_OF_USER)
-      .set(WORKFLOW_OF_USER.UID, Integer.valueOf(creatorUid))
-      .set(WORKFLOW_OF_USER.WID, Integer.valueOf(wid))
-      .execute()
+    ResourceFixtures.workflow(
+      getDSLContext,
+      Integer.valueOf(creatorUid),
+      s"unit-start-workflow-$wid",
+      description = "",
+      wid = Integer.valueOf(wid),
+      creationTime = new Timestamp(System.currentTimeMillis()),
+      lastModifiedTime = new Timestamp(System.currentTimeMillis())
+    )
+    ResourceFixtures.workflowVersion(
+      getDSLContext,
+      Integer.valueOf(wid),
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
     val unit = new WorkflowComputingUnit
     unit.setCuid(unitCuid)
     unit.setUid(creatorUid)

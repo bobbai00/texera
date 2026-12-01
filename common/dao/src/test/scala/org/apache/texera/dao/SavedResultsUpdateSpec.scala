@@ -22,9 +22,7 @@ package org.apache.texera.dao
 import org.apache.texera.dao.jooq.generated.Tables.{
   OPERATOR_PORT_EXECUTIONS,
   USER,
-  WORKFLOW,
-  WORKFLOW_EXECUTIONS,
-  WORKFLOW_VERSION
+  WORKFLOW_EXECUTIONS
 }
 import org.apache.texera.dao.jooq.generated.enums.OutputModeEnum
 import org.scalatest.BeforeAndAfterAll
@@ -72,18 +70,8 @@ class SavedResultsUpdateSpec
       .returning(USER.UID)
       .fetchOne()
       .getUid
-    val wid = getDSLContext
-      .insertInto(WORKFLOW, WORKFLOW.NAME, WORKFLOW.CONTENT)
-      .values("saved-results-update-spec", "{}")
-      .returning(WORKFLOW.WID)
-      .fetchOne()
-      .getWid
-    val vid = getDSLContext
-      .insertInto(WORKFLOW_VERSION, WORKFLOW_VERSION.WID, WORKFLOW_VERSION.CONTENT)
-      .values(wid, "{}")
-      .returning(WORKFLOW_VERSION.VID)
-      .fetchOne()
-      .getVid
+    val wid = ResourceFixtures.workflow(getDSLContext, uid, "saved-results-update-spec")
+    val vid = ResourceFixtures.workflowVersion(getDSLContext, wid, "{}").getVid
     val Seq(first, second) = (1 to 2).map { _ =>
       getDSLContext
         .insertInto(WORKFLOW_EXECUTIONS)

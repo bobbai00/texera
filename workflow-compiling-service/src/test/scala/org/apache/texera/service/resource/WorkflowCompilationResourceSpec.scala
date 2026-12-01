@@ -365,8 +365,14 @@ class WorkflowCompilationResourceSpec
     assertThat(response.getStatus).isEqualTo(200)
     val body = response.readEntity(classOf[String])
     assert(objectMapper.readTree(body).get("type").asText() == "success", s"got $body")
-    // Nothing about the dataset was looked up.
-    assert(!statements.exists(_.sql.contains("dataset")), s"statements: ${statements.map(_.sql)}")
+    // Nothing about the dataset was looked up: neither its own tables nor the resource table,
+    // which holds its name and its owner and is where a lookup of it begins.
+    assert(
+      !statements.exists(statement =>
+        statement.sql.contains("dataset") || statement.sql.contains("resource")
+      ),
+      s"statements: ${statements.map(_.sql)}"
+    )
     assert(!body.contains(privateDatasetRepositoryName))
     assert(!body.contains(privateDatasetVersionHash))
   }

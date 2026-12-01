@@ -31,7 +31,8 @@ import org.apache.texera.common.config.{EnvironmentalVariable, KubernetesConfig}
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
 import org.apache.texera.dao.jooq.generated.Tables.{DATASET_VERSION, MODEL_VERSION}
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum}
+import org.apache.texera.resource.{AccessLevel, Repositories, ResourceAccess}
 import org.apache.texera.service.resource.ComputingUnitMountResource._
 import org.apache.texera.service.util.{
   ComputingUnitNodeLocator,
@@ -161,9 +162,9 @@ class ComputingUnitMountResource(
       uid: Integer
   ): Unit =
     withTransaction(SqlServer.getInstance().createDSLContext()) { ctx =>
-      val readable = ResourceAccess.repositoryIds(ctx, repositoryName) match {
+      val readable = Repositories.idsOf(ctx, repositoryName) match {
         case (did :: Nil, Nil) =>
-          ResourceAccess.userHasReadAccess(ctx, ResourceTables.Dataset, did, uid) &&
+          ResourceAccess.levelOf(ctx, did, uid, ResourceKindEnum.DATASET) >= AccessLevel.Read &&
             ctx.fetchExists(
               DATASET_VERSION,
               DATASET_VERSION.DID
@@ -171,7 +172,7 @@ class ComputingUnitMountResource(
                 .and(DATASET_VERSION.VERSION_HASH.eq(commitHash))
             )
         case (Nil, mid :: Nil) =>
-          ResourceAccess.userHasReadAccess(ctx, ResourceTables.Model, mid, uid) &&
+          ResourceAccess.levelOf(ctx, mid, uid, ResourceKindEnum.MODEL) >= AccessLevel.Read &&
             ctx.fetchExists(
               MODEL_VERSION,
               MODEL_VERSION.MID.eq(mid).and(MODEL_VERSION.VERSION_HASH.eq(commitHash))

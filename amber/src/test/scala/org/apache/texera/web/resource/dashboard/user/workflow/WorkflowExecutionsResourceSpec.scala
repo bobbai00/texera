@@ -48,30 +48,31 @@ import org.apache.texera.amber.core.virtualidentity.{
 }
 import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity}
 import org.apache.texera.auth.{JwtAuth, SessionUser}
-import org.apache.texera.dao.{MockTexeraDB, StatementRecorder, WorkflowExecutionStatus}
+import org.apache.texera.dao.{
+  MockTexeraDB,
+  ResourceFixtures,
+  StatementRecorder,
+  WorkflowExecutionStatus
+}
 import org.apache.texera.dao.jooq.generated.enums.UserWarehouseFlavorEnum
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
+  ResourceKindEnum,
   UserRoleEnum,
   WorkflowComputingUnitTypeEnum
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.{
-  DatasetDao,
   UserDao,
   WorkflowComputingUnitDao,
   WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowUserAccessDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  Dataset,
   User,
   Workflow,
   WorkflowComputingUnit,
   WorkflowExecutions,
-  WorkflowUserAccess,
   WorkflowVersion
 }
 import org.apache.texera.amber.engine.architecture.logreplay.{ReplayDestination, ReplayLogRecord}
@@ -122,15 +123,17 @@ class WorkflowExecutionsResourceSpec
   // A second workflow, so a test can hand an endpoint an execution id that is real
   // but belongs to a workflow other than the one in the request.
   private val foreignWid = 20000 + scala.util.Random.nextInt(1000)
+  // Who owns the two workflows: not the test user, who reads and changes them only as far as a
+  // case shares them with him.
+  private val workflowOwnerUid = testUserId + 200000
 
+  /** The test workflow's own row: its content, as the cases change it. */
   private var testWorkflow: Workflow = _
   private var testVersion: WorkflowVersion = _
   private var testUser: User = _
   private var userDao: UserDao = _
   private var workflowDao: WorkflowDao = _
-  private var workflowVersionDao: WorkflowVersionDao = _
   private var workflowExecutionsDao: WorkflowExecutionsDao = _
-  private var datasetDao: DatasetDao = _
   private var computingUnitDao: WorkflowComputingUnitDao = _
   private var recorder: StatementRecorder = _
 
@@ -146,31 +149,34 @@ class WorkflowExecutionsResourceSpec
     testUser.setEmail("test@example.com")
     testUser.setAvatar("avatar_url")
 
-    testWorkflow = new Workflow
-    testWorkflow.setWid(testWorkflowWid)
-    testWorkflow.setName("test_workflow_" + UUID.randomUUID().toString.substring(0, 8))
-    testWorkflow.setContent("{}")
-    testWorkflow.setDescription("test description")
-    testWorkflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    testWorkflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-
-    testVersion = new WorkflowVersion
-    testVersion.setWid(testWorkflowWid)
-    testVersion.setContent("{}")
-    testVersion.setCreationTime(new Timestamp(System.currentTimeMillis()))
+    val workflowOwner = new User
+    workflowOwner.setUid(workflowOwnerUid)
+    workflowOwner.setName("workflow_owner")
+    workflowOwner.setEmail("workflow-owner@example.com")
 
     workflowDao = new WorkflowDao(getDSLContext.configuration())
-    workflowVersionDao = new WorkflowVersionDao(getDSLContext.configuration())
     userDao = new UserDao(getDSLContext.configuration())
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
-    datasetDao = new DatasetDao(getDSLContext.configuration())
     computingUnitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
 
     cleanupTestData()
 
     userDao.insert(testUser)
-    workflowDao.insert(testWorkflow)
-    workflowVersionDao.insert(testVersion)
+    userDao.insert(workflowOwner)
+    ResourceFixtures.workflow(
+      getDSLContext,
+      workflowOwnerUid,
+      name = "test_workflow_" + UUID.randomUUID().toString.substring(0, 8),
+      description = "test description",
+      wid = testWorkflowWid
+    )
+    testWorkflow = workflowDao.fetchOneByWid(testWorkflowWid)
+    testVersion = ResourceFixtures.workflowVersion(
+      getDSLContext,
+      testWorkflowWid,
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
   }
 
   override protected def afterEach(): Unit = {
@@ -193,15 +199,11 @@ class WorkflowExecutionsResourceSpec
       .where(WORKFLOW_VERSION.WID.eq(wid))
       .execute()
 
-    // Access grants seeded by the endpoint tests must go before the workflow row.
+    // The workflow's own row and the access list the endpoint tests seeded go with its
+    // resource row.
     getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.eq(wid))
-      .execute()
-
-    getDSLContext
-      .deleteFrom(WORKFLOW)
-      .where(WORKFLOW.WID.eq(wid))
+      .deleteFrom(RESOURCE)
+      .where(RESOURCE.RID.eq(wid))
       .execute()
   }
 
@@ -209,10 +211,11 @@ class WorkflowExecutionsResourceSpec
     purgeWorkflow(testWorkflowWid)
     purgeWorkflow(foreignWid)
 
-    // Datasets / computing units / extra users may be seeded by individual cases.
+    // Datasets / computing units / extra users may be seeded by individual cases. A dataset
+    // goes with its resource row.
     getDSLContext
-      .deleteFrom(DATASET)
-      .where(DATASET.OWNER_UID.in(getDSLContext.select(USER.UID).from(USER).where(USER.UID.ne(0))))
+      .deleteFrom(RESOURCE)
+      .where(RESOURCE.KIND.eq(ResourceKindEnum.DATASET))
       .execute()
 
     getDSLContext
@@ -222,7 +225,7 @@ class WorkflowExecutionsResourceSpec
 
     getDSLContext
       .deleteFrom(USER)
-      .where(USER.UID.eq(testUserId))
+      .where(USER.UID.in(Integer.valueOf(testUserId), Integer.valueOf(workflowOwnerUid)))
       .execute()
   }
 
@@ -297,20 +300,19 @@ class WorkflowExecutionsResourceSpec
   // *different* workflow than `testWorkflowWid` — the shape an endpoint that
   // forgets to join execution -> version -> workflow would happily serve.
   private def insertForeignExecution(logLocation: String = ""): WorkflowExecutions = {
-    val workflow = new Workflow
-    workflow.setWid(foreignWid)
-    workflow.setName("foreign_workflow_" + UUID.randomUUID().toString.substring(0, 8))
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    workflowDao.insert(workflow)
-
-    val version = new WorkflowVersion
-    version.setWid(foreignWid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflowVersionDao.insert(version)
+    ResourceFixtures.workflow(
+      getDSLContext,
+      workflowOwnerUid,
+      name = "foreign_workflow_" + UUID.randomUUID().toString.substring(0, 8),
+      description = "",
+      wid = foreignWid
+    )
+    val version = ResourceFixtures.workflowVersion(
+      getDSLContext,
+      foreignWid,
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
 
     val execution = new WorkflowExecutions
     execution.setVid(version.getVid)
@@ -590,13 +592,8 @@ class WorkflowExecutionsResourceSpec
     } finally ExecutionLogStore.drop(logUri)
   }
 
-  private def grantAccess(uid: Integer, privilege: PrivilegeEnum): Unit = {
-    val access = new WorkflowUserAccess
-    access.setUid(uid)
-    access.setWid(testWorkflowWid)
-    access.setPrivilege(privilege)
-    new WorkflowUserAccessDao(getDSLContext.configuration()).insert(access)
-  }
+  private def grantAccess(uid: Integer, privilege: PrivilegeEnum): Unit =
+    ResourceFixtures.share(getDSLContext, testWorkflowWid, uid, privilege)
 
   "validateUserCanAccessExecutions" should "authorize by the execution's workflow" in {
     grantAccess(testUserId, PrivilegeEnum.WRITE)
@@ -643,8 +640,8 @@ class WorkflowExecutionsResourceSpec
       assert(!WorkflowExecutionsResource.userCanAccessExecution(readUid, eid, requireWrite = true))
     } finally {
       getDSLContext
-        .deleteFrom(WORKFLOW_USER_ACCESS)
-        .where(WORKFLOW_USER_ACCESS.UID.eq(readUid))
+        .deleteFrom(RESOURCE_ACCESS)
+        .where(RESOURCE_ACCESS.UID.eq(readUid))
         .execute()
       getDSLContext.deleteFrom(USER).where(USER.UID.eq(readUid)).execute()
     }
@@ -661,15 +658,13 @@ class WorkflowExecutionsResourceSpec
     otherUser.setEmail("owner@example.com")
     userDao.insert(otherUser)
 
-    val dataset = new Dataset
-    dataset.setOwnerUid(otherUid)
-    dataset.setName("LockedDS")
-    dataset.setRepositoryName("repo-locked")
-    dataset.setIsPublic(false)
-    dataset.setIsDownloadable(false)
-    dataset.setDescription("")
-    dataset.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    datasetDao.insert(dataset)
+    ResourceFixtures.dataset(
+      getDSLContext,
+      Integer.valueOf(otherUid),
+      "LockedDS",
+      isDownloadable = false,
+      repositoryName = "repo-locked"
+    )
 
     // Workflow content: scan op A reading the locked dataset, then a downstream op B.
     val content =
@@ -721,15 +716,13 @@ class WorkflowExecutionsResourceSpec
     // The dataset is owned by testUser (test@example.com), and the operator points
     // to /test@example.com/MyDS/v1/file.csv → no restriction even though
     // is_downloadable=false.
-    val dataset = new Dataset
-    dataset.setOwnerUid(testUserId)
-    dataset.setName("MyDS")
-    dataset.setRepositoryName("repo-my")
-    dataset.setIsPublic(false)
-    dataset.setIsDownloadable(false)
-    dataset.setDescription("")
-    dataset.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    datasetDao.insert(dataset)
+    ResourceFixtures.dataset(
+      getDSLContext,
+      Integer.valueOf(testUserId),
+      "MyDS",
+      isDownloadable = false,
+      repositoryName = "repo-my"
+    )
 
     val content =
       """{
@@ -870,20 +863,10 @@ class WorkflowExecutionsResourceSpec
       .getOrElse(fail(s"execution ${execution.getEid} is not listed"))
 
   private def grantReadAccess(uid: Integer = testUserId): Unit =
-    getDSLContext
-      .insertInto(WORKFLOW_USER_ACCESS)
-      .set(WORKFLOW_USER_ACCESS.WID, Integer.valueOf(testWorkflowWid))
-      .set(WORKFLOW_USER_ACCESS.UID, uid)
-      .set(WORKFLOW_USER_ACCESS.PRIVILEGE, PrivilegeEnum.READ)
-      .execute()
+    grantAccess(uid, PrivilegeEnum.READ)
 
   private def grantWriteAccess(uid: Integer = testUserId): Unit =
-    getDSLContext
-      .insertInto(WORKFLOW_USER_ACCESS)
-      .set(WORKFLOW_USER_ACCESS.WID, Integer.valueOf(testWorkflowWid))
-      .set(WORKFLOW_USER_ACCESS.UID, uid)
-      .set(WORKFLOW_USER_ACCESS.PRIVILEGE, PrivilegeEnum.WRITE)
-      .execute()
+    grantAccess(uid, PrivilegeEnum.WRITE)
 
   private def userWithoutAccess(): User = {
     val u = new User
@@ -1109,9 +1092,9 @@ class WorkflowExecutionsResourceSpec
       )
       // The workflow is public: both users may list its executions, and neither was granted it.
       getDSLContext
-        .update(WORKFLOW)
-        .set(WORKFLOW.IS_PUBLIC, java.lang.Boolean.TRUE)
-        .where(WORKFLOW.WID.eq(Integer.valueOf(testWorkflowWid)))
+        .update(RESOURCE)
+        .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.TRUE)
+        .where(RESOURCE.RID.eq(Integer.valueOf(testWorkflowWid)))
         .execute()
 
       assert(entryOf(mine).reason == "mine failed")
@@ -1678,17 +1661,14 @@ class WorkflowExecutionsResourceSpec
     ownerUid
   }
 
-  private def seedForeignDataset(ownerUid: Integer, name: String, downloadable: Boolean): Unit = {
-    val dataset = new Dataset
-    dataset.setOwnerUid(ownerUid)
-    dataset.setName(name)
-    dataset.setRepositoryName(s"repo-$name")
-    dataset.setIsPublic(false)
-    dataset.setIsDownloadable(downloadable)
-    dataset.setDescription("")
-    dataset.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    datasetDao.insert(dataset)
-  }
+  private def seedForeignDataset(ownerUid: Integer, name: String, downloadable: Boolean): Unit =
+    ResourceFixtures.dataset(
+      getDSLContext,
+      ownerUid,
+      name,
+      isDownloadable = downloadable,
+      repositoryName = s"repo-$name"
+    )
 
   private def scanOperator(operatorId: String, datasetName: String): String =
     s"""{"operatorID": "$operatorId", "operatorProperties": """ +

@@ -25,6 +25,7 @@ import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.ActionEnum
 import org.apache.texera.dao.jooq.generated.tables.User.USER
+import org.apache.texera.resource.ResourceAccess
 import org.apache.texera.web.resource.dashboard.DashboardResource.DashboardClickableFileEntry
 import org.apache.texera.web.resource.dashboard.VersionedResourceTables
 import org.apache.texera.web.resource.dashboard.hub.ActionType.{Clone, Like, Unlike, View}
@@ -33,11 +34,10 @@ import org.apache.texera.web.resource.dashboard.hub.HubResource._
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowPublishService
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.{
   DashboardWorkflow,
-  baseWorkflowSelect,
-  mapWorkflowEntries
+  dashboardWorkflows
 }
 import org.jooq.impl.DSL
-import org.jooq.{DSLContext, Record, Table, TableField}
+import org.jooq.{DSLContext, Field, Record, Table}
 
 import java.util.regex.Pattern
 import javax.annotation.security.RolesAllowed
@@ -261,57 +261,49 @@ object HubResource {
       return List.empty[DashboardWorkflow]
     }
 
-    val records = baseWorkflowSelect(uid)
-      .where(WORKFLOW.WID.in(wids: _*))
-      .groupBy(
-        WORKFLOW.WID,
-        WORKFLOW.NAME,
-        WORKFLOW.DESCRIPTION,
-        WORKFLOW.CREATION_TIME,
-        WORKFLOW.LAST_MODIFIED_TIME,
-        WORKFLOW_USER_ACCESS.PRIVILEGE,
-        WORKFLOW_OF_USER.UID,
-        USER.NAME,
-        WORKFLOW.DEFAULT_VIEW
-      )
-      .fetch()
-
     // The hub is the public shelf, so everything on it is listed as the public sees it: while a pin
     // is in place, under the name and description frozen with it rather than the author's live ones
     // -- for the author too, who is looking at the shelf and not at their own dashboard.
-    val entries = mapWorkflowEntries(records, uid)
-    val pinned = WorkflowPublishService.pinnedListingsOf(entries.map(_.workflow.getWid))
+    val entries = dashboardWorkflows(uid, WORKFLOW.WID.in(wids: _*), withPublic = true)
+    val pinned = WorkflowPublishService.pinnedListingsOf(entries.map(_.workflow.wid))
     entries.map { entry =>
-      pinned.get(entry.workflow.getWid) match {
+      pinned.get(entry.workflow.wid) match {
         case None => entry
         case Some(listing) =>
-          entry.workflow.setName(listing.name)
-          entry.workflow.setDescription(listing.description)
-          // The view too: a hub card that opened the frozen copy in the author's live view would
-          // offer a Form View over a graph carrying no form.
-          entry.workflow.setDefaultView(listing.defaultView)
-          // Carried like the search listing carries it: a card advertising the pinned copy has to
-          // open that copy, and without this flag the author's own card would open their editor and
-          // show them something else.
-          entry.copy(hasUnpublishedChanges = listing.hasUnpublishedChanges)
+          entry.copy(
+            // The view too: a hub card that opened the frozen copy in the author's live view would
+            // offer a Form View over a graph carrying no form.
+            workflow = entry.workflow.copy(
+              name = listing.name,
+              description = listing.description,
+              defaultView = listing.defaultView
+            ),
+            // Carried like the search listing carries it: a card advertising the pinned copy has to
+            // open that copy, and without this flag the author's own card would open their editor and
+            // show them something else.
+            hasUnpublishedChanges = listing.hasUnpublishedChanges
+          )
       }
     }
   }
 
-  /** The access join is narrowed to `uid`, so each id yields one row carrying only the viewer's grant. */
+  /**
+    * Those of `ids` that are on the public shelf or that `uid` reaches, one row for each, which
+    * carries what the viewer may do with it and nobody else's access.
+    */
   private[hub] def versionedResourcesByIdsQuery(
-      tables: VersionedResourceTables[_ <: Record, _],
+      tables: VersionedResourceTables[_],
       ids: Seq[Integer],
       uid: Integer
   ) =
     context
       .select()
-      .from(tables.joinWithViewerAccessAndOwner(uid))
+      .from(tables.listedFor(uid, withPublic = true))
       .where(tables.idColumn.in(ids: _*))
 
   /** Hydrates ids of one LakeFS-backed resource into hub entries; unsizable resources are dropped. */
   def fetchDashboardVersionedResourcesByIds(
-      tables: VersionedResourceTables[_ <: Record, _],
+      tables: VersionedResourceTables[_],
       ids: Seq[Integer],
       uid: Integer
   ): List[DashboardClickableFileEntry] = {
@@ -322,7 +314,7 @@ object HubResource {
     versionedResourcesByIdsQuery(tables, ids, uid)
       .fetch()
       .asScala
-      .flatMap(record => tables.hydrate(record, uid))
+      .flatMap(record => tables.hydrate(record))
       .map(_._2)
       .toList
   }
@@ -471,7 +463,7 @@ class HubResource {
 
     val result: Map[String, java.util.List[DashboardClickableFileEntry]] =
       types.map { act =>
-        val rankedBy: Option[(Table[_], TableField[_, Integer])] = act match {
+        val rankedBy: Option[(Table[_], Field[Integer])] = act match {
           case ActionType.Like =>
             val lt = tableSet.like
             Some((lt.table, lt.idColumn))
@@ -672,7 +664,8 @@ class HubResource {
     * @return A list of AccessResponse objects, each containing:
     *                     - entityType: the resource type
     *                     - entityId: the resource ID
-    *                     - userIds:  the list of user IDs with access to that resource
+    *                     - userIds:  the list of user IDs with access to that resource: whoever
+    *                                 it is theirs or shared with, by the access rule
     */
   @GET
   @Path("/user-access")
@@ -690,23 +683,19 @@ class HubResource {
     val responses = ListBuffer[AccessResponse]()
     reqs.groupBy(_.entityType).foreach {
       case (etype, groupReqs) =>
-        val access = EntityTables(etype).access
-        val (tbl, idCol, uidCol) = (access.table, access.idColumn, access.uidColumn)
-
-        val records = context
-          .select(idCol, uidCol)
-          .from(tbl)
-          .where(idCol.in(groupReqs.map(_.entityId).asJava))
-          .fetch()
+        val ids = groupReqs.map(_.entityId).distinct
+        // The ids of every kind of resource are one sequence, so an id sent with this entity
+        // type may be another kind's: only this entity's own are asked about.
+        val base = EntityTables(etype).base
+        val own = context
+          .select(base.idColumn)
+          .from(base.table)
+          .where(base.idColumn.in(ids.asJava))
+          .fetch(base.idColumn)
           .asScala
-
-        val accessMap =
-          records
-            .groupBy(r => r.get(idCol))
-            .map {
-              case (id, rs) =>
-                id -> rs.map(r => r.get(uidCol)).toList
-            }
+          .toSeq
+        val accessMap: Map[Integer, List[Integer]] =
+          ResourceAccess.people(context, own).view.mapValues(_.toList).toMap
 
         groupReqs.map(_.entityId).distinct.foreach { eid =>
           val uids = accessMap.getOrElse(eid, Nil).asJava

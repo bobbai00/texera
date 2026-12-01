@@ -42,15 +42,15 @@ import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAg
 import org.apache.texera.amber.engine.common.Utils.maptoStatusCode
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.common.config.StorageConfig
-import org.apache.texera.dao.{MockTexeraDB, WorkflowExecutionStatus}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
   USER_WAREHOUSE,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.{UserRoleEnum, UserWarehouseFlavorEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowDao, WorkflowVersionDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, Workflow, WorkflowVersion}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.Eventually
 import org.scalatest.flatspec.AnyFlatSpec
@@ -129,24 +129,21 @@ class CostHintsLoaderSpec
       closeConnectionPool()
     } finally super.afterAll()
 
-  /** Adds workflow `wid` with one version. */
+  /** Adds workflow `wid` with one version. Whose it is plays no part in its cost hints. */
   private def newWorkflow(wid: Int): Unit = {
-    val workflow = new Workflow
-    workflow.setWid(wid)
-    workflow.setName(s"cost-hints-workflow-$wid")
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    new WorkflowDao(getDSLContext.configuration()).insert(workflow)
+    ResourceFixtures.workflow(
+      getDSLContext,
+      runUser,
+      s"cost-hints-workflow-$wid",
+      description = "",
+      wid = wid
+    )
     newVersion(wid)
   }
 
   /** Adds a version of workflow `wid`, as saving an edit of it does: runs added after are of it. */
-  private def newVersion(wid: Int): Unit = {
-    val version = new WorkflowVersion
-    version.setWid(wid)
-    version.setContent("{}")
-    new WorkflowVersionDao(getDSLContext.configuration()).insert(version)
-  }
+  private def newVersion(wid: Int): Unit =
+    ResourceFixtures.workflowVersion(getDSLContext, wid, "{}")
 
   /**
     * Adds run `eid` of workflow `wid` by user `uid`, started `startedAt` seconds after the first

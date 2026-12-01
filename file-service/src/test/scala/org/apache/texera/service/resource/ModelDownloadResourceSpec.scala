@@ -109,8 +109,8 @@ class ModelDownloadResourceSpec
       isDownloadable: Boolean = true
   ): (ModelResource.DashboardModel, String) = {
     val model = newModel(isPublic, isDownloadable)
-    upload(model.model.getMid, path, bytes)
-    val version = modelResource.createModelVersion("v", model.model.getMid, sessionUser)
+    upload(model.model.mid, path, bytes)
+    val version = modelResource.createModelVersion("v", model.model.mid, sessionUser)
     (model, version.modelVersion.getVersionHash)
   }
 
@@ -132,7 +132,7 @@ class ModelDownloadResourceSpec
 
     val response = modelResource.getPresignedUrl(
       urlEnc("model.pt"),
-      model.model.getRepositoryName,
+      model.model.repositoryName,
       commitHash,
       sessionUser
     )
@@ -151,7 +151,7 @@ class ModelDownloadResourceSpec
     assertThrows[ForbiddenException] {
       modelResource.getPresignedUrl(
         urlEnc("model.pt"),
-        model.model.getRepositoryName,
+        model.model.repositoryName,
         commitHash,
         strangerSession
       )
@@ -185,7 +185,7 @@ class ModelDownloadResourceSpec
     modelResource
       .getPresignedUrlWithS3(
         urlEnc("model.pt"),
-        model.model.getRepositoryName,
+        model.model.repositoryName,
         commitHash,
         sessionUser
       )
@@ -196,7 +196,7 @@ class ModelDownloadResourceSpec
     val (model, commitHash) = modelWithCommittedFile(isPublic = true)
 
     modelResource
-      .getPublicPresignedUrl(urlEnc("model.pt"), model.model.getRepositoryName, commitHash)
+      .getPublicPresignedUrl(urlEnc("model.pt"), model.model.repositoryName, commitHash)
       .getStatus shouldEqual 200
   }
 
@@ -206,7 +206,7 @@ class ModelDownloadResourceSpec
     assertThrows[ForbiddenException] {
       modelResource.getPublicPresignedUrl(
         urlEnc("model.pt"),
-        model.model.getRepositoryName,
+        model.model.repositoryName,
         commitHash
       )
     }
@@ -217,7 +217,7 @@ class ModelDownloadResourceSpec
   // ===========================================================================
   "getModelVersionZip" should "stream a zip holding every file of the version" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
     upload(mid, "model.pt", Array.fill[Byte](512)(0x1))
     upload(mid, "tokenizer/vocab.txt", Array.fill[Byte](64)(0x2))
     val version = modelResource.createModelVersion("v1", mid, sessionUser)
@@ -246,17 +246,17 @@ class ModelDownloadResourceSpec
     val (model, _) = modelWithCommittedFile()
 
     modelResource
-      .getModelVersionZip(model.model.getMid, null, java.lang.Boolean.TRUE, sessionUser)
+      .getModelVersionZip(model.model.mid, null, java.lang.Boolean.TRUE, sessionUser)
       .getStatus shouldEqual 200
   }
 
   it should "reject being given both a version id and latest=true" in {
     val (model, _) = modelWithCommittedFile()
-    val version = modelResource.retrieveLatestModelVersion(model.model.getMid, sessionUser)
+    val version = modelResource.retrieveLatestModelVersion(model.model.mid, sessionUser)
 
     assertThrows[BadRequestException] {
       modelResource.getModelVersionZip(
-        model.model.getMid,
+        model.model.mid,
         version.modelVersion.getMvid,
         java.lang.Boolean.TRUE,
         sessionUser
@@ -268,7 +268,7 @@ class ModelDownloadResourceSpec
     val (model, _) = modelWithCommittedFile()
 
     assertThrows[BadRequestException] {
-      modelResource.getModelVersionZip(model.model.getMid, null, null, sessionUser)
+      modelResource.getModelVersionZip(model.model.mid, null, null, sessionUser)
     }
   }
 
@@ -276,7 +276,7 @@ class ModelDownloadResourceSpec
     // Deleting the only file is itself a staged change, so a genuinely empty
     // version can be committed — the zip of it has nothing to stream.
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
     upload(mid, "only.pt", Array.fill[Byte](64)(0x1))
     modelResource.createModelVersion("v1", mid, sessionUser)
     modelResource.deleteModelFile(mid, urlEnc("only.pt"), sessionUser).getStatus shouldEqual 200
@@ -293,7 +293,7 @@ class ModelDownloadResourceSpec
 
     assertThrows[NotFoundException] {
       modelResource.getModelVersionZip(
-        model.model.getMid,
+        model.model.mid,
         null,
         java.lang.Boolean.TRUE,
         sessionUser
@@ -306,7 +306,7 @@ class ModelDownloadResourceSpec
 
     assertThrows[ForbiddenException] {
       modelResource.getModelVersionZip(
-        model.model.getMid,
+        model.model.mid,
         null,
         java.lang.Boolean.TRUE,
         strangerSession
@@ -320,7 +320,7 @@ class ModelDownloadResourceSpec
 
     assertThrows[ForbiddenException] {
       modelResource.getModelVersionZip(
-        model.model.getMid,
+        model.model.mid,
         null,
         java.lang.Boolean.TRUE,
         strangerSession
@@ -333,7 +333,7 @@ class ModelDownloadResourceSpec
 
     assertThrows[BadRequestException] {
       modelResource.getModelVersionZip(
-        model.model.getMid,
+        model.model.mid,
         null,
         java.lang.Boolean.FALSE,
         sessionUser
@@ -345,7 +345,7 @@ class ModelDownloadResourceSpec
     val (model, _) = modelWithCommittedFile(isPublic = false, isDownloadable = false)
 
     modelResource
-      .getModelVersionZip(model.model.getMid, null, java.lang.Boolean.TRUE, sessionUser)
+      .getModelVersionZip(model.model.mid, null, java.lang.Boolean.TRUE, sessionUser)
       .getStatus shouldEqual 200
   }
 }

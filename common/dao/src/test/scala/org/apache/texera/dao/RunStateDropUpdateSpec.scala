@@ -19,12 +19,7 @@
 
 package org.apache.texera.dao
 
-import org.apache.texera.dao.jooq.generated.Tables.{
-  USER,
-  WORKFLOW,
-  WORKFLOW_EXECUTIONS,
-  WORKFLOW_VERSION
-}
+import org.apache.texera.dao.jooq.generated.Tables.{USER, WORKFLOW_EXECUTIONS}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -68,18 +63,8 @@ class RunStateDropUpdateSpec
       .returning(USER.UID)
       .fetchOne()
       .getUid
-    val wid = getDSLContext
-      .insertInto(WORKFLOW, WORKFLOW.NAME, WORKFLOW.CONTENT)
-      .values("run-state-drop-update-spec", "{}")
-      .returning(WORKFLOW.WID)
-      .fetchOne()
-      .getWid
-    val vid = getDSLContext
-      .insertInto(WORKFLOW_VERSION, WORKFLOW_VERSION.WID, WORKFLOW_VERSION.CONTENT)
-      .values(wid, "{}")
-      .returning(WORKFLOW_VERSION.VID)
-      .fetchOne()
-      .getVid
+    val wid = ResourceFixtures.workflow(getDSLContext, uid, "run-state-drop-update-spec")
+    val vid = ResourceFixtures.workflowVersion(getDSLContext, wid, "{}").getVid
     eid = getDSLContext
       .insertInto(WORKFLOW_EXECUTIONS)
       .set(WORKFLOW_EXECUTIONS.VID, vid)

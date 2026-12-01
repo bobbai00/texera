@@ -19,15 +19,21 @@
 
 package org.apache.texera.catalog
 
+import org.apache.texera.dao.jooq.generated.Tables.{
+  DATASET_VERSION,
+  MODEL_VERSION,
+  WORKFLOW_VERSION
+}
 import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
-import org.jooq.DSLContext
+import org.jooq.impl.{DSL, SQLDataType}
+import org.jooq.{DSLContext, Field, Table}
 
 import java.sql.Timestamp
 import scala.jdk.CollectionConverters._
 
 /**
   * The versions of the kinds that have them: a workflow, a dataset, a model. A version is
-  * identified by its resource and its number within it, `vno`, counted from 1 in the order the
+  * identified by its resource and its number within it, `vno`, numbered from 1 in the order the
   * versions were made. What a version holds is its kind's own service's to answer.
   */
 object Versions {
@@ -35,40 +41,68 @@ object Versions {
   /** A version as every kind has one. Only a dataset's and a model's have a name. */
   case class Version(vno: Int, creationTime: Timestamp, name: Option[String])
 
-  // Each kind's version table, the column that names its resource, and the column its versions
-  // are ordered by. `vno` is counted here from that order.
-  private val tables: Map[ResourceKindEnum, (String, String, String, Boolean)] = Map(
-    ResourceKindEnum.WORKFLOW -> (("workflow_version", "wid", "vid", false)),
-    ResourceKindEnum.DATASET -> (("dataset_version", "did", "dvid", true)),
-    ResourceKindEnum.MODEL -> (("model_version", "mid", "mvid", true))
+  // A kind's version table: the column that names the resource, and the version's own columns.
+  private case class VersionTable(
+      table: Table[_],
+      resource: Field[Integer],
+      vno: Field[Integer],
+      creationTime: Field[Timestamp],
+      name: Field[String]
+  )
+
+  private val tables: Map[ResourceKindEnum, VersionTable] = Map(
+    ResourceKindEnum.WORKFLOW -> VersionTable(
+      WORKFLOW_VERSION,
+      WORKFLOW_VERSION.WID,
+      WORKFLOW_VERSION.VNO,
+      WORKFLOW_VERSION.CREATION_TIME,
+      DSL.castNull(SQLDataType.VARCHAR)
+    ),
+    ResourceKindEnum.DATASET -> VersionTable(
+      DATASET_VERSION,
+      DATASET_VERSION.DID,
+      DATASET_VERSION.VNO,
+      DATASET_VERSION.CREATION_TIME,
+      DATASET_VERSION.NAME
+    ),
+    ResourceKindEnum.MODEL -> VersionTable(
+      MODEL_VERSION,
+      MODEL_VERSION.MID,
+      MODEL_VERSION.VNO,
+      MODEL_VERSION.CREATION_TIME,
+      MODEL_VERSION.NAME
+    )
   )
 
   def has(kind: ResourceKindEnum): Boolean = tables.contains(kind)
 
   /** The versions of resource `rid` of `kind`, newest first. A kind without versions has none. */
   def list(ctx: DSLContext, kind: ResourceKindEnum, rid: Integer): Seq[Version] =
-    tables.get(kind) match {
-      case None => Seq.empty
-      case Some((table, resource, order, named)) =>
-        val name = if (named) "name" else "NULL::varchar"
-        ctx
-          .resultQuery(
-            s"""SELECT row_number() OVER (ORDER BY $order) AS vno, creation_time, $name AS name
-               |FROM $table WHERE $resource = ? ORDER BY $order DESC""".stripMargin,
-            rid
-          )
-          .fetch()
-          .asScala
-          .map(row =>
-            Version(
-              row.get("vno", classOf[java.lang.Long]).intValue,
-              row.get("creation_time", classOf[Timestamp]),
-              Option(row.get("name", classOf[String]))
-            )
-          )
-          .toSeq
-    }
+    select(ctx, kind, rid, None)
 
   def find(ctx: DSLContext, kind: ResourceKindEnum, rid: Integer, vno: Int): Option[Version] =
-    list(ctx, kind, rid).find(_.vno == vno)
+    select(ctx, kind, rid, Some(vno)).headOption
+
+  private def select(
+      ctx: DSLContext,
+      kind: ResourceKindEnum,
+      rid: Integer,
+      vno: Option[Int]
+  ): Seq[Version] =
+    tables.get(kind) match {
+      case None => Seq.empty
+      case Some(versions) =>
+        ctx
+          .select(versions.vno, versions.creationTime, versions.name)
+          .from(versions.table)
+          .where(versions.resource.eq(rid))
+          .and(
+            vno.map(number => versions.vno.eq(Integer.valueOf(number))).getOrElse(DSL.noCondition())
+          )
+          .orderBy(versions.vno.desc())
+          .fetch()
+          .asScala
+          .map(row => Version(row.value1().intValue, row.value2(), Option(row.value3())))
+          .toSeq
+    }
 }

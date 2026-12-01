@@ -24,20 +24,10 @@ import io.lakefs.clients.sdk.ApiException
 import org.apache.commons.vfs2.FileNotFoundException
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.common.tags.NonParallelTest
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  DatasetDao,
-  DatasetUserAccessDao,
-  DatasetVersionDao,
-  UserDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  Dataset,
-  DatasetUserAccess,
-  DatasetVersion,
-  User
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
@@ -153,20 +143,21 @@ class LakeFSDatasetVersionListerSpec
   }
 
   private def insertDataset(did: Int, name: String, repository: String, isPublic: Boolean): Unit = {
-    val dataset = new Dataset
-    dataset.setDid(Integer.valueOf(did))
-    dataset.setName(name)
-    dataset.setRepositoryName(repository)
-    dataset.setDescription("")
-    dataset.setIsPublic(isPublic)
-    dataset.setOwnerUid(owner.getUid)
-    new DatasetDao(getDSLContext.configuration()).insert(dataset)
-    val version = new DatasetVersion
-    version.setDid(Integer.valueOf(did))
-    version.setName("v1")
-    version.setCreatorUid(owner.getUid)
-    version.setVersionHash(commit)
-    new DatasetVersionDao(getDSLContext.configuration()).insert(version)
+    ResourceFixtures.dataset(
+      getDSLContext,
+      owner.getUid,
+      name = name,
+      isPublic = isPublic,
+      repositoryName = repository,
+      did = Integer.valueOf(did)
+    )
+    ResourceFixtures.datasetVersion(
+      getDSLContext,
+      Integer.valueOf(did),
+      owner.getUid,
+      name = "v1",
+      versionHash = commit
+    )
   }
 
   private val lettersPath = "/dataset/ada@texera.io/letters/v1"
@@ -184,11 +175,7 @@ class LakeFSDatasetVersionListerSpec
     Seq(owner, granted, stranger).foreach(userDao.insert)
     insertDataset(12, "letters", "dataset-12", isPublic = false)
     insertDataset(13, "almanac", "dataset-13", isPublic = true)
-    val grant = new DatasetUserAccess
-    grant.setDid(Integer.valueOf(12))
-    grant.setUid(granted.getUid)
-    grant.setPrivilege(PrivilegeEnum.READ)
-    new DatasetUserAccessDao(getDSLContext.configuration()).insert(grant)
+    ResourceFixtures.share(getDSLContext, Integer.valueOf(12), granted.getUid, PrivilegeEnum.READ)
   }
 
   override def afterAll(): Unit = {

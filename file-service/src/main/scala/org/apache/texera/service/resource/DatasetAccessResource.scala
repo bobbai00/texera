@@ -23,12 +23,12 @@ import io.dropwizard.auth.Auth
 import jakarta.annotation.security.RolesAllowed
 import jakarta.ws.rs.core.{MediaType, Response}
 import jakarta.ws.rs._
+import org.apache.texera.amber.core.storage.Datasets
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.service.resource.DatasetAccessResource.context
-import org.apache.texera.service.resource.ResourceTables.{Dataset => DATASET_RESOURCE}
+import org.apache.texera.service.resource.ResourceSharing.AccessEntry
 import org.jooq.DSLContext
 
 object DatasetAccessResource {
@@ -36,32 +36,12 @@ object DatasetAccessResource {
     SqlServer
       .getInstance()
       .createDSLContext()
-
-  type AccessEntry = ResourceAccess.AccessEntry
-  val AccessEntry: ResourceAccess.AccessEntry.type = ResourceAccess.AccessEntry
-
-  def isDatasetPublic(ctx: DSLContext, did: Integer): Boolean =
-    ResourceAccess.isPublic(ctx, DATASET_RESOURCE, did)
-
-  def userHasReadAccess(ctx: DSLContext, did: Integer, uid: Integer): Boolean =
-    ResourceAccess.userHasReadAccess(ctx, DATASET_RESOURCE, did, uid)
-
-  def userOwnDataset(ctx: DSLContext, did: Integer, uid: Integer): Boolean =
-    ResourceAccess.userOwns(ctx, DATASET_RESOURCE, did, uid)
-
-  def userHasWriteAccess(ctx: DSLContext, did: Integer, uid: Integer): Boolean =
-    ResourceAccess.userHasWriteAccess(ctx, DATASET_RESOURCE, did, uid)
-
-  def getDatasetUserAccessPrivilege(
-      ctx: DSLContext,
-      did: Integer,
-      uid: Integer
-  ): PrivilegeEnum = ResourceAccess.privilegeOf(ctx, DATASET_RESOURCE, did, uid)
-
-  def getOwnerEmail(ctx: DSLContext, did: Integer): String =
-    ResourceAccess.ownerEmailOf(ctx, DATASET_RESOURCE, did)
 }
 
+/**
+  * Who a dataset is shared with, by email: the access list every resource has, kept by the one
+  * access rule. A model's endpoints are the same calls ([[ResourceSharing]]).
+  */
 @Produces(Array(MediaType.APPLICATION_JSON))
 @RolesAllowed(Array("REGULAR", "ADMIN"))
 @Path("/access/dataset")
@@ -79,9 +59,7 @@ class DatasetAccessResource {
       @PathParam("did") did: Integer,
       @Auth user: SessionUser
   ): String =
-    withTransaction(context)(ctx =>
-      ResourceAccess.ownerEmail(ctx, DATASET_RESOURCE, did, user.getUid)
-    )
+    withTransaction(context)(ctx => ResourceSharing.ownerEmail(ctx, Datasets, did, user.getUid))
 
   /**
     * Returns information about all current shared access of the given dataset
@@ -94,17 +72,15 @@ class DatasetAccessResource {
   def getAccessList(
       @PathParam("did") did: Integer,
       @Auth user: SessionUser
-  ): java.util.List[DatasetAccessResource.AccessEntry] =
-    withTransaction(context)(ctx =>
-      ResourceAccess.accessList(ctx, DATASET_RESOURCE, did, user.getUid)
-    )
+  ): java.util.List[AccessEntry] =
+    withTransaction(context)(ctx => ResourceSharing.accessList(ctx, Datasets, did, user.getUid))
 
   /**
     * This method shares a dataset to a user with a specific access type
     *
     * @param did       the given dataset
     * @param email     the email which the access is given to
-    * @param privilege the type of Access given to the target user
+    * @param privilege the type of Access given to the target user: READ or WRITE
     * @return rejection if user not permitted to share the workflow or Success Message
     */
   @PUT
@@ -116,7 +92,7 @@ class DatasetAccessResource {
       @Auth user: SessionUser
   ): Response =
     withTransaction(context) { ctx =>
-      ResourceAccess.grant(ctx, DATASET_RESOURCE, did, email, privilege, user.getUid)
+      ResourceSharing.grant(ctx, Datasets, did, email, privilege, user.getUid)
     }
 
   /**
@@ -134,6 +110,6 @@ class DatasetAccessResource {
       @Auth user: SessionUser
   ): Response =
     withTransaction(context) { ctx =>
-      ResourceAccess.revoke(ctx, DATASET_RESOURCE, did, email, user.getUid)
+      ResourceSharing.revoke(ctx, Datasets, did, email, user.getUid)
     }
 }

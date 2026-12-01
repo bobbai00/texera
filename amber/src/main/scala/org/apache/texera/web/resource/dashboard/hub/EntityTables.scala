@@ -20,9 +20,9 @@
 package org.apache.texera.web.resource.dashboard.hub
 
 import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.records._
 import org.apache.texera.web.resource.dashboard.VersionedResourceTables
+import org.apache.texera.web.resource.dashboard.user.workflow.Workflows
 import org.jooq._
 
 import javax.ws.rs.BadRequestException
@@ -36,7 +36,6 @@ object EntityTables {
     val base: BaseEntityTable
     val like: LikeTable
     val viewCount: ViewCountTable
-    val access: AccessTable
 
     /**
       * Empty for cloneless entities (datasets, models): callers that can skip cloning read
@@ -46,25 +45,23 @@ object EntityTables {
     val cloneTable: Option[CloneTable]
 
     /** Set for LakeFS-backed resources, so the hub can hydrate without a per-type branch. */
-    val versionedResource: Option[VersionedResourceTables[_ <: Record, _]]
+    val versionedResource: Option[VersionedResourceTables[_]]
   }
 
   case object WorkflowTableSet extends EntityTableSet {
     override val base: BaseEntityTable = BaseEntityTable.WorkflowTable
     override val like: LikeTable = LikeTable.WorkflowLikeTable
     override val viewCount: ViewCountTable = ViewCountTable.WorkflowViewCountTable
-    override val access: AccessTable = AccessTable.WorkflowAccessTable
     override val cloneTable: Option[CloneTable] = Some(CloneTable.WorkflowCloneTable)
-    override val versionedResource: Option[VersionedResourceTables[_ <: Record, _]] = None
+    override val versionedResource: Option[VersionedResourceTables[_]] = None
   }
 
   case object DatasetTableSet extends EntityTableSet {
     override val base: BaseEntityTable = VersionedResourceTables.DatasetTables
     override val like: LikeTable = LikeTable.DatasetLikeTable
     override val viewCount: ViewCountTable = ViewCountTable.DatasetViewCountTable
-    override val access: AccessTable = AccessTable.DatasetAccessTable
     override val cloneTable: Option[CloneTable] = None
-    override val versionedResource: Option[VersionedResourceTables[_ <: Record, _]] = Some(
+    override val versionedResource: Option[VersionedResourceTables[_]] = Some(
       VersionedResourceTables.DatasetTables
     )
   }
@@ -73,9 +70,8 @@ object EntityTables {
     override val base: BaseEntityTable = VersionedResourceTables.ModelTables
     override val like: LikeTable = LikeTable.ModelLikeTable
     override val viewCount: ViewCountTable = ViewCountTable.ModelViewCountTable
-    override val access: AccessTable = AccessTable.ModelAccessTable
     override val cloneTable: Option[CloneTable] = None
-    override val versionedResource: Option[VersionedResourceTables[_ <: Record, _]] = Some(
+    override val versionedResource: Option[VersionedResourceTables[_]] = Some(
       VersionedResourceTables.ModelTables
     )
   }
@@ -91,29 +87,25 @@ object EntityTables {
   // ==================== BASE TABLE ====================
   // Not sealed: VersionedResourceTables implements it, so id/is_public are named once.
   trait BaseEntityTable {
-    type R <: Record
-    val table: Table[R]
-    val isPublicColumn: TableField[R, java.lang.Boolean]
-    val idColumn: TableField[R, Integer]
+
+    /** The entity's rows, with the columns below among theirs. */
+    def table: Table[_ <: Record]
+    val isPublicColumn: Field[java.lang.Boolean]
+    val idColumn: Field[Integer]
 
     /** The entity joined to its owner's USER row. A def: a val here reads the subclass's fields too early. */
     def joinWithOwner: Table[_ <: Record]
   }
 
   object BaseEntityTable {
+
+    /** A workflow's own row beside its resource row, which says whose it is and whether it is public. */
     case object WorkflowTable extends BaseEntityTable {
-      override type R = WorkflowRecord
-      override val table: Table[WorkflowRecord] = WORKFLOW
-      override val isPublicColumn: TableField[WorkflowRecord, java.lang.Boolean] =
-        WORKFLOW.IS_PUBLIC
-      override val idColumn: TableField[WorkflowRecord, Integer] = WORKFLOW.WID
-      // Inner: a workflow with no owner row contributes nobody.
+      override def table: Table[_ <: Record] = Workflows.joined
+      override val isPublicColumn: Field[java.lang.Boolean] = RESOURCE.IS_PUBLIC
+      override val idColumn: Field[Integer] = WORKFLOW.WID
       override def joinWithOwner: Table[_ <: Record] =
-        WORKFLOW
-          .join(WORKFLOW_OF_USER)
-          .on(WORKFLOW_OF_USER.WID.eq(WORKFLOW.WID))
-          .join(USER)
-          .on(USER.UID.eq(WORKFLOW_OF_USER.UID))
+        Workflows.joined.join(USER).on(USER.UID.eq(RESOURCE.OWNER_UID))
     }
 
     def apply(entityType: EntityType): BaseEntityTable = EntityTables(entityType).base
@@ -211,48 +203,5 @@ object EntityTables {
     }
 
     def apply(entityType: EntityType): ViewCountTable = EntityTables(entityType).viewCount
-  }
-
-  // ==================== ACCESS TABLE ====================
-  /** The `<entity>_user_access` sibling table, replacing the inline match in HubResource. */
-  sealed trait AccessTable {
-    type R <: Record
-    val table: Table[R]
-    val idColumn: TableField[R, Integer]
-    val uidColumn: TableField[R, Integer]
-    val privilegeColumn: TableField[R, PrivilegeEnum]
-  }
-
-  object AccessTable {
-    case object WorkflowAccessTable extends AccessTable {
-      override type R = WorkflowUserAccessRecord
-      override val table: Table[WorkflowUserAccessRecord] = WORKFLOW_USER_ACCESS
-      override val idColumn: TableField[WorkflowUserAccessRecord, Integer] =
-        WORKFLOW_USER_ACCESS.WID
-      override val uidColumn: TableField[WorkflowUserAccessRecord, Integer] =
-        WORKFLOW_USER_ACCESS.UID
-      override val privilegeColumn: TableField[WorkflowUserAccessRecord, PrivilegeEnum] =
-        WORKFLOW_USER_ACCESS.PRIVILEGE
-    }
-
-    case object DatasetAccessTable extends AccessTable {
-      override type R = DatasetUserAccessRecord
-      override val table: Table[DatasetUserAccessRecord] = DATASET_USER_ACCESS
-      override val idColumn: TableField[DatasetUserAccessRecord, Integer] = DATASET_USER_ACCESS.DID
-      override val uidColumn: TableField[DatasetUserAccessRecord, Integer] = DATASET_USER_ACCESS.UID
-      override val privilegeColumn: TableField[DatasetUserAccessRecord, PrivilegeEnum] =
-        DATASET_USER_ACCESS.PRIVILEGE
-    }
-
-    case object ModelAccessTable extends AccessTable {
-      override type R = ModelUserAccessRecord
-      override val table: Table[ModelUserAccessRecord] = MODEL_USER_ACCESS
-      override val idColumn: TableField[ModelUserAccessRecord, Integer] = MODEL_USER_ACCESS.MID
-      override val uidColumn: TableField[ModelUserAccessRecord, Integer] = MODEL_USER_ACCESS.UID
-      override val privilegeColumn: TableField[ModelUserAccessRecord, PrivilegeEnum] =
-        MODEL_USER_ACCESS.PRIVILEGE
-    }
-
-    def apply(entityType: EntityType): AccessTable = EntityTables(entityType).access
   }
 }

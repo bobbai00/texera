@@ -19,9 +19,11 @@
 
 package org.apache.texera.web.resource.dashboard.hub
 
+import org.apache.texera.amber.core.storage.{Datasets, Models}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.web.resource.dashboard.VersionedResourceTables
+import org.apache.texera.web.resource.dashboard.user.workflow.Workflows
 import org.scalatest.flatspec.AnyFlatSpec
 
 class HubEntityModelSpec extends AnyFlatSpec {
@@ -163,8 +165,9 @@ class HubEntityModelSpec extends AnyFlatSpec {
   "EntityTables.BaseEntityTable.apply" should "dispatch Workflow → WorkflowTable" in {
     val t = EntityTables.BaseEntityTable(EntityType.Workflow)
     assert(t == EntityTables.BaseEntityTable.WorkflowTable)
-    assert(t.table == WORKFLOW)
-    assert(t.isPublicColumn == WORKFLOW.IS_PUBLIC)
+    // A workflow's own row beside its resource row, which is where whether it is public is.
+    assert(t.table == Workflows.joined)
+    assert(t.isPublicColumn == RESOURCE.IS_PUBLIC)
     assert(t.idColumn == WORKFLOW.WID)
   }
 
@@ -172,9 +175,19 @@ class HubEntityModelSpec extends AnyFlatSpec {
     // Datasets have no BaseEntityTable object: VersionedResourceTables implements it.
     val t = EntityTables.BaseEntityTable(EntityType.Dataset)
     assert(t == VersionedResourceTables.DatasetTables)
-    assert(t.table == DATASET)
-    assert(t.isPublicColumn == DATASET.IS_PUBLIC)
+    // A dataset's own row beside its resource row, which is where whether it is public is.
+    assert(t.table == Datasets.joined)
+    assert(t.isPublicColumn == RESOURCE.IS_PUBLIC)
     assert(t.idColumn == DATASET.DID)
+  }
+
+  it should "dispatch Model → the model's search descriptor" in {
+    val t = EntityTables.BaseEntityTable(EntityType.Model)
+    assert(t == VersionedResourceTables.ModelTables)
+    // A model's own row beside its resource row, which is where whether it is public is.
+    assert(t.table == Models.joined)
+    assert(t.isPublicColumn == RESOURCE.IS_PUBLIC)
+    assert(t.idColumn == MODEL.MID)
   }
 
   // ---------------------------------------------------------------------------

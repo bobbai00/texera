@@ -20,10 +20,10 @@
 package org.apache.texera.service.resource
 
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{
+  RESOURCE,
   USER => USER_TABLE,
-  WORKFLOW,
   WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
@@ -35,13 +35,10 @@ import org.apache.texera.dao.jooq.generated.enums.{
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   UserDao,
   WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   User,
-  Workflow,
   WorkflowComputingUnit,
   WorkflowExecutions,
   WorkflowVersion
@@ -71,8 +68,6 @@ class ComputingUnitIdleCleanupSpec
   private val idleTimeoutMinutes = 60L
 
   private var userDao: UserDao = _
-  private var workflowDao: WorkflowDao = _
-  private var workflowVersionDao: WorkflowVersionDao = _
   private var workflowComputingUnitDao: WorkflowComputingUnitDao = _
   private var workflowExecutionsDao: WorkflowExecutionsDao = _
   private var testVersion: WorkflowVersion = _
@@ -82,8 +77,6 @@ class ComputingUnitIdleCleanupSpec
 
   override protected def beforeEach(): Unit = {
     userDao = new UserDao(getDSLContext.configuration())
-    workflowDao = new WorkflowDao(getDSLContext.configuration())
-    workflowVersionDao = new WorkflowVersionDao(getDSLContext.configuration())
     workflowComputingUnitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
 
@@ -95,19 +88,16 @@ class ComputingUnitIdleCleanupSpec
     user.setEmail(s"idle-cu-${UUID.randomUUID()}@example.com")
     userDao.insert(user)
 
-    val workflow = new Workflow
-    workflow.setWid(testWorkflowId)
-    workflow.setName("idle-cu-workflow")
-    workflow.setContent("{}")
-    workflow.setCreationTime(new Timestamp(now.getTime - TimeUnit.DAYS.toMillis(2)))
-    workflow.setLastModifiedTime(new Timestamp(now.getTime - TimeUnit.DAYS.toMillis(2)))
-    workflowDao.insert(workflow)
-
-    testVersion = new WorkflowVersion
-    testVersion.setWid(testWorkflowId)
-    testVersion.setContent("{}")
-    testVersion.setCreationTime(new Timestamp(now.getTime - TimeUnit.DAYS.toMillis(2)))
-    workflowVersionDao.insert(testVersion)
+    val twoDaysAgo = new Timestamp(now.getTime - TimeUnit.DAYS.toMillis(2))
+    ResourceFixtures.workflow(
+      getDSLContext,
+      testUserId,
+      name = "idle-cu-workflow",
+      wid = testWorkflowId,
+      creationTime = twoDaysAgo,
+      lastModifiedTime = twoDaysAgo
+    )
+    testVersion = ResourceFixtures.workflowVersion(getDSLContext, testWorkflowId, "{}", twoDaysAgo)
   }
 
   override protected def afterEach(): Unit =
@@ -129,7 +119,8 @@ class ComputingUnitIdleCleanupSpec
       .deleteFrom(WORKFLOW_VERSION)
       .where(WORKFLOW_VERSION.WID.eq(testWorkflowId))
       .execute()
-    getDSLContext.deleteFrom(WORKFLOW).where(WORKFLOW.WID.eq(testWorkflowId)).execute()
+    // The workflow's own row goes with its resource row.
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(testWorkflowId)).execute()
     getDSLContext.deleteFrom(USER_TABLE).where(USER_TABLE.UID.eq(testUserId)).execute()
   }
 

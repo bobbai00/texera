@@ -21,6 +21,7 @@ package org.apache.texera.web.resource.dashboard.user.workflow
 
 import io.dropwizard.auth.Auth
 import org.apache.texera.amber.core.storage.{
+  Datasets,
   FileResolver,
   RuntimeStatisticsStore,
   WarehouseReadGuard
@@ -30,13 +31,13 @@ import org.apache.texera.amber.engine.architecture.logreplay.{ReplayDestination,
 import org.apache.texera.amber.engine.common.Utils.{maptoStatusCode, stringToAggregatedState}
 import org.apache.texera.amber.engine.common.storage.SequentialRecordStorage
 import org.apache.texera.amber.util.JSONUtils.objectMapper
-import org.apache.texera.auth.util.WorkflowAccess
 import org.apache.texera.auth.{JwtParser, SessionUser}
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.WorkflowExecutionsDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.{WorkflowExecutions, User => UserPojo}
+import org.apache.texera.resource.AccessLevel
 import org.apache.texera.web.model.http.request.result.ResultExportRequest
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowExecutionsResource._
 import org.apache.texera.web.service.ResultExportService
@@ -79,10 +80,8 @@ object WorkflowExecutionsResource {
       .on(WORKFLOW_VERSION.VID.eq(WORKFLOW_EXECUTIONS.VID))
       .where(WORKFLOW_EXECUTIONS.EID.eq(eid))
       .fetchOneInto(classOf[Integer])
-    owningWid != null && (
-      if (requireWrite) WorkflowAccess.hasWriteAccess(owningWid, uid)
-      else WorkflowAccess.hasReadAccess(owningWid, uid)
-    )
+    owningWid != null &&
+    Workflows.levelOf(owningWid, uid) >= (if (requireWrite) AccessLevel.Write else AccessLevel.Read)
   }
 
   def validateUserCanAccessExecutions(
@@ -166,14 +165,14 @@ object WorkflowExecutionsResource {
     val uniqueDatasets = operatorDatasets.values.toSet
     val conditions = uniqueDatasets.map {
       case (ownerEmail, datasetName) =>
-        USER.EMAIL.equalIgnoreCase(ownerEmail).and(DATASET.NAME.equalIgnoreCase(datasetName))
+        USER.EMAIL.equalIgnoreCase(ownerEmail).and(RESOURCE.NAME.equalIgnoreCase(datasetName))
     }
 
     val nonDownloadableDatasets = context
-      .select(USER.EMAIL, DATASET.NAME)
-      .from(DATASET)
+      .select(USER.EMAIL, RESOURCE.NAME)
+      .from(Datasets.joined)
       .join(USER)
-      .on(DATASET.OWNER_UID.eq(USER.UID))
+      .on(RESOURCE.OWNER_UID.eq(USER.UID))
       .where(conditions.reduce((a, b) => a.or(b)))
       .and(DATASET.IS_DOWNLOADABLE.eq(false))
       .fetch()
@@ -333,7 +332,7 @@ object WorkflowExecutionsResource {
         )
     )
     // As ExecutionRecords.mayRead, asked once for the list.
-    lazy val granted = WorkflowAccess.hasGrantedAccess(wid, uid)
+    lazy val granted = Workflows.reaches(wid, uid)
     rows.map { row =>
       val eid = row.get(WORKFLOW_EXECUTIONS.EID)
       val own = row.get(WORKFLOW_EXECUTIONS.UID) == uid
@@ -522,7 +521,7 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
       @QueryParam("status") status: String
   ): List[WorkflowExecutionEntry] = {
     val user = sessionUser.getUser
-    if (!WorkflowAccess.hasReadAccess(wid, user.getUid)) {
+    if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Read) {
       List()
     } else {
       val statusCodes: Set[Byte] =
@@ -619,7 +618,7 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
 
   /** Determine if the user is authorized to access the workflow, if not raise 401 */
   private def validateUserCanAccessWorkflow(uid: Integer, wid: Integer): Unit = {
-    if (!WorkflowAccess.hasReadAccess(wid, uid))
+    if (Workflows.levelOf(wid, uid) < AccessLevel.Read)
       throw new WebApplicationException(Response.Status.UNAUTHORIZED)
   }
 
@@ -733,7 +732,7 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
       @HeaderParam(HttpHeaders.AUTHORIZATION) authorization: String,
       @Auth user: SessionUser
   ): Response = {
-    if (!WorkflowAccess.hasReadAccess(request.workflowId, user.getUser.getUid)) {
+    if (Workflows.levelOf(request.workflowId, user.getUser.getUid) < AccessLevel.Read) {
       workflowAccessDeniedResponse
     } else {
       try {
@@ -768,7 +767,7 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
       }
 
       val request = Json.parse(requestJson).as[ResultExportRequest]
-      if (!WorkflowAccess.hasReadAccess(request.workflowId, user.getUser.getUid)) {
+      if (Workflows.levelOf(request.workflowId, user.getUser.getUid) < AccessLevel.Read) {
         workflowAccessDeniedResponse
       } else {
         val resultExportService =

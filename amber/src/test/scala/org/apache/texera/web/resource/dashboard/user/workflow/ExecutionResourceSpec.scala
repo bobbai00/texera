@@ -86,18 +86,16 @@ import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.compiler.{CompileFor, PlanToRun}
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
-import org.apache.texera.dao.{MockTexeraDB, SiteSettings, WorkflowExecutionStatus}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SiteSettings, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
   COMPUTING_UNIT_USER_ACCESS,
-  DATASET_USER_ACCESS,
   OPERATOR_PORT_EXECUTIONS,
+  RESOURCE,
+  RESOURCE_ACCESS,
   SITE_SETTINGS,
   USER_WAREHOUSE,
   VIRTUAL_ENVIRONMENTS,
-  WORKFLOW,
   WORKFLOW_EXECUTIONS,
-  WORKFLOW_OF_USER,
-  WORKFLOW_USER_ACCESS,
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.{
@@ -107,22 +105,14 @@ import org.apache.texera.dao.jooq.generated.enums.{
   WorkflowComputingUnitTypeEnum
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.{
-  DatasetDao,
-  DatasetVersionDao,
   UserDao,
   WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  Dataset,
-  DatasetVersion,
   User,
-  Workflow,
   WorkflowComputingUnit,
-  WorkflowExecutions,
-  WorkflowVersion
+  WorkflowExecutions
 }
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
@@ -321,31 +311,27 @@ class ExecutionResourceSpec
 
     Seq(testWid -> workflowName, otherWid -> "execution-resource-spec-other").foreach {
       case (wid, name) =>
-        val workflow = new Workflow
-        workflow.setWid(wid)
-        workflow.setName(name)
-        workflow.setContent("{}")
-        workflow.setDescription("")
-        workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-        workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-        new WorkflowDao(cfg).insert(workflow)
-        val version = new WorkflowVersion
-        version.setWid(wid)
-        version.setContent("{}")
-        version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-        new WorkflowVersionDao(cfg).insert(version)
-        getDSLContext
-          .insertInto(WORKFLOW_OF_USER)
-          .set(WORKFLOW_OF_USER.UID, Integer.valueOf(creatorUid))
-          .set(WORKFLOW_OF_USER.WID, Integer.valueOf(wid))
-          .execute()
+        // The creator owns each workflow, which has the one version its executions are of.
+        ResourceFixtures.workflow(
+          getDSLContext,
+          Integer.valueOf(creatorUid),
+          name,
+          description = "",
+          wid = Integer.valueOf(wid)
+        )
+        ResourceFixtures.workflowVersion(
+          getDSLContext,
+          Integer.valueOf(wid),
+          "{}",
+          new Timestamp(System.currentTimeMillis())
+        )
     }
-    getDSLContext
-      .insertInto(WORKFLOW_USER_ACCESS)
-      .set(WORKFLOW_USER_ACCESS.UID, Integer.valueOf(readerUid))
-      .set(WORKFLOW_USER_ACCESS.WID, Integer.valueOf(testWid))
-      .set(WORKFLOW_USER_ACCESS.PRIVILEGE, PrivilegeEnum.READ)
-      .execute()
+    ResourceFixtures.share(
+      getDSLContext,
+      Integer.valueOf(testWid),
+      Integer.valueOf(readerUid),
+      PrivilegeEnum.READ
+    )
 
     Seq(
       (unitCuid, creatorUid, false),
@@ -381,20 +367,20 @@ class ExecutionResourceSpec
           .execute()
     }
 
-    val notes = new Dataset
-    notes.setDid(notesDid)
-    notes.setOwnerUid(creatorUid)
-    notes.setName("execution-resource-notes")
-    notes.setRepositoryName(s"dataset-$notesDid")
-    notes.setIsPublic(false)
-    notes.setDescription("")
-    new DatasetDao(cfg).insert(notes)
-    val notesVersion = new DatasetVersion
-    notesVersion.setDid(notesDid)
-    notesVersion.setCreatorUid(creatorUid)
-    notesVersion.setName("v1")
-    notesVersion.setVersionHash(notesVersionHash)
-    new DatasetVersionDao(cfg).insert(notesVersion)
+    ResourceFixtures.dataset(
+      getDSLContext,
+      Integer.valueOf(creatorUid),
+      "execution-resource-notes",
+      repositoryName = s"dataset-$notesDid",
+      did = Integer.valueOf(notesDid)
+    )
+    ResourceFixtures.datasetVersion(
+      getDSLContext,
+      Integer.valueOf(notesDid),
+      Integer.valueOf(creatorUid),
+      name = "v1",
+      versionHash = notesVersionHash
+    )
 
     creatorWhid = insertWarehouse(creatorUid, creatorWarehouse)
     strangerWhid = insertWarehouse(strangerUid, s"user-$strangerUid-spec")
@@ -1062,12 +1048,12 @@ class ExecutionResourceSpec
     row(failure.eid).getOutcome shouldBe 4
 
     // Once the dataset is shared with the reader, the same request makes a plan with its link.
-    getDSLContext
-      .insertInto(DATASET_USER_ACCESS)
-      .set(DATASET_USER_ACCESS.DID, Integer.valueOf(notesDid))
-      .set(DATASET_USER_ACCESS.UID, Integer.valueOf(readerUid))
-      .set(DATASET_USER_ACCESS.PRIVILEGE, PrivilegeEnum.READ)
-      .execute()
+    ResourceFixtures.share(
+      getDSLContext,
+      Integer.valueOf(notesDid),
+      Integer.valueOf(readerUid),
+      PrivilegeEnum.READ
+    )
     try {
       val plan = planOf(created(createdByReader()))
 
@@ -1075,8 +1061,8 @@ class ExecutionResourceSpec
       inputsOf(plan, "notes") shouldBe readThroughSignedLink
     } finally {
       getDSLContext
-        .deleteFrom(DATASET_USER_ACCESS)
-        .where(DATASET_USER_ACCESS.DID.eq(Integer.valueOf(notesDid)))
+        .deleteFrom(RESOURCE_ACCESS)
+        .where(RESOURCE_ACCESS.RID.eq(Integer.valueOf(notesDid)))
         .execute()
     }
   }
@@ -1263,12 +1249,12 @@ class ExecutionResourceSpec
     // Once the dataset is shared with the reader, the version is the reader's to list, and the
     // storage is asked for its files. No LakeFS holds this dataset, so that request fails:
     // as the server's failure, not as an error of the File Lister's.
-    getDSLContext
-      .insertInto(DATASET_USER_ACCESS)
-      .set(DATASET_USER_ACCESS.DID, Integer.valueOf(notesDid))
-      .set(DATASET_USER_ACCESS.UID, Integer.valueOf(readerUid))
-      .set(DATASET_USER_ACCESS.PRIVILEGE, PrivilegeEnum.READ)
-      .execute()
+    ResourceFixtures.share(
+      getDSLContext,
+      Integer.valueOf(notesDid),
+      Integer.valueOf(readerUid),
+      PrivilegeEnum.READ
+    )
     try {
       val storageFailure = intercept[InternalServerErrorException](createdByReader())
 
@@ -1276,8 +1262,8 @@ class ExecutionResourceSpec
         s"Execution $newestEid could not be created: its plan could not be made."
     } finally {
       getDSLContext
-        .deleteFrom(DATASET_USER_ACCESS)
-        .where(DATASET_USER_ACCESS.DID.eq(Integer.valueOf(notesDid)))
+        .deleteFrom(RESOURCE_ACCESS)
+        .where(RESOURCE_ACCESS.RID.eq(Integer.valueOf(notesDid)))
         .execute()
     }
   }
@@ -1437,9 +1423,9 @@ class ExecutionResourceSpec
     // open a workflow run it: a public one is open to every user.
     refused(403)(post(request(cuid = strangerCuid), uid = strangerUid))
     getDSLContext
-      .update(WORKFLOW)
-      .set(WORKFLOW.IS_PUBLIC, java.lang.Boolean.TRUE)
-      .where(WORKFLOW.WID.eq(Integer.valueOf(testWid)))
+      .update(RESOURCE)
+      .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.TRUE)
+      .where(RESOURCE.RID.eq(Integer.valueOf(testWid)))
       .execute()
     try {
       val execution = created(post(request(cuid = strangerCuid), uid = strangerUid))
@@ -1447,9 +1433,9 @@ class ExecutionResourceSpec
       row(execution.eid).getUid shouldBe strangerUid
     } finally {
       getDSLContext
-        .update(WORKFLOW)
-        .set(WORKFLOW.IS_PUBLIC, java.lang.Boolean.FALSE)
-        .where(WORKFLOW.WID.eq(Integer.valueOf(testWid)))
+        .update(RESOURCE)
+        .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.FALSE)
+        .where(RESOURCE.RID.eq(Integer.valueOf(testWid)))
         .execute()
     }
   }
@@ -3144,9 +3130,9 @@ class ExecutionResourceSpec
   it should "be refused with 403 to a user who only sees the workflow because it is public" in {
     val execution = created(post(request()))
     getDSLContext
-      .update(WORKFLOW)
-      .set(WORKFLOW.IS_PUBLIC, java.lang.Boolean.TRUE)
-      .where(WORKFLOW.WID.eq(Integer.valueOf(testWid)))
+      .update(RESOURCE)
+      .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.TRUE)
+      .where(RESOURCE.RID.eq(Integer.valueOf(testWid)))
       .execute()
     try {
       // A log, and a console, can quote what the run read from its creator's private datasets.
@@ -3156,9 +3142,9 @@ class ExecutionResourceSpec
       answersTo(strangerUid, own.eid) shouldBe Seq(200, 200, 200)
     } finally {
       getDSLContext
-        .update(WORKFLOW)
-        .set(WORKFLOW.IS_PUBLIC, java.lang.Boolean.FALSE)
-        .where(WORKFLOW.WID.eq(Integer.valueOf(testWid)))
+        .update(RESOURCE)
+        .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.FALSE)
+        .where(RESOURCE.RID.eq(Integer.valueOf(testWid)))
         .execute()
     }
   }

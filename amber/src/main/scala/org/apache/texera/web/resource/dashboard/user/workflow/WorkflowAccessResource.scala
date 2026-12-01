@@ -22,12 +22,10 @@ package org.apache.texera.web.resource.dashboard.user.workflow
 import io.dropwizard.auth.Auth
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.auth.util.OwnerAccess
-import org.apache.texera.auth.util.WorkflowAccess.{getPrivilege, hasWriteAccess, isOwner}
 import org.apache.texera.dao.SqlServer
-import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.WorkflowUserAccessDao
-import org.apache.texera.dao.jooq.generated.tables.pojos.WorkflowUserAccess
+import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, USER}
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum}
+import org.apache.texera.resource.{AccessLevel, ResourceAccess}
 import org.apache.texera.web.model.common.AccessEntry
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowAccessResource.context
 import org.jooq.DSLContext
@@ -36,6 +34,7 @@ import java.util
 import javax.annotation.security.RolesAllowed
 import javax.ws.rs._
 import javax.ws.rs.core.MediaType
+import scala.jdk.CollectionConverters._
 
 object WorkflowAccessResource {
   private def context: DSLContext =
@@ -44,19 +43,24 @@ object WorkflowAccessResource {
       .createDSLContext()
 }
 
+/**
+  * Who a workflow is shared with, by email. The access list is the resource's, kept by
+  * [[ResourceAccess]]; these endpoints name people by email and answer as they always have.
+  */
 @Produces(Array(MediaType.APPLICATION_JSON))
 @RolesAllowed(Array("REGULAR", "ADMIN"))
 @Path("/access/workflow")
 class WorkflowAccessResource() {
-  final private val workflowUserAccessDao = new WorkflowUserAccessDao(context.configuration)
 
-  private def ownerUid(wid: Integer): Integer =
-    context
-      .select(WORKFLOW_OF_USER.UID)
-      .from(WORKFLOW_OF_USER)
-      .where(WORKFLOW_OF_USER.WID.eq(wid))
-      .fetch(WORKFLOW_OF_USER.UID)
-      .get(0)
+  /** The uid of the workflow's owner, or None when `wid` is not a workflow's id. */
+  private def ownerUid(wid: Integer): Option[Integer] =
+    Option(
+      context
+        .select(RESOURCE.OWNER_UID)
+        .from(RESOURCE)
+        .where(RESOURCE.RID.eq(wid).and(RESOURCE.KIND.eq(ResourceKindEnum.WORKFLOW)))
+        .fetchOne(RESOURCE.OWNER_UID)
+    )
 
   /**
     * This method returns the owner of a workflow
@@ -67,18 +71,13 @@ class WorkflowAccessResource() {
   @GET
   @Path("/owner/{wid}")
   def getOwner(@PathParam("wid") wid: Integer): String = {
-    context
-      .select(USER.EMAIL)
-      .from(WORKFLOW_OF_USER)
-      .join(USER)
-      .on(USER.UID.eq(WORKFLOW_OF_USER.UID))
-      .where(WORKFLOW_OF_USER.WID.eq(wid))
-      .fetch(USER.EMAIL)
-      .get(0)
+    val owner = ownerUid(wid).getOrElse(throw new NotFoundException(s"Workflow $wid not found"))
+    context.select(USER.EMAIL).from(USER).where(USER.UID.eq(owner)).fetchOne(USER.EMAIL)
   }
 
   /**
-    * Returns information about all current shared access of the given workflow
+    * Returns information about all current shared access of the given workflow, to whoever may
+    * read it.
     *
     * @param wid workflow id
     * @return a List of email/name/permission
@@ -86,23 +85,16 @@ class WorkflowAccessResource() {
   @GET
   @Path("/list/{wid}")
   def getAccessList(
-      @PathParam("wid") wid: Integer
+      @PathParam("wid") wid: Integer,
+      @Auth user: SessionUser
   ): util.List[AccessEntry] = {
-    context
-      .select(
-        USER.EMAIL,
-        USER.NAME,
-        WORKFLOW_USER_ACCESS.PRIVILEGE
-      )
-      .from(WORKFLOW_USER_ACCESS)
-      .join(USER)
-      .on(USER.UID.eq(WORKFLOW_USER_ACCESS.UID))
-      .where(
-        WORKFLOW_USER_ACCESS.WID
-          .eq(wid)
-          .and(WORKFLOW_USER_ACCESS.UID.notEqual(ownerUid(wid)))
-      )
-      .fetchInto(classOf[AccessEntry])
+    if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Read) {
+      throw new ForbiddenException(s"You do not have access to workflow $wid")
+    }
+    ResourceAccess
+      .entries(context, wid)
+      .map(entry => AccessEntry(entry.email, entry.name, entry.privilege))
+      .asJava
   }
 
   /**
@@ -110,7 +102,7 @@ class WorkflowAccessResource() {
     *
     * @param wid       the given workflow
     * @param email     the email which the access is given to
-    * @param privilege the type of Access given to the target user
+    * @param privilege the type of Access given to the target user: READ or WRITE
     * @return rejection if user not permitted to share the workflow or Success Message
     */
   @PUT
@@ -122,39 +114,32 @@ class WorkflowAccessResource() {
       @Auth user: SessionUser
   ): Unit = {
     val isModifyingOwnAccess = email.equals(user.getEmail)
-    val currentPrivilege = getPrivilege(wid, user.getUid)
-    val hasExistingAccess = !currentPrivilege.eq(PrivilegeEnum.NONE)
+    val level = Workflows.levelOf(wid, user.getUid)
 
     // Users can only modify their own access if they already have access
-    if (isModifyingOwnAccess && !hasExistingAccess) {
+    if (isModifyingOwnAccess && level == AccessLevel.None) {
       throw new BadRequestException("You cannot grant access to yourself!")
     }
 
     // Must have write access to modify access levels (including your own)
-    if (!hasWriteAccess(wid, user.getUid)) {
+    if (level < AccessLevel.Write) {
       throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
     }
 
+    val granted = PrivilegeEnum.lookupLiteral(privilege)
+    if (granted != PrivilegeEnum.READ && granted != PrivilegeEnum.WRITE) {
+      throw new BadRequestException(
+        s"Share with READ or WRITE, not $privilege; to take access back, revoke it."
+      )
+    }
     val userUid = OwnerAccess
       .registeredUid(context, email)
       .getOrElse(throw new BadRequestException(s"No registered user with email $email"))
-    if (isOwner(wid, userUid)) {
-      // amber is on javax JAX-RS, so it raises its own ForbiddenException with the shared message.
+    if (ownerUid(wid).contains(userUid)) {
       throw new ForbiddenException(OwnerAccess.ownerChangeRefused)
     }
 
-    try {
-      workflowUserAccessDao.merge(
-        new WorkflowUserAccess(
-          userUid,
-          wid,
-          PrivilegeEnum.valueOf(privilege)
-        )
-      )
-    } catch {
-      case _: NullPointerException =>
-        throw new BadRequestException(s"User $email Not Found!")
-    }
+    ResourceAccess.grant(context, wid, userUid, granted)
   }
 
   /**
@@ -171,36 +156,25 @@ class WorkflowAccessResource() {
       @PathParam("email") email: String,
       @Auth user: SessionUser
   ): Unit = {
-    try {
-      val targetUserUid = context
-        .select(USER.UID)
-        .from(USER)
-        .where(USER.EMAIL.eq(email))
-        .fetchOne()
-        .value1()
+    val targetUserUid = Option(
+      context.select(USER.UID).from(USER).where(USER.EMAIL.eq(email)).fetchOne(USER.UID)
+    ).getOrElse(throw new BadRequestException(s"User $email Not Found!"))
 
-      // Prevent owner from revoking their own access
-      if (isOwner(wid, targetUserUid)) {
-        throw new ForbiddenException("The owner cannot revoke their own access")
-      }
+    // Prevent owner from revoking their own access
+    if (ownerUid(wid).contains(targetUserUid)) {
+      throw new ForbiddenException("The owner cannot revoke their own access")
+    }
 
-      // Allow if: (1) user has WRITE access, OR (2) user is revoking their own access
-      val isRevokingOwnAccess = targetUserUid == user.getUid
-      if (!hasWriteAccess(wid, user.getUid) && !isRevokingOwnAccess) {
-        throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
-      }
+    // Allow if: (1) user has WRITE access, OR (2) user is revoking their own access
+    val isRevokingOwnAccess = targetUserUid == user.getUid
+    if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Write && !isRevokingOwnAccess) {
+      throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
+    }
 
-      context
-        .delete(WORKFLOW_USER_ACCESS)
-        .where(
-          WORKFLOW_USER_ACCESS.UID
-            .eq(targetUserUid)
-            .and(WORKFLOW_USER_ACCESS.WID.eq(wid))
-        )
-        .execute()
-    } catch {
-      case _: NullPointerException =>
-        throw new BadRequestException(s"User $email Not Found!")
+    // A wid that is not a workflow's id reaches here only as the caller's own revocation: the
+    // access list of a resource of another kind is not this endpoint's to change.
+    if (ownerUid(wid).isDefined) {
+      ResourceAccess.revoke(context, wid, targetUserUid)
     }
   }
 }

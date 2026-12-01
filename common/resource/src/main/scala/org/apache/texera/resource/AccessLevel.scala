@@ -29,6 +29,15 @@ import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 sealed abstract class AccessLevel(val rank: Int, val name: String) extends Ordered[AccessLevel] {
   override def compare(that: AccessLevel): Int = rank.compare(that.rank)
   override def toString: String = name
+
+  /**
+    * The level in the words of an access list, for an answer that has no word for owning: an
+    * owner may write.
+    */
+  def privilege: PrivilegeEnum =
+    if (this >= AccessLevel.Write) PrivilegeEnum.WRITE
+    else if (this == AccessLevel.Read) PrivilegeEnum.READ
+    else PrivilegeEnum.NONE
 }
 
 object AccessLevel {

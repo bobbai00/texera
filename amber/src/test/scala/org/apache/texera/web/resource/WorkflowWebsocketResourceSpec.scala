@@ -69,25 +69,20 @@ import org.apache.texera.amber.operator.FixtureInputs
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.util.HeaderField
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
-import org.apache.texera.dao.{MockTexeraDB, StatementRecorder, WorkflowExecutionStatus}
-import org.apache.texera.dao.jooq.generated.Tables.{WORKFLOW_EXECUTIONS, WORKFLOW_OF_USER}
+import org.apache.texera.dao.{
+  MockTexeraDB,
+  ResourceFixtures,
+  StatementRecorder,
+  WorkflowExecutionStatus
+}
+import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_EXECUTIONS
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserRoleEnum,
   WorkflowComputingUnitTypeEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowComputingUnit,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
 import org.apache.texera.web.{SessionState, WorkflowLifecycleManager}
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
@@ -1093,24 +1088,21 @@ class WorkflowWebsocketResourceSpec
       new UserDao(cfg).insert(user)
     }
     Seq(storedWid).foreach { wid =>
-      val workflow = new Workflow
-      workflow.setWid(Integer.valueOf(wid.toInt))
-      workflow.setName(s"websocket-spec-workflow-$wid")
-      workflow.setContent("{}")
-      workflow.setDescription("")
-      workflow.setCreationTime(new SqlTimestamp(System.currentTimeMillis()))
-      workflow.setLastModifiedTime(new SqlTimestamp(System.currentTimeMillis()))
-      new WorkflowDao(cfg).insert(workflow)
-      val version = new WorkflowVersion
-      version.setWid(Integer.valueOf(wid.toInt))
-      version.setContent("{}")
-      version.setCreationTime(new SqlTimestamp(System.currentTimeMillis()))
-      new WorkflowVersionDao(cfg).insert(version)
-      getDSLContext
-        .insertInto(WORKFLOW_OF_USER)
-        .set(WORKFLOW_OF_USER.UID, Integer.valueOf(creatorUid))
-        .set(WORKFLOW_OF_USER.WID, Integer.valueOf(wid.toInt))
-        .execute()
+      ResourceFixtures.workflow(
+        getDSLContext,
+        Integer.valueOf(creatorUid),
+        s"websocket-spec-workflow-$wid",
+        description = "",
+        wid = Integer.valueOf(wid.toInt),
+        creationTime = new SqlTimestamp(System.currentTimeMillis()),
+        lastModifiedTime = new SqlTimestamp(System.currentTimeMillis())
+      )
+      ResourceFixtures.workflowVersion(
+        getDSLContext,
+        Integer.valueOf(wid.toInt),
+        "{}",
+        new SqlTimestamp(System.currentTimeMillis())
+      )
     }
     Seq(storedCuid, secondCuid).foreach { cuid =>
       val unit = new WorkflowComputingUnit

@@ -48,8 +48,6 @@ SET search_path TO texera_db, public;
 -- ============================================
 DROP TABLE IF EXISTS operator_port_executions CASCADE;
 DROP TABLE IF EXISTS operator_port_cache CASCADE;
-DROP TABLE IF EXISTS workflow_user_access CASCADE;
-DROP TABLE IF EXISTS workflow_of_user CASCADE;
 DROP TABLE IF EXISTS user_config CASCADE;
 DROP TABLE IF EXISTS auth_provider CASCADE;
 DROP TABLE IF EXISTS "user" CASCADE;
@@ -60,11 +58,9 @@ DROP TABLE IF EXISTS workflow_executions CASCADE;
 DROP TABLE IF EXISTS dataset_upload_session CASCADE;
 DROP TABLE IF EXISTS dataset_upload_session_part CASCADE;
 DROP TABLE IF EXISTS dataset CASCADE;
-DROP TABLE IF EXISTS dataset_user_access CASCADE;
 DROP TABLE IF EXISTS dataset_version CASCADE;
 DROP TABLE IF EXISTS model_upload_session CASCADE;
 DROP TABLE IF EXISTS model_upload_session_part CASCADE;
-DROP TABLE IF EXISTS model_user_access CASCADE;
 DROP TABLE IF EXISTS model_version CASCADE;
 DROP TABLE IF EXISTS model CASCADE;
 DROP TABLE IF EXISTS dataset_contributor CASCADE;
@@ -176,6 +172,10 @@ CREATE TABLE IF NOT EXISTS resource
 );
 
 CREATE INDEX idx_resource_owner_kind ON resource (owner_uid, kind);
+-- A dataset and a model are addressed by their owner and their name in the paths of their files
+-- (/dataset/<owner email>/<name>/<version>/<file>), so an owner's names are unique within each.
+CREATE UNIQUE INDEX uq_resource_dataset_owner_name ON resource (owner_uid, name) WHERE kind = 'DATASET';
+CREATE UNIQUE INDEX uq_resource_model_owner_name ON resource (owner_uid, name) WHERE kind = 'MODEL';
 CREATE INDEX idx_resource_created_in ON resource (created_in) WHERE created_in IS NOT NULL;
 
 -- resource_access
@@ -215,75 +215,59 @@ CREATE TABLE IF NOT EXISTS feedback
     );
 
 -- workflow
+-- A resource of the kind WORKFLOW (wid is its rid): its name, its description, when it was made,
+-- its owner and whether it is public are in its resource row.
 CREATE TABLE IF NOT EXISTS workflow
 (
-    wid                SERIAL PRIMARY KEY,
-    name               VARCHAR(128) NOT NULL,
-    description        TEXT,
+    wid                INT PRIMARY KEY,
     content            TEXT NOT NULL,
-    creation_time      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_modified_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    is_public          BOOLEAN NOT NULL DEFAULT false,
     -- Which view the workflow opens in by default (CANVAS or FORM); the form's definition
     -- lives in workflow.content (`formBinding`).
     default_view   default_view_enum NOT NULL DEFAULT 'CANVAS',
-    -- is_public is the on/off switch; published_content is the pin. NULL means the public follows the
-    -- author's latest content, non-NULL is the frozen copy the public sees instead. Materialized
-    -- rather than reconstructed from workflow_version, whose rows are reverse deltas.
+    -- resource.is_public is the on/off switch; published_content is the pin. NULL means the public
+    -- follows the author's latest content, non-NULL is the frozen copy the public sees instead.
+    -- Materialized rather than reconstructed from workflow_version, whose rows are reverse deltas.
     -- published_version_id names the version row holding that copy, which is what the revision panel
     -- marks so the author can restore it.
     published_version_id  INT,
     published_content     TEXT,
-    published_name        VARCHAR(128),
+    published_name        VARCHAR(256),
     published_description TEXT,
     -- Which view the pinned copy opens in: the form's definition rides inside published_content, so
     -- the switch has to freeze with it or the public gets a form view over a copy with no form.
-    published_default_view default_view_enum
+    published_default_view default_view_enum,
+    FOREIGN KEY (wid) REFERENCES resource(rid) ON DELETE CASCADE
     );
 
--- A pin only means something while the workflow is public. The four columns describe one copy, so
--- the database keeps them together: either all absent, or a pinned copy on a public workflow.
+-- The published columns describe one copy, so the database keeps them together: either all
+-- absent, or a whole pinned copy. A pin only means something while the workflow is public, and
+-- that flag is in the resource table: WorkflowPublishService keeps the two together, by locking
+-- the workflow's resource row before it writes either.
 ALTER TABLE workflow
-    DROP CONSTRAINT IF EXISTS workflow_pin_requires_public;
+    DROP CONSTRAINT IF EXISTS workflow_pin_is_whole;
 ALTER TABLE workflow
-    ADD CONSTRAINT workflow_pin_requires_public
+    ADD CONSTRAINT workflow_pin_is_whole
         CHECK (
             (published_content IS NULL AND published_name IS NULL
                 AND published_description IS NULL AND published_version_id IS NULL
                 AND published_default_view IS NULL)
-                OR (is_public AND published_content IS NOT NULL AND published_name IS NOT NULL
+                OR (published_content IS NOT NULL AND published_name IS NOT NULL
                 AND published_default_view IS NOT NULL)
             );
 
--- workflow_of_user
-CREATE TABLE IF NOT EXISTS workflow_of_user
-(
-    uid INT NOT NULL,
-    wid INT NOT NULL,
-    PRIMARY KEY (uid, wid),
-    FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE,
-    FOREIGN KEY (wid) REFERENCES workflow(wid) ON DELETE CASCADE
-    );
-
--- workflow_user_access
-CREATE TABLE IF NOT EXISTS workflow_user_access
-(
-    uid       INT NOT NULL,
-    wid       INT NOT NULL,
-    privilege privilege_enum NOT NULL DEFAULT 'NONE',
-    PRIMARY KEY (uid, wid),
-    FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE,
-    FOREIGN KEY (wid) REFERENCES workflow(wid) ON DELETE CASCADE
-    );
-
 -- workflow_version
+-- A weak entity: a version is identified by its workflow and vno, numbered 1, 2, 3... within the
+-- workflow in the order they are made (Versions.next). vid is the key other tables refer to.
 CREATE TABLE IF NOT EXISTS workflow_version
 (
     vid            SERIAL PRIMARY KEY,
     wid            INT NOT NULL,
+    vno            INT NOT NULL,
     content        TEXT NOT NULL,
     creation_time  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (wid) REFERENCES workflow(wid) ON DELETE CASCADE
+    FOREIGN KEY (wid) REFERENCES workflow(wid) ON DELETE CASCADE,
+    UNIQUE (wid, vno)
     );
 
 -- workflow_cover_image (optional custom card cover image, stored as a downscaled data URL)
@@ -465,42 +449,31 @@ CREATE INDEX idx_workflow_executions_unexpired ON workflow_executions (ended_at)
     WHERE ended_at IS NOT NULL AND results_expired_at IS NULL;
 
 -- dataset
+-- A resource of the kind DATASET (did is its rid): its name, its description, when it was made,
+-- its owner and whether it is public are in its resource row.
 CREATE TABLE IF NOT EXISTS dataset
 (
-    did            SERIAL PRIMARY KEY,
-    owner_uid      INT NOT NULL,
-    name           VARCHAR(128) NOT NULL,
+    did             INT PRIMARY KEY,
     repository_name VARCHAR(128),
-    is_public      BOOLEAN NOT NULL DEFAULT TRUE,
     is_downloadable BOOLEAN NOT NULL DEFAULT TRUE,
-    description    TEXT NOT NULL,
-    creation_time  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    cover_image    varchar(255),
-    FOREIGN KEY (owner_uid) REFERENCES "user"(uid) ON DELETE CASCADE,
-    UNIQUE (owner_uid, name)
-    );
-
--- dataset_user_access
-CREATE TABLE IF NOT EXISTS dataset_user_access
-(
-    did       INT NOT NULL,
-    uid       INT NOT NULL,
-    privilege privilege_enum NOT NULL DEFAULT 'NONE',
-    PRIMARY KEY (did, uid),
-    FOREIGN KEY (did) REFERENCES dataset(did) ON DELETE CASCADE,
-    FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE
+    cover_image     varchar(255),
+    FOREIGN KEY (did) REFERENCES resource(rid) ON DELETE CASCADE
     );
 
 -- dataset_version
+-- A weak entity: a version is identified by its dataset and vno, numbered 1, 2, 3... within the
+-- dataset in the order they are made (Versions.next). dvid is the key other tables refer to.
 CREATE TABLE IF NOT EXISTS dataset_version
 (
     dvid          SERIAL PRIMARY KEY,
     did           INT NOT NULL,
+    vno           INT NOT NULL,
     creator_uid   INT NOT NULL,
     name          VARCHAR(128) NOT NULL,
     version_hash  VARCHAR(64) NOT NULL,
     creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (did) REFERENCES dataset(did) ON DELETE CASCADE
+    FOREIGN KEY (did) REFERENCES dataset(did) ON DELETE CASCADE,
+    UNIQUE (did, vno)
     );
 
 -- dataset_contributor
@@ -568,47 +541,36 @@ CREATE TABLE IF NOT EXISTS dataset_upload_session_part
         ON DELETE CASCADE
 );
 
--- ML models
+-- model
+-- A resource of the kind MODEL (mid is its rid): its name, its description, when it was made,
+-- its owner and whether it is public are in its resource row.
 CREATE TABLE IF NOT EXISTS model
 (
-    mid             SERIAL PRIMARY KEY,
-    owner_uid       INT NOT NULL,
-    name            VARCHAR(128) NOT NULL,
+    mid             INT PRIMARY KEY,
     repository_name VARCHAR(128),
-    is_public       BOOLEAN NOT NULL DEFAULT TRUE,
     is_downloadable BOOLEAN NOT NULL DEFAULT TRUE,
-    description     TEXT NOT NULL,
-    creation_time   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     cover_image     varchar(255),
     framework       VARCHAR(32),
     format          VARCHAR(32),
-    FOREIGN KEY (owner_uid) REFERENCES "user"(uid) ON DELETE CASCADE,
-    UNIQUE (owner_uid, name)
+    FOREIGN KEY (mid) REFERENCES resource(rid) ON DELETE CASCADE
     );
 
 -- model_version
+-- A weak entity: a version is identified by its model and vno, numbered 1, 2, 3... within the
+-- model in the order they are made (Versions.next). mvid is the key other tables refer to.
 CREATE TABLE IF NOT EXISTS model_version
 (
     mvid          SERIAL PRIMARY KEY,
     mid           INT NOT NULL,
+    vno           INT NOT NULL,
     creator_uid   INT NOT NULL,
     name          VARCHAR(128) NOT NULL,
     version_hash  VARCHAR(64) NOT NULL,
     creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (mid) REFERENCES model(mid) ON DELETE CASCADE,
+    UNIQUE (mid, vno),
     -- FileResolver resolves a version by (mid, name) with fetchOneInto.
     CONSTRAINT uq_model_version_mid_name UNIQUE (mid, name)
-    );
-
--- model_user_access
-CREATE TABLE IF NOT EXISTS model_user_access
-(
-    mid       INT NOT NULL,
-    uid       INT NOT NULL,
-    privilege privilege_enum NOT NULL DEFAULT 'NONE',
-    PRIMARY KEY (mid, uid),
-    FOREIGN KEY (mid) REFERENCES model(mid) ON DELETE CASCADE,
-    FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE
     );
 
 -- model_upload_session
@@ -877,7 +839,7 @@ BEGIN
   FOR r IN
     SELECT indexname FROM pg_indexes
     WHERE (indexdef ILIKE '%USING gin%' OR indexdef ILIKE '%USING pgroonga%')
-    AND tablename IN ('workflow', 'user', 'dataset', 'dataset_version', 'model')
+    AND tablename IN ('resource', 'workflow', 'user', 'dataset_version')
   LOOP
     EXECUTE format('DROP INDEX IF EXISTS %I;', r.indexname);
   END LOOP;
@@ -901,18 +863,20 @@ BEGIN
     RAISE NOTICE 'Using TokenMecab only';
   END IF;
 
-  -- Create PGroonga indexes dynamically with correct TokenFilterStem usage
+  -- Create PGroonga indexes dynamically with correct TokenFilterStem usage. A resource's name and
+  -- description are searched in the resource table, whatever its kind, and a workflow's content
+  -- in its own. Each expression must match the one the query builds against these columns.
   FOR r IN
     SELECT tablename,
            CASE
              WHEN tablename = 'workflow' THEN
-               '(COALESCE(name, '''') || '' '' || COALESCE(description, '''') || '' '' || COALESCE(content, ''''))'
-             WHEN tablename IN ('dataset', 'model') THEN
+               'COALESCE(content, '''')'
+             WHEN tablename = 'resource' THEN
                '(COALESCE(name, '''') || '' '' || COALESCE(description, ''''))'
              ELSE
                'COALESCE(name, '''')'
            END AS index_column
-    FROM (VALUES ('workflow'), ('user'), ('dataset'), ('dataset_version'), ('model')) AS t(tablename)
+    FROM (VALUES ('resource'), ('workflow'), ('user'), ('dataset_version')) AS t(tablename)
   LOOP
     -- Create PGroonga index with proper TokenFilterStem usage
     EXECUTE format(

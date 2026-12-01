@@ -55,30 +55,15 @@ import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
-import org.apache.texera.dao.jooq.generated.Tables.{
-  OPERATOR_PORT_EXECUTIONS,
-  WORKFLOW_EXECUTIONS,
-  WORKFLOW_OF_USER,
-  WORKFLOW_USER_ACCESS
-}
+import org.apache.texera.dao.jooq.generated.Tables.{OPERATOR_PORT_EXECUTIONS, WORKFLOW_EXECUTIONS}
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserRoleEnum,
   WorkflowComputingUnitTypeEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowComputingUnit,
-  WorkflowVersion
-}
-import org.apache.texera.dao.{MockTexeraDB, WorkflowExecutionStatus}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
 import org.apache.texera.web.service.WorkflowEmailNotifier
 import org.apache.texera.web.service.execution.ComputingUnitClient.Refused
@@ -166,31 +151,9 @@ class SavedResultReuseSpec
   /** A workflow the owner owns and the reader may read. */
   private def freshWorkflow(): Int = {
     val wid = nextWid.getAndIncrement()
-    val cfg = getDSLContext.configuration()
-    val workflow = new Workflow
-    workflow.setWid(wid)
-    workflow.setName(s"saved-result-reuse-spec-$wid")
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowDao(cfg).insert(workflow)
-    val version = new WorkflowVersion
-    version.setWid(wid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowVersionDao(cfg).insert(version)
-    getDSLContext
-      .insertInto(WORKFLOW_OF_USER)
-      .set(WORKFLOW_OF_USER.UID, Integer.valueOf(ownerUid))
-      .set(WORKFLOW_OF_USER.WID, Integer.valueOf(wid))
-      .execute()
-    getDSLContext
-      .insertInto(WORKFLOW_USER_ACCESS)
-      .set(WORKFLOW_USER_ACCESS.UID, Integer.valueOf(readerUid))
-      .set(WORKFLOW_USER_ACCESS.WID, Integer.valueOf(wid))
-      .set(WORKFLOW_USER_ACCESS.PRIVILEGE, PrivilegeEnum.READ)
-      .execute()
+    ResourceFixtures.workflow(getDSLContext, ownerUid, s"saved-result-reuse-spec-$wid", wid = wid)
+    ResourceFixtures.workflowVersion(getDSLContext, wid, "{}")
+    ResourceFixtures.share(getDSLContext, wid, readerUid, PrivilegeEnum.READ)
     wid
   }
 

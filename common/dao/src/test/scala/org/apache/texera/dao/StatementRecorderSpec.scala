@@ -215,16 +215,16 @@ class StatementRecorderSpec
     ) shouldBe
       Set("workflow_executions")
     tablesOf(
-      """insert into "texera_db"."workflow_user_access" ("uid") values (?)"""
+      """insert into "texera_db"."resource_access" ("uid") values (?)"""
     ) shouldBe
-      Set("workflow_user_access")
+      Set("resource_access")
     tablesOf("""delete from "texera_db"."operator_port_cache" where "x" = ?""") shouldBe
       Set("operator_port_cache")
     // Every table of a join, whatever the join, and unquoted names in any case.
     tablesOf(
-      """select "d"."name" from "texera_db"."dataset" as "d" left outer join "texera_db"."user"
-        |on "user"."uid" = "d"."owner_uid" JOIN Dataset_Version on 1 = 1""".stripMargin
-    ) shouldBe Set("dataset", "user", "dataset_version")
+      """select "r"."name" from "texera_db"."resource" as "r" left outer join "texera_db"."user"
+        |on "user"."uid" = "r"."owner_uid" JOIN Dataset_Version on 1 = 1""".stripMargin
+    ) shouldBe Set("resource", "user", "dataset_version")
     // A table read only in a subquery, of a condition or of the table list.
     tablesOf(
       """update "workflow_executions" set "log_location" = ? where "vid" in
