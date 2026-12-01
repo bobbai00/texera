@@ -45,9 +45,19 @@ and the answer, 5,909 of 21,715 and CA3 with 3,075 then CA1 with 1,852, in about
 diabetes loader re-run on the stack after its helpers moved ("brought level" its agent copy with
 rule 8). Not run: `diabetes.spec.ts` after its helpers moved (typecheck only), `k8s.sh check`.
 
-Next: the same at https://texera-beta.dknet-ai.org, a cluster of this branch's own in us-west-2
-(the user's choice: the deployment there now, of `feat/texera-2-0`, is paused to come back later),
-with Bob's and Alice's passwords as the demo's instructions give them.
+**At https://texera-beta.dknet-ai.org** (the user's choices: a cluster of this branch's own, which
+takes the name from the deployment of `feat/texera-2-0` there, paused the same evening to come back
+later; Bob's and Alice's passwords as the demo's instructions give them). `deploy/aws` with
+`cluster/deployment.auto.tfvars.json` (us-west-2, name `texera2`, the domain and its zone) and
+`texera/passwords.auto.tfvars.json` (`chosen_passwords`), both gitignored; the Nov 9 state of the
+destroyed `texera2` of us-east-2 set aside as `*.nov9-destroyed-cluster`. The cluster was applied
+first without `aws_route53_record.app`, while the other deployment was being paused, then whole,
+which moved the name. Images `6d6d24781`; the stack with the dkNET AI logo on Keycloak's pages
+(`TEXERA2_LOGIN_LOGO`); the model key; the lab loaded with `--look ~/texera-diabetes/brand`. The
+deploy and the tests found nothing to fix. `brain-imaging.spec.ts` against the public URL, as the
+deployment's people (`TEXERA_PASSWORDS=$(deploy/aws/deploy.sh passwords)`): passed in 1.8 minutes,
+the lab it made removed after it. The deployment holds the lab only: Bob's, three resources, Alice
+on its team, Bob landing on it.
 
 ## 2026-11-22 (session 19): versions are the graph's nodes, arrows name their parts, a result is saved as a dataset version, and the canvas edits or shows an execution
 
