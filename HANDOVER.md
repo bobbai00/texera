@@ -22,6 +22,12 @@
 Branch `feat/texera-2-0`, on the fork `bobbai00/texera`. First handed over on November 25, 2026, and brought up to
 date on November 29, 2026. Everything below is either in the branch or listed under What Is Left.
 
+Branch `t20/catalog` (December 1, 2026, local and not pushed) builds on it, from `e7faefd22`: one resource table and
+one access rule, a Resource Catalog Service and a Texera MCP Server generated from one contract, chats stored and
+shared as resources, the agent on native messages and skills, and a result cache. See
+[Unified Resources, Shared Chats And The Result Cache](#unified-resources-shared-chats-and-the-result-cache); `git log
+e7faefd22..t20/catalog` lists its commits.
+
 ## What This Branch Is
 
 1. Purpose: The working branch for Texera 2.0: a chat-centric Texera on one unified resource model, with the
@@ -65,16 +71,17 @@ date on November 29, 2026. Everything below is either in the branch or listed un
    single-node runs by default. Among them are executing, pausing, resuming and stopping through the Envoy gateway, the agent building,
    changing and executing workflows with a real model, the notebook migration tool, and the diabetes demo in two
    browsers. The engine harness's own scenarios have not been run on the branch.
-2. Contract and sign-in: Not started. It waits for open questions 1 (Scala or Go for the catalog), 4 (ids on the
-   wire) and 6 (accounts into Keycloak).
-3. Catalog: Not started.
-4. Executions in the catalog: Not started.
-5. Agent: The experience is built on the agent service as it is, ahead of the plan's data model: see
-   [The Agent In The Workflow Editor](#the-agent-in-the-workflow-editor). Not started: the conversation, skill, MCP
-   server and credential kinds, the Texera MCP Server, the Agent Service on them, and OpenBao. Until then a chat lives
-   in the agent service's memory, and the MCP servers are a setting of the deployment.
-6. Chat-centric interface: The canvas part is built (`f9c98dc43`), and the chat is in the workflow editor. The chat on
-   every other page, the home page as a chat, and the Lineage tab of each resource page are not.
+2. Contract: Done on `t20/catalog` for the catalog's routes, in TypeSpec (`api/`), with Scala as the catalog's
+   language and numeric ids on the wire. Sign-in is unchanged: the Dashboard Service's tokens.
+3. Catalog: Done on `t20/catalog`: workflows, datasets and models are resources; computing units are next. Creation
+   stays in each kind's own service this round.
+4. Executions in the catalog: Not started. The result cache keeps its rows with the executions.
+5. Agent: On `t20/catalog`, native messages, skills, chats stored as conversations of the catalog, and the Texera MCP
+   Server's tools. Not started: the skill, MCP server and credential kinds, and OpenBao; the other MCP servers are
+   still a setting of the deployment.
+6. Chat-centric interface: The canvas part is built (`f9c98dc43`), and the chat is in the workflow editor; on
+   `t20/catalog` the chats are in the sidebar and are shared from the chat. The chat on every other page and the
+   Lineage tab of each resource page are not built.
 
 ## The Canvas
 
@@ -344,6 +351,52 @@ The chats are one collection of the agent service, which replaces `/api/agents/w
 `POST /api/agents/chats {modelType, workflowId?}`, `DELETE /api/agents/chats/<id>` (its creator), and the socket
 `/api/agents/chats/<id>/socket`.
 
+## Unified Resources, Shared Chats And The Result Cache
+
+On branch `t20/catalog`. The design, with the reasons for each choice, is the page "Texera 2.0: Unified Resources,
+Shared Chats, Agent And Result Cache" (https://claude.ai/artifact/SjHWKReWKrew3AmHCwcc4K, private to its author's
+account).
+
+1. Data model: the table `resource` (`rid`, `kind`, `name`, `description`, `creation_time`, `created_by`, `owner_uid`,
+   `is_public`, `created_in`) and `resource_access` (`rid`, `uid`, READ or WRITE). A kind's row has its resource's id:
+   `workflow.wid`, `dataset.did` and `model.mid` reference `resource(rid)`, and the per-kind ownership and access tables
+   are gone. A version of a workflow, dataset or model is numbered `vno` within its resource. A conversation is a
+   kind too, with its messages in `message`.
+2. One access rule, in `common/resource` (`org.apache.texera.resource.ResourceAccess`): a user's level on a resource is
+   the highest of Own (its owner), the access row, Read when it is public, and their level on the conversation it was
+   made in (`created_in`), at most Write. Sharing a chat therefore shares what it made, with nothing copied. Every
+   service asks this rule; the per-kind implementations are deleted.
+3. Resource Catalog Service (`resource-catalog-service/`, Scala, port 9097, `/api/v1`): the resources of every kind,
+   who has access, users by email, conversations and their messages, what a chat made and read, versions. Texera MCP
+   Server (`mcp-service/`, port 9099, `/api/mcp`): tools generated from the same contract, each called with the
+   caller's token. Both run behind the gateway in single-node and in the Kubernetes layer.
+4. Contract: `api/` (TypeSpec). `cd api && bun install && bun run generate` writes the server interfaces, the
+   TypeScript clients, the MCP tool table and the permission table; `bun run check-drift` fails when they are stale.
+5. Agent: native messages (#9494), operator lookup (#9496), skills in `agent-service/src/skills/`, and the Texera MCP
+   Server's tools. A chat is a conversation of the catalog, so it survives a restart and is shared like any resource:
+   a reader watches, a writer may ask. The Agent Service keeps only the socket `/api/agents/chats/{rid}/socket`; the
+   workflow a chat starts is made in it (the `Texera-Conversation` header).
+6. React app: the chats in the sidebar under "New chat", one share dialog for every kind through `/api/v1`, and
+   "Made in the chat" or "Shared with you through the chat" on what a chat made.
+7. Result cache: a result is a row of `operator_port_executions`, found by `cache_key_hash` (a hash of the operator
+   and everything upstream of it). The Dashboard Service finds the same user's newest counted result for each port and
+   hands it to the unit in the plan, which skips the parts that are saved. A create first closes that user's ended
+   executions of the workflow, so the agent's next execution reuses them. A result table is dropped only when no row
+   names it. Not reused: another user's results, a workflow with a loop, an execution that writes a replay log.
+8. What the old endpoints answer differently: whoever reaches a resource only because it is public is answered READ
+   (was NONE); lists and searches hold what a chat shared with the user made; a grant other than READ or WRITE is a
+   400.
+9. Database: no update script takes an existing database to this one, since the kinds' ids overlap there. Load
+   `sql/texera_ddl.sql` into a fresh database and load the demos again.
+10. Images: `bin/texera-2-0/build-images.sh [--skip-angular] [--only <names>] <registry>/<tag>` builds every image of
+    the stack from the checkout. sbt reads the database `STORAGE_JDBC_URL` names to generate its classes; the script
+    refuses an unset one or port 5432.
+11. Checked on December 1, 2026: Resource 33 tests, DAO 75, catalog 17, ResultService 40, AccessControlService 95,
+    the Dashboard Service and scheduler 2,215, file service 515, agent service 647, React 1,257. On the local stack
+    with Haiku 5.5: the `brain-imaging-demo` test, in which Bob shares the chat and Alice gets it and the workflow it
+    made, passes in 2.2 minutes. Live: a chat survived a restart of the Agent Service; an unchanged execution took
+    0.5 s instead of 5.5 s; each step the agent added reused the step before it.
+
 ## Kubernetes And AWS
 
 Until November 30, 2026, only the Docker Compose test stack ran everything of this branch. It now runs on
@@ -522,35 +575,40 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    service in two places: a Python UDF's `DatasetFileDocument` asks the file service with its owner's token, and a
    mount asks the access control service.
 5. The agent, after the demo:
-   1. Chats are in the agent service's memory: a restart ends them. They become the plan's conversation kind.
-   2. The agent's context is rebuilt as one message before each step, as upstream's is. It keeps no tool-call
-      history in the model's own format.
-   3. Only the test stack sets `SHARED_EDITING_ENDPOINT`. Without it every agent saves through the Dashboard
+   1. Only the test stack sets `SHARED_EDITING_ENDPOINT`. Without it every agent saves through the Dashboard
       Service, as upstream's does, and a room's next save writes over what it saved. With it the Angular app's agents
       (`/api/agents`) edit in the room too. bin/single-node and bin/k8s do not run the React app's shared editing
       service: bin/k8s runs the Angular app's (`shared-editing-server`), which has no rooms API. On Kubernetes
       the layer in `bin/texera-2-0/k8s` runs it and sets the endpoint
       ([Kubernetes And AWS](#kubernetes-and-aws)).
-   4. A file brought to the chat is a dataset at once, named after the file and the time, whether or not it is kept.
-   5. A unit is used by its owner only (`COMPUTING_UNIT_SHARING_ENABLED` is off), so each person the agent answers
+   2. A file brought to the chat is a dataset at once, named after the file and the time, whether or not it is kept.
+   3. A unit is used by its owner only (`COMPUTING_UNIT_SHARING_ENABLED` is off), so each person the agent answers
       needs a unit of their own.
-   6. A unit mounts a model in Kubernetes only: on single-node the agent reads the model's file instead.
-   7. `agent-service/LICENSE-binary` does not list the packages that `@modelcontextprotocol/sdk` brings. Fourteen
+   4. A unit mounts a model in Kubernetes only: on single-node the agent reads the model's file instead.
+   5. `agent-service/LICENSE-binary` does not list the packages that `@modelcontextprotocol/sdk` brings. Fourteen
       source files of `bio-mcp-service/` (its modules, API clients and utilities) have no license header, as on the
       prototype, and the service has no `LICENSE-binary`. Where those files came from must be settled before the
       service goes upstream: the header check would fail on them.
-   8. The MCP servers are a setting of the deployment, the same for every user, without a credential per user.
-   9. The React chat has no way yet to tell the agent about one operator, as the Angular app's "Send feedback to
-      agent about this operator" does, and the agent has no skills.
-   10. No review of this change has run: of the code, of the chat's design, or of its words.
-   11. The last execution on reopening ([its section](#the-last-execution-when-a-workflow-is-opened-later)) shows
-       the user's own. Someone who opens a workflow that only others have executed sees no execution on its cards,
-       though its Executions view lists them all: the result service gives an execution's results to whoever started
-       it or may use its unit. The dev server with `TEXERA_LOCAL_DEV=1` shows none either, as `bin/local-dev.sh`
-       routes no result service. No review of this change has run.
+   6. The MCP servers are a setting of the deployment, the same for every user, without a credential per user.
+   7. The React chat has no way yet to tell the agent about one operator, as the Angular app's "Send feedback to
+      agent about this operator" does.
+   8. No review of this change has run: of the code, of the chat's design, or of its words.
+   9. The last execution on reopening ([its section](#the-last-execution-when-a-workflow-is-opened-later)) shows
+      the user's own. Someone who opens a workflow that only others have executed sees no execution on its cards,
+      though its Executions view lists them all: the result service gives an execution's results to whoever started
+      it or may use its unit. The dev server with `TEXERA_LOCAL_DEV=1` shows none either, as `bin/local-dev.sh`
+      routes no result service. No review of this change has run.
 6. Left out by design until a later stage: "Read from" for rows reused from an earlier execution, the columns a model
    reads and adds (no such metadata before the catalog), and the size of text when the canvas is zoomed out.
 7. Engine branch: Merge each of its new commits into this branch. While it has work in progress, leave its paths
    alone: `bin/single-node`, `bin/k8s`, `bin/local-dev`, `common/auth`, `common/config`, the storage code of
    `workflow-core`, `access-control-service` and `result-service`.
 8. Stages 2 to 6 of the plan, and the design's open questions.
+9. On `t20/catalog`:
+   1. Computing units onto `resource` are under way. Once they are resources, the catalog's sharing route has to keep
+      a unit its owner's alone while `COMPUTING_UNIT_SHARING_ENABLED` is off, as the old endpoints do.
+   2. Warehouses, environments and executions are not resources yet, and a resource is still created by its kind's
+      own service.
+   3. The CI workflows, `bin/local-dev.sh` and the READMEs do not know the two new services yet.
+   4. The Angular app was not checked against the changed endpoints.
+   5. No review of this change has run.
