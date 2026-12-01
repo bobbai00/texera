@@ -52,7 +52,7 @@ const module = "brainglobe_utils/brainmapper/analysis.py";
 const REQUEST =
   "Turn https://github.com/brainglobe/brainglobe-utils into a workflow: use its summary of cells by brain region on " +
   "Mouse-brain-spots, with the region volumes in Brain-regions.";
-const FEEDBACK = "Also give the density of both sides together.";
+const FEEDBACK = "Also give each side's density, taking half of the region's volume for each side.";
 
 type Operator = WorkflowContent["operators"][number];
 
@@ -62,6 +62,29 @@ const fromModule = (operator: Operator): Derivation[] =>
 
 /** The name an operator goes by on the canvas: the one the agent gave it. */
 const nameOf = (operator: Operator) => operator.customDisplayName ?? operator.operatorType;
+
+/**
+ * Of some operators of a workflow, the one furthest along the flow: none of the others is after it. A function of the
+ * repository may be built of several operators, such as a join that brings in what it reads and the step that computes
+ * from it, and what it gives is the last one's.
+ */
+function lastOf(operators: Operator[], content: WorkflowContent): Operator | undefined {
+  const next = new Map<string, string[]>();
+  for (const link of content.links as { source: { operatorID: string }; target: { operatorID: string } }[]) {
+    next.set(link.source.operatorID, [...(next.get(link.source.operatorID) ?? []), link.target.operatorID]);
+  }
+  const after = (id: string, seen = new Set<string>()): Set<string> => {
+    for (const each of next.get(id) ?? []) {
+      if (!seen.has(each)) {
+        seen.add(each);
+        after(each, seen);
+      }
+    }
+    return seen;
+  };
+  const ids = new Set(operators.map(operator => operator.operatorID));
+  return operators.find(operator => ![...after(operator.operatorID)].some(id => ids.has(id)));
+}
 
 test("a repository turned into a workflow: the agent adds it, operators made of its functions say so on the canvas, and feedback on one changes that one alone", async ({
   browser,
@@ -134,8 +157,9 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     }
 
     // A chip opens the repository's page on the file, at the commit Texera refers to it at, scrolled to the function.
-    const densities = derived.find(operator =>
-      fromModule(operator).some(each => each.symbol === "calculate_densities")
+    const densities = lastOf(
+      derived.filter(operator => fromModule(operator).some(each => each.symbol === "calculate_densities")),
+      built
     );
     expect(densities, "an operator made of calculate_densities").toBeDefined();
     const densitiesChip = chips.filter({ hasText: "calculate_densities" }).first();
@@ -159,11 +183,12 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     await chat.answered();
     await chat.answerQuestion(/unit/i);
 
-    // That operator's code changed, and no other operator did; it still says what it was made from, on the canvas too.
+    // That operator's settings changed, its code or its formulas, whichever it has, and no other operator's did; it still
+    // says what it was made from, on the canvas too.
     const after = await asBob.workflowContent(workflow);
     const now = after.operators.find(operator => operator.operatorID === densities!.operatorID);
     expect(now, "the operator that was asked about is still there").toBeDefined();
-    expect(now!.operatorProperties.code).not.toEqual(densities!.operatorProperties.code);
+    expect(now!.operatorProperties, `${name} changed`).not.toEqual(densities!.operatorProperties);
     expect(fromModule(now!)).toEqual(fromModule(densities!));
     for (const before of built.operators.filter(operator => operator.operatorID !== densities!.operatorID)) {
       const still = after.operators.find(operator => operator.operatorID === before.operatorID);
