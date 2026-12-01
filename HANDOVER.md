@@ -73,8 +73,8 @@ e7faefd22..t20/catalog` lists its commits.
    browsers. The engine harness's own scenarios have not been run on the branch.
 2. Contract: Done on `t20/catalog` for the catalog's routes, in TypeSpec (`api/`), with Scala as the catalog's
    language and numeric ids on the wire. Sign-in is unchanged: the Dashboard Service's tokens.
-3. Catalog: Done on `t20/catalog`: workflows, datasets and models are resources; computing units are next. Creation
-   stays in each kind's own service this round.
+3. Catalog: Done on `t20/catalog`: workflows, datasets, models and computing units are resources. Creation stays in
+   each kind's own service this round.
 4. Executions in the catalog: Not started. The result cache keeps its rows with the executions.
 5. Agent: On `t20/catalog`, native messages, skills, chats stored as conversations of the catalog, and the Texera MCP
    Server's tools. Not started: the skill, MCP server and credential kinds, and OpenBao; the other MCP servers are
@@ -359,13 +359,15 @@ account).
 
 1. Data model: the table `resource` (`rid`, `kind`, `name`, `description`, `creation_time`, `created_by`, `owner_uid`,
    `is_public`, `created_in`) and `resource_access` (`rid`, `uid`, READ or WRITE). A kind's row has its resource's id:
-   `workflow.wid`, `dataset.did` and `model.mid` reference `resource(rid)`, and the per-kind ownership and access tables
-   are gone. A version of a workflow, dataset or model is numbered `vno` within its resource. A conversation is a
+   `workflow.wid`, `dataset.did`, `model.mid` and `workflow_computing_unit.cuid` reference `resource(rid)`, and the
+   per-kind ownership and access tables are gone. A version of a workflow, dataset or model is numbered `vno` within its resource. A conversation is a
    kind too, with its messages in `message`.
 2. One access rule, in `common/resource` (`org.apache.texera.resource.ResourceAccess`): a user's level on a resource is
    the highest of Own (its owner), the access row, Read when it is public, and their level on the conversation it was
    made in (`created_in`), at most Write. Sharing a chat therefore shares what it made, with nothing copied. Every
-   service asks this rule; the per-kind implementations are deleted.
+   service asks this rule; the per-kind implementations are deleted. A computing unit has one more rule on top: while
+   `COMPUTING_UNIT_SHARING_ENABLED` is off, it is its owner's alone (`ComputingUnits`), in every service and in the
+   catalog.
 3. Resource Catalog Service (`resource-catalog-service/`, Scala, port 9097, `/api/v1`): the resources of every kind,
    who has access, users by email, conversations and their messages, what a chat made and read, versions. Texera MCP
    Server (`mcp-service/`, port 9099, `/api/mcp`): tools generated from the same contract, each called with the
@@ -391,11 +393,12 @@ account).
 10. Images: `bin/texera-2-0/build-images.sh [--skip-angular] [--only <names>] <registry>/<tag>` builds every image of
     the stack from the checkout. sbt reads the database `STORAGE_JDBC_URL` names to generate its classes; the script
     refuses an unset one or port 5432.
-11. Checked on December 1, 2026: Resource 33 tests, DAO 75, catalog 17, ResultService 40, AccessControlService 95,
-    the Dashboard Service and scheduler 2,215, file service 515, agent service 647, React 1,257. On the local stack
-    with Haiku 5.5: the `brain-imaging-demo` test, in which Bob shares the chat and Alice gets it and the workflow it
-    made, passes in 2.2 minutes. Live: a chat survived a restart of the Agent Service; an unchanged execution took
-    0.5 s instead of 5.5 s; each step the agent added reused the step before it.
+11. Checked on December 1, 2026: Resource 40 tests, DAO 75, catalog 18, ResultService 40, AccessControlService 97,
+    computing-unit service 349, the Dashboard Service and scheduler 2,223, file service 515, agent service 647, React
+    1,257. On the local stack with Haiku 5.5: the `brain-imaging-demo` test, in which Bob shares the chat and Alice
+    gets it and the workflow it made and draws a chart, passes in 2.1 minutes. Live: a chat survived a restart of the
+    Agent Service; an unchanged execution took 0.5 s instead of 5.5 s; each step the agent added reused the step
+    before it.
 
 ## Kubernetes And AWS
 
@@ -605,10 +608,8 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    `workflow-core`, `access-control-service` and `result-service`.
 8. Stages 2 to 6 of the plan, and the design's open questions.
 9. On `t20/catalog`:
-   1. Computing units onto `resource` are under way. Once they are resources, the catalog's sharing route has to keep
-      a unit its owner's alone while `COMPUTING_UNIT_SHARING_ENABLED` is off, as the old endpoints do.
-   2. Warehouses, environments and executions are not resources yet, and a resource is still created by its kind's
+   1. Warehouses, environments and executions are not resources yet, and a resource is still created by its kind's
       own service.
-   3. The CI workflows, `bin/local-dev.sh` and the READMEs do not know the two new services yet.
-   4. The Angular app was not checked against the changed endpoints.
-   5. No review of this change has run.
+   2. The CI workflows, `bin/local-dev.sh` and the READMEs do not know the two new services yet.
+   3. The Angular app was not checked against the changed endpoints.
+   4. No review of this change has run.
