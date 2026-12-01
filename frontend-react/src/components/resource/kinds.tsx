@@ -59,10 +59,10 @@ export interface ResourceKindInfo {
    */
   versionPage?: (id: number, version: number, file?: string) => PageTarget;
   /**
-   * The page of one resource of the kind showing one of its files, by its path from the resource's root, for a kind
-   * that has files and no versions of them.
+   * The page of one resource of the kind showing one of its files, by its path from the resource's root, opened at a
+   * name it defines where one is given, for a kind that has files and no versions of them.
    */
-  filePage?: (id: number, file: string) => PageTarget;
+  filePage?: (id: number, file: string, symbol?: string) => PageTarget;
   /** Whether a resource of the kind can be public, for anyone to find in the hub and open. */
   canBePublic: boolean;
   /**
@@ -134,8 +134,12 @@ export const resourceKinds = {
     icon: FolderGit2Icon,
     listPage: linkOptions({ to: "/external-resources" }),
     page: id => linkOptions({ to: "/external-resources/$resourceId", params: { resourceId: id } }),
-    filePage: (id, file) =>
-      linkOptions({ to: "/external-resources/$resourceId", params: { resourceId: id }, search: { file } }),
+    filePage: (id, file, symbol) =>
+      linkOptions({
+        to: "/external-resources/$resourceId",
+        params: { resourceId: id },
+        search: { file, ...(symbol && { symbol }) },
+      }),
     // The hub lists what the Dashboard Service's search finds, which knows nothing of what the catalog alone keeps.
     canBePublic: false,
     tone: { text: "text-kind-external-resource", border: "border-kind-external-resource" },

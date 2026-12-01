@@ -99,7 +99,7 @@ export interface DerivationChipProps {
 /**
  * The code of an external resource that something was made from, such as an operator of a workflow: in the kind's
  * color, the resource's name over the file's name and the function's, with the file's whole path and the commit it
- * was read at as its title. A click opens the resource's page on that file. It is drawn from what it is given alone,
+ * was read at as its title. A click opens the resource's page on that file, at the function. It is drawn from what it is given alone,
  * so it shows for everyone, whatever they may read.
  */
 export function DerivationChip({ derivation, className }: DerivationChipProps) {
@@ -108,7 +108,7 @@ export function DerivationChip({ derivation, className }: DerivationChipProps) {
   const file = path.split("/").findLast(segment => segment !== "") ?? path;
   return (
     <PageLink
-      page={filePage(rid, path)}
+      page={filePage(rid, path, symbol)}
       title={`${path}${symbol ? `, ${symbol}` : ""}, at commit ${revision}`}
       className={cn(chipLook, tone.border, className)}>
       <Icon

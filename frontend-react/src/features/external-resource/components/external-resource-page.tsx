@@ -42,6 +42,8 @@ export interface ExternalResourcePageProps {
   resourceId: number;
   /** The file to show what is in, by its path from the resource's root, as the address names it. */
   file?: string;
+  /** A name the file defines, such as a function, which the file's text opens at, as the address names it. */
+  symbol?: string;
   /** Shows a file, by its path, which the address then names. */
   onFile: (path: string) => void;
   /** Leaves the page, once the resource is deleted. */
@@ -56,7 +58,7 @@ const providers: Record<string, string> = { github: "GitHub" };
  * its files, with what is in the one the address names, and its README. What is read of it is read at that revision,
  * whatever has happened to it since.
  */
-export function ExternalResourcePage({ resourceId, file, onFile, onDeleted }: ExternalResourcePageProps) {
+export function ExternalResourcePage({ resourceId, file, symbol, onFile, onDeleted }: ExternalResourcePageProps) {
   const { data: resource } = useSuspenseQuery(externalResourceQuery(resourceId));
   const { data: listed } = useSuspenseQuery(externalFilesQuery(resourceId));
   const nodes = useMemo(() => treeOf(listed.files), [listed.files]);
@@ -106,6 +108,7 @@ export function ExternalResourcePage({ resourceId, file, onFile, onDeleted }: Ex
                 <ExternalFilePreview
                   resourceId={resourceId}
                   file={chosen}
+                  symbol={symbol}
                 />
               ) : (
                 <div className="min-w-0 flex-1">
@@ -184,13 +187,22 @@ function previewOf(name: string, read: { text: string } | { withheld: string }):
 }
 
 /** What is in a file of an external resource, read at the resource's revision. */
-function ExternalFilePreview({ resourceId, file }: { resourceId: number; file: ResourceFile }) {
+function ExternalFilePreview({
+  resourceId,
+  file,
+  symbol,
+}: {
+  resourceId: number;
+  file: ResourceFile;
+  symbol?: string;
+}) {
   const { data: read, error } = useQuery(externalFileQuery(resourceId, pathFrom("", file)));
   return (
     <FilePreview
       file={file}
       preview={read && previewOf(file.name, read)}
       error={error}
+      focus={symbol}
     />
   );
 }

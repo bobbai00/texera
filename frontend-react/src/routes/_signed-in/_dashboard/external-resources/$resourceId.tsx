@@ -27,9 +27,11 @@ export const Route = createFileRoute("/_signed-in/_dashboard/external-resources/
     parse: ({ resourceId }) => (/^\d+$/.test(resourceId) ? { resourceId: Number(resourceId) } : false),
     stringify: ({ resourceId }) => ({ resourceId: String(resourceId) }),
   },
-  // The file whose content to show, by its path from the resource's root: ?file=src%2Fanalysis.py
-  validateSearch: ({ file }: Record<string, unknown>): { file?: string } => ({
+  // The file whose content to show, by its path from the resource's root, and a name it defines to open it at:
+  // ?file=src%2Fanalysis.py&symbol=count_cells
+  validateSearch: ({ file, symbol }: Record<string, unknown>): { file?: string; symbol?: string } => ({
     file: typeof file === "string" && file !== "" ? file : undefined,
+    symbol: typeof file === "string" && file !== "" && typeof symbol === "string" && symbol !== "" ? symbol : undefined,
   }),
   loader: ({ context: { queryClient }, params: { resourceId } }) =>
     Promise.all([
@@ -43,12 +45,13 @@ export const Route = createFileRoute("/_signed-in/_dashboard/external-resources/
 
 function ExternalResourceRoute() {
   const { resourceId } = Route.useParams();
-  const { file } = Route.useSearch();
+  const { file, symbol } = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
     <ExternalResourcePage
       resourceId={resourceId}
       file={file}
+      symbol={symbol}
       onFile={path => void navigate({ search: { file: path } })}
       onDeleted={() => navigate({ to: "/external-resources" })}
     />

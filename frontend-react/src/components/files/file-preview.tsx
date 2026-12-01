@@ -47,6 +47,8 @@ export interface FilePreviewProps {
   error?: Error | null;
   /** With it, the file has a button that downloads it, which a file that cannot be shown is offered by. */
   onDownload?: () => void;
+  /** A name the file's text defines, such as a function, which a text opens at. */
+  focus?: string;
 }
 
 /**
@@ -54,7 +56,7 @@ export interface FilePreviewProps {
  * formatted, its page, image, video, sound or PDF. Of a big text, only its start is read and shown, which the
  * preview says. A file that cannot be shown is downloaded instead, where it can be.
  */
-export function FilePreview({ file, preview, error, onDownload }: FilePreviewProps) {
+export function FilePreview({ file, preview, error, onDownload, focus }: FilePreviewProps) {
   const part = preview && partShown(preview, file);
   return (
     <Card
@@ -90,6 +92,7 @@ export function FilePreview({ file, preview, error, onDownload }: FilePreviewPro
               file={file}
               preview={preview}
               downloadable={onDownload !== undefined}
+              focus={focus}
             />
           </Suspense>
         ) : (
@@ -112,10 +115,12 @@ function PreviewOf({
   file,
   preview,
   downloadable,
+  focus,
 }: {
   file: PreviewedFile;
   preview: Preview;
   downloadable: boolean;
+  focus?: string;
 }): ReactNode {
   switch (preview.kind) {
     case "table":
@@ -133,6 +138,7 @@ function PreviewOf({
           code={preview.text}
           language={preview.language}
           wrap={preview.wrap}
+          focus={focus}
         />
       );
     case "markdown":

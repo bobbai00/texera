@@ -22,6 +22,7 @@ import { EditorView } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 import { codeLook, type Grammar, grammars } from "./code-look";
+import { definitionLine } from "./definition-line";
 
 export interface CodeViewProps {
   /** What assistive technology calls the text. */
@@ -31,6 +32,8 @@ export interface CodeViewProps {
   language?: Grammar;
   /** Whether long lines are wrapped, as prose and logs read best, rather than scrolled across, as code does. */
   wrap?: boolean;
+  /** A name the text defines, such as a function: it opens there, with that line selected. */
+  focus?: string;
 }
 
 /**
@@ -38,7 +41,7 @@ export interface CodeViewProps {
  * its lines numbered and its blocks folded, searched with Ctrl or ⌘ and F, selectable, and not to be changed. It is
  * CodeMirror, which draws only the lines on the screen, so long text stays quick.
  */
-export function CodeView({ label, code, language = "text", wrap = false }: CodeViewProps) {
+export function CodeView({ label, code, language = "text", wrap = false, focus }: CodeViewProps) {
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -56,8 +59,16 @@ export function CodeView({ label, code, language = "text", wrap = false }: CodeV
         ],
       }),
     });
+    const line = focus === undefined ? undefined : definitionLine(code, focus);
+    if (line !== undefined) {
+      const { from, to } = view.state.doc.line(line);
+      view.dispatch({
+        selection: { anchor: from, head: to },
+        effects: EditorView.scrollIntoView(from, { y: "start", yMargin: 24 }),
+      });
+    }
     return () => view.destroy();
-  }, [label, code, language, wrap]);
+  }, [label, code, language, wrap, focus]);
 
   return (
     <div

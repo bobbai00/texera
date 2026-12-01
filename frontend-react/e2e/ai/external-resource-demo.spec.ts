@@ -133,14 +133,16 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
       if (title.startsWith(module)) expect(title).toContain(utils!.revision);
     }
 
-    // A chip opens the repository's page on the file, at the commit Texera refers to it at.
+    // A chip opens the repository's page on the file, at the commit Texera refers to it at, scrolled to the function.
     const densities = derived.find(operator =>
       fromModule(operator).some(each => each.symbol === "calculate_densities")
     );
     expect(densities, "an operator made of calculate_densities").toBeDefined();
     const densitiesChip = chips.filter({ hasText: "calculate_densities" }).first();
     await densitiesChip.click();
-    await expect(page).toHaveURL(new RegExp(`/external-resources/${utils!.rid}\\?file=${encodeURIComponent(module)}$`));
+    await expect(page).toHaveURL(
+      new RegExp(`/external-resources/${utils!.rid}\\?file=${encodeURIComponent(module)}&symbol=calculate_densities$`)
+    );
     await expect(resourcePage.code("analysis.py")).toContainText("def calculate_densities", { timeout: 30_000 });
     await expect(resourcePage.commit(utils!.revision)).toHaveText(utils!.revision.slice(0, 7));
 

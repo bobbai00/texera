@@ -2299,7 +2299,10 @@ describe("what an operator was made from", () => {
     await user.click(chips()[0]);
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`/external-resources/${utils.rid}`));
-    expect(router.state.location.search).toEqual({ file: "brainglobe_utils/brainmapper/analysis.py" });
+    expect(router.state.location.search).toEqual({
+      file: "brainglobe_utils/brainmapper/analysis.py",
+      symbol: "calculate_densities",
+    });
     const shown = await screen.findByRole("region", { name: "Preview of analysis.py" });
     expect(await within(shown).findByRole("textbox", { name: "Text of analysis.py" })).toHaveTextContent(
       "def calculate_densities():"

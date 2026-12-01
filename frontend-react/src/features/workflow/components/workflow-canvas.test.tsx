@@ -1072,7 +1072,7 @@ describe("the chips around the cards", () => {
 
     expect(await screen.findByRole("link", { name: /^brainglobe-utils/ })).toHaveAttribute(
       "href",
-      "/external-resources/21?file=brainglobe_utils%2Fbrainmapper%2Fanalysis.py"
+      "/external-resources/21?file=brainglobe_utils%2Fbrainmapper%2Fanalysis.py&symbol=calculate_densities"
     );
   });
 
