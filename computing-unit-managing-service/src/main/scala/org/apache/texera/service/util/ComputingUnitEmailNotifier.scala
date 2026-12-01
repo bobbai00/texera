@@ -23,7 +23,8 @@ import com.typesafe.scalalogging.StrictLogging
 import jakarta.mail.internet.{InternetAddress, MimeMessage}
 import jakarta.mail.{Message, Session, Transport}
 import org.apache.texera.common.config.UserSystemConfig
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.ComputingUnitEntry
 
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -65,7 +66,7 @@ object ComputingUnitEmailNotifier extends StrictLogging {
   }
 
   /** The unit is already terminated, so a skipped or failed email is only logged. */
-  def notifyOwnerOfAdminTermination(unit: WorkflowComputingUnit, owner: User): Unit =
+  def notifyOwnerOfAdminTermination(unit: ComputingUnitEntry, owner: User): Unit =
     notifyOwnerOfAdminTermination(
       unit,
       owner,
@@ -75,13 +76,13 @@ object ComputingUnitEmailNotifier extends StrictLogging {
     )
 
   private[util] def notifyOwnerOfAdminTermination(
-      unit: WorkflowComputingUnit,
+      unit: ComputingUnitEntry,
       owner: User,
       smtpConfigured: Boolean,
       executor: Executor,
       send: Email => Unit
   ): Unit = {
-    val target = s"computing unit cuid=${unit.getCuid}, owner_uid=${unit.getUid}"
+    val target = s"computing unit cuid=${unit.cuid}, owner_uid=${unit.uid}"
     Option(owner.getEmail).map(_.trim).filter(_.nonEmpty) match {
       case _ if !smtpConfigured =>
         logger.info(s"Not emailing the owner of $target: no SMTP sender is configured")
@@ -103,7 +104,7 @@ object ComputingUnitEmailNotifier extends StrictLogging {
   private[util] def adminTerminationEmail(
       recipient: String,
       ownerName: Option[String],
-      unit: WorkflowComputingUnit,
+      unit: ComputingUnitEntry,
       domain: Option[String] = UserSystemConfig.appDomain
   ): Email = {
     val deployment = domain.map(_.replaceFirst("^https?://", "")).filter(_.nonEmpty)
@@ -116,9 +117,9 @@ object ComputingUnitEmailNotifier extends StrictLogging {
          |
          |An administrator terminated your computing unit:
          |
-         |Name: ${unit.getName}
-         |ID: ${unit.getCuid}
-         |Terminated at: ${terminatedAtFormat.format(unit.getTerminateTime.toInstant)}
+         |Name: ${unit.name}
+         |ID: ${unit.cuid}
+         |Terminated at: ${terminatedAtFormat.format(unit.terminateTime.toInstant)}
          |
          |Workflows can no longer run on it. You can create a new computing unit from your workspace.
          |

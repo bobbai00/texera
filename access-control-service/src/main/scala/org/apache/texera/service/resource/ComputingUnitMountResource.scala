@@ -26,13 +26,12 @@ import jakarta.ws.rs._
 import jakarta.ws.rs.core.MediaType
 import org.apache.texera.auth.JwtAuth.{jwtClaims, jwtToken}
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.auth.util.ComputingUnitAccess
 import org.apache.texera.common.config.{EnvironmentalVariable, KubernetesConfig}
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
 import org.apache.texera.dao.jooq.generated.Tables.{DATASET_VERSION, MODEL_VERSION}
-import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum}
-import org.apache.texera.resource.{AccessLevel, Repositories, ResourceAccess}
+import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
+import org.apache.texera.resource.{AccessLevel, ComputingUnits, Repositories, ResourceAccess}
 import org.apache.texera.service.resource.ComputingUnitMountResource._
 import org.apache.texera.service.util.{
   ComputingUnitNodeLocator,
@@ -133,12 +132,11 @@ class ComputingUnitMountResource(
   }
 
   /**
-    * Mounting puts data into someone's computing unit, so it takes the same privilege as any
-    * other change to one: ownership, or an explicit WRITE grant. A read-only sharee may use
-    * the unit, not alter what it can see.
+    * Mounting puts data into someone's computing unit, so it takes the same level as any other
+    * change to one: WRITE. A read-only sharee may use the unit, not alter what it can see.
     */
   private def requireComputingUnitAccess(cuid: Int, user: SessionUser): Unit =
-    if (ComputingUnitAccess.getComputingUnitAccess(cuid, user.getUid) != PrivilegeEnum.WRITE) {
+    if (ComputingUnits.levelOf(cuid, user.getUid) < AccessLevel.Write) {
       logger.warn(s"user ${user.getUid} denied mount access to computing unit $cuid")
       throw new ForbiddenException("No write access to this computing unit.")
     }

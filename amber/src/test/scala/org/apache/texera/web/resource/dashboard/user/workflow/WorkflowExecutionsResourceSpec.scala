@@ -56,22 +56,15 @@ import org.apache.texera.dao.{
 }
 import org.apache.texera.dao.jooq.generated.enums.UserWarehouseFlavorEnum
 import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.enums.{
-  PrivilegeEnum,
-  ResourceKindEnum,
-  UserRoleEnum,
-  WorkflowComputingUnitTypeEnum
-}
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   UserDao,
-  WorkflowComputingUnitDao,
   WorkflowDao,
   WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   User,
   Workflow,
-  WorkflowComputingUnit,
   WorkflowExecutions,
   WorkflowVersion
 }
@@ -134,7 +127,6 @@ class WorkflowExecutionsResourceSpec
   private var userDao: UserDao = _
   private var workflowDao: WorkflowDao = _
   private var workflowExecutionsDao: WorkflowExecutionsDao = _
-  private var computingUnitDao: WorkflowComputingUnitDao = _
   private var recorder: StatementRecorder = _
 
   override protected def beforeAll(): Unit = {
@@ -157,7 +149,6 @@ class WorkflowExecutionsResourceSpec
     workflowDao = new WorkflowDao(getDSLContext.configuration())
     userDao = new UserDao(getDSLContext.configuration())
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
-    computingUnitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
 
     cleanupTestData()
 
@@ -212,15 +203,19 @@ class WorkflowExecutionsResourceSpec
     purgeWorkflow(foreignWid)
 
     // Datasets / computing units / extra users may be seeded by individual cases. A dataset
-    // goes with its resource row.
+    // and a unit go with their resource rows.
     getDSLContext
       .deleteFrom(RESOURCE)
       .where(RESOURCE.KIND.eq(ResourceKindEnum.DATASET))
       .execute()
 
     getDSLContext
-      .deleteFrom(WORKFLOW_COMPUTING_UNIT)
-      .where(WORKFLOW_COMPUTING_UNIT.UID.eq(testUserId))
+      .deleteFrom(RESOURCE)
+      .where(
+        RESOURCE.KIND
+          .eq(ResourceKindEnum.COMPUTING_UNIT)
+          .and(RESOURCE.OWNER_UID.eq(testUserId))
+      )
       .execute()
 
     getDSLContext
@@ -235,17 +230,16 @@ class WorkflowExecutionsResourceSpec
 
   // ─── helpers ──────────────────────────────────────────────────────────────
 
-  private def insertComputingUnit(): WorkflowComputingUnit = {
-    val unit = new WorkflowComputingUnit
-    unit.setUid(testUser.getUid)
-    unit.setName("test-unit-" + UUID.randomUUID().toString.substring(0, 8))
-    unit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    unit.setType(WorkflowComputingUnitTypeEnum.local)
-    unit.setUri("local://test")
-    unit.setResource("{}")
-    computingUnitDao.insert(unit)
-    unit
-  }
+  /** A local unit of the test user's. @return its cuid */
+  private def insertComputingUnit(): Integer =
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      testUser.getUid,
+      "test-unit-" + UUID.randomUUID().toString.substring(0, 8),
+      uri = "local://test",
+      resourceJson = "{}",
+      creationTime = new Timestamp(System.currentTimeMillis())
+    )
 
   /**
     * An execution of the test workflow, open unless `endedOffsetMillis` says how long ago it
@@ -892,7 +886,7 @@ class WorkflowExecutionsResourceSpec
 
   it should "name the user who created each execution, with their avatar" in {
     grantReadAccess()
-    val entry = entryOf(insertExecution(name = "named", cuid = insertComputingUnit().getCuid))
+    val entry = entryOf(insertExecution(name = "named", cuid = insertComputingUnit()))
     assert(entry.userName == testUser.getName)
     assert(entry.avatar == "avatar_url")
     assert(entry.name == "named")

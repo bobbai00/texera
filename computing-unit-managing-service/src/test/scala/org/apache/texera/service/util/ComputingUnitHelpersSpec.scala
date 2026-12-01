@@ -22,7 +22,7 @@ package org.apache.texera.service.util
 import io.fabric8.kubernetes.api.model.{Pod, PodBuilder}
 import io.fabric8.kubernetes.client.KubernetesClientException
 import jakarta.ws.rs.NotFoundException
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserRoleEnum,
@@ -30,7 +30,8 @@ import org.apache.texera.dao.jooq.generated.enums.{
   WorkflowComputingUnitTypeEnum
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.ComputingUnitEntry
 import org.apache.texera.service.resource.ComputingUnitManagingResource.WorkflowComputingUnitMetrics
 import org.apache.texera.service.resource.ComputingUnitState.{
   Failed,
@@ -76,22 +77,17 @@ class ComputingUnitHelpersSpec
       cuid: Int,
       uid: Int,
       tpe: WorkflowComputingUnitTypeEnum
-  ): WorkflowComputingUnit = {
-    val unit = new WorkflowComputingUnit()
-    unit.setCuid(cuid)
-    unit.setUid(uid)
-    unit.setType(tpe)
-    unit
-  }
+  ): ComputingUnitEntry =
+    ComputingUnitEntry(cuid = cuid, uid = uid, `type` = tpe)
 
-  private def localUnit(cuid: Int = 0, uid: Int = 0): WorkflowComputingUnit =
+  private def localUnit(cuid: Int = 0, uid: Int = 0): ComputingUnitEntry =
     makeUnit(cuid, uid, WorkflowComputingUnitTypeEnum.local)
 
-  private def kubernetesUnit(cuid: Int, uid: Int = 0): WorkflowComputingUnit =
+  private def kubernetesUnit(cuid: Int, uid: Int = 0): ComputingUnitEntry =
     makeUnit(cuid, uid, WorkflowComputingUnitTypeEnum.kubernetes)
 
   // A null-type unit (the enum has only local/kubernetes) exercises the "unknown" branch.
-  private def untypedUnit(): WorkflowComputingUnit = new WorkflowComputingUnit()
+  private def untypedUnit(): ComputingUnitEntry = ComputingUnitEntry()
 
   private def podWithPhase(phase: String): Pod =
     new PodBuilder().withNewStatus().withPhase(phase).endStatus().build()
@@ -667,7 +663,7 @@ class ComputingUnitHelpersSpec
   "partitionLiveUnits" should "treat local units as always live" in {
     val units = List(localUnit(cuid = 1), localUnit(cuid = 2))
     val (live, vanished) = ComputingUnitHelpers.partitionLiveUnits(units, Map.empty)
-    live.map(_.getCuid) shouldBe List(1, 2)
+    live.map(_.cuid) shouldBe List(1, 2)
     vanished shouldBe empty
   }
 
@@ -680,8 +676,8 @@ class ComputingUnitHelpersSpec
     val (live, vanished) =
       ComputingUnitHelpers.partitionLiveUnits(List(present, gone), podSnapshots)
 
-    live.map(_.getCuid) shouldBe List(20)
-    vanished.map(_.getCuid) shouldBe List(21)
+    live.map(_.cuid) shouldBe List(20)
+    vanished.map(_.cuid) shouldBe List(21)
   }
 
   it should "treat a unit whose pod is present but failed as live (dead, not vanished)" in {
@@ -693,7 +689,7 @@ class ComputingUnitHelpersSpec
 
     val (live, vanished) = ComputingUnitHelpers.partitionLiveUnits(List(failed), podSnapshots)
 
-    live.map(_.getCuid) shouldBe List(22)
+    live.map(_.cuid) shouldBe List(22)
     vanished shouldBe empty
   }
 
@@ -719,7 +715,7 @@ class ComputingUnitHelpersSpec
       podMetrics = Map(podName -> Map("cpu" -> "100m", "memory" -> "64Mi"))
     )
 
-    row.computingUnit.getCuid shouldBe 30
+    row.computingUnit.cuid shouldBe 30
     row.isOwner shouldBe true
     row.accessPrivilege shouldBe PrivilegeEnum.READ
     row.status shouldBe "Running"
@@ -851,28 +847,30 @@ class ComputingUnitHelpersSpec
 
   // ── reconcileVanishedKubernetesUnits (backed by the embedded database) ─
 
+  /** A unit of `uid` named `name`, made as the service makes one, and the row of it. */
+  private def stored(cuid: Int, uid: Int, name: String, tpe: WorkflowComputingUnitTypeEnum) = {
+    ResourceFixtures.computingUnit(getDSLContext, uid, name, tpe, cuid = cuid)
+    makeUnit(cuid, uid, tpe).copy(name = name)
+  }
+
   "reconcileVanishedKubernetesUnits" should "terminate vanished kubernetes units and return the live ones" in {
     userDao.insert(makeUser(600, "carol", "carol@example.com", null))
 
-    val present = kubernetesUnit(600, 600)
-    present.setName("present")
-    val gone = kubernetesUnit(601, 600)
-    gone.setName("gone")
-    val local = localUnit(602, 600)
-    local.setName("local")
-    Seq(present, gone, local).foreach(computingUnitDao.insert(_))
+    val present = stored(600, 600, "present", WorkflowComputingUnitTypeEnum.kubernetes)
+    val gone = stored(601, 600, "gone", WorkflowComputingUnitTypeEnum.kubernetes)
+    val local = stored(602, 600, "local", WorkflowComputingUnitTypeEnum.local)
 
     // Only the pod for cuid 600 exists; cuid 601's pod has vanished.
     val podSnapshots =
       Map(KubernetesClient.generatePodName(600) -> snapshotOf(podWithPhase("Running")))
     val live =
       ComputingUnitHelpers.reconcileVanishedKubernetesUnits(
-        computingUnitDao,
+        getDSLContext,
         List(present, gone, local),
         podSnapshots
       )
 
-    live.map(_.getCuid) should contain theSameElementsAs Seq(600, 602)
+    live.map(_.cuid) should contain theSameElementsAs Seq(600, 602)
     computingUnitDao.fetchOneByCuid(601).getTerminateTime should not be null
     computingUnitDao.fetchOneByCuid(601).getTerminationReason shouldBe
       WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED
@@ -883,20 +881,18 @@ class ComputingUnitHelpersSpec
   it should "not terminate a unit whose pod is present but in a failure state" in {
     userDao.insert(makeUser(610, "dave", "dave@example.com", null))
 
-    val failed = kubernetesUnit(611, 610)
-    failed.setName("failed")
-    computingUnitDao.insert(failed)
+    val failed = stored(611, 610, "failed", WorkflowComputingUnitTypeEnum.kubernetes)
 
     val podSnapshots =
       Map(KubernetesClient.generatePodName(611) -> snapshotOf(podWithPhase("Failed")))
     val live =
       ComputingUnitHelpers.reconcileVanishedKubernetesUnits(
-        computingUnitDao,
+        getDSLContext,
         List(failed),
         podSnapshots
       )
 
-    live.map(_.getCuid) shouldBe List(611)
+    live.map(_.cuid) shouldBe List(611)
     computingUnitDao.fetchOneByCuid(611).getTerminateTime shouldBe null
   }
 }

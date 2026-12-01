@@ -73,7 +73,6 @@ DROP TABLE IF EXISTS dataset_view_count CASCADE;
 DROP TABLE IF EXISTS model_user_likes CASCADE;
 DROP TABLE IF EXISTS model_view_count CASCADE;
 DROP TABLE IF EXISTS site_settings CASCADE;
-DROP TABLE IF EXISTS computing_unit_user_access CASCADE;
 DROP TABLE IF EXISTS notebook CASCADE;
 DROP TABLE IF EXISTS workflow_notebook_mapping CASCADE;
 DROP TABLE IF EXISTS user_jupyter CASCADE;
@@ -329,19 +328,19 @@ CREATE TABLE IF NOT EXISTS conversation_reads
     FOREIGN KEY (rid) REFERENCES resource(rid) ON DELETE CASCADE
 );
 
--- workflow_computing_unit table
+-- workflow_computing_unit
+-- A resource of the kind COMPUTING_UNIT (cuid is its rid): its name, when it was made and its
+-- owner are in its resource row. A unit is used by its owner alone unless the deployment lets
+-- units be shared (ComputingUnits.levelOf).
 CREATE TABLE IF NOT EXISTS workflow_computing_unit
 (
-    uid                INT           NOT NULL,
-    name               VARCHAR(128)  NOT NULL,
-    cuid               SERIAL PRIMARY KEY,
-    creation_time      TIMESTAMP  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    cuid               INT PRIMARY KEY,
     terminate_time     TIMESTAMP  DEFAULT NULL,
     termination_reason workflow_computing_unit_termination_reason_enum DEFAULT NULL,
     type               workflow_computing_unit_type_enum,
     uri                TEXT NOT NULL DEFAULT '',
     resource           TEXT DEFAULT '',
-    FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE
+    FOREIGN KEY (cuid) REFERENCES resource(rid) ON DELETE CASCADE
 );
 
 -- does not restrict who may use the image.
@@ -756,17 +755,6 @@ CREATE TABLE IF NOT EXISTS user_last_active_time
         PRIMARY KEY
         REFERENCES "user"(uid),
     last_active_time     TIMESTAMPTZ
-);
-
--- computing_unit_user_access table
-CREATE TABLE IF NOT EXISTS computing_unit_user_access
-(
-    cuid      INT NOT NULL,
-    uid       INT NOT NULL,
-    privilege privilege_enum NOT NULL DEFAULT 'NONE',
-    PRIMARY KEY (cuid, uid),
-    FOREIGN KEY (cuid) REFERENCES workflow_computing_unit(cuid) ON DELETE CASCADE,
-    FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE
 );
 
 -- notebook table

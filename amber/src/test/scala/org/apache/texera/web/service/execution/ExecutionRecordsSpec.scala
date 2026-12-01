@@ -29,19 +29,10 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserWarehouseFlavorEnum,
-  WorkflowComputingUnitTerminationReasonEnum,
-  WorkflowComputingUnitTypeEnum
+  WorkflowComputingUnitTerminationReasonEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowExecutionsDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  WorkflowComputingUnit,
-  WorkflowExecutions
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions}
 import org.apache.texera.dao.{
   MockTexeraDB,
   ResourceFixtures,
@@ -135,19 +126,17 @@ class ExecutionRecordsSpec
       sweptCuid -> Some(WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED)
     ).foreach {
       case (cuid, terminated) =>
-        val unit = new WorkflowComputingUnit
-        unit.setCuid(cuid)
-        unit.setUid(creatorUid)
-        unit.setName(s"execution-records-unit-$cuid")
-        unit.setCreationTime(new Timestamp(createdAtMs))
-        terminated.foreach { reason =>
-          unit.setTerminateTime(new Timestamp(terminatedAtMs))
-          unit.setTerminationReason(reason)
-        }
-        unit.setType(WorkflowComputingUnitTypeEnum.local)
-        unit.setUri("local://test")
-        unit.setResource("{}")
-        new WorkflowComputingUnitDao(cfg).insert(unit)
+        ResourceFixtures.computingUnit(
+          getDSLContext,
+          Integer.valueOf(creatorUid),
+          s"execution-records-unit-$cuid",
+          uri = "local://test",
+          resourceJson = "{}",
+          terminateTime = terminated.map(_ => new Timestamp(terminatedAtMs)).orNull,
+          terminationReason = terminated.orNull,
+          cuid = Integer.valueOf(cuid),
+          creationTime = new Timestamp(createdAtMs)
+        )
     }
 
     val warehouse = getDSLContext.newRecord(USER_WAREHOUSE)
@@ -692,15 +681,15 @@ class ExecutionRecordsSpec
   /** A computing unit of the creator's that no other case uses. */
   private def freshUnit(): Int = {
     val cuid = nextCuid.getAndIncrement()
-    val unit = new WorkflowComputingUnit
-    unit.setCuid(cuid)
-    unit.setUid(creatorUid)
-    unit.setName(s"execution-records-unit-$cuid")
-    unit.setCreationTime(new Timestamp(createdAtMs))
-    unit.setType(WorkflowComputingUnitTypeEnum.local)
-    unit.setUri("local://test")
-    unit.setResource("{}")
-    new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(unit)
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      Integer.valueOf(creatorUid),
+      s"execution-records-unit-$cuid",
+      uri = "local://test",
+      resourceJson = "{}",
+      cuid = Integer.valueOf(cuid),
+      creationTime = new Timestamp(createdAtMs)
+    )
     cuid
   }
 

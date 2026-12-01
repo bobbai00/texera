@@ -76,13 +76,9 @@ import org.apache.texera.dao.{
   WorkflowExecutionStatus
 }
 import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_EXECUTIONS
-import org.apache.texera.dao.jooq.generated.enums.{
-  PrivilegeEnum,
-  UserRoleEnum,
-  WorkflowComputingUnitTypeEnum
-}
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.{SessionState, WorkflowLifecycleManager}
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
@@ -1105,15 +1101,15 @@ class WorkflowWebsocketResourceSpec
       )
     }
     Seq(storedCuid, secondCuid).foreach { cuid =>
-      val unit = new WorkflowComputingUnit
-      unit.setCuid(Integer.valueOf(cuid))
-      unit.setUid(Integer.valueOf(creatorUid))
-      unit.setName(s"websocket-spec-unit-$cuid")
-      unit.setCreationTime(new SqlTimestamp(System.currentTimeMillis()))
-      unit.setType(WorkflowComputingUnitTypeEnum.local)
-      unit.setUri("local://test")
-      unit.setResource("{}")
-      new WorkflowComputingUnitDao(cfg).insert(unit)
+      ResourceFixtures.computingUnit(
+        getDSLContext,
+        Integer.valueOf(creatorUid),
+        s"websocket-spec-unit-$cuid",
+        uri = "local://test",
+        resourceJson = "{}",
+        cuid = Integer.valueOf(cuid),
+        creationTime = new SqlTimestamp(System.currentTimeMillis())
+      )
     }
     // Executions created below take ids after this one. The table is qualified from the
     // generated metadata, as the connection's search_path does not hold texera_db.

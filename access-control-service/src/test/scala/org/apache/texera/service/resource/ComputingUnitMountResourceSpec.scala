@@ -34,16 +34,8 @@ import org.apache.texera.dao.jooq.generated.enums.{
   UserRoleEnum,
   WorkflowComputingUnitTypeEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  ComputingUnitUserAccessDao,
-  UserDao,
-  WorkflowComputingUnitDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  ComputingUnitUserAccess,
-  User,
-  WorkflowComputingUnit
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.service.resource.ComputingUnitMountResource.MountRequest
 import org.apache.texera.service.util.{ComputingUnitNodeLocator, MounterClient}
 import org.scalatest.BeforeAndAfterAll
@@ -149,14 +141,8 @@ class ComputingUnitMountResourceSpec
   private val strangersConversation = Integer.valueOf(10)
   private val strangersModelConversation = Integer.valueOf(11)
 
-  private val computingUnit: WorkflowComputingUnit = {
-    val unit = new WorkflowComputingUnit
-    unit.setCuid(7)
-    unit.setUid(owner.getUid)
-    unit.setName("test-cu")
-    unit.setType(WorkflowComputingUnitTypeEnum.kubernetes)
-    unit
-  }
+  // The unit, of the owner's. Its id is given like the others', and is none of theirs.
+  private val unitCuid = Integer.valueOf(7)
 
   /** Records what the resource asked the node mounter to do, without any HTTP. */
   /** Records what the resource asked the node mounter to do, without any HTTP. */
@@ -212,7 +198,13 @@ class ComputingUnitMountResourceSpec
     userDao.insert(owner)
     userDao.insert(reader)
     userDao.insert(stranger)
-    new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(computingUnit)
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      owner.getUid,
+      "test-cu",
+      WorkflowComputingUnitTypeEnum.kubernetes,
+      cuid = unitCuid
+    )
     insertDataset(1, "owned", owner, commit = "abc123")
     // Another user's private dataset: the only fixture whose refusal comes from read access
     // rather than from the repository not existing.
@@ -244,11 +236,7 @@ class ComputingUnitMountResourceSpec
     // A dataset and a model of the owner's whose repositories have one name.
     insertDataset(5, "twice-used-data", owner, commit = "c0ffee", repository = "twice-used")
     insertModel(6, "twice-used-model", owner, commit = "c0ffee", repository = "twice-used")
-    val access = new ComputingUnitUserAccess()
-    access.setCuid(computingUnit.getCuid)
-    access.setUid(reader.getUid)
-    access.setPrivilege(PrivilegeEnum.READ)
-    new ComputingUnitUserAccessDao(getDSLContext.configuration()).insert(access)
+    ResourceFixtures.share(getDSLContext, unitCuid, reader.getUid, PrivilegeEnum.READ)
   }
 
   override protected def afterAll(): Unit = closeConnectionPool()
@@ -271,12 +259,17 @@ class ComputingUnitMountResourceSpec
     jwt should not be empty
   }
 
-  // The only fixture with READ and not WRITE: tells "any access is enough" apart from
-  // "write access is required".
-  it should "refuse a read-only sharee, who may use the unit but not change what it sees" in {
+  // Units are not shared in this suite's JVM (COMPUTING_UNIT_SHARING_ENABLED is unset), so a
+  // share of the unit, at READ or at WRITE, lets no one but its owner mount on it.
+  it should "refuse whoever the unit is shared with while units are not shared" in {
     val mounter = new RecordingMounter
     a[ForbiddenException] should be thrownBy
       resource(mounter).mount(7, MountRequest("dataset-1", "abc123"), sessionOf(reader))
+    ResourceFixtures.share(getDSLContext, unitCuid, reader.getUid, PrivilegeEnum.WRITE)
+    try {
+      a[ForbiddenException] should be thrownBy
+        resource(mounter).mount(7, MountRequest("dataset-1", "abc123"), sessionOf(reader))
+    } finally ResourceFixtures.share(getDSLContext, unitCuid, reader.getUid, PrivilegeEnum.READ)
     mounter.mounts shouldBe empty
   }
 
@@ -381,6 +374,14 @@ class ComputingUnitMountResourceSpec
     val mounter = new RecordingMounter
     a[ForbiddenException] should be thrownBy
       resource(mounter).mount(999, MountRequest("dataset-1", "abc123"), sessionOf(owner))
+    mounter.mounts shouldBe empty
+  }
+
+  it should "refuse the id of another kind as a computing unit, though the user owns what it names" in {
+    val mounter = new RecordingMounter
+    // 1 is the owner's dataset: the ids of every kind are one sequence.
+    a[ForbiddenException] should be thrownBy
+      resource(mounter).mount(1, MountRequest("dataset-1", "abc123"), sessionOf(owner))
     mounter.mounts shouldBe empty
   }
 

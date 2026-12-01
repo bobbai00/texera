@@ -84,7 +84,6 @@ import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SiteSettings, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
-  COMPUTING_UNIT_USER_ACCESS,
   OPERATOR_PORT_EXECUTIONS,
   RESOURCE,
   RESOURCE_ACCESS,
@@ -97,19 +96,10 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserRoleEnum,
-  UserWarehouseFlavorEnum,
-  WorkflowComputingUnitTypeEnum
+  UserWarehouseFlavorEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowExecutionsDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  WorkflowComputingUnit,
-  WorkflowExecutions
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions}
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
   ReplayExecutionInfo
@@ -199,8 +189,10 @@ import scala.util.{Try, Using}
   * them answer otherwise ([[RecordingComputingUnits]]).
   *
   * Users: `creatorUid` owns the workflows and most units; `readerUid` may only read
-  * `testWid`, only read `unitCuid`, and owns `readerCuid`; `strangerUid` has no right to
-  * `testWid` and owns `strangerCuid`.
+  * `testWid`, owns `readerCuid`, and has shares of `unitCuid` (READ) and `sharedCuid` (WRITE),
+  * which give them nothing: units are not shared in this suite's JVM
+  * (`COMPUTING_UNIT_SHARING_ENABLED` is unset); `strangerUid` has no right to `testWid` and owns
+  * `strangerCuid`.
   */
 class ExecutionResourceSpec
     extends AnyFlatSpec
@@ -340,25 +332,25 @@ class ExecutionResourceSpec
       (lastRunCuid, creatorUid, false)
     ).foreach {
       case (cuid, owner, terminated) =>
-        val unit = new WorkflowComputingUnit
-        unit.setCuid(cuid)
-        unit.setUid(owner)
-        unit.setName(s"execution-resource-unit-$cuid")
-        unit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-        if (terminated) unit.setTerminateTime(new Timestamp(System.currentTimeMillis()))
-        unit.setType(WorkflowComputingUnitTypeEnum.local)
-        unit.setUri("local://test")
-        unit.setResource("{}")
-        new WorkflowComputingUnitDao(cfg).insert(unit)
+        ResourceFixtures.computingUnit(
+          getDSLContext,
+          Integer.valueOf(owner),
+          s"execution-resource-unit-$cuid",
+          uri = "local://test",
+          resourceJson = "{}",
+          terminateTime = if (terminated) new Timestamp(System.currentTimeMillis()) else null,
+          cuid = Integer.valueOf(cuid),
+          creationTime = new Timestamp(System.currentTimeMillis())
+        )
     }
     Seq(unitCuid -> PrivilegeEnum.READ, sharedCuid -> PrivilegeEnum.WRITE).foreach {
       case (cuid, privilege) =>
-        getDSLContext
-          .insertInto(COMPUTING_UNIT_USER_ACCESS)
-          .set(COMPUTING_UNIT_USER_ACCESS.CUID, Integer.valueOf(cuid))
-          .set(COMPUTING_UNIT_USER_ACCESS.UID, Integer.valueOf(readerUid))
-          .set(COMPUTING_UNIT_USER_ACCESS.PRIVILEGE, privilege)
-          .execute()
+        ResourceFixtures.share(
+          getDSLContext,
+          Integer.valueOf(cuid),
+          Integer.valueOf(readerUid),
+          privilege
+        )
     }
 
     ResourceFixtures.dataset(
@@ -2153,17 +2145,21 @@ class ExecutionResourceSpec
   }
 
   it should "expire what a run of another user replaced on a unit they share" in {
-    // The creator's last run on a unit the reader may also run workflows on, and the reader's
-    // run after it.
+    // The creator's last execution on their unit, and the reader's after it, made while the
+    // unit was shared with the reader at WRITE.
     insertExecution(961931, testWid, sharedCuid, status = 3)
     insertExecution(961932, testWid, sharedCuid, status = 1, uid = readerUid)
     val creators = withConsole(testWid, 961931)
     val readers = withConsole(testWid, 961932)
     logged(961932, "READY", "RUNNING")
 
-    val execution = created(post(request(cuid = sharedCuid), uid = readerUid))
+    // Units are not shared on this deployment: the share gives the reader nothing.
+    refused(403) {
+      post(request(cuid = sharedCuid), uid = readerUid)
+    } shouldBe s"You may not run workflows on computing unit $sharedCuid."
+    val execution = created(post(request(cuid = sharedCuid)))
 
-    row(execution.eid).getUid shouldBe readerUid
+    row(execution.eid).getUid shouldBe creatorUid
     hasTable(creators) shouldBe false
     hasTable(readers) shouldBe true
   }

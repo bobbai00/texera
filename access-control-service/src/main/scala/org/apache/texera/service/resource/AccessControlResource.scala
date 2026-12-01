@@ -24,11 +24,12 @@ import jakarta.ws.rs.core._
 import jakarta.ws.rs.{Consumes, DELETE, GET, POST, PUT, Path, Produces}
 import org.apache.texera.auth.JwtParser.parseToken
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.auth.util.{ComputingUnitAccess, ComputingUnitAddress, HeaderField}
+import org.apache.texera.auth.util.{ComputingUnitAddress, HeaderField}
 import org.apache.texera.common.config.{GuiConfig, KubernetesConfig, LLMConfig}
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.UserJupyterDao
+import org.apache.texera.resource.ComputingUnits
 
 import java.net.URI
 import java.util.Optional
@@ -145,7 +146,7 @@ object AccessControlResource extends LazyLogging {
         return Response.status(Response.Status.FORBIDDEN).build()
 
       val uid = userSession.get().getUid
-      cuAccess = ComputingUnitAccess.getComputingUnitAccess(cuidInt, uid)
+      cuAccess = ComputingUnits.levelOf(cuidInt, uid).privilege
       if (cuAccess == PrivilegeEnum.NONE)
         return Response.status(Response.Status.FORBIDDEN).build()
     } catch {

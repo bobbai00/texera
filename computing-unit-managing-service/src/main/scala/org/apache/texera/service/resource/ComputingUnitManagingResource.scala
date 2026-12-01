@@ -28,7 +28,6 @@ import jakarta.ws.rs.core.{MediaType, Response}
 import org.apache.commons.lang3.StringUtils
 import org.apache.texera.auth.JwtAuth.jwtClaims
 import org.apache.texera.auth.{JwtAuth, SessionUser}
-import org.apache.texera.auth.util.ComputingUnitAccess
 import org.apache.texera.common.config.KubernetesConfig.{
   cpuLimitOptions,
   gpuLimitOptions,
@@ -44,7 +43,7 @@ import org.apache.texera.common.config.{
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
 import org.apache.texera.dao.jooq.generated.Tables.{
-  COMPUTING_UNIT_USER_ACCESS,
+  RESOURCE,
   USER,
   WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS
@@ -55,8 +54,10 @@ import org.apache.texera.dao.jooq.generated.enums.{
   WorkflowComputingUnitTerminationReasonEnum,
   WorkflowComputingUnitTypeEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.ResourceAccess.Reached
+import org.apache.texera.resource.{AccessLevel, ComputingUnitEntry, ComputingUnits, Resources}
 import org.apache.texera.service.resource.ComputingUnitManagingResource._
 import org.apache.texera.service.util.{
   ComputingUnitEmailNotifier,
@@ -66,7 +67,7 @@ import org.apache.texera.service.util.{
   KubernetesClient
 }
 import org.jooq.{Condition, DSLContext, EnumType}
-import org.jooq.impl.DSL.{boolOr, exists, max, selectOne}
+import org.jooq.impl.DSL.{boolOr, exists, field, max, selectOne}
 import org.slf4j.LoggerFactory
 import play.api.libs.json._
 
@@ -84,7 +85,7 @@ object ComputingUnitManagingResource {
       .createDSLContext()
 
   private[resource] case class IdleComputingUnitCandidate(
-      unit: WorkflowComputingUnit,
+      unit: ComputingUnitEntry,
       username: Option[String]
   )
 
@@ -101,14 +102,14 @@ object ComputingUnitManagingResource {
     * tell an execution that waits for its start from one that runs.
     */
   private[resource] def lastComputingUnitActivityTime(
-      unit: WorkflowComputingUnit,
+      unit: ComputingUnitEntry,
       latestEndTime: Option[Timestamp],
       latestStartTime: Option[Timestamp]
   ): Timestamp =
     Seq(
       latestEndTime,
       latestStartTime,
-      Option(unit.getCreationTime)
+      Option(unit.creationTime)
     ).flatten.maxBy(_.getTime)
 
   private[resource] def shouldTerminateIdleComputingUnit(
@@ -164,28 +165,23 @@ object ComputingUnitManagingResource {
 
     withTransaction(context) { ctx =>
       ctx
-        .select(
-          WORKFLOW_COMPUTING_UNIT.asterisk(),
-          USER.NAME,
-          latestEndTime,
-          latestStartTime,
-          hasActiveExecution
-        )
-        .from(WORKFLOW_COMPUTING_UNIT)
+        .select(ComputingUnits.joined.fields(): _*)
+        .select(USER.NAME, latestEndTime, latestStartTime, hasActiveExecution)
+        .from(ComputingUnits.joined)
         .leftJoin(WORKFLOW_EXECUTIONS)
         .on(WORKFLOW_EXECUTIONS.CUID.eq(WORKFLOW_COMPUTING_UNIT.CUID))
         .leftJoin(USER)
-        .on(USER.UID.eq(WORKFLOW_COMPUTING_UNIT.UID))
+        .on(USER.UID.eq(RESOURCE.OWNER_UID))
         .where(
           WORKFLOW_COMPUTING_UNIT.TYPE
             .eq(WorkflowComputingUnitTypeEnum.kubernetes)
             .and(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNull)
         )
-        .groupBy(WORKFLOW_COMPUTING_UNIT.CUID, USER.NAME)
+        .groupBy(WORKFLOW_COMPUTING_UNIT.CUID, RESOURCE.RID, USER.NAME)
         .fetch()
         .asScala
         .flatMap { record =>
-          val unit = record.into(WORKFLOW_COMPUTING_UNIT).into(classOf[WorkflowComputingUnit])
+          val unit = ComputingUnits.entryIn(record)
           val lastExecutionTime = lastComputingUnitActivityTime(
             unit,
             Option(record.get(latestEndTime)),
@@ -237,7 +233,7 @@ object ComputingUnitManagingResource {
       k8s: => KubernetesClient
   ): Option[TerminatedComputingUnitInfo] = {
     val unit = candidate.unit
-    val cuid = unit.getCuid
+    val cuid = unit.cuid
     val reason = WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED
     try {
       withTransaction(context) { ctx =>
@@ -267,8 +263,8 @@ object ComputingUnitManagingResource {
           Some(
             TerminatedComputingUnitInfo(
               cuid = cuid,
-              name = unit.getName,
-              uid = unit.getUid,
+              name = unit.name,
+              uid = unit.uid,
               username = candidate.username,
               reason = reason
             )
@@ -463,7 +459,7 @@ object ComputingUnitManagingResource {
   )
 
   case class DashboardWorkflowComputingUnit(
-      computingUnit: WorkflowComputingUnit,
+      computingUnit: ComputingUnitEntry,
       status: String,
       // User-friendly explanation of a failing/degraded status; serialized as null when there is
       // nothing to explain or the endpoint does not authorize the caller to view it.
@@ -489,21 +485,23 @@ object ComputingUnitManagingResource {
 @Produces(Array(MediaType.APPLICATION_JSON))
 @Path("/computing-unit")
 class ComputingUnitManagingResource(
-    notifyOwnerOfAdminTermination: (WorkflowComputingUnit, User) => Unit =
+    notifyOwnerOfAdminTermination: (ComputingUnitEntry, User) => Unit =
       ComputingUnitEmailNotifier.notifyOwnerOfAdminTermination
 ) {
-  private def getComputingUnitByCuid(ctx: DSLContext, cuid: Int): WorkflowComputingUnit = {
-    val wcDao = new WorkflowComputingUnitDao(ctx.configuration())
-    val unit = wcDao.fetchOneByCuid(cuid)
+  private def unitNotFound(cuid: Integer): NotFoundException =
+    new NotFoundException(s"Computing unit with cuid=$cuid does not exist.")
 
-    if (unit == null) {
-      throw new NotFoundException(s"Computing unit with cuid=$cuid does not exist.")
+  /** The unit `cuid`. An id of another kind names no unit. */
+  private def getComputingUnitByCuid(ctx: DSLContext, cuid: Integer): ComputingUnitEntry =
+    ComputingUnits.find(ctx, cuid).getOrElse(throw unitNotFound(cuid))
+
+  /** The unit `cuid`, when `uid` owns it: what its metrics and limits are told to. */
+  private def ownComputingUnit(ctx: DSLContext, cuid: Integer, uid: Integer): ComputingUnitEntry = {
+    val unit = getComputingUnitByCuid(ctx, cuid)
+    if (ComputingUnits.levelOf(ctx, cuid, uid) != AccessLevel.Own) {
+      throw new BadRequestException("User has no access to the computing unit")
     }
     unit
-  }
-
-  private def userOwnComputingUnit(ctx: DSLContext, cuid: Integer, uid: Integer): Boolean = {
-    getComputingUnitByCuid(ctx, cuid).getUid == uid
   }
 
   private def getSupportedComputingUnitTypes: List[String] = {
@@ -516,13 +514,13 @@ class ComputingUnitManagingResource(
   }
 
   private def getComputingUnitResourceLimit(
-      unit: WorkflowComputingUnit
+      unit: ComputingUnitEntry
   ): WorkflowComputingUnitResourceLimit = {
-    unit.getType match {
+    unit.`type` match {
       case WorkflowComputingUnitTypeEnum.local =>
         WorkflowComputingUnitResourceLimit("NaN", "NaN", "NaN")
       case WorkflowComputingUnitTypeEnum.kubernetes =>
-        val podLimits: Map[String, String] = KubernetesClient.getPodLimits(unit.getCuid)
+        val podLimits: Map[String, String] = KubernetesClient.getPodLimits(unit.cuid)
 
         // Get GPU value by finding the exact configured resource key
         val gpuValue = podLimits.getOrElse(KubernetesConfig.gpuResourceKey, "0")
@@ -556,7 +554,8 @@ class ComputingUnitManagingResource(
   /**
     * Create a new pod for the given user ID.
     *
-    * @param param The parameters containing the user ID.
+    * @param param        The parameters containing the user ID.
+    * @param conversation the conversation the unit is made in, if any
     * @return The created pod or an error response.
     */
   @POST
@@ -566,7 +565,8 @@ class ComputingUnitManagingResource(
   @Path("/create")
   def createWorkflowComputingUnit(
       param: WorkflowComputingUnitCreationParams,
-      @Auth user: SessionUser
+      @Auth user: SessionUser,
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
   ): DashboardWorkflowComputingUnit = {
     if (param.name.trim.isEmpty) {
       throw new ForbiddenException("Computing unit name cannot be empty.")
@@ -663,14 +663,14 @@ class ComputingUnitManagingResource(
     val curatedImage: Option[String] = readyImage.map(_.ref)
 
     withTransaction(context) { ctx =>
-      val wcDao = new WorkflowComputingUnitDao(ctx.configuration())
-
       // Only Kubernetes units are quota-limited; skip the per-user lookup for local units.
       if (cuType == WorkflowComputingUnitTypeEnum.kubernetes) {
-        val runningUnits = wcDao
-          .fetchByUid(user.getUid)
-          .asScala
-          .count(_.getTerminateTime == null)
+        val runningUnits = ctx.fetchCount(
+          ComputingUnits.joined,
+          RESOURCE.OWNER_UID
+            .eq(user.getUid)
+            .and(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNull)
+        )
         if (runningUnits >= maxNumOfRunningComputingUnitsPerUser) {
           throw InsufficientComputingUnitQuota(maxNumOfRunningComputingUnitsPerUser)
         }
@@ -712,25 +712,17 @@ class ComputingUnitManagingResource(
         case _ => "{}"
       }
 
-      val computingUnit = new WorkflowComputingUnit()
       val userToken = JwtAuth.jwtToken(jwtClaims(user.user))
-      computingUnit.setUid(user.getUid)
-      computingUnit.setName(param.name)
-      computingUnit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-      computingUnit.setType(cuType)
-      computingUnit.setResource(resourceJson)
-
-      // Set URI during initial insert for local only
-      if (cuType == WorkflowComputingUnitTypeEnum.local) {
-        computingUnit.setUri(param.uri.get)
-      } else {
-        computingUnit.setUri("") // placeholder for kubernetes
-      }
-
-      // Dao.insert writes the generated cuid back into computingUnit, so the same object
-      // is both the row and the response.
-      wcDao.insert(computingUnit)
-      val cuid: Int = computingUnit.getCuid
+      val cuid: Int = ComputingUnits.create(
+        ctx,
+        user.getUid,
+        param.name,
+        cuType,
+        // A Kubernetes unit's address is its pod's, known once the unit has its id.
+        uri = if (cuType == WorkflowComputingUnitTypeEnum.local) param.uri.get else "",
+        resource = resourceJson,
+        createdIn = Option(conversation)
+      )
 
       val userDao = new UserDao(ctx.configuration())
       val ownerUser = Option(userDao.fetchOneByUid(user.getUid))
@@ -741,16 +733,20 @@ class ComputingUnitManagingResource(
 
       if (cuType == WorkflowComputingUnitTypeEnum.kubernetes) {
         // 1. Update the DB with the URI
-        computingUnit.setUri(KubernetesClient.generatePodURI(cuid))
+        val podUri = KubernetesClient.generatePodURI(cuid)
 
         val updatedResource: JsObject =
           Json
-            .parse(computingUnit.getResource)
+            .parse(resourceJson)
             .as[JsObject] ++
-            Json.obj("nodeAddresses" -> Json.arr(computingUnit.getUri))
+            Json.obj("nodeAddresses" -> Json.arr(podUri))
 
-        computingUnit.setResource(Json.stringify(updatedResource))
-        wcDao.update(computingUnit)
+        ctx
+          .update(WORKFLOW_COMPUTING_UNIT)
+          .set(WORKFLOW_COMPUTING_UNIT.URI, podUri)
+          .set(WORKFLOW_COMPUTING_UNIT.RESOURCE, Json.stringify(updatedResource))
+          .where(WORKFLOW_COMPUTING_UNIT.CUID.eq(cuid))
+          .execute()
 
         // 2. Launch the pod as CU
         try {
@@ -773,6 +769,7 @@ class ComputingUnitManagingResource(
         }
       }
 
+      val computingUnit = getComputingUnitByCuid(ctx, cuid)
       // The creator is always the owner, so the status reason is never withheld here.
       val (status, statusReason) =
         ComputingUnitHelpers.getComputingUnitStatusWithReason(computingUnit)
@@ -790,7 +787,8 @@ class ComputingUnitManagingResource(
   }
 
   /**
-    * List all computing units created by the current user.
+    * List the computing units the current user may use: their own, and, where units are shared,
+    * those shared with them.
     *
     * @return A list of computing units that are not terminated.
     */
@@ -803,52 +801,31 @@ class ComputingUnitManagingResource(
       @Auth user: SessionUser
   ): List[DashboardWorkflowComputingUnit] = {
     withTransaction(context) { ctx =>
-      val computingUnitDao = new WorkflowComputingUnitDao(ctx.configuration())
       val uid = user.getUid
 
-      // Always fetch active units owned by the user
-      val ownedUnits = ctx
-        .selectFrom(WORKFLOW_COMPUTING_UNIT)
-        .where(WORKFLOW_COMPUTING_UNIT.UID.eq(uid))
-        .and(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNull)
-        .fetchInto(classOf[WorkflowComputingUnit])
+      // Each active unit the user may use once, with what they may do with it, their own first.
+      val unitsWithPrivilege: List[(ComputingUnitEntry, PrivilegeEnum)] = ctx
+        .select(ComputingUnits.joined.fields(): _*)
+        .select(Reached.LEVEL)
+        .from(ComputingUnits.joined)
+        .join(ComputingUnits.reached(ctx, uid))
+        .on(Reached.RID.eq(WORKFLOW_COMPUTING_UNIT.CUID))
+        .where(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNull)
+        .orderBy(field(RESOURCE.OWNER_UID.eq(uid)).desc(), WORKFLOW_COMPUTING_UNIT.CUID.asc())
+        .fetch()
         .asScala
+        .map(row =>
+          (
+            ComputingUnits.entryIn(row),
+            AccessLevel.ofRank(row.get(Reached.LEVEL).intValue).privilege
+          )
+        )
         .toList
-
-      // Conditionally fetch active shared units based on the config flag
-      val sharedUnitsWithPrivilege: List[(WorkflowComputingUnit, PrivilegeEnum)] =
-        if (ComputingUnitConfig.sharingComputingUnitEnabled) {
-          ctx
-            .select(
-              WORKFLOW_COMPUTING_UNIT.asterisk(),
-              COMPUTING_UNIT_USER_ACCESS.PRIVILEGE
-            )
-            .from(COMPUTING_UNIT_USER_ACCESS)
-            .join(WORKFLOW_COMPUTING_UNIT)
-            .on(WORKFLOW_COMPUTING_UNIT.CUID.eq(COMPUTING_UNIT_USER_ACCESS.CUID))
-            .where(COMPUTING_UNIT_USER_ACCESS.UID.eq(uid))
-            .and(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNull)
-            .fetch()
-            .asScala
-            .map { r =>
-              val unit = r.into(WORKFLOW_COMPUTING_UNIT).into(classOf[WorkflowComputingUnit])
-              (unit, r.get(COMPUTING_UNIT_USER_ACCESS.PRIVILEGE))
-            }
-            .toList
-        } else {
-          // If sharing is disabled, return empty collection
-          List.empty[(WorkflowComputingUnit, PrivilegeEnum)]
-        }
 
       val userDao = new UserDao(ctx.configuration())
 
-      // Pair each unit with the caller's privilege (owned default to WRITE), one row per cuid, so
-      // a unit that is both owned and shared is reconciled/rendered exactly once.
-      val unitsWithPrivilege =
-        (ownedUnits.map(u => (u, PrivilegeEnum.WRITE)) ++ sharedUnitsWithPrivilege)
-          .distinctBy { case (unit, _) => unit.getCuid }
       val privilegeByCuid = unitsWithPrivilege.map {
-        case (unit, privilege) => unit.getCuid -> privilege
+        case (unit, privilege) => unit.cuid -> privilege
       }.toMap
       val candidateUnits = unitsWithPrivilege.map { case (unit, _) => unit }
 
@@ -856,25 +833,21 @@ class ComputingUnitManagingResource(
       val podSnapshots = ComputingUnitHelpers.podSnapshotsFor(candidateUnits)
 
       val liveUnits =
-        ComputingUnitHelpers.reconcileVanishedKubernetesUnits(
-          computingUnitDao,
-          candidateUnits,
-          podSnapshots
-        )
+        ComputingUnitHelpers.reconcileVanishedKubernetesUnits(ctx, candidateUnits, podSnapshots)
 
       // Metrics only for survivors, so fetch after reconciliation.
       val podMetrics = ComputingUnitHelpers.podMetricsFor(liveUnits)
 
       val ownerInfoMap =
-        ComputingUnitHelpers.resolveOwnerInfo(userDao, liveUnits.map(_.getUid).distinct)
+        ComputingUnitHelpers.resolveOwnerInfo(userDao, liveUnits.map(_.uid).distinct)
 
       liveUnits.map { unit =>
-        val isOwner = unit.getUid.equals(uid)
+        val isOwner = unit.uid.equals(uid)
         ComputingUnitHelpers.buildDashboardUnit(
           unit,
           isOwner = isOwner,
           canViewStatusReason = isOwner,
-          accessPrivilege = privilegeByCuid(unit.getCuid),
+          accessPrivilege = privilegeByCuid(unit.cuid),
           ownerInfo = ownerInfoMap,
           podSnapshots = podSnapshots,
           podMetrics = podMetrics
@@ -885,7 +858,8 @@ class ComputingUnitManagingResource(
 
   /**
     * Return a fully populated [[org.apache.texera.service.resource.ComputingUnitManagingResource.DashboardWorkflowComputingUnit]] for the
-    * specified `cuid`, identical to one row produced by /list.
+    * specified `cuid`, identical to one row produced by /list. A unit the caller may not use is
+    * answered as one that is not there.
     *
     * @param cuid the ID of the computing-unit to fetch
     */
@@ -897,16 +871,20 @@ class ComputingUnitManagingResource(
       @PathParam("cuid") cuid: Integer,
       @Auth user: SessionUser
   ): DashboardWorkflowComputingUnit = {
-
-    val unit = getComputingUnitByCuid(context, cuid)
-    val userDao = new UserDao(context.configuration())
-    val ownerUser = Option(userDao.fetchOneByUid(unit.getUid))
+    val ctx = context
+    val level = ComputingUnits.levelOf(ctx, cuid, user.getUid)
+    if (level < AccessLevel.Read) {
+      throw unitNotFound(cuid)
+    }
+    val unit = getComputingUnitByCuid(ctx, cuid)
+    val userDao = new UserDao(ctx.configuration())
+    val ownerUser = Option(userDao.fetchOneByUid(unit.uid))
     val ownerAvatar: String =
       ownerUser.flatMap(u => Option(u.getAvatar).filter(_.nonEmpty)).orNull
     val ownerUsername: String =
       ownerUser.flatMap(u => Option(u.getName).filter(_.nonEmpty)).orNull
 
-    val isOwner = unit.getUid.equals(user.getUid)
+    val isOwner = level == AccessLevel.Own
     val (status, statusReason) = ComputingUnitHelpers.getComputingUnitStatusWithReason(unit)
 
     DashboardWorkflowComputingUnit(
@@ -917,7 +895,7 @@ class ComputingUnitManagingResource(
       statusReason = if (isOwner) statusReason else None,
       metrics = ComputingUnitHelpers.getComputingUnitMetrics(unit),
       isOwner = isOwner,
-      accessPrivilege = ComputingUnitAccess.getComputingUnitAccess(cuid, user.getUid),
+      accessPrivilege = level.privilege,
       ownerAvatar,
       ownerUsername
     )
@@ -937,10 +915,13 @@ class ComputingUnitManagingResource(
       @PathParam("cuid") cuid: Integer,
       @Auth user: SessionUser
   ): Response = {
-    val outcome: Either[Response, Option[WorkflowComputingUnit]] = withTransaction(context) { ctx =>
+    val outcome: Either[Response, Option[ComputingUnitEntry]] = withTransaction(context) { ctx =>
       val unit = getComputingUnitByCuid(ctx, cuid)
       // ADMINs may terminate any unit; everyone else must own it.
-      if (!user.isRoleOf(UserRoleEnum.ADMIN) && unit.getUid != user.getUid) {
+      if (
+        !user.isRoleOf(UserRoleEnum.ADMIN) &&
+        ComputingUnits.levelOf(ctx, cuid, user.getUid) != AccessLevel.Own
+      ) {
         Left(
           Response
             .status(Response.Status.BAD_REQUEST)
@@ -949,10 +930,10 @@ class ComputingUnitManagingResource(
         )
       } else {
         // Only an ADMIN gets here as a non-owner. Read before the stamp, so a repeat tells no one.
-        val notifyOwner = unit.getTerminateTime == null && unit.getUid != user.getUid
+        val notifyOwner = unit.terminateTime == null && unit.uid != user.getUid
 
         // if the computing unit is kubernetes pod, then kill the pod
-        if (unit.getType == WorkflowComputingUnitTypeEnum.kubernetes) {
+        if (unit.`type` == WorkflowComputingUnitTypeEnum.kubernetes) {
           KubernetesClient.deletePod(cuid)
         }
 
@@ -964,16 +945,16 @@ class ComputingUnitManagingResource(
           .set(WORKFLOW_COMPUTING_UNIT.TERMINATION_REASON, terminationReason)
           .where(WORKFLOW_COMPUTING_UNIT.CUID.eq(cuid))
           .execute()
-        unit.setTerminateTime(terminateTime)
-        unit.setTerminationReason(terminationReason)
+        val terminated =
+          unit.copy(terminateTime = terminateTime, terminationReason = terminationReason)
         // owner_* describes the unit, terminated_by_* the caller: an ADMIN may terminate a unit
         // they do not own, so a single `uid`/`username` pair would mix the two identities.
         logger.info(
-          s"Terminated computing unit: cuid=${unit.getCuid}, name=${unit.getName}, " +
-            s"owner_uid=${unit.getUid}, terminated_by_uid=${user.getUid}, " +
+          s"Terminated computing unit: cuid=${unit.cuid}, name=${unit.name}, " +
+            s"owner_uid=${unit.uid}, terminated_by_uid=${user.getUid}, " +
             s"terminated_by=${user.getName}, reason=${terminationReason.getLiteral}"
         )
-        Right(Option.when(notifyOwner)(unit))
+        Right(Option.when(notifyOwner)(terminated))
       }
     }
     outcome match {
@@ -982,7 +963,7 @@ class ComputingUnitManagingResource(
         // After the commit, so an owner never hears of a termination that rolled back.
         unitToNotifyOwnerOf.foreach { unit =>
           try {
-            Option(new UserDao(context.configuration()).fetchOneByUid(unit.getUid))
+            Option(new UserDao(context.configuration()).fetchOneByUid(unit.uid))
               .foreach(notifyOwnerOfAdminTermination(unit, _))
           } catch {
             case NonFatal(e) =>
@@ -1010,44 +991,27 @@ class ComputingUnitManagingResource(
       @PathParam("cuid") cuid: Integer,
       @PathParam("name") name: String,
       @Auth user: SessionUser
-  ): Response = {
-    // Verify ownership or write access
-    if (
-      !userOwnComputingUnit(context, cuid, user.getUid) &&
-      !ComputingUnitAccessResource.hasWriteAccess(cuid, user.getUid)
-    ) {
-      return Response
-        .status(Response.Status.FORBIDDEN)
-        .entity("User does not have permission to rename this computing unit")
-        .build()
-    }
-
-    // Validate name
-    if (StringUtils.isBlank(name)) {
-      return Response
-        .status(Response.Status.BAD_REQUEST)
-        .entity("Computing unit name cannot be empty or blank")
-        .build()
-    }
-
+  ): Response =
     withTransaction(context) { ctx =>
-      val cuDao = new WorkflowComputingUnitDao(ctx.configuration())
-      val unit = getComputingUnitByCuid(ctx, cuid)
-
-      try {
-        unit.setName(name)
-        cuDao.update(unit)
-      } catch {
-        case e: Exception =>
-          return Response
-            .status(Response.Status.INTERNAL_SERVER_ERROR)
-            .entity(e.getMessage)
-            .build()
+      getComputingUnitByCuid(ctx, cuid)
+      if (ComputingUnits.levelOf(ctx, cuid, user.getUid) < AccessLevel.Write) {
+        Response
+          .status(Response.Status.FORBIDDEN)
+          .entity("User does not have permission to rename this computing unit")
+          .build()
+      } else if (StringUtils.isBlank(name)) {
+        Response
+          .status(Response.Status.BAD_REQUEST)
+          .entity("Computing unit name cannot be empty or blank")
+          .build()
+      } else {
+        // The name is the unit's resource row's, which takes it trimmed and refuses one too long.
+        Resources
+          .tryUpdate(ctx, cuid, name = Some(name))
+          .map(refusal => Response.status(refusal.status).entity(refusal.message).build())
+          .getOrElse(Response.ok().build())
       }
     }
-
-    Response.ok().build()
-  }
 
   /**
     * Retrieves the CPU and memory metrics for a computing unit identified by its `cuid`.
@@ -1062,13 +1026,10 @@ class ComputingUnitManagingResource(
   def getComputingUnitMetricsEndpoint(
       @PathParam("cuid") cuid: String,
       @Auth user: SessionUser
-  ): WorkflowComputingUnitMetrics = {
-    if (!userOwnComputingUnit(context, cuid.toInt, user.getUid)) {
-      throw new BadRequestException("User has no access to the computing unit")
-    }
-    val computingUnit = getComputingUnitByCuid(context, cuid.toInt)
-    ComputingUnitHelpers.getComputingUnitMetrics(computingUnit)
-  }
+  ): WorkflowComputingUnitMetrics =
+    ComputingUnitHelpers.getComputingUnitMetrics(
+      ownComputingUnit(context, cuid.toInt, user.getUid)
+    )
 
   @GET
   @RolesAllowed(Array("REGULAR", "ADMIN"))
@@ -1077,11 +1038,6 @@ class ComputingUnitManagingResource(
   def getComputingUnitResourceLimit(
       @PathParam("cuid") cuid: String,
       @Auth user: SessionUser
-  ): WorkflowComputingUnitResourceLimit = {
-    if (!userOwnComputingUnit(context, cuid.toInt, user.getUid)) {
-      throw new BadRequestException("User has no access to the computing unit")
-    }
-    val computingUnit = getComputingUnitByCuid(context, cuid.toInt)
-    getComputingUnitResourceLimit(computingUnit)
-  }
+  ): WorkflowComputingUnitResourceLimit =
+    getComputingUnitResourceLimit(ownComputingUnit(context, cuid.toInt, user.getUid))
 }

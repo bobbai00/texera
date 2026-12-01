@@ -19,9 +19,19 @@
 
 package org.apache.texera.resource
 
-import jakarta.ws.rs.BadRequestException
-import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS, WORKFLOW_VERSION}
-import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum, UserRoleEnum}
+import jakarta.ws.rs.{BadRequestException, ForbiddenException, NotFoundException}
+import org.apache.texera.dao.jooq.generated.Tables.{
+  RESOURCE,
+  RESOURCE_ACCESS,
+  WORKFLOW_COMPUTING_UNIT,
+  WORKFLOW_VERSION
+}
+import org.apache.texera.dao.jooq.generated.enums.{
+  PrivilegeEnum,
+  ResourceKindEnum,
+  UserRoleEnum,
+  WorkflowComputingUnitTypeEnum
+}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SqlServer}
@@ -37,7 +47,8 @@ import scala.jdk.CollectionConverters._
   * What the services of each kind ask of the one access rule: a level on a resource of their
   * own kind, who is a collaborator and who a passer-by, the rule as rows to join, the owner
   * whatever the access list says, a public resource listed once, who reaches a resource, a
-  * refusal as an answer, the resources of a repository, and the numbering of versions.
+  * refusal as an answer, the resources of a repository, the numbering of versions, and a
+  * computing unit's own rule on top of the one rule.
   */
 class ResourceKindsSpec
     extends AnyFlatSpec
@@ -445,5 +456,126 @@ class ResourceKindsSpec
       .orderBy(WORKFLOW_VERSION.VNO)
       .fetch(WORKFLOW_VERSION.VNO)
       .asScala shouldBe (1 to 4 * each).map(Integer.valueOf)
+  }
+
+  // --- computing units ---
+
+  private def unitOf(owner: User, createdIn: Option[Integer] = None): Integer =
+    ComputingUnits.create(
+      ctx,
+      owner.getUid,
+      s"${owner.getName}'s unit",
+      WorkflowComputingUnitTypeEnum.local,
+      "http://localhost:8085",
+      "{}",
+      createdIn
+    )
+
+  private def unitLevel(cuid: Integer, user: User, sharing: Boolean): AccessLevel =
+    ComputingUnits.levelOf(ctx, cuid, user.getUid, sharing)
+
+  "A computing unit" should "be its owner's, and what its access list gives others, while units are shared" in {
+    val cuid = unitOf(bob)
+    ResourceAccess.grant(ctx, cuid, alice.getUid, PrivilegeEnum.READ)
+    ResourceAccess.grant(ctx, cuid, carol.getUid, PrivilegeEnum.WRITE)
+    unitLevel(cuid, bob, sharing = true) shouldBe AccessLevel.Own
+    unitLevel(cuid, alice, sharing = true) shouldBe AccessLevel.Read
+    unitLevel(cuid, carol, sharing = true) shouldBe AccessLevel.Write
+    ResourceAccess.revoke(ctx, cuid, carol.getUid)
+    unitLevel(cuid, carol, sharing = true) shouldBe AccessLevel.None
+    ComputingUnits.levelOf(ctx, 987654, bob.getUid, sharing = true) shouldBe AccessLevel.None
+    // What the access-control service tells a unit each one may do, in the words of a list.
+    Seq(bob, alice, carol).map(unitLevel(cuid, _, sharing = true).privilege) shouldBe
+      Seq(PrivilegeEnum.WRITE, PrivilegeEnum.READ, PrivilegeEnum.NONE)
+  }
+
+  it should "be its owner's alone while units are not shared, whatever its access list says" in {
+    val cuid = unitOf(bob)
+    ResourceAccess.grant(ctx, cuid, alice.getUid, PrivilegeEnum.READ)
+    ResourceAccess.grant(ctx, cuid, carol.getUid, PrivilegeEnum.WRITE)
+    // A row for the owner does not lower them either way.
+    ResourceFixtures.share(ctx, cuid, bob.getUid, PrivilegeEnum.READ)
+    unitLevel(cuid, bob, sharing = false) shouldBe AccessLevel.Own
+    unitLevel(cuid, alice, sharing = false) shouldBe AccessLevel.None
+    unitLevel(cuid, carol, sharing = false) shouldBe AccessLevel.None
+    unitLevel(cuid, bob, sharing = true) shouldBe AccessLevel.Own
+  }
+
+  it should "reach whoever the conversation that made it is shared with, only while units are shared" in {
+    val chat = make(ResourceKindEnum.CONVERSATION, "chat", bob)
+    val cuid = unitOf(bob, createdIn = Some(chat))
+    ResourceAccess.grant(ctx, chat, alice.getUid, PrivilegeEnum.WRITE)
+    unitLevel(cuid, alice, sharing = true) shouldBe AccessLevel.Write
+    unitLevel(cuid, alice, sharing = false) shouldBe AccessLevel.None
+    ResourceAccess.revoke(ctx, chat, alice.getUid)
+    unitLevel(cuid, alice, sharing = true) shouldBe AccessLevel.None
+  }
+
+  it should "be no unit by the id of another kind, whoever owns what the id names" in {
+    val workflow = make(ResourceKindEnum.WORKFLOW, "w", bob, isPublic = true)
+    unitLevel(workflow, bob, sharing = true) shouldBe AccessLevel.None
+    unitLevel(workflow, alice, sharing = true) shouldBe AccessLevel.None
+    ComputingUnits.find(ctx, workflow) shouldBe None
+  }
+
+  "ComputingUnits.reached" should "be the units the rule gives a user, and only their own while units are not shared" in {
+    val bobs = unitOf(bob)
+    val alices = unitOf(alice)
+    ResourceAccess.grant(ctx, alices, bob.getUid, PrivilegeEnum.READ)
+    val chat = make(ResourceKindEnum.CONVERSATION, "chat", carol)
+    val carols = unitOf(carol, createdIn = Some(chat))
+    ResourceAccess.grant(ctx, chat, bob.getUid, PrivilegeEnum.WRITE)
+    unitOf(carol)
+    make(ResourceKindEnum.WORKFLOW, "bob's workflow", bob)
+
+    def reached(sharing: Boolean): Map[Integer, AccessLevel] =
+      ctx
+        .select(Reached.RID, Reached.LEVEL)
+        .from(ComputingUnits.reached(ctx, bob.getUid, sharing))
+        .fetch()
+        .asScala
+        .map(row => row.value1() -> AccessLevel.ofRank(row.value2().intValue))
+        .toMap
+
+    reached(sharing = true) shouldBe Map(
+      bobs -> AccessLevel.Own,
+      alices -> AccessLevel.Read,
+      carols -> AccessLevel.Write
+    )
+    reached(sharing = false) shouldBe Map(bobs -> AccessLevel.Own)
+  }
+
+  "ComputingUnits.create" should "make a unit's resource row and its own row with one id, which delete takes both of" in {
+    val workflow = make(ResourceKindEnum.WORKFLOW, "made first", bob)
+    val cuid = unitOf(bob)
+    // The ids of every kind are one sequence.
+    cuid should not be workflow
+    val resource = Resources.find(ctx, cuid).get
+    (resource.getKind, resource.getOwnerUid, resource.getCreatedBy, resource.getCreatedIn) shouldBe
+      ((ResourceKindEnum.COMPUTING_UNIT, bob.getUid, bob.getUid, null))
+    val unit = ComputingUnits.find(ctx, cuid).get
+    unit shouldBe ComputingUnitEntry(
+      cuid = cuid,
+      uid = bob.getUid,
+      name = "bob's unit",
+      creationTime = resource.getCreationTime,
+      `type` = WorkflowComputingUnitTypeEnum.local,
+      uri = "http://localhost:8085",
+      resource = "{}"
+    )
+    ctx.fetchCount(RESOURCE_ACCESS, RESOURCE_ACCESS.RID.eq(cuid)) shouldBe 0
+
+    ComputingUnits.delete(ctx, cuid)
+    Resources.find(ctx, cuid) shouldBe None
+    ctx.fetchExists(WORKFLOW_COMPUTING_UNIT, WORKFLOW_COMPUTING_UNIT.CUID.eq(cuid)) shouldBe false
+  }
+
+  it should "make nothing in a conversation its creator may not write in" in {
+    val chat = make(ResourceKindEnum.CONVERSATION, "chat", bob)
+    a[NotFoundException] should be thrownBy unitOf(alice, createdIn = Some(chat))
+    ResourceAccess.grant(ctx, chat, alice.getUid, PrivilegeEnum.READ)
+    a[ForbiddenException] should be thrownBy unitOf(alice, createdIn = Some(chat))
+    ctx.fetchCount(RESOURCE, RESOURCE.KIND.eq(ResourceKindEnum.COMPUTING_UNIT)) shouldBe 0
+    ctx.fetchCount(WORKFLOW_COMPUTING_UNIT) shouldBe 0
   }
 }

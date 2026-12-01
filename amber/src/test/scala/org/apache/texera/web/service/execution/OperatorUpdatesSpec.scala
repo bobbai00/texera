@@ -60,18 +60,14 @@ import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{
-  COMPUTING_UNIT_USER_ACCESS,
+  RESOURCE,
   RESOURCE_ACCESS,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
-import org.apache.texera.dao.jooq.generated.enums.{
-  PrivilegeEnum,
-  UserRoleEnum,
-  WorkflowComputingUnitTypeEnum
-}
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
   OperatorUpdateRequestBody
@@ -116,9 +112,8 @@ import scala.util.{Failure, Success, Try, Using}
   * reads the change the Dashboard hands the execution's computing unit, which here keeps what it
   * is handed and runs nothing ([[RecordingComputingUnits]]).
   *
-  * Users: `ownerUid` owns the workflow and the unit; `creatorUid` creates the executions, as a
-  * user who may only read the workflow and was given WRITE on the unit; `strangerUid` has no right
-  * to either.
+  * Users: `ownerUid` owns the workflow; `creatorUid` owns the unit and creates the executions,
+  * as a user who may only read the workflow; `strangerUid` has no right to either.
   */
 class OperatorUpdatesSpec
     extends AnyFlatSpec
@@ -172,21 +167,15 @@ class OperatorUpdatesSpec
     )
     grantWorkflowRead()
 
-    val unit = new WorkflowComputingUnit
-    unit.setCuid(unitCuid)
-    unit.setUid(ownerUid)
-    unit.setName(s"operator-updates-unit-$unitCuid")
-    unit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    unit.setType(WorkflowComputingUnitTypeEnum.local)
-    unit.setUri("local://test")
-    unit.setResource("{}")
-    new WorkflowComputingUnitDao(cfg).insert(unit)
-    getDSLContext
-      .insertInto(COMPUTING_UNIT_USER_ACCESS)
-      .set(COMPUTING_UNIT_USER_ACCESS.CUID, Integer.valueOf(unitCuid))
-      .set(COMPUTING_UNIT_USER_ACCESS.UID, Integer.valueOf(creatorUid))
-      .set(COMPUTING_UNIT_USER_ACCESS.PRIVILEGE, PrivilegeEnum.WRITE)
-      .execute()
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      Integer.valueOf(creatorUid),
+      s"operator-updates-unit-$unitCuid",
+      uri = "local://test",
+      resourceJson = "{}",
+      cuid = Integer.valueOf(unitCuid),
+      creationTime = new Timestamp(System.currentTimeMillis())
+    )
 
     // Executions created below take ids after the one inserted by hand. The table is qualified
     // from the generated metadata, as the connection's search_path does not hold texera_db.
@@ -214,15 +203,11 @@ class OperatorUpdatesSpec
       PrivilegeEnum.READ
     )
 
-  private def setUnitAccess(privilege: PrivilegeEnum): Unit =
+  private def setUnitOwner(uid: Int): Unit =
     getDSLContext
-      .update(COMPUTING_UNIT_USER_ACCESS)
-      .set(COMPUTING_UNIT_USER_ACCESS.PRIVILEGE, privilege)
-      .where(
-        COMPUTING_UNIT_USER_ACCESS.CUID
-          .eq(Integer.valueOf(unitCuid))
-          .and(COMPUTING_UNIT_USER_ACCESS.UID.eq(Integer.valueOf(creatorUid)))
-      )
+      .update(RESOURCE)
+      .set(RESOURCE.OWNER_UID, Integer.valueOf(uid))
+      .where(RESOURCE.RID.eq(Integer.valueOf(unitCuid)))
       .execute()
 
   /** Inserts execution `eid` of the workflow by the creator. */
@@ -1026,11 +1011,11 @@ class OperatorUpdatesSpec
 
   it should "refuse the creator once they may no longer run workflows on the unit" in {
     val execution = created()
-    setUnitAccess(PrivilegeEnum.READ)
+    setUnitOwner(ownerUid)
     try {
       refused(403)(post(execution.eid, limit("limit", 7))) shouldBe
         s"You may not run workflows on computing unit $unitCuid."
-    } finally setUnitAccess(PrivilegeEnum.WRITE)
+    } finally setUnitOwner(creatorUid)
   }
 
   it should "refuse an execution created for no computing unit" in {

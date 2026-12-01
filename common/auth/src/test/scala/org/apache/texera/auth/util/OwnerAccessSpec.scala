@@ -18,31 +18,10 @@
 package org.apache.texera.auth.util
 
 import jakarta.ws.rs.ForbiddenException
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class OwnerAccessSpec extends AnyFlatSpec with Matchers {
-
-  "privilege" should "give the owner WRITE whatever they were granted" in {
-    OwnerAccess.privilege(isOwner = true, PrivilegeEnum.READ) shouldBe PrivilegeEnum.WRITE
-    OwnerAccess.privilege(isOwner = true, null) shouldBe PrivilegeEnum.WRITE
-  }
-
-  it should "give anyone else their grant, or NONE without one" in {
-    OwnerAccess.privilege(isOwner = false, PrivilegeEnum.READ) shouldBe PrivilegeEnum.READ
-    OwnerAccess.privilege(isOwner = false, null) shouldBe PrivilegeEnum.NONE
-  }
-
-  it should "not look up the grant for the owner" in {
-    var lookups = 0
-    def lookup(): PrivilegeEnum = { lookups += 1; PrivilegeEnum.READ }
-
-    OwnerAccess.privilege(isOwner = true, lookup())
-    lookups shouldBe 0
-    OwnerAccess.privilege(isOwner = false, lookup())
-    lookups shouldBe 1
-  }
 
   "requireNotOwner" should "refuse a change to the owner's access with a 403" in {
     val ex = intercept[ForbiddenException](OwnerAccess.requireNotOwner(isOwner = true))
