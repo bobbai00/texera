@@ -241,6 +241,10 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
       .last()
       .click({ timeout: 30_000 });
     await expect(hers.editor.execution.getByTitle("Visualization")).toBeVisible({ timeout: 30_000 });
+    // The chart was drawn: one that could not be is a page that says it is not available, and why.
+    await expect(hers.editor.execution.frameLocator('iframe[title="Visualization"]').locator("body")).not.toContainText(
+      "not available"
+    );
 
     // She adds an operator: it arrives on his canvas, and the workflow that is saved has it.
     await hers.editor.addOperator("Limit");
