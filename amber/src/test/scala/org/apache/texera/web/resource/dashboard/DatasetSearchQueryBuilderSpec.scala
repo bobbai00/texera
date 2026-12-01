@@ -19,12 +19,13 @@
 
 package org.apache.texera.web.resource.dashboard
 
-import com.sun.net.httpserver.{HttpExchange, HttpServer}
-import org.apache.texera.common.config.StorageConfig
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.auth.SessionUser
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{DatasetDao, DatasetUserAccessDao, UserDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{Dataset, DatasetUserAccess, User}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.AccessLevel
 import org.apache.texera.web.resource.dashboard.DashboardResource.{
   DashboardClickableFileEntry,
   SearchQueryParams
@@ -34,10 +35,6 @@ import org.scalatest.{BeforeAndAfterAll, OptionValues}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import java.io.IOException
-import java.net.{InetSocketAddress, URI}
-import java.nio.charset.StandardCharsets.UTF_8
-import java.util.concurrent.{ExecutorService, Executors}
 import scala.jdk.CollectionConverters._
 
 /**
@@ -47,32 +44,37 @@ import scala.jdk.CollectionConverters._
   * == Part 1: which datasets a caller may see ==
   *
   * Every member of the builder is `override protected`, so the query side is reachable only through
-  * the trait's `final constructQuery`, and what it returns can be rendered to SQL and inspected
-  * without executing it — those are assertions about the query's *shape*. Three branches decide
-  * visibility and nothing else tests them:
+  * the trait's `final constructQuery`. Who is listed a dataset is not the builder's to decide: a
+  * dataset is a resource, and the builder joins the rows the one access rule gives the caller
+  * (`ResourceAccess.reached`, tested where it is defined). What is the builder's, and nothing else
+  * tests, is that it asks the rule the right question:
   *
-  *   - the join predicate `.and(if (uid == null) DSL.falseCondition() else DATASET_USER_ACCESS.UID.eq(uid))`,
-  *     which scopes the grant rows to the caller. Without the `eq(uid)` the `UID.isNotNull` check
-  *     below matches *anyone's* grant row, which is a complete sharing bypass;
-  *   - the anonymous arm, which must restrict to public datasets and nothing else;
-  *   - `includePublic == false`, which must return only explicitly-granted datasets and must not
-  *     leak public ones in.
+  *   - for the caller and nobody else. Asked for no one, or for someone else, the rule's rows carry
+  *     another user's share: a complete sharing bypass;
+  *   - with every public dataset for a caller who is not signed in, and nothing else;
+  *   - without the public datasets when `includePublic` is false, so that a caller's own list does
+  *     not fill with everyone's.
+  *
+  * Those are asked of the database: the rows a query returns say who is listed what, which the
+  * text of the query does not. The filters, the projection and the joins are assertions about the
+  * query's *shape*: it is rendered to SQL and inspected without executing it.
   *
   * == Part 2: what a row becomes ==
   *
   * `toEntryImpl` is `override protected` here (the workflow and project siblings widen theirs to
   * `override def`), so it is not directly callable. The route in is the trait's public `toEntry`,
   * which first runs `UnifiedResourceSchema.translateRecord` — so the record handed to it must carry
-  * the *aliased* select fields, not raw `DATASET.*` fields. Rather than hand-build that record,
-  * these tests fetch the builder's own query and pass a real row, which is exactly what
+  * the *aliased* select fields, not raw `DATASET.*` or `RESOURCE.*` fields. Rather than hand-build
+  * that record, these tests fetch the builder's own query and pass a real row, which is exactly what
   * `DashboardResource.searchAllResources` does.
   *
   * A record permutation is invisible from this end. `translateRecord` writes each aliased value back
   * to the very column the schema paired it with (`UnifiedResourceSchema:174`), so ANY swap of two
   * same-typed schema assignments — `name`/`description`, `is_public`/`is_downloadable`,
   * `did`/`ownerId` — cancels out exactly and produces a byte-identical entry. What the entry-level
-  * column assertions below really pin is that each slot still references *some* `DATASET` column
-  * (wire a slot to a literal and `translateRecord` drops the field, so the value reads back null).
+  * column assertions below really pin is that each slot still references *some* column of the
+  * dataset or of its resource row (wire a slot to a literal and `translateRecord` drops the field,
+  * so the value reads back null).
   * The projections are pinned where a permutation is actually visible: the SQL-shape test
   * "project every dataset column under the alias its schema slot names".
   *
@@ -106,10 +108,10 @@ import scala.jdk.CollectionConverters._
   *     as `io.lakefs.clients.sdk.ApiException` (`ApiClient` wraps `IOException` in one, and non-2xx
   *     throws one directly), so that test behaves identically whether the stub bound or not.
   *
-  * The stub is ~50 lines duplicated in spirit from
-  * `common/workflow-core/.../LakeFSStorageClientSpec`. It cannot be shared: `build.sbt` gives
-  * `WorkflowExecutionService` a test->test dependency on `DAO` and `Auth` only, so workflow-core's
-  * test tree is not on this module's test classpath.
+  * The stub is `LakeFSRepositoryStub`, which the model's spec shares. It is duplicated in spirit
+  * from `common/workflow-core/.../LakeFSStorageClientSpec` and cannot be shared with it:
+  * `build.sbt` gives `WorkflowExecutionService` a test->test dependency on `DAO` and `Auth` only, so
+  * workflow-core's test tree is not on this module's test classpath.
   *
   * The keyword tests RENDER a full-text predicate (they do not fetch one), and rendering reads the
   * JVM-global `FulltextSearchQueryUtils.usePgroonga`: the `pgroonga_condition(...)` arm while it
@@ -150,9 +152,6 @@ import scala.jdk.CollectionConverters._
   *     it has zero call sites and the method is `protected`.
   *   - the `LazyLogging` `logger` lazy-val bitmap on the `object` line, and scala-logging's
   *     `if (underlying.isErrorEnabled)` guard around `logger.error`. Only the enabled arm ever runs.
-  *   - three of the six branch arms of `dataset.getOwnerUid == uid` (JaCoCo reports cb=3, mb=3).
-  *     They are the null-safe boxed-`Integer` equality's null checks, and they describe a null
-  *     `owner_uid` — a state `INT NOT NULL` plus an FK to `"user"(uid)` forbids.
   *   - `class DatasetSearchQueryBuilder {}` at the bottom of the file: a vestigial empty class with
   *     zero references repo-wide. It should be deleted, not instantiated by a test.
   *
@@ -168,18 +167,22 @@ class DatasetSearchQueryBuilderSpec
     with BeforeAndAfterAll
     with MockTexeraDB {
 
+  // A signed-in caller who owns nothing and with whom nothing is shared.
   private val uid: Integer = Integer.valueOf(42)
 
   // Owner and a second signed-in caller. Both are outside java.lang.Integer's cache (-128..127) so
-  // that `dataset.getOwnerUid == uid` cannot pass by reference identity.
+  // that no comparison of their ids can pass by reference identity.
   private val ownerUid: Integer = Integer.valueOf(9101)
   private val otherUid: Integer = Integer.valueOf(9102)
 
   private val sizedDid: Integer = Integer.valueOf(9001)
   private val goneDid: Integer = Integer.valueOf(9002)
 
-  /** Every dataset `beforeAll` seeds, so row-count assertions do not hard-code the fixture size. */
-  private val seededDids: Seq[Integer] = Seq(sizedDid, goneDid)
+  // The owner's private dataset, shared with `otherUid` at READ and with nobody else.
+  private val privateDid: Integer = Integer.valueOf(9003)
+
+  /** Every public dataset `beforeAll` seeds, so row-count assertions do not hard-code the fixture size. */
+  private val publicDids: Seq[Integer] = Seq(sizedDid, goneDid)
 
   private val sizedRepo = "texera-ds-sized"
   private val goneRepo = "texera-ds-gone"
@@ -188,69 +191,19 @@ class DatasetSearchQueryBuilderSpec
   // lakeFS loopback stub, bound at the endpoint the config already names (see the class comment).
   // ---------------------------------------------------------------------------------------------
 
-  private val lakefsUri = new URI(StorageConfig.lakefsEndpoint)
+  /**
+    * Two objects, 10 + 32 bytes, so the size the entry carries is a value nothing else produces.
+    * Every other repository — `goneRepo` included — is one lakeFS does not have.
+    */
+  private val lakefs = new LakeFSRepositoryStub(Map(sizedRepo -> Seq(10L, 32L)))
 
-  // Normalised, because the handler paths below are matched by exact equality and
-  // StorageConfig.lakefsEndpoint is a `var` that tests are expected to override. A configured
-  // ".../api/v1/" would otherwise yield "/api/v1//repositories/..." here, match nothing, and make
-  // the requireStub()-guarded tests FAIL on a 404 rather than cancel -- the one failure mode the
-  // class comment promises they will not have.
-  private val apiPrefix = lakefsUri.getPath.stripSuffix("/")
-
-  private val commitId = "c0ffee"
-
-  private val commitListJson =
-    s"""{"pagination":{"has_more":false,"next_offset":"","results":1,"max_per_page":1000},
-       |"results":[{"id":"$commitId","parents":[],"committer":"tester","message":"m",
-       |"creation_date":1700000000,"meta_range_id":"mr"}]}""".stripMargin
-
-  private def objectStats(path: String, sizeBytes: Long): String =
-    s"""{"path":"$path","path_type":"object","physical_address":"s3://bucket/$path",
-       |"checksum":"chk","mtime":1700000000,"size_bytes":$sizeBytes}""".stripMargin
-
-  /** Two objects, 10 + 32 bytes, so the size the entry carries is a value nothing else produces. */
-  private val objectPageJson = {
-    val objects = Seq(objectStats("small.csv", 10L), objectStats("large.csv", 32L)).mkString(",")
-    s"""{"pagination":{"has_more":false,"next_offset":"","results":2,"max_per_page":1000},
-       |"results":[$objects]}""".stripMargin
-  }
-
-  private var server: HttpServer = _
-  private var serverPool: ExecutorService = _
-  private var stubBound: Boolean = false
-
-  private def respond(exchange: HttpExchange, status: Int, body: String): Unit = {
-    val bytes = body.getBytes(UTF_8)
-    exchange.getResponseHeaders.set("Content-Type", "application/json")
-    exchange.sendResponseHeaders(status, bytes.length.toLong)
-    exchange.getResponseBody.write(bytes)
-  }
-
-  private def handle(exchange: HttpExchange): Unit =
-    try {
-      exchange.getRequestBody.readAllBytes()
-      exchange.getRequestURI.getPath match {
-        case p if p == s"$apiPrefix/repositories/$sizedRepo/refs/main/commits" =>
-          respond(exchange, 200, commitListJson)
-        case p if p == s"$apiPrefix/repositories/$sizedRepo/refs/$commitId/objects/ls" =>
-          respond(exchange, 200, objectPageJson)
-        case _ =>
-          // Everything else — including `goneRepo` — is a repository lakeFS does not have.
-          respond(exchange, 404, """{"message":"repository not found"}""")
-      }
-    } finally exchange.close()
+  private def stubBound: Boolean = lakefs.bound
 
   /**
     * Tests that need `retrieveRepositorySize` to *succeed* can only run if the stub owns the
     * configured port. Cancelling is the documented environmental skip; it is not a failure.
     */
-  private def requireStub(): Unit =
-    if (!stubBound) {
-      cancel(
-        s"another process holds ${lakefsUri.getHost}:${lakefsUri.getPort}, " +
-          s"the endpoint StorageConfig.lakefsEndpoint names; cannot serve a lakeFS size here"
-      )
-    }
+  private def requireStub(): Unit = lakefs.requireBound()
 
   // ---------------------------------------------------------------------------------------------
   // Fixture
@@ -265,31 +218,24 @@ class DatasetSearchQueryBuilderSpec
     user
   }
 
-  private def dataset(
+  private def seedDataset(
       did: Integer,
       name: String,
       repositoryName: String,
-      isDownloadable: Boolean
-  ): Dataset = {
-    val d = new Dataset
-    d.setDid(did)
-    d.setOwnerUid(ownerUid)
-    d.setName(name)
-    d.setRepositoryName(repositoryName)
-    d.setIsPublic(true)
-    d.setIsDownloadable(java.lang.Boolean.valueOf(isDownloadable))
-    d.setDescription(s"description of $name")
-    d.setCoverImage(s"$name.png")
-    d
-  }
-
-  private def grant(did: Integer, u: Integer, privilege: PrivilegeEnum): DatasetUserAccess = {
-    val access = new DatasetUserAccess
-    access.setDid(did)
-    access.setUid(u)
-    access.setPrivilege(privilege)
-    access
-  }
+      isDownloadable: Boolean,
+      isPublic: Boolean = true
+  ): Unit =
+    ResourceFixtures.dataset(
+      getDSLContext,
+      ownerUid,
+      name,
+      description = s"description of $name",
+      isPublic = isPublic,
+      isDownloadable = isDownloadable,
+      repositoryName = repositoryName,
+      did = did,
+      coverImage = s"$name.png"
+    )
 
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
@@ -297,43 +243,29 @@ class DatasetSearchQueryBuilderSpec
     val cfg = getDSLContext.configuration()
     new UserDao(cfg)
       .insert(user(ownerUid, "dataset_search_owner"), user(otherUid, "dataset_search_other"))
-    new DatasetDao(cfg).insert(
-      dataset(sizedDid, "sized_dataset", sizedRepo, isDownloadable = false),
-      dataset(goneDid, "gone_dataset", goneRepo, isDownloadable = true)
-    )
-    // Only the owner holds an explicit grant; `otherUid` sees the dataset purely because it is
-    // public, which is what drives the PrivilegeEnum.NONE fallback.
-    new DatasetUserAccessDao(cfg).insert(grant(sizedDid, ownerUid, PrivilegeEnum.WRITE))
+    // The two public datasets are shared with nobody: `otherUid` sees them purely because they
+    // are public, which is what READ and no more comes from.
+    seedDataset(sizedDid, "sized_dataset", sizedRepo, isDownloadable = false)
+    seedDataset(goneDid, "gone_dataset", goneRepo, isDownloadable = true)
+    seedDataset(privateDid, "private_dataset", "texera-ds-private", isDownloadable = true, false)
+    ResourceFixtures.share(getDSLContext, privateDid, otherUid, PrivilegeEnum.READ)
 
-    try {
-      server = HttpServer.create(new InetSocketAddress(lakefsUri.getHost, lakefsUri.getPort), 0)
-      server.createContext("/", (exchange: HttpExchange) => handle(exchange))
-      serverPool = Executors.newFixedThreadPool(2)
-      server.setExecutor(serverPool)
-      server.start()
-      stubBound = true
-    } catch {
-      case _: IOException => stubBound = false
-    }
+    lakefs.start()
   }
 
   override protected def afterAll(): Unit = {
-    try {
-      if (server != null) server.stop(0)
-      if (serverPool != null) serverPool.shutdownNow()
-    } finally shutdownDB()
+    try lakefs.stop()
+    finally shutdownDB()
   }
 
-  /** Runs `body` with the owner's own grant row replaced by `privilege`, or removed, then restores it. */
-  private def withOwnerRow(privilege: Option[PrivilegeEnum])(body: => Unit): Unit = {
-    val dao = new DatasetUserAccessDao(getDSLContext.configuration())
-    dao.delete(grant(sizedDid, ownerUid, PrivilegeEnum.WRITE))
-    privilege.foreach(p => dao.insert(grant(sizedDid, ownerUid, p)))
+  /** Evaluates `body` with `u` on the access list of dataset `did` at `privilege`, then takes them off it. */
+  private def withShare(did: Integer, u: Integer, privilege: PrivilegeEnum)(body: => Unit): Unit = {
+    ResourceFixtures.share(getDSLContext, did, u, privilege)
     try body
-    finally {
-      privilege.foreach(p => dao.delete(grant(sizedDid, ownerUid, p)))
-      dao.insert(grant(sizedDid, ownerUid, PrivilegeEnum.WRITE))
-    }
+    finally getDSLContext
+      .deleteFrom(RESOURCE_ACCESS)
+      .where(RESOURCE_ACCESS.RID.eq(did).and(RESOURCE_ACCESS.UID.eq(u)))
+      .execute()
   }
 
   private def params(keywords: String*): SearchQueryParams =
@@ -341,7 +273,8 @@ class DatasetSearchQueryBuilderSpec
 
   /**
     * The query rendered with its bind values inlined, lower-cased and with the identifier quoting
-    * stripped, so assertions read as `dataset.is_public` rather than `"texera_db"."dataset"."is_public"`.
+    * stripped, so assertions read as `resource.is_public` rather than
+    * `"texera_db"."resource"."is_public"`.
     */
   private def sqlFor(
       callerUid: Integer,
@@ -364,61 +297,131 @@ class DatasetSearchQueryBuilderSpec
   private def entryFor(callerUid: Integer, did: Integer): DashboardClickableFileEntry =
     DatasetSearchQueryBuilder.toEntry(callerUid, rowFor(callerUid, did))
 
+  /** The datasets a search lists `callerUid`, each with the level the caller is listed it at. */
+  private def listedFor(callerUid: Integer, includePublic: Boolean): Map[Integer, AccessLevel] =
+    DatasetSearchQueryBuilder
+      .constructQuery(callerUid, params(), includePublic)
+      .fetch()
+      .asScala
+      .map(row =>
+        row.get("versioned_resource_id", classOf[Integer]) ->
+          AccessLevel.ofRank(row.get("access_level", classOf[Integer]).intValue)
+      )
+      .toMap
+
   // ---------------------------------------------------------------------------------------------
   // constructQuery: access control
   // ---------------------------------------------------------------------------------------------
 
   "an anonymous search" should "be restricted to public datasets" in {
-    val sql = sqlFor(null, includePublic = true)
-
-    sql should include("dataset.is_public = true")
-    sql should not include "dataset_user_access.uid is not null"
+    // The private dataset is shared with a user, and with no one who is not signed in.
+    listedFor(null, includePublic = true).keySet shouldBe publicDids.toSet
   }
 
   it should "match no grant rows at all" in {
-    // The join is still written, but its predicate is a constant false, so an anonymous caller can
-    // never pick up somebody else's access row.
-    val sql = sqlFor(null, includePublic = true)
-
-    sql should include("false")
-    sql should not include "dataset_user_access.uid = "
+    // An anonymous caller can never pick up somebody else's access row: a public dataset that is
+    // shared with a user at WRITE is theirs to read and no more.
+    withShare(goneDid, otherUid, PrivilegeEnum.WRITE) {
+      listedFor(otherUid, includePublic = true)(goneDid) shouldBe AccessLevel.Write
+      listedFor(null, includePublic = true) shouldBe
+        Map(sizedDid -> AccessLevel.Read, goneDid -> AccessLevel.Read)
+    }
   }
 
   it should "ignore includePublic, which only applies to a signed-in caller" in {
     sqlFor(null, includePublic = true) shouldBe sqlFor(null, includePublic = false)
+    listedFor(null, includePublic = false).keySet shouldBe publicDids.toSet
   }
 
   "a signed-in search" should "scope the grant join to that caller" in {
-    // Without this predicate the `uid is not null` test below is satisfied by ANY user's grant row,
-    // which would hand the caller every shared dataset in the system.
-    val sql = sqlFor(uid, includePublic = false)
+    // Asked for anyone else, or for no one, the access rule's rows would carry ANY user's share
+    // row, which would hand the caller every shared dataset in the system.
+    listedFor(otherUid, includePublic = false) shouldBe Map(privateDid -> AccessLevel.Read)
+    listedFor(uid, includePublic = false) shouldBe empty
 
-    sql should include(s"dataset_user_access.uid = $uid")
+    // The rule's rows are joined on the dataset's id, and are those of the caller.
+    val sql = sqlFor(uid, includePublic = false)
+    sql should include("as reached on reached.rid = texera_db.dataset.did")
+    sql should include(s"a.uid = $uid")
+    sql should include(s"r.owner_uid = $uid")
   }
 
   it should "return only explicitly granted datasets when public ones are excluded" in {
-    val sql = sqlFor(uid, includePublic = false)
-
-    sql should include("dataset_user_access.uid is not null")
-    sql should not include "is_public = true"
+    // Both public datasets exist and neither leaks into a list that did not ask for them.
+    listedFor(otherUid, includePublic = false).keySet shouldBe Set(privateDid)
+    listedFor(uid, includePublic = false) shouldBe empty
   }
 
   it should "still return the caller's own dataset when they have no grant row" in {
-    withOwnerRow(None) {
-      val p = SearchQueryParams(datasetIds = List(sizedDid).asJava)
-      DatasetSearchQueryBuilder
-        .constructQuery(ownerUid, p, includePublic = false)
-        .fetch()
-        .size() shouldBe 1
-    }
+    // An owner has none: owning the dataset is the access.
+    getDSLContext.fetchCount(RESOURCE_ACCESS, RESOURCE_ACCESS.UID.eq(ownerUid)) shouldBe 0
+
+    val p = SearchQueryParams(datasetIds = List(sizedDid).asJava)
+    DatasetSearchQueryBuilder
+      .constructQuery(ownerUid, p, includePublic = false)
+      .fetch()
+      .size() shouldBe 1
+    listedFor(ownerUid, includePublic = false) shouldBe
+      Map(sizedDid -> AccessLevel.Own, goneDid -> AccessLevel.Own, privateDid -> AccessLevel.Own)
   }
 
   it should "add public datasets to the granted ones when they are included" in {
-    val sql = sqlFor(uid, includePublic = true)
+    listedFor(otherUid, includePublic = true) shouldBe Map(
+      privateDid -> AccessLevel.Read,
+      sizedDid -> AccessLevel.Read,
+      goneDid -> AccessLevel.Read
+    )
+    // A caller with nothing of their own is listed the public ones, and the private one stays out.
+    listedFor(uid, includePublic = true).keySet shouldBe publicDids.toSet
+  }
 
-    sql should include("dataset.is_public = true")
-    sql should include("dataset_user_access.uid is not null")
-    sql should include(" or ")
+  it should "find a dataset made in a conversation that is shared with the caller, until the share is revoked" in {
+    val chat = ResourceFixtures.conversation(getDSLContext, ownerUid)
+    val made = ResourceFixtures.dataset(
+      getDSLContext,
+      ownerUid,
+      "made_in_a_chat",
+      repositoryName = sizedRepo,
+      createdIn = chat
+    )
+    try {
+      listedFor(otherUid, includePublic = false).keySet shouldBe Set(privateDid)
+
+      // The conversation is shared with the caller at WRITE, and so is what it made.
+      ResourceFixtures.share(getDSLContext, chat, otherUid, PrivilegeEnum.WRITE)
+      listedFor(otherUid, includePublic = false) shouldBe
+        Map(privateDid -> AccessLevel.Read, made -> AccessLevel.Write)
+
+      if (stubBound) {
+        // The dashboard's search itself: the entry says what the conversation gives the caller.
+        val other = new SessionUser(user(otherUid, "dataset_search_other"))
+        val found = DashboardResource
+          .searchAllResources(other, SearchQueryParams(resourceType = "dataset"))
+          .results
+          .flatMap(_.dataset)
+          .find(_.dataset.did == made)
+          .value
+        found.accessPrivilege shouldBe PrivilegeEnum.WRITE
+        found.isOwner shouldBe false
+        found.ownerEmail shouldBe "dataset_search_owner@mail.com"
+      }
+
+      getDSLContext
+        .deleteFrom(RESOURCE_ACCESS)
+        .where(RESOURCE_ACCESS.RID.eq(chat).and(RESOURCE_ACCESS.UID.eq(otherUid)))
+        .execute()
+      listedFor(otherUid, includePublic = false).keySet shouldBe Set(privateDid)
+      if (stubBound) {
+        val other = new SessionUser(user(otherUid, "dataset_search_other"))
+        DashboardResource
+          .searchAllResources(other, SearchQueryParams(resourceType = "dataset"))
+          .results
+          .flatMap(_.dataset)
+          .map(_.dataset.did) should not contain made
+      }
+    } finally {
+      getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.in(made, chat)).execute()
+    }
   }
 
   "the keyword filter" should "split on every character the full-text engine reserves" in {
@@ -457,8 +460,9 @@ class DatasetSearchQueryBuilderSpec
     // FulltextSearchQueryUtils:49-51, before the `if (usePgroonga)`, so both arms render it.
     val sql = sqlFor(uid, includePublic = true, params("alpha"))
 
-    sql should include("coalesce(texera_db.dataset.name, '')")
-    sql should include("coalesce(texera_db.dataset.description, '')")
+    // Both are the columns of the dataset's resource row, which one full-text index holds.
+    sql should include("coalesce(texera_db.resource.name, '')")
+    sql should include("coalesce(texera_db.resource.description, '')")
   }
 
   "the where clause" should "AND its date, id and keyword filters together" in {
@@ -479,7 +483,7 @@ class DatasetSearchQueryBuilderSpec
     // in the suite passes a date, so without this the whole `getDateFilter` call is inert: it is
     // satisfied by the modified-date params, or by the two arguments swapped.
     sql should include(
-      "texera_db.dataset.creation_time between timestamp '2020-01-01 00:00:00.0' " +
+      "texera_db.resource.creation_time between timestamp '2020-01-01 00:00:00.0' " +
         "and timestamp '2020-12-31 23:59:59.999'"
     )
     // ... AND the dataset-id filter ...
@@ -527,8 +531,9 @@ class DatasetSearchQueryBuilderSpec
 
   it should "tag its rows as datasets" in {
     // DashboardResource dispatches on this literal with no default branch, so a change here is a
-    // MatchError at fetch time rather than a compile error.
-    sqlFor(uid, includePublic = true) should include("'dataset'")
+    // MatchError at fetch time rather than a compile error. With its alias: the kind the access
+    // rule is asked about renders as the same word.
+    sqlFor(uid, includePublic = true) should include("'dataset' as resourcetype")
   }
 
   it should "project every dataset column under the alias its schema slot names" in {
@@ -549,23 +554,26 @@ class DatasetSearchQueryBuilderSpec
     // because the schema slot is what a copy-paste between builders gets wrong.
     val sql = sqlFor(uid, includePublic = true)
 
-    sql should include("dataset.name as resourcename")
-    sql should include("dataset.description as resourcedescription")
-    sql should include("dataset.creation_time as resourcecreationtime")
-    sql should include("dataset.owner_uid as resourceownerid")
+    // What every resource shares comes from the dataset's resource row.
+    sql should include("texera_db.resource.name as resourcename")
+    sql should include("texera_db.resource.description as resourcedescription")
+    sql should include("texera_db.resource.creation_time as resourcecreationtime")
+    sql should include("texera_db.resource.owner_uid as resourceownerid")
     sql should include("dataset.repository_name as repository_name")
-    // The id/publicity/privilege/cover slots are shared with the other versioned resources,
-    // so their aliases are resource-neutral while the columns feeding them are the dataset's.
+    // The id/publicity/cover slots are shared with the other versioned resources, so their
+    // aliases are resource-neutral while the columns feeding them are the dataset's.
     sql should include("dataset.did as versioned_resource_id")
-    sql should include("dataset.is_public as is_versioned_resource_public")
+    sql should include("texera_db.resource.is_public as is_versioned_resource_public")
     sql should include("dataset.is_downloadable as is_versioned_resource_downloadable")
-    sql should include("dataset_user_access.privilege as user_versioned_resource_access")
     sql should include("dataset.cover_image as versioned_resource_cover_image")
-    // The one projected column that is not a DATASET column, and the one this schema used to leave
-    // at its `DSL.inline("")` default. It gets an assertion of its own rather than trusting the
-    // entry-level test because it is now the base class's slot, not this builder's: dropping it from
-    // `VersionedResourceSearchQueryBuilder` renders `'' as email` for every versioned resource, and
-    // this names the missing slot instead of surfacing as a null three layers downstream.
+    // What the caller may do with it is the level the access rule gives them.
+    sql should include("reached.level as access_level")
+    // The one projected column that is neither the dataset's nor its resource row's, and the one
+    // this schema used to leave at its `DSL.inline("")` default. It gets an assertion of its own
+    // rather than trusting the entry-level test because it is now the base class's slot, not this
+    // builder's: dropping it from `VersionedResourceSearchQueryBuilder` renders `'' as email` for
+    // every versioned resource, and this names the missing slot instead of surfacing as a null
+    // three layers downstream.
     sql should include("user.email as email")
   }
 
@@ -583,11 +591,12 @@ class DatasetSearchQueryBuilderSpec
     val union = WorkflowSearchQueryBuilder
       .constructQuery(uid, params(), includePublic = true)
       .unionAll(DatasetSearchQueryBuilder.constructQuery(uid, params(), includePublic = true))
+      .unionAll(ModelSearchQueryBuilder.constructQuery(uid, params(), includePublic = true))
 
-    // Both seeded datasets are public, so both reach `uid`; no workflow rows are seeded. Derived
-    // from the fixture rather than hard-coded, since the count is incidental — that Postgres
-    // accepts the union at all is what is under test.
-    getDSLContext.fetch(union).size() shouldBe seededDids.size
+    // The seeded public datasets reach `uid`, and the private one does not; no workflow or model
+    // rows are seeded. Derived from the fixture rather than hard-coded, since the count is
+    // incidental — that Postgres accepts the union at all is what is under test.
+    getDSLContext.fetch(union).size() shouldBe publicDids.size
   }
 
   it should "join the owner row on the dataset's owner" in {
@@ -595,12 +604,12 @@ class DatasetSearchQueryBuilderSpec
     // tests below now see the
     // value, so they would fail on a join dropped altogether — but not on a join RE-AIMED at a
     // same-typed column, because every seeded dataset shares one owner. Pinning the predicate is
-    // what separates `USER.UID.eq(DATASET.OWNER_UID)` from `eq(DATASET_USER_ACCESS.UID)`, which
+    // what separates `USER.UID.eq(RESOURCE.OWNER_UID)` from a join on the caller's id, which
     // would report the *caller's* email as the owner's on every shared dataset.
     val sql = sqlFor(uid, includePublic = true)
 
     sql should include("left outer join texera_db.user on texera_db.user.uid = ")
-    sql should include("texera_db.user.uid = texera_db.dataset.owner_uid")
+    sql should include("texera_db.user.uid = texera_db.resource.owner_uid")
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -614,20 +623,20 @@ class DatasetSearchQueryBuilderSpec
     entry should not be null
 
     val dd = entry.dataset.value
-    dd.dataset.getDid shouldBe sizedDid
-    dd.dataset.getOwnerUid shouldBe ownerUid
-    dd.dataset.getName shouldBe "sized_dataset"
-    dd.dataset.getDescription shouldBe "description of sized_dataset"
-    dd.dataset.getRepositoryName shouldBe sizedRepo
-    dd.dataset.getIsPublic shouldBe true
+    dd.dataset.did shouldBe sizedDid
+    dd.dataset.ownerUid shouldBe ownerUid
+    dd.dataset.name shouldBe "sized_dataset"
+    dd.dataset.description shouldBe "description of sized_dataset"
+    dd.dataset.repositoryName shouldBe sizedRepo
+    dd.dataset.isPublic shouldBe true
     // The fixture flips this away from the column default, so a slot wired to a literal (rather
     // than to a DATASET column) reads back as null here rather than accidentally matching. What it
     // cannot see is a swap with `is_public`: see the projection test for why, and for where that is
     // pinned instead.
-    dd.dataset.getIsDownloadable shouldBe false
-    dd.dataset.getCoverImage shouldBe "sized_dataset.png"
+    dd.dataset.isDownloadable shouldBe false
+    dd.dataset.coverImage shouldBe "sized_dataset.png"
     // DDL-defaulted, so this is null only if the schema stops projecting the column at all.
-    dd.dataset.getCreationTime should not be null
+    dd.dataset.creationTime should not be null
     // 10 + 32 across the newest commit's two objects. This is the number the dashboard shows.
     dd.size shouldBe 42L
   }
@@ -664,20 +673,30 @@ class DatasetSearchQueryBuilderSpec
     entryFor(null, sizedDid).dataset.value.isOwner shouldBe false
   }
 
-  it should "report the granted privilege, and fall back to NONE with no grant row" in {
+  it should "report the caller's standing: WRITE for the owner, what a share gives, READ for a public dataset" in {
     requireStub()
 
     entryFor(ownerUid, sizedDid).dataset.value.accessPrivilege shouldBe PrivilegeEnum.WRITE
-    // `otherUid` has no dataset_user_access row: the left join yields null, and null must read as
-    // NONE rather than propagate to the client as a missing privilege.
-    entryFor(otherUid, sizedDid).dataset.value.accessPrivilege shouldBe PrivilegeEnum.NONE
+    // `otherUid` is on no access list of this dataset. They read it because it is public, and
+    // that is the standing the entry reports: READ, and never a missing privilege.
+    entryFor(otherUid, sizedDid).dataset.value.accessPrivilege shouldBe PrivilegeEnum.READ
+    entryFor(null, sizedDid).dataset.value.accessPrivilege shouldBe PrivilegeEnum.READ
+    // Shared with them at WRITE, they may write it, and are still not its owner.
+    withShare(sizedDid, otherUid, PrivilegeEnum.WRITE) {
+      val shared = entryFor(otherUid, sizedDid).dataset.value
+      shared.accessPrivilege shouldBe PrivilegeEnum.WRITE
+      shared.isOwner shouldBe false
+    }
   }
 
   it should "report WRITE for the owner even when their own grant row says READ" in {
     requireStub()
 
-    withOwnerRow(Some(PrivilegeEnum.READ)) {
-      entryFor(ownerUid, sizedDid).dataset.value.accessPrivilege shouldBe PrivilegeEnum.WRITE
+    // No request makes such a row; were one there, the owner would own the dataset all the same.
+    withShare(sizedDid, ownerUid, PrivilegeEnum.READ) {
+      val owned = entryFor(ownerUid, sizedDid).dataset.value
+      owned.accessPrivilege shouldBe PrivilegeEnum.WRITE
+      owned.isOwner shouldBe true
     }
   }
 
@@ -689,7 +708,7 @@ class DatasetSearchQueryBuilderSpec
     //
     // `resourceType` here has the production constant on the right-hand side, so retargeting the
     // constant's *value* moves both sides together; the inlined-literal assertion in
-    // "tag its rows as datasets" is what actually pins the value. The `getDid` check below is an
+    // "tag its rows as datasets" is what actually pins the value. The `did` check below is an
     // identity check on the payload — that the entry carries the row it was built from — and is
     // redundant with the column test rather than newly discriminating.
     requireStub()
@@ -697,7 +716,7 @@ class DatasetSearchQueryBuilderSpec
     val entry = entryFor(ownerUid, sizedDid)
     entry.resourceType shouldBe SearchQueryBuilder.DATASET_RESOURCE_TYPE
     entry.dataset should be(defined)
-    entry.dataset.value.dataset.getDid shouldBe sizedDid
+    entry.dataset.value.dataset.did shouldBe sizedDid
   }
 
   it should "drop the row entirely when lakeFS rejects the repository" in {

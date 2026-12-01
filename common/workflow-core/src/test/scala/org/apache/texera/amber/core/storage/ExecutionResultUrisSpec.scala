@@ -27,25 +27,14 @@ import org.apache.texera.amber.core.virtualidentity.{
 }
 import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity}
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowExecutions,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions, WorkflowVersion}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
 import java.net.URI
-import java.sql.Timestamp
 import java.util.UUID
 
 class ExecutionResultUrisSpec
@@ -72,19 +61,13 @@ class ExecutionResultUrisSpec
     testUser.setEmail("test@example.com")
     new UserDao(getDSLContext.configuration()).insert(testUser)
 
-    val testWorkflow = new Workflow
-    testWorkflow.setWid(testWorkflowWid)
-    testWorkflow.setName("test_workflow_" + UUID.randomUUID().toString.substring(0, 8))
-    testWorkflow.setContent("{}")
-    testWorkflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    testWorkflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowDao(getDSLContext.configuration()).insert(testWorkflow)
-
-    testVersion = new WorkflowVersion
-    testVersion.setWid(testWorkflowWid)
-    testVersion.setContent("{}")
-    testVersion.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowVersionDao(getDSLContext.configuration()).insert(testVersion)
+    ResourceFixtures.workflow(
+      getDSLContext,
+      testUserId,
+      name = "test_workflow_" + UUID.randomUUID().toString.substring(0, 8),
+      wid = testWorkflowWid
+    )
+    testVersion = ResourceFixtures.workflowVersion(getDSLContext, testWorkflowWid, "{}")
   }
 
   override protected def afterEach(): Unit = {
@@ -117,7 +100,8 @@ class ExecutionResultUrisSpec
       .deleteFrom(WORKFLOW_VERSION)
       .where(WORKFLOW_VERSION.WID.eq(testWorkflowWid))
       .execute()
-    getDSLContext.deleteFrom(WORKFLOW).where(WORKFLOW.WID.eq(testWorkflowWid)).execute()
+    // The workflow's own row goes with its resource row.
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(testWorkflowWid)).execute()
     getDSLContext.deleteFrom(USER).where(USER.UID.eq(testUserId)).execute()
   }
 

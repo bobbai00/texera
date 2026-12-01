@@ -21,15 +21,12 @@ package org.apache.texera.service.util
 
 import com.typesafe.scalalogging.LazyLogging
 import jakarta.servlet.http.{HttpServlet, HttpServletRequest, HttpServletResponse}
+import org.apache.texera.amber.core.storage.{Datasets, Models}
 import org.apache.texera.auth.JwtParser
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
-import org.apache.texera.service.resource.{
-  DatasetAccessResource,
-  ModelAccessResource,
-  ResourceAccess
-}
+import org.apache.texera.resource.{AccessLevel, Repositories}
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
 import software.amazon.awssdk.auth.signer.AwsS3V4Signer
 import software.amazon.awssdk.auth.signer.params.AwsS3V4SignerParams
@@ -54,8 +51,8 @@ import scala.jdk.OptionConverters._
   *      bearer capability; the pod-side S3 signature is not re-validated, and no LakeFS
   *      credentials ever leave this service),
   *   2. verifies the JWT and checks that its user has read access to the requested
-  *      repository (the S3 bucket), using the same `userHasReadAccess` gate as the
-  *      dataset REST endpoints, and
+  *      repository (the S3 bucket), by the same access rule as the dataset and model REST
+  *      endpoints, and
   *   3. re-signs the request with the global LakeFS credentials and forwards it to the
   *      LakeFS S3 gateway, streaming the response back.
   *
@@ -142,18 +139,18 @@ class S3ProxyServlet extends HttpServlet with LazyLogging {
     * Exactly one row must match, or the request is denied. A repository name is unique in
     * practice -- LakeFS will not create two repositories with one name, and dataset creation
     * checked the name globally besides -- but `repository_name` carries no unique constraint
-    * (the only UNIQUE on either table is (owner_uid, name)), so nothing in the schema says
-    * so. Rather than let `.head` pick a row, and decide access arbitrarily in front of a
-    * proxy that re-signs with the global LakeFS credentials, an ambiguous name fails closed.
+    * on either table, so nothing in the schema says so. Rather than let `.head` pick a row,
+    * and decide access arbitrarily in front of a proxy that re-signs with the global LakeFS
+    * credentials, an ambiguous name fails closed.
     */
   private def authorizedToRead(uid: Integer, repositoryName: String): Boolean =
     withTransaction(SqlServer.getInstance().createDSLContext()) { ctx =>
-      val (datasets, models) = ResourceAccess.repositoryIds(ctx, repositoryName)
+      val (datasets, models) = Repositories.idsOf(ctx, repositoryName)
       (datasets, models) match {
         case (did :: Nil, Nil) =>
-          DatasetAccessResource.userHasReadAccess(ctx, did, uid)
+          Datasets.levelOf(ctx, did, uid) >= AccessLevel.Read
         case (Nil, mid :: Nil) =>
-          ModelAccessResource.userHasReadAccess(ctx, mid, uid)
+          Models.levelOf(ctx, mid, uid) >= AccessLevel.Read
         case (Nil, Nil) =>
           false
         case _ =>

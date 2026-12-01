@@ -31,7 +31,7 @@ import org.apache.texera.amber.core.workflow.{
   WorkflowSettings
 }
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
-import org.apache.texera.auth.util.{ComputingUnitAccess, WorkflowAccess}
+import org.apache.texera.auth.util.ComputingUnitAccess
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 import org.apache.texera.dao.{SqlServer, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
@@ -41,12 +41,13 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 }
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.AccessLevel
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
   ReplayExecutionInfo
 }
 import org.apache.texera.web.model.http.response.execution.CreateExecutionResponse
-import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource
+import org.apache.texera.web.resource.dashboard.user.workflow.{WorkflowResource, Workflows}
 import org.apache.texera.web.service.WorkflowEmailNotifier.Notification
 import org.apache.texera.web.service.execution.ComputingUnitClient.{
   Refused,
@@ -620,7 +621,7 @@ class ExecutionCreator(
 
   private def requireAllowed(request: CheckedRequest, uid: Integer): Unit = {
     val (wid, cuid) = (request.wid, request.computingUnitId)
-    if (!WorkflowAccess.hasReadAccess(Integer.valueOf(wid.toInt), uid)) {
+    if (Workflows.levelOf(Integer.valueOf(wid.toInt), uid) < AccessLevel.Read) {
       throw new ForbiddenException(s"You do not have access to workflow $wid.")
     }
     if (

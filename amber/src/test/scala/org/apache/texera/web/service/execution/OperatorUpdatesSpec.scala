@@ -58,12 +58,11 @@ import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, StateTransfer
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{
   COMPUTING_UNIT_USER_ACCESS,
+  RESOURCE_ACCESS,
   WORKFLOW_EXECUTIONS,
-  WORKFLOW_OF_USER,
-  WORKFLOW_USER_ACCESS,
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.{
@@ -71,18 +70,8 @@ import org.apache.texera.dao.jooq.generated.enums.{
   UserRoleEnum,
   WorkflowComputingUnitTypeEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowComputingUnit,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
   OperatorUpdateRequestBody
@@ -166,24 +155,21 @@ class OperatorUpdatesSpec
       new UserDao(cfg).insert(user)
     }
 
-    val workflow = new Workflow
-    workflow.setWid(testWid)
-    workflow.setName("operator-updates-spec-workflow")
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowDao(cfg).insert(workflow)
-    val version = new WorkflowVersion
-    version.setWid(testWid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowVersionDao(cfg).insert(version)
-    getDSLContext
-      .insertInto(WORKFLOW_OF_USER)
-      .set(WORKFLOW_OF_USER.UID, Integer.valueOf(ownerUid))
-      .set(WORKFLOW_OF_USER.WID, Integer.valueOf(testWid))
-      .execute()
+    ResourceFixtures.workflow(
+      getDSLContext,
+      Integer.valueOf(ownerUid),
+      "operator-updates-spec-workflow",
+      description = "",
+      wid = Integer.valueOf(testWid),
+      creationTime = new Timestamp(System.currentTimeMillis()),
+      lastModifiedTime = new Timestamp(System.currentTimeMillis())
+    )
+    ResourceFixtures.workflowVersion(
+      getDSLContext,
+      Integer.valueOf(testWid),
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
     grantWorkflowRead()
 
     val unit = new WorkflowComputingUnit
@@ -221,12 +207,12 @@ class OperatorUpdatesSpec
   // --- fixtures ---
 
   private def grantWorkflowRead(): Unit =
-    getDSLContext
-      .insertInto(WORKFLOW_USER_ACCESS)
-      .set(WORKFLOW_USER_ACCESS.UID, Integer.valueOf(creatorUid))
-      .set(WORKFLOW_USER_ACCESS.WID, Integer.valueOf(testWid))
-      .set(WORKFLOW_USER_ACCESS.PRIVILEGE, PrivilegeEnum.READ)
-      .execute()
+    ResourceFixtures.share(
+      getDSLContext,
+      Integer.valueOf(testWid),
+      Integer.valueOf(creatorUid),
+      PrivilegeEnum.READ
+    )
 
   private def setUnitAccess(privilege: PrivilegeEnum): Unit =
     getDSLContext
@@ -1025,8 +1011,12 @@ class OperatorUpdatesSpec
   it should "refuse the creator once they may no longer read the workflow" in {
     val execution = created()
     getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.UID.eq(Integer.valueOf(creatorUid)))
+      .deleteFrom(RESOURCE_ACCESS)
+      .where(
+        RESOURCE_ACCESS.RID
+          .eq(Integer.valueOf(testWid))
+          .and(RESOURCE_ACCESS.UID.eq(Integer.valueOf(creatorUid)))
+      )
       .execute()
     try {
       refused(403)(post(execution.eid, limit("limit", 7))) shouldBe

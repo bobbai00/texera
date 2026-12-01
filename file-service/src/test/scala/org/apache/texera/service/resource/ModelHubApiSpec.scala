@@ -21,11 +21,14 @@ package org.apache.texera.service.resource
 
 import jakarta.ws.rs._
 import jakarta.ws.rs.core.Response
+import org.apache.texera.amber.core.storage.Models
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{ModelDao, ModelUserAccessDao, UserDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{ModelUserAccess, ModelVersion, User}
+import org.apache.texera.dao.jooq.generated.tables.Model.MODEL
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.{ModelVersion, User}
+import org.apache.texera.resource.Resources
 import org.apache.texera.service.MockLakeFS
 import org.apache.texera.service.util.CoverImageUtils
 import org.scalatest.flatspec.AnyFlatSpec
@@ -58,7 +61,6 @@ class ModelHubApiSpec
   private val strangerUser: User = mkUser("model_hub_stranger")
 
   lazy val modelResource = new ModelResource()
-  lazy val modelDao = new ModelDao(getDSLContext.configuration())
   lazy val ownerSession = new SessionUser(ownerUser)
   lazy val readerSession = new SessionUser(readerUser)
   lazy val strangerSession = new SessionUser(strangerUser)
@@ -109,25 +111,21 @@ class ModelHubApiSpec
   }
 
   private def grantRead(mid: Integer, uid: Integer): Unit =
-    new ModelUserAccessDao(getDSLContext.configuration())
-      .insert(new ModelUserAccess(mid, uid, PrivilegeEnum.READ))
+    ResourceFixtures.share(getDSLContext, mid, uid, PrivilegeEnum.READ)
 
   private def urlOf(response: Response): Option[String] =
     Option(
       response.getEntity.asInstanceOf[Map[String, String]]("url")
     )
 
-  private def setPublic(mid: Integer, isPublic: Boolean): Unit = {
-    val model = modelDao.fetchOneByMid(mid)
-    model.setIsPublic(isPublic)
-    modelDao.update(model)
-  }
+  private def setPublic(mid: Integer, isPublic: Boolean): Unit =
+    Resources.update(getDSLContext, mid, isPublic = Some(isPublic))
 
   // ===========================================================================
   // cover image: setting it
   // ===========================================================================
   "updateModelCoverImage" should "store the normalized path and echo it back" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
     val version = commitVersionWithCover(mid)
     val coverPath = s"${version.getName}/cover.jpg"
 
@@ -140,11 +138,11 @@ class ModelHubApiSpec
 
     response.getStatus shouldEqual 200
     response.getEntity.asInstanceOf[Map[String, String]]("coverImage") shouldEqual coverPath
-    modelDao.fetchOneByMid(mid).getCoverImage shouldEqual coverPath
+    Models.find(getDSLContext, mid).get.coverImage shouldEqual coverPath
   }
 
   it should "reject a non-image extension" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
     val version = commitVersionWithCover(mid)
 
     assertThrows[BadRequestException] {
@@ -157,7 +155,7 @@ class ModelHubApiSpec
   }
 
   it should "reject an empty path" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
 
     assertThrows[BadRequestException] {
       modelResource.updateModelCoverImage(mid, CoverImageUtils.CoverImageRequest(""), ownerSession)
@@ -165,7 +163,7 @@ class ModelHubApiSpec
   }
 
   it should "reject a bare file name, which builds a path FileResolver cannot parse" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
     commitVersionWithCover(mid)
 
     assertThrows[BadRequestException] {
@@ -178,7 +176,7 @@ class ModelHubApiSpec
   }
 
   it should "reject a well-formed path pointing at a version that does not exist" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
     commitVersionWithCover(mid)
 
     assertThrows[BadRequestException] {
@@ -191,7 +189,7 @@ class ModelHubApiSpec
   }
 
   it should "reject a caller with only read access" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
     val version = commitVersionWithCover(mid)
     grantRead(mid, readerUser.getUid)
 
@@ -208,7 +206,7 @@ class ModelHubApiSpec
   // cover image: reading it
   // ===========================================================================
   "getModelCover" should "redirect a logged-out visitor to the presigned URL of a public model" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
     val version = commitVersionWithCover(mid)
     modelResource.updateModelCoverImage(
       mid,
@@ -223,7 +221,7 @@ class ModelHubApiSpec
   }
 
   it should "return 404 when no cover image is set" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
 
     assertThrows[NotFoundException] {
       modelResource.getModelCover(mid, Optional.of(ownerSession))
@@ -231,7 +229,7 @@ class ModelHubApiSpec
   }
 
   it should "forbid a logged-out visitor on a private model" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
 
     assertThrows[ForbiddenException] {
       modelResource.getModelCover(mid, Optional.empty())
@@ -239,7 +237,7 @@ class ModelHubApiSpec
   }
 
   it should "forbid a signed-in user with no grant on a private model" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
 
     assertThrows[ForbiddenException] {
       modelResource.getModelCover(mid, Optional.of(strangerSession))
@@ -247,7 +245,7 @@ class ModelHubApiSpec
   }
 
   "getModelCoverUrl" should "return the presigned URL to the owner of a private model" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
     val version = commitVersionWithCover(mid)
     modelResource.updateModelCoverImage(
       mid,
@@ -262,7 +260,7 @@ class ModelHubApiSpec
   }
 
   it should "return the presigned URL to a read-grantee of a private model" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
     val version = commitVersionWithCover(mid)
     modelResource.updateModelCoverImage(
       mid,
@@ -276,7 +274,7 @@ class ModelHubApiSpec
 
   // Used to be an unmapped IOException: a 500 on every card render, not one bad request.
   it should "report no cover, not fail, when the stored path no longer resolves" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
     val version = commitVersionWithCover(mid)
     modelResource.updateModelCoverImage(
       mid,
@@ -285,9 +283,11 @@ class ModelHubApiSpec
     )
 
     // Point the stored cover at a version that never existed.
-    val model = modelDao.fetchOneByMid(mid)
-    model.setCoverImage("v9 - deleted/cover.jpg")
-    modelDao.update(model)
+    getDSLContext
+      .update(MODEL)
+      .set(MODEL.COVER_IMAGE, "v9 - deleted/cover.jpg")
+      .where(MODEL.MID.eq(mid))
+      .execute()
 
     val response = modelResource.getModelCoverUrl(mid, Optional.of(ownerSession))
     response.getStatus shouldEqual 200
@@ -299,7 +299,7 @@ class ModelHubApiSpec
   }
 
   it should "return a null url rather than 404 when no cover image is set" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
 
     val response = modelResource.getModelCoverUrl(mid, Optional.of(ownerSession))
 
@@ -308,7 +308,7 @@ class ModelHubApiSpec
   }
 
   it should "forbid a signed-in user with no grant on a private model" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
 
     assertThrows[ForbiddenException] {
       modelResource.getModelCoverUrl(mid, Optional.of(strangerSession))
@@ -319,18 +319,18 @@ class ModelHubApiSpec
   // anonymous version browsing
   // ===========================================================================
   "getPublicModelVersionList" should "list versions of a public model without authentication" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
     val version = commitVersionWithCover(mid)
 
     modelResource.getPublicModelVersionList(mid).map(_.getMvid) shouldEqual List(version.getMvid)
   }
 
   it should "return an empty list for a public model with no versions" in {
-    modelResource.getPublicModelVersionList(newModel(isPublic = true).model.getMid) shouldBe empty
+    modelResource.getPublicModelVersionList(newModel(isPublic = true).model.mid) shouldBe empty
   }
 
   it should "forbid listing versions of a private model" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
 
     assertThrows[ForbiddenException] {
       modelResource.getPublicModelVersionList(mid)
@@ -344,7 +344,7 @@ class ModelHubApiSpec
   }
 
   it should "stop listing once the model is unpublished" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
     commitVersionWithCover(mid)
     modelResource.getPublicModelVersionList(mid) should have size 1
 
@@ -356,7 +356,7 @@ class ModelHubApiSpec
   }
 
   "retrievePublicModelVersionRootFileNodes" should "return the file tree of a public model version" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
     val version = commitVersionWithCover(mid)
 
     val response = modelResource.retrievePublicModelVersionRootFileNodes(mid, version.getMvid)
@@ -366,7 +366,7 @@ class ModelHubApiSpec
   }
 
   it should "forbid the file tree of a private model version" in {
-    val mid = newModel(isPublic = false).model.getMid
+    val mid = newModel(isPublic = false).model.mid
     val version = commitVersionWithCover(mid)
 
     assertThrows[ForbiddenException] {
@@ -375,7 +375,7 @@ class ModelHubApiSpec
   }
 
   it should "reject an unknown version id on a public model" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
 
     assertThrows[NotFoundException] {
       modelResource.retrievePublicModelVersionRootFileNodes(mid, 999999)
@@ -383,7 +383,7 @@ class ModelHubApiSpec
   }
 
   it should "agree with the authenticated endpoint on the same version" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
     val version = commitVersionWithCover(mid)
 
     val anonymous = modelResource.retrievePublicModelVersionRootFileNodes(mid, version.getMvid)

@@ -26,23 +26,21 @@ import jakarta.ws.rs.{
   ServiceUnavailableException
 }
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.jooq.generated.Tables.RESOURCE_ACCESS
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
+  ResourceKindEnum,
   UserRoleEnum,
   WorkflowComputingUnitTypeEnum
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   ComputingUnitUserAccessDao,
-  DatasetDao,
-  DatasetVersionDao,
   UserDao,
   WorkflowComputingUnitDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   ComputingUnitUserAccess,
-  Dataset,
-  DatasetVersion,
   User,
   WorkflowComputingUnit
 }
@@ -87,49 +85,69 @@ class ComputingUnitMountResourceSpec
     user
   }
 
-  private val ownedDataset: Dataset = {
-    val dataset = new Dataset
-    dataset.setDid(1)
-    dataset.setName("owned")
-    dataset.setDescription("")
-    dataset.setRepositoryName("dataset-1")
-    dataset.setOwnerUid(owner.getUid)
-    dataset.setIsPublic(false)
-    dataset
+  /**
+    * A private dataset of `datasetOwner`, with one version, in the repository `dataset-<did>`
+    * unless `repository` names another.
+    */
+  private def insertDataset(
+      did: Int,
+      name: String,
+      datasetOwner: User,
+      commit: String,
+      createdIn: Integer = null,
+      repository: String = null
+  ): Unit = {
+    ResourceFixtures.dataset(
+      getDSLContext,
+      datasetOwner.getUid,
+      name = name,
+      repositoryName = Option(repository).getOrElse(s"dataset-$did"),
+      createdIn = createdIn,
+      did = Integer.valueOf(did)
+    )
+    ResourceFixtures.datasetVersion(
+      getDSLContext,
+      Integer.valueOf(did),
+      datasetOwner.getUid,
+      name = "v1",
+      versionHash = commit
+    )
   }
 
-  private val ownedVersion: DatasetVersion = {
-    val version = new DatasetVersion
-    version.setDvid(1)
-    version.setDid(ownedDataset.getDid)
-    version.setName("v1")
-    version.setCreatorUid(owner.getUid)
-    version.setVersionHash("abc123")
-    version
+  /**
+    * A private model of `modelOwner`, with one version, in the repository `model-<mid>` unless
+    * `repository` names another.
+    */
+  private def insertModel(
+      mid: Int,
+      name: String,
+      modelOwner: User,
+      commit: String,
+      createdIn: Integer = null,
+      repository: String = null
+  ): Unit = {
+    ResourceFixtures.model(
+      getDSLContext,
+      modelOwner.getUid,
+      name = name,
+      repositoryName = Option(repository).getOrElse(s"model-$mid"),
+      createdIn = createdIn,
+      mid = Integer.valueOf(mid)
+    )
+    ResourceFixtures.modelVersion(
+      getDSLContext,
+      Integer.valueOf(mid),
+      modelOwner.getUid,
+      name = "v1",
+      versionHash = commit
+    )
   }
 
-  // Another user's private dataset: the only fixture whose refusal comes from read access
-  // rather than from the repository not existing.
-  private val strangersDataset: Dataset = {
-    val dataset = new Dataset
-    dataset.setDid(2)
-    dataset.setName("private")
-    dataset.setDescription("")
-    dataset.setRepositoryName("dataset-2")
-    dataset.setOwnerUid(stranger.getUid)
-    dataset.setIsPublic(false)
-    dataset
-  }
-
-  private val strangersVersion: DatasetVersion = {
-    val version = new DatasetVersion
-    version.setDvid(2)
-    version.setDid(strangersDataset.getDid)
-    version.setName("v1")
-    version.setCreatorUid(stranger.getUid)
-    version.setVersionHash("def456")
-    version
-  }
+  // Two conversations of the stranger's: a dataset is made in one and a model in the other. The
+  // ids of the fixture are given, so theirs are too: a generated one would start at 1. A
+  // dataset, a model and a conversation are numbered in one sequence, so no two share an id.
+  private val strangersConversation = Integer.valueOf(10)
+  private val strangersModelConversation = Integer.valueOf(11)
 
   private val computingUnit: WorkflowComputingUnit = {
     val unit = new WorkflowComputingUnit
@@ -195,12 +213,37 @@ class ComputingUnitMountResourceSpec
     userDao.insert(reader)
     userDao.insert(stranger)
     new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(computingUnit)
-    val datasetDao = new DatasetDao(getDSLContext.configuration())
-    datasetDao.insert(ownedDataset)
-    datasetDao.insert(strangersDataset)
-    val versionDao = new DatasetVersionDao(getDSLContext.configuration())
-    versionDao.insert(ownedVersion)
-    versionDao.insert(strangersVersion)
+    insertDataset(1, "owned", owner, commit = "abc123")
+    // Another user's private dataset: the only fixture whose refusal comes from read access
+    // rather than from the repository not existing.
+    insertDataset(2, "private", stranger, commit = "def456")
+    // Another user's private dataset, made in a conversation of theirs.
+    ResourceFixtures.resource(
+      getDSLContext,
+      ResourceKindEnum.CONVERSATION,
+      stranger.getUid,
+      "chat",
+      rid = strangersConversation
+    )
+    insertDataset(3, "made-in-chat", stranger, commit = "fed789", createdIn = strangersConversation)
+    // Another user's private model, made in another conversation of theirs.
+    ResourceFixtures.resource(
+      getDSLContext,
+      ResourceKindEnum.CONVERSATION,
+      stranger.getUid,
+      "model chat",
+      rid = strangersModelConversation
+    )
+    insertModel(
+      4,
+      "trained-in-chat",
+      stranger,
+      commit = "0dd5ee",
+      createdIn = strangersModelConversation
+    )
+    // A dataset and a model of the owner's whose repositories have one name.
+    insertDataset(5, "twice-used-data", owner, commit = "c0ffee", repository = "twice-used")
+    insertModel(6, "twice-used-model", owner, commit = "c0ffee", repository = "twice-used")
     val access = new ComputingUnitUserAccess()
     access.setCuid(computingUnit.getCuid)
     access.setUid(reader.getUid)
@@ -242,6 +285,74 @@ class ComputingUnitMountResourceSpec
     a[ForbiddenException] should be thrownBy
       resource(mounter).mount(7, MountRequest("dataset-2", "def456"), sessionOf(owner))
     // The mounter authorizes nothing, so a refusal has to happen before it is asked.
+    mounter.mounts shouldBe empty
+  }
+
+  it should "mount a repository of a dataset made in a conversation that is shared with the user, and refuse it once the share is taken back" in {
+    val mounter = new RecordingMounter
+    def mountIt() =
+      resource(mounter).mount(7, MountRequest("dataset-3", "fed789"), sessionOf(owner))
+
+    a[ForbiddenException] should be thrownBy mountIt()
+    mounter.mounts shouldBe empty
+
+    // The conversation is shared with the user, at READ: the dataset is theirs to read with it.
+    ResourceFixtures.share(getDSLContext, strangersConversation, owner.getUid, PrivilegeEnum.READ)
+    mountIt().mountPath shouldBe "/var/lib/texera-mounts/7/dataset-3/fed789"
+    mounter.mounts.map(_._4) shouldBe Seq("dataset-3")
+
+    getDSLContext
+      .deleteFrom(RESOURCE_ACCESS)
+      .where(
+        RESOURCE_ACCESS.RID.eq(strangersConversation).and(RESOURCE_ACCESS.UID.eq(owner.getUid))
+      )
+      .execute()
+    a[ForbiddenException] should be thrownBy mountIt()
+    mounter.mounts should have size 1
+  }
+
+  it should "mount a repository of a model made in a conversation that is shared with the user, and refuse it once the share is taken back" in {
+    val mounter = new RecordingMounter
+    def mountIt() =
+      resource(mounter).mount(7, MountRequest("model-4", "0dd5ee"), sessionOf(owner))
+
+    a[ForbiddenException] should be thrownBy mountIt()
+    mounter.mounts shouldBe empty
+
+    // The conversation is shared with the user, at READ: the model is theirs to read with it.
+    ResourceFixtures.share(
+      getDSLContext,
+      strangersModelConversation,
+      owner.getUid,
+      PrivilegeEnum.READ
+    )
+    mountIt().mountPath shouldBe "/var/lib/texera-mounts/7/model-4/0dd5ee"
+    mounter.mounts.map(_._4) shouldBe Seq("model-4")
+    // A commit of a repository they may read too is not a commit of this one.
+    a[ForbiddenException] should be thrownBy
+      resource(mounter).mount(7, MountRequest("model-4", "abc123"), sessionOf(owner))
+    // The other conversation of the stranger's is not shared by sharing this one.
+    a[ForbiddenException] should be thrownBy
+      resource(mounter).mount(7, MountRequest("dataset-3", "fed789"), sessionOf(owner))
+
+    getDSLContext
+      .deleteFrom(RESOURCE_ACCESS)
+      .where(
+        RESOURCE_ACCESS.RID
+          .eq(strangersModelConversation)
+          .and(RESOURCE_ACCESS.UID.eq(owner.getUid))
+      )
+      .execute()
+    a[ForbiddenException] should be thrownBy mountIt()
+    mounter.mounts should have size 1
+  }
+
+  it should "refuse a repository name that a dataset and a model both have, even to a user who may read both" in {
+    val mounter = new RecordingMounter
+    // The owner may read both, and each has a version at this commit: the name alone says
+    // neither which to mount.
+    a[ForbiddenException] should be thrownBy
+      resource(mounter).mount(7, MountRequest("twice-used", "c0ffee"), sessionOf(owner))
     mounter.mounts shouldBe empty
   }
 

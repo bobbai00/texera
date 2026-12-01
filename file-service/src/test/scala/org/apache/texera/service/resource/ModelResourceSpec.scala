@@ -20,11 +20,12 @@
 package org.apache.texera.service.resource
 
 import jakarta.ws.rs._
+import org.apache.texera.amber.core.storage.Models
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{ModelDao, UserDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{Model, User}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.service.MockLakeFS
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -53,19 +54,6 @@ class ModelResourceSpec
     user
   }
 
-  private val baseModel: Model = {
-    val model = new Model
-    model.setName("test-model")
-    model.setRepositoryName("test-model")
-    model.setIsPublic(true)
-    model.setIsDownloadable(true)
-    model.setDescription("model for test")
-    model.setFramework("pytorch")
-    model
-  }
-
-  private lazy val modelDao = new ModelDao(getDSLContext.configuration())
-
   lazy val modelResource = new ModelResource()
 
   lazy val sessionUser = new SessionUser(ownerUser)
@@ -83,8 +71,16 @@ class ModelResourceSpec
     userDao.insert(ownerUser)
     userDao.insert(otherUser)
 
-    baseModel.setOwnerUid(ownerUser.getUid)
-    modelDao.insert(baseModel)
+    ResourceFixtures.model(
+      getDSLContext,
+      ownerUser.getUid,
+      name = "test-model",
+      description = "model for test",
+      isPublic = true,
+      isDownloadable = true,
+      repositoryName = "test-model",
+      framework = "pytorch"
+    )
   }
 
   override protected def afterAll(): Unit = {
@@ -106,14 +102,14 @@ class ModelResourceSpec
     )
 
     val created = modelResource.createModel(request, sessionUser)
-    created.model.getName shouldEqual "new-model"
-    created.model.getDescription shouldEqual "description for new model"
-    created.model.getIsPublic shouldBe false
-    created.model.getIsDownloadable shouldBe true
-    created.model.getFramework shouldEqual "pytorch"
-    created.model.getFormat shouldEqual "torchscript"
+    created.model.name shouldEqual "new-model"
+    created.model.description shouldEqual "description for new model"
+    created.model.isPublic shouldBe false
+    created.model.isDownloadable shouldBe true
+    created.model.framework shouldEqual "pytorch"
+    created.model.format shouldEqual "torchscript"
     // the LakeFS repository is named after the created model's id
-    created.model.getRepositoryName shouldEqual s"model-${created.model.getMid}"
+    created.model.repositoryName shouldEqual s"model-${created.model.mid}"
   }
 
   it should "default the framework to pytorch when none is provided" in {
@@ -127,7 +123,7 @@ class ModelResourceSpec
     )
 
     val created = modelResource.createModel(request, sessionUser)
-    created.model.getFramework shouldEqual "pytorch"
+    created.model.framework shouldEqual "pytorch"
   }
 
   it should "refuse to create a model if the user already has one with the same name" in {
@@ -156,7 +152,7 @@ class ModelResourceSpec
     )
 
     val created = modelResource.createModel(request, sessionUser2)
-    created.model.getName shouldEqual "test-model"
+    created.model.name shouldEqual "test-model"
   }
 
   it should "reject an invalid model name" in {
@@ -205,8 +201,8 @@ class ModelResourceSpec
     )
     val created = modelResource.createModel(request, sessionUser)
 
-    val dashboard = modelResource.getModel(created.model.getMid, sessionUser)
-    dashboard.model.getMid shouldEqual created.model.getMid
+    val dashboard = modelResource.getModel(created.model.mid, sessionUser)
+    dashboard.model.mid shouldEqual created.model.mid
     dashboard.size should be >= 0L
   }
 
@@ -222,7 +218,7 @@ class ModelResourceSpec
     val created = modelResource.createModel(request, sessionUser)
 
     assertThrows[ForbiddenException] {
-      modelResource.getModel(created.model.getMid, sessionUser2)
+      modelResource.getModel(created.model.mid, sessionUser2)
     }
   }
 
@@ -238,7 +234,7 @@ class ModelResourceSpec
     val created = modelResource.createModel(request, sessionUser)
 
     val listed = modelResource.listModels(sessionUser)
-    listed.map(_.model.getMid) should contain(created.model.getMid)
+    listed.map(_.model.mid) should contain(created.model.mid)
   }
 
   // ===========================================================================
@@ -255,9 +251,9 @@ class ModelResourceSpec
     )
     val created = modelResource.createModel(request, sessionUser)
 
-    val response = modelResource.deleteModel(created.model.getMid, sessionUser)
+    val response = modelResource.deleteModel(created.model.mid, sessionUser)
     response.getStatus shouldEqual 200
-    modelDao.fetchOneByMid(created.model.getMid) shouldBe null
+    Models.find(getDSLContext, created.model.mid) shouldBe None
   }
 
   it should "refuse to delete a model not owned by the user" in {
@@ -272,25 +268,26 @@ class ModelResourceSpec
     val created = modelResource.createModel(request, sessionUser)
 
     assertThrows[ForbiddenException] {
-      modelResource.deleteModel(created.model.getMid, sessionUser2)
+      modelResource.deleteModel(created.model.mid, sessionUser2)
     }
-    modelDao.fetchOneByMid(created.model.getMid) should not be null
+    Models.find(getDSLContext, created.model.mid) shouldBe defined
   }
 
   it should "surface a LakeFS 404 as NotFoundException when deleting a model whose repo is missing" in {
-    val model = new Model
-    model.setName("delete-model-no-repo")
-    model.setRepositoryName("delete-model-no-repo")
-    model.setDescription("for lakefs 404 mapping test")
-    model.setOwnerUid(ownerUser.getUid)
-    model.setIsPublic(true)
-    model.setIsDownloadable(true)
-    model.setFramework("pytorch")
-    modelDao.insert(model)
+    val mid = ResourceFixtures.model(
+      getDSLContext,
+      ownerUser.getUid,
+      name = "delete-model-no-repo",
+      description = "for lakefs 404 mapping test",
+      isPublic = true,
+      isDownloadable = true,
+      repositoryName = "delete-model-no-repo",
+      framework = "pytorch"
+    )
     // intentionally no repo created in LakeFS
 
     val ex = intercept[NotFoundException] {
-      modelResource.deleteModel(model.getMid, sessionUser)
+      modelResource.deleteModel(mid, sessionUser)
     }
     assertStatus(ex, 404)
   }
@@ -312,11 +309,11 @@ class ModelResourceSpec
     )
 
     val response = modelResource.updateModelName(
-      ModelResource.ModelNameModification(created.model.getMid, "renamed"),
+      ModelResource.ModelNameModification(created.model.mid, "renamed"),
       sessionUser
     )
     response.getStatus shouldEqual 200
-    modelDao.fetchOneByMid(created.model.getMid).getName shouldEqual "renamed"
+    Models.find(getDSLContext, created.model.mid).get.name shouldEqual "renamed"
   }
 
   "updateModelDescription" should "update the description of a model the user can write to" in {
@@ -333,11 +330,11 @@ class ModelResourceSpec
     )
 
     val response = modelResource.updateModelDescription(
-      ModelResource.ModelDescriptionModification(created.model.getMid, "new description"),
+      ModelResource.ModelDescriptionModification(created.model.mid, "new description"),
       sessionUser
     )
     response.getStatus shouldEqual 200
-    modelDao.fetchOneByMid(created.model.getMid).getDescription shouldEqual "new description"
+    Models.find(getDSLContext, created.model.mid).get.description shouldEqual "new description"
   }
 
   "toggleModelPublicity" should "flip the public flag for a writer" in {
@@ -353,8 +350,8 @@ class ModelResourceSpec
       sessionUser
     )
 
-    modelResource.toggleModelPublicity(created.model.getMid, sessionUser).getStatus shouldEqual 200
-    modelDao.fetchOneByMid(created.model.getMid).getIsPublic shouldBe true
+    modelResource.toggleModelPublicity(created.model.mid, sessionUser).getStatus shouldEqual 200
+    Models.find(getDSLContext, created.model.mid).get.isPublic shouldBe true
   }
 
   "toggleModelDownloadable" should "flip the downloadable flag for the owner" in {
@@ -371,9 +368,9 @@ class ModelResourceSpec
     )
 
     modelResource
-      .toggleModelDownloadable(created.model.getMid, sessionUser)
+      .toggleModelDownloadable(created.model.mid, sessionUser)
       .getStatus shouldEqual 200
-    modelDao.fetchOneByMid(created.model.getMid).getIsDownloadable shouldBe false
+    Models.find(getDSLContext, created.model.mid).get.isDownloadable shouldBe false
   }
 
   it should "forbid a non-owner from toggling downloadable" in {
@@ -390,7 +387,7 @@ class ModelResourceSpec
     )
 
     assertThrows[ForbiddenException] {
-      modelResource.toggleModelDownloadable(created.model.getMid, sessionUser2)
+      modelResource.toggleModelDownloadable(created.model.mid, sessionUser2)
     }
   }
 
@@ -420,7 +417,7 @@ class ModelResourceSpec
 
     assertThrows[BadRequestException] {
       modelResource.updateModelName(
-        ModelResource.ModelNameModification(second.model.getMid, "dup-target"),
+        ModelResource.ModelNameModification(second.model.mid, "dup-target"),
         sessionUser
       )
     }
@@ -441,13 +438,13 @@ class ModelResourceSpec
 
     assertThrows[ForbiddenException] {
       modelResource.updateModelName(
-        ModelResource.ModelNameModification(created.model.getMid, "hijacked"),
+        ModelResource.ModelNameModification(created.model.mid, "hijacked"),
         sessionUser2
       )
     }
     assertThrows[ForbiddenException] {
       modelResource.updateModelDescription(
-        ModelResource.ModelDescriptionModification(created.model.getMid, "hijacked"),
+        ModelResource.ModelDescriptionModification(created.model.mid, "hijacked"),
         sessionUser2
       )
     }
@@ -469,8 +466,8 @@ class ModelResourceSpec
       sessionUser
     )
 
-    val dashboard = modelResource.getPublicModel(created.model.getMid)
-    dashboard.model.getMid shouldEqual created.model.getMid
+    val dashboard = modelResource.getPublicModel(created.model.mid)
+    dashboard.model.mid shouldEqual created.model.mid
   }
 
   it should "forbid access to a private model" in {
@@ -487,7 +484,7 @@ class ModelResourceSpec
     )
 
     assertThrows[ForbiddenException] {
-      modelResource.getPublicModel(created.model.getMid)
+      modelResource.getPublicModel(created.model.mid)
     }
   }
 
@@ -508,10 +505,10 @@ class ModelResourceSpec
     // Public models are discovered through the hub and fetched with getPublicModel.
     modelResource
       .listModels(sessionUser)
-      .find(_.model.getMid == othersPublic.model.getMid) shouldBe empty
+      .find(_.model.mid == othersPublic.model.mid) shouldBe empty
     modelResource
-      .getPublicModel(othersPublic.model.getMid)
+      .getPublicModel(othersPublic.model.mid)
       .model
-      .getMid shouldEqual othersPublic.model.getMid
+      .mid shouldEqual othersPublic.model.mid
   }
 }

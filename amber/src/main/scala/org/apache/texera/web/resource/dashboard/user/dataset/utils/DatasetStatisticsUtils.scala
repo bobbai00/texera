@@ -19,8 +19,9 @@
 
 package org.apache.texera.web.resource.dashboard.user.dataset.utils
 
+import org.apache.texera.amber.core.storage.Datasets
 import org.apache.texera.dao.SqlServer
-import org.apache.texera.dao.jooq.generated.tables.Dataset.DATASET
+import org.apache.texera.dao.jooq.generated.Tables.{DATASET, RESOURCE}
 import org.apache.texera.web.resource.dashboard.user.quota.UserQuotaResource.DatasetQuota
 
 import scala.jdk.CollectionConverters._
@@ -35,19 +36,19 @@ object DatasetStatisticsUtils {
     val result = context
       .select(
         DATASET.DID,
-        DATASET.NAME,
-        DATASET.CREATION_TIME
+        RESOURCE.NAME,
+        RESOURCE.CREATION_TIME
       )
-      .from(DATASET)
-      .where(DATASET.OWNER_UID.eq(uid))
+      .from(Datasets.joined)
+      .where(RESOURCE.OWNER_UID.eq(uid))
       .fetch()
 
     result.asScala
       .map(record =>
         DatasetQuota(
           did = record.getValue(DATASET.DID),
-          name = record.getValue(DATASET.NAME),
-          creationTime = record.getValue(DATASET.CREATION_TIME).getTime,
+          name = record.getValue(RESOURCE.NAME),
+          creationTime = record.getValue(RESOURCE.CREATION_TIME).getTime,
           // we disabled the size calculation due to the switch of dataset implementation
           size = 0
         )

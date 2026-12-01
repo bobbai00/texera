@@ -19,8 +19,9 @@
 
 package org.apache.texera.web.resource.dashboard
 
+import org.jooq.impl.DSL
 import org.jooq.impl.DSL.{condition, noCondition}
-import org.jooq.{Condition, Field}
+import org.jooq.{Condition, Field, Record, Table}
 
 import java.sql.Timestamp
 import java.text.{ParseException, SimpleDateFormat}
@@ -65,6 +66,69 @@ object FulltextSearchQueryUtils {
           s"to_tsvector('english', $combinedFields) @@ to_tsquery('english', '$tsQuery')"
         acc.and(condition(conditionExpr, keyword))
       }
+    }
+  }
+
+  /** The columns one full-text index holds: columns of `table`, whose rows `key` identifies. */
+  case class IndexedColumns(
+      table: Table[_ <: Record],
+      key: Field[Integer],
+      columns: List[Field[String]]
+  )
+
+  /**
+    * As [[getFullTextSearchFilter]], for columns that more than one index holds: a workflow's
+    * name and description are its resource row's and its content is its own. Every term must be
+    * found, each in any of the indexes: what one expression over all the columns would find.
+    * Each index is asked for the rows that hold the term, and a row is found by its id: an
+    * expression over the columns of two tables matches no index, and would be evaluated for
+    * every row instead.
+    *
+    * @param row     the id of the row a search is about, in the query the condition is for
+    * @param indexes the columns of each index, with the id that is `row` in its table
+    */
+  def getFullTextSearchFilterAcross(
+      keywords: Seq[String],
+      row: Field[Integer],
+      indexes: Seq[IndexedColumns]
+  ): Condition = {
+    val groups = indexes.filter(_.columns.nonEmpty)
+    val trimmedKeywords = keywords.map(_.trim).filter(_.nonEmpty)
+    if (groups.isEmpty || trimmedKeywords.isEmpty) {
+      noCondition()
+    } else if (groups.size == 1 || !usePgroonga) {
+      // One index, or the embedded database of the tests, which has none to match.
+      getFullTextSearchFilter(trimmedKeywords, groups.flatMap(_.columns).toList)
+    } else {
+      def found(term: String): Condition =
+        groups
+          .map { group =>
+            val combinedFields =
+              group.columns.map(f => s"COALESCE($f, '')").mkString(" || ' ' || ")
+            row.in(
+              DSL
+                .select(group.key)
+                .from(group.table)
+                .where(
+                  condition(
+                    s"($combinedFields) &@~ pgroonga_condition(?, fuzzy_max_distance_ratio => 0.34)",
+                    term
+                  )
+                )
+            )
+          }
+          .reduce(_ or _)
+      // The query as PGroonga reads it: terms that must all be found, in alternatives parted by OR.
+      val terms = trimmedKeywords.mkString(" ").split("\\s+").filter(_.nonEmpty).toSeq
+      val alternatives = terms
+        .foldLeft(List(List.empty[String])) { (parted, term) =>
+          if (term == "OR") Nil :: parted else (term :: parted.head) :: parted.tail
+        }
+        .filter(_.nonEmpty)
+      // An OR with nothing on either side parts nothing: it is a word to find.
+      (if (alternatives.isEmpty) List(terms.toList) else alternatives)
+        .map(_.map(found).reduce(_ and _))
+        .reduce(_ or _)
     }
   }
 

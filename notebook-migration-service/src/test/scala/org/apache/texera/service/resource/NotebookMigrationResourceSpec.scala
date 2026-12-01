@@ -22,7 +22,7 @@ package org.apache.texera.service.resource
 import jakarta.ws.rs.core.Response
 import org.apache.texera.auth.SessionUser
 import io.fabric8.kubernetes.client.KubernetesClientException
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.service.util.{
   JupyterEndpointResolver,
   JupyterEndpoints,
@@ -32,26 +32,13 @@ import org.apache.texera.service.util.{
 }
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.Notebook.NOTEBOOK
+import org.apache.texera.dao.jooq.generated.tables.Resource.RESOURCE
 import org.apache.texera.dao.jooq.generated.tables.User.USER
 import org.apache.texera.dao.jooq.generated.tables.UserJupyter.USER_JUPYTER
-import org.apache.texera.dao.jooq.generated.tables.Workflow.WORKFLOW
 import org.apache.texera.dao.jooq.generated.tables.WorkflowNotebookMapping.WORKFLOW_NOTEBOOK_MAPPING
-import org.apache.texera.dao.jooq.generated.tables.WorkflowUserAccess.WORKFLOW_USER_ACCESS
 import org.apache.texera.dao.jooq.generated.tables.WorkflowVersion.WORKFLOW_VERSION
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  UserJupyterDao,
-  WorkflowDao,
-  WorkflowUserAccessDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  UserJupyter,
-  Workflow,
-  WorkflowUserAccess,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, UserJupyterDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, UserJupyter}
 import org.jooq.JSONB
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -62,7 +49,6 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 
 import scala.jdk.CollectionConverters._
-import java.sql.Timestamp
 import java.util.UUID
 
 class NotebookMigrationResourceSpec
@@ -75,13 +61,11 @@ class NotebookMigrationResourceSpec
   // Randomise the seeded wid so a parallel run of unrelated specs that happen
   // to seed the same id wouldn't collide on the embedded postgres.
   private val testWid = 9000 + scala.util.Random.nextInt(1000)
+  private val ownerEmail = s"nbms_owner_$testWid@example.com"
   private val writerEmail = s"nbms_writer_$testWid@example.com"
   private val readerEmail = s"nbms_reader_$testWid@example.com"
 
-  private var workflowDao: WorkflowDao = _
-  private var workflowVersionDao: WorkflowVersionDao = _
   private var userDao: UserDao = _
-  private var workflowUserAccessDao: WorkflowUserAccessDao = _
   private var seededVid: Integer = _
   private var writerUid: Integer = _ // holds WRITE access to testWid
   private var readerUid: Integer = _ // holds READ access to testWid
@@ -100,28 +84,19 @@ class NotebookMigrationResourceSpec
 
   override protected def beforeEach(): Unit = {
     val cfg = getDSLContext.configuration()
-    workflowDao = new WorkflowDao(cfg)
-    workflowVersionDao = new WorkflowVersionDao(cfg)
     userDao = new UserDao(cfg)
-    workflowUserAccessDao = new WorkflowUserAccessDao(cfg)
     lastContentsRequest = None
     cleanup()
 
-    val workflow = new Workflow
-    workflow.setWid(testWid)
-    workflow.setName(s"wf_${UUID.randomUUID().toString.substring(0, 8)}")
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    workflowDao.insert(workflow)
-
-    val version = new WorkflowVersion
-    version.setWid(testWid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflowVersionDao.insert(version)
-    seededVid = version.getVid
+    // The workflow is a third user's, so the two under test hold only what it is shared at.
+    ResourceFixtures.workflow(
+      getDSLContext,
+      insertUser("nbms_owner", ownerEmail),
+      name = s"wf_${UUID.randomUUID().toString.substring(0, 8)}",
+      description = "",
+      wid = testWid
+    )
+    seededVid = ResourceFixtures.workflowVersion(getDSLContext, testWid, "{}").getVid
 
     // One user with WRITE access (the happy path) and one with only READ
     // access, so the write-access gate can be exercised both ways.
@@ -142,31 +117,26 @@ class NotebookMigrationResourceSpec
     user.getUid
   }
 
-  private def insertAccess(uid: Integer, privilege: PrivilegeEnum): Unit = {
-    val access = new WorkflowUserAccess
-    access.setWid(testWid)
-    access.setUid(uid)
-    access.setPrivilege(privilege)
-    workflowUserAccessDao.insert(access)
-  }
+  private def insertAccess(uid: Integer, privilege: PrivilegeEnum): Unit =
+    ResourceFixtures.share(getDSLContext, testWid, uid, privilege)
 
   private def cleanup(): Unit = {
-    // Delete children before parents. workflow_user_access and notebook cascade
-    // on workflow delete, but explicit deletes keep state observable across tests
-    // and avoid depending on cascade ordering.
+    // Delete children before parents. The workflow's access list and notebook go with its
+    // resource row, but explicit deletes keep state observable across tests and avoid
+    // depending on cascade ordering.
     getDSLContext.deleteFrom(WORKFLOW_NOTEBOOK_MAPPING).execute()
     getDSLContext.deleteFrom(NOTEBOOK).execute()
-    getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.eq(testWid))
-      .execute()
     getDSLContext
       .deleteFrom(WORKFLOW_VERSION)
       .where(WORKFLOW_VERSION.WID.eq(testWid))
       .execute()
-    getDSLContext.deleteFrom(WORKFLOW).where(WORKFLOW.WID.eq(testWid)).execute()
+    // The workflow's own row goes with its resource row.
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(testWid)).execute()
     getDSLContext.deleteFrom(USER_JUPYTER).execute()
-    getDSLContext.deleteFrom(USER).where(USER.EMAIL.in(writerEmail, readerEmail)).execute()
+    getDSLContext
+      .deleteFrom(USER)
+      .where(USER.EMAIL.in(ownerEmail, writerEmail, readerEmail))
+      .execute()
   }
 
   // The endpoints resolve the vid server-side (store) or ignore it (fetch), so the
@@ -372,11 +342,7 @@ class NotebookMigrationResourceSpec
     // This mirrors the reopen-after-edit path.
     NotebookMigrationResource.storeNotebookAndMapping(storePayload(), writerUid)
 
-    val newerVersion = new WorkflowVersion
-    newerVersion.setWid(testWid)
-    newerVersion.setContent("{}")
-    newerVersion.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflowVersionDao.insert(newerVersion)
+    val newerVersion = ResourceFixtures.workflowVersion(getDSLContext, testWid, "{}")
     newerVersion.getVid.intValue() should be > seededVid.intValue()
 
     val entity =

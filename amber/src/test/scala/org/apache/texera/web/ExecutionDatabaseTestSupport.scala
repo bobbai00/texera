@@ -19,15 +19,14 @@
 
 package org.apache.texera.web
 
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.{UserRoleEnum, WorkflowComputingUnitTypeEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   UserDao,
   WorkflowComputingUnitDao,
   WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   User,
@@ -62,25 +61,27 @@ trait ExecutionDatabaseTestSupport { this: MockTexeraDB =>
     user
   }
 
+  /** A workflow with the id `wid`, owned by `ownerUid`, whose user row must exist. */
   protected def insertWorkflow(
       wid: Int,
+      ownerUid: Int,
       name: String,
       content: String = "{}",
       description: String = "",
       withTimestamps: Boolean = true
   ): Workflow = {
-    val workflow = new Workflow
-    workflow.setWid(wid)
-    workflow.setName(name)
-    workflow.setContent(content)
-    workflow.setDescription(description)
-    if (withTimestamps) {
-      val now = new Timestamp(System.currentTimeMillis())
-      workflow.setCreationTime(now)
-      workflow.setLastModifiedTime(now)
-    }
-    new WorkflowDao(getDSLContext.configuration()).insert(workflow)
-    workflow
+    val now = if (withTimestamps) new Timestamp(System.currentTimeMillis()) else null
+    ResourceFixtures.workflow(
+      getDSLContext,
+      ownerUid,
+      name,
+      content,
+      description,
+      wid = wid,
+      creationTime = now,
+      lastModifiedTime = now
+    )
+    new WorkflowDao(getDSLContext.configuration()).fetchOneByWid(wid)
   }
 
   protected def insertWorkflowVersion(
@@ -88,15 +89,14 @@ trait ExecutionDatabaseTestSupport { this: MockTexeraDB =>
       vidOpt: Option[Int] = None,
       content: String = "{}",
       withTimestamp: Boolean = true
-  ): WorkflowVersion = {
-    val version = new WorkflowVersion
-    version.setWid(wid)
-    vidOpt.foreach(v => version.setVid(v))
-    version.setContent(content)
-    if (withTimestamp) version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowVersionDao(getDSLContext.configuration()).insert(version)
-    version
-  }
+  ): WorkflowVersion =
+    ResourceFixtures.workflowVersion(
+      getDSLContext,
+      wid,
+      content,
+      creationTime = if (withTimestamp) new Timestamp(System.currentTimeMillis()) else null,
+      vid = vidOpt.map(vid => Integer.valueOf(vid)).orNull
+    )
 
   protected def insertComputingUnit(
       uid: Int,
@@ -171,15 +171,16 @@ trait ExecutionDatabaseTestSupport { this: MockTexeraDB =>
     deleteExecutionsForVersions(vids)
     if (includeUserAccess) {
       getDSLContext
-        .deleteFrom(WORKFLOW_USER_ACCESS)
-        .where(WORKFLOW_USER_ACCESS.WID.in(boxedWids: _*))
+        .deleteFrom(RESOURCE_ACCESS)
+        .where(RESOURCE_ACCESS.RID.in(boxedWids: _*))
         .execute()
     }
     getDSLContext
       .deleteFrom(WORKFLOW_VERSION)
       .where(WORKFLOW_VERSION.WID.in(boxedWids: _*))
       .execute()
-    getDSLContext.deleteFrom(WORKFLOW).where(WORKFLOW.WID.in(boxedWids: _*)).execute()
+    // A workflow's own row goes with its resource row, which holds its id.
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.in(boxedWids: _*)).execute()
     if (uids.nonEmpty) {
       val boxedUids = uids.map(Integer.valueOf)
       if (includeComputingUnits) {

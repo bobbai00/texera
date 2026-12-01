@@ -22,23 +22,11 @@ package org.apache.texera.web.resource.dashboard.admin.execution
 import org.apache.texera.amber.core.storage.{ExecutionLabel, ExecutionLogStore}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowUserAccessDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowExecutions,
-  WorkflowUserAccess,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions, WorkflowVersion}
 import org.apache.texera.web.service.execution.OpenExecutionStatuses
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.BeforeAndAfterEach
@@ -63,19 +51,18 @@ class AdminExecutionResourceSpec
   // suites may have left behind in that shared DB.
   private val testWid = 4000 + scala.util.Random.nextInt(1000)
   private val testUid = 4000 + scala.util.Random.nextInt(1000)
+  // Whose the workflows are: not the test user's, who has started their executions, until a
+  // case gives one to them or shares it with them.
+  private val workflowOwnerUid = testUid + 200000
   private val secondWid = testWid + 1
   // Every workflow a case may seed.
   private val testWids = (testWid to testWid + 5).map(Integer.valueOf).asJava
 
   private var testUser: User = _
-  private var testWorkflow: Workflow = _
   private var testVersion: WorkflowVersion = _
 
   private var userDao: UserDao = _
-  private var workflowDao: WorkflowDao = _
-  private var workflowVersionDao: WorkflowVersionDao = _
   private var workflowExecutionsDao: WorkflowExecutionsDao = _
-  private var workflowUserAccessDao: WorkflowUserAccessDao = _
 
   // What the lake holds of the open executions: the label of each log, by the log's URI. A log
   // that is not here does not exist, and one in `unreadable` cannot be read.
@@ -108,10 +95,7 @@ class AdminExecutionResourceSpec
 
   override protected def beforeEach(): Unit = {
     userDao = new UserDao(getDSLContext.configuration())
-    workflowDao = new WorkflowDao(getDSLContext.configuration())
-    workflowVersionDao = new WorkflowVersionDao(getDSLContext.configuration())
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
-    workflowUserAccessDao = new WorkflowUserAccessDao(getDSLContext.configuration())
 
     cleanupTestData()
 
@@ -120,22 +104,26 @@ class AdminExecutionResourceSpec
     testUser.setName("test_user")
     testUser.setEmail("admin_exec_test@example.com")
 
-    testWorkflow = new Workflow
-    testWorkflow.setWid(testWid)
-    testWorkflow.setName("test_workflow_" + UUID.randomUUID().toString.substring(0, 8))
-    testWorkflow.setContent("{}")
-    testWorkflow.setDescription("test description")
-    testWorkflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    testWorkflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-
-    testVersion = new WorkflowVersion
-    testVersion.setWid(testWid)
-    testVersion.setContent("{}")
-    testVersion.setCreationTime(new Timestamp(System.currentTimeMillis()))
+    val workflowOwner = new User
+    workflowOwner.setUid(workflowOwnerUid)
+    workflowOwner.setName("workflow_owner")
+    workflowOwner.setEmail("admin_exec_workflow_owner@example.com")
 
     userDao.insert(testUser)
-    workflowDao.insert(testWorkflow)
-    workflowVersionDao.insert(testVersion)
+    userDao.insert(workflowOwner)
+    ResourceFixtures.workflow(
+      getDSLContext,
+      workflowOwnerUid,
+      name = "test_workflow_" + UUID.randomUUID().toString.substring(0, 8),
+      description = "test description",
+      wid = testWid
+    )
+    testVersion = ResourceFixtures.workflowVersion(
+      getDSLContext,
+      testWid,
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
   }
 
   override protected def afterEach(): Unit = {
@@ -152,16 +140,12 @@ class AdminExecutionResourceSpec
       .deleteFrom(WORKFLOW_EXECUTIONS)
       .where(WORKFLOW_EXECUTIONS.VID.in(vidSubquery))
       .execute()
+    // Each workflow's own row, its versions and its access list go with its resource row.
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.in(testWids)).execute()
     getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.in(testWids))
+      .deleteFrom(USER)
+      .where(USER.UID.in(Integer.valueOf(testUid), Integer.valueOf(workflowOwnerUid)))
       .execute()
-    getDSLContext
-      .deleteFrom(WORKFLOW_VERSION)
-      .where(WORKFLOW_VERSION.WID.in(testWids))
-      .execute()
-    getDSLContext.deleteFrom(WORKFLOW).where(WORKFLOW.WID.in(testWids)).execute()
-    getDSLContext.deleteFrom(USER).where(USER.UID.eq(testUid)).execute()
     labels.clear()
     unreadable.clear()
   }
@@ -224,35 +208,25 @@ class AdminExecutionResourceSpec
       ExecutionLabel(Some(state), 1L, now, None, now, 30000L)
     )
 
-  private def grantAccess(uid: Int, privilege: PrivilegeEnum): Unit = {
-    val access = new WorkflowUserAccess
-    access.setUid(uid)
-    access.setWid(testWid)
-    access.setPrivilege(privilege)
-    workflowUserAccessDao.insert(access)
-  }
+  private def grantAccess(uid: Int, privilege: PrivilegeEnum): Unit =
+    ResourceFixtures.share(getDSLContext, testWid, uid, privilege)
 
-  /** A workflow `wid` owned by testUser, with one version; returns the version's id. */
+  /** A workflow `wid` of the workflows' owner, with one version; returns the version's id. */
   private def seedWorkflow(wid: Int): Integer = {
-    val workflow = new Workflow
-    workflow.setWid(wid)
-    workflow.setName(s"workflow_${wid - testWid}_" + UUID.randomUUID().toString.substring(0, 8))
-    workflow.setContent("{}")
-    workflow.setDescription("another")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    workflowDao.insert(workflow)
-
-    val version = new WorkflowVersion
-    version.setWid(wid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflowVersionDao.insert(version)
-    version.getVid
+    ResourceFixtures.workflow(
+      getDSLContext,
+      workflowOwnerUid,
+      name = s"workflow_${wid - testWid}_" + UUID.randomUUID().toString.substring(0, 8),
+      description = "another",
+      wid = wid
+    )
+    ResourceFixtures
+      .workflowVersion(getDSLContext, wid, "{}", new Timestamp(System.currentTimeMillis()))
+      .getVid
   }
 
-  // Seeds a full second workflow (workflow + version + one execution) owned by
-  // testUser, whose latest execution ends `endOffsetMillis` before "now". Used to
+  // Seeds a full second workflow (workflow + version + one execution of testUser's),
+  // whose latest execution ends `endOffsetMillis` before "now". Used to
   // give the ordering test two workflows with distinct end times.
   private def seedSecondWorkflow(endOffsetMillis: Long): Unit =
     seedExecution(
@@ -408,7 +382,7 @@ class AdminExecutionResourceSpec
     row.executionTime shouldBe 7.25
   }
 
-  it should "report access = false when the current user has no WORKFLOW_USER_ACCESS row" in {
+  it should "report access = false when the workflow is neither the current user's nor shared with them" in {
     seedExecution()
 
     val rows = list()
@@ -417,12 +391,23 @@ class AdminExecutionResourceSpec
     rows.head.access shouldBe false
   }
 
+  it should "report access = false for a workflow the current user only reads because it is public" in {
+    seedExecution()
+    getDSLContext
+      .update(RESOURCE)
+      .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.TRUE)
+      .where(RESOURCE.RID.eq(testWid))
+      .execute()
+
+    list().head.access shouldBe false
+  }
+
   it should "report access = true for the owner without an access row" in {
     seedExecution()
     getDSLContext
-      .insertInto(WORKFLOW_OF_USER)
-      .set(WORKFLOW_OF_USER.UID, Integer.valueOf(testUid))
-      .set(WORKFLOW_OF_USER.WID, Integer.valueOf(testWid))
+      .update(RESOURCE)
+      .set(RESOURCE.OWNER_UID, Integer.valueOf(testUid))
+      .where(RESOURCE.RID.eq(testWid))
       .execute()
 
     list().head.access shouldBe true
@@ -472,9 +457,9 @@ class AdminExecutionResourceSpec
         val wid = testWid + 1 + index
         val vid = seedWorkflow(wid)
         getDSLContext
-          .update(WORKFLOW)
-          .set(WORKFLOW.NAME, s"paged-$index")
-          .where(WORKFLOW.WID.eq(Integer.valueOf(wid)))
+          .update(RESOURCE)
+          .set(RESOURCE.NAME, s"paged-$index")
+          .where(RESOURCE.RID.eq(Integer.valueOf(wid)))
           .execute()
         if (state == "COMPLETED") seedExecution(vid = vid)
         else label(seedOpenExecution(vid = vid), state, wid)

@@ -25,7 +25,6 @@ import org.apache.texera.amber.core.storage.{
   RuntimeStatisticsStore
 }
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
-import org.apache.texera.auth.util.WorkflowAccess
 import org.apache.texera.dao.jooq.generated.Tables.{
   OPERATOR_PORT_EXECUTIONS,
   USER_WAREHOUSE,
@@ -36,6 +35,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 import org.apache.texera.dao.jooq.generated.enums.WorkflowComputingUnitTerminationReasonEnum
 import org.apache.texera.dao.SqlServer.withTransaction
 import org.apache.texera.dao.{SqlServer, WorkflowExecutionStatus}
+import org.apache.texera.web.resource.dashboard.user.workflow.Workflows
 import org.jooq.impl.{DSL, SQLDataType}
 import org.jooq.{Condition, DSLContext, Field, OrderField, Record}
 
@@ -230,7 +230,7 @@ object ExecutionRecords {
     */
   def mayRead(uid: Integer, execution: ExecutionRecord): Boolean =
     execution.uid == uid.intValue() ||
-      WorkflowAccess.hasGrantedAccess(Integer.valueOf(Math.toIntExact(execution.wid)), uid)
+      Workflows.reaches(Integer.valueOf(Math.toIntExact(execution.wid)), uid)
 
   /**
     * Closes execution `eid`, unless it is closed already.

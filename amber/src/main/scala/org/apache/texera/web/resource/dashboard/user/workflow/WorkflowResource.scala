@@ -23,25 +23,26 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import io.dropwizard.auth.Auth
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.auth.util.OwnerAccess
-import org.apache.texera.auth.util.WorkflowAccess
 import org.apache.texera.dao.SqlServer
-import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, PrivilegeEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  WorkflowDao,
-  WorkflowOfUserDao,
-  WorkflowUserAccessDao
+import org.apache.texera.dao.jooq.generated.Tables.{
+  RESOURCE,
+  USER,
+  WORKFLOW,
+  WORKFLOW_COVER_IMAGE,
+  WORKFLOW_EXECUTIONS,
+  WORKFLOW_VERSION
 }
-import org.apache.texera.dao.jooq.generated.tables.pojos._
-import org.apache.texera.dao.jooq.generated.tables.records.WorkflowRecord
+import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, ResourceKindEnum}
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.ResourceAccess.Reached
+import org.apache.texera.resource.{AccessLevel, ResourceAccess, Resources}
+import org.apache.texera.web.resource.dashboard.Refusals
 import org.apache.texera.web.resource.dashboard.hub.EntityType
 import org.apache.texera.web.resource.dashboard.hub.HubResource.recordCloneAction
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource._
 import org.apache.texera.web.service.execution.ExecutionExpiry
 import org.jooq.impl.DSL
-import org.jooq.impl.DSL.max
-import org.jooq.{DSLContext, Record10, Result, SelectOnConditionStep, TableField}
+import org.jooq.{Condition, DSLContext, Field}
 
 import java.sql.Timestamp
 import java.util
@@ -65,15 +66,6 @@ object WorkflowResource {
     SqlServer
       .getInstance()
       .createDSLContext()
-  private def workflowDao = new WorkflowDao(context.configuration)
-  private def workflowOfUserDao =
-    new WorkflowOfUserDao(
-      context.configuration
-    )
-  private def workflowUserAccessDao =
-    new WorkflowUserAccessDao(
-      context.configuration()
-    )
 
   /** Max length of a stored cover-image data URL. */
   private val COVER_IMAGE_MAX_CHARS: Int = 4 * 1024 * 1024
@@ -84,34 +76,21 @@ object WorkflowResource {
   /** JSON body for setting which view a workflow opens in by default (CANVAS or FORM). */
   case class DefaultViewRequest(view: String)
 
-  def getWorkflowName(wid: Integer): String = {
-    val workflow = workflowDao.fetchOneByWid(wid)
-    if (workflow == null) {
-      throw new NotFoundException(s"Workflow with id $wid not found")
-    }
-    workflow.getName
-  }
+  def getWorkflowName(wid: Integer): String =
+    Workflows
+      .find(wid)
+      .getOrElse(throw new NotFoundException(s"Workflow with id $wid not found"))
+      .name
 
-  private def insertWorkflow(workflow: Workflow, user: User): Unit = {
-    // A workflow is born with nothing pinned. The endpoint takes a whole Workflow, so without this
-    // a request body could seed a published copy of its own choosing.
-    clearPublishState(workflow)
-    workflowDao.insert(workflow)
-    workflowOfUserDao.insert(new WorkflowOfUser(user.getUid, workflow.getWid))
-    workflowUserAccessDao.insert(
-      new WorkflowUserAccess(
-        user.getUid,
-        workflow.getWid,
-        PrivilegeEnum.WRITE
-      )
-    )
-  }
-
+  /**
+    * @param accessLevel what the user may do with the workflow, in the words of an access list:
+    *                    WRITE for whoever may change it, its owner among them
+    */
   case class DashboardWorkflow(
       isOwner: Boolean,
       accessLevel: String,
       ownerName: String,
-      workflow: Workflow,
+      workflow: WorkflowEntry,
       ownerId: Integer,
       coverImage: Option[String],
       // Behind the author's working copy? Listings use it to open the published preview instead of
@@ -134,95 +113,56 @@ object WorkflowResource {
 
   case class WorkflowIDs(wids: List[Integer])
 
-  /** Clears every column that describes a pinned public copy. */
-  private def clearPublishState(workflow: Workflow): Unit = {
-    workflow.setPublishedVersionId(null)
-    workflow.setPublishedContent(null)
-    workflow.setPublishedName(null)
-    workflow.setPublishedDescription(null)
-    workflow.setPublishedDefaultView(null)
-  }
-
   /**
-    * A workflow POJO for the copy-producing paths (clone, duplicate, restore-a-version). Copies start
-    * unpublished, and setters rather than the positional constructor keep a new column from silently
-    * shifting a null into the wrong field.
+    * A workflow for the copy-producing paths (clone, duplicate, restore-a-version). Copies start
+    * unpublished and with nothing pinned.
     */
   def newUnpublishedWorkflow(
       name: String,
       description: String,
       content: String,
       defaultView: DefaultViewEnum
-  ): Workflow = {
-    val workflow = new Workflow()
-    workflow.setName(name)
-    workflow.setDescription(description)
-    workflow.setContent(content)
-    workflow.setIsPublic(false)
-    workflow.setDefaultView(defaultView)
-    clearPublishState(workflow)
-    workflow
-  }
+  ): WorkflowEntry =
+    WorkflowEntry(
+      name = name,
+      description = description,
+      content = content,
+      isPublic = false,
+      defaultView = defaultView
+    )
 
   /**
-    * The copy a viewer may see, every field at once: a user granted access to the workflow itself,
-    * as its owner or through a share, sees the author's working copy; everyone else is here only
-    * because the workflow is public, and gets the public copy. Taken as a group so a copy cannot end
-    * up carrying the published graph under a title the author never published.
+    * The copy a viewer may see, every field at once: a user the workflow is theirs or shared with
+    * sees the author's working copy; everyone else is here only because the workflow is public,
+    * and gets the public copy. Taken as a group so a copy cannot end up carrying the published
+    * graph under a title the author never published.
     */
-  private def copyVisibleTo(workflow: Workflow, uid: Integer): WorkflowPublishService.PublicCopy =
-    if (uid != null && WorkflowAccess.hasGrantedAccess(workflow.getWid, uid)) {
-      WorkflowPublishService.PublicCopy(
-        workflow.getName,
-        workflow.getDescription,
-        workflow.getContent,
-        workflow.getDefaultView
-      )
-    } else {
-      WorkflowPublishService.publicCopyOf(workflow)
-    }
+  private def copyVisibleTo(
+      workflow: WorkflowEntry,
+      uid: Integer
+  ): WorkflowPublishService.PublicCopy =
+    if (Workflows.reaches(workflow.wid, uid)) WorkflowPublishService.workingCopyOf(workflow)
+    else WorkflowPublishService.publicCopyOf(workflow)
 
   /**
     * One column as the public sees it: the frozen value while a pin is in place, the live one
     * otherwise. Keyed on the pin rather than on the frozen value being non-null, so a pinned
     * workflow can never fall through to what the author is editing.
     */
-  private def publicField(
-      wid: Integer,
-      frozen: TableField[_, String],
-      live: TableField[_, String]
-  ) =
+  private def publicField(wid: Integer, frozen: Field[String], live: Field[String]) =
     Option(
       context
         .select(WORKFLOW.PUBLISHED_CONTENT, frozen, live)
-        .from(WORKFLOW)
+        .from(Workflows.joined)
         .where(WORKFLOW.WID.eq(wid))
         .fetchOne()
     ).map(row => if (row.value1() != null) row.value2() else row.value3()).orNull
 
-  /**
-    * Writes one field of a workflow, and only that field. The endpoints take a whole `Workflow`
-    * from the client, of which exactly two things are used: which workflow, and the new value.
-    *
-    * Reading the row and writing the whole POJO back would carry every other column with it, so
-    * anything landing between the read and the write was silently rewritten to whatever the read had
-    * seen: a save reverted, a publish undone, or -- since a pin travels in those columns too -- a
-    * workflow the author had just unpublished put back on public show under its frozen copy.
-    */
-  private def updateWorkflowField[T](
-      wid: Integer,
-      sessionUser: SessionUser,
-      field: TableField[WorkflowRecord, T],
-      value: T
-  ): Unit = {
-    val user = sessionUser.getUser
-
-    if (WorkflowAccess.hasWriteAccess(wid, user.getUid)) {
-      context.update(WORKFLOW).set(field, value).where(WORKFLOW.WID.eq(wid)).execute()
-    } else {
-      throw new ForbiddenException("No sufficient access privilege.")
+  /** Refuses whoever may not change the workflow `wid`. */
+  private def requireWriteAccess(wid: Integer, user: SessionUser): Unit =
+    if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Write) {
+      throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
     }
-  }
 
   /**
     * Updates operator IDs in the given workflow content by assigning new unique IDs.
@@ -252,75 +192,59 @@ object WorkflowResource {
     }
   }
 
-  /** The access join is narrowed to `uid`, so each row carries only the viewer's grant. */
-  def baseWorkflowSelect(uid: Integer): SelectOnConditionStep[Record10[
-    Integer,
-    String,
-    String,
-    Timestamp,
-    Timestamp,
-    PrivilegeEnum,
-    Integer,
-    String,
-    String,
-    DefaultViewEnum
-  ]] = {
+  /**
+    * The workflows the access rule lists for `uid` that meet `where`, each with its owner, its
+    * cover and what `uid` may do with it.
+    *
+    * @param withPublic whether every public workflow is among them, as the hub lists them
+    * @param where      a condition on [[Workflows.joined]]
+    */
+  def dashboardWorkflows(
+      uid: Integer,
+      where: Condition = DSL.noCondition(),
+      withPublic: Boolean = false
+  ): List[DashboardWorkflow] = {
+    val reached = ResourceAccess.reached(
+      context,
+      uid,
+      ResourceAccess.R.KIND.eq(ResourceKindEnum.WORKFLOW),
+      withPublic
+    )
     context
       .select(
         WORKFLOW.WID,
-        WORKFLOW.NAME,
-        WORKFLOW.DESCRIPTION,
-        WORKFLOW.CREATION_TIME,
+        RESOURCE.NAME,
+        RESOURCE.DESCRIPTION,
+        RESOURCE.CREATION_TIME,
         WORKFLOW.LAST_MODIFIED_TIME,
-        WORKFLOW_USER_ACCESS.PRIVILEGE,
-        WORKFLOW_OF_USER.UID,
+        WORKFLOW.DEFAULT_VIEW,
+        RESOURCE.OWNER_UID,
         USER.NAME,
-        max(WORKFLOW_COVER_IMAGE.IMAGE).as("cover_image"),
-        WORKFLOW.DEFAULT_VIEW
+        WORKFLOW_COVER_IMAGE.IMAGE,
+        Reached.LEVEL,
+        Reached.THROUGH
       )
-      .from(WORKFLOW)
-      .leftJoin(WORKFLOW_USER_ACCESS)
-      .on(WORKFLOW_USER_ACCESS.WID.eq(WORKFLOW.WID))
-      .and(if (uid == null) DSL.falseCondition() else WORKFLOW_USER_ACCESS.UID.eq(uid))
-      .leftJoin(WORKFLOW_OF_USER)
-      .on(WORKFLOW_OF_USER.WID.eq(WORKFLOW.WID))
+      .from(Workflows.joined)
+      .join(reached)
+      .on(Reached.RID.eq(WORKFLOW.WID))
       .leftJoin(USER)
-      .on(USER.UID.eq(WORKFLOW_OF_USER.UID))
+      .on(USER.UID.eq(RESOURCE.OWNER_UID))
       .leftJoin(WORKFLOW_COVER_IMAGE)
-      .on(WORKFLOW.WID.eq(WORKFLOW_COVER_IMAGE.WID))
-  }
-
-  def mapWorkflowEntries(
-      workflowEntries: Result[Record10[
-        Integer,
-        String,
-        String,
-        Timestamp,
-        Timestamp,
-        PrivilegeEnum,
-        Integer,
-        String,
-        String,
-        DefaultViewEnum
-      ]],
-      uid: Integer
-  ): List[DashboardWorkflow] = {
-    workflowEntries
-      .map { workflowRecord =>
-        val ownerUid = workflowRecord.into(WORKFLOW_OF_USER).getUid
-        val isOwner = uid != null && ownerUid == uid
+      .on(WORKFLOW_COVER_IMAGE.WID.eq(WORKFLOW.WID))
+      .where(where)
+      .fetch()
+      .asScala
+      .map { row =>
+        val level = Reached.standing(row).level
         DashboardWorkflow(
-          isOwner,
-          OwnerAccess
-            .privilege(isOwner, workflowRecord.get(WORKFLOW_USER_ACCESS.PRIVILEGE))
-            .toString,
-          workflowRecord.into(USER).getName,
-          workflowRecord.into(WORKFLOW).into(classOf[Workflow]),
-          ownerUid,
-          Option(workflowRecord.get("cover_image", classOf[String]))
+          level == AccessLevel.Own,
+          level.privilege.toString,
+          row.get(USER.NAME),
+          Workflows.entryIn(row),
+          row.get(RESOURCE.OWNER_UID),
+          Option(row.get(WORKFLOW_COVER_IMAGE.IMAGE))
         )
       }
-      .asScala
       .toList
   }
 }
@@ -340,11 +264,16 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @GET
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/user-workflow-ids")
-  def retrieveIDs(@Auth user: SessionUser): util.List[String] = {
-    context
-      .fetch(WorkflowAccess.accessibleWids(user.getUid))
-      .getValues(0, classOf[String])
-  }
+  def retrieveIDs(@Auth user: SessionUser): util.List[String] =
+    ResourceAccess
+      .list(
+        context,
+        user.getUid,
+        where = ResourceAccess.R.KIND.eq(ResourceKindEnum.WORKFLOW),
+        limit = Int.MaxValue
+      )
+      .map(_._1.getRid.toString)
+      .asJava
 
   /**
     * This method returns all owner user names of the workflows that the user has access to
@@ -355,17 +284,24 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/user-workflow-owners")
   def retrieveOwners(@Auth user: SessionUser): util.List[String] = {
+    val reached = ResourceAccess.reached(
+      context,
+      user.getUid,
+      ResourceAccess.R.KIND.eq(ResourceKindEnum.WORKFLOW)
+    )
     context
       .selectDistinct(USER.EMAIL)
-      .from(WORKFLOW_OF_USER)
+      .from(RESOURCE)
+      .join(reached)
+      .on(Reached.RID.eq(RESOURCE.RID))
       .join(USER)
-      .on(WORKFLOW_OF_USER.UID.eq(USER.UID))
-      .where(WORKFLOW_OF_USER.WID.in(WorkflowAccess.accessibleWids(user.getUid)))
+      .on(USER.UID.eq(RESOURCE.OWNER_UID))
       .fetchInto(classOf[String])
   }
 
   /**
-    * This method returns the current in-session user's workflow list based on all workflows he/she has access to
+    * This method returns the current in-session user's workflow list: the workflows that are
+    * theirs, that are shared with them, and that a conversation shared with them made.
     *
     * @return Workflow[]
     */
@@ -374,24 +310,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @Path("/list")
   def retrieveWorkflowsBySessionUser(
       @Auth sessionUser: SessionUser
-  ): List[DashboardWorkflow] = {
-    val user = sessionUser.getUser
-    val workflowEntries = baseWorkflowSelect(user.getUid)
-      .where(WORKFLOW_USER_ACCESS.UID.isNotNull.or(WORKFLOW_OF_USER.UID.eq(user.getUid)))
-      .groupBy(
-        WORKFLOW.WID,
-        WORKFLOW.NAME,
-        WORKFLOW.DESCRIPTION,
-        WORKFLOW.CREATION_TIME,
-        WORKFLOW.LAST_MODIFIED_TIME,
-        WORKFLOW_USER_ACCESS.PRIVILEGE,
-        WORKFLOW_OF_USER.UID,
-        USER.NAME,
-        WORKFLOW.DEFAULT_VIEW
-      )
-      .fetch()
-    mapWorkflowEntries(workflowEntries, user.getUid)
-  }
+  ): List[DashboardWorkflow] =
+    dashboardWorkflows(sessionUser.getUser.getUid)
 
   /**
     * This method handles the client request to get a specific workflow to be displayed in canvas
@@ -408,92 +328,125 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       @PathParam("wid") wid: Integer,
       @Auth user: SessionUser
   ): WorkflowWithPrivilege = {
-    if (WorkflowAccess.hasReadAccess(wid, user.getUid)) {
-      val workflow = workflowDao.fetchOneByWid(wid)
-      // A user who only reaches this workflow because it is public is served the pinned copy, not
-      // the author's in-progress edits -- all of it, so the graph cannot arrive under a title the
-      // author has not published, or in a view the frozen graph does not support.
-      val visible = copyVisibleTo(workflow, user.getUid)
-      WorkflowWithPrivilege(
-        visible.name,
-        visible.description,
-        workflow.getWid,
-        visible.content,
-        workflow.getCreationTime,
-        workflow.getLastModifiedTime,
-        workflow.getIsPublic,
-        !WorkflowAccess.hasWriteAccess(wid, user.getUid),
-        visible.defaultView
-      )
-    } else {
+    val level = Workflows.levelOf(wid, user.getUid)
+    if (level < AccessLevel.Read) {
       throw new ForbiddenException("No sufficient access privilege.")
     }
+    val workflow = Workflows
+      .find(wid)
+      .getOrElse(throw new ForbiddenException("No sufficient access privilege."))
+    // A user who only reaches this workflow because it is public is served the pinned copy, not
+    // the author's in-progress edits -- all of it, so the graph cannot arrive under a title the
+    // author has not published, or in a view the frozen graph does not support.
+    val visible = copyVisibleTo(workflow, user.getUid)
+    WorkflowWithPrivilege(
+      visible.name,
+      visible.description,
+      workflow.wid,
+      visible.content,
+      workflow.creationTime,
+      workflow.lastModifiedTime,
+      workflow.isPublic,
+      level < AccessLevel.Write,
+      visible.defaultView
+    )
   }
 
   /**
-    * This method persists the workflow into database
+    * This method persists the workflow into database: a workflow the user may change is saved,
+    * and one that does not exist yet is made, in the conversation the request names if it names
+    * one.
     *
     * @param workflow , a workflow
     * @return Workflow, which contains the generated wid if not provided//
     *         TODO: divide into two endpoints -> one for new-workflow and one for updating existing workflow
-    *         TODO: if the persist is triggered in parallel, the none atomic actions currently might cause an issue.
-    *         Should consider making the operations atomic
     */
   @POST
   @Consumes(Array(MediaType.APPLICATION_JSON))
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/persist")
-  def persistWorkflow(workflow: Workflow, @Auth sessionUser: SessionUser): Workflow = {
+  def persistWorkflow(
+      workflow: WorkflowEntry,
+      @Auth sessionUser: SessionUser,
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
+  ): WorkflowEntry = {
     val user = sessionUser.getUser
+    val level = Workflows.levelOf(workflow.wid, user.getUid)
 
-    if (WorkflowAccess.isOwner(workflow.getWid, user.getUid)) {
-      WorkflowVersionResource.insertVersion(workflow, insertingNewWorkflow = false)
-      saveWorkflowFields(workflow)
-    } else {
-      if (!WorkflowAccess.hasReadAccess(workflow.getWid, user.getUid)) {
-        // Check if this workflow exists in the database
-        val workflowExistsInDb =
-          workflow.getWid != null && workflowDao.existsById(workflow.getWid)
-        if (workflowExistsInDb) {
-          // User trying to persist an existing workflow without access - reject
-          throw new ForbiddenException("No sufficient access privilege.")
-        }
-        // This is a new workflow being created (wid is null or doesn't exist in DB)
-        workflow.setWid(null)
-        insertWorkflow(workflow, user)
-        WorkflowVersionResource.insertVersion(workflow, insertingNewWorkflow = true)
-      } else if (WorkflowAccess.hasWriteAccess(workflow.getWid, user.getUid)) {
-        WorkflowVersionResource.insertVersion(workflow, insertingNewWorkflow = false)
-        // not owner but has write access
+    val wid =
+      if (level >= AccessLevel.Write) {
         saveWorkflowFields(workflow)
-      } else {
-        // not owner and no write access -> rejected
+        workflow.wid
+      } else if (level >= AccessLevel.Read || Workflows.exists(workflow.wid)) {
+        // An existing workflow the user may not change, whether or not they may read it.
         throw new ForbiddenException("No sufficient access privilege.")
+      } else {
+        // This is a new workflow being created (wid is null or doesn't exist in DB)
+        insertWorkflow(workflow, user, conversation)
       }
-    }
-
-    val wid = workflow.getWid
-    workflowDao.fetchOneByWid(wid)
+    Workflows.find(wid).get
   }
 
   /**
-    * Persists a plain save by updating only what a save is: name, description and content.
+    * Persists a plain save by updating only what a save is: name, description and content, with
+    * the version that leads back to the content it replaces. One transaction, which holds the
+    * lock on the workflow's resource row from its start: so two saves at once are one after the
+    * other, and each version is the difference from the save before it.
+    *
     * `is_public` is not written here. Publishing has its own endpoints (/public, /private), and
-    * a save payload does not reliably carry the flag: the frontend feeds the saved row straight
-    * back as its metadata, where the flag has another name, so the very next autosave arrives
-    * without it. Writing that null violated the column's NOT NULL constraint and every second
-    * save failed with 500. `default_view` is likewise owned by /set-default-view alone, and the
-    * timestamps are not rewritten here, so a save can never clobber a concurrent change to either.
+    * a save payload does not reliably carry the flag. `default_view` is likewise owned by
+    * /set-default-view alone, and the timestamps are not rewritten here, so a save can never
+    * clobber a concurrent change to either.
     */
-  private def saveWorkflowFields(workflow: Workflow): Unit = {
-    context
-      .update(WORKFLOW)
-      .set(WORKFLOW.NAME, workflow.getName)
-      .set(WORKFLOW.DESCRIPTION, workflow.getDescription)
-      .set(WORKFLOW.CONTENT, workflow.getContent)
-      .where(WORKFLOW.WID.eq(workflow.getWid))
-      .execute()
-  }
+  private def saveWorkflowFields(workflow: WorkflowEntry): Unit =
+    Refusals.orRaise(
+      SqlServer.withTransaction(context) { tx =>
+        tx.select(RESOURCE.RID)
+          .from(RESOURCE)
+          .where(RESOURCE.RID.eq(workflow.wid))
+          .forNoKeyUpdate()
+          .fetch()
+        val saved = tx
+          .select(WORKFLOW.CONTENT)
+          .from(WORKFLOW)
+          .where(WORKFLOW.WID.eq(workflow.wid))
+          .fetchOne(WORKFLOW.CONTENT)
+        Resources
+          .tryUpdate(
+            tx,
+            workflow.wid,
+            name = Some(workflow.name),
+            description = Some(Option(workflow.description))
+          )
+          .toLeft {
+            WorkflowVersionResource.insertVersion(tx, workflow.wid, workflow.content, Some(saved))
+            tx.update(WORKFLOW)
+              .set(WORKFLOW.CONTENT, workflow.content)
+              .where(WORKFLOW.WID.eq(workflow.wid))
+              .execute()
+          }
+      }
+    )
+
+  /**
+    * Makes the workflow a request describes, owned by `user`. A workflow is born with nothing
+    * pinned: of what the request holds, only its name, description, content, default view and
+    * whether it is public are used.
+    *
+    * @return its wid
+    */
+  private def insertWorkflow(workflow: WorkflowEntry, user: User, conversation: Integer): Integer =
+    Refusals.orRaise(
+      Workflows.create(
+        user.getUid,
+        workflow.name,
+        workflow.description,
+        workflow.content,
+        workflow.defaultView,
+        isPublic = Option(workflow.isPublic).exists(_.booleanValue()),
+        createdIn = Option(conversation)
+      )
+    )
 
   /**
     * This method duplicates the target workflow, the new workflow name is appended with `_copy`
@@ -507,38 +460,37 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @Path("/duplicate")
   def duplicateWorkflow(
       workflowIDs: WorkflowIDs,
-      @Auth sessionUser: SessionUser
+      @Auth sessionUser: SessionUser,
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
   ): List[DashboardWorkflow] = {
 
     val user = sessionUser.getUser
     // do the permission check first
     for (wid <- workflowIDs.wids) {
-      if (!WorkflowAccess.hasReadAccess(wid, user.getUid)) {
+      if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Read) {
         throw new ForbiddenException("No sufficient access privilege.")
       }
     }
 
     val resultWorkflows: ListBuffer[DashboardWorkflow] = ListBuffer()
-    // then start a transaction and do the duplication
     try {
-      context.transaction { txConfig =>
-        for (wid <- workflowIDs.wids) {
-          val oldWorkflow: Workflow = workflowDao.fetchOneByWid(wid)
-          // Reached only because it is public? Then the copy is of the published version, title and
-          // description included.
-          val source = copyVisibleTo(oldWorkflow, user.getUid)
-          val newWorkflow = createWorkflow(
-            newUnpublishedWorkflow(
-              source.name + "_copy",
-              source.description,
-              assignNewOperatorIds(source.content),
-              // the default view is part of the copy being taken, so it comes from the same source
-              source.defaultView
-            ),
-            sessionUser
-          )
-          resultWorkflows += newWorkflow
-        }
+      for (wid <- workflowIDs.wids) {
+        val oldWorkflow = Workflows.find(wid).get
+        // Reached only because it is public? Then the copy is of the published version, title and
+        // description included.
+        val source = copyVisibleTo(oldWorkflow, user.getUid)
+        val newWorkflow = createWorkflow(
+          newUnpublishedWorkflow(
+            source.name + "_copy",
+            source.description,
+            assignNewOperatorIds(source.content),
+            // the default view is part of the copy being taken, so it comes from the same source
+            source.defaultView
+          ),
+          sessionUser,
+          conversation
+        )
+        resultWorkflows += newWorkflow
       }
     } catch {
       case _: BadRequestException | _: ForbiddenException =>
@@ -556,12 +508,13 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   def cloneWorkflow(
       @PathParam("wid") wid: Integer,
       @Auth sessionUser: SessionUser,
-      @Context request: HttpServletRequest
+      @Context request: HttpServletRequest,
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
   ): Integer = {
-    if (!WorkflowAccess.hasReadAccess(wid, sessionUser.getUid)) {
+    if (Workflows.levelOf(wid, sessionUser.getUid) < AccessLevel.Read) {
       throw new ForbiddenException("No sufficient access privilege.")
     }
-    val oldWorkflow: Workflow = workflowDao.fetchOneByWid(wid)
+    val oldWorkflow = Workflows.find(wid).get
     // The hub shows the public copy, so Clone copies that -- for the author too, who already has
     // their latest in the editor. For a private workflow this is the author's own copy.
     val source = WorkflowPublishService.publicCopyOf(oldWorkflow)
@@ -573,16 +526,18 @@ class WorkflowResource(expiry: ExecutionExpiry) {
         // a biologist's path is hub -> clone -> use, so the clone keeps the view of what they saw
         source.defaultView
       ),
-      sessionUser
+      sessionUser,
+      conversation
     )
 
     recordCloneAction(request, sessionUser.getUid, wid, EntityType.Workflow)
 
-    newWorkflow.workflow.getWid
+    newWorkflow.workflow.wid
   }
 
   /**
-    * This method creates and insert a new workflow to database
+    * This method creates and insert a new workflow to database, in the conversation the request
+    * names if it names one.
     *
     * @param workflow , a workflow to be created
     * @return Workflow, which contains the generated wid if not provided
@@ -592,18 +547,21 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @Produces(Array(MediaType.APPLICATION_JSON))
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/create")
-  def createWorkflow(workflow: Workflow, @Auth sessionUser: SessionUser): DashboardWorkflow = {
+  def createWorkflow(
+      workflow: WorkflowEntry,
+      @Auth sessionUser: SessionUser,
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
+  ): DashboardWorkflow = {
     val user = sessionUser.getUser
-    if (workflow.getWid != null) {
+    if (workflow.wid != null) {
       throw new BadRequestException("Cannot create a new workflow with a provided id.")
     } else {
-      insertWorkflow(workflow, user)
-      WorkflowVersionResource.insertVersion(workflow, insertingNewWorkflow = true)
+      val wid = insertWorkflow(workflow, user, conversation)
       DashboardWorkflow(
         isOwner = true,
-        PrivilegeEnum.WRITE.toString,
+        AccessLevel.Own.privilege.toString,
         user.getName,
-        workflowDao.fetchOneByWid(workflow.getWid),
+        Workflows.find(wid).get,
         user.getUid,
         None
       )
@@ -634,25 +592,23 @@ class WorkflowResource(expiry: ExecutionExpiry) {
         .from(WORKFLOW_EXECUTIONS)
         .join(WORKFLOW_VERSION)
         .on(WORKFLOW_EXECUTIONS.VID.eq(WORKFLOW_VERSION.VID))
-        .join(WORKFLOW)
-        .on(WORKFLOW_VERSION.WID.eq(WORKFLOW.WID))
-        .where(WORKFLOW.WID.in(workflowIDs.wids.asJava))
+        .where(WORKFLOW_VERSION.WID.in(workflowIDs.wids.asJava))
         .fetchInto(classOf[Integer])
         .asScala
         .toList
 
       // Checked for every workflow before anything goes: a refused request drops no table.
       for (wid <- workflowIDs.wids) {
-        if (!WorkflowAccess.isOwner(wid, user.getUid)) {
+        if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Own) {
           throw new BadRequestException("The workflow does not exist.")
         }
       }
       eids.foreach(eid => expiry.dropAll(eid.longValue()))
 
       // Delete workflows in a transaction
-      context.transaction { _ =>
+      SqlServer.withTransaction(context) { tx =>
         for (wid <- workflowIDs.wids) {
-          workflowDao.deleteById(wid)
+          Workflows.delete(tx, wid)
         }
       }
     } catch {
@@ -667,10 +623,13 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/update/name")
   def updateWorkflowName(
-      workflow: Workflow,
+      workflow: WorkflowEntry,
       @Auth sessionUser: SessionUser
   ): Unit = {
-    updateWorkflowField(workflow.getWid, sessionUser, WORKFLOW.NAME, workflow.getName)
+    if (Workflows.levelOf(workflow.wid, sessionUser.getUid) < AccessLevel.Write) {
+      throw new ForbiddenException("No sufficient access privilege.")
+    }
+    Resources.tryUpdate(context, workflow.wid, name = Some(workflow.name)).foreach(Refusals.raise)
   }
 
   @POST
@@ -679,24 +638,22 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/update/description")
   def updateWorkflowDescription(
-      workflow: Workflow,
+      workflow: WorkflowEntry,
       @Auth sessionUser: SessionUser
   ): Unit = {
-    updateWorkflowField(
-      workflow.getWid,
-      sessionUser,
-      WORKFLOW.DESCRIPTION,
-      workflow.getDescription
-    )
+    if (Workflows.levelOf(workflow.wid, sessionUser.getUid) < AccessLevel.Write) {
+      throw new ForbiddenException("No sufficient access privilege.")
+    }
+    Resources
+      .tryUpdate(context, workflow.wid, description = Some(Option(workflow.description)))
+      .foreach(Refusals.raise)
   }
 
   @PUT
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/public/{wid}")
   def makePublic(@PathParam("wid") wid: Integer, @Auth user: SessionUser): Unit = {
-    if (!WorkflowAccess.hasWriteAccess(wid, user.getUid)) {
-      throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
-    }
+    requireWriteAccess(wid, user)
     WorkflowPublishService.publish(wid)
   }
 
@@ -704,9 +661,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/private/{wid}")
   def makePrivate(@PathParam("wid") wid: Integer, @Auth user: SessionUser): Unit = {
-    if (!WorkflowAccess.hasWriteAccess(wid, user.getUid)) {
-      throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
-    }
+    requireWriteAccess(wid, user)
     WorkflowPublishService.unpublish(wid)
   }
 
@@ -756,15 +711,10 @@ class WorkflowResource(expiry: ExecutionExpiry) {
     WorkflowPublishService.statusOf(wid)
   }
 
-  private def requireWriteAccess(wid: Integer, user: SessionUser): Unit =
-    if (!WorkflowAccess.hasWriteAccess(wid, user.getUid)) {
-      throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
-    }
-
   /** What the pin endpoints need: writable by this user, and published in the first place. */
   private def requirePublishable(wid: Integer, user: SessionUser): Unit = {
     requireWriteAccess(wid, user)
-    if (!WorkflowAccess.isPublic(wid)) {
+    if (!Workflows.find(wid).exists(_.isPublic)) {
       throw new BadRequestException(s"Workflow $wid is not published")
     }
   }
@@ -783,9 +733,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       request: DefaultViewRequest,
       @Auth user: SessionUser
   ): Unit = {
-    if (!WorkflowAccess.hasWriteAccess(wid, user.getUid)) {
-      throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
-    }
+    requireWriteAccess(wid, user)
     // lookupLiteral returns null for an unknown literal and for a null/missing body value,
     // so both an out-of-range string and an empty request map to a 400 rather than a 500.
     val view = DefaultViewEnum.lookupLiteral(request.view)
@@ -807,7 +755,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/{wid}/cover")
   def getCoverImage(@PathParam("wid") wid: Integer, @Auth user: SessionUser): CoverImageRequest = {
-    if (!WorkflowAccess.hasReadAccess(wid, user.getUid)) {
+    if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Read) {
       throw new ForbiddenException(s"You do not have access to workflow $wid")
     }
     val image = context
@@ -830,9 +778,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       request: CoverImageRequest,
       @Auth user: SessionUser
   ): Unit = {
-    if (!WorkflowAccess.hasWriteAccess(wid, user.getUid)) {
-      throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
-    }
+    requireWriteAccess(wid, user)
     val image = Option(request.image).map(_.trim).getOrElse("")
     if (image.isEmpty) {
       throw new BadRequestException("Cover image is required")
@@ -860,9 +806,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/{wid}/cover")
   def deleteCoverImage(@PathParam("wid") wid: Integer, @Auth user: SessionUser): Unit = {
-    if (!WorkflowAccess.hasWriteAccess(wid, user.getUid)) {
-      throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
-    }
+    requireWriteAccess(wid, user)
     context
       .deleteFrom(WORKFLOW_COVER_IMAGE)
       .where(WORKFLOW_COVER_IMAGE.WID.eq(wid))
@@ -873,14 +817,12 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/type/{wid}")
   def getWorkflowType(@PathParam("wid") wid: Integer): String = {
-    // fetchOneByWid answers null for an id that matches no row, and dereferencing that answered
-    // every such request with a 500 and a stack trace, which reads as a broken server rather than
-    // as a workflow that is not there.
-    val workflow: Workflow = workflowDao.fetchOneByWid(wid)
-    if (workflow == null) {
-      throw new NotFoundException(s"Workflow with id $wid not found")
-    }
-    if (workflow.getIsPublic) {
+    // A request for an id that matches no workflow is answered as a workflow that is not there,
+    // not as a broken server.
+    val workflow = Workflows
+      .find(wid)
+      .getOrElse(throw new NotFoundException(s"Workflow with id $wid not found"))
+    if (workflow.isPublic) {
       "Public"
     } else {
       "Private"
@@ -895,10 +837,10 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       throw new BadRequestException("wid is required")
     context
       .select(USER.NAME)
-      .from(USER)
-      .join(WORKFLOW_OF_USER)
-      .on(USER.UID.eq(WORKFLOW_OF_USER.UID))
-      .where(WORKFLOW_OF_USER.WID.eq(wid))
+      .from(Workflows.joined)
+      .join(USER)
+      .on(USER.UID.eq(RESOURCE.OWNER_UID))
+      .where(WORKFLOW.WID.eq(wid))
       .fetchOneInto(classOf[String])
   }
 
@@ -907,7 +849,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   def getWorkflowName(@QueryParam("wid") wid: Integer): String = {
     if (wid == null)
       throw new BadRequestException("wid is required")
-    publicField(wid, WORKFLOW.PUBLISHED_NAME, WORKFLOW.NAME)
+    publicField(wid, WORKFLOW.PUBLISHED_NAME, RESOURCE.NAME)
   }
 
   /** The hub's public view of a workflow: the pinned version if one is pinned, the latest if not. */
@@ -916,25 +858,21 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   def retrievePublicWorkflow(
       @PathParam("wid") wid: Integer
   ): WorkflowWithPrivilege = {
-    val workflow = workflowDao.ctx
-      .selectFrom(WORKFLOW)
-      .where(WORKFLOW.WID.eq(wid))
-      .and(WORKFLOW.IS_PUBLIC.isTrue)
-      .fetchOne()
-    if (workflow == null) {
-      throw new NotFoundException(s"Public workflow with id $wid not found")
-    }
+    val workflow = Workflows
+      .find(wid)
+      .filter(_.isPublic)
+      .getOrElse(throw new NotFoundException(s"Public workflow with id $wid not found"))
     // Name and description come from the public copy for the same reason as the content: a pin has
     // to hold everything on show.
-    val publicCopy = WorkflowPublishService.publicCopyOf(workflow.into(classOf[Workflow]))
+    val publicCopy = WorkflowPublishService.publicCopyOf(workflow)
     WorkflowWithPrivilege(
       publicCopy.name,
       publicCopy.description,
-      workflow.getWid,
+      workflow.wid,
       publicCopy.content,
-      workflow.getCreationTime,
-      workflow.getLastModifiedTime,
-      workflow.getIsPublic,
+      workflow.creationTime,
+      workflow.lastModifiedTime,
+      workflow.isPublic,
       readonly = true,
       // The view freezes with the copy: the form's definition lives inside the content.
       defaultView = publicCopy.defaultView
@@ -946,7 +884,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   def getWorkflowDescription(@QueryParam("wid") wid: Integer): String = {
     if (wid == null)
       throw new BadRequestException("wid is required")
-    publicField(wid, WORKFLOW.PUBLISHED_DESCRIPTION, WORKFLOW.DESCRIPTION)
+    publicField(wid, WORKFLOW.PUBLISHED_DESCRIPTION, RESOURCE.DESCRIPTION)
   }
 
   //TODO Get size from database
@@ -956,15 +894,17 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   def getSize(@QueryParam("wid") wids: java.util.List[Integer]): java.util.Map[Integer, Int] = {
     val result = new java.util.HashMap[Integer, Int]()
     if (wids != null && !wids.isEmpty) {
-      workflowDao.ctx
-        .selectFrom(WORKFLOW)
+      context
+        .select()
+        .from(Workflows.joined)
         .where(WORKFLOW.WID.in(wids))
         .fetch()
         .asScala
-        .foreach { wf =>
+        .map(Workflows.entryIn)
+        .foreach { workflow =>
           // Sized by the copy on show, so the number does not move when the author edits privately.
-          val onShow = WorkflowPublishService.publicCopyOf(wf.into(classOf[Workflow]))
-          result.put(wf.getWid, onShow.content.length)
+          val onShow = WorkflowPublishService.publicCopyOf(workflow)
+          result.put(workflow.wid, onShow.content.length)
         }
     }
     result

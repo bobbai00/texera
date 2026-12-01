@@ -20,15 +20,11 @@
 package org.apache.texera.web.resource.dashboard.user.workflow
 
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
-import org.apache.texera.dao.jooq.generated.Tables.{WORKFLOW, WORKFLOW_USER_ACCESS}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE_ACCESS, WORKFLOW}
 import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowDao,
-  WorkflowUserAccessDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, Workflow, WorkflowUserAccess}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.resource.dashboard.DashboardResource.SearchQueryParams
 import org.apache.texera.web.resource.dashboard.hub.HubResource
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.WorkflowIDs
@@ -84,7 +80,9 @@ class WorkflowPublishSpec
   private val publishedContent = """{"operators":[],"note":"content_as_published"}"""
   private val editedContent = """{"operators":[],"note":"content_only_a_draft"}"""
 
-  private def workflowDao = new WorkflowDao(getDSLContext.configuration())
+  /** The workflow as the database holds it: its own row and its resource row. */
+  private def storedWorkflow(wid: Integer): WorkflowEntry =
+    Workflows.find(wid).getOrElse(fail(s"workflow $wid is not stored"))
 
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
@@ -97,13 +95,14 @@ class WorkflowPublishSpec
   override protected def afterAll(): Unit = shutdownDB()
 
   /** Creates a workflow owned by `owner` holding [[publishedContent]]. */
-  private def createWorkflow(name: String): Integer = {
-    val workflow = new Workflow()
-    workflow.setName(name)
-    workflow.setDescription("a workflow")
-    workflow.setContent(publishedContent)
-    workflowResource.createWorkflow(workflow, ownerSession).workflow.getWid
-  }
+  private def createWorkflow(name: String): Integer =
+    workflowResource
+      .createWorkflow(
+        WorkflowEntry(name = name, description = "a workflow", content = publishedContent),
+        ownerSession
+      )
+      .workflow
+      .wid
 
   /**
     * Publishes and pins in one step, which is the state most of these tests are about. Publishing on
@@ -115,35 +114,43 @@ class WorkflowPublishSpec
   }
 
   /** Saves `content` as the author's working copy, the way an autosave would. */
-  private def edit(wid: Integer, content: String): Unit = {
-    val workflow = workflowDao.fetchOneByWid(wid)
-    workflow.setContent(content)
-    workflowResource.persistWorkflow(workflow, ownerSession)
-  }
+  private def edit(wid: Integer, content: String): Unit =
+    workflowResource.persistWorkflow(storedWorkflow(wid).copy(content = content), ownerSession)
 
   /** Renames and re-describes the author's working copy, the way the dashboard does. */
-  private def relabel(wid: Integer, name: String, description: String): Unit = {
-    val workflow = workflowDao.fetchOneByWid(wid)
-    workflow.setName(name)
-    workflow.setDescription(description)
-    workflowResource.persistWorkflow(workflow, ownerSession)
-  }
+  private def relabel(wid: Integer, name: String, description: String): Unit =
+    workflowResource.persistWorkflow(
+      storedWorkflow(wid).copy(name = name, description = description),
+      ownerSession
+    )
+
+  /** The resource table, whatever quoting and schema jOOQ renders it with. */
+  private val theResourceTable = """(?:\S*\.)?["`\[]?resource["`\]]?"""
 
   /**
-    * Runs `interleaved` in the last moment before `act` sends its own write, which is where a second
-    * request slips in unnoticed. Driven off the statement itself rather than off a thread, so the
-    * ordering is the same on every run.
+    * The statement with which a request begins to change a workflow: the lock it takes on the
+    * workflow's resource row, where the switch and the title are, or, when it takes none, its
+    * UPDATE of that row. Not a read of the resource table, and not a statement on the access list
+    * or on the workflow's own table: by the time a request writes those it holds the lock, and
+    * anything interleaved there would wait for it for ever. Matching the wrong statement would
+    * let a later change to one of these paths interleave at the wrong moment and leave the test
+    * passing for the wrong reason. A rendering this fails to recognise turns the test red rather
+    * than skipping it, because [[interleaving]] insists that something was interleaved.
     */
-  /**
-    * An UPDATE of the workflow table itself, whatever quoting and spacing jOOQ renders it with --
-    * and not one of workflow_version or the access tables, since matching those would let a later
-    * change to one of these paths interleave at the wrong moment and leave the test passing for the
-    * wrong reason. A rendering this fails to recognise turns the test red rather than skipping it,
-    * because [[interleaving]] insists that something was interleaved.
-    */
-  private val aWorkflowUpdate =
-    """(?is)\s*update\s+(?:\S*\.)?["`\[]?workflow["`\]]?\s+set\b.*""".r
+  private val aLockOfTheResourceRow =
+    raw"""(?is)\s*select\b.*\bfrom\s+$theResourceTable\s.*\bfor\s+(no\s+key\s+)?update\b.*""".r
+  private val anUpdateOfTheResourceRow =
+    raw"""(?is)\s*update\s+$theResourceTable\s+set\b.*""".r
 
+  private def beginsAChange(sql: String): Boolean =
+    aLockOfTheResourceRow.matches(sql) || anUpdateOfTheResourceRow.matches(sql)
+
+  /**
+    * Runs `interleaved` in the last moment before `act` begins its own change, which is where a
+    * second request slips in unnoticed: once `act` holds the lock on the workflow's resource row,
+    * a second request waits for it. Driven off the statement itself rather than off a thread, so
+    * the ordering is the same on every run.
+    */
   private def interleaving(interleaved: () => Unit)(act: => Unit): Unit = {
     var pending = true
     val configuration = getDSLContext.configuration().asInstanceOf[DefaultConfiguration]
@@ -151,7 +158,7 @@ class WorkflowPublishSpec
     configuration.set(new DefaultExecuteListenerProvider(new ExecuteListener {
       override def executeStart(ctx: ExecuteContext): Unit = {
         val sql = Option(ctx.sql()).getOrElse("")
-        if (pending && aWorkflowUpdate.matches(sql)) {
+        if (pending && beginsAChange(sql)) {
           pending = false
           interleaved()
         }
@@ -160,8 +167,9 @@ class WorkflowPublishSpec
     try act
     finally configuration.set(previousListeners: _*)
     withClue("nothing was interleaved, so this proves nothing: ") { pending shouldBe false }
-  } /** Clone records the caller's IP, and that is the only thing it wants from the request.
-    */
+  }
+
+  /** Clone records the caller's IP, and that is the only thing it wants from the request. */
   private def fakeRequest(): HttpServletRequest =
     Proxy
       .newProxyInstance(
@@ -189,7 +197,7 @@ class WorkflowPublishSpec
     DashboardResource
       .searchAllResources(user, params, includePublic = true)
       .results
-      .flatMap(_.workflow.map(_.workflow.getWid))
+      .flatMap(_.workflow.map(_.workflow.wid))
 
   /** One workflow's listing row, as the given user would see it in a dashboard or on the Hub. */
   private def listingOf(user: SessionUser, wid: Integer) =
@@ -209,15 +217,14 @@ class WorkflowPublishSpec
   private def statusOf(wid: Integer): WorkflowPublishService.PublishStatus =
     workflowResource.getPublishStatus(wid, ownerSession)
 
-  /** Grants `stranger` explicit access, which makes them a collaborator rather than an outsider. */
+  /** Shares the workflow with `stranger`, which makes them a collaborator and not an outsider. */
   private def grantAccess(wid: Integer, privilege: PrivilegeEnum): Unit =
-    new WorkflowUserAccessDao(getDSLContext.configuration())
-      .insert(new WorkflowUserAccess(stranger.getUid, wid, privilege))
+    ResourceFixtures.share(getDSLContext, wid, stranger.getUid, privilege)
 
   private def revokeAccess(wid: Integer): Unit =
     getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.eq(wid).and(WORKFLOW_USER_ACCESS.UID.eq(stranger.getUid)))
+      .deleteFrom(RESOURCE_ACCESS)
+      .where(RESOURCE_ACCESS.RID.eq(wid).and(RESOURCE_ACCESS.UID.eq(stranger.getUid)))
       .execute()
 
   behavior of "publishing"
@@ -231,7 +238,7 @@ class WorkflowPublishSpec
     status.isPinned shouldBe false
     // Nothing is frozen, so nothing is held back however much the author edits.
     status.hasUnpublishedChanges shouldBe false
-    workflowDao.fetchOneByWid(wid).getPublishedContent shouldBe null
+    storedWorkflow(wid).publishedContent shouldBe null
 
     edit(wid, editedContent)
     statusOf(wid).hasUnpublishedChanges shouldBe false
@@ -244,24 +251,27 @@ class WorkflowPublishSpec
     status.isPublished shouldBe true
     status.isPinned shouldBe true
     status.hasUnpublishedChanges shouldBe false
-    workflowDao.fetchOneByWid(wid).getPublishedContent shouldBe publishedContent
+    storedWorkflow(wid).publishedContent shouldBe publishedContent
   }
 
   it should "pin a workflow that has no description" in {
     // description is nullable and the constraint does not ask for published_description, so a
     // workflow saved without one has to pin like any other rather than fail on the way in.
-    val workflow = new Workflow()
-    workflow.setName("pins_without_a_description")
-    workflow.setContent(publishedContent)
-    val wid = workflowResource.createWorkflow(workflow, ownerSession).workflow.getWid
+    val wid = workflowResource
+      .createWorkflow(
+        WorkflowEntry(name = "pins_without_a_description", content = publishedContent),
+        ownerSession
+      )
+      .workflow
+      .wid
 
     val status = publishPinned(wid)
 
     status.isPinned shouldBe true
     status.hasUnpublishedChanges shouldBe false
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getDescription shouldBe null
-    stored.getPublishedDescription shouldBe null
+    val stored = storedWorkflow(wid)
+    stored.description shouldBe null
+    stored.publishedDescription shouldBe null
 
     // ...and writing one afterwards is an unpublished change like any other.
     relabel(wid, "pins_without_a_description", "described later")
@@ -279,9 +289,9 @@ class WorkflowPublishSpec
     status.isPinned shouldBe false
     status.hasUnpublishedChanges shouldBe false
     // Still public; only the frozen copy is gone.
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getIsPublic shouldBe true
-    stored.getPublishedContent shouldBe null
+    val stored = storedWorkflow(wid)
+    stored.isPublic shouldBe true
+    stored.publishedContent shouldBe null
   }
 
   it should "freeze the default view with the copy" in {
@@ -297,19 +307,19 @@ class WorkflowPublishSpec
       .where(WORKFLOW.WID.eq(wid))
       .execute()
 
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getDefaultView shouldBe DefaultViewEnum.FORM
-    stored.getPublishedDefaultView shouldBe DefaultViewEnum.CANVAS
+    val stored = storedWorkflow(wid)
+    stored.defaultView shouldBe DefaultViewEnum.FORM
+    stored.publishedDefaultView shouldBe DefaultViewEnum.CANVAS
   }
 
   it should "clear the frozen default view when the pin is dropped" in {
     val wid = createWorkflow("view_clears_with_the_pin")
     publishPinned(wid)
-    workflowDao.fetchOneByWid(wid).getPublishedDefaultView shouldBe DefaultViewEnum.CANVAS
+    storedWorkflow(wid).publishedDefaultView shouldBe DefaultViewEnum.CANVAS
 
     workflowResource.unpin(wid, ownerSession)
 
-    workflowDao.fetchOneByWid(wid).getPublishedDefaultView shouldBe null
+    storedWorkflow(wid).publishedDefaultView shouldBe null
   }
 
   it should "leave the pinned copy untouched when the author edits afterwards" in {
@@ -318,34 +328,42 @@ class WorkflowPublishSpec
 
     edit(wid, editedContent)
 
-    val stored = workflowDao.fetchOneByWid(wid)
+    val stored = storedWorkflow(wid)
     // The author's own working copy has moved on...
-    stored.getContent shouldBe editedContent
+    stored.content shouldBe editedContent
     // ...but the copy that was frozen has not.
-    stored.getPublishedContent shouldBe publishedContent
+    stored.publishedContent shouldBe publishedContent
     statusOf(wid).hasUnpublishedChanges shouldBe true
   }
 
   it should "pin the save that lands while it is pinning, not the version before it" in {
-    // A pin that read the row and wrote what it had read would freeze the version before a save
-    // landing in that window -- and the author, who had just pinned, would be told they have
-    // unpublished changes. Each column is copied from its own row instead, so there is no window.
+    // A pin that read the workflow and wrote what it had read would freeze the version before a
+    // save landing in that window -- and the author, who had just pinned, would be told they have
+    // unpublished changes. The pin takes the lock on the workflow's resource row first, reads the
+    // title and the description under it, and copies the content from its own row: so there is no
+    // window, and a save that lands before the lock is what is pinned, all of it.
     val wid = createWorkflow("pin_takes_the_row_as_it_stands")
     workflowResource.makePublic(wid, ownerSession)
 
-    interleaving(() => edit(wid, editedContent)) {
+    interleaving { () =>
+      edit(wid, editedContent)
+      relabel(wid, "renamed_while_pinning", "described while pinning")
+    } {
       workflowResource.pinLatest(wid, ownerSession)
     }
 
-    workflowDao.fetchOneByWid(wid).getPublishedContent shouldBe editedContent
+    val stored = storedWorkflow(wid)
+    stored.publishedContent shouldBe editedContent
+    stored.publishedName shouldBe "renamed_while_pinning"
+    stored.publishedDescription shouldBe "described while pinning"
     statusOf(wid).hasUnpublishedChanges shouldBe false
   }
 
   it should "not republish a workflow that is taken down while a pin is in flight" in {
-    // The "is it published?" check and the pin are two statements. An unpublish landing between
-    // them used to be undone by the pin's own `is_public = true`, putting a workflow the author had
-    // just taken down back on the Hub -- and pinned, so the copy they removed is what the public
-    // reads.
+    // The endpoint's "is it published?" check comes before the pin takes its lock. An unpublish
+    // landing between them must not be undone by the pin, which would put a workflow the author
+    // had just taken down back on the Hub -- and pinned, so the copy they removed is what the
+    // public reads. The pin decides again under its lock, and writes nothing to the switch.
     val wid = createWorkflow("pin_cannot_republish")
     publishPinned(wid)
 
@@ -353,9 +371,9 @@ class WorkflowPublishSpec
       a[BadRequestException] should be thrownBy workflowResource.pinLatest(wid, ownerSession)
     }
 
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getIsPublic shouldBe false
-    stored.getPublishedContent shouldBe null
+    val stored = storedWorkflow(wid)
+    stored.isPublic shouldBe false
+    stored.publishedContent shouldBe null
   }
 
   it should "move the pin forward to the author's current version" in {
@@ -367,7 +385,7 @@ class WorkflowPublishSpec
 
     status.isPinned shouldBe true
     status.hasUnpublishedChanges shouldBe false
-    workflowDao.fetchOneByWid(wid).getPublishedContent shouldBe editedContent
+    storedWorkflow(wid).publishedContent shouldBe editedContent
   }
 
   it should "count a rename as an unpublished change" in {
@@ -428,7 +446,7 @@ class WorkflowPublishSpec
 
   it should "not report a take-down as unpinned while an unpin is in flight" in {
     // The mirror of the pin case: dropping a pin on a workflow that /private has just taken down
-    // used to answer "unpinned, following latest" about something no longer on show.
+    // must not answer "unpinned, following latest" about something no longer on show.
     val wid = createWorkflow("unpin_cannot_outlive_a_takedown")
     publishPinned(wid)
 
@@ -436,9 +454,9 @@ class WorkflowPublishSpec
       a[BadRequestException] should be thrownBy workflowResource.unpin(wid, ownerSession)
     }
 
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getIsPublic shouldBe false
-    stored.getPublishedContent shouldBe null
+    val stored = storedWorkflow(wid)
+    stored.isPublic shouldBe false
+    stored.publishedContent shouldBe null
   }
 
   it should "do nothing when unpinning a workflow that is following" in {
@@ -451,7 +469,7 @@ class WorkflowPublishSpec
 
     status.isPublished shouldBe true
     status.isPinned shouldBe false
-    workflowDao.fetchOneByWid(wid).getIsPublic shouldBe true
+    storedWorkflow(wid).isPublic shouldBe true
   }
 
   it should "leave a pin alone when the workflow is published again" in {
@@ -462,9 +480,9 @@ class WorkflowPublishSpec
 
     workflowResource.makePublic(wid, ownerSession)
 
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getIsPublic shouldBe true
-    stored.getPublishedContent shouldBe publishedContent
+    val stored = storedWorkflow(wid)
+    stored.isPublic shouldBe true
+    stored.publishedContent shouldBe publishedContent
     statusOf(wid).isPinned shouldBe true
   }
 
@@ -490,9 +508,9 @@ class WorkflowPublishSpec
 
     workflowResource.makePrivate(wid, ownerSession)
 
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getIsPublic shouldBe false
-    stored.getPublishedContent shouldBe null
+    val stored = storedWorkflow(wid)
+    stored.isPublic shouldBe false
+    stored.publishedContent shouldBe null
   }
 
   it should "not resurrect the previous pin after unpublish and re-publish" in {
@@ -505,22 +523,28 @@ class WorkflowPublishSpec
     workflowResource.makePublic(wid, ownerSession)
 
     statusOf(wid).isPinned shouldBe false
-    workflowDao.fetchOneByWid(wid).getPublishedContent shouldBe null
+    storedWorkflow(wid).publishedContent shouldBe null
   }
 
   it should "publish a workflow that is created already public" in {
-    val workflow = new Workflow()
-    workflow.setName("created_public")
-    workflow.setDescription("a workflow")
-    workflow.setContent(publishedContent)
-    workflow.setIsPublic(true)
-    val wid = workflowResource.createWorkflow(workflow, ownerSession).workflow.getWid
+    val wid = workflowResource
+      .createWorkflow(
+        WorkflowEntry(
+          name = "created_public",
+          description = "a workflow",
+          content = publishedContent,
+          isPublic = true
+        ),
+        ownerSession
+      )
+      .workflow
+      .wid
 
     // Asking for a public workflow up front lands in the same following state as any other new
     // public workflow, rather than being pinned by surprise.
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getIsPublic shouldBe true
-    stored.getPublishedContent shouldBe null
+    val stored = storedWorkflow(wid)
+    stored.isPublic shouldBe true
+    stored.publishedContent shouldBe null
   }
 
   it should "reject publishing by a user without write access" in {
@@ -543,7 +567,7 @@ class WorkflowPublishSpec
   }
 
   it should "answer 404 for every operation on a workflow that does not exist" in {
-    // Asked of the service rather than the endpoints: a missing workflow has no access row either,
+    // Asked of the service rather than the endpoints: a missing workflow is nobody's to change,
     // so the endpoints answer 403 first and never reach these. 404 is the service's own contract.
     val missing = Integer.valueOf(987654)
     a[NotFoundException] should be thrownBy WorkflowPublishService.publish(missing)
@@ -556,42 +580,46 @@ class WorkflowPublishSpec
   behavior of "saving a published workflow"
 
   it should "not roll back a publish that lands while a save is in flight" in {
-    // A save used to carry `is_public` along. An editor open since before the workflow was
-    // published holds a snapshot saying private, and saving it put that back -- taking a pinned
-    // workflow private underneath its own frozen copy, which the database refuses outright, so the
-    // author was left with an editor that could no longer save. The save no longer names the column.
+    // A save does not write `is_public`. An editor open since before the workflow was published
+    // holds a snapshot saying private, and a save that carried it along would take a pinned
+    // workflow private underneath its own frozen copy: the one state the publish service never
+    // leaves a workflow in.
     val wid = createWorkflow("save_cannot_roll_back_publish")
 
     // The snapshot an editor opened before any of this was published.
-    val stale = workflowDao.fetchOneByWid(wid)
-    stale.getIsPublic shouldBe false
+    val stale = storedWorkflow(wid)
+    stale.isPublic shouldBe false
 
     publishPinned(wid)
 
-    stale.setContent("""{"operators":[],"note":"from_a_stale_client"}""")
-    workflowResource.persistWorkflow(stale, ownerSession)
+    workflowResource.persistWorkflow(
+      stale.copy(content = """{"operators":[],"note":"from_a_stale_client"}"""),
+      ownerSession
+    )
 
     // The save went through, and it moved the working copy only.
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getContent shouldBe """{"operators":[],"note":"from_a_stale_client"}"""
-    stored.getIsPublic shouldBe true
-    stored.getPublishedContent shouldBe publishedContent
+    val stored = storedWorkflow(wid)
+    stored.content shouldBe """{"operators":[],"note":"from_a_stale_client"}"""
+    stored.isPublic shouldBe true
+    stored.publishedContent shouldBe publishedContent
   }
 
   it should "not let a save change the publish state" in {
     val wid = createWorkflow("save_cannot_publish")
     publishPinned(wid)
 
-    // A stale or hostile client sending the whole POJO back with the publish columns rewritten.
-    val tampered = workflowDao.fetchOneByWid(wid)
-    tampered.setContent(editedContent)
-    tampered.setIsPublic(false)
-    tampered.setPublishedContent(editedContent)
+    // A stale or hostile client sending the whole workflow back with the publish columns rewritten.
+    val tampered =
+      storedWorkflow(wid).copy(
+        content = editedContent,
+        isPublic = false,
+        publishedContent = editedContent
+      )
     workflowResource.persistWorkflow(tampered, ownerSession)
 
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getIsPublic shouldBe true
-    stored.getPublishedContent shouldBe publishedContent
+    val stored = storedWorkflow(wid)
+    stored.isPublic shouldBe true
+    stored.publishedContent shouldBe publishedContent
   }
 
   it should "not let a collaborator's save change the publish state" in {
@@ -600,35 +628,37 @@ class WorkflowPublishSpec
     grantAccess(wid, PrivilegeEnum.WRITE)
 
     try {
-      val tampered = workflowDao.fetchOneByWid(wid)
-      tampered.setContent(editedContent)
-      tampered.setIsPublic(false)
-      tampered.setPublishedContent(editedContent)
+      val tampered =
+        storedWorkflow(wid).copy(
+          content = editedContent,
+          isPublic = false,
+          publishedContent = editedContent
+        )
       workflowResource.persistWorkflow(tampered, strangerSession)
 
-      val stored = workflowDao.fetchOneByWid(wid)
-      stored.getIsPublic shouldBe true
-      stored.getPublishedContent shouldBe publishedContent
+      val stored = storedWorkflow(wid)
+      stored.isPublic shouldBe true
+      stored.publishedContent shouldBe publishedContent
     } finally revokeAccess(wid)
   }
 
   it should "not let a rename undo a publish that lands first" in {
-    // A rename used to read the whole row and write it all back, so a publish landing in that window
-    // was reverted to what the read had seen: the author pressed Public, was told it worked, and the
-    // workflow was private again.
+    // A rename writes the name and nothing else. One that read the workflow and wrote it all back
+    // would revert a publish landing in that window to what the read had seen: the author pressed
+    // Public, was told it worked, and the workflow was private again.
     val wid = createWorkflow("rename_cannot_undo_publish")
 
     interleaving(() => publishPinned(wid)) {
-      val body = new Workflow()
-      body.setWid(wid)
-      body.setName("renamed_during_a_publish")
-      workflowResource.updateWorkflowName(body, ownerSession)
+      workflowResource.updateWorkflowName(
+        WorkflowEntry(wid = wid, name = "renamed_during_a_publish"),
+        ownerSession
+      )
     }
 
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getName shouldBe "renamed_during_a_publish"
-    stored.getIsPublic shouldBe true
-    stored.getPublishedContent shouldBe publishedContent
+    val stored = storedWorkflow(wid)
+    stored.name shouldBe "renamed_during_a_publish"
+    stored.isPublic shouldBe true
+    stored.publishedContent shouldBe publishedContent
   }
 
   it should "not let a rename put an unpublished workflow back on show" in {
@@ -639,32 +669,30 @@ class WorkflowPublishSpec
     publishPinned(wid)
 
     interleaving(() => workflowResource.makePrivate(wid, ownerSession)) {
-      val body = new Workflow()
-      body.setWid(wid)
-      body.setName("renamed_during_an_unpublish")
-      workflowResource.updateWorkflowName(body, ownerSession)
+      workflowResource.updateWorkflowName(
+        WorkflowEntry(wid = wid, name = "renamed_during_an_unpublish"),
+        ownerSession
+      )
     }
 
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getName shouldBe "renamed_during_an_unpublish"
-    stored.getIsPublic shouldBe false
-    stored.getPublishedContent shouldBe null
+    val stored = storedWorkflow(wid)
+    stored.name shouldBe "renamed_during_an_unpublish"
+    stored.isPublic shouldBe false
+    stored.publishedContent shouldBe null
   }
 
   it should "not let a rename change the publish state" in {
     val wid = createWorkflow("rename_cannot_publish")
     publishPinned(wid)
 
-    val tampered = workflowDao.fetchOneByWid(wid)
-    tampered.setName("renamed")
-    tampered.setIsPublic(false)
-    tampered.setPublishedContent(editedContent)
+    val tampered =
+      storedWorkflow(wid).copy(name = "renamed", isPublic = false, publishedContent = editedContent)
     workflowResource.updateWorkflowName(tampered, ownerSession)
 
-    val stored = workflowDao.fetchOneByWid(wid)
-    stored.getName shouldBe "renamed"
-    stored.getIsPublic shouldBe true
-    stored.getPublishedContent shouldBe publishedContent
+    val stored = storedWorkflow(wid)
+    stored.name shouldBe "renamed"
+    stored.isPublic shouldBe true
+    stored.publishedContent shouldBe publishedContent
   }
 
   behavior of "name and description"
@@ -729,7 +757,7 @@ class WorkflowPublishSpec
 
     workflowResource.retrievePublicWorkflow(wid).defaultView shouldBe DefaultViewEnum.CANVAS
     // The author keeps their own preference.
-    workflowDao.fetchOneByWid(wid).getDefaultView shouldBe DefaultViewEnum.FORM
+    storedWorkflow(wid).defaultView shouldBe DefaultViewEnum.FORM
   }
 
   it should "follow the author's view while nothing is pinned" in {
@@ -847,7 +875,7 @@ class WorkflowPublishSpec
     versions should not be empty
     versionResource
       .retrieveWorkflowVersion(wid, versions.head.vId, strangerSession)
-      .getContent should not be empty
+      .content should not be empty
   }
 
   it should "still expose the edit history to a collaborator" in {
@@ -873,11 +901,11 @@ class WorkflowPublishSpec
     edit(wid, editedContent)
 
     val clonedWid = workflowResource.cloneWorkflow(wid, strangerSession, fakeRequest())
-    val cloned = workflowDao.fetchOneByWid(clonedWid)
+    val cloned = storedWorkflow(clonedWid)
 
-    cloned.getContent shouldBe publishedContent
+    cloned.content shouldBe publishedContent
     // A copy has never been reviewed, so it starts private.
-    cloned.getIsPublic shouldBe false
+    cloned.isPublic shouldBe false
   }
 
   it should "clone the published version for the author too" in {
@@ -890,7 +918,7 @@ class WorkflowPublishSpec
 
     val clonedWid = workflowResource.cloneWorkflow(wid, ownerSession, fakeRequest())
 
-    workflowDao.fetchOneByWid(clonedWid).getContent shouldBe publishedContent
+    storedWorkflow(clonedWid).content shouldBe publishedContent
   }
 
   it should "clone the published name and description, not the edited ones" in {
@@ -899,10 +927,10 @@ class WorkflowPublishSpec
     relabel(wid, "renamed_after_publishing", "described_after_publishing")
 
     val cloned =
-      workflowDao.fetchOneByWid(workflowResource.cloneWorkflow(wid, ownerSession, fakeRequest()))
+      storedWorkflow(workflowResource.cloneWorkflow(wid, ownerSession, fakeRequest()))
 
-    cloned.getName shouldBe "clone_takes_published_metadata_clone"
-    cloned.getDescription shouldBe "a workflow"
+    cloned.name shouldBe "clone_takes_published_metadata_clone"
+    cloned.description shouldBe "a workflow"
   }
 
   it should "still clone the working copy of a workflow that is not public" in {
@@ -911,7 +939,7 @@ class WorkflowPublishSpec
 
     val clonedWid = workflowResource.cloneWorkflow(wid, ownerSession, fakeRequest())
 
-    workflowDao.fetchOneByWid(clonedWid).getContent shouldBe editedContent
+    storedWorkflow(clonedWid).content shouldBe editedContent
   }
 
   it should "duplicate the published version for a user without granted access" in {
@@ -926,10 +954,10 @@ class WorkflowPublishSpec
       workflowResource.duplicateWorkflow(WorkflowIDs(List(wid)), strangerSession)
 
     duplicated should have size 1
-    val copy = workflowDao.fetchOneByWid(duplicated.head.workflow.getWid)
-    copy.getContent shouldBe publishedContent
-    copy.getName shouldBe "duplicate_takes_published_copy"
-    copy.getDescription should not be "unpublished description"
+    val copy = storedWorkflow(duplicated.head.workflow.wid)
+    copy.content shouldBe publishedContent
+    copy.name shouldBe "duplicate_takes_published_copy"
+    copy.description should not be "unpublished description"
   }
 
   it should "duplicate the owner's own working copy for the owner" in {
@@ -938,27 +966,27 @@ class WorkflowPublishSpec
     edit(wid, editedContent)
 
     val duplicated = workflowResource.duplicateWorkflow(WorkflowIDs(List(wid)), ownerSession)
-    workflowDao.fetchOneByWid(duplicated.head.workflow.getWid).getContent shouldBe editedContent
+    storedWorkflow(duplicated.head.workflow.wid).content shouldBe editedContent
   }
 
   it should "start a copy of a published workflow with no publish state of its own" in {
     val wid = createWorkflow("copy_starts_clean")
     publishPinned(wid)
 
-    val copy = workflowDao.fetchOneByWid(
+    val copy = storedWorkflow(
       workflowResource
         .duplicateWorkflow(WorkflowIDs(List(wid)), ownerSession)
         .head
         .workflow
-        .getWid
+        .wid
     )
 
-    copy.getIsPublic shouldBe false
-    copy.getPublishedContent shouldBe null
-    copy.getPublishedName shouldBe null
-    copy.getPublishedDescription shouldBe null
-    copy.getPublishedDefaultView shouldBe null
-    copy.getPublishedVersionId shouldBe null
+    copy.isPublic shouldBe false
+    copy.publishedContent shouldBe null
+    copy.publishedName shouldBe null
+    copy.publishedDescription shouldBe null
+    copy.publishedDefaultView shouldBe null
+    copy.publishedVersionId shouldBe null
   }
 
   it should "size a workflow by the copy the caller can see" in {
@@ -997,8 +1025,8 @@ class WorkflowPublishSpec
 
     for (viewer <- Seq(stranger.getUid, owner.getUid)) {
       val listed = HubResource.fetchDashboardWorkflowsByWids(Seq(wid), viewer).head.workflow
-      listed.getName shouldBe "hub_listing_shows_public_copy"
-      listed.getDescription shouldBe "a workflow"
+      listed.name shouldBe "hub_listing_shows_public_copy"
+      listed.description shouldBe "a workflow"
     }
   }
 
@@ -1008,8 +1036,8 @@ class WorkflowPublishSpec
     relabel(wid, "renamed_while_following", "described_while_following")
 
     val listed = HubResource.fetchDashboardWorkflowsByWids(Seq(wid), owner.getUid).head.workflow
-    listed.getName shouldBe "renamed_while_following"
-    listed.getDescription shouldBe "described_while_following"
+    listed.name shouldBe "renamed_while_following"
+    listed.description shouldBe "described_while_following"
   }
 
   it should "tell the hub listing when the copy on show is behind the author's working copy" in {
@@ -1035,10 +1063,10 @@ class WorkflowPublishSpec
     relabel(wid, "renamed_before_clone", "described_before_clone")
 
     val cloned =
-      workflowDao.fetchOneByWid(workflowResource.cloneWorkflow(wid, strangerSession, fakeRequest()))
+      storedWorkflow(workflowResource.cloneWorkflow(wid, strangerSession, fakeRequest()))
 
-    cloned.getName shouldBe "renamed_before_clone_clone"
-    cloned.getDescription shouldBe "described_before_clone"
+    cloned.name shouldBe "renamed_before_clone_clone"
+    cloned.description shouldBe "described_before_clone"
   }
 
   behavior of "search"
@@ -1147,7 +1175,7 @@ class WorkflowPublishSpec
 
     def listedAs(session: SessionUser): (String, String) = {
       val entry = listingOf(session, wid).workflow
-      (entry.getName, entry.getDescription)
+      (entry.name, entry.description)
     }
 
     // The author is not a public viewer of their own workflow.
@@ -1163,7 +1191,7 @@ class WorkflowPublishSpec
     workflowResource.makePublic(wid, ownerSession)
     relabel(wid, "listing_unpinned_after", "a workflow")
 
-    listingOf(strangerSession, wid).workflow.getName shouldBe "listing_unpinned_after"
+    listingOf(strangerSession, wid).workflow.name shouldBe "listing_unpinned_after"
   }
 
   it should "show a public viewer the view the copy on show opens in" in {
@@ -1178,8 +1206,8 @@ class WorkflowPublishSpec
       .where(WORKFLOW.WID.eq(wid))
       .execute()
 
-    listingOf(strangerSession, wid).workflow.getDefaultView shouldBe DefaultViewEnum.CANVAS
-    listingOf(ownerSession, wid).workflow.getDefaultView shouldBe DefaultViewEnum.FORM
+    listingOf(strangerSession, wid).workflow.defaultView shouldBe DefaultViewEnum.CANVAS
+    listingOf(ownerSession, wid).workflow.defaultView shouldBe DefaultViewEnum.FORM
   }
 
   it should "show a collaborator the author's live name in a listing" in {
@@ -1189,7 +1217,7 @@ class WorkflowPublishSpec
 
     try {
       relabel(wid, "renamed_after_sharing", "a workflow")
-      listingOf(strangerSession, wid).workflow.getName shouldBe "renamed_after_sharing"
+      listingOf(strangerSession, wid).workflow.name shouldBe "renamed_after_sharing"
     } finally revokeAccess(wid)
   }
 
@@ -1197,7 +1225,7 @@ class WorkflowPublishSpec
     val wid = createWorkflow("listing_private")
     relabel(wid, "private_renamed", "a workflow")
 
-    listingOf(ownerSession, wid).workflow.getName shouldBe "private_renamed"
+    listingOf(ownerSession, wid).workflow.name shouldBe "private_renamed"
   }
 
   it should "tell listings when the copy on show is behind the author's working copy" in {

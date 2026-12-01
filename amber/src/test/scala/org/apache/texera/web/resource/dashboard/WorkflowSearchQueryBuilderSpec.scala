@@ -20,7 +20,9 @@
 package org.apache.texera.web.resource.dashboard
 
 import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, PrivilegeEnum}
+import org.apache.texera.dao.jooq.generated.enums.DefaultViewEnum
+import org.apache.texera.resource.AccessLevel
+import org.apache.texera.resource.ResourceAccess.Reached
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.DashboardWorkflow
 import org.jooq.impl.{DSL => JDSL}
 import org.jooq.{Record, SQLDialect}
@@ -35,12 +37,13 @@ import org.scalatest.matchers.should.Matchers
   * which is what makes them reachable from a spec at all.
   *
   * Breakage this catches:
-  *   - a NULL `workflow_user_access.privilege` (a left join miss for public
-  *     workflows) no longer degrading to NONE — an NPE or a wrong grant;
-  *   - the ownership flag comparing the wrong uid, or owner id/name being read off
-  *     the wrong column: two record columns are called `name` (WORKFLOW.NAME and
-  *     USER.NAME), and `ownerId` resolves only because the unqualified name `uid`
-  *     matches `workflow_of_user.uid` — the projection never selects USER.UID;
+  *   - the level the access rule gives the viewer (`reached.level`, a rank) being put
+  *     into the wrong words: an owner not flagged as one, someone the workflow is shared
+  *     with flagged as its owner, or a viewer who reads it only because it is public
+  *     reported no access at all;
+  *   - the owner's id or name being read off the wrong column: two record columns are
+  *     called `name` (RESOURCE.NAME and USER.NAME), and the owner's id is the resource's
+  *     `owner_uid`, which neither the viewer's uid nor the wid may be taken for;
   *   - the inline `'workflow'` tag changing, which turns every "all resources"
   *     search into a MatchError in DashboardResource.searchAllResources.
   *
@@ -59,8 +62,8 @@ class WorkflowSearchQueryBuilderSpec extends AnyFlatSpec with Matchers {
   private val ctx = JDSL.using(SQLDialect.POSTGRES)
 
   private val coverField = JDSL.max(WORKFLOW_COVER_IMAGE.IMAGE).as("workflow_cover_image")
-  // The select lists default_view under its own alias (not carried by the WORKFLOW POJO),
-  // and toEntryImpl reads it back by that alias — the record has to carry the column.
+  // The select lists default_view under its own alias, and toEntryImpl reads it back by that
+  // alias — the record has to carry the column.
   private val defaultViewField = WORKFLOW.DEFAULT_VIEW.as("workflow_default_view")
   private val driftField =
     JDSL.field(JDSL.name("workflow_has_unpublished_changes"), classOf[java.lang.Boolean])
@@ -85,8 +88,10 @@ class WorkflowSearchQueryBuilderSpec extends AnyFlatSpec with Matchers {
     * Every value is distinct so that reading the wrong column cannot pass.
     */
   private def translatedRecord(
-      uidValue: Integer = ownerUid,
-      privilege: PrivilegeEnum = PrivilegeEnum.WRITE,
+      // What the access rule gives the viewer the row is listed for: the query works it out,
+      // so the row of a workflow differs from one viewer to the next. WRITE is the level of
+      // someone the workflow is shared with to change, and its owner's rows say OWN.
+      level: AccessLevel = AccessLevel.Write,
       cover: String = "cover-b64",
       defaultView: DefaultViewEnum = DefaultViewEnum.CANVAS,
       hasUnpublishedChanges: java.lang.Boolean = null,
@@ -99,10 +104,10 @@ class WorkflowSearchQueryBuilderSpec extends AnyFlatSpec with Matchers {
   ): Record = {
     val record = ctx.newRecord(
       WORKFLOW.WID,
-      WORKFLOW.NAME,
-      WORKFLOW.DESCRIPTION,
-      WORKFLOW_OF_USER.UID,
-      WORKFLOW_USER_ACCESS.PRIVILEGE,
+      RESOURCE.NAME,
+      RESOURCE.DESCRIPTION,
+      RESOURCE.OWNER_UID,
+      Reached.LEVEL,
       USER.NAME,
       coverField,
       defaultViewField,
@@ -113,10 +118,10 @@ class WorkflowSearchQueryBuilderSpec extends AnyFlatSpec with Matchers {
       grantedField
     )
     record.set(WORKFLOW.WID, wid)
-    record.set(WORKFLOW.NAME, "wf-name")
-    record.set(WORKFLOW.DESCRIPTION, "wf-description")
-    record.set(WORKFLOW_OF_USER.UID, uidValue)
-    record.set(WORKFLOW_USER_ACCESS.PRIVILEGE, privilege)
+    record.set(RESOURCE.NAME, "wf-name")
+    record.set(RESOURCE.DESCRIPTION, "wf-description")
+    record.set(RESOURCE.OWNER_UID, ownerUid)
+    record.set(Reached.LEVEL, Integer.valueOf(level.rank))
     record.set(USER.NAME, "owner-name")
     record.set(coverField, cover)
     record.set(defaultViewField, defaultView)
@@ -128,6 +133,28 @@ class WorkflowSearchQueryBuilderSpec extends AnyFlatSpec with Matchers {
     record
   }
 
+  /** The row as the query answers it for the workflow's owner: theirs to own, and so theirs. */
+  private def ownersRecord: Record = translatedRecord(level = AccessLevel.Own)
+
+  /**
+    * The row as the query answers it for a viewer who reaches the workflow only because it is
+    * public, signed in or not: theirs to read, and not shared with them.
+    */
+  private def publicRecord(
+      publishedName: String = null,
+      publishedDescription: String = null,
+      defaultView: DefaultViewEnum = DefaultViewEnum.CANVAS,
+      publishedDefaultView: DefaultViewEnum = null
+  ): Record =
+    translatedRecord(
+      level = AccessLevel.Read,
+      defaultView = defaultView,
+      grantedAccess = java.lang.Boolean.FALSE,
+      publishedName = publishedName,
+      publishedDescription = publishedDescription,
+      publishedDefaultView = publishedDefaultView
+    )
+
   private def workflowOf(record: Record, uid: Integer): DashboardWorkflow =
     WorkflowSearchQueryBuilder.toEntryImpl(uid, record).workflow.get
 
@@ -136,29 +163,27 @@ class WorkflowSearchQueryBuilderSpec extends AnyFlatSpec with Matchers {
   "toEntryImpl" should "serve the published name and description to a viewer without granted access" in {
     // Publishing pins what the public sees, and a listing is where the public meets a workflow, so
     // the listing has to serve the pinned copy too rather than the author's live metadata.
-    val record = translatedRecord(
-      grantedAccess = java.lang.Boolean.FALSE,
+    val record = publicRecord(
       publishedName = "as-published",
       publishedDescription = "described-as-published"
     )
 
     val workflow = workflowOf(record, viewerUid).workflow
 
-    workflow.getName shouldBe "as-published"
-    workflow.getDescription shouldBe "described-as-published"
+    workflow.name shouldBe "as-published"
+    workflow.description shouldBe "described-as-published"
   }
 
   it should "serve the pinned view to a viewer without granted access" in {
     // A card that opened the frozen copy in the author's live view would offer a Form View over a
     // graph that carries no form; the view travels with the name and the description.
-    val record = translatedRecord(
-      grantedAccess = java.lang.Boolean.FALSE,
+    val record = publicRecord(
       defaultView = DefaultViewEnum.FORM,
       publishedName = "as-published",
       publishedDefaultView = DefaultViewEnum.CANVAS
     )
 
-    workflowOf(record, viewerUid).workflow.getDefaultView shouldBe DefaultViewEnum.CANVAS
+    workflowOf(record, viewerUid).workflow.defaultView shouldBe DefaultViewEnum.CANVAS
   }
 
   it should "leave the author's live name and description for a viewer who was granted access" in {
@@ -168,10 +193,10 @@ class WorkflowSearchQueryBuilderSpec extends AnyFlatSpec with Matchers {
       publishedDescription = "described-as-published"
     )
 
-    val workflow = workflowOf(record, ownerUid).workflow
+    val workflow = workflowOf(record, viewerUid).workflow
 
-    workflow.getName shouldBe "wf-name"
-    workflow.getDescription shouldBe "wf-description"
+    workflow.name shouldBe "wf-name"
+    workflow.description shouldBe "wf-description"
   }
 
   it should "treat an unknown access answer as public, which is the safe direction" in {
@@ -179,111 +204,106 @@ class WorkflowSearchQueryBuilderSpec extends AnyFlatSpec with Matchers {
     // would hand the author's live metadata to the public.
     val record = translatedRecord(grantedAccess = null, publishedName = "as-published")
 
-    workflowOf(record, viewerUid).workflow.getName shouldBe "as-published"
+    workflowOf(record, viewerUid).workflow.name shouldBe "as-published"
   }
 
   it should "keep the author's name when a public workflow has nothing pinned" in {
     // Nothing to substitute, so the row is left as it is rather than blanked.
-    val record = translatedRecord(grantedAccess = java.lang.Boolean.FALSE, publishedName = null)
-
-    workflowOf(record, viewerUid).workflow.getName shouldBe "wf-name"
+    workflowOf(publicRecord(publishedName = null), viewerUid).workflow.name shouldBe "wf-name"
   }
 
   it should "show the owner their own name even without an access row" in {
+    // The owner is on no access list: the query answers that the workflow is theirs, and that is
+    // what leaves their working name in place of the pinned one.
     val record =
-      translatedRecord(grantedAccess = java.lang.Boolean.FALSE, publishedName = "as-published")
+      translatedRecord(level = AccessLevel.Own, publishedName = "as-published")
 
-    workflowOf(record, ownerUid).workflow.getName shouldBe "wf-name"
+    workflowOf(record, ownerUid).workflow.name shouldBe "wf-name"
   }
 
-  it should "not treat an anonymous viewer as the owner of a workflow with no owner row" in {
-    val record = translatedRecord(
-      uidValue = null,
-      privilege = null,
-      grantedAccess = java.lang.Boolean.FALSE,
-      publishedName = "as-published"
-    )
-
-    val workflow = workflowOf(record, null)
+  it should "not treat an anonymous viewer as the owner" in {
+    // Whoever is not signed in reaches a workflow because it is public: to read, as the public
+    // sees it, and never as its owner.
+    val workflow = workflowOf(publicRecord(publishedName = "as-published"), null)
     workflow.isOwner shouldBe false
-    workflow.accessLevel shouldBe "NONE"
-    workflow.workflow.getName shouldBe "as-published"
+    workflow.accessLevel shouldBe "READ"
+    workflow.ownerId shouldBe ownerUid
+    workflow.workflow.name shouldBe "as-published"
   }
 
-  // -- privilege fallback -----------------------------------------------------
+  // -- the access level, in the words of an access list -----------------------
 
-  "toEntryImpl" should "fall back to NONE when the workflow privilege is NULL" in {
-    // Public workflows the caller has no explicit grant on left-join to a NULL
-    // privilege; the DTO must still carry a usable access level.
-    workflowOf(translatedRecord(privilege = null), viewerUid).accessLevel shouldBe
-      PrivilegeEnum.NONE.toString
+  "toEntryImpl" should "report READ for a viewer who reaches a public workflow they were not granted" in {
+    // Being public is what lets them read it, and the entry says so: it carries a usable access
+    // level, and not NONE for a workflow it lists.
+    workflowOf(publicRecord(), viewerUid).accessLevel shouldBe "READ"
   }
 
-  it should "pass a non-NULL privilege through unchanged" in {
-    // READ (not the WRITE default) so the fallback cannot be mistaken for a
-    // pass-through of the fixture value.
-    workflowOf(
-      translatedRecord(privilege = PrivilegeEnum.READ),
-      viewerUid
-    ).accessLevel shouldBe "READ"
+  it should "pass the level of a viewer the workflow is shared with through unchanged" in {
+    // READ as well as the WRITE default, so the default cannot be mistaken for a pass-through
+    // of the fixture value.
+    workflowOf(translatedRecord(level = AccessLevel.Read), viewerUid).accessLevel shouldBe "READ"
+    workflowOf(translatedRecord(level = AccessLevel.Write), viewerUid).accessLevel shouldBe "WRITE"
   }
 
-  it should "report WRITE for the owner whatever their access row says" in {
-    workflowOf(translatedRecord(privilege = null), ownerUid).accessLevel shouldBe "WRITE"
-    workflowOf(translatedRecord(privilege = PrivilegeEnum.READ), ownerUid).accessLevel shouldBe
-      "WRITE"
+  it should "report WRITE for the owner, who is on no access list" in {
+    // An access list has no word for owning: the owner may write, and isOwner says the rest.
+    val owners = workflowOf(ownersRecord, ownerUid)
+    owners.accessLevel shouldBe "WRITE"
+    owners.isOwner shouldBe true
   }
 
   // -- ownership --------------------------------------------------------------
 
-  it should "flag ownership by comparing workflow_of_user.uid against the caller" in {
-    workflowOf(translatedRecord(), ownerUid).isOwner shouldBe true
-    workflowOf(translatedRecord(), viewerUid).isOwner shouldBe false
+  it should "flag ownership by the level the access rule gives the viewer" in {
+    workflowOf(ownersRecord, ownerUid).isOwner shouldBe true
+    // Someone the workflow is shared with to change is reported WRITE as its owner is, and is
+    // not its owner; nor is someone who reads it.
+    workflowOf(translatedRecord(level = AccessLevel.Write), viewerUid).isOwner shouldBe false
+    workflowOf(translatedRecord(level = AccessLevel.Read), viewerUid).isOwner shouldBe false
   }
 
   it should "report the owner's id and name even when the caller is not the owner" in {
     val dw = workflowOf(translatedRecord(), viewerUid)
     dw.isOwner shouldBe false
-    // `ownerId` is read as `record.into(USER).getUid`, but the unified schema
-    // never selects USER.UID — jOOQ resolves the unqualified column name "uid"
-    // against workflow_of_user.uid instead. So this must be the owner's 42,
-    // neither the caller's 43 nor the workflow's wid of 7.
+    // `ownerId` is the resource's `owner_uid`. So this must be the owner's 42, neither the
+    // caller's 43 nor the workflow's wid of 7.
     dw.ownerId shouldBe ownerUid
     dw.ownerName shouldBe "owner-name"
   }
 
   // -- workflow payload + cover image ----------------------------------------
 
-  it should "copy the workflow columns into the POJO without confusing them with the owner's" in {
-    // The record carries two columns named "name" (workflow.name and
+  it should "copy the workflow columns into the entry without confusing them with the owner's" in {
+    // The record carries two columns named "name" (resource.name and
     // user.name); qualified resolution has to keep them apart.
-    val dw = workflowOf(translatedRecord(), ownerUid)
-    dw.workflow.getWid shouldBe wid
-    dw.workflow.getName shouldBe "wf-name"
-    dw.workflow.getDescription shouldBe "wf-description"
+    val dw = workflowOf(ownersRecord, ownerUid)
+    dw.workflow.wid shouldBe wid
+    dw.workflow.name shouldBe "wf-name"
+    dw.workflow.description shouldBe "wf-description"
     dw.ownerName shouldBe "owner-name"
   }
 
   it should "wrap the cover image in an Option" in {
-    workflowOf(translatedRecord(), ownerUid).coverImage shouldBe Some("cover-b64")
-    workflowOf(translatedRecord(cover = null), ownerUid).coverImage shouldBe None
+    workflowOf(translatedRecord(), viewerUid).coverImage shouldBe Some("cover-b64")
+    workflowOf(translatedRecord(cover = null), viewerUid).coverImage shouldBe None
   }
 
   it should "carry the default view off its own aliased column" in {
-    // The listing's select projects default_view separately (the WORKFLOW POJO the
-    // record maps into does not carry it), so toEntryImpl must read it back by alias.
+    // The listing's select projects default_view under a name of its own (the record does not
+    // hold the workflow's column as such), so toEntryImpl must read it back by alias.
     workflowOf(
       translatedRecord(defaultView = DefaultViewEnum.FORM),
-      ownerUid
-    ).workflow.getDefaultView shouldBe DefaultViewEnum.FORM
+      viewerUid
+    ).workflow.defaultView shouldBe DefaultViewEnum.FORM
     workflowOf(
       translatedRecord(defaultView = DefaultViewEnum.CANVAS),
-      ownerUid
-    ).workflow.getDefaultView shouldBe DefaultViewEnum.CANVAS
+      viewerUid
+    ).workflow.defaultView shouldBe DefaultViewEnum.CANVAS
   }
 
   it should "tag the entry as a workflow and leave the other payload slots empty" in {
-    val entry = WorkflowSearchQueryBuilder.toEntryImpl(ownerUid, translatedRecord())
+    val entry = WorkflowSearchQueryBuilder.toEntryImpl(viewerUid, translatedRecord())
     entry.resourceType shouldBe "workflow"
     entry.dataset shouldBe None
     entry.workflow should not be None

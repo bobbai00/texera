@@ -23,12 +23,12 @@ import io.dropwizard.auth.Auth
 import jakarta.annotation.security.RolesAllowed
 import jakarta.ws.rs.core.{MediaType, Response}
 import jakarta.ws.rs._
+import org.apache.texera.amber.core.storage.Models
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.service.resource.ModelAccessResource.context
-import org.apache.texera.service.resource.ResourceTables.{Model => MODEL_RESOURCE}
+import org.apache.texera.service.resource.ResourceSharing.AccessEntry
 import org.jooq.DSLContext
 
 object ModelAccessResource {
@@ -36,32 +36,12 @@ object ModelAccessResource {
     SqlServer
       .getInstance()
       .createDSLContext()
-
-  type AccessEntry = ResourceAccess.AccessEntry
-  val AccessEntry: ResourceAccess.AccessEntry.type = ResourceAccess.AccessEntry
-
-  def isModelPublic(ctx: DSLContext, mid: Integer): Boolean =
-    ResourceAccess.isPublic(ctx, MODEL_RESOURCE, mid)
-
-  def userHasReadAccess(ctx: DSLContext, mid: Integer, uid: Integer): Boolean =
-    ResourceAccess.userHasReadAccess(ctx, MODEL_RESOURCE, mid, uid)
-
-  def userOwnModel(ctx: DSLContext, mid: Integer, uid: Integer): Boolean =
-    ResourceAccess.userOwns(ctx, MODEL_RESOURCE, mid, uid)
-
-  def userHasWriteAccess(ctx: DSLContext, mid: Integer, uid: Integer): Boolean =
-    ResourceAccess.userHasWriteAccess(ctx, MODEL_RESOURCE, mid, uid)
-
-  def getModelUserAccessPrivilege(
-      ctx: DSLContext,
-      mid: Integer,
-      uid: Integer
-  ): PrivilegeEnum = ResourceAccess.privilegeOf(ctx, MODEL_RESOURCE, mid, uid)
-
-  def getOwnerEmail(ctx: DSLContext, mid: Integer): String =
-    ResourceAccess.ownerEmailOf(ctx, MODEL_RESOURCE, mid)
 }
 
+/**
+  * Who a model is shared with, by email: the access list every resource has, kept by the one
+  * access rule. A dataset's endpoints are the same calls ([[ResourceSharing]]).
+  */
 @Produces(Array(MediaType.APPLICATION_JSON))
 @RolesAllowed(Array("REGULAR", "ADMIN"))
 @Path("/access/model")
@@ -79,9 +59,7 @@ class ModelAccessResource {
       @PathParam("mid") mid: Integer,
       @Auth user: SessionUser
   ): String =
-    withTransaction(context)(ctx =>
-      ResourceAccess.ownerEmail(ctx, MODEL_RESOURCE, mid, user.getUid)
-    )
+    withTransaction(context)(ctx => ResourceSharing.ownerEmail(ctx, Models, mid, user.getUid))
 
   /**
     * Returns information about all current shared access of the given model
@@ -94,17 +72,15 @@ class ModelAccessResource {
   def getAccessList(
       @PathParam("mid") mid: Integer,
       @Auth user: SessionUser
-  ): java.util.List[ModelAccessResource.AccessEntry] =
-    withTransaction(context)(ctx =>
-      ResourceAccess.accessList(ctx, MODEL_RESOURCE, mid, user.getUid)
-    )
+  ): java.util.List[AccessEntry] =
+    withTransaction(context)(ctx => ResourceSharing.accessList(ctx, Models, mid, user.getUid))
 
   /**
     * This method shares a model to a user with a specific access type
     *
     * @param mid       the given model
     * @param email     the email which the access is given to
-    * @param privilege the type of Access given to the target user
+    * @param privilege the type of Access given to the target user: READ or WRITE
     * @return rejection if user not permitted to share the model or Success Message
     */
   @PUT
@@ -116,7 +92,7 @@ class ModelAccessResource {
       @Auth user: SessionUser
   ): Response =
     withTransaction(context) { ctx =>
-      ResourceAccess.grant(ctx, MODEL_RESOURCE, mid, email, privilege, user.getUid)
+      ResourceSharing.grant(ctx, Models, mid, email, privilege, user.getUid)
     }
 
   /**
@@ -134,6 +110,6 @@ class ModelAccessResource {
       @Auth user: SessionUser
   ): Response =
     withTransaction(context) { ctx =>
-      ResourceAccess.revoke(ctx, MODEL_RESOURCE, mid, email, user.getUid)
+      ResourceSharing.revoke(ctx, Models, mid, email, user.getUid)
     }
 }

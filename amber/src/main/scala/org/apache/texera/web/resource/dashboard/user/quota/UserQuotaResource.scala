@@ -21,19 +21,23 @@ package org.apache.texera.web.resource.dashboard.user.quota
 
 import io.dropwizard.auth.Auth
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.auth.util.WorkflowAccess
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables._
+import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
+import org.apache.texera.resource.ResourceAccess
 import org.apache.texera.web.resource.dashboard.user.dataset.utils.DatasetStatisticsUtils.getUserCreatedDatasets
 import org.apache.texera.web.resource.dashboard.user.quota.UserQuotaResource._
-import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowExecutionsResource
+import org.apache.texera.web.resource.dashboard.user.workflow.{
+  WorkflowExecutionsResource,
+  Workflows
+}
 import org.apache.texera.web.service.execution.ExecutionExpiry
 
 import java.util
 import javax.annotation.security.RolesAllowed
 import javax.ws.rs._
 import javax.ws.rs.core.MediaType
-import scala.jdk.CollectionConverters.IterableHasAsScala
+import scala.jdk.CollectionConverters._
 
 object UserQuotaResource {
   private def context =
@@ -70,60 +74,56 @@ object UserQuotaResource {
       storedBytes: Long
   )
 
-  def getUserCreatedWorkflow(uid: Integer): List[Workflow] = {
-    val userWorkflowEntries = context
+  /** The workflows `uid` owns. */
+  def getUserCreatedWorkflow(uid: Integer): List[Workflow] =
+    context
       .select(
-        WORKFLOW_OF_USER.WID,
-        WORKFLOW.NAME,
-        WORKFLOW.CREATION_TIME,
+        WORKFLOW.WID,
+        RESOURCE.NAME,
+        RESOURCE.CREATION_TIME,
         WORKFLOW.LAST_MODIFIED_TIME
       )
-      .from(
-        WORKFLOW_OF_USER
-      )
-      .leftJoin(
-        WORKFLOW
-      )
-      .on(
-        WORKFLOW.WID.eq(WORKFLOW_OF_USER.WID)
-      )
-      .where(
-        WORKFLOW_OF_USER.UID.eq(uid)
-      )
+      .from(Workflows.joined)
+      .where(RESOURCE.OWNER_UID.eq(uid))
       .fetch()
-
-    userWorkflowEntries
-      .map(workflowRecord => {
+      .asScala
+      .map(workflowRecord =>
         Workflow(
           uid,
-          workflowRecord.get(WORKFLOW_OF_USER.WID),
-          workflowRecord.get(WORKFLOW.NAME),
-          workflowRecord.get(WORKFLOW.CREATION_TIME).getTime,
+          workflowRecord.get(WORKFLOW.WID),
+          workflowRecord.get(RESOURCE.NAME),
+          workflowRecord.get(RESOURCE.CREATION_TIME).getTime,
           workflowRecord.get(WORKFLOW.LAST_MODIFIED_TIME).getTime
         )
-      })
-      .asScala
+      )
       .toList
-  }
 
-  def getUserAccessedWorkflow(uid: Integer): util.List[Integer] = {
-    context.fetch(WorkflowAccess.accessibleWids(uid)).getValues(0, classOf[Integer])
-  }
+  /** The workflows that are the user's, shared with them, or made in a conversation shared with them. */
+  def getUserAccessedWorkflow(uid: Integer): util.List[Integer] =
+    ResourceAccess
+      .list(
+        context,
+        uid,
+        where = ResourceAccess.R.KIND.eq(ResourceKindEnum.WORKFLOW),
+        limit = Int.MaxValue
+      )
+      .map(_._1.getRid)
+      .asJava
 
   /** What each execution user `uid` created holds in the lake, newest first, in one query. */
   def getUserQuotaSize(uid: Integer): Array[QuotaStorage] =
     context
       .select(
         WORKFLOW_EXECUTIONS.EID,
-        WORKFLOW.WID,
-        WORKFLOW.NAME,
+        WORKFLOW_VERSION.WID,
+        RESOURCE.NAME,
         WORKFLOW_EXECUTIONS.STORED_BYTES
       )
       .from(WORKFLOW_EXECUTIONS)
       .leftJoin(WORKFLOW_VERSION)
       .on(WORKFLOW_EXECUTIONS.VID.eq(WORKFLOW_VERSION.VID))
-      .leftJoin(WORKFLOW)
-      .on(WORKFLOW_VERSION.WID.eq(WORKFLOW.WID))
+      .leftJoin(RESOURCE)
+      .on(RESOURCE.RID.eq(WORKFLOW_VERSION.WID))
       .where(WORKFLOW_EXECUTIONS.UID.eq(uid))
       .orderBy(WORKFLOW_EXECUTIONS.EID.desc)
       .fetch()
@@ -131,8 +131,8 @@ object UserQuotaResource {
       .map(record =>
         QuotaStorage(
           record.get(WORKFLOW_EXECUTIONS.EID),
-          record.get(WORKFLOW.WID),
-          record.get(WORKFLOW.NAME),
+          record.get(WORKFLOW_VERSION.WID),
+          record.get(RESOURCE.NAME),
           Option(record.get(WORKFLOW_EXECUTIONS.STORED_BYTES)).map(_.longValue()).getOrElse(0L)
         )
       )

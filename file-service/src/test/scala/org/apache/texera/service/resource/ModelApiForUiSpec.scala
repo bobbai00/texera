@@ -115,7 +115,7 @@ class ModelApiForUiSpec
   // staged changes
   // ===========================================================================
   "getModelDiff" should "list an uploaded-but-uncommitted file as added" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
     upload(mid, "model.pt", Array.fill[Byte](64)(0x1))
 
     val diffs = modelResource.getModelDiff(mid, sessionUser)
@@ -127,7 +127,7 @@ class ModelApiForUiSpec
   }
 
   it should "report nothing once the changes are committed" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
     upload(mid, "model.pt", Array.fill[Byte](64)(0x1))
     modelResource.createModelVersion("v1", mid, sessionUser)
 
@@ -135,7 +135,7 @@ class ModelApiForUiSpec
   }
 
   it should "report a deletion of a committed file as a staged change" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
     upload(mid, "model.pt", Array.fill[Byte](64)(0x1))
     modelResource.createModelVersion("v1", mid, sessionUser)
     modelResource.deleteModelFile(mid, urlEnc("model.pt"), sessionUser).getStatus shouldEqual 200
@@ -144,7 +144,7 @@ class ModelApiForUiSpec
   }
 
   it should "refuse a caller with no access to the model" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
 
     assertThrows[ForbiddenException] {
       modelResource.getModelDiff(mid, strangerSession)
@@ -152,7 +152,7 @@ class ModelApiForUiSpec
   }
 
   "resetModelFileDiff" should "drop a staged upload" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
     upload(mid, "model.pt", Array.fill[Byte](64)(0x1))
 
     modelResource
@@ -163,7 +163,7 @@ class ModelApiForUiSpec
   }
 
   it should "restore a committed file whose deletion was staged" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
     upload(mid, "model.pt", Array.fill[Byte](64)(0x1))
     modelResource.createModelVersion("v1", mid, sessionUser)
     modelResource.deleteModelFile(mid, urlEnc("model.pt"), sessionUser)
@@ -174,7 +174,7 @@ class ModelApiForUiSpec
   }
 
   it should "refuse a caller with no write access to the model" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
 
     assertThrows[ForbiddenException] {
       modelResource.resetModelFileDiff(mid, urlEnc("model.pt"), strangerSession)
@@ -185,7 +185,7 @@ class ModelApiForUiSpec
   // existing-upload-files
   // ===========================================================================
   "findExistingUploadFiles" should "match a committed file of the same size" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
     upload(mid, "model.pt", Array.fill[Byte](64)(0x1))
     modelResource.createModelVersion("v1", mid, sessionUser)
 
@@ -199,7 +199,7 @@ class ModelApiForUiSpec
   }
 
   it should "match a staged file that has not been committed yet" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
     upload(mid, "model.pt", Array.fill[Byte](64)(0x1))
 
     val response = modelResource.findExistingUploadFiles(
@@ -212,7 +212,7 @@ class ModelApiForUiSpec
   }
 
   it should "not match a file whose size differs" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
     upload(mid, "model.pt", Array.fill[Byte](64)(0x1))
     modelResource.createModelVersion("v1", mid, sessionUser)
 
@@ -228,7 +228,7 @@ class ModelApiForUiSpec
   // A staged deletion does not withdraw the committed file from the match set. This is
   // the dataset endpoint's behaviour, preserved by the extraction rather than chosen here.
   it should "still match a committed file whose deletion is staged" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
     upload(mid, "model.pt", Array.fill[Byte](64)(0x1))
     modelResource.createModelVersion("v1", mid, sessionUser)
     modelResource.deleteModelFile(mid, urlEnc("model.pt"), sessionUser)
@@ -243,7 +243,7 @@ class ModelApiForUiSpec
   }
 
   it should "report matches for a model with no version yet as empty" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
 
     val response = modelResource.findExistingUploadFiles(
       mid,
@@ -255,7 +255,7 @@ class ModelApiForUiSpec
   }
 
   it should "reject a negative size" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
 
     assertThrows[BadRequestException] {
       modelResource.findExistingUploadFiles(
@@ -267,7 +267,7 @@ class ModelApiForUiSpec
   }
 
   it should "reject a path that escapes the repository root" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
 
     assertThrows[BadRequestException] {
       modelResource.findExistingUploadFiles(
@@ -279,7 +279,7 @@ class ModelApiForUiSpec
   }
 
   it should "refuse a caller with no write access to the model" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
 
     assertThrows[ForbiddenException] {
       modelResource.findExistingUploadFiles(
@@ -318,13 +318,13 @@ class ModelApiForUiSpec
   // ===========================================================================
   "createModel" should "accept every supported framework" in {
     ModelResource.SUPPORTED_FRAMEWORKS.foreach { framework =>
-      newModel(framework = framework).model.getFramework shouldEqual framework
+      newModel(framework = framework).model.framework shouldEqual framework
     }
   }
 
   it should "accept every supported format" in {
     ModelResource.SUPPORTED_FORMATS.foreach { format =>
-      newModel(format = format).model.getFormat shouldEqual format
+      newModel(format = format).model.format shouldEqual format
     }
   }
 
@@ -338,33 +338,33 @@ class ModelApiForUiSpec
   }
 
   it should "fall back to the default framework when none is given" in {
-    newModel(framework = null).model.getFramework shouldEqual ModelResource.DEFAULT_FRAMEWORK
+    newModel(framework = null).model.framework shouldEqual ModelResource.DEFAULT_FRAMEWORK
   }
 
   it should "treat a blank framework as absent rather than invalid" in {
-    newModel(framework = "   ").model.getFramework shouldEqual ModelResource.DEFAULT_FRAMEWORK
+    newModel(framework = "   ").model.framework shouldEqual ModelResource.DEFAULT_FRAMEWORK
   }
 
   it should "leave the format unset when none is given" in {
-    newModel(format = null).model.getFormat shouldBe null
+    newModel(format = null).model.format shouldBe null
   }
 
   it should "accept \"other\" for a framework or format we have no name for" in {
-    newModel(framework = "other", format = "other").model.getFramework shouldEqual "other"
+    newModel(framework = "other", format = "other").model.framework shouldEqual "other"
   }
 
   "updateModelFramework" should "relabel an existing model" in {
-    val mid = newModel(framework = "pytorch").model.getMid
+    val mid = newModel(framework = "pytorch").model.mid
 
     modelResource
       .updateModelFramework(ModelResource.ModelFrameworkModification(mid, "onnx"), sessionUser)
       .getStatus shouldEqual 200
 
-    modelResource.getModel(mid, sessionUser).model.getFramework shouldEqual "onnx"
+    modelResource.getModel(mid, sessionUser).model.framework shouldEqual "onnx"
   }
 
   it should "reject a framework outside the supported set" in {
-    val mid = newModel().model.getMid
+    val mid = newModel().model.mid
 
     val ex = intercept[BadRequestException] {
       modelResource.updateModelFramework(
@@ -373,11 +373,11 @@ class ModelApiForUiSpec
       )
     }
     ex.getMessage should include("Unsupported framework 'caffe'")
-    modelResource.getModel(mid, sessionUser).model.getFramework shouldEqual "pytorch"
+    modelResource.getModel(mid, sessionUser).model.framework shouldEqual "pytorch"
   }
 
   it should "reject a caller without write access" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
 
     assertThrows[ForbiddenException] {
       modelResource.updateModelFramework(
@@ -397,17 +397,17 @@ class ModelApiForUiSpec
   }
 
   "updateModelFormat" should "set a format on a model created without one" in {
-    val mid = newModel(format = null).model.getMid
+    val mid = newModel(format = null).model.mid
 
     modelResource
       .updateModelFormat(ModelResource.ModelFormatModification(mid, "safetensors"), sessionUser)
       .getStatus shouldEqual 200
 
-    modelResource.getModel(mid, sessionUser).model.getFormat shouldEqual "safetensors"
+    modelResource.getModel(mid, sessionUser).model.format shouldEqual "safetensors"
   }
 
   it should "reject a format outside the supported set" in {
-    val mid = newModel(format = "pickle").model.getMid
+    val mid = newModel(format = "pickle").model.mid
 
     assertThrows[BadRequestException] {
       modelResource.updateModelFormat(
@@ -415,11 +415,11 @@ class ModelApiForUiSpec
         sessionUser
       )
     }
-    modelResource.getModel(mid, sessionUser).model.getFormat shouldEqual "pickle"
+    modelResource.getModel(mid, sessionUser).model.format shouldEqual "pickle"
   }
 
   it should "reject a caller without write access" in {
-    val mid = newModel(isPublic = true).model.getMid
+    val mid = newModel(isPublic = true).model.mid
 
     assertThrows[ForbiddenException] {
       modelResource.updateModelFormat(
@@ -430,47 +430,47 @@ class ModelApiForUiSpec
   }
 
   "the label endpoints" should "trim a framework the way createModel does" in {
-    val mid = newModel(framework = "pytorch").model.getMid
+    val mid = newModel(framework = "pytorch").model.mid
 
     modelResource
       .updateModelFramework(ModelResource.ModelFrameworkModification(mid, "onnx "), sessionUser)
       .getStatus shouldEqual 200
 
-    modelResource.getModel(mid, sessionUser).model.getFramework shouldEqual "onnx"
+    modelResource.getModel(mid, sessionUser).model.framework shouldEqual "onnx"
   }
 
   it should "treat a blank framework as a reset to the default, not as invalid" in {
-    val mid = newModel(framework = "onnx").model.getMid
+    val mid = newModel(framework = "onnx").model.mid
 
     Seq(null, "", "   ").foreach { blank =>
       modelResource
         .updateModelFramework(ModelResource.ModelFrameworkModification(mid, blank), sessionUser)
         .getStatus shouldEqual 200
-      modelResource.getModel(mid, sessionUser).model.getFramework shouldEqual
+      modelResource.getModel(mid, sessionUser).model.framework shouldEqual
         ModelResource.DEFAULT_FRAMEWORK
     }
   }
 
   // A mislabelled model shouldn't need recreating, so a format must be clearable.
   it should "clear the format when given a blank value" in {
-    val mid = newModel(format = "pickle").model.getMid
+    val mid = newModel(format = "pickle").model.mid
 
     Seq(null, "", "   ").foreach { blank =>
       modelResource
         .updateModelFormat(ModelResource.ModelFormatModification(mid, blank), sessionUser)
         .getStatus shouldEqual 200
-      modelResource.getModel(mid, sessionUser).model.getFormat shouldBe null
+      modelResource.getModel(mid, sessionUser).model.format shouldBe null
     }
   }
 
   it should "trim a format the way createModel does" in {
-    val mid = newModel(format = null).model.getMid
+    val mid = newModel(format = null).model.mid
 
     modelResource
       .updateModelFormat(ModelResource.ModelFormatModification(mid, " safetensors "), sessionUser)
       .getStatus shouldEqual 200
 
-    modelResource.getModel(mid, sessionUser).model.getFormat shouldEqual "safetensors"
+    modelResource.getModel(mid, sessionUser).model.format shouldEqual "safetensors"
   }
 
   // ===========================================================================
@@ -478,12 +478,12 @@ class ModelApiForUiSpec
   // ===========================================================================
   "listModels" should "report the repository size of an owned model" in {
     val model = newModel()
-    upload(model.model.getMid, "sized.pt", Array.fill[Byte](4096)(0x6))
-    modelResource.createModelVersion("v1", model.model.getMid, sessionUser)
+    upload(model.model.mid, "sized.pt", Array.fill[Byte](4096)(0x6))
+    modelResource.createModelVersion("v1", model.model.mid, sessionUser)
 
     val listed = modelResource
       .listModels(sessionUser)
-      .find(_.model.getMid == model.model.getMid)
+      .find(_.model.mid == model.model.mid)
       .getOrElse(fail("the owned model should be listed"))
 
     listed.isOwner shouldBe true
@@ -493,9 +493,9 @@ class ModelApiForUiSpec
   it should "still list a model whose repository size cannot be read" in {
     // An unreadable size degrades to 0 rather than dropping the row.
     val model = newModel()
-    LakeFSStorageClient.deleteRepo(model.model.getRepositoryName)
+    LakeFSStorageClient.deleteRepo(model.model.repositoryName)
 
-    val listed = modelResource.listModels(sessionUser).find(_.model.getMid == model.model.getMid)
+    val listed = modelResource.listModels(sessionUser).find(_.model.mid == model.model.mid)
 
     listed should not be empty
     listed.get.size shouldEqual 0L

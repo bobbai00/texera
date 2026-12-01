@@ -21,6 +21,7 @@ package org.apache.texera.service.resource
 
 import jakarta.ws.rs.BadRequestException
 import org.apache.commons.io.FilenameUtils
+import org.apache.texera.amber.core.storage.RepositoryKind
 import org.apache.texera.dao.SqlStates
 import org.jooq.{DSLContext, Record}
 import org.jooq.exception.DataAccessException
@@ -96,29 +97,22 @@ object ResourceNaming {
   }
 
   /**
-    * Rejects a name the owner already uses for another resource of the same type.
+    * Rejects a name the owner already uses for another resource of `kind`. The unique index on
+    * the resource table says the same, for the request that loses a race
+    * ([[failOnDuplicateName]]).
     *
     * @param excludingId the resource being renamed, so it does not conflict with itself
     */
-  def requireNameAvailable[R <: Record, A <: Record](
+  def requireNameAvailable(
       ctx: DSLContext,
-      resource: ResourceTables[R, A],
+      kind: RepositoryKind[_ <: Record],
       ownerUid: Integer,
       name: String,
       excludingId: Option[Integer] = None
-  ): Unit = {
-    val taken = ctx.fetchExists(
-      excludingId.foldLeft(
-        ctx
-          .selectFrom(resource.table)
-          .where(resource.ownerUidField.eq(ownerUid))
-          .and(resource.nameField.eq(name))
-      )((query, id) => query.and(resource.idField.notEqual(id)))
-    )
-    if (taken) {
-      throw duplicateName(resource.label)
+  ): Unit =
+    if (kind.nameTaken(ctx, ownerUid, name, excludingId)) {
+      throw duplicateName(kind.label)
     }
-  }
 
   /**
     * Runs a write and translates an (owner_uid, name) unique-constraint violation into the same

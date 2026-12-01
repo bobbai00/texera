@@ -20,13 +20,12 @@
 package org.apache.texera.service.resource
 
 import jakarta.ws.rs.core.Response
+import org.apache.texera.amber.core.storage.Models
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.ModelDao
-import org.apache.texera.dao.jooq.generated.tables.pojos.Model
-import org.jooq.DSLContext
+import org.apache.texera.dao.ResourceFixtures
+import org.apache.texera.service.resource.ResourceSharing.AccessEntry
 
-class ModelAccessResourceSpec extends AccessResourceBehaviors(ResourceTables.Model) {
+class ModelAccessResourceSpec extends AccessResourceBehaviors(Models) {
 
   private lazy val accessResource = new ModelAccessResource()
 
@@ -35,36 +34,19 @@ class ModelAccessResourceSpec extends AccessResourceBehaviors(ResourceTables.Mod
       description: String,
       isPublic: Boolean,
       ownerUid: Integer
-  ): Integer = {
-    val model = new Model
-    model.setName(name)
-    model.setRepositoryName(name)
-    model.setIsPublic(isPublic)
-    model.setIsDownloadable(true)
-    model.setDescription(description)
-    model.setFramework("pytorch")
-    model.setOwnerUid(ownerUid)
-    new ModelDao(getDSLContext.configuration()).insert(model)
-    model.getMid
-  }
+  ): Integer =
+    ResourceFixtures.model(
+      getDSLContext,
+      ownerUid,
+      name,
+      description,
+      isPublic,
+      repositoryName = name,
+      framework = "pytorch"
+    )
 
-  override protected def resourceIsPublic(ctx: DSLContext, id: Integer): Boolean =
-    ModelAccessResource.isModelPublic(ctx, id)
-
-  override protected def userOwnsResource(ctx: DSLContext, id: Integer, uid: Integer): Boolean =
-    ModelAccessResource.userOwnModel(ctx, id, uid)
-
-  override protected def userPrivilege(ctx: DSLContext, id: Integer, uid: Integer): PrivilegeEnum =
-    ModelAccessResource.getModelUserAccessPrivilege(ctx, id, uid)
-
-  override protected def userCanRead(ctx: DSLContext, id: Integer, uid: Integer): Boolean =
-    ModelAccessResource.userHasReadAccess(ctx, id, uid)
-
-  override protected def userCanWrite(ctx: DSLContext, id: Integer, uid: Integer): Boolean =
-    ModelAccessResource.userHasWriteAccess(ctx, id, uid)
-
-  override protected def resourceOwnerEmail(ctx: DSLContext, id: Integer): String =
-    ModelAccessResource.getOwnerEmail(ctx, id)
+  override protected def isPublicOf(id: Integer): Option[java.lang.Boolean] =
+    Models.find(getDSLContext, id).map(_.isPublic)
 
   override protected def grant(
       id: Integer,
@@ -80,7 +62,7 @@ class ModelAccessResourceSpec extends AccessResourceBehaviors(ResourceTables.Mod
   override protected def accessListOf(
       id: Integer,
       user: SessionUser
-  ): java.util.List[ResourceAccess.AccessEntry] =
+  ): java.util.List[AccessEntry] =
     accessResource.getAccessList(id, user)
 
   override protected def ownerEmail(id: Integer, user: SessionUser): String =

@@ -55,18 +55,14 @@ import org.apache.texera.dao.jooq.generated.enums.{
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   UserDao,
   WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   User,
-  Workflow,
   WorkflowComputingUnit,
-  WorkflowExecutions,
-  WorkflowVersion
+  WorkflowExecutions
 }
-import org.apache.texera.dao.{MockTexeraDB, WorkflowExecutionStatus}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -131,18 +127,15 @@ class ExecutionExpirySpec
     new UserDao(cfg).insert(user)
 
     Seq(testWid, otherWid).foreach { wid =>
-      val workflow = new Workflow
-      workflow.setWid(wid)
-      workflow.setName(s"execution-expiry-spec-$wid")
-      workflow.setContent("{}")
-      workflow.setCreationTime(new Timestamp(endedAtMs))
-      workflow.setLastModifiedTime(new Timestamp(endedAtMs))
-      new WorkflowDao(cfg).insert(workflow)
-      val version = new WorkflowVersion
-      version.setWid(wid)
-      version.setContent("{}")
-      version.setCreationTime(new Timestamp(endedAtMs))
-      new WorkflowVersionDao(cfg).insert(version)
+      ResourceFixtures.workflow(
+        getDSLContext,
+        testUid,
+        s"execution-expiry-spec-$wid",
+        wid = wid,
+        creationTime = new Timestamp(endedAtMs),
+        lastModifiedTime = new Timestamp(endedAtMs)
+      )
+      ResourceFixtures.workflowVersion(getDSLContext, wid, "{}", new Timestamp(endedAtMs))
     }
 
     val warehouse = getDSLContext.newRecord(USER_WAREHOUSE)

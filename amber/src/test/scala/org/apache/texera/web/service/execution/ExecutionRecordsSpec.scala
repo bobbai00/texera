@@ -21,11 +21,9 @@ package org.apache.texera.web.service.execution
 
 import org.apache.texera.dao.jooq.generated.Tables.{
   OPERATOR_PORT_EXECUTIONS,
+  RESOURCE,
   USER_WAREHOUSE,
-  WORKFLOW,
   WORKFLOW_EXECUTIONS,
-  WORKFLOW_OF_USER,
-  WORKFLOW_USER_ACCESS,
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.{
@@ -37,18 +35,19 @@ import org.apache.texera.dao.jooq.generated.enums.{
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   UserDao,
   WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   User,
-  Workflow,
   WorkflowComputingUnit,
-  WorkflowExecutions,
-  WorkflowVersion
+  WorkflowExecutions
 }
-import org.apache.texera.dao.{MockTexeraDB, StatementRecorder, WorkflowExecutionStatus}
+import org.apache.texera.dao.{
+  MockTexeraDB,
+  ResourceFixtures,
+  StatementRecorder,
+  WorkflowExecutionStatus
+}
 import org.jooq.impl.{DSL, SQLDataType}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
@@ -106,32 +105,29 @@ class ExecutionRecordsSpec
     }
     Seq(testWid -> false, publicWid -> true).foreach {
       case (wid, public) =>
-        val workflow = new Workflow
-        workflow.setWid(wid)
-        workflow.setName(s"execution-records-workflow-$wid")
-        workflow.setContent("{}")
-        workflow.setDescription("")
-        workflow.setIsPublic(public)
-        workflow.setCreationTime(new Timestamp(createdAtMs))
-        workflow.setLastModifiedTime(new Timestamp(createdAtMs))
-        new WorkflowDao(cfg).insert(workflow)
-        val version = new WorkflowVersion
-        version.setWid(wid)
-        version.setContent("{}")
-        version.setCreationTime(new Timestamp(createdAtMs))
-        new WorkflowVersionDao(cfg).insert(version)
-        getDSLContext
-          .insertInto(WORKFLOW_OF_USER)
-          .set(WORKFLOW_OF_USER.UID, Integer.valueOf(ownerUid))
-          .set(WORKFLOW_OF_USER.WID, Integer.valueOf(wid))
-          .execute()
+        ResourceFixtures.workflow(
+          getDSLContext,
+          Integer.valueOf(ownerUid),
+          s"execution-records-workflow-$wid",
+          description = "",
+          isPublic = public,
+          wid = Integer.valueOf(wid),
+          creationTime = new Timestamp(createdAtMs),
+          lastModifiedTime = new Timestamp(createdAtMs)
+        )
+        ResourceFixtures.workflowVersion(
+          getDSLContext,
+          Integer.valueOf(wid),
+          "{}",
+          new Timestamp(createdAtMs)
+        )
     }
-    getDSLContext
-      .insertInto(WORKFLOW_USER_ACCESS)
-      .set(WORKFLOW_USER_ACCESS.UID, Integer.valueOf(grantedUid))
-      .set(WORKFLOW_USER_ACCESS.WID, Integer.valueOf(testWid))
-      .set(WORKFLOW_USER_ACCESS.PRIVILEGE, PrivilegeEnum.READ)
-      .execute()
+    ResourceFixtures.share(
+      getDSLContext,
+      Integer.valueOf(testWid),
+      Integer.valueOf(grantedUid),
+      PrivilegeEnum.READ
+    )
 
     Seq(
       liveCuid -> None,
@@ -1054,8 +1050,8 @@ class ExecutionRecordsSpec
   it should "refuse a user who only sees the workflow because it is public" in {
     val execution = record(insertExecution(wid = publicWid))
     getDSLContext.fetchExists(
-      WORKFLOW,
-      WORKFLOW.WID.eq(Integer.valueOf(publicWid)).and(WORKFLOW.IS_PUBLIC.isTrue)
+      RESOURCE,
+      RESOURCE.RID.eq(Integer.valueOf(publicWid)).and(RESOURCE.IS_PUBLIC.isTrue)
     ) shouldBe true
 
     ExecutionRecords.mayRead(Integer.valueOf(strangerUid), execution) shouldBe false

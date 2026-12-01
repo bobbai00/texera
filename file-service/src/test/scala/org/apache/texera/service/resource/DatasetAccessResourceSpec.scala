@@ -20,13 +20,12 @@
 package org.apache.texera.service.resource
 
 import jakarta.ws.rs.core.Response
+import org.apache.texera.amber.core.storage.Datasets
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.DatasetDao
-import org.apache.texera.dao.jooq.generated.tables.pojos.Dataset
-import org.jooq.DSLContext
+import org.apache.texera.dao.ResourceFixtures
+import org.apache.texera.service.resource.ResourceSharing.AccessEntry
 
-class DatasetAccessResourceSpec extends AccessResourceBehaviors(ResourceTables.Dataset) {
+class DatasetAccessResourceSpec extends AccessResourceBehaviors(Datasets) {
 
   private lazy val accessResource = new DatasetAccessResource()
 
@@ -35,35 +34,18 @@ class DatasetAccessResourceSpec extends AccessResourceBehaviors(ResourceTables.D
       description: String,
       isPublic: Boolean,
       ownerUid: Integer
-  ): Integer = {
-    val dataset = new Dataset
-    dataset.setName(name)
-    dataset.setRepositoryName(name)
-    dataset.setIsPublic(isPublic)
-    dataset.setIsDownloadable(true)
-    dataset.setDescription(description)
-    dataset.setOwnerUid(ownerUid)
-    new DatasetDao(getDSLContext.configuration()).insert(dataset)
-    dataset.getDid
-  }
+  ): Integer =
+    ResourceFixtures.dataset(
+      getDSLContext,
+      ownerUid,
+      name,
+      description,
+      isPublic,
+      repositoryName = name
+    )
 
-  override protected def resourceIsPublic(ctx: DSLContext, id: Integer): Boolean =
-    DatasetAccessResource.isDatasetPublic(ctx, id)
-
-  override protected def userOwnsResource(ctx: DSLContext, id: Integer, uid: Integer): Boolean =
-    DatasetAccessResource.userOwnDataset(ctx, id, uid)
-
-  override protected def userPrivilege(ctx: DSLContext, id: Integer, uid: Integer): PrivilegeEnum =
-    DatasetAccessResource.getDatasetUserAccessPrivilege(ctx, id, uid)
-
-  override protected def userCanRead(ctx: DSLContext, id: Integer, uid: Integer): Boolean =
-    DatasetAccessResource.userHasReadAccess(ctx, id, uid)
-
-  override protected def userCanWrite(ctx: DSLContext, id: Integer, uid: Integer): Boolean =
-    DatasetAccessResource.userHasWriteAccess(ctx, id, uid)
-
-  override protected def resourceOwnerEmail(ctx: DSLContext, id: Integer): String =
-    DatasetAccessResource.getOwnerEmail(ctx, id)
+  override protected def isPublicOf(id: Integer): Option[java.lang.Boolean] =
+    Datasets.find(getDSLContext, id).map(_.isPublic)
 
   override protected def grant(
       id: Integer,
@@ -79,7 +61,7 @@ class DatasetAccessResourceSpec extends AccessResourceBehaviors(ResourceTables.D
   override protected def accessListOf(
       id: Integer,
       user: SessionUser
-  ): java.util.List[ResourceAccess.AccessEntry] =
+  ): java.util.List[AccessEntry] =
     accessResource.getAccessList(id, user)
 
   override protected def ownerEmail(id: Integer, user: SessionUser): String =

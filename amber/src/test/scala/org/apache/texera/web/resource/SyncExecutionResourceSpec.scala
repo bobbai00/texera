@@ -72,21 +72,10 @@ import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.auth.util.HeaderField
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
-import org.apache.texera.dao.MockTexeraDB
-import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_OF_USER
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.WorkflowComputingUnitTypeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowComputingUnit,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
 import org.apache.texera.web.WorkflowLifecycleManager
 import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
 import org.apache.texera.web.model.websocket.event.WorkflowStateEvent
@@ -210,19 +199,21 @@ class SyncExecutionResourceSpec
     user.setEmail("sync-exec@example.com")
     new UserDao(cfg).insert(user)
 
-    val workflow = new Workflow
-    workflow.setWid(testWid)
-    workflow.setName("sync_exec_workflow")
-    workflow.setContent("{}")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowDao(cfg).insert(workflow)
-
-    val version = new WorkflowVersion
-    version.setWid(testWid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    new WorkflowVersionDao(cfg).insert(version)
+    // The user owns the workflow, so the Dashboard creates executions of it for them.
+    ResourceFixtures.workflow(
+      getDSLContext,
+      testUid,
+      "sync_exec_workflow",
+      wid = testWid,
+      creationTime = new Timestamp(System.currentTimeMillis()),
+      lastModifiedTime = new Timestamp(System.currentTimeMillis())
+    )
+    ResourceFixtures.workflowVersion(
+      getDSLContext,
+      testWid,
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
 
     // workflow_executions.cuid is a foreign key: an execution is created for a unit that exists.
     val unitDao = new WorkflowComputingUnitDao(cfg)
@@ -243,13 +234,6 @@ class SyncExecutionResourceSpec
     // Whatever an earlier build of this suite left in the catalog the tests share.
     ConsoleMessageStore.drop(consoleUriOf(quietEid))
     resultEid = insertExecution("result-fixture")
-
-    // The user owns the workflow, so the Dashboard creates executions of it for them.
-    getDSLContext
-      .insertInto(WORKFLOW_OF_USER)
-      .set(WORKFLOW_OF_USER.UID, Integer.valueOf(testUid))
-      .set(WORKFLOW_OF_USER.WID, Integer.valueOf(testWid))
-      .execute()
   }
 
   /** The console tables the `collectOperatorInfos` cases make, dropped after the suite. */

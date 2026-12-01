@@ -53,7 +53,7 @@ import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity}
 import org.apache.texera.amber.util.IcebergUtil
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{OPERATOR_PORT_EXECUTIONS, WORKFLOW_EXECUTIONS}
 import org.apache.texera.dao.jooq.generated.enums.{
   OutputModeEnum,
@@ -66,22 +66,14 @@ import org.apache.texera.dao.jooq.generated.tables.daos.{
   OperatorPortExecutionsDao,
   UserDao,
   WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowOfUserDao,
-  WorkflowUserAccessDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   ComputingUnitUserAccess,
   OperatorPortExecutions,
   User,
-  Workflow,
   WorkflowComputingUnit,
-  WorkflowExecutions,
-  WorkflowOfUser,
-  WorkflowUserAccess,
-  WorkflowVersion
+  WorkflowExecutions
 }
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature
 import org.scalatest.flatspec.AnyFlatSpec
@@ -179,29 +171,14 @@ class ResultResourceSpec
     unitAccess.setPrivilege(PrivilegeEnum.READ)
     new ComputingUnitUserAccessDao(configuration).insert(unitAccess)
 
-    val workflow = new Workflow
-    workflow.setName("public-workflow")
-    workflow.setContent("{}")
-    workflow.setIsPublic(true)
-    new WorkflowDao(configuration).insert(workflow)
-    wid = workflow.getWid
-
-    val ownership = new WorkflowOfUser
-    ownership.setUid(owner.getUid)
-    ownership.setWid(wid)
-    new WorkflowOfUserDao(configuration).insert(ownership)
-
-    val grant = new WorkflowUserAccess
-    grant.setUid(grantee.getUid)
-    grant.setWid(wid)
-    grant.setPrivilege(PrivilegeEnum.READ)
-    new WorkflowUserAccessDao(configuration).insert(grant)
-
-    val version = new WorkflowVersion
-    version.setWid(wid)
-    version.setContent("{}")
-    new WorkflowVersionDao(configuration).insert(version)
-    vid = version.getVid
+    wid = ResourceFixtures.workflow(
+      getDSLContext,
+      owner.getUid,
+      name = "public-workflow",
+      isPublic = true
+    )
+    ResourceFixtures.share(getDSLContext, wid, grantee.getUid, PrivilegeEnum.READ)
+    vid = ResourceFixtures.workflowVersion(getDSLContext, wid, "{}").getVid
   }
 
   override protected def afterAll(): Unit = {

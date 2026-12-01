@@ -24,21 +24,17 @@ import io.dropwizard.auth.Auth
 import jakarta.annotation.security.{PermitAll, RolesAllowed}
 import jakarta.ws.rs._
 import jakarta.ws.rs.core._
-import org.apache.texera.amber.core.storage.ResourceType
 import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
+import org.apache.texera.amber.core.storage.{ModelEntry, Models, ResourceType}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.Model.MODEL
 import org.apache.texera.dao.jooq.generated.tables.ModelVersion.MODEL_VERSION
-import org.apache.texera.dao.jooq.generated.tables.User.USER
-import org.apache.texera.dao.jooq.generated.tables.daos.{ModelDao, ModelUserAccessDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{Model, ModelUserAccess, ModelVersion}
+import org.apache.texera.dao.jooq.generated.tables.pojos.ModelVersion
+import org.apache.texera.resource.{AccessLevel, Resources, Versions}
 import org.apache.texera.service.`type`.{Diff, ExistingUploadFilesRequest, LakeFSFileNode}
-import org.apache.texera.service.resource.ResourceTables.{Model => MODEL_RESOURCE}
-import org.apache.texera.service.resource.ModelAccessResource._
 import org.apache.texera.service.resource.ModelResource.{context, _}
 import org.apache.texera.service.util.CoverImageUtils
 import org.apache.texera.service.util.CoverImageUtils.CoverImageRequest
@@ -106,16 +102,11 @@ object ModelResource {
       .createDSLContext()
 
   /**
-    * Helper function to get the model from DB using mid
+    * Helper function to get the model from DB using mid. An id of another kind of resource
+    * names no model.
     */
-  private def getModelByID(ctx: DSLContext, mid: Integer): Model = {
-    val modelDao = new ModelDao(ctx.configuration())
-    val model = modelDao.fetchOneByMid(mid)
-    if (model == null) {
-      throw new NotFoundException(f"Model $mid not found")
-    }
-    model
-  }
+  private def getModelByID(ctx: DSLContext, mid: Integer): ModelEntry =
+    Models.find(ctx, mid).getOrElse(throw new NotFoundException(f"Model $mid not found"))
 
   /**
     * Helper function to get the model version from DB using mvid
@@ -147,8 +138,12 @@ object ModelResource {
       .toScala
   }
 
+  /**
+    * @param accessPrivilege what the user may do with the model, in the words of an access
+    *                        list: WRITE for whoever may change it, its owner among them
+    */
   case class DashboardModel(
-      model: Model,
+      model: ModelEntry,
       ownerEmail: String,
       accessPrivilege: EnumType,
       isOwner: Boolean,
@@ -192,6 +187,24 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   override protected def resourceStorage = ResourceStorage.Model
 
   /**
+    * The model with what the caller may do with it, when they may read it: a caller who is not
+    * signed in is nobody to the access rule, and reads what is public. Shared with
+    * getDashboardModel so the cover endpoints cannot drift from it.
+    */
+  private def readableModel(
+      ctx: DSLContext,
+      mid: Integer,
+      requesterUid: Option[Integer]
+  ): (ModelEntry, AccessLevel) = {
+    val model = getModelByID(ctx, mid)
+    val level = Models.levelOf(ctx, mid, requesterUid.orNull)
+    if (level < AccessLevel.Read) {
+      throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
+    }
+    (model, level)
+  }
+
+  /**
     * Helper function to get the model from DB with additional information including
     * user access privilege and owner email
     */
@@ -200,21 +213,15 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       mid: Integer,
       requesterUid: Option[Integer]
   ): DashboardModel = {
-    val targetModel = requireReadAccess(ctx, mid, requesterUid)
-
-    val userAccessPrivilege = requesterUid
-      .map(uid => getModelUserAccessPrivilege(ctx, mid, uid))
-      .getOrElse(PrivilegeEnum.READ)
-
-    val isOwner = requesterUid.contains(targetModel.getOwnerUid)
+    val (targetModel, level) = readableModel(ctx, mid, requesterUid)
 
     DashboardModel(
       targetModel,
-      getOwnerEmail(ctx, mid),
-      userAccessPrivilege,
-      isOwner,
-      withLakeFSErrorHandling(s"retrieving the size of model '${targetModel.getName}'") {
-        LakeFSStorageClient.retrieveRepositorySize(targetModel.getRepositoryName)
+      Models.ownerEmailOf(ctx, mid),
+      level.privilege,
+      level == AccessLevel.Own,
+      withLakeFSErrorHandling(s"retrieving the size of model '${targetModel.name}'") {
+        LakeFSStorageClient.retrieveRepositorySize(targetModel.repositoryName)
       }
     )
   }
@@ -225,57 +232,48 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   @Consumes(Array(MediaType.APPLICATION_JSON))
   def createModel(
       request: CreateModelRequest,
-      @Auth user: SessionUser
+      @Auth user: SessionUser,
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
   ): DashboardModel = {
 
     withTransaction(context) { ctx =>
       val uid = user.getUid
-      val modelUserAccessDao: ModelUserAccessDao = new ModelUserAccessDao(ctx.configuration())
 
       val modelName = request.modelName
-      val modelDescription = request.modelDescription
-      val isModelPublic = request.isModelPublic
-      val isModelDownloadable = request.isModelDownloadable
 
-      ResourceNaming.validateName(MODEL_RESOURCE.label, modelName)
-      ResourceNaming.requireNameAvailable(ctx, MODEL_RESOURCE, uid, modelName)
+      ResourceNaming.validateName(Models.label, modelName)
+      ResourceNaming.requireNameAvailable(ctx, Models, uid, modelName)
 
-      // insert the model into the database
-      val model = new Model()
-      model.setName(modelName)
-      model.setDescription(modelDescription)
-      model.setIsPublic(isModelPublic)
-      model.setIsDownloadable(isModelDownloadable)
-      model.setOwnerUid(uid)
       val framework = normalizeLabel("framework", request.framework, SUPPORTED_FRAMEWORKS)
         .getOrElse(DEFAULT_FRAMEWORK)
       val format = normalizeLabel("format", request.format, SUPPORTED_FORMATS)
 
-      model.setFramework(framework)
-      model.setFormat(format.orNull)
-
-      // insert record and get created model with mid
-      val createdModel = ResourceNaming.failOnDuplicateName(MODEL_RESOURCE.label) {
-        ctx
-          .insertInto(MODEL)
-          .set(ctx.newRecord(MODEL, model))
-          .returning()
-          .fetchOne()
+      // The model's resource row and its own row; its owner is not on its access list. A
+      // conversation the caller may not write in is refused here, before anything is made.
+      val mid = ResourceNaming.failOnDuplicateName(Models.label) {
+        Models.create(
+          ctx,
+          uid,
+          modelName,
+          request.modelDescription,
+          request.isModelPublic,
+          request.isModelDownloadable,
+          framework,
+          format.orNull,
+          Option(conversation)
+        )
       }
 
       // Initialize the repository in LakeFS
-      val repositoryName = s"model-${createdModel.getMid}"
+      val repositoryName = s"model-$mid"
       try {
-        withLakeFSErrorHandling(s"creating the repository of model '${model.getName}'") {
+        withLakeFSErrorHandling(s"creating the repository of model '$modelName'") {
           LakeFSStorageClient.initRepo(repositoryName)
         }
       } catch {
         case e: Exception =>
-          // roll back the model record so a failed LakeFS init leaves no orphan row
-          ctx
-            .deleteFrom(MODEL)
-            .where(MODEL.MID.eq(createdModel.getMid))
-            .execute()
+          // take the model back so a failed LakeFS init leaves no orphan row
+          Models.delete(ctx, mid)
           e match {
             case web: WebApplicationException => throw web
             case other =>
@@ -286,20 +284,16 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       }
 
       // update repository name of the created model
-      createdModel.setRepositoryName(repositoryName)
-      createdModel.update()
-
-      // Insert the requester as the WRITE access user for this model
-      val modelUserAccess = new ModelUserAccess()
-      modelUserAccess.setMid(createdModel.getMid)
-      modelUserAccess.setUid(uid)
-      modelUserAccess.setPrivilege(PrivilegeEnum.WRITE)
-      modelUserAccessDao.insert(modelUserAccess)
+      ctx
+        .update(MODEL)
+        .set(MODEL.REPOSITORY_NAME, repositoryName)
+        .where(MODEL.MID.eq(mid))
+        .execute()
 
       DashboardModel(
-        createdModel.into(classOf[Model]),
+        getModelByID(ctx, mid),
         user.getEmail,
-        PrivilegeEnum.WRITE,
+        AccessLevel.Own.privilege,
         isOwner = true,
         0
       )
@@ -312,24 +306,21 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   def deleteModel(@PathParam("mid") mid: Integer, @Auth user: SessionUser): Response = {
     val uid = user.getUid
     withTransaction(context) { ctx =>
-      val modelDao = new ModelDao(ctx.configuration())
       val model = getModelByID(ctx, mid)
-      if (!userOwnModel(ctx, model.getMid, uid)) {
+      if (Models.levelOf(ctx, model.mid, uid) < AccessLevel.Own) {
         // throw the exception that user has no access to certain model
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
-      withLakeFSErrorHandling(s"deleting the repository of model '${model.getName}'") {
-        LakeFSStorageClient.deleteRepo(model.getRepositoryName)
+      withLakeFSErrorHandling(s"deleting the repository of model '${model.name}'") {
+        LakeFSStorageClient.deleteRepo(model.repositoryName)
       }
       // delete the directory on S3
-      if (
-        S3StorageClient.directoryExists(StorageConfig.lakefsBucketName, model.getRepositoryName)
-      ) {
-        S3StorageClient.deleteDirectory(StorageConfig.lakefsBucketName, model.getRepositoryName)
+      if (S3StorageClient.directoryExists(StorageConfig.lakefsBucketName, model.repositoryName)) {
+        S3StorageClient.deleteDirectory(StorageConfig.lakefsBucketName, model.repositoryName)
       }
 
-      // delete the model from the DB
-      modelDao.deleteById(model.getMid)
+      // delete the model from the DB: its resource row, and its own row with it
+      Models.delete(ctx, model.mid)
 
       Response.ok().build()
     }
@@ -346,14 +337,17 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   ): Response = {
     withTransaction(context) { ctx =>
       val uid = sessionUser.getUid
-      val modelDao = new ModelDao(ctx.configuration())
       val model = getModelByID(ctx, modificator.mid)
-      if (!userHasWriteAccess(ctx, modificator.mid, uid)) {
+      if (Models.levelOf(ctx, model.mid, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
 
-      model.setDescription(modificator.description)
-      modelDao.update(model)
+      // A model's description is text, and an empty one where none is given.
+      Resources.update(
+        ctx,
+        model.mid,
+        description = Some(Some(Option(modificator.description).getOrElse("")))
+      )
       Response.ok().build()
     }
   }
@@ -368,17 +362,14 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       @Auth sessionUser: SessionUser
   ): Response = {
     withTransaction(context) { ctx =>
-      val modelDao = new ModelDao(ctx.configuration())
       val model = getModelByID(ctx, modificator.mid)
-      if (!userHasWriteAccess(ctx, modificator.mid, sessionUser.getUid)) {
+      if (Models.levelOf(ctx, model.mid, sessionUser.getUid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
 
-      model.setFramework(
-        normalizeLabel("framework", modificator.framework, SUPPORTED_FRAMEWORKS)
-          .getOrElse(DEFAULT_FRAMEWORK)
-      )
-      modelDao.update(model)
+      val framework = normalizeLabel("framework", modificator.framework, SUPPORTED_FRAMEWORKS)
+        .getOrElse(DEFAULT_FRAMEWORK)
+      ctx.update(MODEL).set(MODEL.FRAMEWORK, framework).where(MODEL.MID.eq(model.mid)).execute()
       Response.ok().build()
     }
   }
@@ -393,14 +384,13 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       @Auth sessionUser: SessionUser
   ): Response = {
     withTransaction(context) { ctx =>
-      val modelDao = new ModelDao(ctx.configuration())
       val model = getModelByID(ctx, modificator.mid)
-      if (!userHasWriteAccess(ctx, modificator.mid, sessionUser.getUid)) {
+      if (Models.levelOf(ctx, model.mid, sessionUser.getUid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
 
-      model.setFormat(normalizeLabel("format", modificator.format, SUPPORTED_FORMATS).orNull)
-      modelDao.update(model)
+      val format = normalizeLabel("format", modificator.format, SUPPORTED_FORMATS).orNull
+      ctx.update(MODEL).set(MODEL.FORMAT, format).where(MODEL.MID.eq(model.mid)).execute()
       Response.ok().build()
     }
   }
@@ -416,24 +406,22 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   ): Response = {
     withTransaction(context) { ctx =>
       val uid = sessionUser.getUid
-      val modelDao = new ModelDao(ctx.configuration())
       val model = getModelByID(ctx, modificator.mid)
-      if (!userHasWriteAccess(ctx, modificator.mid, uid)) {
+      if (Models.levelOf(ctx, model.mid, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
 
-      ResourceNaming.validateName(MODEL_RESOURCE.label, modificator.name)
+      ResourceNaming.validateName(Models.label, modificator.name)
       ResourceNaming.requireNameAvailable(
         ctx,
-        MODEL_RESOURCE,
-        model.getOwnerUid,
+        Models,
+        model.ownerUid,
         modificator.name,
-        excludingId = Some(model.getMid)
+        excludingId = Some(model.mid)
       )
 
-      model.setName(modificator.name)
-      ResourceNaming.failOnDuplicateName(MODEL_RESOURCE.label) {
-        modelDao.update(model)
+      ResourceNaming.failOnDuplicateName(Models.label) {
+        Resources.update(ctx, model.mid, name = Some(modificator.name))
       }
       Response.ok().build()
     }
@@ -447,18 +435,14 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       @Auth sessionUser: SessionUser
   ): Response = {
     withTransaction(context) { ctx =>
-      val modelDao = new ModelDao(ctx.configuration())
       val uid = sessionUser.getUid
 
-      if (!userHasWriteAccess(ctx, mid, uid)) {
+      if (Models.levelOf(ctx, mid, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
 
       val existedModel = getModelByID(ctx, mid)
-      val newPublicStatus = !existedModel.getIsPublic
-      existedModel.setIsPublic(newPublicStatus)
-
-      modelDao.update(existedModel)
+      Resources.update(ctx, mid, isPublic = Some(!existedModel.isPublic))
       Response.ok().build()
     }
   }
@@ -471,23 +455,27 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       @Auth sessionUser: SessionUser
   ): Response = {
     withTransaction(context) { ctx =>
-      val modelDao = new ModelDao(ctx.configuration())
       val uid = sessionUser.getUid
 
-      if (!userOwnModel(ctx, mid, uid)) {
+      if (Models.levelOf(ctx, mid, uid) < AccessLevel.Own) {
         throw new ForbiddenException("Only model owners can modify download permissions")
       }
 
       val existedModel = getModelByID(ctx, mid)
-      val newDownloadableStatus = !existedModel.getIsDownloadable
-
-      existedModel.setIsDownloadable(newDownloadableStatus)
-
-      modelDao.update(existedModel)
+      ctx
+        .update(MODEL)
+        .set(MODEL.IS_DOWNLOADABLE, java.lang.Boolean.valueOf(!existedModel.isDownloadable))
+        .where(MODEL.MID.eq(mid))
+        .execute()
       Response.ok().build()
     }
   }
 
+  /**
+    * The models the access rule lists for the user: theirs, shared with them, and made in a
+    * conversation shared with them. A public model is not among them for being public: the hub
+    * lists those, and `getPublicModel` reads one.
+    */
   @GET
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/list")
@@ -496,35 +484,18 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   ): List[DashboardModel] = {
     val uid = user.getUid
     withTransaction(context)(ctx => {
-      ResourceAccess.listVisible(
-        ctx,
-        MODEL_RESOURCE,
-        uid,
-        classOf[Model],
-        (model: Model) => model.getMid,
-        includePublic = false
-      )(
-        fromGrant = (model, ownerEmail, privilege, isOwner) =>
-          Some(
-            DashboardModel(
-              isOwner = isOwner,
-              model = model,
-              accessPrivilege = privilege,
-              ownerEmail = ownerEmail,
-              size = repositorySizeOrZero(model)
-            )
-          ),
-        fromPublic = (model, ownerEmail) =>
-          Some(
-            DashboardModel(
-              isOwner = false,
-              model = model,
-              accessPrivilege = PrivilegeEnum.READ,
-              ownerEmail = ownerEmail,
-              size = repositorySizeOrZero(model)
-            )
+      ResourceSharing
+        .reached(ctx, Models, uid, withPublic = false)
+        .map { reached =>
+          val model = Models.entryIn(reached.row)
+          DashboardModel(
+            isOwner = reached.level == AccessLevel.Own,
+            model = model,
+            accessPrivilege = reached.level.privilege,
+            ownerEmail = reached.ownerEmail,
+            size = repositorySizeOrZero(model)
           )
-      )
+        }
     })
   }
 
@@ -563,13 +534,14 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       }
 
       val uid = user.getUid
-      if (!userHasReadAccess(ctx, mid, uid)) {
+      val level = Models.levelOf(ctx, mid, uid)
+      if (level < AccessLevel.Read) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
 
       val model = getModelByID(ctx, mid)
       // Non-owners may download only while the owner leaves the model downloadable.
-      if (!userOwnModel(ctx, mid, uid) && !model.getIsDownloadable) {
+      if (level < AccessLevel.Own && !model.isDownloadable) {
         throw new ForbiddenException("Model download is not allowed")
       }
 
@@ -583,9 +555,9 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
         else throw new BadRequestException("Invalid parameters")
 
       ResourceUploadService.versionZipResponse(
-        model.getRepositoryName,
+        model.repositoryName,
         modelVersion.getVersionHash,
-        model.getName,
+        model.name,
         modelVersion.getName
       )
     }
@@ -595,9 +567,7 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/user-model-owners")
   def retrieveOwners(@Auth user: SessionUser): java.util.List[String] =
-    withTransaction(context)(ctx =>
-      ResourceAccess.ownerEmailsVisibleTo(ctx, MODEL_RESOURCE, user.getUid)
-    )
+    withTransaction(context)(ctx => ResourceSharing.ownerEmails(ctx, Models, user.getUid))
 
   // ===========================================================================
   // Staged changes
@@ -649,13 +619,13 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   // ===========================================================================
 
   /** Size of a model's LakeFS repository, or 0 if LakeFS cannot answer. */
-  private def repositorySizeOrZero(model: Model): Long = {
+  private def repositorySizeOrZero(model: ModelEntry): Long = {
     try {
-      LakeFSStorageClient.retrieveRepositorySize(model.getRepositoryName)
+      LakeFSStorageClient.retrieveRepositorySize(model.repositoryName)
     } catch {
       case e: io.lakefs.clients.sdk.ApiException =>
         logger.error(
-          s"LakeFS ApiException for model repository '${model.getRepositoryName}': ${e.getMessage}",
+          s"LakeFS ApiException for model repository '${model.repositoryName}': ${e.getMessage}",
           e
         )
         0L
@@ -719,15 +689,15 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   ): DashboardModelVersion = {
     val uid = user.getUid
     withTransaction(context) { ctx =>
-      if (!userHasWriteAccess(ctx, mid, uid)) {
+      if (Models.levelOf(ctx, mid, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
 
       ResourceNaming.validateVersionDescription(versionName)
 
       val model = getModelByID(ctx, mid)
-      val modelName = model.getName
-      val repositoryName = model.getRepositoryName
+      val modelName = model.name
+      val repositoryName = model.repositoryName
 
       // Check if there are any changes in LakeFS before creating a new version
       val diffs = withLakeFSErrorHandling {
@@ -741,18 +711,16 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
         )
       }
 
-      // Generate a new version name
-      val versionCount = ctx
-        .selectCount()
-        .from(MODEL_VERSION)
-        .where(MODEL_VERSION.MID.eq(mid))
-        .fetchOne(0, classOf[Int])
+      // The version's number within the model, which its name starts with. Taking it holds the
+      // model's resource row until this transaction ends, so two versions made at once are
+      // numbered, and committed, one after the other.
+      val versionNumber = Versions.next(ctx, mid, MODEL_VERSION.MID, MODEL_VERSION.VNO)
 
       val sanitizedVersionName = Option(versionName).filter(_.nonEmpty).getOrElse("")
       val newVersionName = if (sanitizedVersionName.isEmpty) {
-        s"v${versionCount + 1}"
+        s"v$versionNumber"
       } else {
-        s"v${versionCount + 1} - $sanitizedVersionName"
+        s"v$versionNumber - $sanitizedVersionName"
       }
 
       // Before the commit: the commit is outside this transaction, so a name the insert
@@ -783,6 +751,7 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       // Create a new model version entry in the database
       val modelVersion = new ModelVersion()
       modelVersion.setMid(mid)
+      modelVersion.setVno(versionNumber)
       modelVersion.setCreatorUid(uid)
       modelVersion.setName(newVersionName)
       modelVersion.setVersionHash(commit.getId) // Store LakeFS version hash
@@ -804,7 +773,7 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
         LakeFSFileNode
           .fromLakeFSRepositoryCommittedObjects(
             ResourceType.Model,
-            Map((getOwnerEmail(ctx, mid), modelName, newVersionName) -> fileNodes)
+            Map((Models.ownerEmailOf(ctx, mid), modelName, newVersionName) -> fileNodes)
           )
       )
     }
@@ -820,10 +789,10 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
     val uid = user.getUid
     withTransaction(context)(ctx => {
       val model = getModelByID(ctx, mid)
-      if (!userHasReadAccess(ctx, model.getMid, uid)) {
+      if (Models.levelOf(ctx, model.mid, uid) < AccessLevel.Read) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
-      fetchModelVersions(ctx, model.getMid)
+      fetchModelVersions(ctx, model.mid)
     })
   }
 
@@ -836,10 +805,11 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   ): List[ModelVersion] = {
     withTransaction(context)(ctx => {
       val model = getModelByID(ctx, mid)
-      if (!isModelPublic(ctx, model.getMid)) {
+      // The caller is not signed in: nobody, to the access rule, who reads what is public.
+      if (Models.levelOf(ctx, model.mid, null) < AccessLevel.Read) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
-      fetchModelVersions(ctx, model.getMid)
+      fetchModelVersions(ctx, model.mid)
     })
   }
 
@@ -852,7 +822,7 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   ): DashboardModelVersion = {
     val uid = user.getUid
     withTransaction(context)(ctx => {
-      if (!userHasReadAccess(ctx, mid, uid)) {
+      if (Models.levelOf(ctx, mid, uid) < AccessLevel.Read) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
       val latestVersion = getLatestModelVersion(ctx, mid).getOrElse(
@@ -947,14 +917,14 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
     // Validated before the getModelBy round-trip.
     val operation = ResourceUploadService.multipartOperationOrThrow(operationType)
 
-    val model: Model = getModelBy(ownerEmail, modelName)
+    val model = getModelBy(ownerEmail, modelName)
 
     operation match {
-      case "list" => listMultipartUploads(model.getMid, uid)
+      case "list" => listMultipartUploads(model.mid, uid)
       case "init" =>
-        initMultipartUpload(model.getMid, filePath, fileSizeBytes, partSizeBytes, restart, uid)
-      case "finish" => finishMultipartUpload(model.getMid, filePath, uid)
-      case _        => abortMultipartUpload(model.getMid, filePath, uid)
+        initMultipartUpload(model.mid, filePath, fileSizeBytes, partSizeBytes, restart, uid)
+      case "finish" => finishMultipartUpload(model.mid, filePath, uid)
+      case _        => abortMultipartUpload(model.mid, filePath, uid)
     }
   }
 
@@ -974,7 +944,7 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
     val model = getModelBy(modelOwnerEmail, modelName)
     ResourceUploadService.uploadPart(
       ResourceStorage.Model,
-      model.getMid,
+      model.mid,
       user.getUid,
       encodedFilePath,
       partNumber,
@@ -999,7 +969,7 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   ): Response = {
     withTransaction(context) { ctx =>
       val model = getModelByID(ctx, mid)
-      if (!userHasWriteAccess(ctx, mid, sessionUser.getUid)) {
+      if (Models.levelOf(ctx, mid, sessionUser.getUid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
       }
 
@@ -1008,14 +978,13 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
 
       val document = CoverImageUtils.openCoverOrBadRequest(
         ResourceType.Model,
-        getOwnerEmail(ctx, mid),
-        model.getName,
+        Models.ownerEmailOf(ctx, mid),
+        model.name,
         normalized
       )
       CoverImageUtils.requireWithinSizeLimit(CoverImageUtils.fileSizeOf(document, normalized))
 
-      model.setCoverImage(normalized)
-      new ModelDao(ctx.configuration()).update(model)
+      ctx.update(MODEL).set(MODEL.COVER_IMAGE, normalized).where(MODEL.MID.eq(mid)).execute()
       Response.ok(Map("coverImage" -> normalized)).build()
     }
   }
@@ -1030,12 +999,12 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   ): Response = {
     withTransaction(context) { ctx =>
       val model = requireCoverReadAccess(ctx, mid, sessionUser)
-      val coverImage = Option(model.getCoverImage).getOrElse(
+      val coverImage = Option(model.coverImage).getOrElse(
         throw new NotFoundException("No cover image")
       )
 
       val document = CoverImageUtils
-        .openCover(ResourceType.Model, getOwnerEmail(ctx, mid), model.getName, coverImage)
+        .openCover(ResourceType.Model, Models.ownerEmailOf(ctx, mid), model.name, coverImage)
         .getOrElse(throw new NotFoundException("No cover image"))
 
       Response
@@ -1059,11 +1028,11 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
     withTransaction(context) { ctx =>
       val model = requireCoverReadAccess(ctx, mid, sessionUser)
 
-      Option(model.getCoverImage) match {
+      Option(model.coverImage) match {
         case None => Response.ok(Map("url" -> null)).build()
         case Some(coverImage) =>
           val url = CoverImageUtils
-            .openCover(ResourceType.Model, getOwnerEmail(ctx, mid), model.getName, coverImage)
+            .openCover(ResourceType.Model, Models.ownerEmailOf(ctx, mid), model.name, coverImage)
             .map(CoverImageUtils.presignedUrl(_, coverImage))
           Response.ok(Map("url" -> url.orNull)).build()
       }
@@ -1074,32 +1043,13 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   // Private helpers
   // ===========================================================================
 
-  /** A cover is readable by anyone for a public model, and by read-grantees otherwise. */
+  /** A cover is readable by whoever may read the model, signed in or not. */
   private def requireCoverReadAccess(
       ctx: DSLContext,
       mid: Integer,
       sessionUser: Optional[SessionUser]
-  ): Model =
-    requireReadAccess(ctx, mid, sessionUser.toScala.map(_.getUid))
-
-  /**
-    * The single read rule for a model: anonymous callers get public models only, a
-    * signed-in caller goes through userHasReadAccess. Shared with getDashboardModel
-    * so the cover endpoints cannot drift from it.
-    */
-  private def requireReadAccess(
-      ctx: DSLContext,
-      mid: Integer,
-      requesterUid: Option[Integer]
-  ): Model = {
-    val model = getModelByID(ctx, mid)
-    if (requesterUid.isEmpty && !model.getIsPublic) {
-      throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
-    } else if (requesterUid.exists(uid => !userHasReadAccess(ctx, mid, uid))) {
-      throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_MODEL_MESSAGE)
-    }
-    model
-  }
+  ): ModelEntry =
+    readableModel(ctx, mid, sessionUser.toScala.map(_.getUid))._1
 
   private def fetchModelVersions(ctx: DSLContext, mid: Integer): List[ModelVersion] = {
     ctx
@@ -1124,10 +1074,10 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
     ResourceUploadService
       .versionRootFileNodes(
         ResourceType.Model,
-        getOwnerEmail(ctx, mid),
-        model.getName,
+        Models.ownerEmailOf(ctx, mid),
+        model.name,
         modelVersion.getName,
-        model.getRepositoryName,
+        model.repositoryName,
         modelVersion.getVersionHash
       )
       ._1
@@ -1144,27 +1094,17 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
     val (nodes, size) = ResourceUploadService.versionRootFileNodes(
       ResourceType.Model,
       model.ownerEmail,
-      model.model.getName,
+      model.model.name,
       modelVersion.getName,
-      model.model.getRepositoryName,
+      model.model.repositoryName,
       modelVersion.getVersionHash
     )
     ModelVersionRootFileNodesResponse(nodes, size)
   }
 
-  private def getModelBy(ownerEmail: String, modelName: String): Model = {
-    val model = context
-      .select(MODEL.fields: _*)
-      .from(MODEL)
-      .leftJoin(USER)
-      .on(USER.UID.eq(MODEL.OWNER_UID))
-      .where(USER.EMAIL.eq(ownerEmail))
-      .and(MODEL.NAME.eq(modelName))
-      .fetchOneInto(classOf[Model])
-    if (model == null) {
-      throw new BadRequestException("Model not found")
-    }
-    model
-  }
+  private def getModelBy(ownerEmail: String, modelName: String): ModelEntry =
+    Models
+      .find(context, ownerEmail, modelName)
+      .getOrElse(throw new BadRequestException("Model not found"))
 
 }

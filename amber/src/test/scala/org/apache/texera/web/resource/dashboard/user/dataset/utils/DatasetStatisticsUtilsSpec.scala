@@ -19,10 +19,11 @@
 
 package org.apache.texera.web.resource.dashboard.user.dataset.utils
 
-import org.apache.texera.dao.MockTexeraDB
-import org.apache.texera.dao.jooq.generated.Tables.{DATASET, USER}
-import org.apache.texera.dao.jooq.generated.tables.daos.{DatasetDao, UserDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{Dataset, User}
+import org.apache.texera.amber.core.storage.{DatasetEntry, Datasets}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, USER}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 
@@ -50,19 +51,18 @@ class DatasetStatisticsUtilsSpec extends AnyFlatSpec with BeforeAndAfterAll with
   private val strangerUid = ownerUid + 2
 
   private var userDao: UserDao = _
-  private var datasetDao: DatasetDao = _
 
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
     userDao = new UserDao(getDSLContext.configuration())
-    datasetDao = new DatasetDao(getDSLContext.configuration())
   }
 
   override protected def afterAll(): Unit = shutdownDB()
 
   private def resetFixtures(): Unit = {
     Seq(ownerUid, otherUid, strangerUid).foreach { uid =>
-      getDSLContext.deleteFrom(DATASET).where(DATASET.OWNER_UID.eq(uid)).execute()
+      // A dataset's own row goes with its resource row.
+      getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.OWNER_UID.eq(uid)).execute()
       getDSLContext.deleteFrom(USER).where(USER.UID.eq(uid)).execute()
     }
     Seq(ownerUid, otherUid, strangerUid).foreach(insertUser)
@@ -81,23 +81,20 @@ class DatasetStatisticsUtilsSpec extends AnyFlatSpec with BeforeAndAfterAll with
       creationTime: Timestamp,
       isPublic: Boolean = false,
       isDownloadable: Boolean = true
-  ): Dataset = {
-    val dataset = new Dataset
-    dataset.setOwnerUid(uid)
-    dataset.setName("stats_ds_" + UUID.randomUUID().toString.substring(0, 8))
-    dataset.setRepositoryName("repo-" + UUID.randomUUID().toString.substring(0, 8))
-    dataset.setIsPublic(isPublic)
-    dataset.setIsDownloadable(isDownloadable)
-    dataset.setDescription("")
-    dataset.setCreationTime(creationTime)
-    datasetDao.insert(dataset)
-    dataset
+  ): DatasetEntry = {
+    val did = ResourceFixtures.dataset(
+      getDSLContext,
+      uid,
+      name = "stats_ds_" + UUID.randomUUID().toString.substring(0, 8),
+      isPublic = isPublic,
+      isDownloadable = isDownloadable,
+      repositoryName = "repo-" + UUID.randomUUID().toString.substring(0, 8),
+      creationTime = creationTime
+    )
+    Datasets.find(getDSLContext, did).get
   }
 
   private def now(): Timestamp = new Timestamp(System.currentTimeMillis())
-
-  private def didOf(dataset: Dataset): Integer =
-    datasetDao.fetchByName(dataset.getName).get(0).getDid
 
   // ---------------------------------------------------------------------------
   // getUserCreatedDatasets
@@ -130,8 +127,8 @@ class DatasetStatisticsUtilsSpec extends AnyFlatSpec with BeforeAndAfterAll with
     assert(
       quotas.map(q => (q.did, q.name, q.creationTime, q.size)).toSet ==
         Set(
-          (didOf(owned), owned.getName, firstTime.getTime, 0L),
-          (didOf(alsoOwned), alsoOwned.getName, secondTime.getTime, 0L)
+          (owned.did, owned.name, firstTime.getTime, 0L),
+          (alsoOwned.did, alsoOwned.name, secondTime.getTime, 0L)
         )
     )
   }

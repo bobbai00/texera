@@ -19,12 +19,12 @@
 
 package org.apache.texera.resource
 
-import jakarta.ws.rs.{BadRequestException, ForbiddenException, NotFoundException}
+import jakarta.ws.rs.{BadRequestException, NotFoundException}
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS, USER}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum}
 import org.apache.texera.dao.jooq.generated.tables.records.ResourceRecord
 import org.jooq.impl.DSL
-import org.jooq.{Condition, DSLContext, Field, SelectJoinStep, Record => JooqRecord}
+import org.jooq.{Condition, DSLContext, Field, SelectJoinStep, Table, Record => JooqRecord}
 
 import scala.jdk.CollectionConverters._
 
@@ -132,6 +132,45 @@ object ResourceAccess {
     find(ctx, rid, uid).map(_._2.level).getOrElse(AccessLevel.None)
 
   /**
+    * What `uid` may do with `rid` as a resource of `kind`: NONE when it is of another kind, so
+    * that an endpoint of one kind never acts on a resource of another.
+    */
+  def levelOf(ctx: DSLContext, rid: Integer, uid: Integer, kind: ResourceKindEnum): AccessLevel =
+    find(ctx, rid, uid).filter(_._1.getKind == kind).map(_._2.level).getOrElse(AccessLevel.None)
+
+  /**
+    * Whether `uid` reaches `rid` as theirs or as shared with them, and not only because it is
+    * public: what tells a collaborator from a passer-by on a public resource.
+    */
+  def reaches(ctx: DSLContext, rid: Integer, uid: Integer): Boolean =
+    ctx.fetchExists(standings(ctx, uid).where(R.RID.eq(rid).and(reachable(uid))))
+
+  /**
+    * The resource `rid` when `uid` has `level` on it, and otherwise why not: not found when
+    * there is no such resource or `uid` may not even read it (the two are told apart to no
+    * one), forbidden when `uid` may read it and no more than that.
+    */
+  def check(
+      ctx: DSLContext,
+      rid: Integer,
+      uid: Integer,
+      level: AccessLevel
+  ): Either[Refusal, (ResourceRecord, Standing)] =
+    find(ctx, rid, uid) match {
+      case Some((resource, standing)) if standing.level >= level            => Right((resource, standing))
+      case Some((resource, standing)) if standing.level >= AccessLevel.Read =>
+        // The name is put in quotes by joining: the formatter breaks an escaped quote inside an
+        // interpolated string.
+        val named = "\"" + resource.getName + "\""
+        Left(
+          Refusal.Forbidden(
+            s"You need ${wordFor(level)} access to ${kindWord(resource.getKind)} $named."
+          )
+        )
+      case _ => Left(Refusal.NotFound(s"No resource $rid."))
+    }
+
+  /**
     * The resource `rid`, when `uid` has `level` on it.
     *
     * @throws jakarta.ws.rs.NotFoundException  when there is no such resource, or `uid` may not
@@ -144,14 +183,7 @@ object ResourceAccess {
       uid: Integer,
       level: AccessLevel
   ): (ResourceRecord, Standing) =
-    find(ctx, rid, uid) match {
-      case Some((resource, standing)) if standing.level >= level => (resource, standing)
-      case Some((resource, standing)) if standing.level >= AccessLevel.Read =>
-        throw new ForbiddenException(
-          s"You need ${wordFor(level)} access to the ${kindWord(resource.getKind)} ${resource.getName}."
-        )
-      case _ => throw new NotFoundException(s"No resource $rid.")
-    }
+    check(ctx, rid, uid, level).fold(refusal => throw refusal.exception, identity)
 
   /**
     * The resources `uid` reaches, with what they may do with each, newest first.
@@ -182,6 +214,94 @@ object ResourceAccess {
   /** The resource a row of [[standings]] holds. */
   def resourceIn(row: JooqRecord): ResourceRecord = row.into(R).into(classOf[ResourceRecord])
 
+  /** The columns of [[reached]]. */
+  object Reached {
+    private[resource] val alias = "reached"
+
+    /** The resource. */
+    val RID: Field[Integer] = DSL.field(DSL.name(alias, "rid"), classOf[Integer])
+
+    /** The rank of the level the user has on it ([[AccessLevel.ofRank]]). */
+    val LEVEL: Field[Integer] = DSL.field(DSL.name(alias, "level"), classOf[Integer])
+
+    /** The conversation the level comes through, when it is higher than what the resource gives. */
+    val THROUGH: Field[Integer] = DSL.field(DSL.name(alias, "through"), classOf[Integer])
+
+    /** Whether the user reaches it as theirs or as shared with them, and not only as public. */
+    val SHARED: Field[java.lang.Boolean] =
+      DSL.field(DSL.name(alias, "shared"), classOf[java.lang.Boolean])
+
+    /** The standing in a row that holds [[LEVEL]] and [[THROUGH]]. */
+    def standing(row: JooqRecord): Standing =
+      Standing(AccessLevel.ofRank(row.get(LEVEL).intValue), Option(row.get(THROUGH)))
+  }
+
+  /**
+    * What [[list]] holds for `uid`, as a table for a query to join to a kind's own: a list
+    * that filters, orders or pages by the kind's columns joins it on [[Reached.RID]], and so
+    * holds what the rule says and nothing else. Its columns are those of [[Reached]].
+    *
+    * @param where a condition on [[R]], such as the kind
+    */
+  def reached(
+      ctx: DSLContext,
+      uid: Integer,
+      where: Condition = DSL.noCondition(),
+      withPublic: Boolean = false
+  ): Table[_ <: JooqRecord] = {
+    val reach = if (withPublic) reachable(uid).or(R.IS_PUBLIC.isTrue) else reachable(uid)
+    val sharedWith = DSL.name("shared_with")
+    val standing = standings(ctx, uid).where(reach.and(where)).getQuery
+    // Nobody is who a resource is shared with: for a viewer who is not signed in, the condition
+    // is unknown and not false.
+    standing.addSelect(
+      DSL.coalesce(DSL.field(reachable(uid)), java.lang.Boolean.FALSE).as(sharedWith)
+    )
+    val rows = standing.asTable("standings")
+    val direct = rows.field(directRank, classOf[Integer])
+    val through = rows.field(throughRank, classOf[Integer])
+    DSL
+      .select(
+        rows.field(R.RID).as(Reached.RID),
+        DSL.greatest(direct, through).as(Reached.LEVEL),
+        DSL.when(through.gt(direct), rows.field(R.CREATED_IN)).as(Reached.THROUGH),
+        rows.field(sharedWith, classOf[java.lang.Boolean]).as(Reached.SHARED)
+      )
+      .from(rows)
+      .asTable(Reached.alias)
+  }
+
+  /**
+    * The people who reach each of `rids` as theirs or as shared with them: its owner, its
+    * access list, and the owner and the access list of the conversation it was made in. That a
+    * resource is public adds nobody.
+    */
+  def people(ctx: DSLContext, rids: Seq[Integer]): Map[Integer, Seq[Integer]] =
+    if (rids.isEmpty) Map.empty
+    else {
+      val madeIn = R
+        .join(C)
+        .on(C.RID.eq(R.CREATED_IN).and(C.KIND.eq(ResourceKindEnum.CONVERSATION)))
+      ctx
+        .select(R.RID, R.OWNER_UID)
+        .from(R)
+        .where(R.RID.in(rids: _*))
+        .union(DSL.select(A.RID, A.UID).from(A).where(A.RID.in(rids: _*)))
+        .union(DSL.select(R.RID, C.OWNER_UID).from(madeIn).where(R.RID.in(rids: _*)))
+        .union(
+          DSL
+            .select(R.RID, CA.UID)
+            .from(madeIn.join(CA).on(CA.RID.eq(C.RID)))
+            .where(R.RID.in(rids: _*))
+        )
+        .fetch()
+        .asScala
+        .groupMap(_.value1())(_.value2())
+        .view
+        .mapValues(_.toSeq.sortBy(_.intValue))
+        .toMap
+    }
+
   /** The resources made in conversation `cid`, which whoever the conversation is shared with reaches. */
   def madeIn(ctx: DSLContext, cid: Integer): Seq[ResourceRecord] =
     ctx
@@ -192,14 +312,20 @@ object ResourceAccess {
       .asScala
       .toSeq
 
-  /** Who `rid` is shared with, by name. The owner is not among them. */
+  /**
+    * Who `rid` is shared with, by name. The owner is not among them, even where a row of the
+    * list names them: they own it whatever the row says.
+    */
   def entries(ctx: DSLContext, rid: Integer): Seq[Entry] =
     ctx
       .select(USER.UID, USER.NAME, USER.EMAIL, RESOURCE_ACCESS.PRIVILEGE)
       .from(RESOURCE_ACCESS)
       .join(USER)
       .on(USER.UID.eq(RESOURCE_ACCESS.UID))
+      .join(RESOURCE)
+      .on(RESOURCE.RID.eq(RESOURCE_ACCESS.RID))
       .where(RESOURCE_ACCESS.RID.eq(rid))
+      .and(RESOURCE_ACCESS.UID.ne(RESOURCE.OWNER_UID))
       .orderBy(USER.NAME.asc(), USER.UID.asc())
       .fetch()
       .asScala

@@ -21,11 +21,15 @@ package org.apache.texera.service.resource
 
 import jakarta.ws.rs.core.Response
 import jakarta.ws.rs.{BadRequestException, ForbiddenException}
+import org.apache.texera.amber.core.storage.RepositoryKind
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.jooq.generated.Tables.RESOURCE_ACCESS
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.resource.AccessLevel
+import org.apache.texera.service.resource.ResourceSharing.AccessEntry
 import org.jooq.{DSLContext, Record}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -34,25 +38,24 @@ import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 import scala.jdk.CollectionConverters._
 
 /**
-  * The access cases [[DatasetAccessResourceSpec]] and [[ModelAccessResourceSpec]] share.
+  * The share endpoints of a dataset and of a model, and what the access rule says of one of
+  * their kind, case by case for both: [[DatasetAccessResourceSpec]] and
+  * [[ModelAccessResourceSpec]]. Each is a resource: its owner and whether it is public are in
+  * its resource row, who it is shared with is the access list every resource has, and what a
+  * user may do with it is what the one access rule says ([[RepositoryKind.levelOf]]). A subclass
+  * makes one of its kind, reads one as its kind answers it, and binds the cases to its endpoints.
   *
-  * Datasets and models apply the same access rules through [[ResourceAccess]], but each exposes
-  * its own helpers and endpoints. A subclass seeds its resource and binds every case to those
-  * helpers and endpoints, so both APIs stay covered case by case. Explicit grants are seeded,
-  * read and cleared through the resource's [[ResourceTables]]. Test names keep each resource's
-  * own helper names (`isDatasetPublic`, `getOwnerEmailOfModel`, ...), as the separate specs did.
-  *
-  * @param tables the resource's tables
+  * @param kind the kind of the resources the endpoints serve
   */
-abstract class AccessResourceBehaviors[R <: Record, A <: Record](tables: ResourceTables[R, A])
+abstract class AccessResourceBehaviors(kind: RepositoryKind[_ <: Record])
     extends AnyFlatSpec
     with Matchers
     with MockTexeraDB
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
 
-  private val label = tables.label
-  private val Label = label.capitalize
+  private val label: String = kind.label
+  private val Label: String = label.capitalize
 
   /** Inserts one resource owned by `ownerUid` and returns its id. */
   protected def insertResource(
@@ -62,22 +65,40 @@ abstract class AccessResourceBehaviors[R <: Record, A <: Record](tables: Resourc
       ownerUid: Integer
   ): Integer
 
-  // the resource's privilege helpers
-  protected def resourceIsPublic(ctx: DSLContext, id: Integer): Boolean
-  protected def userOwnsResource(ctx: DSLContext, id: Integer, uid: Integer): Boolean
-  protected def userPrivilege(ctx: DSLContext, id: Integer, uid: Integer): PrivilegeEnum
-  protected def userCanRead(ctx: DSLContext, id: Integer, uid: Integer): Boolean
-  protected def userCanWrite(ctx: DSLContext, id: Integer, uid: Integer): Boolean
-  protected def resourceOwnerEmail(ctx: DSLContext, id: Integer): String
+  /** Whether the one `id` names is public, as its kind reads it; None when it names none. */
+  protected def isPublicOf(id: Integer): Option[java.lang.Boolean]
 
   // the resource's endpoints
   protected def grant(id: Integer, email: String, privilege: String, user: SessionUser): Response
   protected def revoke(id: Integer, email: String, user: SessionUser): Response
-  protected def accessListOf(
-      id: Integer,
-      user: SessionUser
-  ): java.util.List[ResourceAccess.AccessEntry]
+  protected def accessListOf(id: Integer, user: SessionUser): java.util.List[AccessEntry]
   protected def ownerEmail(id: Integer, user: SessionUser): String
+
+  // what a user may do with the resource
+  private def levelOf(id: Integer, uid: Integer): AccessLevel =
+    kind.levelOf(getDSLContext, id, uid)
+
+  // The standing in the words of an access list, which is what the endpoints answer.
+  private def userPrivilege(ctx: DSLContext, id: Integer, uid: Integer): PrivilegeEnum =
+    kind.levelOf(ctx, id, uid).privilege
+
+  private def userCanRead(ctx: DSLContext, id: Integer, uid: Integer): Boolean =
+    kind.levelOf(ctx, id, uid) >= AccessLevel.Read
+
+  private def userCanWrite(ctx: DSLContext, id: Integer, uid: Integer): Boolean =
+    kind.levelOf(ctx, id, uid) >= AccessLevel.Write
+
+  // the rows of the resource's access list
+  private def grantDirectly(id: Integer, uid: Integer, privilege: PrivilegeEnum): Unit =
+    ResourceFixtures.share(getDSLContext, id, uid, privilege)
+
+  /** The privilege on the user's row of the access list, or null when they have none. */
+  private def explicitPrivilege(id: Integer, uid: Integer): PrivilegeEnum =
+    getDSLContext
+      .select(RESOURCE_ACCESS.PRIVILEGE)
+      .from(RESOURCE_ACCESS)
+      .where(RESOURCE_ACCESS.RID.eq(id).and(RESOURCE_ACCESS.UID.eq(uid)))
+      .fetchOneInto(classOf[PrivilegeEnum])
 
   private def regularUser(name: String): User = {
     val user = new User
@@ -87,10 +108,10 @@ abstract class AccessResourceBehaviors[R <: Record, A <: Record](tables: Resourc
     user
   }
 
-  private val ownerUser = regularUser(s"${label}_owner")
-  private val readGranteeUser = regularUser("read_grantee")
-  private val writeGranteeUser = regularUser("write_grantee")
-  private val strangerUser = regularUser("stranger")
+  private val ownerUser: User = regularUser(s"${label}_owner")
+  private val readGranteeUser: User = regularUser("read_grantee")
+  private val writeGranteeUser: User = regularUser("write_grantee")
+  private val strangerUser: User = regularUser("stranger")
 
   private var privateId: Integer = _
   private var publicId: Integer = _
@@ -116,26 +137,7 @@ abstract class AccessResourceBehaviors[R <: Record, A <: Record](tables: Resourc
     emaillessOwner.getUid
   )
 
-  private def grantDirectly(id: Integer, uid: Integer, privilege: PrivilegeEnum): Unit =
-    getDSLContext
-      .insertInto(tables.accessTable)
-      .set(tables.accessIdField, id)
-      .set(tables.accessUidField, uid)
-      .set(tables.privilegeField, privilege)
-      .execute()
-
-  /** The privilege on the user's explicit access row. */
-  private def explicitPrivilege(id: Integer, uid: Integer): PrivilegeEnum =
-    getDSLContext
-      .select(tables.privilegeField)
-      .from(tables.accessTable)
-      .where(tables.accessIdField.eq(id).and(tables.accessUidField.eq(uid)))
-      .fetchOneInto(classOf[PrivilegeEnum])
-
-  private def accessList(
-      id: Integer,
-      user: SessionUser = ownerSession
-  ): List[ResourceAccess.AccessEntry] =
+  private def accessList(id: Integer, user: SessionUser = ownerSession): List[AccessEntry] =
     accessListOf(id, user).asScala.toList
 
   override protected def beforeAll(): Unit = {
@@ -165,98 +167,12 @@ abstract class AccessResourceBehaviors[R <: Record, A <: Record](tables: Resourc
   override protected def beforeEach(): Unit = {
     super.beforeEach()
     // every test starts with no explicit grants
-    getDSLContext.deleteFrom(tables.accessTable).execute()
+    getDSLContext.deleteFrom(RESOURCE_ACCESS).execute()
   }
 
   override protected def afterAll(): Unit = {
     try shutdownDB()
     finally super.afterAll()
-  }
-
-  // ===========================================================================
-  // Privilege helpers
-  // ===========================================================================
-
-  s"is${Label}Public" should s"be true for a public $label and false for a private one" in {
-    resourceIsPublic(getDSLContext, publicId) shouldBe true
-    resourceIsPublic(getDSLContext, privateId) shouldBe false
-  }
-
-  s"userOwn$Label" should "be true only for the owner" in {
-    userOwnsResource(getDSLContext, privateId, ownerUser.getUid) shouldBe true
-    userOwnsResource(getDSLContext, privateId, strangerUser.getUid) shouldBe false
-  }
-
-  s"get${Label}UserAccessPrivilege" should "return NONE for a user without an explicit grant" in {
-    userPrivilege(getDSLContext, privateId, strangerUser.getUid) shouldEqual PrivilegeEnum.NONE
-  }
-
-  it should "return the granted privilege for a grantee" in {
-    grantDirectly(privateId, readGranteeUser.getUid, PrivilegeEnum.READ)
-    grantDirectly(privateId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
-
-    userPrivilege(getDSLContext, privateId, readGranteeUser.getUid) shouldEqual PrivilegeEnum.READ
-    userPrivilege(getDSLContext, privateId, writeGranteeUser.getUid) shouldEqual PrivilegeEnum.WRITE
-  }
-
-  "the owner" should s"have both read and write access to the $label" in {
-    userCanRead(getDSLContext, privateId, ownerUser.getUid) shouldBe true
-    userCanWrite(getDSLContext, privateId, ownerUser.getUid) shouldBe true
-  }
-
-  "a READ grantee" should "have read but not write access" in {
-    grantDirectly(privateId, readGranteeUser.getUid, PrivilegeEnum.READ)
-
-    userCanRead(getDSLContext, privateId, readGranteeUser.getUid) shouldBe true
-    userCanWrite(getDSLContext, privateId, readGranteeUser.getUid) shouldBe false
-  }
-
-  "a WRITE grantee" should "have both read and write access" in {
-    grantDirectly(privateId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
-
-    userCanRead(getDSLContext, privateId, writeGranteeUser.getUid) shouldBe true
-    userCanWrite(getDSLContext, privateId, writeGranteeUser.getUid) shouldBe true
-  }
-
-  "a user with no grant" should s"have no access to a private $label" in {
-    userCanRead(getDSLContext, privateId, strangerUser.getUid) shouldBe false
-    userCanWrite(getDSLContext, privateId, strangerUser.getUid) shouldBe false
-  }
-
-  it should s"have read but not write access to a public $label" in {
-    userCanRead(getDSLContext, publicId, strangerUser.getUid) shouldBe true
-    userCanWrite(getDSLContext, publicId, strangerUser.getUid) shouldBe false
-  }
-
-  it should s"have no explicit privilege row on a public $label" in {
-    // public read access comes from is_public, not from a <resource>_user_access row
-    userPrivilege(getDSLContext, publicId, strangerUser.getUid) shouldEqual PrivilegeEnum.NONE
-  }
-
-  s"an explicit WRITE grant on a public $label" should "give a non-owner write access" in {
-    grantDirectly(publicId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
-
-    userCanWrite(getDSLContext, publicId, writeGranteeUser.getUid) shouldBe true
-  }
-
-  "the privilege helpers" should s"treat a nonexistent $label as private, unowned, and ungranted" in {
-    resourceIsPublic(getDSLContext, nonExistentId) shouldBe false
-    userOwnsResource(getDSLContext, nonExistentId, ownerUser.getUid) shouldBe false
-    userPrivilege(getDSLContext, nonExistentId, ownerUser.getUid) shouldEqual PrivilegeEnum.NONE
-    userCanRead(getDSLContext, nonExistentId, ownerUser.getUid) shouldBe false
-    userCanWrite(getDSLContext, nonExistentId, ownerUser.getUid) shouldBe false
-  }
-
-  "getOwnerEmail" should "return the owner's email" in {
-    resourceOwnerEmail(getDSLContext, privateId) shouldEqual ownerUser.getEmail
-  }
-
-  it should s"return null for a nonexistent $label" in {
-    resourceOwnerEmail(getDSLContext, nonExistentId) shouldBe null
-  }
-
-  it should "return null for an owner without an email" in {
-    resourceOwnerEmail(getDSLContext, emaillessOwnedId) shouldBe null
   }
 
   // ===========================================================================
@@ -315,17 +231,6 @@ abstract class AccessResourceBehaviors[R <: Record, A <: Record](tables: Resourc
     userCanRead(getDSLContext, privateId, strangerUser.getUid) shouldBe true
   }
 
-  it should "refuse to change the owner's privilege" in {
-    grantDirectly(privateId, ownerUser.getUid, PrivilegeEnum.WRITE)
-    grantDirectly(privateId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
-
-    val ex = intercept[ForbiddenException] {
-      grant(privateId, ownerUser.getEmail, "READ", writeGranteeSession)
-    }
-    ex.getResponse.getStatus shouldEqual 403
-    explicitPrivilege(privateId, ownerUser.getUid) shouldEqual PrivilegeEnum.WRITE
-  }
-
   it should "be forbidden for a user without write access" in {
     val ex = intercept[ForbiddenException] {
       grant(privateId, readGranteeUser.getEmail, "READ", strangerSession)
@@ -344,16 +249,6 @@ abstract class AccessResourceBehaviors[R <: Record, A <: Record](tables: Resourc
 
   "getAccessList" should "return an empty list when no access has been granted" in {
     accessList(privateId) shouldBe empty
-  }
-
-  it should "not include the owner's own access row" in {
-    // even if the owner somehow has an explicit access row, the list only shows other users
-    grantDirectly(privateId, ownerUser.getUid, PrivilegeEnum.WRITE)
-    grantDirectly(privateId, readGranteeUser.getUid, PrivilegeEnum.READ)
-
-    val entries = accessList(privateId)
-    entries should have size 1
-    entries.head.email shouldEqual readGranteeUser.getEmail
   }
 
   it should "list multiple grantees with their respective privileges" in {
@@ -396,17 +291,6 @@ abstract class AccessResourceBehaviors[R <: Record, A <: Record](tables: Resourc
     val response = revoke(privateId, strangerUser.getEmail, ownerSession)
     response.getStatus shouldEqual 200
     accessList(privateId) shouldBe empty
-  }
-
-  it should "refuse to revoke the owner's access" in {
-    grantDirectly(privateId, ownerUser.getUid, PrivilegeEnum.WRITE)
-    grantDirectly(privateId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
-
-    val ex = intercept[ForbiddenException] {
-      revoke(privateId, ownerUser.getEmail, writeGranteeSession)
-    }
-    ex.getResponse.getStatus shouldEqual 403
-    explicitPrivilege(privateId, ownerUser.getUid) shouldEqual PrivilegeEnum.WRITE
   }
 
   it should "be forbidden for a user without write access" in {
@@ -469,5 +353,163 @@ abstract class AccessResourceBehaviors[R <: Record, A <: Record](tables: Resourc
     accessList(privateId, readGranteeSession).map(_.email) should contain(
       readGranteeUser.getEmail
     )
+  }
+
+  // ===========================================================================
+  // What the access rule says of one of the kind
+  // ===========================================================================
+
+  s"A $label" should "be public or private as its resource row says" in {
+    isPublicOf(publicId) shouldBe Some(java.lang.Boolean.TRUE)
+    isPublicOf(privateId) shouldBe Some(java.lang.Boolean.FALSE)
+  }
+
+  it should "be owned by its owner only" in {
+    levelOf(privateId, ownerUser.getUid) shouldBe AccessLevel.Own
+    levelOf(privateId, strangerUser.getUid) shouldBe AccessLevel.None
+  }
+
+  s"What a user may do with a $label" should "be nothing for a user it is not shared with" in {
+    levelOf(privateId, strangerUser.getUid) shouldBe AccessLevel.None
+    userPrivilege(getDSLContext, privateId, strangerUser.getUid) shouldEqual PrivilegeEnum.NONE
+  }
+
+  it should "be what a grantee was granted" in {
+    grantDirectly(privateId, readGranteeUser.getUid, PrivilegeEnum.READ)
+    grantDirectly(privateId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
+
+    levelOf(privateId, readGranteeUser.getUid) shouldBe AccessLevel.Read
+    levelOf(privateId, writeGranteeUser.getUid) shouldBe AccessLevel.Write
+    userPrivilege(getDSLContext, privateId, readGranteeUser.getUid) shouldEqual PrivilegeEnum.READ
+    userPrivilege(getDSLContext, privateId, writeGranteeUser.getUid) shouldEqual PrivilegeEnum.WRITE
+  }
+
+  "the owner" should s"have both read and write access to the $label" in {
+    userCanRead(getDSLContext, privateId, ownerUser.getUid) shouldBe true
+    userCanWrite(getDSLContext, privateId, ownerUser.getUid) shouldBe true
+    // Owning it is the access: the owner is on no access list.
+    explicitPrivilege(privateId, ownerUser.getUid) shouldBe null
+  }
+
+  "a READ grantee" should "have read but not write access" in {
+    grantDirectly(privateId, readGranteeUser.getUid, PrivilegeEnum.READ)
+
+    userCanRead(getDSLContext, privateId, readGranteeUser.getUid) shouldBe true
+    userCanWrite(getDSLContext, privateId, readGranteeUser.getUid) shouldBe false
+  }
+
+  "a WRITE grantee" should "have both read and write access" in {
+    grantDirectly(privateId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
+
+    userCanRead(getDSLContext, privateId, writeGranteeUser.getUid) shouldBe true
+    userCanWrite(getDSLContext, privateId, writeGranteeUser.getUid) shouldBe true
+  }
+
+  "a user with no grant" should s"have no access to a private $label" in {
+    userCanRead(getDSLContext, privateId, strangerUser.getUid) shouldBe false
+    userCanWrite(getDSLContext, privateId, strangerUser.getUid) shouldBe false
+  }
+
+  it should s"have read but not write access to a public $label" in {
+    userCanRead(getDSLContext, publicId, strangerUser.getUid) shouldBe true
+    userCanWrite(getDSLContext, publicId, strangerUser.getUid) shouldBe false
+  }
+
+  it should s"read a public $label without a row in its access list" in {
+    // reading comes from it being public, not from a row of the access list
+    levelOf(publicId, strangerUser.getUid) shouldBe AccessLevel.Read
+    explicitPrivilege(publicId, strangerUser.getUid) shouldBe null
+  }
+
+  s"an explicit WRITE grant on a public $label" should "give a non-owner write access" in {
+    grantDirectly(publicId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
+
+    userCanWrite(getDSLContext, publicId, writeGranteeUser.getUid) shouldBe true
+  }
+
+  s"an id that names no $label" should "be private, unowned, and ungranted" in {
+    isPublicOf(nonExistentId) shouldBe None
+    levelOf(nonExistentId, ownerUser.getUid) shouldBe AccessLevel.None
+    userPrivilege(getDSLContext, nonExistentId, ownerUser.getUid) shouldEqual PrivilegeEnum.NONE
+    userCanRead(getDSLContext, nonExistentId, ownerUser.getUid) shouldBe false
+    userCanWrite(getDSLContext, nonExistentId, ownerUser.getUid) shouldBe false
+  }
+
+  it should "be so for the id of a resource of another kind, whoever owns it" in {
+    val workflow = ResourceFixtures.workflow(getDSLContext, ownerUser.getUid, s"not a $label")
+    isPublicOf(workflow) shouldBe None
+    levelOf(workflow, ownerUser.getUid) shouldBe AccessLevel.None
+    assertThrows[ForbiddenException](ownerEmail(workflow, ownerSession))
+    assertThrows[ForbiddenException](accessList(workflow, ownerSession))
+    assertThrows[ForbiddenException] {
+      grant(workflow, readGranteeUser.getEmail, "READ", ownerSession)
+    }
+    assertThrows[ForbiddenException](revoke(workflow, readGranteeUser.getEmail, ownerSession))
+    explicitPrivilege(workflow, readGranteeUser.getUid) shouldBe null
+  }
+
+  "The owner's email" should s"be the email of the $label's owner" in {
+    kind.ownerEmailOf(getDSLContext, privateId) shouldEqual ownerUser.getEmail
+  }
+
+  it should s"be null for an id that names no $label" in {
+    kind.ownerEmailOf(getDSLContext, nonExistentId) shouldBe null
+  }
+
+  it should "be null for an owner without an email" in {
+    kind.ownerEmailOf(getDSLContext, emaillessOwnedId) shouldBe null
+  }
+
+  // ===========================================================================
+  // The owner, who is on no access list
+  // ===========================================================================
+
+  "grantAccess" should "refuse to change what the owner may do, and write no row for them" in {
+    grantDirectly(privateId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
+
+    val ex = intercept[ForbiddenException] {
+      grant(privateId, ownerUser.getEmail, "READ", writeGranteeSession)
+    }
+    ex.getResponse.getStatus shouldEqual 403
+    explicitPrivilege(privateId, ownerUser.getUid) shouldBe null
+    levelOf(privateId, ownerUser.getUid) shouldBe AccessLevel.Own
+  }
+
+  it should "refuse a privilege that is neither READ nor WRITE, and leave the access list as it was" in {
+    grantDirectly(privateId, readGranteeUser.getUid, PrivilegeEnum.READ)
+
+    Seq("NONE", "OWN", "read").foreach { privilege =>
+      val ex = intercept[BadRequestException] {
+        grant(privateId, readGranteeUser.getEmail, privilege, ownerSession)
+      }
+      ex.getResponse.getStatus shouldEqual 400
+    }
+    explicitPrivilege(privateId, readGranteeUser.getUid) shouldEqual PrivilegeEnum.READ
+  }
+
+  "getAccessList" should "never list the owner, who has no row in it" in {
+    grantDirectly(privateId, readGranteeUser.getUid, PrivilegeEnum.READ)
+
+    val entries = accessList(privateId)
+    entries should have size 1
+    entries.head.email shouldEqual readGranteeUser.getEmail
+    explicitPrivilege(privateId, ownerUser.getUid) shouldBe null
+  }
+
+  "revokeAccess" should "refuse to take anything from the owner" in {
+    grantDirectly(privateId, writeGranteeUser.getUid, PrivilegeEnum.WRITE)
+
+    val ex = intercept[ForbiddenException] {
+      revoke(privateId, ownerUser.getEmail, writeGranteeSession)
+    }
+    ex.getResponse.getStatus shouldEqual 403
+    levelOf(privateId, ownerUser.getUid) shouldBe AccessLevel.Own
+  }
+
+  it should "answer 400 for an email that is nobody's" in {
+    val ex = intercept[BadRequestException] {
+      revoke(privateId, "nobody@test.com", ownerSession)
+    }
+    ex.getResponse.getStatus shouldEqual 400
   }
 }

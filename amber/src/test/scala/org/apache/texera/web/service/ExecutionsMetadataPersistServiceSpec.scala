@@ -20,22 +20,15 @@
 package org.apache.texera.web.service
 
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
-import org.apache.texera.dao.{MockTexeraDB, SqlServer, StatementRecorder}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SqlServer, StatementRecorder}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.UserWarehouseFlavorEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   UserDao,
   WorkflowComputingUnitDao,
-  WorkflowDao,
-  WorkflowExecutionsDao,
-  WorkflowVersionDao
+  WorkflowExecutionsDao
 }
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowComputingUnit,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
 import org.jooq.exception.DataAccessException
 import org.jooq.impl.{DSL, DefaultExecuteListenerProvider}
 import org.jooq.{ExecuteContext, ExecuteListener}
@@ -59,8 +52,6 @@ class ExecutionsMetadataPersistServiceSpec
   private val testWid = 7000 + scala.util.Random.nextInt(1000)
   private val testUid = 7000 + scala.util.Random.nextInt(1000)
 
-  private var workflowDao: WorkflowDao = _
-  private var workflowVersionDao: WorkflowVersionDao = _
   private var workflowExecutionsDao: WorkflowExecutionsDao = _
   private var userDao: UserDao = _
   private var computingUnitDao: WorkflowComputingUnitDao = _
@@ -79,8 +70,6 @@ class ExecutionsMetadataPersistServiceSpec
 
   override protected def beforeEach(): Unit = {
     val cfg = getDSLContext.configuration()
-    workflowDao = new WorkflowDao(cfg)
-    workflowVersionDao = new WorkflowVersionDao(cfg)
     workflowExecutionsDao = new WorkflowExecutionsDao(cfg)
     userDao = new UserDao(cfg)
     computingUnitDao = new WorkflowComputingUnitDao(cfg)
@@ -92,25 +81,23 @@ class ExecutionsMetadataPersistServiceSpec
     user.setEmail(s"user_${UUID.randomUUID()}@example.com")
     userDao.insert(user)
 
-    val workflow = new Workflow
-    workflow.setWid(testWid)
-    workflow.setName(s"wf_${UUID.randomUUID().toString.substring(0, 8)}")
-    workflow.setContent("{}")
-    workflow.setDescription("")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    workflowDao.insert(workflow)
+    ResourceFixtures.workflow(
+      getDSLContext,
+      testUid,
+      s"wf_${UUID.randomUUID().toString.substring(0, 8)}",
+      description = "",
+      wid = testWid,
+      creationTime = new Timestamp(System.currentTimeMillis()),
+      lastModifiedTime = new Timestamp(System.currentTimeMillis())
+    )
 
     // Seed one version explicitly so insertCreatedExecution's getLatestVersion
     // takes the happy "max(existing)" branch instead of falling into the
     // back-compat "insert one for you" branch (which would drag in
     // WorkflowVersionResource.insertNewVersion's diff/aggregate logic).
-    val version = new WorkflowVersion
-    version.setWid(testWid)
-    version.setContent("{}")
-    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflowVersionDao.insert(version)
-    seededVid = version.getVid
+    seededVid = ResourceFixtures
+      .workflowVersion(getDSLContext, testWid, "{}", new Timestamp(System.currentTimeMillis()))
+      .getVid
 
     // workflow_executions.cuid has a FK to workflow_computing_unit; seed one
     // so an execution inserted for it doesn't trip the constraint.
@@ -139,7 +126,8 @@ class ExecutionsMetadataPersistServiceSpec
       .deleteFrom(WORKFLOW_VERSION)
       .where(WORKFLOW_VERSION.WID.eq(testWid))
       .execute()
-    getDSLContext.deleteFrom(WORKFLOW).where(WORKFLOW.WID.eq(testWid)).execute()
+    // The workflow's own row goes with its resource row.
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(testWid)).execute()
     getDSLContext
       .deleteFrom(WORKFLOW_COMPUTING_UNIT)
       .where(WORKFLOW_COMPUTING_UNIT.UID.eq(testUid))
@@ -227,11 +215,12 @@ class ExecutionsMetadataPersistServiceSpec
   }
 
   it should "tie the execution to the newest version of the workflow, in one INSERT after it" in {
-    val newer = new WorkflowVersion
-    newer.setWid(testWid)
-    newer.setContent("{}")
-    newer.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflowVersionDao.insert(newer)
+    val newer = ResourceFixtures.workflowVersion(
+      getDSLContext,
+      testWid,
+      "{}",
+      new Timestamp(System.currentTimeMillis())
+    )
 
     var id: ExecutionIdentity = null
     val statements = recorder.record {

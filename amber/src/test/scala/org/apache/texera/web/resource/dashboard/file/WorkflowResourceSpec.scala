@@ -38,18 +38,19 @@ import org.apache.texera.amber.core.virtualidentity.{
 import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity}
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{
+  RESOURCE,
+  RESOURCE_ACCESS,
   USER,
   WORKFLOW,
   WORKFLOW_EXECUTIONS,
-  WORKFLOW_USER_ACCESS,
   WORKFLOW_USER_CLONES,
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowUserAccessDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, Workflow, WorkflowUserAccess}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.resource.dashboard.DashboardResource.SearchQueryParams
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.CoverImageRequest
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource
@@ -88,6 +89,7 @@ import javax.ws.rs.{
 import scala.jdk.CollectionConverters._
 import org.apache.texera.web.resource.dashboard.user.workflow.{
   WorkflowAccessResource,
+  WorkflowEntry,
   WorkflowVersionResource
 }
 
@@ -129,45 +131,38 @@ class WorkflowResourceSpec
   private val exampleContent =
     "{\"x\":5,\"y\":\"" + keywordInWorkflow1Content + "\",\"z\":\"" + textPhrase + "\"}"
 
-  private val testWorkflow1: Workflow = {
-    val workflow = new Workflow()
-    workflow.setName("test_workflow1")
-    workflow.setDescription("keyword_in_workflow_description")
-    workflow.setContent(exampleContent)
+  // A workflow as a request describes it, with no id: each save of one makes a new workflow.
+  private val testWorkflow1: WorkflowEntry =
+    WorkflowEntry(
+      name = "test_workflow1",
+      description = "keyword_in_workflow_description",
+      content = exampleContent
+    )
 
-    workflow
-  }
+  private val testWorkflow2: WorkflowEntry =
+    WorkflowEntry(
+      name = "test_workflow2",
+      description = "another_text",
+      content = "{\"x\":5,\"y\":\"example2\",\"z\":\"\"}"
+    )
 
-  private val testWorkflow2: Workflow = {
-    val workflow = new Workflow()
-    workflow.setName("test_workflow2")
-    workflow.setDescription("another_text")
-    workflow.setContent("{\"x\":5,\"y\":\"example2\",\"z\":\"\"}")
-
-    workflow
-  }
-
-  private val testWorkflow3: Workflow = {
-    val workflow = new Workflow()
-    workflow.setName("test_workflow3")
-    workflow.setDescription("")
-    workflow.setContent("{\"x\":5,\"y\":\"example3\",\"z\":\"\"}")
-
-    workflow
-  }
+  private val testWorkflow3: WorkflowEntry =
+    WorkflowEntry(
+      name = "test_workflow3",
+      description = "",
+      content = "{\"x\":5,\"y\":\"example3\",\"z\":\"\"}"
+    )
 
   private val exampleEmailAddress = "name@example.com"
   private val exampleWord1 = "Lorem"
   private val exampleWord2 = "Ipsum"
 
-  private val testWorkflowWithSpecialCharacters: Workflow = {
-    val workflow = new Workflow()
-    workflow.setName("workflow_with_special_characters")
-    workflow.setDescription(exampleWord1 + " " + exampleWord2 + " " + exampleEmailAddress)
-    workflow.setContent(exampleContent)
-
-    workflow
-  }
+  private val testWorkflowWithSpecialCharacters: WorkflowEntry =
+    WorkflowEntry(
+      name = "workflow_with_special_characters",
+      description = exampleWord1 + " " + exampleWord2 + " " + exampleEmailAddress,
+      content = exampleContent
+    )
 
   private val sessionUser1: SessionUser = {
     new SessionUser(testUser)
@@ -235,7 +230,7 @@ class WorkflowResourceSpec
     var workflows = workflowResource.retrieveWorkflowsBySessionUser(sessionUser1)
     workflows.foreach(workflow =>
       workflowResource.deleteWorkflow(
-        WorkflowIDs(List(workflow.workflow.getWid)),
+        WorkflowIDs(List(workflow.workflow.wid)),
         sessionUser1
       )
     )
@@ -243,7 +238,7 @@ class WorkflowResourceSpec
     workflows = workflowResource.retrieveWorkflowsBySessionUser(sessionUser2)
     workflows.foreach(workflow =>
       workflowResource.deleteWorkflow(
-        WorkflowIDs(List(workflow.workflow.getWid)),
+        WorkflowIDs(List(workflow.workflow.wid)),
         sessionUser2
       )
     )
@@ -283,8 +278,8 @@ class WorkflowResourceSpec
     }
   }
 
-  private def assertSameWorkflow(a: Workflow, b: DashboardWorkflow): Unit = {
-    assert(a.getName == b.workflow.getName)
+  private def assertSameWorkflow(a: WorkflowEntry, b: DashboardWorkflow): Unit = {
+    assert(a.name == b.workflow.name)
   }
 
   "User.accountCreationTime" should "be persisted and retrievable via UserDao" in {
@@ -367,9 +362,9 @@ class WorkflowResourceSpec
 
     val wid =
       workflows
-        .find(_.workflow.getName == testWorkflow1.getName)
-        .map(_.workflow.getWid)
-        .getOrElse(workflows.head.workflow.getWid)
+        .find(_.workflow.name == testWorkflow1.name)
+        .map(_.workflow.wid)
+        .getOrElse(workflows.head.workflow.wid)
 
     val ownerName = workflowResource.getOwnerName(wid)
 
@@ -429,11 +424,12 @@ class WorkflowResourceSpec
 
   it should "return only single instance of workflow when owned and shared publicly" in {
     // Create a public workflow
-    val publicWorkflow = new Workflow()
-    publicWorkflow.setName("public_workflow_1")
-    publicWorkflow.setDescription(testWorkflow1.getDescription)
-    publicWorkflow.setContent(testWorkflow1.getContent)
-    publicWorkflow.setIsPublic(true)
+    val publicWorkflow = WorkflowEntry(
+      name = "public_workflow_1",
+      description = testWorkflow1.description,
+      content = testWorkflow1.content,
+      isPublic = true
+    )
 
     // Persist workflow with testUser as owner
     workflowResource.persistWorkflow(publicWorkflow, sessionUser1)
@@ -450,11 +446,12 @@ class WorkflowResourceSpec
 
   it should "return only single instance of workflow when publicly and explicitly shared" in {
     // Create a public workflow
-    val publicWorkflow = new Workflow()
-    publicWorkflow.setName("public_workflow_2")
-    publicWorkflow.setDescription(testWorkflow1.getDescription)
-    publicWorkflow.setContent(testWorkflow1.getContent)
-    publicWorkflow.setIsPublic(true)
+    val publicWorkflow = WorkflowEntry(
+      name = "public_workflow_2",
+      description = testWorkflow1.description,
+      content = testWorkflow1.content,
+      isPublic = true
+    )
 
     // Persist workflow with testUser as owner
     val savedWorkflow = workflowResource.persistWorkflow(publicWorkflow, sessionUser1)
@@ -462,7 +459,7 @@ class WorkflowResourceSpec
     // Share workflow with read access to testUser2
     val workflowAccessResource = new WorkflowAccessResource()
     workflowAccessResource.grantAccess(
-      savedWorkflow.getWid,
+      savedWorkflow.wid,
       testUser2.getEmail,
       "READ",
       sessionUser1
@@ -486,7 +483,7 @@ class WorkflowResourceSpec
     // search with multiple keywords
     val keywords = new util.ArrayList[String]()
     keywords.add(keywordInWorkflow1Content)
-    keywords.add(testWorkflow1.getDescription)
+    keywords.add(testWorkflow1.description)
     val DashboardWorkflowEntryList = dashboardResource
       .searchAllResourcesCall(sessionUser1, SearchQueryParams(keywords = keywords))
       .results
@@ -501,7 +498,7 @@ class WorkflowResourceSpec
     assert(DashboardWorkflowEntryList2.isEmpty)
 
     val keywordsReverseOrder = new util.ArrayList[String]()
-    keywordsReverseOrder.add(testWorkflow1.getDescription)
+    keywordsReverseOrder.add(testWorkflow1.description)
     keywordsReverseOrder.add(keywordInWorkflow1Content)
     val DashboardWorkflowEntryList1 =
       dashboardResource
@@ -559,13 +556,13 @@ class WorkflowResourceSpec
     workflowResource.persistWorkflow(testWorkflow2, sessionUser2)
     workflowResource.persistWorkflow(testWorkflow3, sessionUser1)
 
-    def test(user: SessionUser, workflow: Workflow): Unit = {
+    def test(user: SessionUser, workflow: WorkflowEntry): Unit = {
       // search with reserved characters in keywords
       val DashboardWorkflowEntryList =
         dashboardResource
           .searchAllResourcesCall(
             user,
-            SearchQueryParams(getKeywordsArray(workflow.getDescription))
+            SearchQueryParams(getKeywordsArray(workflow.description))
           )
           .results
       assert(DashboardWorkflowEntryList.size == 1)
@@ -617,7 +614,7 @@ class WorkflowResourceSpec
       FulltextSearchQueryUtils.getDateFilter(
         "2023-01-01",
         "2023-12-31",
-        WORKFLOW.CREATION_TIME
+        RESOURCE.CREATION_TIME
       )
     val dateFormat = new SimpleDateFormat("yyyy-MM-dd")
     val startTimestamp = new Timestamp(dateFormat.parse("2023-01-01").getTime)
@@ -626,7 +623,7 @@ class WorkflowResourceSpec
         dateFormat.parse("2023-12-31").getTime + TimeUnit.DAYS.toMillis(1) - 1
       )
     assert(
-      dateFilter.toString == WORKFLOW.CREATION_TIME.between(startTimestamp, endTimestamp).toString
+      dateFilter.toString == RESOURCE.CREATION_TIME.between(startTimestamp, endTimestamp).toString
     )
   }
 
@@ -655,7 +652,7 @@ class WorkflowResourceSpec
       FulltextSearchQueryUtils.getDateFilter(
         "2023-01-01",
         "invalidDate",
-        WORKFLOW.CREATION_TIME
+        RESOURCE.CREATION_TIME
       )
     }
   }
@@ -819,11 +816,14 @@ class WorkflowResourceSpec
 
     // Create 11 workflows
     for (i <- 1 to 11) {
-      val workflow = new Workflow()
-      workflow.setName(s"test_pagination_workflow$i")
-      workflow.setDescription("")
-      workflow.setContent(exampleContent)
-      workflowResource.persistWorkflow(workflow, sessionUser1)
+      workflowResource.persistWorkflow(
+        WorkflowEntry(
+          name = s"test_pagination_workflow$i",
+          description = "",
+          content = exampleContent
+        ),
+        sessionUser1
+      )
     }
 
     // Request the first page of results (page size is 10)
@@ -863,18 +863,18 @@ class WorkflowResourceSpec
       )
 
     // Check the order of the results
-    assert(resources.results(0).workflow.get.workflow.getName == "test_workflow1")
-    assert(resources.results(1).workflow.get.workflow.getName == "test_workflow2")
-    assert(resources.results(2).workflow.get.workflow.getName == "test_workflow3")
+    assert(resources.results(0).workflow.get.workflow.name == "test_workflow1")
+    assert(resources.results(1).workflow.get.workflow.name == "test_workflow2")
+    assert(resources.results(2).workflow.get.workflow.name == "test_workflow3")
 
     resources = dashboardResource.searchAllResourcesCall(
       sessionUser1,
       SearchQueryParams(resourceType = "workflow", orderBy = "NameDesc")
     )
     // Check the order of the results
-    assert(resources.results(0).workflow.get.workflow.getName == "test_workflow3")
-    assert(resources.results(1).workflow.get.workflow.getName == "test_workflow2")
-    assert(resources.results(2).workflow.get.workflow.getName == "test_workflow1")
+    assert(resources.results(0).workflow.get.workflow.name == "test_workflow3")
+    assert(resources.results(1).workflow.get.workflow.name == "test_workflow2")
+    assert(resources.results(2).workflow.get.workflow.name == "test_workflow1")
   }
 
   it should "order workflow by execution time correctly" in {
@@ -909,7 +909,7 @@ class WorkflowResourceSpec
 
     // Set cover image
     val workflowId =
-      workflowResource.retrieveWorkflowsBySessionUser(sessionUser1).head.workflow.getWid
+      workflowResource.retrieveWorkflowsBySessionUser(sessionUser1).head.workflow.wid
 
     val coverImage = "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
     workflowResource.setCoverImage(
@@ -933,35 +933,30 @@ class WorkflowResourceSpec
   }
 
   it should "create a workflow with coverImage set to None" in {
-    val workflow = new Workflow()
-    workflow.setName("test_create_workflow")
-    workflow.setContent(exampleContent)
+    val workflow = WorkflowEntry(name = "test_create_workflow", content = exampleContent)
 
     val result = workflowResource.createWorkflow(workflow, sessionUser1)
 
-    assert(result.workflow.getName == "test_create_workflow")
+    assert(result.workflow.name == "test_create_workflow")
     assert(result.coverImage.isEmpty)
   }
 
   // ─── read/query and mutation endpoints (issue #7224) ────────────────────────
 
-  // Each test seeds its own workflow (createWorkflow mutates the pojo's wid, so a
-  // shared fixture cannot be re-created); afterEach deletes them.
+  // Each test seeds its own workflow; afterEach deletes them.
   private def seedWorkflow(
       user: SessionUser,
       name: String,
       description: String = "desc",
       content: String = "{}"
-  ): DashboardWorkflow = {
-    val workflow = new Workflow()
-    workflow.setName(name)
-    workflow.setDescription(description)
-    workflow.setContent(content)
-    workflowResource.createWorkflow(workflow, user)
-  }
+  ): DashboardWorkflow =
+    workflowResource.createWorkflow(
+      WorkflowEntry(name = name, description = description, content = content),
+      user
+    )
 
   "WorkflowResource.retrieveWorkflow" should "return the workflow for a user with access" in {
-    val wid = seedWorkflow(sessionUser1, "retrieve-me", "the-desc", "{\"a\":1}").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "retrieve-me", "the-desc", "{\"a\":1}").workflow.wid
     val result: WorkflowWithPrivilege = workflowResource.retrieveWorkflow(wid, sessionUser1)
     assert(result.wid == wid)
     assert(result.name == "retrieve-me")
@@ -970,43 +965,47 @@ class WorkflowResourceSpec
   }
 
   it should "throw ForbiddenException for a user without access" in {
-    val wid = seedWorkflow(sessionUser1, "no-access-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "no-access-wf").workflow.wid
     assertThrows[ForbiddenException](workflowResource.retrieveWorkflow(wid, sessionUser2))
   }
 
   "WorkflowResource.retrieveIDs" should "return the ids of the user's accessible workflows" in {
-    val wid = seedWorkflow(sessionUser1, "id-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "id-wf").workflow.wid
     assert(workflowResource.retrieveIDs(sessionUser1).asScala.contains(wid.toString))
   }
 
   "WorkflowResource.retrieveOwners" should "return the owner email of every accessible workflow" in {
     assert(workflowResource.retrieveOwners(sessionUser2).isEmpty) // user2 has no access yet
-    val wid = seedWorkflow(sessionUser1, "owned-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "owned-wf").workflow.wid
 
     // the owner sees itself as the owner
     assert(workflowResource.retrieveOwners(sessionUser1).asScala.toList == List(testUser.getEmail))
 
     // grant user2 read access -> user2 now sees user1 (the owner), not itself
-    new WorkflowUserAccessDao(getDSLContext.configuration())
-      .merge(new WorkflowUserAccess(testUser2.getUid, wid, PrivilegeEnum.READ))
+    ResourceFixtures.share(getDSLContext, wid, testUser2.getUid, PrivilegeEnum.READ)
     assert(workflowResource.retrieveOwners(sessionUser2).asScala.toList == List(testUser.getEmail))
   }
 
-  "WorkflowResource" should "keep an owner's full access after their access row is removed" in {
-    val wid = seedWorkflow(sessionUser1, "owner-row-removed").workflow.getWid
-    getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.eq(wid))
-      .execute()
+  "WorkflowResource" should "give an owner full access with no row of theirs in the access list" in {
+    val wid = seedWorkflow(sessionUser1, "owner-without-row").workflow.wid
+    // Owning a workflow is the access: its access list holds only who it is shared with.
+    assert(getDSLContext.fetchCount(RESOURCE_ACCESS, RESOURCE_ACCESS.RID.eq(wid)) == 0)
+    assert(
+      getDSLContext
+        .select(RESOURCE.OWNER_UID)
+        .from(RESOURCE)
+        .where(RESOURCE.RID.eq(wid))
+        .fetchOne(RESOURCE.OWNER_UID) == testUser.getUid
+    )
 
     val listed = workflowResource.retrieveWorkflowsBySessionUser(sessionUser1)
-    assert(listed.map(_.workflow.getWid) == List(wid))
+    assert(listed.map(_.workflow.wid) == List(wid))
     assert(listed.head.accessLevel == "WRITE")
 
     val searched =
       dashboardResource.searchAllResourcesCall(sessionUser1, SearchQueryParams()).results
     assert(
-      searched.flatMap(_.workflow).map(w => (w.workflow.getWid, w.accessLevel)) == List(
+      searched.flatMap(_.workflow).map(w => (w.workflow.wid, w.accessLevel)) == List(
         wid -> "WRITE"
       )
     )
@@ -1018,7 +1017,7 @@ class WorkflowResourceSpec
 
   "WorkflowResource name/type/description/owner/size lookups" should "reflect the seeded workflow" in {
     val content = "{\"nodes\":42}"
-    val wid = seedWorkflow(sessionUser1, "lookup-wf", "look-desc", content).workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "lookup-wf", "look-desc", content).workflow.wid
 
     assert(workflowResource.getWorkflowName(wid) == "lookup-wf")
     assert(workflowResource.getWorkflowType(wid) == "Private") // not public by default
@@ -1035,27 +1034,23 @@ class WorkflowResourceSpec
   }
 
   "WorkflowResource.updateWorkflowName" should "rename the workflow" in {
-    val wid = seedWorkflow(sessionUser1, "before-name").workflow.getWid
-    val update = new Workflow()
-    update.setWid(wid)
-    update.setName("after-name")
+    val wid = seedWorkflow(sessionUser1, "before-name").workflow.wid
+    val update = WorkflowEntry(wid = wid, name = "after-name")
 
     workflowResource.updateWorkflowName(update, sessionUser1)
     assert(workflowResource.getWorkflowName(wid) == "after-name")
   }
 
   "WorkflowResource.updateWorkflowDescription" should "update the description" in {
-    val wid = seedWorkflow(sessionUser1, "desc-wf", "old-desc").workflow.getWid
-    val update = new Workflow()
-    update.setWid(wid)
-    update.setDescription("new-desc")
+    val wid = seedWorkflow(sessionUser1, "desc-wf", "old-desc").workflow.wid
+    val update = WorkflowEntry(wid = wid, description = "new-desc")
 
     workflowResource.updateWorkflowDescription(update, sessionUser1)
     assert(workflowResource.getWorkflowDescription(wid) == "new-desc")
   }
 
   "WorkflowResource.makePublic / makePrivate" should "flip the public flag and publish/unpublish the workflow" in {
-    val wid = seedWorkflow(sessionUser1, "pub-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "pub-wf").workflow.wid
     assert(workflowResource.getWorkflowType(wid) == "Private")
 
     workflowResource.makePublic(wid, sessionUser1)
@@ -1067,17 +1062,17 @@ class WorkflowResourceSpec
   }
 
   it should "reject a user without write access with ForbiddenException" in {
-    val wid = seedWorkflow(sessionUser1, "pub-forbidden").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "pub-forbidden").workflow.wid
     assertThrows[ForbiddenException](workflowResource.makePublic(wid, sessionUser2))
   }
 
   "WorkflowResource.retrievePublicWorkflow" should "throw NotFoundException for a private workflow" in {
-    val wid = seedWorkflow(sessionUser1, "public-private-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "public-private-wf").workflow.wid
     assertThrows[NotFoundException](workflowResource.retrievePublicWorkflow(wid))
   }
 
   it should "throw NotFoundException for a wid that does not exist" in {
-    val wid = seedWorkflow(sessionUser1, "public-missing-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "public-missing-wf").workflow.wid
     assertThrows[NotFoundException](workflowResource.retrievePublicWorkflow(wid + 100000))
   }
 
@@ -1088,15 +1083,15 @@ class WorkflowResourceSpec
       "dup-src",
       "d",
       "{\"operators\":[{\"operatorID\":\"op1\",\"operatorType\":\"CSVFileScan\"}]}"
-    ).workflow.getWid
+    ).workflow.wid
 
     val copies = workflowResource.duplicateWorkflow(WorkflowIDs(List(wid)), sessionUser1)
 
     assert(copies.size == 1)
-    assert(copies.head.workflow.getName == "dup-src_copy")
-    assert(copies.head.workflow.getWid != wid) // a new workflow, not the original
+    assert(copies.head.workflow.name == "dup-src_copy")
+    assert(copies.head.workflow.wid != wid) // a new workflow, not the original
     val names =
-      workflowResource.retrieveWorkflowsBySessionUser(sessionUser1).map(_.workflow.getName)
+      workflowResource.retrieveWorkflowsBySessionUser(sessionUser1).map(_.workflow.name)
     assert(names.contains("dup-src") && names.contains("dup-src_copy"))
   }
 
@@ -1108,8 +1103,7 @@ class WorkflowResourceSpec
     "{\"operators\":[{\"operatorID\":\"op1\",\"operatorType\":\"CSVFileScan\"}]}"
 
   private def grantAccess(wid: Integer, user: User, privilege: PrivilegeEnum): Unit =
-    new WorkflowUserAccessDao(getDSLContext.configuration())
-      .merge(new WorkflowUserAccess(user.getUid, wid, privilege))
+    ResourceFixtures.share(getDSLContext, wid, user.getUid, privilege)
 
   // A request whose remote address is a valid IPv4 so recordCloneAction stores it.
   private def cloneRequest: HttpServletRequest = {
@@ -1119,69 +1113,70 @@ class WorkflowResourceSpec
   }
 
   private def workflowNamesOf(user: SessionUser): List[String] =
-    workflowResource.retrieveWorkflowsBySessionUser(user).map(_.workflow.getName)
+    workflowResource.retrieveWorkflowsBySessionUser(user).map(_.workflow.name)
 
   private def versionCount(wid: Integer): Int =
     getDSLContext.fetchCount(WORKFLOW_VERSION, WORKFLOW_VERSION.WID.eq(wid))
 
   "WorkflowResource.getWorkflowName (companion)" should "return the stored name" in {
-    val wid = seedWorkflow(sessionUser1, "companion-name-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "companion-name-wf").workflow.wid
     assert(WorkflowResource.getWorkflowName(wid) == "companion-name-wf")
   }
 
   it should "throw NotFoundException for a wid that does not exist" in {
-    val wid = seedWorkflow(sessionUser1, "companion-missing-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "companion-missing-wf").workflow.wid
     assertThrows[NotFoundException](WorkflowResource.getWorkflowName(wid + 100000))
   }
 
   "WorkflowResource.persistWorkflow" should "update the workflow in place for its owner and record a version" in {
     val workflow = seedWorkflow(sessionUser1, "persist-owner", "d", "{\"a\":1}").workflow
-    val versionsBefore = versionCount(workflow.getWid)
-    workflow.setContent("{\"a\":2}")
+    val versionsBefore = versionCount(workflow.wid)
 
-    val persisted = workflowResource.persistWorkflow(workflow, sessionUser1)
+    val persisted =
+      workflowResource.persistWorkflow(workflow.copy(content = "{\"a\":2}"), sessionUser1)
 
-    assert(persisted.getContent == "{\"a\":2}")
-    assert(workflowResource.retrieveWorkflow(workflow.getWid, sessionUser1).content == "{\"a\":2}")
-    assert(versionCount(workflow.getWid) == versionsBefore + 1)
+    assert(persisted.content == "{\"a\":2}")
+    assert(workflowResource.retrieveWorkflow(workflow.wid, sessionUser1).content == "{\"a\":2}")
+    assert(versionCount(workflow.wid) == versionsBefore + 1)
     // updating must not create a second workflow
     assert(workflowNamesOf(sessionUser1) == List("persist-owner"))
   }
 
   it should "let a non-owner with write access update the workflow and record a version" in {
     val workflow = seedWorkflow(sessionUser1, "persist-writer", "d", "{\"a\":1}").workflow
-    grantAccess(workflow.getWid, testUser2, PrivilegeEnum.WRITE)
-    val versionsBefore = versionCount(workflow.getWid)
-    workflow.setContent("{\"a\":3}")
+    grantAccess(workflow.wid, testUser2, PrivilegeEnum.WRITE)
+    val versionsBefore = versionCount(workflow.wid)
 
-    workflowResource.persistWorkflow(workflow, sessionUser2)
+    workflowResource.persistWorkflow(workflow.copy(content = "{\"a\":3}"), sessionUser2)
 
-    assert(workflowResource.retrieveWorkflow(workflow.getWid, sessionUser1).content == "{\"a\":3}")
-    assert(versionCount(workflow.getWid) == versionsBefore + 1)
+    assert(workflowResource.retrieveWorkflow(workflow.wid, sessionUser1).content == "{\"a\":3}")
+    assert(versionCount(workflow.wid) == versionsBefore + 1)
     // Guards rather than pins: both already hold before persistWorkflow is called, since
-    // seedWorkflow and grantAccess establish them and the write-access branch touches only
-    // WORKFLOW and WORKFLOW_VERSION. They document the intent -- the writer updates the owner's
-    // workflow rather than getting a copy of its own -- while the two assertions above carry the
-    // actual pin.
-    assert(workflowResource.getOwnerName(workflow.getWid) == testUser.getName)
+    // seedWorkflow and grantAccess establish them and a save writes only the workflow's name,
+    // description and content, and a version. They document the intent -- the writer updates the
+    // owner's workflow rather than getting a copy of its own -- while the two assertions above
+    // carry the actual pin.
+    assert(workflowResource.getOwnerName(workflow.wid) == testUser.getName)
     assert(workflowNamesOf(sessionUser2) == List("persist-writer"))
   }
 
   it should "reject a non-owner with only read access" in {
     val workflow = seedWorkflow(sessionUser1, "persist-reader", "d", "{\"a\":1}").workflow
-    grantAccess(workflow.getWid, testUser2, PrivilegeEnum.READ)
-    workflow.setContent("{\"a\":9}")
+    grantAccess(workflow.wid, testUser2, PrivilegeEnum.READ)
 
-    assertThrows[ForbiddenException](workflowResource.persistWorkflow(workflow, sessionUser2))
-    assert(workflowResource.retrieveWorkflow(workflow.getWid, sessionUser1).content == "{\"a\":1}")
+    assertThrows[ForbiddenException](
+      workflowResource.persistWorkflow(workflow.copy(content = "{\"a\":9}"), sessionUser2)
+    )
+    assert(workflowResource.retrieveWorkflow(workflow.wid, sessionUser1).content == "{\"a\":1}")
   }
 
   it should "reject a user with no access to an existing workflow" in {
     val workflow = seedWorkflow(sessionUser1, "persist-no-access", "d", "{\"a\":1}").workflow
-    workflow.setContent("{\"a\":9}")
 
-    assertThrows[ForbiddenException](workflowResource.persistWorkflow(workflow, sessionUser2))
-    assert(workflowResource.retrieveWorkflow(workflow.getWid, sessionUser1).content == "{\"a\":1}")
+    assertThrows[ForbiddenException](
+      workflowResource.persistWorkflow(workflow.copy(content = "{\"a\":9}"), sessionUser2)
+    )
+    assert(workflowResource.retrieveWorkflow(workflow.wid, sessionUser1).content == "{\"a\":1}")
     // the rejected persist must not silently create a copy owned by the caller
     assert(workflowNamesOf(sessionUser2).isEmpty)
   }
@@ -1194,11 +1189,9 @@ class WorkflowResourceSpec
   }
 
   "WorkflowResource.updateWorkflowName" should "accept a non-owner with write access" in {
-    val wid = seedWorkflow(sessionUser1, "writer-rename").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "writer-rename").workflow.wid
     grantAccess(wid, testUser2, PrivilegeEnum.WRITE)
-    val update = new Workflow()
-    update.setWid(wid)
-    update.setName("renamed-by-writer")
+    val update = WorkflowEntry(wid = wid, name = "renamed-by-writer")
 
     workflowResource.updateWorkflowName(update, sessionUser2)
 
@@ -1206,17 +1199,15 @@ class WorkflowResourceSpec
   }
 
   it should "reject a user with neither ownership nor write access" in {
-    val wid = seedWorkflow(sessionUser1, "no-access-rename").workflow.getWid
-    val update = new Workflow()
-    update.setWid(wid)
-    update.setName("should-not-apply")
+    val wid = seedWorkflow(sessionUser1, "no-access-rename").workflow.wid
+    val update = WorkflowEntry(wid = wid, name = "should-not-apply")
 
     assertThrows[ForbiddenException](workflowResource.updateWorkflowName(update, sessionUser2))
     assert(workflowResource.getWorkflowName(wid) == "no-access-rename")
   }
 
   "WorkflowResource.makePrivate" should "reject a user without write access" in {
-    val wid = seedWorkflow(sessionUser1, "private-forbidden").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "private-forbidden").workflow.wid
     workflowResource.makePublic(wid, sessionUser1)
 
     assertThrows[ForbiddenException](workflowResource.makePrivate(wid, sessionUser2))
@@ -1226,7 +1217,7 @@ class WorkflowResourceSpec
   "WorkflowResource.cloneWorkflow" should "copy the workflow to the caller and record the clone" in {
     // The source is made public because that is the flow this endpoint serves: the hub's clone
     // button, on someone else's published workflow.
-    val wid = seedWorkflow(sessionUser1, "clone-src", "d", contentWithOperator).workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "clone-src", "d", contentWithOperator).workflow.wid
     workflowResource.makePublic(wid, sessionUser1)
 
     val newWid = workflowResource.cloneWorkflow(wid, sessionUser2, cloneRequest)
@@ -1249,7 +1240,7 @@ class WorkflowResourceSpec
   }
 
   it should "clone a private workflow the caller has been granted read access to" in {
-    val wid = seedWorkflow(sessionUser1, "clone-shared", "d", contentWithOperator).workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "clone-shared", "d", contentWithOperator).workflow.wid
     grantAccess(wid, testUser2, PrivilegeEnum.READ)
 
     val newWid = workflowResource.cloneWorkflow(wid, sessionUser2, cloneRequest)
@@ -1259,7 +1250,7 @@ class WorkflowResourceSpec
 
   it should "reject a caller with no access to the source workflow" in {
     val wid =
-      seedWorkflow(sessionUser1, "clone-forbidden", "d", contentWithOperator).workflow.getWid
+      seedWorkflow(sessionUser1, "clone-forbidden", "d", contentWithOperator).workflow.wid
 
     assertThrows[ForbiddenException](
       workflowResource.cloneWorkflow(wid, sessionUser2, cloneRequest)
@@ -1273,12 +1264,11 @@ class WorkflowResourceSpec
   "WorkflowResource.duplicateWorkflow" should "wrap a failure raised while copying the workflow in a WebApplicationException" in {
     // "{}" has no operators array, so assignNewOperatorIds throws.
     //
-    // Note what this does NOT pin: transactionality. assignNewOperatorIds fails before
-    // createWorkflow inserts anything, so "no copy was created" holds whether or not the body runs
-    // in a transaction -- replacing `context.transaction { ... }` with a plain block leaves this
-    // test green. Pinning the rollback would need a failure raised after the insert, and there is
-    // no seam for one.
-    val wid = seedWorkflow(sessionUser1, "dup-no-operators").workflow.getWid
+    // Note what this does NOT pin: what becomes of the copies made before a failure.
+    // assignNewOperatorIds fails before createWorkflow inserts anything, so "no copy was created"
+    // holds here whatever the endpoint does with a copy it had already made. Pinning that would
+    // need a failure raised after an insert, and there is no seam for one.
+    val wid = seedWorkflow(sessionUser1, "dup-no-operators").workflow.wid
 
     val thrown = intercept[WebApplicationException](
       workflowResource.duplicateWorkflow(WorkflowIDs(List(wid)), sessionUser1)
@@ -1303,7 +1293,7 @@ class WorkflowResourceSpec
   // An execution's tables are found by their names, and a replay log that cannot be deleted
   // is left: a row that names a location nothing can decode does not stop a delete.
   it should "still delete the workflow when a stored execution URI cannot be decoded" in {
-    val wid = seedWorkflow(sessionUser1, "undecodable-uri-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "undecodable-uri-wf").workflow.wid
     getDSLContext
       .insertInto(WORKFLOW_EXECUTIONS)
       .set(WORKFLOW_EXECUTIONS.VID, WorkflowVersionResource.getLatestVersion(wid))
@@ -1364,8 +1354,8 @@ class WorkflowResourceSpec
     catalogAccess.management.deleted.contains(ExecutionCatalogAccess.userOf(eid))
 
   it should "drop every table of the deleted workflow's executions, open ones included, and no other's" in {
-    val wid = seedWorkflow(sessionUser1, "tables-wf").workflow.getWid
-    val otherWid = seedWorkflow(sessionUser1, "tables-other-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "tables-wf").workflow.wid
+    val otherWid = seedWorkflow(sessionUser1, "tables-other-wf").workflow.wid
     val deleted =
       executionWithTables(wid, 951001, closed = true) ++ executionWithTables(wid, 951002)
     val kept = executionWithTables(otherWid, 951003)
@@ -1388,7 +1378,7 @@ class WorkflowResourceSpec
 
   it should "keep the tables of a workflow it refuses to delete" in {
     // testUser2's workflow, which testUser may not delete.
-    val wid = seedWorkflow(sessionUser2, "tables-not-yours-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser2, "tables-not-yours-wf").workflow.wid
     val tables = executionWithTables(wid, 951004)
     binariesDeletedFor.clear()
     try {
@@ -1401,8 +1391,8 @@ class WorkflowResourceSpec
   }
 
   it should "drop no table of a workflow listed beside one it refuses to delete" in {
-    val own = seedWorkflow(sessionUser1, "tables-own-wf").workflow.getWid
-    val notYours = seedWorkflow(sessionUser2, "tables-refused-wf").workflow.getWid
+    val own = seedWorkflow(sessionUser1, "tables-own-wf").workflow.wid
+    val notYours = seedWorkflow(sessionUser2, "tables-refused-wf").workflow.wid
     val tables = executionWithTables(own, 951005, closed = true)
     binariesDeletedFor.clear()
     try {
@@ -1423,7 +1413,7 @@ class WorkflowResourceSpec
         access = catalogAccess
       )
     )
-    val wid = seedWorkflow(sessionUser1, "tables-undroppable-wf").workflow.getWid
+    val wid = seedWorkflow(sessionUser1, "tables-undroppable-wf").workflow.wid
     executionWithTables(wid, 951006, closed = true)
     try {
       val thrown = intercept[WebApplicationException](
@@ -1455,13 +1445,10 @@ class WorkflowResourceSpec
   private def persistFreshWorkflow(
       name: String,
       content: String = contentWithOperators
-  ): Integer = {
-    val workflow = new Workflow()
-    workflow.setName(name)
-    workflow.setContent(content)
-    workflowResource.persistWorkflow(workflow, sessionUser1)
-    workflow.getWid
-  }
+  ): Integer =
+    workflowResource
+      .persistWorkflow(WorkflowEntry(name = name, content = content), sessionUser1)
+      .wid
 
   private def defaultView(wid: Integer): DefaultViewEnum =
     getDSLContext
@@ -1527,10 +1514,11 @@ class WorkflowResourceSpec
     val wid = persistFreshWorkflow("param_survives_save")
     workflowResource.setDefaultView(wid, DefaultViewRequest("FORM"), sessionUser1)
 
-    val edit = new Workflow()
-    edit.setWid(wid)
-    edit.setName("param_survives_save_edited")
-    edit.setContent("{\"operators\":[],\"links\":[]}")
+    val edit = WorkflowEntry(
+      wid = wid,
+      name = "param_survives_save_edited",
+      content = "{\"operators\":[],\"links\":[]}"
+    )
     workflowResource.persistWorkflow(edit, sessionUser1)
 
     assert(
@@ -1547,29 +1535,32 @@ class WorkflowResourceSpec
     val wid = persistFreshWorkflow("persist_keeps_public")
     workflowResource.makePublic(wid, sessionUser1)
 
-    val edit = new Workflow()
-    edit.setWid(wid)
-    edit.setName("persist_keeps_public_edited")
-    edit.setContent("{\"operators\":[],\"links\":[]}")
     // isPublic deliberately left null, exactly as the frontend's second save sends it
+    val edit = WorkflowEntry(
+      wid = wid,
+      name = "persist_keeps_public_edited",
+      content = "{\"operators\":[],\"links\":[]}"
+    )
+    assert(edit.isPublic == null)
     val saved = workflowResource.persistWorkflow(edit, sessionUser1)
 
-    assert(saved.getName == "persist_keeps_public_edited")
-    assert(saved.getIsPublic, "a plain save must not touch the publish flag")
+    assert(saved.name == "persist_keeps_public_edited")
+    assert(saved.isPublic, "a plain save must not touch the publish flag")
   }
 
   it should "not un-publish a workflow when the save says isPublic = false" in {
     val wid = persistFreshWorkflow("persist_ignores_flag")
     workflowResource.makePublic(wid, sessionUser1)
 
-    val edit = new Workflow()
-    edit.setWid(wid)
-    edit.setName("persist_ignores_flag_edited")
-    edit.setContent("{\"operators\":[],\"links\":[]}")
-    edit.setIsPublic(false)
+    val edit = WorkflowEntry(
+      wid = wid,
+      name = "persist_ignores_flag_edited",
+      content = "{\"operators\":[],\"links\":[]}",
+      isPublic = false
+    )
     val saved = workflowResource.persistWorkflow(edit, sessionUser1)
 
-    assert(saved.getIsPublic, "a stale flag on a save must not un-publish the workflow")
+    assert(saved.isPublic, "a stale flag on a save must not un-publish the workflow")
   }
 
   // A biologist's path is hub -> clone -> use, so a copy has to stay usable.
@@ -1581,7 +1572,7 @@ class WorkflowResourceSpec
 
     assert(copies.length == 1)
     assert(
-      defaultView(copies.head.workflow.getWid) == DefaultViewEnum.FORM,
+      defaultView(copies.head.workflow.wid) == DefaultViewEnum.FORM,
       "the copy must keep the preference"
     )
   }
@@ -1590,7 +1581,7 @@ class WorkflowResourceSpec
   // form-default workflow must stay form-default so the copy opens straight into its form.
   it should "be inherited by a workflow cloned through cloneWorkflow" in {
     val wid =
-      seedWorkflow(sessionUser1, "clone-formview-src", "d", contentWithOperator).workflow.getWid
+      seedWorkflow(sessionUser1, "clone-formview-src", "d", contentWithOperator).workflow.wid
     workflowResource.makePublic(wid, sessionUser1)
     workflowResource.setDefaultView(wid, DefaultViewRequest("FORM"), sessionUser1)
 
@@ -1619,7 +1610,7 @@ class WorkflowResourceSpec
     val copies = workflowResource.duplicateWorkflow(WorkflowIDs(List(wid)), sessionUser1)
 
     assert(copies.length == 1)
-    assert(defaultView(copies.head.workflow.getWid) == DefaultViewEnum.CANVAS)
+    assert(defaultView(copies.head.workflow.wid) == DefaultViewEnum.CANVAS)
   }
 
   // Setting the preference updates only its own column, so a mere change must not bump the
@@ -1645,11 +1636,11 @@ class WorkflowResourceSpec
     workflowResource.setDefaultView(wid, DefaultViewRequest("FORM"), sessionUser1)
 
     val listed =
-      workflowResource.retrieveWorkflowsBySessionUser(sessionUser1).find(_.workflow.getWid == wid)
+      workflowResource.retrieveWorkflowsBySessionUser(sessionUser1).find(_.workflow.wid == wid)
 
     assert(listed.isDefined)
     assert(
-      listed.get.workflow.getDefaultView == DefaultViewEnum.FORM,
+      listed.get.workflow.defaultView == DefaultViewEnum.FORM,
       "the listing must carry the default view"
     )
   }
@@ -1657,12 +1648,16 @@ class WorkflowResourceSpec
   // The hub loads a public workflow through retrievePublicWorkflow, and a clone opens
   // straight into the form only when that response says the source defaults to the form.
   it should "be reported by retrievePublicWorkflow for a public workflow" in {
-    val workflow = new Workflow()
-    workflow.setName("param_public_retrieve")
-    workflow.setContent(contentWithOperators)
-    workflow.setIsPublic(true)
-    workflowResource.persistWorkflow(workflow, sessionUser1)
-    val wid = workflow.getWid
+    val wid = workflowResource
+      .persistWorkflow(
+        WorkflowEntry(
+          name = "param_public_retrieve",
+          content = contentWithOperators,
+          isPublic = true
+        ),
+        sessionUser1
+      )
+      .wid
 
     assert(workflowResource.retrievePublicWorkflow(wid).defaultView == DefaultViewEnum.CANVAS)
 
@@ -1690,9 +1685,9 @@ class WorkflowResourceSpec
     )
   }
 
-  // The listing's isOwner compares two boxed Integers. testUser and testUser2 have uids 1
-  // and 2, inside the default Integer autoboxing cache where reference equality happens to
-  // agree with value equality, so this case needs an owner whose uid is outside it.
+  // testUser and testUser2 have uids 1 and 2, inside the default Integer autoboxing cache,
+  // where comparing two boxed Integers by reference happens to agree with comparing them by
+  // value: so this case has an owner whose uid is outside it.
   "WorkflowResource.retrieveWorkflowsBySessionUser" should "set isOwner for an owner whose uid is outside the Integer cache" in {
     val owner = new User
     owner.setUid(Integer.valueOf(1001))
@@ -1701,18 +1696,18 @@ class WorkflowResourceSpec
     new UserDao(getDSLContext.configuration()).insert(owner)
     val ownerSession = new SessionUser(owner)
 
-    val wid = seedWorkflow(ownerSession, "wf_of_large_uid_user").workflow.getWid
+    val wid = seedWorkflow(ownerSession, "wf_of_large_uid_user").workflow.wid
     try {
       val own = workflowResource.retrieveWorkflowsBySessionUser(ownerSession)
-      assert(own.map(_.workflow.getWid) == List(wid))
+      assert(own.map(_.workflow.wid) == List(wid))
       assert(own.head.ownerId == owner.getUid)
       assert(own.head.isOwner, "the owner's own listing must report isOwner")
 
       // A reader with the same workflow in their listing is not its owner.
       grantAccess(wid, testUser, PrivilegeEnum.READ)
       val shared = workflowResource.retrieveWorkflowsBySessionUser(sessionUser1)
-      assert(shared.exists(_.workflow.getWid == wid))
-      assert(!shared.find(_.workflow.getWid == wid).get.isOwner)
+      assert(shared.exists(_.workflow.wid == wid))
+      assert(!shared.find(_.workflow.wid == wid).get.isOwner)
     } finally {
       // afterEach only clears testUser's and testUser2's own workflows.
       workflowResource.deleteWorkflow(WorkflowIDs(List(wid)), ownerSession)

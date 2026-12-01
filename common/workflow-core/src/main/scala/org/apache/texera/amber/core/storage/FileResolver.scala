@@ -22,13 +22,9 @@ package org.apache.texera.amber.core.storage
 import org.apache.commons.vfs2.FileNotFoundException
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
-import org.apache.texera.dao.jooq.generated.tables.Dataset.DATASET
 import org.apache.texera.dao.jooq.generated.tables.DatasetVersion.DATASET_VERSION
-import org.apache.texera.dao.jooq.generated.tables.Model.MODEL
 import org.apache.texera.dao.jooq.generated.tables.ModelVersion.MODEL_VERSION
-import org.apache.texera.dao.jooq.generated.tables.User.USER
-import org.apache.texera.service.resource.{ResourceAccess, ResourceTables}
-import org.jooq.{DSLContext, Record}
+import org.apache.texera.resource.AccessLevel
 
 import java.net.{URI, URLEncoder}
 import java.nio.charset.StandardCharsets
@@ -205,15 +201,6 @@ object FileResolver {
     }
   }
 
-  /** Whether `reader` may read the resource; no reader means the caller decides access itself. */
-  private def readableBy[R <: Record, A <: Record](
-      ctx: DSLContext,
-      resource: ResourceTables[R, A],
-      id: Integer,
-      reader: Option[Integer]
-  ): Boolean =
-    reader.forall(uid => ResourceAccess.userHasReadAccess(ctx, resource, id, uid))
-
   /**
     * Looks up a dataset + version by owner email / name / version name, returning its
     * (repositoryName, versionHash).
@@ -234,30 +221,26 @@ object FileResolver {
         .getInstance()
         .createDSLContext()
     ) { ctx =>
-      val dataset = ctx
-        .select(DATASET.DID, DATASET.REPOSITORY_NAME)
-        .from(DATASET)
-        .leftJoin(USER)
-        .on(USER.UID.eq(DATASET.OWNER_UID))
-        .where(USER.EMAIL.eq(ownerEmail))
-        .and(DATASET.NAME.eq(datasetName))
-        .fetchOne()
-
-      if (dataset == null || !readableBy(ctx, ResourceTables.Dataset, dataset.value1(), reader)) {
-        throw new FileNotFoundException(s"Dataset file $fileName not found.")
-      }
+      // By the one access rule, which reads a dataset made in a conversation to whoever the
+      // conversation is shared with.
+      val dataset = Datasets
+        .find(ctx, ownerEmail, datasetName)
+        .filter(found =>
+          reader.forall(uid => Datasets.levelOf(ctx, found.did, uid) >= AccessLevel.Read)
+        )
+        .getOrElse(throw new FileNotFoundException(s"Dataset file $fileName not found."))
 
       val datasetVersion = ctx
         .select(DATASET_VERSION.VERSION_HASH)
         .from(DATASET_VERSION)
-        .where(DATASET_VERSION.DID.eq(dataset.value1()))
+        .where(DATASET_VERSION.DID.eq(dataset.did))
         .and(DATASET_VERSION.NAME.eq(versionName))
         .fetchOne()
 
       if (datasetVersion == null) {
         throw new FileNotFoundException(s"Dataset file $fileName not found.")
       }
-      (dataset.value2(), datasetVersion.value1())
+      (dataset.repositoryName, datasetVersion.value1())
     }
 
   /**
@@ -280,30 +263,24 @@ object FileResolver {
         .getInstance()
         .createDSLContext()
     ) { ctx =>
-      val model = ctx
-        .select(MODEL.MID, MODEL.REPOSITORY_NAME)
-        .from(MODEL)
-        .leftJoin(USER)
-        .on(USER.UID.eq(MODEL.OWNER_UID))
-        .where(USER.EMAIL.eq(ownerEmail))
-        .and(MODEL.NAME.eq(modelName))
-        .fetchOne()
-
-      if (model == null || !readableBy(ctx, ResourceTables.Model, model.value1(), reader)) {
-        throw new FileNotFoundException(s"Model file $fileName not found.")
-      }
+      val model = Models
+        .find(ctx, ownerEmail, modelName)
+        .filter(found =>
+          reader.forall(uid => Models.levelOf(ctx, found.mid, uid) >= AccessLevel.Read)
+        )
+        .getOrElse(throw new FileNotFoundException(s"Model file $fileName not found."))
 
       val modelVersion = ctx
         .select(MODEL_VERSION.VERSION_HASH)
         .from(MODEL_VERSION)
-        .where(MODEL_VERSION.MID.eq(model.value1()))
+        .where(MODEL_VERSION.MID.eq(model.mid))
         .and(MODEL_VERSION.NAME.eq(versionName))
         .fetchOne()
 
       if (modelVersion == null) {
         throw new FileNotFoundException(s"Model file $fileName not found.")
       }
-      (model.value2(), modelVersion.value1())
+      (model.repositoryName, modelVersion.value1())
     }
 
   /**

@@ -82,9 +82,9 @@ object MockTexeraDB {
       val blockPattern =
         """(?s)-- START Fulltext search index creation \(DO NOT EDIT THIS LINE\).*?-- END Fulltext search index creation \(DO NOT EDIT THIS LINE\)\n?""".r
       val replacementText =
-        """CREATE INDEX idx_workflow_name_description_content ON workflow USING GIN (to_tsvector('english', COALESCE(name, '') || ' ' || COALESCE(description, '') || ' ' || COALESCE(content, '')));
+        """CREATE INDEX idx_resource_name_description ON resource USING GIN (to_tsvector('english', COALESCE(name, '') || ' ' || COALESCE(description, '')));
+        |CREATE INDEX idx_workflow_content ON workflow USING GIN (to_tsvector('english', COALESCE(content, '')));
         |CREATE INDEX idx_user_name ON "user" USING GIN (to_tsvector('english', COALESCE(name, '')));
-        |CREATE INDEX idx_dataset_name_description ON dataset USING GIN (to_tsvector('english', COALESCE(name, '') || ' ' || COALESCE(description, '')));
         |CREATE INDEX idx_dataset_version_name ON dataset_version USING GIN (to_tsvector('english', COALESCE(name, '')));""".stripMargin
 
       // Cache the cleaned script so parallel suites don't have to re-read the file

@@ -22,10 +22,10 @@ package org.apache.texera.service.resource
 import jakarta.ws.rs._
 import jakarta.ws.rs.core._
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{ModelUserAccessDao, UserDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{ModelUserAccess, User}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.service.MockLakeFS
 import org.apache.texera.service.`type`.LakeFSFileNode
 import org.scalatest.flatspec.AnyFlatSpec
@@ -108,7 +108,7 @@ class ModelUploadResourceSpec
   // ===========================================================================
   "uploadOneFileToModel + createModelVersion" should "commit an uploaded .pt file into a version" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
 
     uploadOneShot(mid, "model.pt", Array.fill[Byte](2048)(0x5a)).getStatus shouldEqual 200
 
@@ -135,13 +135,13 @@ class ModelUploadResourceSpec
     roots.fileNodes
       .find(_.getName == "model.pt")
       .get
-      .getFilePath shouldBe s"/model/${ownerUser.getEmail}/${model.model.getName}/${version.modelVersion.getName}/model.pt"
+      .getFilePath shouldBe s"/model/${ownerUser.getEmail}/${model.model.name}/${version.modelVersion.getName}/model.pt"
   }
 
   it should "accept a .pth extension as well" in {
     val model = newModel()
     uploadOneShot(
-      model.model.getMid,
+      model.model.mid,
       "weights.pth",
       Array.fill[Byte](1024)(0x1)
     ).getStatus shouldEqual 200
@@ -150,14 +150,14 @@ class ModelUploadResourceSpec
   "createModelVersion" should "reject a version when there are no staged changes" in {
     val model = newModel()
     val ex = intercept[WebApplicationException] {
-      modelResource.createModelVersion("empty", model.model.getMid, sessionUser)
+      modelResource.createModelVersion("empty", model.model.mid, sessionUser)
     }
     ex.getResponse.getStatus shouldEqual 400
   }
 
   "deleteModelFile" should "remove a staged file" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
     uploadOneShot(mid, "scratch.pt", Array.fill[Byte](512)(0x2)).getStatus shouldEqual 200
     modelResource.deleteModelFile(mid, urlEnc("scratch.pt"), sessionUser).getStatus shouldEqual 200
   }
@@ -167,7 +167,7 @@ class ModelUploadResourceSpec
   // ===========================================================================
   "uploadOneFileToModel" should "accept companion files alongside weights and commit them together" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
 
     // a typical model folder: weights plus config/tokenizer companions
     uploadOneShot(mid, "model.pt", Array.fill[Byte](256)(0x5)).getStatus shouldEqual 200
@@ -187,7 +187,7 @@ class ModelUploadResourceSpec
 
   it should "preserve a nested folder structure in the committed version tree" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
 
     // a HuggingFace-style layout: files inside subdirectories
     uploadOneShot(mid, "pytorch_model.bin", Array.fill[Byte](128)(0x6)).getStatus shouldEqual 200
@@ -224,7 +224,7 @@ class ModelUploadResourceSpec
   // ===========================================================================
   "a later version" should "carry over untouched files and only replace the re-uploaded one" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
 
     // v1: four files, with b at a known size
     uploadOneShot(mid, "a.pt", Array.fill[Byte](100)(0x1)).getStatus shouldEqual 200
@@ -262,11 +262,10 @@ class ModelUploadResourceSpec
   // ===========================================================================
   "a version created by a WRITE collaborator" should "carry the owner's email in its file paths" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
 
     // The collaborator can write, but the model still belongs to ownerUser.
-    new ModelUserAccessDao(getDSLContext.configuration())
-      .insert(new ModelUserAccess(mid, collaboratorUser.getUid, PrivilegeEnum.WRITE))
+    ResourceFixtures.share(getDSLContext, mid, collaboratorUser.getUid, PrivilegeEnum.WRITE)
 
     modelResource
       .uploadOneFileToModel(
@@ -282,10 +281,10 @@ class ModelUploadResourceSpec
     val created = modelResource.createModelVersion("from-collab", mid, collaboratorSession)
     val versionName = created.modelVersion.getName
 
-    // FileResolver resolves /model/<ownerEmail>/... via MODEL.OWNER_UID, so a path naming
+    // FileResolver resolves /model/<ownerEmail>/... by the model's owner, so a path naming
     // the collaborator resolves to nothing.
     val expected =
-      s"/model/${ownerUser.getEmail}/${model.model.getName}/$versionName/weights.bin"
+      s"/model/${ownerUser.getEmail}/${model.model.name}/$versionName/weights.bin"
 
     def pathsOf(nodes: List[LakeFSFileNode]): List[String] =
       nodes.flatMap(n => n.getFilePath :: pathsOf(n.getChildren))
@@ -304,7 +303,7 @@ class ModelUploadResourceSpec
   // ===========================================================================
   "createModelVersion" should "reject an over-long name without committing to LakeFS" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
 
     uploadOneShot(mid, "weights.pt", Array.fill[Byte](32)(0x1)).getStatus shouldEqual 200
 
@@ -327,7 +326,7 @@ class ModelUploadResourceSpec
 
   it should "reject a description containing a slash without committing to LakeFS" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
 
     uploadOneShot(mid, "weights.pt", Array.fill[Byte](32)(0x1)).getStatus shouldEqual 200
 
@@ -344,15 +343,15 @@ class ModelUploadResourceSpec
     val modelA = newModel()
     val modelB = newModel()
 
-    uploadOneShot(modelA.model.getMid, "a.pt", Array.fill[Byte](16)(0x1)).getStatus shouldEqual 200
-    uploadOneShot(modelB.model.getMid, "b.pt", Array.fill[Byte](16)(0x2)).getStatus shouldEqual 200
-    modelResource.createModelVersion("va", modelA.model.getMid, sessionUser)
-    val versionOfB = modelResource.createModelVersion("vb", modelB.model.getMid, sessionUser)
+    uploadOneShot(modelA.model.mid, "a.pt", Array.fill[Byte](16)(0x1)).getStatus shouldEqual 200
+    uploadOneShot(modelB.model.mid, "b.pt", Array.fill[Byte](16)(0x2)).getStatus shouldEqual 200
+    modelResource.createModelVersion("va", modelA.model.mid, sessionUser)
+    val versionOfB = modelResource.createModelVersion("vb", modelB.model.mid, sessionUser)
 
     // An unscoped lookup would resolve B's version through A's repository and 500 in LakeFS.
     intercept[NotFoundException] {
       modelResource.retrieveModelVersionRootFileNodes(
-        modelA.model.getMid,
+        modelA.model.mid,
         versionOfB.modelVersion.getMvid,
         sessionUser
       )
@@ -362,7 +361,7 @@ class ModelUploadResourceSpec
   "multipartUpload" should "400 when the operation type is missing or unknown" in {
     val model = newModel()
     val ownerEmail = ownerUser.getEmail
-    val modelName = model.model.getName
+    val modelName = model.model.name
 
     // Absent means null, which used to NPE into a 500.
     for (op <- Seq(null, "", "bogus")) {
@@ -386,9 +385,9 @@ class ModelUploadResourceSpec
   // ===========================================================================
   "the multipart flow" should "init, upload a part, finish, and be committable as a version" in {
     val model = newModel()
-    val mid = model.model.getMid
+    val mid = model.model.mid
     val ownerEmail = ownerUser.getEmail
-    val modelName = model.model.getName
+    val modelName = model.model.name
     val filePath = "multipart-model.pt"
     val payload = Array.fill[Byte](16)(0x7)
     val partSize = 8L * 1024L * 1024L
@@ -443,7 +442,7 @@ class ModelUploadResourceSpec
   it should "abort an initiated upload" in {
     val model = newModel()
     val ownerEmail = ownerUser.getEmail
-    val modelName = model.model.getName
+    val modelName = model.model.name
     val filePath = "abort-model.pt"
 
     modelResource

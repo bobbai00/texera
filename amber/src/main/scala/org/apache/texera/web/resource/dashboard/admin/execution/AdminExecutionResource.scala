@@ -21,9 +21,11 @@ package org.apache.texera.web.resource.dashboard.admin.execution
 
 import io.dropwizard.auth.Auth
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.auth.util.WorkflowAccess
 import org.apache.texera.dao.{SqlServer, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables._
+import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
+import org.apache.texera.resource.ResourceAccess
+import org.apache.texera.resource.ResourceAccess.Reached
 import org.apache.texera.web.resource.dashboard.admin.execution.AdminExecutionResource._
 import org.apache.texera.web.service.execution.{
   ExecutionRecords,
@@ -94,7 +96,7 @@ object AdminExecutionResource {
     statusNames.collectFirst { case (code, `status`) => code.toInt }.getOrElse(-1)
 
   val sortFieldMapping = Map(
-    "workflow_name" -> WORKFLOW.NAME,
+    "workflow_name" -> RESOURCE.NAME,
     "execution_name" -> WORKFLOW_EXECUTIONS.NAME,
     "initiator" -> USER.NAME,
     // An open execution has no end: Postgres sorts it as later than any.
@@ -149,8 +151,14 @@ class AdminExecutionResource(openStatuses: OpenExecutionStatuses, now: () => Lon
     // Whether the filter names a status of an open execution, which only its log tells.
     val asksOpen = !filter_status.subsetOf(WorkflowExecutionStatus.Ended)
 
+    // Whether the workflow is the admin's own or shared with them, by the access rule.
+    val reached = ResourceAccess.reached(
+      context,
+      current_user.getUid,
+      ResourceAccess.R.KIND.eq(ResourceKindEnum.WORKFLOW)
+    )
     val hasAccessField = DSL
-      .field(WORKFLOW_VERSION.WID.in(WorkflowAccess.accessibleWids(current_user.getUid)))
+      .field(WORKFLOW_VERSION.WID.in(DSL.select(Reached.RID).from(reached)))
       .as("has_access")
 
     // Base query that retrieves latest execution info for each workflow, filtered, without
@@ -160,7 +168,7 @@ class AdminExecutionResource(openStatuses: OpenExecutionStatuses, now: () => Lon
         WORKFLOW_EXECUTIONS.UID,
         USER.NAME,
         WORKFLOW_VERSION.WID,
-        WORKFLOW.NAME,
+        RESOURCE.NAME,
         WORKFLOW_EXECUTIONS.EID,
         WORKFLOW_EXECUTIONS.STARTING_TIME,
         WORKFLOW_EXECUTIONS.ENDED_AT,
@@ -175,8 +183,8 @@ class AdminExecutionResource(openStatuses: OpenExecutionStatuses, now: () => Lon
       .on(WORKFLOW_EXECUTIONS.VID.eq(WORKFLOW_VERSION.VID))
       .join(USER)
       .on(WORKFLOW_EXECUTIONS.UID.eq(USER.UID))
-      .join(WORKFLOW)
-      .on(WORKFLOW.WID.eq(WORKFLOW_VERSION.WID))
+      .join(RESOURCE)
+      .on(RESOURCE.RID.eq(WORKFLOW_VERSION.WID))
       .naturalJoin(
         context
           .select(
@@ -195,8 +203,8 @@ class AdminExecutionResource(openStatuses: OpenExecutionStatuses, now: () => Lon
     val executions_apply_order =
       if (sortField != "NO_SORTING") {
         executions_apply_filter.orderBy(
-          if (sortDirection == "desc") sortFieldMapping.getOrElse(sortField, WORKFLOW.NAME).desc()
-          else sortFieldMapping.getOrElse(sortField, WORKFLOW.NAME).asc()
+          if (sortDirection == "desc") sortFieldMapping.getOrElse(sortField, RESOURCE.NAME).desc()
+          else sortFieldMapping.getOrElse(sortField, RESOURCE.NAME).asc()
         )
       } else {
         executions_apply_filter
@@ -234,7 +242,7 @@ class AdminExecutionResource(openStatuses: OpenExecutionStatuses, now: () => Lon
       val timeDifferenceSeconds = (endedAt.getOrElse(now()) - startingTime) / 1000.0
       val hasAccess = java.lang.Boolean.TRUE.equals(workflowRecord.get(hasAccessField))
       status -> dashboardExecution(
-        workflowRecord.get(WORKFLOW.NAME),
+        workflowRecord.get(RESOURCE.NAME),
         workflowRecord.get(WORKFLOW_VERSION.WID),
         workflowRecord.get(USER.NAME),
         workflowRecord.get(WORKFLOW_EXECUTIONS.UID),

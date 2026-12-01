@@ -27,24 +27,18 @@ import jakarta.ws.rs.core._
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.common.util.EmailUtil
 import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
-import org.apache.texera.amber.core.storage.ResourceType
+import org.apache.texera.amber.core.storage.{DatasetEntry, Datasets, ResourceType}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
-import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
+import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
 import org.apache.texera.dao.jooq.generated.tables.Dataset.DATASET
 import org.apache.texera.dao.jooq.generated.tables.DatasetContributor.DATASET_CONTRIBUTOR
 import org.apache.texera.dao.jooq.generated.tables.DatasetVersion.DATASET_VERSION
 import org.apache.texera.dao.jooq.generated.tables.User.USER
-import org.apache.texera.dao.jooq.generated.tables.daos.{DatasetDao, DatasetUserAccessDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  Dataset,
-  DatasetUserAccess,
-  DatasetVersion
-}
+import org.apache.texera.dao.jooq.generated.tables.pojos.DatasetVersion
+import org.apache.texera.resource.{AccessLevel, Resources, Versions}
 import org.apache.texera.service.`type`.{Diff, ExistingUploadFilesRequest, LakeFSFileNode}
-import org.apache.texera.service.resource.DatasetAccessResource._
-import org.apache.texera.service.resource.ResourceTables.{Dataset => DATASET_RESOURCE}
 import org.apache.texera.service.resource.DatasetResource.{context, _}
 import org.apache.texera.service.util.CoverImageUtils
 import org.apache.texera.service.util.CoverImageUtils.CoverImageRequest
@@ -68,16 +62,11 @@ object DatasetResource {
       .createDSLContext()
 
   /**
-    * Helper function to get the dataset from DB using did
+    * Helper function to get the dataset from DB using did. An id of another kind of resource
+    * names no dataset.
     */
-  private def getDatasetByID(ctx: DSLContext, did: Integer): Dataset = {
-    val datasetDao = new DatasetDao(ctx.configuration())
-    val dataset = datasetDao.fetchOneByDid(did)
-    if (dataset == null) {
-      throw new NotFoundException(f"Dataset $did not found")
-    }
-    dataset
-  }
+  private def getDatasetByID(ctx: DSLContext, did: Integer): DatasetEntry =
+    Datasets.find(ctx, did).getOrElse(throw new NotFoundException(f"Dataset $did not found"))
 
   /** Scoped to `did`: the access check runs against `did`, so an unscoped lookup would
     * resolve another dataset's version through this repository.
@@ -224,8 +213,12 @@ object DatasetResource {
       contributors: Option[List[Contributor]] = None
   )
 
+  /**
+    * @param accessPrivilege what the user may do with the dataset, in the words of an access
+    *                        list: WRITE for whoever may change it, its owner among them
+    */
   case class DashboardDataset(
-      dataset: Dataset,
+      dataset: DatasetEntry,
       ownerEmail: String,
       accessPrivilege: EnumType,
       isOwner: Boolean,
@@ -277,23 +270,28 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   override protected def resourceStorage = ResourceStorage.Dataset
 
   /**
-    * The single read rule for a dataset: anonymous callers get public datasets only, a
-    * signed-in caller goes through userHasReadAccess. Shared with getDashboardDataset
-    * so the cover endpoints cannot drift from it.
+    * The dataset with what the caller may do with it, when they may read it: a caller who is
+    * not signed in is nobody to the access rule, and reads what is public. Shared with
+    * getDashboardDataset so the cover endpoints cannot drift from it.
     */
+  private def readableDataset(
+      ctx: DSLContext,
+      did: Integer,
+      requesterUid: Option[Integer]
+  ): (DatasetEntry, AccessLevel) = {
+    val dataset = getDatasetByID(ctx, did)
+    val level = Datasets.levelOf(ctx, did, requesterUid.orNull)
+    if (level < AccessLevel.Read) {
+      throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
+    }
+    (dataset, level)
+  }
+
   private def requireReadAccess(
       ctx: DSLContext,
       did: Integer,
       requesterUid: Option[Integer]
-  ): Dataset = {
-    val dataset = getDatasetByID(ctx, did)
-    if (requesterUid.isEmpty && !dataset.getIsPublic) {
-      throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
-    } else if (requesterUid.exists(uid => !userHasReadAccess(ctx, did, uid))) {
-      throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
-    }
-    dataset
-  }
+  ): DatasetEntry = readableDataset(ctx, did, requesterUid)._1
 
   /**
     * Helper function to get the dataset from DB with additional information including user access privilege and owner email
@@ -303,21 +301,15 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       did: Integer,
       requesterUid: Option[Integer]
   ): DashboardDataset = {
-    val targetDataset = requireReadAccess(ctx, did, requesterUid)
-
-    val userAccessPrivilege = requesterUid
-      .map(uid => getDatasetUserAccessPrivilege(ctx, did, uid))
-      .getOrElse(PrivilegeEnum.READ)
-
-    val isOwner = requesterUid.contains(targetDataset.getOwnerUid)
+    val (targetDataset, level) = readableDataset(ctx, did, requesterUid)
 
     DashboardDataset(
       targetDataset,
-      getOwnerEmail(ctx, did),
-      userAccessPrivilege,
-      isOwner,
-      withLakeFSErrorHandling(s"retrieving the size of dataset '${targetDataset.getName}'") {
-        LakeFSStorageClient.retrieveRepositorySize(targetDataset.getRepositoryName)
+      Datasets.ownerEmailOf(ctx, did),
+      level.privilege,
+      level == AccessLevel.Own,
+      withLakeFSErrorHandling(s"retrieving the size of dataset '${targetDataset.name}'") {
+        LakeFSStorageClient.retrieveRepositorySize(targetDataset.repositoryName)
       },
       contributors = DatasetResource.getContributorsByDid(ctx, did)
     )
@@ -329,51 +321,42 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   @Consumes(Array(MediaType.APPLICATION_JSON))
   def createDataset(
       request: CreateDatasetRequest,
-      @Auth user: SessionUser
+      @Auth user: SessionUser,
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
   ): DashboardDataset = {
 
     withTransaction(context) { ctx =>
       val uid = user.getUid
-      val datasetUserAccessDao: DatasetUserAccessDao = new DatasetUserAccessDao(ctx.configuration())
 
       val datasetName = request.datasetName
-      val datasetDescription = request.datasetDescription
-      val isDatasetPublic = request.isDatasetPublic
-      val isDatasetDownloadable = request.isDatasetDownloadable
 
       validateDatasetName(datasetName)
-      ResourceNaming.requireNameAvailable(ctx, DATASET_RESOURCE, uid, datasetName)
+      ResourceNaming.requireNameAvailable(ctx, Datasets, uid, datasetName, excludingId = None)
 
-      // insert the dataset into the database
-      val dataset = new Dataset()
-      dataset.setName(datasetName)
-      dataset.setDescription(datasetDescription)
-      dataset.setIsPublic(isDatasetPublic)
-      dataset.setIsDownloadable(isDatasetDownloadable)
-      dataset.setOwnerUid(uid)
-
-      // insert record and get created dataset with did
-      val createdDataset = failOnDuplicateDatasetName {
-        ctx
-          .insertInto(DATASET)
-          .set(ctx.newRecord(DATASET, dataset))
-          .returning()
-          .fetchOne()
+      // The dataset's resource row and its own row; its owner is not on its access list. A
+      // conversation the caller may not write in is refused here, before anything is made.
+      val did = failOnDuplicateDatasetName {
+        Datasets.create(
+          ctx,
+          uid,
+          datasetName,
+          request.datasetDescription,
+          request.isDatasetPublic,
+          request.isDatasetDownloadable,
+          Option(conversation)
+        )
       }
 
       // Initialize the repository in LakeFS
-      val repositoryName = s"dataset-${createdDataset.getDid}"
+      val repositoryName = s"dataset-$did"
       try {
-        withLakeFSErrorHandling(s"creating the repository of dataset '${dataset.getName}'") {
+        withLakeFSErrorHandling(s"creating the repository of dataset '$datasetName'") {
           LakeFSStorageClient.initRepo(repositoryName)
         }
       } catch {
         case e: Exception =>
-          // roll back the dataset record so a failed LakeFS init leaves no orphan row
-          ctx
-            .deleteFrom(DATASET)
-            .where(DATASET.DID.eq(createdDataset.getDid))
-            .execute()
+          // take the dataset back so a failed LakeFS init leaves no orphan row
+          Datasets.delete(ctx, did)
           e match {
             case web: WebApplicationException => throw web
             case other =>
@@ -385,23 +368,19 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
 
       // After the LakeFS call so placeholder inserts don't hold user-table locks across it.
       val savedContributors = request.contributors.getOrElse(Nil)
-      DatasetResource.insertContributors(ctx, createdDataset.getDid, savedContributors)
+      DatasetResource.insertContributors(ctx, did, savedContributors)
 
       // update repository name of the created dataset
-      createdDataset.setRepositoryName(repositoryName)
-      createdDataset.update()
-
-      // Insert the requester as the WRITE access user for this dataset
-      val datasetUserAccess = new DatasetUserAccess()
-      datasetUserAccess.setDid(createdDataset.getDid)
-      datasetUserAccess.setUid(uid)
-      datasetUserAccess.setPrivilege(PrivilegeEnum.WRITE)
-      datasetUserAccessDao.insert(datasetUserAccess)
+      ctx
+        .update(DATASET)
+        .set(DATASET.REPOSITORY_NAME, repositoryName)
+        .where(DATASET.DID.eq(did))
+        .execute()
 
       DashboardDataset(
-        createdDataset.into(classOf[Dataset]),
+        getDatasetByID(ctx, did),
         user.getEmail,
-        PrivilegeEnum.WRITE,
+        AccessLevel.Own.privilege,
         isOwner = true,
         0,
         savedContributors
@@ -420,15 +399,15 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   ): DashboardDatasetVersion = {
     val uid = user.getUid
     withTransaction(context) { ctx =>
-      if (!userHasWriteAccess(ctx, did, uid)) {
+      if (Datasets.levelOf(ctx, did, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
 
       ResourceNaming.validateVersionDescription(versionName)
 
       val dataset = getDatasetByID(ctx, did)
-      val datasetName = dataset.getName
-      val repositoryName = dataset.getRepositoryName
+      val datasetName = dataset.name
+      val repositoryName = dataset.repositoryName
 
       // Check if there are any changes in LakeFS before creating a new version
       val diffs = withLakeFSErrorHandling {
@@ -442,18 +421,16 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         )
       }
 
-      // Generate a new version name
-      val versionCount = ctx
-        .selectCount()
-        .from(DATASET_VERSION)
-        .where(DATASET_VERSION.DID.eq(did))
-        .fetchOne(0, classOf[Int])
+      // The version's number within the dataset, which its name starts with. Taking it holds
+      // the dataset's resource row until this transaction ends, so two versions made at once
+      // are numbered, and committed, one after the other.
+      val versionNumber = Versions.next(ctx, did, DATASET_VERSION.DID, DATASET_VERSION.VNO)
 
       val sanitizedVersionName = Option(versionName).filter(_.nonEmpty).getOrElse("")
       val newVersionName = if (sanitizedVersionName.isEmpty) {
-        s"v${versionCount + 1}"
+        s"v$versionNumber"
       } else {
-        s"v${versionCount + 1} - $sanitizedVersionName"
+        s"v$versionNumber - $sanitizedVersionName"
       }
 
       // Before the commit: the commit is outside this transaction, so a name the insert
@@ -486,6 +463,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       // Create a new dataset version entry in the database
       val datasetVersion = new DatasetVersion()
       datasetVersion.setDid(did)
+      datasetVersion.setVno(versionNumber)
       datasetVersion.setCreatorUid(uid)
       datasetVersion.setName(newVersionName)
       datasetVersion.setVersionHash(commit.getId) // Store LakeFS version hash
@@ -507,7 +485,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         LakeFSFileNode
           .fromLakeFSRepositoryCommittedObjects(
             resourceType,
-            Map((getOwnerEmail(ctx, did), datasetName, newVersionName) -> fileNodes)
+            Map((Datasets.ownerEmailOf(ctx, did), datasetName, newVersionName) -> fileNodes)
           )
       )
     }
@@ -519,24 +497,21 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   def deleteDataset(@PathParam("did") did: Integer, @Auth user: SessionUser): Response = {
     val uid = user.getUid
     withTransaction(context) { ctx =>
-      val datasetDao = new DatasetDao(ctx.configuration())
       val dataset = getDatasetByID(ctx, did)
-      if (!userOwnDataset(ctx, dataset.getDid, uid)) {
+      if (Datasets.levelOf(ctx, dataset.did, uid) < AccessLevel.Own) {
         // throw the exception that user has no access to certain dataset
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
-      withLakeFSErrorHandling(s"deleting the repository of dataset '${dataset.getName}'") {
-        LakeFSStorageClient.deleteRepo(dataset.getRepositoryName)
+      withLakeFSErrorHandling(s"deleting the repository of dataset '${dataset.name}'") {
+        LakeFSStorageClient.deleteRepo(dataset.repositoryName)
       }
       // delete the directory on S3
-      if (
-        S3StorageClient.directoryExists(StorageConfig.lakefsBucketName, dataset.getRepositoryName)
-      ) {
-        S3StorageClient.deleteDirectory(StorageConfig.lakefsBucketName, dataset.getRepositoryName)
+      if (S3StorageClient.directoryExists(StorageConfig.lakefsBucketName, dataset.repositoryName)) {
+        S3StorageClient.deleteDirectory(StorageConfig.lakefsBucketName, dataset.repositoryName)
       }
 
-      // delete the dataset from the DB
-      datasetDao.deleteById(dataset.getDid)
+      // delete the dataset from the DB: its resource row, and its own row with it
+      Datasets.delete(ctx, dataset.did)
 
       Response.ok().build()
     }
@@ -553,14 +528,17 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   ): Response = {
     withTransaction(context) { ctx =>
       val uid = sessionUser.getUid
-      val datasetDao = new DatasetDao(ctx.configuration())
       val dataset = getDatasetByID(ctx, modificator.did)
-      if (!userHasWriteAccess(ctx, modificator.did, uid)) {
+      if (Datasets.levelOf(ctx, dataset.did, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
 
-      dataset.setDescription(modificator.description)
-      datasetDao.update(dataset)
+      // A dataset's description is text, and an empty one where none is given.
+      Resources.update(
+        ctx,
+        dataset.did,
+        description = Some(Some(Option(modificator.description).getOrElse("")))
+      )
       Response.ok().build()
     }
   }
@@ -575,7 +553,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       @Auth user: SessionUser
   ): Response = {
     withTransaction(context) { ctx =>
-      if (!userHasWriteAccess(ctx, modificator.did, user.getUid)) {
+      if (Datasets.levelOf(ctx, modificator.did, user.getUid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
 
@@ -604,24 +582,22 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   ): Response = {
     withTransaction(context) { ctx =>
       val uid = sessionUser.getUid
-      val datasetDao = new DatasetDao(ctx.configuration())
       val dataset = getDatasetByID(ctx, modificator.did)
-      if (!userHasWriteAccess(ctx, modificator.did, uid)) {
+      if (Datasets.levelOf(ctx, dataset.did, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
 
       validateDatasetName(modificator.name)
       ResourceNaming.requireNameAvailable(
         ctx,
-        DATASET_RESOURCE,
-        dataset.getOwnerUid,
+        Datasets,
+        dataset.ownerUid,
         modificator.name,
-        excludingId = Some(dataset.getDid)
+        excludingId = Some(dataset.did)
       )
 
-      dataset.setName(modificator.name)
       failOnDuplicateDatasetName {
-        datasetDao.update(dataset)
+        Resources.update(ctx, dataset.did, name = Some(modificator.name))
       }
       Response.ok().build()
     }
@@ -731,14 +707,14 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
     val uid = user.getUid
     // Validated before the getDatasetBy round-trip.
     val operation = ResourceUploadService.multipartOperationOrThrow(operationType)
-    val dataset: Dataset = getDatasetBy(ownerEmail, datasetName)
+    val dataset = getDatasetBy(ownerEmail, datasetName)
 
     operation match {
-      case "list" => listMultipartUploads(dataset.getDid, uid)
+      case "list" => listMultipartUploads(dataset.did, uid)
       case "init" =>
-        initMultipartUpload(dataset.getDid, filePath, fileSizeBytes, partSizeBytes, restart, uid)
-      case "finish" => finishMultipartUpload(dataset.getDid, filePath, uid)
-      case _        => abortMultipartUpload(dataset.getDid, filePath, uid)
+        initMultipartUpload(dataset.did, filePath, fileSizeBytes, partSizeBytes, restart, uid)
+      case "finish" => finishMultipartUpload(dataset.did, filePath, uid)
+      case _        => abortMultipartUpload(dataset.did, filePath, uid)
     }
   }
 
@@ -758,7 +734,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
     val dataset = getDatasetBy(datasetOwnerEmail, datasetName)
     ResourceUploadService.uploadPart(
       ResourceStorage.Dataset,
-      dataset.getDid,
+      dataset.did,
       user.getUid,
       encodedFilePath,
       partNumber,
@@ -775,18 +751,14 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       @Auth sessionUser: SessionUser
   ): Response = {
     withTransaction(context) { ctx =>
-      val datasetDao = new DatasetDao(ctx.configuration())
       val uid = sessionUser.getUid
 
-      if (!userHasWriteAccess(ctx, did, uid)) {
+      if (Datasets.levelOf(ctx, did, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
 
       val existedDataset = getDatasetByID(ctx, did)
-      val newPublicStatus = !existedDataset.getIsPublic
-      existedDataset.setIsPublic(newPublicStatus)
-
-      datasetDao.update(existedDataset)
+      Resources.update(ctx, did, isPublic = Some(!existedDataset.isPublic))
       Response.ok().build()
     }
   }
@@ -799,19 +771,18 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       @Auth sessionUser: SessionUser
   ): Response = {
     withTransaction(context) { ctx =>
-      val datasetDao = new DatasetDao(ctx.configuration())
       val uid = sessionUser.getUid
 
-      if (!userOwnDataset(ctx, did, uid)) {
+      if (Datasets.levelOf(ctx, did, uid) < AccessLevel.Own) {
         throw new ForbiddenException("Only dataset owners can modify download permissions")
       }
 
       val existedDataset = getDatasetByID(ctx, did)
-      val newDownloadableStatus = !existedDataset.getIsDownloadable
-
-      existedDataset.setIsDownloadable(newDownloadableStatus)
-
-      datasetDao.update(existedDataset)
+      ctx
+        .update(DATASET)
+        .set(DATASET.IS_DOWNLOADABLE, java.lang.Boolean.valueOf(!existedDataset.isDownloadable))
+        .where(DATASET.DID.eq(did))
+        .execute()
       Response.ok().build()
     }
   }
@@ -862,7 +833,9 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   }
 
   /**
-    * This method returns a list of DashboardDatasets objects that are accessible by current user.
+    * This method returns a list of DashboardDatasets objects that are accessible by current
+    * user: the datasets the access rule lists for them (theirs, shared with them, made in a
+    * conversation shared with them), and every public one.
     *
     * @param user the session user
     * @return list of user accessible DashboardDataset objects
@@ -875,43 +848,35 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   ): List[DashboardDataset] = {
     val uid = user.getUid
     withTransaction(context)(ctx => {
-      ResourceAccess.listVisible(
-        ctx,
-        DATASET_RESOURCE,
-        uid,
-        classOf[Dataset],
-        (dataset: Dataset) => dataset.getDid
-      )(
-        fromGrant = (dataset, ownerEmail, privilege, isOwner) =>
-          Some(
-            DashboardDataset(
-              isOwner = isOwner,
-              dataset = dataset,
-              accessPrivilege = privilege,
-              ownerEmail = ownerEmail,
-              size = 0
-            )
-          ),
-        fromPublic = (dataset, ownerEmail) =>
-          try {
-            Some(
-              DashboardDataset(
-                isOwner = false,
-                dataset = dataset,
-                accessPrivilege = PrivilegeEnum.READ,
-                ownerEmail = ownerEmail,
-                size = LakeFSStorageClient.retrieveRepositorySize(dataset.getRepositoryName)
+      ResourceSharing
+        .reached(ctx, Datasets, uid, withPublic = true)
+        .flatMap { reached =>
+          val dataset = Datasets.entryIn(reached.row)
+          val listed = DashboardDataset(
+            isOwner = reached.level == AccessLevel.Own,
+            dataset = dataset,
+            accessPrivilege = reached.level.privilege,
+            ownerEmail = reached.ownerEmail,
+            size = 0
+          )
+          if (reached.shared) Some(listed)
+          else
+            // A dataset the user sees only because it is public is listed with its size, and
+            // left out when LakeFS cannot size it.
+            try {
+              Some(
+                listed
+                  .copy(size = LakeFSStorageClient.retrieveRepositorySize(dataset.repositoryName))
               )
-            )
-          } catch {
-            case e: io.lakefs.clients.sdk.ApiException =>
-              logger.error(
-                s"LakeFS ApiException for dataset repository '${dataset.getRepositoryName}': ${e.getMessage}",
-                e
-              )
-              None
-          }
-      )
+            } catch {
+              case e: io.lakefs.clients.sdk.ApiException =>
+                logger.error(
+                  s"LakeFS ApiException for dataset repository '${dataset.repositoryName}': ${e.getMessage}",
+                  e
+                )
+                None
+            }
+        }
     })
   }
 
@@ -925,10 +890,10 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
     val uid = user.getUid
     withTransaction(context)(ctx => {
       val dataset = getDatasetByID(ctx, did)
-      if (!userHasReadAccess(ctx, dataset.getDid, uid)) {
+      if (Datasets.levelOf(ctx, dataset.did, uid) < AccessLevel.Read) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
-      fetchDatasetVersions(ctx, dataset.getDid)
+      fetchDatasetVersions(ctx, dataset.did)
     })
   }
 
@@ -939,7 +904,8 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       @PathParam("name") did: Integer
   ): List[DatasetVersion] = {
     withTransaction(context)(ctx => {
-      if (!isDatasetPublic(ctx, did)) {
+      // The caller is not signed in: nobody, to the access rule, who reads what is public.
+      if (Datasets.levelOf(ctx, did, null) < AccessLevel.Read) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
       fetchDatasetVersions(ctx, did)
@@ -955,7 +921,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   ): DashboardDatasetVersion = {
     val uid = user.getUid
     withTransaction(context)(ctx => {
-      if (!userHasReadAccess(ctx, did, uid)) {
+      if (Datasets.levelOf(ctx, did, uid) < AccessLevel.Read) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
       val dataset = getDatasetByID(ctx, did)
@@ -968,10 +934,10 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         ResourceUploadService
           .versionRootFileNodes(
             resourceType,
-            getOwnerEmail(ctx, did),
-            dataset.getName,
+            Datasets.ownerEmailOf(ctx, did),
+            dataset.name,
             latestVersion.getName,
-            dataset.getRepositoryName,
+            dataset.repositoryName,
             latestVersion.getVersionHash
           )
           ._1
@@ -996,14 +962,15 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
 
       // Check read access and download permission
       val uid = user.getUid
-      if (!userHasReadAccess(ctx, did, uid)) {
+      val level = Datasets.levelOf(ctx, did, uid)
+      if (level < AccessLevel.Read) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
 
       // Retrieve dataset and check download permission
       val dataset = getDatasetByID(ctx, did)
       // Non-owners can download if dataset is downloadable and they have read access
-      if (!userOwnDataset(ctx, did, uid) && !dataset.getIsDownloadable) {
+      if (level < AccessLevel.Own && !dataset.isDownloadable) {
         throw new ForbiddenException("Dataset download is not allowed")
       }
 
@@ -1019,9 +986,9 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       }
 
       ResourceUploadService.versionZipResponse(
-        dataset.getRepositoryName,
+        dataset.repositoryName,
         datasetVersion.getVersionHash,
-        dataset.getName,
+        dataset.name,
         datasetVersion.getName
       )
     }
@@ -1078,17 +1045,15 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/user-dataset-owners")
   def retrieveOwners(@Auth user: SessionUser): util.List[String] =
-    withTransaction(context)(ctx =>
-      ResourceAccess.ownerEmailsVisibleTo(ctx, DATASET_RESOURCE, user.getUid)
-    )
+    withTransaction(context)(ctx => ResourceSharing.ownerEmails(ctx, Datasets, user.getUid))
 
   /** @see [[ResourceNaming.validateName]] */
   private def validateDatasetName(name: String): Unit =
-    ResourceNaming.validateName(DATASET_RESOURCE.label, name)
+    ResourceNaming.validateName(Datasets.label, name)
 
   /** @see [[ResourceNaming.failOnDuplicateName]] */
   private[resource] def failOnDuplicateDatasetName[T](op: => T): T =
-    ResourceNaming.failOnDuplicateName(DATASET_RESOURCE.label)(op)
+    ResourceNaming.failOnDuplicateName(Datasets.label)(op)
 
   private def fetchDatasetVersions(ctx: DSLContext, did: Integer): List[DatasetVersion] = {
     ctx
@@ -1111,9 +1076,9 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
     val (nodes, size) = ResourceUploadService.versionRootFileNodes(
       resourceType,
       dataset.ownerEmail,
-      dataset.dataset.getName,
+      dataset.dataset.name,
       datasetVersion.getName,
-      dataset.dataset.getRepositoryName,
+      dataset.dataset.repositoryName,
       datasetVersion.getVersionHash
     )
     DatasetVersionRootFileNodesResponse(nodes, size)
@@ -1121,20 +1086,10 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
 
   // === Multipart helpers ===
 
-  private def getDatasetBy(ownerEmail: String, datasetName: String) = {
-    val dataset = context
-      .select(DATASET.fields: _*)
-      .from(DATASET)
-      .leftJoin(USER)
-      .on(USER.UID.eq(DATASET.OWNER_UID))
-      .where(USER.EMAIL.eq(ownerEmail))
-      .and(DATASET.NAME.eq(datasetName))
-      .fetchOneInto(classOf[Dataset])
-    if (dataset == null) {
-      throw new BadRequestException("Dataset not found")
-    }
-    dataset
-  }
+  private def getDatasetBy(ownerEmail: String, datasetName: String): DatasetEntry =
+    Datasets
+      .find(context, ownerEmail, datasetName)
+      .getOrElse(throw new BadRequestException("Dataset not found"))
 
   /**
     * Updates the cover image for a dataset.
@@ -1158,7 +1113,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
     withTransaction(context) { ctx =>
       val uid = sessionUser.getUid
       val dataset = getDatasetByID(ctx, did)
-      if (!userHasWriteAccess(ctx, did, uid)) {
+      if (Datasets.levelOf(ctx, did, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
 
@@ -1167,14 +1122,17 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
 
       val document = CoverImageUtils.openCoverOrBadRequest(
         resourceType,
-        getOwnerEmail(ctx, did),
-        dataset.getName,
+        Datasets.ownerEmailOf(ctx, did),
+        dataset.name,
         normalized
       )
       CoverImageUtils.requireWithinSizeLimit(CoverImageUtils.fileSizeOf(document, normalized))
 
-      dataset.setCoverImage(normalized)
-      new DatasetDao(ctx.configuration()).update(dataset)
+      ctx
+        .update(DATASET)
+        .set(DATASET.COVER_IMAGE, normalized)
+        .where(DATASET.DID.eq(did))
+        .execute()
       Response.ok(Map("coverImage" -> normalized)).build()
     }
   }
@@ -1196,12 +1154,12 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
     withTransaction(context) { ctx =>
       val dataset = requireReadAccess(ctx, did, sessionUser.toScala.map(_.getUid))
 
-      val coverImage = Option(dataset.getCoverImage).getOrElse(
+      val coverImage = Option(dataset.coverImage).getOrElse(
         throw new NotFoundException("No cover image")
       )
 
       val document = CoverImageUtils
-        .openCover(resourceType, getOwnerEmail(ctx, did), dataset.getName, coverImage)
+        .openCover(resourceType, Datasets.ownerEmailOf(ctx, did), dataset.name, coverImage)
         .getOrElse(throw new NotFoundException("No cover image"))
 
       Response
@@ -1226,12 +1184,12 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
     withTransaction(context) { ctx =>
       val dataset = requireReadAccess(ctx, did, sessionUser.toScala.map(_.getUid))
 
-      Option(dataset.getCoverImage) match {
+      Option(dataset.coverImage) match {
         case None =>
           Response.ok(Map("url" -> null)).build()
         case Some(coverImage) =>
           val url = CoverImageUtils
-            .openCover(resourceType, getOwnerEmail(ctx, did), dataset.getName, coverImage)
+            .openCover(resourceType, Datasets.ownerEmailOf(ctx, did), dataset.name, coverImage)
             .map(CoverImageUtils.presignedUrl(_, coverImage))
           Response.ok(Map("url" -> url.orNull)).build()
       }

@@ -93,6 +93,192 @@ class FulltextSearchQueryUtilsSpec extends AnyFlatSpec with Matchers with Before
     sql should include("hello & world")
   }
 
+  // -- getFullTextSearchFilterAcross ------------------------------------------
+
+  private val nameField: Field[String] = JDSL.field("name", classOf[String])
+  private val descriptionField: Field[String] = JDSL.field("description", classOf[String])
+  private val contentField: Field[String] = JDSL.field("content", classOf[String])
+
+  // A workflow's columns as its two indexes hold them: the name and the description of its
+  // resource row in one, its own content in the other.
+  private val nameAndDescription = "COALESCE(name, '') || ' ' || COALESCE(description, '')"
+  private val content = "COALESCE(content, '')"
+  // The id of the row a search is about, and the id that it is in the table of each index.
+  private val rowId: Field[Integer] = JDSL.field("wid", classOf[Integer])
+  private val resourceIndex = FulltextSearchQueryUtils.IndexedColumns(
+    JDSL.table("resource"),
+    JDSL.field("rid", classOf[Integer]),
+    List(nameField, descriptionField)
+  )
+  private val workflowIndex = FulltextSearchQueryUtils.IndexedColumns(
+    JDSL.table("workflow"),
+    JDSL.field("wid", classOf[Integer]),
+    List(contentField)
+  )
+  private val twoGroups = Seq(resourceIndex, workflowIndex)
+
+  /** One term asked of the columns of one index, as PGroonga is asked it: for the rows that hold it. */
+  private def askedOf(index: FulltextSearchQueryUtils.IndexedColumns, term: String): Condition = {
+    val columns = if (index eq resourceIndex) nameAndDescription else content
+    rowId.in(
+      JDSL
+        .select(index.key)
+        .from(index.table)
+        .where(
+          JDSL.condition(
+            s"($columns) &@~ pgroonga_condition(?, fuzzy_max_distance_ratio => 0.34)",
+            term
+          )
+        )
+    )
+  }
+
+  /** One term found in either of `twoGroups`. */
+  private def found(term: String): Condition =
+    askedOf(resourceIndex, term).or(askedOf(workflowIndex, term))
+
+  private def occurrences(sql: String, part: String): Int =
+    sql.sliding(part.length).count(_ == part)
+
+  "getFullTextSearchFilterAcross" should "return noCondition without a column or without a keyword" in {
+    FulltextSearchQueryUtils.usePgroonga = true
+    val nothing = sqlOf(JDSL.noCondition())
+    sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilterAcross(Seq("anything"), rowId, Seq.empty)
+    ) shouldBe nothing
+    sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilterAcross(
+        Seq("anything"),
+        rowId,
+        Seq(resourceIndex.copy(columns = Nil), workflowIndex.copy(columns = Nil))
+      )
+    ) shouldBe nothing
+    sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilterAcross(Seq("", "  \t"), rowId, twoGroups)
+    ) shouldBe nothing
+  }
+
+  it should "be getFullTextSearchFilter over the columns when one group holds them all" in {
+    FulltextSearchQueryUtils.usePgroonga = true
+    val keywords = Seq("alpha", "beta")
+    val oneExpression = sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilter(keywords, List(nameField, descriptionField))
+    )
+    sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilterAcross(keywords, rowId, Seq(resourceIndex))
+    ) shouldBe oneExpression
+    // A group with no column is no group, so this is one group too.
+    sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilterAcross(
+        keywords,
+        rowId,
+        Seq(workflowIndex.copy(columns = Nil), resourceIndex)
+      )
+    ) shouldBe oneExpression
+    // The whole query in one expression, which is what its one index answers.
+    occurrences(oneExpression, "pgroonga_condition(") shouldBe 1
+    oneExpression should include(s"($nameAndDescription) &@~ pgroonga_condition('alpha beta'")
+  }
+
+  it should "be getFullTextSearchFilter over all the columns when PGroonga is off, however many groups hold them" in {
+    // The embedded database of the tests has no index to match, so one expression over every
+    // column asks what the indexed form asks.
+    FulltextSearchQueryUtils.usePgroonga = false
+    val keywords = Seq("hello world", "goodbye")
+    val sql =
+      sqlOf(FulltextSearchQueryUtils.getFullTextSearchFilterAcross(keywords, rowId, twoGroups))
+    sql shouldBe sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilter(
+        keywords,
+        List(nameField, descriptionField, contentField)
+      )
+    )
+    sql should include(s"to_tsvector('english', $nameAndDescription || ' ' || $content)")
+    sql should include("hello & world")
+    sql should not include "pgroonga_condition"
+  }
+
+  it should "ask a term of each group in an expression of its own, and find it in any of them" in {
+    FulltextSearchQueryUtils.usePgroonga = true
+    val sql =
+      sqlOf(FulltextSearchQueryUtils.getFullTextSearchFilterAcross(Seq("alpha"), rowId, twoGroups))
+    sql shouldBe sqlOf(found("alpha"))
+    sql should include(
+      s"($nameAndDescription) &@~ pgroonga_condition('alpha', fuzzy_max_distance_ratio => 0.34)"
+    )
+    sql should include(
+      s"($content) &@~ pgroonga_condition('alpha', fuzzy_max_distance_ratio => 0.34)"
+    )
+    occurrences(sql, " or ") shouldBe 1
+    // Each index is asked for the ids of the rows that hold the term.
+    sql should include("wid in (select rid from resource where")
+    sql should include("wid in (select wid from workflow where")
+    // No expression spans the two groups: one that did would match neither index.
+    sql should not include s"COALESCE(description, '') || ' ' || $content"
+  }
+
+  it should "require every term, whichever group each is found in" in {
+    FulltextSearchQueryUtils.usePgroonga = true
+    // Two keywords and three terms: a keyword of several words is several terms.
+    val sql = sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilterAcross(
+        Seq("alpha", " beta  gamma "),
+        rowId,
+        twoGroups
+      )
+    )
+    // Each term is found in one group or the other, and all three are.
+    Seq("alpha", "beta", "gamma").foreach(term => sql should include(sqlOf(found(term))))
+    occurrences(sql, "pgroonga_condition(") shouldBe 6
+    occurrences(sql, " or ") shouldBe 3
+    occurrences(sql, " and ") shouldBe 2
+  }
+
+  it should "find either of the alternatives a literal OR parts, and not search for the OR" in {
+    FulltextSearchQueryUtils.usePgroonga = true
+    val sql = sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilterAcross(
+        Seq("alpha OR beta gamma"),
+        rowId,
+        twoGroups
+      )
+    )
+    // `beta gamma` is one alternative: both terms, as a unit, in either order.
+    sql should (include(sqlOf(found("beta").and(found("gamma")))) or
+      include(sqlOf(found("gamma").and(found("beta")))))
+    // `alpha` is the other, found in either group.
+    sql should include(sqlOf(askedOf(resourceIndex, "alpha")))
+    sql should include(sqlOf(askedOf(workflowIndex, "alpha")))
+    occurrences(sql, "pgroonga_condition(") shouldBe 6
+    occurrences(sql, " and ") shouldBe 1
+    // One `or` between the two groups for each of the three terms, and one between the alternatives.
+    occurrences(sql, " or ") shouldBe 4
+    sql should not include "pgroonga_condition('OR'"
+  }
+
+  it should "part nothing with an OR that has no term on one side" in {
+    FulltextSearchQueryUtils.usePgroonga = true
+    val alpha = sqlOf(found("alpha"))
+    Seq("OR alpha", "alpha OR", "alpha OR OR").foreach { keyword =>
+      sqlOf(
+        FulltextSearchQueryUtils.getFullTextSearchFilterAcross(Seq(keyword), rowId, twoGroups)
+      ) shouldBe alpha
+    }
+    // An OR with nothing on either side is a word to find, and never a search that finds everything.
+    sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilterAcross(Seq("OR"), rowId, twoGroups)
+    ) shouldBe sqlOf(found("OR"))
+  }
+
+  it should "hand each term to PGroonga as a value, not as a piece of the statement" in {
+    FulltextSearchQueryUtils.usePgroonga = true
+    val sql = sqlOf(
+      FulltextSearchQueryUtils.getFullTextSearchFilterAcross(Seq("o'brien"), rowId, twoGroups)
+    )
+    // The quote is escaped as the quote of a literal, so the term cannot end the literal it is in.
+    occurrences(sql, "pgroonga_condition('o''brien', fuzzy_max_distance_ratio => 0.34)") shouldBe 2
+  }
+
   // -- getContainsFilter ------------------------------------------------------
 
   "getContainsFilter" should "OR together field-equality checks for each unique value" in {

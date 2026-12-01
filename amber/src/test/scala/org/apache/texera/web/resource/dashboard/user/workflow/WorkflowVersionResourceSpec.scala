@@ -21,23 +21,11 @@ package org.apache.texera.web.resource.dashboard.user.workflow
 
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables
-import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, PrivilegeEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowDao,
-  WorkflowOfUserDao,
-  WorkflowUserAccessDao,
-  WorkflowVersionDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowOfUser,
-  WorkflowUserAccess,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.enums.DefaultViewEnum
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowDao, WorkflowVersionDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, Workflow, WorkflowVersion}
 import org.jooq.impl.DSL
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -62,14 +50,13 @@ class WorkflowVersionResourceSpec
   private val ownerUid = 4000 + scala.util.Random.nextInt(1000)
   private val strangerUid = 6000 + scala.util.Random.nextInt(1000)
 
+  /** The test workflow's own row: its content and its default view, as the tests change them. */
   private var testWorkflow: Workflow = _
   private var owner: User = _
   private var stranger: User = _
   private var workflowDao: WorkflowDao = _
   private var workflowVersionDao: WorkflowVersionDao = _
   private var userDao: UserDao = _
-  private var workflowOfUserDao: WorkflowOfUserDao = _
-  private var workflowUserAccessDao: WorkflowUserAccessDao = _
   private var resource: WorkflowVersionResource = _
 
   private val capturedVersions = ArrayBuffer.empty[Integer]
@@ -82,18 +69,7 @@ class WorkflowVersionResourceSpec
     workflowDao = new WorkflowDao(getDSLContext.configuration())
     workflowVersionDao = new WorkflowVersionDao(getDSLContext.configuration())
     userDao = new UserDao(getDSLContext.configuration())
-    workflowOfUserDao = new WorkflowOfUserDao(getDSLContext.configuration())
-    workflowUserAccessDao = new WorkflowUserAccessDao(getDSLContext.configuration())
     resource = new WorkflowVersionResource()
-
-    testWorkflow = new Workflow
-    testWorkflow.setWid(Integer.valueOf(testWorkflowWid))
-    testWorkflow.setName("test_workflow_" + UUID.randomUUID().toString.substring(0, 8))
-    testWorkflow.setContent(createWorkflowContent("initial"))
-    testWorkflow.setDescription("test description")
-    testWorkflow.setIsPublic(false)
-    testWorkflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    testWorkflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
 
     owner = makeUser(ownerUid, "wfv_owner")
     stranger = makeUser(strangerUid, "wfv_stranger")
@@ -101,13 +77,16 @@ class WorkflowVersionResourceSpec
     cleanupTestData()
     userDao.insert(owner)
     userDao.insert(stranger)
-    workflowDao.insert(testWorkflow)
-
-    val ownership = new WorkflowOfUser
-    ownership.setUid(Integer.valueOf(ownerUid))
-    ownership.setWid(Integer.valueOf(testWorkflowWid))
-    workflowOfUserDao.insert(ownership)
-    grantAccess(ownerUid, PrivilegeEnum.WRITE)
+    // A private workflow that the owner owns, with no version yet.
+    ResourceFixtures.workflow(
+      getDSLContext,
+      Integer.valueOf(ownerUid),
+      name = "test_workflow_" + UUID.randomUUID().toString.substring(0, 8),
+      content = createWorkflowContent("initial"),
+      description = "test description",
+      wid = Integer.valueOf(testWorkflowWid)
+    )
+    testWorkflow = workflowDao.fetchOneByWid(Integer.valueOf(testWorkflowWid))
 
     capturedVersions.clear()
   }
@@ -119,31 +98,18 @@ class WorkflowVersionResourceSpec
   private def cleanupTestData(): Unit = {
     val ctx = getDSLContext
     // Purge the fixed test workflow plus anything our test users came to own
-    // (cloneVersion creates a fresh workflow), children before parents so the
-    // user rows can be removed without violating foreign keys.
-    val wids = (ctx
-      .select(Tables.WORKFLOW_OF_USER.WID)
-      .from(Tables.WORKFLOW_OF_USER)
+    // (cloneVersion creates a fresh workflow). A workflow's own row, its versions and its
+    // access list go with its resource row, so the user rows can then be removed.
+    ctx
+      .deleteFrom(Tables.RESOURCE)
       .where(
-        Tables.WORKFLOW_OF_USER.UID.in(Integer.valueOf(ownerUid), Integer.valueOf(strangerUid))
+        Tables.RESOURCE.RID
+          .eq(Integer.valueOf(testWorkflowWid))
+          .or(
+            Tables.RESOURCE.OWNER_UID.in(Integer.valueOf(ownerUid), Integer.valueOf(strangerUid))
+          )
       )
-      .fetchInto(classOf[Integer])
-      .asScala
-      .toSet + Integer.valueOf(testWorkflowWid)).toList
-
-    ctx
-      .deleteFrom(Tables.WORKFLOW_VERSION)
-      .where(Tables.WORKFLOW_VERSION.WID.in(wids: _*))
       .execute()
-    ctx
-      .deleteFrom(Tables.WORKFLOW_USER_ACCESS)
-      .where(Tables.WORKFLOW_USER_ACCESS.WID.in(wids: _*))
-      .execute()
-    ctx
-      .deleteFrom(Tables.WORKFLOW_OF_USER)
-      .where(Tables.WORKFLOW_OF_USER.WID.in(wids: _*))
-      .execute()
-    ctx.deleteFrom(Tables.WORKFLOW).where(Tables.WORKFLOW.WID.in(wids: _*)).execute()
     ctx
       .deleteFrom(Tables.USER)
       .where(Tables.USER.UID.in(Integer.valueOf(ownerUid), Integer.valueOf(strangerUid)))
@@ -160,14 +126,6 @@ class WorkflowVersionResourceSpec
     user.setName(name)
     user.setEmail(s"$name@test.com")
     user
-  }
-
-  private def grantAccess(uid: Int, privilege: PrivilegeEnum): Unit = {
-    val access = new WorkflowUserAccess
-    access.setUid(Integer.valueOf(uid))
-    access.setWid(Integer.valueOf(testWorkflowWid))
-    access.setPrivilege(privilege)
-    workflowUserAccessDao.insert(access)
   }
 
   private def session(user: User): SessionUser = new SessionUser(user)
@@ -200,15 +158,17 @@ class WorkflowVersionResourceSpec
     com.flipkart.zjsonpatch.JsonDiff.asJson(before, after).toString
   }
 
-  private def seedVersion(content: String, minutesAgo: Int): Unit = {
-    val version = new WorkflowVersion
-    version.setWid(Integer.valueOf(testWorkflowWid))
-    version.setContent(content)
-    version.setCreationTime(
+  private def seedVersion(content: String, minutesAgo: Int): Unit =
+    ResourceFixtures.workflowVersion(
+      getDSLContext,
+      Integer.valueOf(testWorkflowWid),
+      content,
       new Timestamp(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(minutesAgo))
     )
-    workflowVersionDao.insert(version)
-  }
+
+  /** The test workflow as the endpoints read it: its own row with its resource row. */
+  private def storedWorkflow(): WorkflowEntry =
+    Workflows.find(Integer.valueOf(testWorkflowWid)).get
 
   /** The vids of the test workflow's versions, ascending (creation order). */
   private def versionVids(): List[Integer] = {
@@ -230,13 +190,7 @@ class WorkflowVersionResourceSpec
       val newContent = s"version_$i"
       val diffContent = createVersionDiff(currentContent, newContent)
 
-      val version = new WorkflowVersion
-      version.setWid(testWorkflow.getWid)
-      version.setContent(diffContent)
-      version.setCreationTime(
-        new Timestamp(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(10 - i))
-      )
-      workflowVersionDao.insert(version)
+      seedVersion(diffContent, minutesAgo = 10 - i)
 
       currentContent = newContent
     }
@@ -271,11 +225,11 @@ class WorkflowVersionResourceSpec
     capturedVersions.clear()
     versions.foreach(v => capturedVersions.append(v.getVid))
 
-    val workflowFromDb = workflowDao.fetchOneByWid(testWorkflow.getWid)
+    val workflowFromDb = storedWorkflow()
 
     val workflowVersionDirect = WorkflowVersionResource.applyPatch(versions, workflowFromDb)
     val directVersionContent =
-      objectMapper.readTree(workflowVersionDirect.getContent).get("value").asText()
+      objectMapper.readTree(workflowVersionDirect.content).get("value").asText()
 
     assert(
       directVersionContent === s"version_$midVersionId",
@@ -287,7 +241,7 @@ class WorkflowVersionResourceSpec
       midVersionId,
       getDSLContext
     )
-    val currentWorkflowForCombined = workflowDao.fetchOneByWid(testWorkflow.getWid)
+    val currentWorkflowForCombined = storedWorkflow()
     val workflowVersion =
       WorkflowVersionResource.applyPatch(combinedVersions, currentWorkflowForCombined)
 
@@ -304,7 +258,7 @@ class WorkflowVersionResourceSpec
       )
     }
 
-    val midVersionContent = objectMapper.readTree(workflowVersion.getContent).get("value").asText()
+    val midVersionContent = objectMapper.readTree(workflowVersion.content).get("value").asText()
     assert(
       midVersionContent === s"version_$midVersionId",
       s"Workflow content should be 'version_$midVersionId' but was '$midVersionContent'"
@@ -312,9 +266,8 @@ class WorkflowVersionResourceSpec
   }
 
   it should "reconstruct an older content by applying a stored delta (applyPatch, no DB)" in {
-    val base = new Workflow
-    base.setWid(Integer.valueOf(testWorkflowWid))
-    base.setContent(createWorkflowContent("new"))
+    val base =
+      WorkflowEntry(wid = Integer.valueOf(testWorkflowWid), content = createWorkflowContent("new"))
 
     val delta = new WorkflowVersion
     // a delta that turns "new" back into "old"
@@ -323,7 +276,9 @@ class WorkflowVersionResourceSpec
 
     val result = WorkflowVersionResource.applyPatch(List(delta), base)
 
-    objectMapper.readTree(result.getContent).get("value").asText() shouldBe "old"
+    objectMapper.readTree(result.content).get("value").asText() shouldBe "old"
+    // The workflow it was applied to is as it was: the older content is a copy.
+    objectMapper.readTree(base.content).get("value").asText() shouldBe "new"
   }
 
   "isSnapshotInRangeUnimportant" should "return true when the bounds are equal" in {
@@ -361,6 +316,10 @@ class WorkflowVersionResourceSpec
     fetched should not be null
     fetched.getWid shouldBe Integer.valueOf(testWorkflowWid)
     fetched.getContent shouldBe "[]"
+    // It is the workflow's first version, and the next one is its second.
+    fetched.getVno shouldBe Integer.valueOf(1)
+    WorkflowVersionResource.insertNewVersion(testWorkflowWid, "[]").getVno shouldBe
+      Integer.valueOf(2)
   }
 
   "getLatestVersion" should "return the highest vid when versions exist" in {
@@ -381,20 +340,33 @@ class WorkflowVersionResourceSpec
   }
 
   "insertVersion" should "always create a version for a new workflow" in {
-    WorkflowVersionResource.insertVersion(testWorkflow, insertingNewWorkflow = true)
+    WorkflowVersionResource.insertVersion(
+      getDSLContext,
+      testWorkflow.getWid,
+      testWorkflow.getContent,
+      previous = None
+    )
     versionCount() shouldBe 1
   }
 
   it should "create a version only when the content actually changed" in {
+    val stored = storedWorkflow().content
     // unchanged: the passed content equals what is already stored -> empty patch -> no version
-    WorkflowVersionResource.insertVersion(testWorkflow, insertingNewWorkflow = false)
+    WorkflowVersionResource.insertVersion(
+      getDSLContext,
+      testWorkflow.getWid,
+      testWorkflow.getContent,
+      previous = Some(stored)
+    )
     versionCount() shouldBe 0
 
     // changed: a different content produces a non-empty patch -> one version
-    val edited = new Workflow
-    edited.setWid(Integer.valueOf(testWorkflowWid))
-    edited.setContent(createWorkflowContent("changed"))
-    WorkflowVersionResource.insertVersion(edited, insertingNewWorkflow = false)
+    WorkflowVersionResource.insertVersion(
+      getDSLContext,
+      testWorkflow.getWid,
+      createWorkflowContent("changed"),
+      previous = Some(stored)
+    )
     versionCount() shouldBe 1
   }
 
@@ -422,7 +394,7 @@ class WorkflowVersionResourceSpec
 
     val result = resource.retrieveWorkflowVersion(testWorkflowWid, version.getVid, session(owner))
 
-    result.getContent shouldBe testWorkflow.getContent
+    result.content shouldBe testWorkflow.getContent
   }
 
   it should "throw ForbiddenException for a user without read access" in {
@@ -450,9 +422,9 @@ class WorkflowVersionResourceSpec
 
     newWid should not be null
     newWid should not be Integer.valueOf(testWorkflowWid)
-    val cloned = workflowDao.fetchOneByWid(newWid)
-    cloned should not be null
-    cloned.getName should include("_copy")
+    val cloned = Workflows.find(newWid)
+    cloned should not be empty
+    cloned.get.name should include("_copy")
   }
 
   it should "inherit the source workflow's default view" in {

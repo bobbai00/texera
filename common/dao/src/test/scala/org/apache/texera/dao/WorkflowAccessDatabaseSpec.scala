@@ -21,18 +21,14 @@ package org.apache.texera.dao
 
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{WorkflowOfUserDao, WorkflowUserAccessDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  Workflow,
-  WorkflowOfUser,
-  WorkflowUserAccess
-}
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
-import java.sql.Timestamp
-
+/**
+  * A workflow with its owner, a user it is shared with at WRITE and one at READ, for the specs
+  * of who may do what with a workflow.
+  */
 abstract class WorkflowAccessDatabaseSpec(withTargetUser: Boolean)
     extends AnyFlatSpec
     with BeforeAndAfterAll
@@ -46,16 +42,8 @@ abstract class WorkflowAccessDatabaseSpec(withTargetUser: Boolean)
   protected val testWorkflowWid = 5000 + scala.util.Random.nextInt(1000)
   protected val newGranteeUid = 6000 + scala.util.Random.nextInt(1000)
 
-  protected var workflowOfUserDao: WorkflowOfUserDao = _
-  protected var workflowUserAccessDao: WorkflowUserAccessDao = _
-
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
-  }
-
-  override protected def beforeEach(): Unit = {
-    workflowOfUserDao = new WorkflowOfUserDao(getDSLContext.configuration())
-    workflowUserAccessDao = new WorkflowUserAccessDao(getDSLContext.configuration())
   }
 
   protected def newUser(uid: Int, name: String, email: String): User = {
@@ -66,25 +54,17 @@ abstract class WorkflowAccessDatabaseSpec(withTargetUser: Boolean)
     user
   }
 
-  protected def newWorkflow(): Workflow = {
-    val workflow = new Workflow
-    workflow.setWid(testWorkflowWid)
-    workflow.setName("test_workflow")
-    workflow.setContent("{}")
-    workflow.setDescription("test description")
-    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
-    workflow
-  }
-
-  protected def seedOwnerAndGrantees(): Unit = {
-    workflowOfUserDao.insert(new WorkflowOfUser(ownerUid, testWorkflowWid))
-    workflowUserAccessDao.insert(
-      new WorkflowUserAccess(userWithWriteUid, testWorkflowWid, PrivilegeEnum.WRITE)
+  /** The workflow, owned by `ownerUid` and shared with the two grantees. Its users must exist. */
+  protected def seedWorkflowWithOwnerAndGrantees(): Unit = {
+    ResourceFixtures.workflow(
+      getDSLContext,
+      ownerUid,
+      name = "test_workflow",
+      description = "test description",
+      wid = testWorkflowWid
     )
-    workflowUserAccessDao.insert(
-      new WorkflowUserAccess(userWithReadUid, testWorkflowWid, PrivilegeEnum.READ)
-    )
+    ResourceFixtures.share(getDSLContext, testWorkflowWid, userWithWriteUid, PrivilegeEnum.WRITE)
+    ResourceFixtures.share(getDSLContext, testWorkflowWid, userWithReadUid, PrivilegeEnum.READ)
   }
 
   override protected def afterEach(): Unit = {
@@ -92,19 +72,10 @@ abstract class WorkflowAccessDatabaseSpec(withTargetUser: Boolean)
   }
 
   protected def cleanupTestData(): Unit = {
+    // The workflow's own row and its access list go with its resource row.
     getDSLContext
-      .deleteFrom(WORKFLOW_USER_ACCESS)
-      .where(WORKFLOW_USER_ACCESS.WID.eq(testWorkflowWid))
-      .execute()
-
-    getDSLContext
-      .deleteFrom(WORKFLOW_OF_USER)
-      .where(WORKFLOW_OF_USER.WID.eq(testWorkflowWid))
-      .execute()
-
-    getDSLContext
-      .deleteFrom(WORKFLOW)
-      .where(WORKFLOW.WID.eq(testWorkflowWid))
+      .deleteFrom(RESOURCE)
+      .where(RESOURCE.RID.eq(testWorkflowWid))
       .execute()
 
     val userIds = Seq(ownerUid, userWithWriteUid, userWithReadUid) ++
