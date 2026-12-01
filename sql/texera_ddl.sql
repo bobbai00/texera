@@ -80,6 +80,7 @@ DROP TABLE IF EXISTS virtual_environments CASCADE;
 DROP TABLE IF EXISTS conversation_reads CASCADE;
 DROP TABLE IF EXISTS message CASCADE;
 DROP TABLE IF EXISTS conversation CASCADE;
+DROP TABLE IF EXISTS external_resource CASCADE;
 DROP TABLE IF EXISTS resource_access CASCADE;
 DROP TABLE IF EXISTS resource CASCADE;
 
@@ -108,7 +109,11 @@ CREATE TYPE output_mode_enum AS ENUM ('SET_SNAPSHOT', 'SET_DELTA', 'SINGLE_SNAPS
 -- table and lets a list span kinds.
 DROP TYPE IF EXISTS resource_kind_enum CASCADE;
 CREATE TYPE resource_kind_enum AS ENUM
-    ('WORKFLOW', 'DATASET', 'MODEL', 'COMPUTING_UNIT', 'WAREHOUSE', 'ENVIRONMENT', 'EXECUTION', 'CONVERSATION');
+    ('WORKFLOW', 'DATASET', 'MODEL', 'COMPUTING_UNIT', 'WAREHOUSE', 'ENVIRONMENT', 'EXECUTION', 'CONVERSATION',
+     'EXTERNAL_RESOURCE');
+-- Where an external resource is kept.
+DROP TYPE IF EXISTS external_provider_enum CASCADE;
+CREATE TYPE external_provider_enum AS ENUM ('GITHUB');
 
 -- ============================================
 -- 5. Create tables
@@ -328,6 +333,26 @@ CREATE TABLE IF NOT EXISTS conversation_reads
     PRIMARY KEY (cid, rid, vno),
     FOREIGN KEY (cid) REFERENCES conversation(cid) ON DELETE CASCADE,
     FOREIGN KEY (rid) REFERENCES resource(rid) ON DELETE CASCADE
+);
+
+-- external_resource
+-- Something kept outside Texera that Texera refers to at one revision, for now a public
+-- repository on GitHub: a resource of the kind EXTERNAL_RESOURCE (rid is its rid). Its name and
+-- description are in its resource row, as the provider gave them when it was added.
+--   url       the address a person opens: https://github.com/<owner>/<repository>
+--   revision  the commit it is pinned at; whatever Texera reads of it is read there
+--   ref       the branch or tag whose head the revision was when it was added
+--   files     the files at the revision, in the order of their paths: [{"path": ..., "size": ...}]
+--   truncated whether the provider listed fewer files than the revision holds
+CREATE TABLE IF NOT EXISTS external_resource
+(
+    rid       INT PRIMARY KEY REFERENCES resource(rid) ON DELETE CASCADE,
+    provider  external_provider_enum NOT NULL,
+    url       TEXT NOT NULL,
+    revision  VARCHAR(64) NOT NULL,
+    ref       VARCHAR(256),
+    files     JSONB NOT NULL,
+    truncated BOOLEAN NOT NULL DEFAULT false
 );
 
 -- workflow_computing_unit

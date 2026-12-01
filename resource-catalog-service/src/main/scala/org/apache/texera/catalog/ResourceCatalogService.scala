@@ -30,6 +30,7 @@ import org.apache.texera.catalog.resource.{
   AccessResource,
   ConversationsResource,
   ErrorMapper,
+  ExternalResourcesResource,
   PermissionFilter,
   ResourcesResource,
   UsersResource
@@ -45,8 +46,9 @@ class ResourceCatalogServiceConfiguration extends Configuration {}
 /**
   * The Resource Catalog Service: answers the unified resource API (the contract in `api/`) for
   * every kind of resource: lists and search, a resource's shared fields, its versions, its
-  * access list, the access check, and conversations with their messages. What is specific to a
-  * kind beyond that stays with the kind's own service.
+  * access list, the access check, conversations with their messages, and external resources
+  * with their files. What is specific to another kind beyond that stays with the kind's own
+  * service.
   */
 class ResourceCatalogService
     extends Application[ResourceCatalogServiceConfiguration]
@@ -90,6 +92,7 @@ class ResourceCatalogService
     environment.jersey.register(classOf[AccessResource])
     environment.jersey.register(classOf[UsersResource])
     environment.jersey.register(classOf[ConversationsResource])
+    environment.jersey.register(classOf[ExternalResourcesResource])
 
     RequestLoggingFilter.register(environment.getApplicationContext)
   }
