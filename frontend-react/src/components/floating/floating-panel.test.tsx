@@ -17,10 +17,11 @@
  * under the License.
  */
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HistoryIcon, ShapesIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
 import { useFloatingInsets } from "./area-context";
 import { FloatingArea } from "./floating-area";
@@ -75,6 +76,32 @@ function TwoPanels() {
             <button type="button">A property</button>
           </FloatingPanel>
         </>
+      }>
+      <p>The canvas</p>
+    </FloatingArea>
+  );
+}
+
+/** A panel whose header has opened something elsewhere on the page, as a dialog opened from it is. */
+function OpenedFromHeader() {
+  const panel = useFloatingPanel({ id: "agent", dock: "right", size: { width: 320, height: 400 } });
+  return (
+    <FloatingArea
+      panels={
+        <FloatingPanel
+          panel={panel}
+          title="Agent"
+          icon={ShapesIcon}
+          actions={createPortal(
+            <div
+              role="option"
+              aria-selected={false}>
+              Can edit
+            </div>,
+            document.body
+          )}>
+          <p>The chat</p>
+        </FloatingPanel>
       }>
       <p>The canvas</p>
     </FloatingArea>
@@ -158,6 +185,15 @@ describe("a floating panel", () => {
     await user.click(screen.getByRole("button", { name: "A version" }));
 
     expect(zIndexOf("Versions")).toBeGreaterThan(zIndexOf("Properties"));
+  });
+
+  it("is moved by a press on its header, and not by one in what its header opened elsewhere, such as a menu", () => {
+    render(<OpenedFromHeader />);
+
+    // A press that moves the panel is kept from the page; one in the menu is left to the menu.
+    expect(fireEvent.pointerDown(screen.getByRole("heading", { name: "Agent" }), { button: 0 })).toBe(false);
+    fireEvent.pointerUp(window);
+    expect(fireEvent.pointerDown(screen.getByRole("option", { name: "Can edit" }), { button: 0 })).toBe(true);
   });
 });
 

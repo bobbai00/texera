@@ -201,6 +201,9 @@ export function FloatingPanel({
   }
 
   function startMove(event: ReactPointerEvent<HTMLElement>) {
+    // What the header opens elsewhere on the page, such as a dialog and the menus in it, is still inside the header
+    // for React, so a press there comes here too: only a press on the header itself moves the panel.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if ((event.target as Element).closest(controls)) return;
     follow(
       event,
