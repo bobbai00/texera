@@ -20,7 +20,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
   createConversationTools,
-  TOOL_NAME_ASK_USER,
   TOOL_NAME_CREATE_COMPUTING_UNIT,
   TOOL_NAME_LIST_COMPUTING_UNITS,
   TOOL_NAME_START_WORKFLOW,
@@ -89,9 +88,33 @@ afterEach(() => {
   mock.restore();
 });
 
-describe("askUser", () => {
-  test("is not run by the agent: calling it ends the answer, and the person's choice is their next message", () => {
-    expect((tools[TOOL_NAME_ASK_USER] as { execute?: unknown }).execute).toBeUndefined();
+describe("the tools of a chat", () => {
+  test("are named in snake_case", () => {
+    expect(Object.keys(tools)).toEqual([
+      "start_workflow",
+      "list_computing_units",
+      "use_computing_unit",
+      "create_computing_unit",
+    ]);
+  });
+
+  test("give the model the words of a result, without what the chat draws from", async () => {
+    unitService([unit(4, "Local unit", "Running")]);
+    const use = tools[TOOL_NAME_USE_COMPUTING_UNIT] as unknown as {
+      toModelOutput: (options: { toolCallId: string; input: unknown; output: unknown }) => unknown;
+    };
+    const output = await run(TOOL_NAME_USE_COMPUTING_UNIT, { computingUnitId: 4 });
+
+    expect(output).toMatchObject({ unit: { id: 4, name: "Local unit" } });
+    expect(use.toModelOutput({ toolCallId: "c1", input: { computingUnitId: 4 }, output })).toEqual({
+      type: "text",
+      value: "Executions now run on Local unit (id 4).",
+    });
+    // What a tool refuses is words already.
+    expect(use.toModelOutput({ toolCallId: "c1", input: {}, output: "[ERROR] no" })).toEqual({
+      type: "text",
+      value: "[ERROR] no",
+    });
   });
 });
 
@@ -122,7 +145,7 @@ describe("start_workflow", () => {
   });
 });
 
-describe("listComputingUnits", () => {
+describe("list_computing_units", () => {
   test("lists the user's units with their status, and marks the one executions run on", async () => {
     unitService([unit(4, "Local unit", "Running"), unit(9, "Other", "Pending")]);
     chosen = 4;
@@ -146,7 +169,7 @@ describe("listComputingUnits", () => {
   });
 });
 
-describe("useComputingUnit", () => {
+describe("use_computing_unit", () => {
   test("makes a running unit the one the chat's executions run on", async () => {
     unitService([unit(4, "Local unit", "Running")]);
 
@@ -169,7 +192,7 @@ describe("useComputingUnit", () => {
   });
 });
 
-describe("createComputingUnit", () => {
+describe("create_computing_unit", () => {
   test("makes a unit that shares the deployment's engine, and chooses it, since it is running at once", async () => {
     const created = unitService([]);
 
@@ -193,7 +216,7 @@ describe("createComputingUnit", () => {
       ["1", "2Gi"],
     ]);
     expect(large.text).toContain(
-      "It is Pending: choose it with useComputingUnit once listComputingUnits says it is Running."
+      "It is Pending: choose it with use_computing_unit once list_computing_units says it is Running."
     );
     expect(chosen).toBeUndefined();
   });

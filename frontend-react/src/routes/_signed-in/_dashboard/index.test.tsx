@@ -71,7 +71,7 @@ describe("the start page", () => {
   it("starts a chat with the first message, names it in the address, and shows the agent's cards", async () => {
     db.agent.answer = () => [
       {
-        toolCalls: [{ toolName: "listResources", toolCallId: "c1", input: { kind: "dataset" } }],
+        toolCalls: [{ toolName: "list_resources", toolCallId: "c1", input: { kind: "dataset" } }],
         toolResults: [{ toolCallId: "c1", output: { text: "1 found", resources: [newPatients] } }],
       },
       { content: "You have one dataset of patients." },

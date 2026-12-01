@@ -18,7 +18,15 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { createAddOperatorTool, createModifyOperatorTool, createDeleteOperatorTool } from "./workflow-crud-tools";
+import {
+  createAddOperatorTool,
+  createModifyOperatorTool,
+  createDeleteOperatorTool,
+  TOOL_NAME_ADD_OPERATOR,
+  TOOL_NAME_DELETE_OPERATOR,
+  TOOL_NAME_MODIFY_OPERATOR,
+} from "./workflow-crud-tools";
+import { isErrorResult } from "./tools-utility";
 import { WorkflowState } from "../workflow-state";
 import { WorkflowSystemMetadata } from "../util/workflow-system-metadata";
 import type { OperatorMetadata } from "../../api/backend-api";
@@ -777,8 +785,195 @@ describe("createAddOperatorTool", () => {
       summary: "boom",
     });
 
-    // Unlike modifyOperator, addOperator reports the raw message with no id prefix.
+    // Unlike modify_operator, add_operator reports the raw message with no id prefix.
     expect(result).toBe("[ERROR] insert failed");
     expect(state.getAllOperators()).toHaveLength(0);
+  });
+});
+
+// With `executeOperator` in the context, a change that goes through executes the operator it changed,
+// and the tool's result carries the execution's result after its own line.
+describe("executing the changed operator", () => {
+  const EXECUTED = "Executed operator op1\nOutput table shape: (3, 2)\n\ta\tb\n0\t1\t2";
+  const ADD_OP1 = { operatorId: "op1", operatorType: "TestOp", properties: {}, summary: "x" };
+
+  /** A context whose executions return `outcome`, or throw it when it is an error, and record each call. */
+  function executingContext(outcome: string | Error) {
+    const calls: Array<{ operatorId: string; abortSignal?: AbortSignal }> = [];
+    const executeOperator = async (operatorId: string, options: { abortSignal?: AbortSignal }) => {
+      calls.push({ operatorId, abortSignal: options.abortSignal });
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    };
+    return { calls, context: { metadataStore, executeOperator } };
+  }
+
+  test("add_operator executes the new operator and appends the result, passing the call's abort signal", async () => {
+    const { calls, context: executing } = executingContext(EXECUTED);
+    const abortSignal = new AbortController().signal;
+
+    const result = await (createAddOperatorTool(new WorkflowState(), operatorSchemas, executing) as any).execute(
+      ADD_OP1,
+      { toolCallId: "test-call", messages: [], abortSignal }
+    );
+
+    expect(result).toBe(`Added operator op1, input ports: 1, output ports: 1\n${EXECUTED}`);
+    expect(calls).toEqual([{ operatorId: "op1", abortSignal }]);
+  });
+
+  test("modify_operator executes the modified operator and appends the result", async () => {
+    const state = new WorkflowState();
+    state.addOperator(makeOperator("op1", 0, 1));
+    const { calls, context: executing } = executingContext(EXECUTED);
+
+    const result = await runTool(createModifyOperatorTool(state, executing), {
+      operatorId: "op1",
+      properties: { title: "t" },
+      summary: "retitled",
+    });
+
+    expect(result).toBe(`Operator op1 modified\n${EXECUTED}`);
+    expect(calls.map(call => call.operatorId)).toEqual(["op1"]);
+  });
+
+  test("a change that is refused executes nothing", async () => {
+    const state = new WorkflowState();
+    const { calls, context: executing } = executingContext(EXECUTED);
+
+    const added = await runTool(createAddOperatorTool(state, operatorSchemas, executing), {
+      ...ADD_OP1,
+      inputOperatorIds: { "0": ["ghost"] },
+    });
+    const modified = await runTool(createModifyOperatorTool(state, executing), { operatorId: "ghost", summary: "x" });
+
+    expect(isErrorResult(added)).toBe(true);
+    expect(isErrorResult(modified)).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  test("a failed execution follows the change and does not turn it into a failure", async () => {
+    const state = new WorkflowState();
+    const failure = "[ERROR] Execution failed due to the following error:\nExecution error:\n  op1: boom";
+    const { context: executing } = executingContext(failure);
+
+    const result = await runTool(createAddOperatorTool(state, operatorSchemas, executing), ADD_OP1);
+
+    expect(result).toBe(`Added operator op1, input ports: 1, output ports: 1\n${failure}`);
+    expect(isErrorResult(result)).toBe(false);
+    expect(state.getOperator("op1")).toBeDefined();
+  });
+
+  test("an execution that is stopped is reported after the change, which stands", async () => {
+    const state = new WorkflowState();
+    const aborted = Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+    const { context: executing } = executingContext(aborted);
+
+    const result = await runTool(createAddOperatorTool(state, operatorSchemas, executing), ADD_OP1);
+
+    expect(result).toBe(
+      "Added operator op1, input ports: 1, output ports: 1\n[ERROR] Execution did not finish: The operation was aborted."
+    );
+    expect(isErrorResult(result)).toBe(false);
+    expect(state.getOperator("op1")).toBeDefined();
+  });
+
+  test("the tool descriptions mention the execution only when there is one", () => {
+    const state = new WorkflowState();
+    const { context: executing } = executingContext(EXECUTED);
+    const note = "The operator is then executed";
+
+    expect(createAddOperatorTool(state, operatorSchemas, executing).description).toContain(note);
+    expect(createModifyOperatorTool(state, executing).description).toContain(note);
+    expect(createAddOperatorTool(state, operatorSchemas, context).description).not.toContain(note);
+    expect(createModifyOperatorTool(state, context).description).not.toContain(note);
+  });
+});
+
+// With `commitChange` in the context, a change is made where the workflow is kept besides the agent's copy of it,
+// as in its room, before the tool says it was made and before the changed operator is executed.
+describe("making a change where the workflow is kept", () => {
+  const ADD_OP1 = { operatorId: "op1", operatorType: "TestOp", properties: {}, summary: "x" };
+
+  /**
+   * A context that records what was asked of it, in order: a change that was committed, with the operators it
+   * touched, and an execution. A commit is refused with `refusal`, having undone the change, as a room's is.
+   */
+  function committingContext(state: WorkflowState, refusal?: string) {
+    const did: string[] = [];
+    const before = state.getWorkflowContent();
+    return {
+      did,
+      context: {
+        metadataStore,
+        commitChange: async (operatorIds: string[]) => {
+          did.push(`commit ${operatorIds.join(",")}`);
+          if (refusal === undefined) return;
+          state.setWorkflowContent(before);
+          throw new Error(refusal);
+        },
+        executeOperator: async (operatorId: string) => {
+          did.push(`execute ${operatorId}`);
+          return `Executed operator ${operatorId}`;
+        },
+      },
+    };
+  }
+
+  test("commits an added and a modified operator before executing it, and a deletion", async () => {
+    const state = new WorkflowState();
+    const { did, context: committing } = committingContext(state);
+
+    const added = await runTool(createAddOperatorTool(state, operatorSchemas, committing), ADD_OP1);
+    const modified = await runTool(createModifyOperatorTool(state, committing), { operatorId: "op1", summary: "y" });
+    const deleted = await runTool(createDeleteOperatorTool(state, committing), { operatorId: "op1" });
+
+    expect(did).toEqual(["commit op1", "execute op1", "commit op1", "execute op1", "commit "]);
+    expect(added).toBe("Added operator op1, input ports: 1, output ports: 1\nExecuted operator op1");
+    expect(modified).toBe("Operator op1 modified\nExecuted operator op1");
+    expect(deleted).toBe("Deleted operator: op1");
+  });
+
+  test("says that the workflow was not changed, in place of its own word, when the change is refused there", async () => {
+    const state = new WorkflowState();
+    state.addOperator(makeOperator("op7", 0, 1));
+    const refusal = "This user may only look at the workflow.";
+    const { did, context: refusing } = committingContext(state, refusal);
+    const notChanged = `[ERROR] The workflow was not changed: ${refusal}`;
+
+    expect(await runTool(createAddOperatorTool(state, operatorSchemas, refusing), ADD_OP1)).toBe(notChanged);
+    expect(await runTool(createModifyOperatorTool(state, refusing), { operatorId: "op7", summary: "y" })).toBe(
+      notChanged
+    );
+    expect(await runTool(createDeleteOperatorTool(state, refusing), { operatorId: "op7" })).toBe(notChanged);
+
+    // Nothing is executed after a change that was refused, and the workflow is as it was.
+    expect(did).toEqual(["commit op1", "commit op7", "commit "]);
+    expect(state.getAllOperators().map(operator => operator.operatorID)).toEqual(["op7"]);
+    expect(state.getOperator("op7")?.customDisplayName).not.toBe("y");
+  });
+
+  test("commits nothing for a change the tool itself refuses", async () => {
+    const state = new WorkflowState();
+    const { did, context: committing } = committingContext(state);
+
+    await runTool(createAddOperatorTool(state, operatorSchemas, committing), { ...ADD_OP1, operatorId: "first" });
+    await runTool(createModifyOperatorTool(state, committing), { operatorId: "ghost", summary: "x" });
+    await runTool(createDeleteOperatorTool(state, committing), { operatorId: "ghost" });
+
+    expect(did).toEqual([]);
+  });
+});
+
+describe("the tools that change a workflow", () => {
+  test("are named in snake_case, and name each other so", () => {
+    const state = new WorkflowState();
+    state.addOperator(makeOperator("op1", 0, 1));
+
+    expect([TOOL_NAME_ADD_OPERATOR, TOOL_NAME_MODIFY_OPERATOR, TOOL_NAME_DELETE_OPERATOR]).toEqual([
+      "add_operator",
+      "modify_operator",
+      "delete_operator",
+    ]);
+    expect(createAddOperatorTool(state, operatorSchemas, context).description).toContain("Use get_operator_schema");
   });
 });

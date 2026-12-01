@@ -32,7 +32,7 @@ import { Elysia, t } from "elysia";
 import { extractBearerToken } from "../api/auth-api";
 import { createLogger } from "../logger";
 import type { ChatCommand } from "../types/chat";
-import { chatOf, chatsBy, chatsOf, ChatRefusal, createChat, deleteChat, memberOf, readerOf, userOf } from "./chat";
+import { chatOf, chatsBy, chatsOf, ChatRefusal, createChat, deleteChat, openChat } from "./chat";
 
 const log = createLogger("ChatRoutes");
 
@@ -58,11 +58,7 @@ export const chatsRouter = new Elysia({ prefix: chatsPath })
     "/",
     async ({ query: { workflowId }, headers }) => {
       const token = extractBearerToken(headers.authorization);
-      if (workflowId !== undefined) {
-        await memberOf(token, workflowId);
-        return { chats: chatsOf(workflowId).map(chat => chat.info()) };
-      }
-      return { chats: chatsBy(userOf(token).uid).map(chat => chat.info()) };
+      return { chats: workflowId !== undefined ? await chatsOf(workflowId, token) : await chatsBy(token) };
     },
     { query: t.Object({ workflowId: t.Optional(t.Numeric()) }) }
   )
@@ -77,10 +73,7 @@ export const chatsRouter = new Elysia({ prefix: chatsPath })
   )
 
   .delete("/:id", async ({ params: { id }, headers }) => {
-    const chat = chatOf(id);
-    const user = await readerOf(extractBearerToken(headers.authorization), chat);
-    if (chat!.createdBy.uid !== user.uid) throw new ChatRefusal(403, "Only whoever started a chat may end it.");
-    deleteChat(chat!);
+    await deleteChat(id, extractBearerToken(headers.authorization));
     return { deleted: true };
   });
 
@@ -94,14 +87,16 @@ interface ChatSocket {
 
 const say = (socket: ChatSocket, message: string) => socket.send(JSON.stringify({ type: "error", message }));
 
-/** The chat's socket: whoever opens it is told the chat as it is, then each thing as it happens. */
+/**
+ * The chat's socket: whoever opens it is told the chat as it is, then each thing as it happens. A chat that is not
+ * open in this process, as after a restart, is opened from what the store holds of it.
+ */
 export const chatSocket = {
   async open(socket: ChatSocket) {
     const token = socket.data.query?.["access-token"];
-    const chat = chatOf(socket.data.params?.id ?? "");
     try {
-      const user = await readerOf(token, chat);
-      chat!.join(socket.id, { user, token: token!, send: data => socket.send(data) });
+      const { chat, user } = await openChat(socket.data.params?.id ?? "", token);
+      await chat.join(socket.id, { user, token: token!, send: data => socket.send(data) });
     } catch (error) {
       say(socket, error instanceof Error ? error.message : String(error));
       socket.close(1008, "refused");

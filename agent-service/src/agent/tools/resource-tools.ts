@@ -35,26 +35,23 @@ import {
 } from "../../api/resource-api";
 import type { ResourceReference } from "../../types/chat";
 import type { WorkflowState } from "../workflow-state";
-import { createErrorResult, type RichToolResult } from "./tools-utility";
+import { createErrorResult, wordsForModel, type RichToolResult } from "./tools-utility";
 
-export const TOOL_NAME_LIST_RESOURCES = "listResources";
-export const TOOL_NAME_DESCRIBE_RESOURCE = "describeResource";
-export const TOOL_NAME_READ_FILE = "readFile";
-export const TOOL_NAME_KEEP_DATASET = "keepAsDataset";
-
-/** The tools whose results are what the agent learned, which it reads whole again at each step of its answer. */
-export const RESOURCE_TOOL_NAMES = [
-  TOOL_NAME_LIST_RESOURCES,
-  TOOL_NAME_DESCRIBE_RESOURCE,
-  TOOL_NAME_READ_FILE,
-  TOOL_NAME_KEEP_DATASET,
-];
+export const TOOL_NAME_LIST_RESOURCES = "list_resources";
+export const TOOL_NAME_DESCRIBE_RESOURCE = "describe_resource";
+export const TOOL_NAME_READ_FILE = "read_file";
+export const TOOL_NAME_KEEP_DATASET = "keep_as_dataset";
 
 export interface ResourceToolContext {
   /** The token of the user the agent works for now. */
   token: () => string | undefined;
   /** The workflow the agent works on, whose operators go on reading a dataset that is given another name. */
   workflowState?: WorkflowState;
+  /**
+   * Makes a change to the workflow where it is kept besides the agent's own copy of it, such as its room. It throws
+   * when the change is refused there, having undone it in the copy.
+   */
+  commitChange?: () => Promise<void>;
 }
 
 const defaultBytes = 4000;
@@ -122,6 +119,7 @@ export function createResourceTools(context: ResourceToolContext) {
         kind: kindSchema,
         query: z.string().optional().describe("Words to look for in names and descriptions, such as 'diabetes risk'"),
       }),
+      toModelOutput: wordsForModel,
       execute: async ({ kind, query }: { kind: ResourceKind; query?: string }): Promise<RichToolResult | string> => {
         try {
           const all = await listResources(tokenOr(), kind);
@@ -156,9 +154,10 @@ export function createResourceTools(context: ResourceToolContext) {
         "the columns it adds. Use it before reading a dataset's file or applying a model.",
       inputSchema: z.object({
         kind: kindSchema,
-        name: z.string().describe("The name of the dataset or the model, as listResources gives it"),
+        name: z.string().describe(`The name of the dataset or the model, as ${TOOL_NAME_LIST_RESOURCES} gives it`),
         ownerEmail: z.string().optional().describe("Its owner's email, when several owners have one of that name"),
       }),
+      toModelOutput: wordsForModel,
       execute: async ({
         kind,
         name,
@@ -200,7 +199,7 @@ export function createResourceTools(context: ResourceToolContext) {
         "a CSV file's columns and first rows before reading it in a workflow. A file that is not text, such as a " +
         "saved model, is only said to be so.",
       inputSchema: z.object({
-        path: z.string().describe("The file's path, as describeResource lists it"),
+        path: z.string().describe(`The file's path, as ${TOOL_NAME_DESCRIBE_RESOURCE} lists it`),
         maxBytes: z
           .number()
           .int()
@@ -250,12 +249,15 @@ export function createResourceTools(context: ResourceToolContext) {
         "Keep a file the person attached to the chat as a dataset with a name of its own: gives the dataset the " +
         "name they said, and a description of what it holds and where it comes from. Use it when they ask to keep " +
         "or save the file as a dataset. A name has only letters, digits, - and _: write - where they said a space. " +
-        "The operators of the dataflow that read the dataset go on reading it, by its new name.",
+        "The operators of the workflow that read the dataset go on reading it, by its new name.",
       inputSchema: z.object({
-        name: z.string().describe("The dataset's name now, as it came with their message or as listResources gives it"),
+        name: z
+          .string()
+          .describe(`The dataset's name now, as it came with their message or as ${TOOL_NAME_LIST_RESOURCES} gives it`),
         newName: z.string().describe("The name to keep it under, such as Screening-cohort"),
         description: z.string().describe("What the dataset holds and where it comes from, in a sentence or two"),
       }),
+      toModelOutput: wordsForModel,
       execute: async ({
         name,
         newName,
@@ -275,21 +277,36 @@ export function createResourceTools(context: ResourceToolContext) {
           const dataset = await find(token, "dataset", name);
           if (typeof dataset === "string") return createErrorResult(dataset);
           await keepDataset(token, dataset.id, newName, description);
-          // Every path into the dataset changed with its name: what the dataflow reads of it is read by the new one.
+          // Every path into the dataset changed with its name: what the workflow reads of it is read by the new one.
           const was = `/dataset/${dataset.ownerEmail}/${dataset.name}/`;
           const now = `/dataset/${dataset.ownerEmail}/${newName}/`;
           const reading = context.workflowState ? repath(context.workflowState, was, now) : 0;
+          // The dataset has its new name whatever becomes of the workflow: a change to the workflow that is refused
+          // leaves its operators reading the old paths, and the result says so.
+          let unchanged: string | undefined;
+          if (reading > 0 && context.commitChange) {
+            try {
+              await context.commitChange();
+            } catch (error) {
+              unchanged = error instanceof Error ? error.message : String(error);
+            }
+          }
           const kept: ResourceReference = {
             ...referenceOf(dataset),
             name: newName,
             description,
             ...(dataset.path && { path: dataset.path.replace(was, now) }),
           };
+          const operators = `${reading} operator${reading === 1 ? "" : "s"}`;
           return {
             text:
               `Kept as the dataset ${newName}` +
               (kept.path ? `, newest version: ${kept.path}` : "") +
-              (reading > 0 ? `. ${reading} operator${reading === 1 ? " reads" : "s read"} it by its new name.` : "."),
+              (reading === 0
+                ? "."
+                : unchanged === undefined
+                  ? `. ${operators} read${reading === 1 ? "s" : ""} it by its new name.`
+                  : `. The workflow was not changed: ${unchanged} ${operators} of it still read${reading === 1 ? "s" : ""} the dataset by its old name.`),
             resources: [kept],
           };
         } catch (error) {
