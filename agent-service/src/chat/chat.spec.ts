@@ -401,6 +401,25 @@ describe("a chat's socket", () => {
     expect((await open(id, alice).next("snapshot")).chat.id).toBe(id);
   });
 
+  test("takes what is sent while the chat is still being opened, once it is open", async () => {
+    const id = startChat();
+    // The catalog takes a moment to answer, as it does over a network: the socket is open before the chat is.
+    const reached = globalThis.fetch;
+    fetchSpy.mockImplementation((async (input: Request | URL | string, init?: RequestInit) => {
+      await settled(100);
+      return reach(input as Request, init);
+    }) as any);
+
+    const hers = open(id, alice);
+    await new Promise(resolve => hers.socket.addEventListener("open", resolve));
+    // Words that are none are turned away by the chat itself: an answer that only a chat that is open gives.
+    hers.say({ type: "prompt", content: " " });
+
+    expect((await hers.next("error")).message).toBe("A message needs words.");
+    expect(hers.told.map(event => event.type)).toEqual(["snapshot", "error"]);
+    fetchSpy.mockImplementation(reached as any);
+  });
+
   test("is the service's one route for chats: they are started, listed and ended at the catalog", async () => {
     const routes = app.routes.map(route => `${route.method} ${route.path}`).filter(route => route.includes("chats"));
     expect(routes).toEqual([`WS ${API}/agents/chats/:id/socket`]);

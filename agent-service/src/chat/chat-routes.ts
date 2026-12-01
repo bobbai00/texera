@@ -52,8 +52,8 @@ const chatIdOf = (socket: ChatSocket): number => {
   return /^\d+$/.test(named) ? Number(named) : NaN;
 };
 
-/** The sockets being opened, and those of them that closed meanwhile. */
-const opening = new Set<string>();
+/** The sockets being opened, each with the end of its opening, and those of them that closed meanwhile. */
+const opening = new Map<string, Promise<void>>();
 const closedMeanwhile = new Set<string>();
 
 /**
@@ -62,7 +62,8 @@ const closedMeanwhile = new Set<string>();
  */
 export const chatSocket = {
   async open(socket: ChatSocket) {
-    opening.add(socket.id);
+    let opened!: () => void;
+    opening.set(socket.id, new Promise<void>(resolve => (opened = resolve)));
     try {
       await joinChat(chatIdOf(socket), socket.data.query?.["access-token"], socket.id, {
         send: data => socket.send(data),
@@ -77,10 +78,14 @@ export const chatSocket = {
       opening.delete(socket.id);
       // A socket that closed while it was being opened has left the chat it has only now joined.
       if (closedMeanwhile.delete(socket.id)) chatOf(chatIdOf(socket))?.leave(socket.id);
+      opened();
     }
   },
 
   async message(socket: ChatSocket, sent: unknown) {
+    // The catalog is asked for the chat while the socket is already open: what the socket sends meanwhile is for
+    // the chat it is about to be in, and waits for it.
+    await opening.get(socket.id);
     const chat = chatOf(chatIdOf(socket));
     if (!chat) {
       say(socket, "There is no such chat.");
