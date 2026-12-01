@@ -110,6 +110,11 @@ resource "random_password" "person" {
   special  = false
 }
 
+# Each person's password: the one chosen for them, else the generated one.
+locals {
+  passwords = { for name, password in random_password.person : name => lookup(var.chosen_passwords, name, password.result) }
+}
+
 module "overlay" {
   source = "./overlay"
 
@@ -135,7 +140,7 @@ module "overlay" {
     lakekeeper_encryption_key = random_password.lakekeeper_encryption.result
     secrets_token             = random_password.secrets_token.result
   }
-  passwords = { for name, password in random_password.person : name => password.result }
+  passwords = local.passwords
 }
 
 # The namespace first; then the two objects made of generated values, which the render leaves

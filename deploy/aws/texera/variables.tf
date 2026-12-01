@@ -33,6 +33,13 @@ variable "login_logo" {
   description = "A PNG for the sign-in pages instead of Texera's logo (k8s.sh takes TEXERA2_LOGIN_LOGO)."
 }
 
+variable "chosen_passwords" {
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+  description = "Passwords chosen for some of the realm's people, by name, in place of the generated ones: those a demo's written instructions give, say. Keep them in a gitignored *.auto.tfvars.json beside this file, never in the repository."
+}
+
 variable "postgres_storage" {
   type        = string
   default     = "20Gi"

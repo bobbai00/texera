@@ -100,6 +100,13 @@ deploy/aws/deploy.sh stack
 The new name's zone must be delegated before any of it, and nothing should look the name up
 before its record exists: a resolver keeps "no such record" for up to fifteen minutes.
 
+A name another deployment holds, one paused to come back later, is taken over: the alias record
+overwrites the one there (`allow_overwrite`), and the certificate validates through the record
+that deployment's certificate made, since ACM asks the same record of every certificate of a
+name in the account. The other deployment takes the name back when its own Terraform applies
+again. To build everything but the move, apply with every resource of `cluster/` as a `-target`
+except `aws_route53_record.app`, then `deploy.sh cluster` when the name may move.
+
 A deployment people use needs the domain. A browser gives a page Web Crypto (which the sign-in's
 PKCE and the app's identifiers use) only at a secure address: `https://`, or `http://localhost`.
 Over plain HTTP on the load balancer's name the API answers, `verify.py` and the API scenarios
@@ -114,6 +121,10 @@ dave and the administrator, texera-admin), each with a password Terraform genera
 ```
 deploy/aws/deploy.sh passwords     # each person's password, as JSON by name
 ```
+
+A demo's written instructions may give some of them a password of their own: `chosen_passwords`
+in a gitignored `texera/passwords.auto.tfvars.json` (`{"chosen_passwords": {"bob": "..."}}`)
+takes the place of the generated one for each person it names.
 
 A person added to the realm file can sign in after the next `deploy.sh stack`, which gives the
 realm that is already up the people and passwords it was rendered with, and how they sign in

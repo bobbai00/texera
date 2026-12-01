@@ -35,7 +35,7 @@ output "sign_in" {
 
 output "passwords" {
   sensitive = true
-  value     = { for name, password in random_password.person : name => password.result }
+  value     = local.passwords
 }
 
 # What deploy.sh needs to load the model key and to run the checks as a service.

@@ -54,11 +54,14 @@ resource "aws_acm_certificate_validation" "this" {
   validation_record_fqdns = [for record in aws_route53_record.validation : record.fqdn]
 }
 
+# The name may be another deployment's now, one paused to come back later: this one takes it,
+# and that one takes it back when its own Terraform applies again.
 resource "aws_route53_record" "app" {
-  count   = local.tls ? 1 : 0
-  zone_id = data.aws_route53_zone.this[0].zone_id
-  name    = var.domain_name
-  type    = "A"
+  count           = local.tls ? 1 : 0
+  zone_id         = data.aws_route53_zone.this[0].zone_id
+  name            = var.domain_name
+  type            = "A"
+  allow_overwrite = true
   alias {
     name                   = aws_lb.this.dns_name
     zone_id                = aws_lb.this.zone_id
