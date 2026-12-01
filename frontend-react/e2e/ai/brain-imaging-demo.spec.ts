@@ -234,6 +234,8 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     // The canvas shows the last execution, and the agent's may have stopped before the chart, at the numbers it read
     // for its answer.
     await hers.editor.execute();
+    // What the agent added for her may lie under the chat, beside the canvas: she brings the whole workflow into view.
+    await hers.editor.showAll();
     await hers.editor.canvas
       .getByRole("button", { name: /^Result of .+: Visualization$/ })
       .last()

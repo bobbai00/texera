@@ -70,8 +70,11 @@ export class WorkflowEditor {
     await expect(this.operator(typeName)).toBeVisible();
   }
 
-  /** Brings every operator onto the screen: one that the canvas has moved out of view cannot be clicked. */
-  private async showAll(): Promise<void> {
+  /**
+   * Brings every operator onto the screen, clear of the docked panels: one that is out of view, or under a panel,
+   * cannot be clicked.
+   */
+  async showAll(): Promise<void> {
     await this.canvas.getByRole("button", { name: "Fit View" }).click();
   }
 
