@@ -120,15 +120,18 @@ The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set.
 
 ### Part 2: together (a second browser, signed in as alice)
 
-6. Bob opens **Workflows**, and in the workflow's menu chooses **Share**: alice's email, `alice@example.com`, with
-   **Can edit**.
-7. Alice opens the workflow from her own list. The chat is there as Bob left it, his messages under his name, with the
-   cards. Each sees the other in the toolbar, and the other's pointer on the canvas.
+6. Bob shares the chat, and nothing else: in the chat's header he presses **Share**, enters alice's email,
+   `alice@example.com`, and chooses **Can edit**. The dialog says that the workflow the chat made goes with it.
+7. In Alice's browser the chat is among her **Chats** in the sidebar, marked as Bob's, and the workflow it made is
+   among her **Workflows**, marked as shared with her through the chat. She opens the workflow: the chat is there as
+   Bob left it, his messages under his name, with the cards. Each sees the other in the toolbar, and the other's
+   pointer on the canvas.
 8. Alice asks: *"Show the ten regions with the most neurons as a bar chart."* Bob sees her words under her name, and
    that the agent is answering her. The chart's operators arrive on both canvases, and the answer on both screens.
-9. Alice presses **Execute** to run the whole workflow herself, on her computing unit, and clicks **Visualization**
-   under the chart's operator to see the chart in the **Execution** panel. The canvas shows the last execution, and
-   the agent's last one may stop before the chart, at the numbers it reads for its answer.
+9. Alice presses **Execute** to execute the whole workflow herself, on her computing unit, and clicks
+   **Visualization** under the chart's operator to see the chart in the **Execution** panel (if the chart's operator
+   is under the chat, the canvas's fit button brings it into view). The canvas shows the last execution, and the
+   agent's last one may stop before the chart, at the numbers it reads for its answer.
 10. Alice adds an operator from the menu: it appears on Bob's canvas at once.
 
 ### More to try
