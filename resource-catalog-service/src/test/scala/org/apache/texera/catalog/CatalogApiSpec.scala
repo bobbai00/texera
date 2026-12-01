@@ -28,9 +28,9 @@ import jakarta.ws.rs.client.{Entity, Invocation}
 import jakarta.ws.rs.core.{MediaType, Response}
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
 import org.apache.texera.catalog.resource._
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS, WORKFLOW}
-import org.apache.texera.dao.jooq.generated.enums.{ResourceKindEnum, UserRoleEnum}
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.resource.Resources
@@ -342,6 +342,26 @@ class CatalogApiSpec
       .getStatus shouldBe 400
     as(alice, s"/v1/conversations/$chat/access/${alice.getUid}").delete().getStatus shouldBe 204
     as(alice, s"/v1/conversations/$chat").get().getStatus shouldBe 404
+  }
+
+  "A computing unit" should "be its owner's alone while units are not shared on this deployment" in {
+    val cuid = ResourceFixtures.computingUnit(ctx, bob.getUid, "bob-unit")
+    // A row in its access list, put there directly, gives Alice nothing.
+    ResourceFixtures.share(ctx, cuid, alice.getUid, PrivilegeEnum.WRITE)
+
+    as(alice, s"/v1/computing-units/$cuid").get().getStatus shouldBe 404
+    as(alice, s"/v1/resources/$cuid").get().getStatus shouldBe 404
+    rids(ok(as(alice, "/v1/computing-units").get())) should not contain cuid.intValue
+    rids(ok(as(alice, "/v1/resources").get())) should not contain cuid.intValue
+    ok(as(alice, "/v1/access/evaluation").post(json(s"""{"rid":$cuid,"level":"READ"}""")))
+      .get("decision")
+      .asBoolean() shouldBe false
+    // Its owner has it, and may not share it.
+    ok(as(bob, s"/v1/computing-units/$cuid").get()).get("accessLevel").asText() shouldBe "OWN"
+    rids(ok(as(bob, "/v1/computing-units").get())) should contain(cuid.intValue)
+    as(bob, s"/v1/computing-units/$cuid/access/${alice.getUid}")
+      .put(json("""{"privilege":"READ"}"""))
+      .getStatus shouldBe 403
   }
 
   "The routes of one kind" should "not hide the routes every kind has" in {

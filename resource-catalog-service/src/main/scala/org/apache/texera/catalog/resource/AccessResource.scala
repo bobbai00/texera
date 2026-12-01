@@ -36,7 +36,7 @@ import org.apache.texera.catalog.model.{
 }
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum}
-import org.apache.texera.resource.{AccessLevel, ResourceAccess}
+import org.apache.texera.resource.{AccessLevel, ComputingUnits, ResourceAccess}
 import org.jooq.DSLContext
 
 import scala.jdk.CollectionConverters._
@@ -98,6 +98,10 @@ class AccessResource(@Context request: SecurityContext) extends AccessApi {
   ): AccessEntry = {
     val db = ctx
     ResourcesResource.require(db, KindNames.ofPlural(kind), rid, user, AccessLevel.Write)
+    if (
+      KindNames.ofPlural(kind) == ResourceKindEnum.COMPUTING_UNIT && !ComputingUnits.sharingEnabled
+    )
+      throw new ForbiddenException("Computing units are not shared on this deployment.")
     val privilege = Option(asked)
       .flatMap(a => Option(a.getPrivilege))
       .map(p => PrivilegeEnum.valueOf(p.toString))
@@ -131,7 +135,8 @@ class AccessResource(@Context request: SecurityContext) extends AccessApi {
       .filter(_ != AccessLevel.None)
       .getOrElse(throw new BadRequestException("Ask for READ, WRITE or OWN."))
     if (check.getRid == null) throw new BadRequestException("Name the resource to check.")
-    val level = ResourceAccess.levelOf(ctx, check.getRid, user.getUid)
+    val level =
+      Catalog.find(ctx, check.getRid, user.getUid).map(_._2.level).getOrElse(AccessLevel.None)
     new AccessDecision().decision(level >= asked).level(Views.level(level))
   }
 }

@@ -19,11 +19,12 @@
 
 package org.apache.texera.catalog
 
+import jakarta.ws.rs.NotFoundException
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, USER}
 import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
 import org.apache.texera.dao.jooq.generated.tables.records.ResourceRecord
-import org.apache.texera.resource.ResourceAccess
 import org.apache.texera.resource.ResourceAccess.Standing
+import org.apache.texera.resource.{AccessLevel, ComputingUnits, ResourceAccess}
 import org.jooq.impl.DSL
 import org.jooq.{Condition, DSLContext}
 
@@ -64,7 +65,10 @@ object Catalog {
         r.NAME.likeIgnoreCase(pattern, '\\').or(r.DESCRIPTION.likeIgnoreCase(pattern, '\\'))
       },
       Option.when(shared)(r.OWNER_UID.ne(uid)),
-      createdIn.map(r.CREATED_IN.eq(_))
+      createdIn.map(r.CREATED_IN.eq(_)),
+      Option.when(!ComputingUnits.sharingEnabled)(
+        r.KIND.ne(ResourceKindEnum.COMPUTING_UNIT).or(r.OWNER_UID.eq(uid))
+      )
     ).flatten
     ResourceAccess.list(
       ctx,
@@ -76,6 +80,31 @@ object Catalog {
   }
 
   def pageSize(asked: Int): Int = if (asked <= 0) DefaultPage else math.min(asked, MaxPage)
+
+  /**
+    * Whether the deployment keeps `uid` from `resource` beyond the one access rule: while computing
+    * units are not shared ([[ComputingUnits.sharingEnabled]]), a unit is its owner's alone,
+    * whatever its access list or the conversation it was made in says.
+    */
+  def withheld(resource: ResourceRecord, uid: Integer): Boolean =
+    resource.getKind == ResourceKindEnum.COMPUTING_UNIT && !ComputingUnits.sharingEnabled &&
+      resource.getOwnerUid != uid
+
+  /** [[ResourceAccess.find]], without what the deployment withholds. */
+  def find(ctx: DSLContext, rid: Integer, uid: Integer): Option[(ResourceRecord, Standing)] =
+    ResourceAccess.find(ctx, rid, uid).filterNot { case (resource, _) => withheld(resource, uid) }
+
+  /** [[ResourceAccess.require]], with what the deployment withholds answered as not there. */
+  def require(
+      ctx: DSLContext,
+      rid: Integer,
+      uid: Integer,
+      level: AccessLevel
+  ): (ResourceRecord, Standing) = {
+    val found = ResourceAccess.require(ctx, rid, uid, level)
+    if (withheld(found._1, uid)) throw new NotFoundException(s"No resource $rid.")
+    found
+  }
 
   /** The people with these uids, by uid. A uid nobody has is left out. */
   def people(ctx: DSLContext, uids: Iterable[Integer]): Map[Integer, Person] = {

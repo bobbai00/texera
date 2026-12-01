@@ -43,7 +43,7 @@ import scala.jdk.CollectionConverters._
   * messages in the order they were appended. The stored messages are the ones the model reads,
   * so a chat continues from them wherever the agent service runs.
   *
-  * Access is the caller's to check ([[ResourceAccess.require]]): nothing here asks who is
+  * Access is the caller's to check ([[Catalog.require]]): nothing here asks who is
   * calling, except where a method takes the caller to make them the owner or the sender.
   */
 object Conversations {
@@ -99,7 +99,7 @@ object Conversations {
   /** The conversation `cid` and what `uid` may do with it; None when there is none. */
   def find(ctx: DSLContext, cid: Integer, uid: Integer): Option[Found] =
     for {
-      (resource, standing) <- ResourceAccess.find(ctx, cid, uid)
+      (resource, standing) <- Catalog.find(ctx, cid, uid)
       if resource.getKind == ResourceKindEnum.CONVERSATION
       conversation <- Option(
         ctx.selectFrom(CONVERSATION).where(CONVERSATION.CID.eq(cid)).fetchOne()
@@ -113,7 +113,7 @@ object Conversations {
     * @throws jakarta.ws.rs.ForbiddenException when `uid` may read it and no more than that
     */
   def require(ctx: DSLContext, cid: Integer, uid: Integer, level: AccessLevel): Found = {
-    val (resource, standing) = ResourceAccess.require(ctx, cid, uid, level)
+    val (resource, standing) = Catalog.require(ctx, cid, uid, level)
     if (resource.getKind != ResourceKindEnum.CONVERSATION)
       throw new NotFoundException(s"No conversation $cid.")
     Found(
@@ -291,7 +291,7 @@ object Conversations {
       .toSeq
 
   private def requireWorkflow(ctx: DSLContext, wid: Integer, uid: Integer): Unit = {
-    val (resource, _) = ResourceAccess.require(ctx, wid, uid, AccessLevel.Read)
+    val (resource, _) = Catalog.require(ctx, wid, uid, AccessLevel.Read)
     if (resource.getKind != ResourceKindEnum.WORKFLOW)
       throw new BadRequestException(s"Resource $wid is not a workflow.")
   }

@@ -87,7 +87,7 @@ class ResourcesResource(@Context request: SecurityContext) extends ResourcesApi 
   /** One resource, whatever its kind. */
   override def getResource(rid: Integer, conversation: Integer): Resource = {
     val db = ctx
-    val found = ResourceAccess.require(db, rid, user.getUid, AccessLevel.Read)
+    val found = Catalog.require(db, rid, user.getUid, AccessLevel.Read)
     ResourcesResource.recordRead(db, user, conversation, found._1)
     Views.resource(db, found)
   }
@@ -116,7 +116,7 @@ class ResourcesResource(@Context request: SecurityContext) extends ResourcesApi 
       Option(changes.getDescription),
       Option(changes.getIsPublic)
     )
-    Views.resource(db, ResourceAccess.require(db, rid, user.getUid, AccessLevel.Read))
+    Views.resource(db, Catalog.require(db, rid, user.getUid, AccessLevel.Read))
   }
 
   /**
@@ -220,7 +220,7 @@ object ResourcesResource {
       user: SessionUser,
       level: AccessLevel
   ): (ResourceRecord, Standing) = {
-    val found = ResourceAccess.require(ctx, rid, user.getUid, level)
+    val found = Catalog.require(ctx, rid, user.getUid, level)
     if (found._1.getKind != kind)
       throw new NotFoundException(s"No ${ResourceAccess.kindWord(kind)} $rid.")
     found

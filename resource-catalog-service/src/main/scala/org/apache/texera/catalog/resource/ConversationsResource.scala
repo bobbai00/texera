@@ -185,7 +185,7 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
     val readable = reads
       .map(_.getRid)
       .distinct
-      .flatMap(read => ResourceAccess.find(db, read, user.getUid))
+      .flatMap(read => Catalog.find(db, read, user.getUid))
       .filter(_._2.level >= AccessLevel.Read)
     val views = Views.resources(db, readable).map(view => view.getRid -> view).toMap
     new ConversationResources()
@@ -211,7 +211,7 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
       throw new BadRequestException("Name the resource that was read.")
     val db = ctx
     Conversations.require(db, rid, user.getUid, AccessLevel.Write)
-    ResourceAccess.require(db, read.getRid, user.getUid, AccessLevel.Read)
+    Catalog.require(db, read.getRid, user.getUid, AccessLevel.Read)
     Conversations.recordRead(db, rid, read.getRid, Option(read.getVno).map(_.intValue))
   }
 
