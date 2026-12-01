@@ -34,7 +34,7 @@ import org.apache.texera.dao.jooq.generated.tables.records.{
 import org.apache.texera.resource.ResourceAccess.Standing
 import org.apache.texera.resource.{AccessLevel, ResourceAccess, Resources}
 import org.jooq.impl.{DSL, SQLDataType}
-import org.jooq.{DSLContext, JSONB}
+import org.jooq.{DSLContext, JSON, JSONB}
 
 import scala.jdk.CollectionConverters._
 
@@ -228,7 +228,7 @@ object Conversations {
             .set(MESSAGE.CID, cid)
             .set(MESSAGE.SEQ, Integer.valueOf(lastSeq + index + 1))
             .set(MESSAGE.ROLE, message.role)
-            .set(MESSAGE.CONTENT, JSONB.jsonb(json.writeValueAsString(message.content)))
+            .set(MESSAGE.CONTENT, JSON.json(json.writeValueAsString(message.content)))
             .set(MESSAGE.SENDER_UID, if (message.role == "user") sender else null)
             .set(
               MESSAGE.META,

@@ -21,7 +21,6 @@ package org.apache.texera.catalog
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper, SerializationFeature}
-import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import io.dropwizard.auth.AuthValueFactoryProvider
 import io.dropwizard.jackson.Jackson
 import io.dropwizard.testing.junit5.ResourceExtension
@@ -56,7 +55,7 @@ class CatalogApiSpec
 
   private val mapper: ObjectMapper = Jackson
     .newObjectMapper()
-    .registerModule(DefaultScalaModule)
+    .registerModule(OrderedScalaModule)
     .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
     .setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
 
@@ -222,6 +221,19 @@ class CatalogApiSpec
     as(bob, s"/v1/conversations/$rid/messages")
       .post(json("""{"expectedLastSeq":1,"messages":[{"role":"user","content":"late"}]}"""))
       .getStatus shouldBe 409
+  }
+
+  it should "be read back with the keys of every object in the order they were sent" in {
+    val rid = newChat(bob)
+    // More keys than a small map holds in order by chance, and not in the order of the alphabet.
+    val call =
+      """{"type":"tool-call","toolCallId":"t1","toolName":"add_operator","input":{"operatorType":"Filter","zeta":1,"properties":{"predicates":[{"value":"1","attribute":"kind","condition":"="}],"b":2,"a":1},"alpha":2,"mid":3,"beta":4,"omega":5}}"""
+    ok(
+      as(bob, s"/v1/conversations/$rid/messages")
+        .post(json(s"""{"messages":[{"role":"assistant","content":[$call]}]}"""))
+    )
+    val answered = as(bob, s"/v1/conversations/$rid/messages").get().readEntity(classOf[String])
+    answered should include(call)
   }
 
   "Sharing a chat" should "share the workflow the chat made, at the chat's level, and take it back with the chat" in {

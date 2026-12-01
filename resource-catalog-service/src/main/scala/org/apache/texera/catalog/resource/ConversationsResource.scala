@@ -20,7 +20,6 @@
 package org.apache.texera.catalog.resource
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
-import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import jakarta.annotation.security.RolesAllowed
 import jakarta.ws.rs._
 import jakarta.ws.rs.core.{Context, SecurityContext}
@@ -44,7 +43,7 @@ import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
 import org.apache.texera.dao.jooq.generated.tables.records.MessageRecord
 import org.apache.texera.resource.{AccessLevel, ResourceAccess, Resources}
-import org.jooq.{DSLContext, JSONB}
+import org.jooq.{DSLContext, JSON}
 
 import scala.jdk.CollectionConverters._
 
@@ -60,12 +59,9 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
   // carried it would be injected a second time.
   private val security: SecurityContext = request
 
-  // What a message holds arrives as whatever the service's own mapper reads it into, Scala
-  // collections among them, so the mapper that stores it knows those too.
-  private val json = new ObjectMapper().registerModule(DefaultScalaModule)
-
-  // What is stored is answered as plain Java values, which any mapper writes as they were.
-  private val stored = new ObjectMapper()
+  // What a message holds is read into plain Java values, which keep the order of an object's
+  // keys (see OrderedScalaModule), and is stored and answered in that order.
+  private val json = new ObjectMapper()
 
   private def user: SessionUser = Views.caller(security)
 
@@ -247,14 +243,14 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
         // What the app shows with a message is left out when there is none.
         .meta(
           Option(row.getMeta)
-            .map(meta => stored.readValue(meta.data(), classOf[java.util.Map[String, Object]]))
+            .map(meta => json.readValue(meta.data(), classOf[java.util.Map[String, Object]]))
             .orNull
         )
     )
   }
 
   /** What was stored, as the plain values it is answered as. */
-  private def plain(content: JSONB): Object = stored.readValue(content.data(), classOf[Object])
+  private def plain(content: JSON): Object = json.readValue(content.data(), classOf[Object])
 }
 
 object ConversationsResource {
