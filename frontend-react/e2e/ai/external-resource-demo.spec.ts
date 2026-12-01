@@ -221,8 +221,13 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
         `${nameOf(was)}, which does not feed ${name}, changed: ${JSON.stringify(was.operatorProperties)} -> ${JSON.stringify(is?.operatorProperties)}`
       ).toBe(true);
     }
+    // The canvas draws a chip for each function an operator was made from: as many of calculate_densities as the
+    // workflow has, the asked operator's among them. A join that brings in what the function reads may have one too.
+    const madeOfDensities = after.operators.flatMap(fromModule).filter(each => each.symbol === "calculate_densities");
     await editor.showAll();
-    await expect(editor.madeFrom(repository).filter({ hasText: "calculate_densities" })).toBeVisible();
+    await expect(editor.madeFrom(repository).filter({ hasText: "calculate_densities" })).toHaveCount(
+      madeOfDensities.length
+    );
   } finally {
     await context.close();
     // The chat he started, the workflow it made, and the external resource it added, and nothing else of his.
