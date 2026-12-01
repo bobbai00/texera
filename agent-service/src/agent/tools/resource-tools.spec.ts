@@ -82,7 +82,14 @@ function fileService() {
 }
 
 let token: string | undefined;
-const tools = createResourceTools({ token: () => token });
+/** The datasets and models the tools said they opened, by id. */
+let opened: number[] = [];
+const tools = createResourceTools({
+  token: () => token,
+  onRead: async resourceId => {
+    opened.push(resourceId);
+  },
+});
 const run = (name: string, input: Record<string, unknown>) =>
   (tools as unknown as Record<string, { execute: (input: any, options: any) => Promise<RichToolResult | string> }>)[
     name
@@ -90,6 +97,7 @@ const run = (name: string, input: Record<string, unknown>) =>
 
 beforeEach(() => {
   token = "tok-123";
+  opened = [];
 });
 afterEach(() => {
   mock.restore();
@@ -126,11 +134,14 @@ describe("list_resources", () => {
     const result = (await run(TOOL_NAME_LIST_RESOURCES, { kind: "model" })) as RichToolResult;
 
     expect(result.text).toStartWith("2 models:");
-    expect(result.text).toContain("- Onset-risk [sklearn, joblib] (owner: alice@example.com)");
+    // Each with its id, which is what sharing it or listing its versions names it by.
+    expect(result.text).toContain("- Onset-risk [sklearn, joblib] (id 1, owner: alice@example.com)");
     expect(result.text).toContain(`newest version: /model/alice@example.com/Onset-risk/${versionName}`);
     expect(result.text).toContain(
-      "- Readmission-risk (owner: alice@example.com)\n  Who comes back to hospital\n  no version yet"
+      "- Readmission-risk (id 2, owner: alice@example.com)\n  Who comes back to hospital\n  no version yet"
     );
+    // Listing opens none of them.
+    expect(opened).toEqual([]);
     expect(result.resources).toEqual([
       expect.objectContaining({ kind: "model", id: 1, name: "Onset-risk", version: versionName }),
       expect.objectContaining({ kind: "model", id: 2, name: "Readmission-risk" }),
@@ -188,6 +199,8 @@ describe("describe_resource", () => {
     expect(result.text).toContain("README.md:\n# Onset risk\nFor adult women.");
     expect(result.text).toContain('contract.json:\n{"inputs":[{"attributeName":"Glucose"}]}');
     expect(result.resources).toEqual([expect.objectContaining({ name: "Onset-risk" })]);
+    // The model was opened: whoever keeps what a chat read is told which, by its id.
+    expect(opened).toEqual([1]);
   });
 
   test("describes one without a version by what is known of it", async () => {
@@ -208,6 +221,8 @@ describe("describe_resource", () => {
     expect(await run(TOOL_NAME_DESCRIBE_RESOURCE, { kind: "model", name: "Kidney" })).toBe(
       '[ERROR] There is no model named "Kidney". The models are: Onset-risk, Readmission-risk.'
     );
+    // Nothing was opened.
+    expect(opened).toEqual([]);
   });
 });
 
@@ -221,6 +236,8 @@ describe("read_file", () => {
 
     expect(result).toBe("README.md (29 bytes):\n# Onset risk\nFor adult women.");
     expect(asked.at(-1)).toBe("/model-1/c0ffee/README.md");
+    // The model the file is of was opened.
+    expect(opened).toEqual([1]);
   });
 
   test("says only that a file is not text", async () => {

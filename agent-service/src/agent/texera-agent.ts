@@ -70,9 +70,20 @@ import {
   TOOL_NAME_USE_COMPUTING_UNIT,
 } from "./tools/conversation-tools";
 import { createResourceTools } from "./tools/resource-tools";
-import { endedWith, messageFrom, unexecutedToolCallsMessage } from "./util/context-utils";
-import { callsWithoutResult, OwnConversation, turnCutOffIn, unitsChosenIn, type Conversation } from "./conversation";
-import { outsideTools } from "../mcp/mcp-tools";
+import { endedWith, unexecutedToolCallsMessage } from "./util/context-utils";
+import {
+  asRead,
+  callsWithoutResult,
+  ConversationMovedOn,
+  CUT_OFF,
+  cutOffStep,
+  OwnConversation,
+  turnCutOffIn,
+  unitsChosenIn,
+  type Conversation,
+} from "./conversation";
+import { loadOutsideTools, outsideTools, type OutsideTools } from "../mcp/mcp-tools";
+import { texeraMcpServer } from "../mcp/texera-mcp";
 import { env } from "../config/env";
 import { compileWorkflowAsync } from "../api/compile-api";
 import { createLogger } from "../logger";
@@ -111,9 +122,6 @@ const NO_WORKFLOW = `This chat has no workflow yet. Call ${TOOL_NAME_START_WORKF
 const NO_WORKFLOW_TO_READ =
   "This chat has no workflow yet, so there is nothing to read. Start one with " +
   `${TOOL_NAME_START_WORKFLOW} when the person asks you to build something.`;
-
-/** What ends an answer that the agent before this one did not end, as when the service stopped under it. */
-const CUT_OFF = "This answer was cut off before it ended. Send another message to continue.";
 
 /** The tools that change the workflow, whose changes are made in its room where a deployment edits in rooms. */
 const WORKFLOW_CHANGING_TOOLS = new Set([TOOL_NAME_ADD_OPERATOR, TOOL_NAME_MODIFY_OPERATOR, TOOL_NAME_DELETE_OPERATOR]);
@@ -233,6 +241,11 @@ export class TexeraAgent {
   private lastUnit: number | undefined;
   /** The tools the agent has from outside Texera, by name: those of the MCP servers the deployment names. */
   private outside: Record<string, any> = {};
+  /**
+   * Texera's own tools as the Texera MCP Server gives them, generated from the contract of its API: for a chat's
+   * agent, where the deployment says where that server is. Each call is made as whoever the agent works for then.
+   */
+  private texera: OutsideTools | undefined;
   /** The skills the agent has: those of use with the tools it has. */
   private skills: Skill[] = [];
   private systemPrompt: string;
@@ -316,26 +329,57 @@ export class TexeraAgent {
     }
 
     // An agent in a chat also has the tools of the servers the deployment names, such as a search of the
-    // literature.
+    // literature, and Texera's own generated tools, where the deployment says where the Texera MCP Server is.
     if (this.conversational) {
+      const own = Object.keys(this.createTools());
       try {
-        this.outside = (await outsideTools(env.AGENT_MCP_SERVERS, Object.keys(this.createTools()))).tools;
+        this.outside = (await outsideTools(env.AGENT_MCP_SERVERS, own)).tools;
       } catch (error) {
         this.log.error({ err: error }, "failed to load the tools from outside");
+      }
+      if (env.TEXERA_MCP_ENDPOINT) {
+        try {
+          // The server is asked as whoever the agent works for at that moment, for the conversation it is in: so
+          // its tools are this agent's own, asked for anew by each agent.
+          await this.texera?.close();
+          this.texera = await loadOutsideTools(
+            { texera: texeraMcpServer(env.TEXERA_MCP_ENDPOINT, () => this.requestHeaders()) },
+            own
+          );
+        } catch (error) {
+          this.log.error({ err: error }, "failed to load the tools of the Texera MCP Server");
+        }
       }
     }
 
     // The prompt names no operator type, so it is the same whether or not the operator types could be read: an
     // agent that could not read them still has its rules and its skills.
     this.resetTools();
+    const texera = this.texera?.tools ?? {};
     this.systemPrompt = buildSystemPrompt({
       skills: this.skills,
       conversational: this.conversational,
-      outsideTools: Object.keys(this.outside),
+      // A tool from outside that has the name of one of Texera's is not the one the agent has under that name.
+      outsideTools: Object.keys(this.outside).filter(name => !(name in texera)),
+      // Only an agent that has tools which take a conversation is told which one its own chat is.
+      ...(Object.keys(texera).length > 0 && { conversation: this.conversation.rid }),
     });
     this.settings.systemPrompt = this.systemPrompt;
 
     this.log.info({ operatorCount: this.metadataStore.getOperatorCount() }, "agent initialized");
+  }
+
+  /**
+   * What a request carries that the agent makes for its conversation, as whoever it works for now: their token, and
+   * the conversation's rid where it has one, so that what the request makes or opens is recorded as the chat's.
+   */
+  private requestHeaders(): Record<string, string> {
+    const token = this.delegateConfig?.userToken ?? this.userToken;
+    const { rid } = this.conversation;
+    return {
+      ...(token && { Authorization: `Bearer ${token}` }),
+      ...(rid !== undefined && { "Texera-Conversation": String(rid) }),
+    };
   }
 
   /**
@@ -538,10 +582,27 @@ export class TexeraAgent {
           why => why
         );
       }
+      // The listing of a chat's workflow starts with which workflow it is, by the id it is named and shared by:
+      // nothing else tells the model.
+      const listing = tools[TOOL_NAME_GET_WORKFLOW];
+      tools[TOOL_NAME_GET_WORKFLOW] = {
+        ...listing,
+        execute: async (args: unknown, options: unknown) => {
+          const listed = await listing.execute(args, options);
+          const { workflowId, workflowName } = this.delegateConfig ?? {};
+          if (workflowId === undefined) return listed;
+          return `Workflow${workflowName ? ` ${workflowName}` : ""} (id ${workflowId}), which this chat builds.\n\n${listed}`;
+        },
+      };
       const token = () => this.delegateConfig?.userToken ?? this.userToken;
       Object.assign(
         tools,
-        createResourceTools({ token, workflowState: this.workflowState, commitChange: () => this.commitChange() }),
+        createResourceTools({
+          token,
+          workflowState: this.workflowState,
+          commitChange: () => this.commitChange(),
+          onRead: resourceId => this.noteRead(resourceId),
+        }),
         createConversationTools({
           token,
           computingUnitId: () => this.delegateConfig?.computingUnitId,
@@ -553,7 +614,9 @@ export class TexeraAgent {
           startWorkflow: name => this.startWorkflow(name),
         }),
         { [TOOL_NAME_ASK_USER]: createAskUserTool() },
-        this.outside
+        this.outside,
+        // Texera's own tools last: one of them is not replaced by a tool from outside that has its name.
+        this.texera?.tools ?? {}
       );
     }
 
@@ -667,44 +730,68 @@ export class TexeraAgent {
   }
 
   /**
-   * Records a step: the messages it adds to the conversation are kept first, each as part of the step and of its
-   * turn, and then the step is told. So what anyone is told of a step is in the conversation already.
+   * Records a step: the messages it adds to the conversation are kept first, together, each as part of the step and
+   * of its turn, and then the step is told, with its messages as they are kept. So what anyone is told of a step is
+   * in the conversation already.
    */
   private async record(step: ReActStep, messages: StepMessage[]): Promise<void> {
-    const kept: ChatMessage[] = messages.map(each => ({
-      ...each,
-      sentAt: step.timestamp,
-      step: step.id,
-      turn: step.messageId,
-    }));
-    for (const message of kept) await this.conversation.append(message);
+    const kept = await this.conversation.append(
+      messages.map(each => ({ ...each, sentAt: step.timestamp, step: step.id, turn: step.messageId }))
+    );
     this.addStep(step, kept);
   }
 
-  /** What the model reads: the conversation's messages, as they are kept. */
+  /** What the model reads: the conversation's messages as they are kept, each person's under their name. */
   private async readConversation(): Promise<ModelMessage[]> {
-    return (await this.conversation.messages()).map(each => each.message);
+    return (await this.conversation.messages()).map(asRead);
   }
 
   /**
-   * Gives a result to the calls of a step that was cut off between its message and its results, as when the service
-   * stopped there: the model is asked nothing while a call has none.
+   * Ends an answer that an agent before this one did not end, as when the service stopped under it, before anything
+   * else is added to the conversation: the calls it left without a result get one, since the model is asked nothing
+   * while a call has none, and a step says that the answer was cut off. An agent that keeps its own conversation
+   * was there for all of it, and has nothing to end.
    */
-  private async settleCutOffCalls(): Promise<void> {
-    const cutOff = callsWithoutResult(await this.conversation.messages());
-    if (!cutOff) return;
-    const message = unexecutedToolCallsMessage(
-      cutOff.calls,
-      new Set<string>(),
-      "the answer it was part of was cut off before it had a result."
-    )!;
-    await this.conversation.append({
-      message,
+  private async endCutOffAnswer(): Promise<void> {
+    if (this.ownConversation) return;
+    const messages = await this.conversation.messages();
+    const turn = turnCutOffIn(messages);
+    if (turn === undefined) return;
+    const ending: ChatMessage[] = [];
+    const cutOff = callsWithoutResult(messages);
+    if (cutOff) {
+      ending.push({
+        message: unexecutedToolCallsMessage(
+          cutOff.calls,
+          new Set<string>(),
+          "the answer it was part of was cut off before it had a result."
+        )!,
+        sentAt: Date.now(),
+        step: cutOff.step,
+        turn: cutOff.turn,
+        modelOnly: true,
+      });
+    }
+    ending.push({
+      message: { role: "assistant", content: CUT_OFF },
       sentAt: Date.now(),
-      step: cutOff.step,
-      turn: cutOff.turn,
-      modelOnly: true,
+      step: cutOffStep(turn),
+      turn,
     });
+    await this.conversation.append(ending);
+  }
+
+  /**
+   * Records that the conversation read a dataset or a model, where the conversation keeps what it read. It never
+   * fails what was reading: a record that could not be made is logged.
+   */
+  private async noteRead(resourceId: number): Promise<void> {
+    if (!this.conversation.recordRead) return;
+    try {
+      await this.conversation.recordRead(resourceId);
+    } catch (error) {
+      this.log.warn({ err: error, resourceId }, "could not record what the conversation read");
+    }
   }
 
   getSystemInfo(): {
@@ -830,7 +917,14 @@ export class TexeraAgent {
     if (!config) throw new Error("There is no user to make a workflow for.");
     if (config.workflowId !== undefined)
       throw new Error(`This agent builds the workflow ${config.workflowId} already.`);
-    const workflow = await createWorkflow(config.userToken, name, this.workflowState.getWorkflowContent());
+    // Made for the conversation, where it is one of the catalog's: the workflow is then recorded as made in the
+    // chat, which is what shares it with whoever the chat is shared with.
+    const workflow = await createWorkflow(
+      config.userToken,
+      name,
+      this.workflowState.getWorkflowContent(),
+      this.conversation.rid
+    );
     // The conversation is the workflow's from here on, wherever it is kept, before the agent builds on it.
     await this.conversation.setWorkflow?.(workflow.wid);
     this.delegateConfig = { ...config, workflowId: workflow.wid, workflowName: workflow.name };
@@ -867,28 +961,17 @@ export class TexeraAgent {
   }
 
   /**
-   * Takes up the conversation that an agent before this one had, as after a restart. Where each person's turns
-   * execute is what the conversation's messages say was chosen. An answer the earlier agent did not end, as when
-   * the service stopped under it, ends here, with a step that says so: the person is not left waiting for it.
+   * Takes up the conversation that an agent before this one had, as after a restart: where each person's turns
+   * execute is what the conversation's messages say was chosen. Nothing is added to the conversation by taking it
+   * up, so that whoever may only read a chat can open it: an answer that was cut off is ended by the next turn
+   * (endCutOffAnswer).
    */
   async resume(): Promise<void> {
-    const messages = await this.conversation.messages();
-    const { byUser, last } = unitsChosenIn(messages);
+    const { byUser, last } = unitsChosenIn(await this.conversation.messages());
     for (const [uid, computingUnitId] of byUser) this.unitOf.set(uid, computingUnitId);
-    if (last !== undefined) {
-      this.lastUnit = last;
-      if (this.delegateConfig) this.delegateConfig = { ...this.delegateConfig, computingUnitId: last };
-    }
-
-    const turn = turnCutOffIn(messages);
-    if (turn === undefined) return;
-    await this.settleCutOffCalls();
-    await this.conversation.append({
-      message: { role: "assistant", content: CUT_OFF },
-      sentAt: Date.now(),
-      step: this.generateStepId(),
-      turn,
-    });
+    if (last === undefined) return;
+    this.lastUnit = last;
+    if (this.delegateConfig) this.delegateConfig = { ...this.delegateConfig, computingUnitId: last };
   }
 
   /**
@@ -971,16 +1054,13 @@ export class TexeraAgent {
         isBegin: false,
         isEnd: true,
       };
-      // Nothing is said after a call that has no result, as of a step whose results could not be kept.
-      await this.settleCutOffCalls();
       // The next turn reads how this one ended, as the chat shows it.
       await this.record(step, [{ message: { role: "assistant", content } }]);
       this.head = step.id;
     };
 
-    // The person's message, as the first step of the turn. In a chat that several people write in, the model reads
-    // each message under its writer's name, with what they picked to go with it. Who sent it is kept with the
-    // message, and so is the message as they wrote it, which is what the chat shows under their name.
+    // The person's message, as the first step of the turn: their own words, with who sent them and what they picked
+    // to go with them. The model reads it under its sender's name (asRead), as where it is kept says who that is.
     let userStepId: string | undefined;
     const addUserStep = async (): Promise<void> => {
       const workflowContent = this.workflowState.getWorkflowContent();
@@ -1007,15 +1087,15 @@ export class TexeraAgent {
         },
       };
       await this.record(step, [
-        turn
-          ? {
-              message: { role: "user", content: messageFrom(turn.author.name, userMessage, turn.references) },
-              sender: { uid: turn.author.uid, name: turn.author.name },
-              shown: { text: userMessage, ...(turn.references?.length && { references: turn.references }) },
-            }
-          : { message: { role: "user", content: userMessage } },
+        {
+          message: { role: "user", content: userMessage },
+          ...(turn && { sender: { uid: turn.author.uid, name: turn.author.name } }),
+          ...(turn?.references?.length && { shown: { references: turn.references } }),
+        },
       ]);
       this.head = userStepId = step.id;
+      // What the person picked is what the chat read, as far as the conversation keeps that.
+      await Promise.all((turn?.references ?? []).map(reference => this.noteRead(reference.id)));
     };
 
     // The agent is busy from here on: whoever asks its state meanwhile is told so. Whatever fails after this, the
@@ -1025,19 +1105,19 @@ export class TexeraAgent {
     this.currentMessageId = messageId;
 
     try {
-      // Before anything is added to the conversation. A turn that cannot do this adds nothing, and fails.
-      await this.settleCutOffCalls();
+      // The turn is for whoever wrote the message: everything it does, it does in their name, and first of all what
+      // it adds to the conversation.
+      if (turn && this.delegateConfig) {
+        this.delegateConfig = { ...this.delegateConfig, userToken: turn.token, userInfo: turn.author };
+      }
+      // Before anything else is added to the conversation. A turn that cannot do this adds nothing, and fails.
+      await this.endCutOffAnswer();
 
       try {
-        // The turn is for whoever wrote the message: everything it does, it does in their name.
+        // It executes where they do, and thinks with the model that is reached in their name.
         if (turn && this.delegateConfig) {
           const computingUnitId = this.conversational ? await this.unitFor(turn) : this.delegateConfig.computingUnitId;
-          this.delegateConfig = {
-            ...this.delegateConfig,
-            userToken: turn.token,
-            userInfo: turn.author,
-            computingUnitId,
-          };
+          this.delegateConfig = { ...this.delegateConfig, computingUnitId };
           if (this.modelFor) this.model = this.modelFor(turn.token);
         }
         // Where each user's executions keep their results in a warehouse of theirs and their page named none, the
@@ -1220,6 +1300,10 @@ export class TexeraAgent {
           stopped: false,
         };
       } catch (error: any) {
+        // Someone else added to the conversation meanwhile: nothing more is added after what they added, not even
+        // how this turn ended.
+        if (error instanceof ConversationMovedOn) throw error;
+
         const errorMessage = error?.message || String(error);
         const isAborted = error?.name === "AbortError" || this.abortController?.signal.aborted;
 
@@ -1353,6 +1437,7 @@ export class TexeraAgent {
     }
 
     this.workflowState.destroy();
+    void this.texera?.close();
 
     this.clients.clear();
 

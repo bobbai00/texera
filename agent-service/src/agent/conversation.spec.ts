@@ -20,7 +20,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ModelMessage } from "ai";
 import type { ChatMessage } from "../chat/chat-store";
-import { callsWithoutResult, OwnConversation, turnCutOffIn, unitsChosenIn } from "./conversation";
+import { asRead, callsWithoutResult, OwnConversation, turnCutOffIn, unitsChosenIn } from "./conversation";
 
 /** A kept message of a step and a turn, with what else a test gives it. */
 const kept = (message: ModelMessage, step: string, turn: string, more: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -31,7 +31,7 @@ const kept = (message: ModelMessage, step: string, turn: string, more: Partial<C
   ...more,
 });
 const said = (name: string, uid: number, content: string, step: string, turn: string) =>
-  kept({ role: "user", content: `${name}: ${content}` }, step, turn, { sender: { uid, name } });
+  kept({ role: "user", content }, step, turn, { sender: { uid, name } });
 const calling = (step: string, turn: string, ...calls: [id: string, toolName: string][]) =>
   kept(
     {
@@ -57,10 +57,12 @@ describe("OwnConversation", () => {
   test("is the messages of the steps on the way to the step the agent is at, in the order they were added", async () => {
     let path = ["s1", "s2"];
     const conversation = new OwnConversation(() => path);
-    await conversation.append(said("Alice", 3, "one", "s1", "t1"));
-    await conversation.append(answer("first answer", "s2", "t1"));
+    const first = [said("Alice", 3, "one", "s1", "t1")];
+    // What is added is answered as it is kept.
+    expect(await conversation.append(first)).toEqual(first);
+    await conversation.append([answer("first answer", "s2", "t1")]);
     // An answer that was abandoned for another: its step is not on the way to where the agent is now.
-    await conversation.append(answer("second answer", "s3", "t1"));
+    await conversation.append([answer("second answer", "s3", "t1")]);
 
     expect((await conversation.messages()).map(each => each.step)).toEqual(["s1", "s2"]);
     path = ["s1", "s3"];
@@ -68,6 +70,47 @@ describe("OwnConversation", () => {
 
     conversation.clear();
     expect(await conversation.messages()).toEqual([]);
+  });
+});
+
+describe("asRead", () => {
+  const diabetes = { kind: "dataset" as const, id: 7, name: "Diabetes", ownerEmail: "alice@texera.io" };
+
+  test("has the model read a person's words under the name of whoever sent them, with what they picked", () => {
+    const message = said("Alice", 3, "how many rows?", "s1", "t1");
+
+    // The words are kept as the person wrote them, and read under the name of their sender.
+    expect(message.message.content).toBe("how many rows?");
+    expect(asRead(message)).toEqual({ role: "user", content: "Alice: how many rows?" });
+
+    const withPicked = asRead({ ...message, shown: { references: [diabetes] } });
+    expect(withPicked.content).toBe(
+      "Alice: how many rows?\n\nPicked to go with this message:\n- dataset Diabetes (id 7, owner: alice@texera.io)"
+    );
+  });
+
+  test("keeps the parts of a message in parts, between its sender's name and what they picked", () => {
+    const inParts = kept({ role: "user", content: [{ type: "text", text: "look at this" }] }, "s1", "t1", {
+      sender: { uid: 3, name: "Alice" },
+      shown: { references: [diabetes] },
+    });
+
+    expect(asRead(inParts).content).toEqual([
+      { type: "text", text: "Alice:" },
+      { type: "text", text: "look at this" },
+      { type: "text", text: "Picked to go with this message:\n- dataset Diabetes (id 7, owner: alice@texera.io)" },
+    ]);
+  });
+
+  test("has every other message read as it is kept", () => {
+    const called = calling("s2", "t1", ["c1", "get_workflow"]);
+    const result = answering("s2", "t1", "c1", "get_workflow", { shown: { outputs: { c1: { text: "done" } } } });
+    // A message of no one, as of an agent that talks with one person, is read as it is.
+    const plain = kept({ role: "user", content: "hello" }, "s1", "t1");
+
+    expect(asRead(called)).toBe(called.message);
+    expect(asRead(result)).toBe(result.message);
+    expect(asRead(plain)).toBe(plain.message);
   });
 });
 

@@ -17,65 +17,24 @@
  * under the License.
  */
 
-// The routes of the chats (chat.ts), under /agents/chats:
+// The one route of the chats (chat.ts), under /agents/chats:
 //
-//   GET    /                  ?workflowId=<id>: a workflow's chats; without it, the chats the caller started
-//   POST   /                  { modelType, workflowId? }: starts one, of a workflow or, without one, of the caller's own
-//   DELETE /<chat id>         ends one, for its creator
-//   WS     /<chat id>/socket  the chat, live: ChatEvent out, ChatCommand in (types/chat.ts)
+//   WS /<chat id>/socket   the chat, live: ChatEvent out, ChatCommand in (types/chat.ts)
 //
-// Every request names the user by their token, in the Authorization header, or for the socket, which a browser
-// opens without headers, in the `access-token` query parameter, as the computing unit's socket takes it. A chat of a
-// workflow is for whoever the backend lets open the workflow; a chat without one is its creator's alone.
+// A chat is a conversation of the Resource Catalog Service, and its id is that conversation's rid. Chats are started,
+// listed, named, shared and ended at the catalog, by the app itself, so this service has no other route for them.
+//
+// The socket names the user by their token in the `access-token` query parameter, as a browser opens a socket
+// without headers and as the computing unit's socket takes it. Whether they may read the chat, and whether they may
+// write in it, is the catalog's to say, asked with that token. A socket that is refused, as one of someone who may
+// not read the chat, is told why and closed with 1008; one that could not be opened for another reason, as while the
+// catalog cannot be reached, is told why and closed with 1011.
 
-import { Elysia, t } from "elysia";
-import { extractBearerToken } from "../api/auth-api";
-import { createLogger } from "../logger";
 import type { ChatCommand } from "../types/chat";
-import { chatOf, chatsBy, chatsOf, ChatRefusal, createChat, deleteChat, openChat } from "./chat";
-
-const log = createLogger("ChatRoutes");
+import { chatOf, ChatRefusal, joinChat } from "./chat";
+import { ChatStoreError } from "./chat-store";
 
 export const chatsPath = "/agents/chats";
-
-export const chatsRouter = new Elysia({ prefix: chatsPath })
-  .onError(({ code, error, set }) => {
-    if (error instanceof ChatRefusal) {
-      set.status = error.status;
-      return { error: error.message };
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    if (code === "VALIDATION" || code === "PARSE") {
-      set.status = 400;
-      return { error: message || "Invalid request body" };
-    }
-    log.error({ err: error }, "request error");
-    set.status = 500;
-    return { error: message || "Internal server error" };
-  })
-
-  .get(
-    "/",
-    async ({ query: { workflowId }, headers }) => {
-      const token = extractBearerToken(headers.authorization);
-      return { chats: workflowId !== undefined ? await chatsOf(workflowId, token) : await chatsBy(token) };
-    },
-    { query: t.Object({ workflowId: t.Optional(t.Numeric()) }) }
-  )
-
-  .post(
-    "/",
-    async ({ headers, body }) => {
-      const token = extractBearerToken(headers.authorization);
-      return (await createChat(body.modelType, token, body.workflowId)).info();
-    },
-    { body: t.Object({ modelType: t.String({ minLength: 1 }), workflowId: t.Optional(t.Integer()) }) }
-  )
-
-  .delete("/:id", async ({ params: { id }, headers }) => {
-    await deleteChat(id, extractBearerToken(headers.authorization));
-    return { deleted: true };
-  });
 
 /** What Elysia gives a socket's handlers, as far as it is read here. */
 interface ChatSocket {
@@ -87,24 +46,42 @@ interface ChatSocket {
 
 const say = (socket: ChatSocket, message: string) => socket.send(JSON.stringify({ type: "error", message }));
 
+/** The chat a socket is of, by the id its path names: no chat's id, when the path names no number. */
+const chatIdOf = (socket: ChatSocket): number => {
+  const named = socket.data.params?.id ?? "";
+  return /^\d+$/.test(named) ? Number(named) : NaN;
+};
+
+/** The sockets being opened, and those of them that closed meanwhile. */
+const opening = new Set<string>();
+const closedMeanwhile = new Set<string>();
+
 /**
  * The chat's socket: whoever opens it is told the chat as it is, then each thing as it happens. A chat that is not
  * open in this process, as after a restart, is opened from what the store holds of it.
  */
 export const chatSocket = {
   async open(socket: ChatSocket) {
-    const token = socket.data.query?.["access-token"];
+    opening.add(socket.id);
     try {
-      const { chat, user } = await openChat(socket.data.params?.id ?? "", token);
-      await chat.join(socket.id, { user, token: token!, send: data => socket.send(data) });
+      await joinChat(chatIdOf(socket), socket.data.query?.["access-token"], socket.id, {
+        send: data => socket.send(data),
+        close: (code, reason) => socket.close(code, reason),
+      });
     } catch (error) {
       say(socket, error instanceof Error ? error.message : String(error));
-      socket.close(1008, "refused");
+      const refused = error instanceof ChatRefusal || (error instanceof ChatStoreError && error.status < 500);
+      if (refused) socket.close(1008, "refused");
+      else socket.close(1011, "failed");
+    } finally {
+      opening.delete(socket.id);
+      // A socket that closed while it was being opened has left the chat it has only now joined.
+      if (closedMeanwhile.delete(socket.id)) chatOf(chatIdOf(socket))?.leave(socket.id);
     }
   },
 
   async message(socket: ChatSocket, sent: unknown) {
-    const chat = chatOf(socket.data.params?.id ?? "");
+    const chat = chatOf(chatIdOf(socket));
     if (!chat) {
       say(socket, "There is no such chat.");
       return;
@@ -120,6 +97,7 @@ export const chatSocket = {
   },
 
   close(socket: ChatSocket) {
-    chatOf(socket.data.params?.id ?? "")?.leave(socket.id);
+    if (opening.has(socket.id)) closedMeanwhile.add(socket.id);
+    chatOf(chatIdOf(socket))?.leave(socket.id);
   },
 };

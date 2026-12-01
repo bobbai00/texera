@@ -47,6 +47,9 @@ const EnvSchema = z.object({
   // The MCP servers whose tools the agent has besides its own, such as one that searches the literature, as JSON:
   // {"<name>": {"url": "http://...", "headers": {...}}}. None unless the deployment names some.
   AGENT_MCP_SERVERS: z.string().optional(),
+  // The Texera MCP Server, where a deployment has one: a chat's agent then also has the tools that server generates
+  // from the contract of the Texera API, such as sharing, each called with the token of whoever it is answering.
+  TEXERA_MCP_ENDPOINT: z.string().url().optional(),
 });
 
 const parsed = EnvSchema.parse(process.env);

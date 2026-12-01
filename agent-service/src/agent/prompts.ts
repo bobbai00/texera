@@ -47,6 +47,19 @@ const CHAT_RULES = `## In a Chat
 - A workflow is executed on a computing unit. A tool that executes says so when none is chosen: choose one before you execute again.
 - Ask with \`${TOOL_NAME_ASK_USER}\` only when a choice is the person's to make and changes what you do. Asking ends your answer, and their next message is their choice: go on with the task from where you stopped.`;
 
+/**
+ * What the prompt says of the chat the agent is in, where the agent has tools that take a conversation's rid, as to
+ * share the chat: nothing else tells it which conversation its own chat is.
+ */
+function chatSection(conversation: number | undefined): string {
+  if (conversation === undefined) return CHAT_RULES;
+  return (
+    `${CHAT_RULES}\n` +
+    `- This chat is a resource of its own: the conversation with rid ${conversation}. Where a tool takes a ` +
+    "conversation's `rid`, as to share this chat or to list what it made and read, that is the one."
+  );
+}
+
 /** What the prompt says of the tools an agent has from outside Texera, the servers a deployment names. */
 function outsideSection(outsideTools: string[]): string {
   return (
@@ -75,15 +88,21 @@ export interface SystemPromptOptions {
   conversational?: boolean;
   /** The tools the agent has from outside Texera, by name, such as a search of the literature. */
   outsideTools?: string[];
+  /**
+   * The rid of the conversation the agent's chat is, for an agent with tools that take one. It makes the prompt the
+   * chat's own, so it is given only to an agent that can use it.
+   */
+  conversation?: number;
 }
 
 export function buildSystemPrompt({
   skills = [],
   conversational = false,
   outsideTools = [],
+  conversation,
 }: SystemPromptOptions = {}): string {
   const sections = [WHO, RULES];
-  if (conversational) sections.push(CHAT_RULES);
+  if (conversational) sections.push(chatSection(conversation));
   if (outsideTools.length > 0) sections.push(outsideSection(outsideTools));
   if (skills.length > 0) sections.push(skillsSection(skills));
   return `${sections.join("\n\n")}\n`;

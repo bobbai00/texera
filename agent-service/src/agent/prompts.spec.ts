@@ -105,6 +105,21 @@ describe("buildSystemPrompt", () => {
     expect(plain).not.toContain("ask_user");
   });
 
+  test("tells an agent which conversation its chat is only when it is given the conversation, as one that can share is", () => {
+    const sharing = buildSystemPrompt({ skills: shippedSkills(), conversational: true, conversation: 41 });
+
+    expect(sharing).toContain(
+      "- This chat is a resource of its own: the conversation with rid 41. Where a tool takes a conversation's `rid`"
+    );
+    // It is one more rule of a chat, after the others, and nothing else of the prompt changes with it.
+    expect(sharing.replace(/\n- This chat is a resource of its own[^\n]*/, "")).toBe(
+      buildSystemPrompt({ skills: shippedSkills(), conversational: true })
+    );
+    // Without it the prompt is the same for every chat, and names no conversation.
+    expect(everything).not.toContain("rid");
+    expect(buildSystemPrompt({ conversation: 41 })).not.toContain("rid 41");
+  });
+
   test("names the tools an agent has from outside Texera, when it has some", () => {
     expect(everything).toContain("## Outside Texera");
     expect(everything).toContain("`search_pubmed`, `get_citation_network`");
