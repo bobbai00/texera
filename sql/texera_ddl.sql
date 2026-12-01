@@ -82,6 +82,11 @@ DROP TABLE IF EXISTS notebook CASCADE;
 DROP TABLE IF EXISTS workflow_notebook_mapping CASCADE;
 DROP TABLE IF EXISTS user_jupyter CASCADE;
 DROP TABLE IF EXISTS virtual_environments CASCADE;
+DROP TABLE IF EXISTS conversation_reads CASCADE;
+DROP TABLE IF EXISTS message CASCADE;
+DROP TABLE IF EXISTS conversation CASCADE;
+DROP TABLE IF EXISTS resource_access CASCADE;
+DROP TABLE IF EXISTS resource CASCADE;
 
 -- ============================================
 -- 4. Create PostgreSQL enum types
@@ -104,6 +109,11 @@ CREATE TYPE default_view_enum AS ENUM ('CANVAS', 'FORM');
 -- Mirrors OutputPort.OutputMode in workflow.proto: a new mode needs a value here, a migration,
 -- and a case in ExecutionsMetadataPersistService.outputModeEnumOf.
 CREATE TYPE output_mode_enum AS ENUM ('SET_SNAPSHOT', 'SET_DELTA', 'SINGLE_SNAPSHOT');
+-- The kinds of resource. A column of the resource table only: it resolves a rid to its kind's
+-- table and lets a list span kinds.
+DROP TYPE IF EXISTS resource_kind_enum CASCADE;
+CREATE TYPE resource_kind_enum AS ENUM
+    ('WORKFLOW', 'DATASET', 'MODEL', 'COMPUTING_UNIT', 'WAREHOUSE', 'ENVIRONMENT', 'EXECUTION', 'CONVERSATION');
 
 -- ============================================
 -- 5. Create tables
@@ -140,6 +150,49 @@ CREATE TABLE IF NOT EXISTS auth_provider
 
 -- Contributor emails are resolved with lower(email) lookups.
 CREATE INDEX idx_user_email_lower ON "user" (lower(email));
+
+-- resource
+-- What every kind of resource shares. A kind's own table holds only what is specific to it, in
+-- a row with the same id (wid, did, mid, cuid, cid: each is a rid).
+--   owner_uid  the own relationship: every resource has exactly one owner
+--   created_by who made it; kept when it changes owner
+--   created_in the conversation that made it (the creates relationship); NULL when a person
+--              made it by hand. Whoever the conversation is shared with has the same level
+--              on the resource, up to WRITE (see ResourceAccess).
+CREATE TABLE IF NOT EXISTS resource
+(
+    rid           SERIAL PRIMARY KEY,
+    kind          resource_kind_enum NOT NULL,
+    name          VARCHAR(256) NOT NULL,
+    description   TEXT,
+    creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by    INT,
+    owner_uid     INT NOT NULL,
+    is_public     BOOLEAN NOT NULL DEFAULT false,
+    created_in    INT,
+    FOREIGN KEY (created_by) REFERENCES "user"(uid) ON DELETE SET NULL,
+    FOREIGN KEY (owner_uid) REFERENCES "user"(uid) ON DELETE CASCADE,
+    FOREIGN KEY (created_in) REFERENCES resource(rid) ON DELETE SET NULL
+);
+
+CREATE INDEX idx_resource_owner_kind ON resource (owner_uid, kind);
+CREATE INDEX idx_resource_created_in ON resource (created_in) WHERE created_in IS NOT NULL;
+
+-- resource_access
+-- The access relationship: who a resource is shared with, at READ or WRITE. The owner has no
+-- row here.
+CREATE TABLE IF NOT EXISTS resource_access
+(
+    rid       INT NOT NULL,
+    uid       INT NOT NULL,
+    privilege privilege_enum NOT NULL,
+    PRIMARY KEY (rid, uid),
+    CHECK (privilege <> 'NONE'),
+    FOREIGN KEY (rid) REFERENCES resource(rid) ON DELETE CASCADE,
+    FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_resource_access_uid ON resource_access (uid);
 
 -- user_config
 CREATE TABLE IF NOT EXISTS user_config
@@ -240,6 +293,57 @@ CREATE TABLE IF NOT EXISTS workflow_cover_image
     image TEXT NOT NULL,
     FOREIGN KEY (wid) REFERENCES workflow(wid) ON DELETE CASCADE
     );
+
+-- conversation
+-- A chat with the agent: a resource of the kind CONVERSATION (cid is its rid).
+--   wid  the workflow the chat works on: one it made, or the one it was opened in
+CREATE TABLE IF NOT EXISTS conversation
+(
+    cid               INT PRIMARY KEY,
+    model_type        VARCHAR(128) NOT NULL,
+    wid               INT,
+    message_count     INT NOT NULL DEFAULT 0,
+    last_message_time TIMESTAMP,
+    FOREIGN KEY (cid) REFERENCES resource(rid) ON DELETE CASCADE,
+    FOREIGN KEY (wid) REFERENCES workflow(wid) ON DELETE SET NULL
+);
+
+CREATE INDEX idx_conversation_wid ON conversation (wid) WHERE wid IS NOT NULL;
+
+-- message
+-- A conversation's messages, in the order they were appended: a weak entity identified by its
+-- conversation and seq. content is the message as the AI SDK holds it (a person's text, the
+-- agent's text and tool calls, a tool's results), stored as it is and read back as it is.
+--   sender_uid  who sent it, for a person's message
+--   meta        what the app shows with the message and the model does not read
+CREATE TABLE IF NOT EXISTS message
+(
+    cid           INT NOT NULL,
+    seq           INT NOT NULL,
+    role          VARCHAR(16) NOT NULL,
+    content       JSONB NOT NULL,
+    sender_uid    INT,
+    meta          JSONB,
+    creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (cid, seq),
+    CHECK (role IN ('system', 'user', 'assistant', 'tool')),
+    FOREIGN KEY (cid) REFERENCES conversation(cid) ON DELETE CASCADE,
+    FOREIGN KEY (sender_uid) REFERENCES "user"(uid) ON DELETE SET NULL
+);
+
+-- conversation_reads
+-- The reads relationship: what a conversation opened or was handed, by version where the kind
+-- has versions (vno 0: no version). A search or a list is not a read.
+CREATE TABLE IF NOT EXISTS conversation_reads
+(
+    cid             INT NOT NULL,
+    rid             INT NOT NULL,
+    vno             INT NOT NULL DEFAULT 0,
+    first_read_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (cid, rid, vno),
+    FOREIGN KEY (cid) REFERENCES conversation(cid) ON DELETE CASCADE,
+    FOREIGN KEY (rid) REFERENCES resource(rid) ON DELETE CASCADE
+);
 
 -- workflow_computing_unit table
 CREATE TABLE IF NOT EXISTS workflow_computing_unit
