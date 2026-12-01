@@ -147,6 +147,7 @@ import org.apache.texera.web.service.execution.{
   CreatedExecution,
   ExecutionCatalogAccess,
   ExecutionCloser,
+  ExecutionClosing,
   ExecutionCreator,
   ExecutionExpiry,
   ExecutionRecordReader,
@@ -154,6 +155,7 @@ import org.apache.texera.web.service.execution.{
   ExecutionStart,
   FixtureCompilingService,
   KeptResults,
+  OpenExecutionLook,
   OperatorUpdates,
   RecordingCatalogAccess,
   RecordingComputingUnits,
@@ -574,7 +576,7 @@ class ExecutionResourceSpec
       compiling: Option[WorkflowCompilingService] = None,
       units: ComputingUnitClient = handedOver,
       access: ExecutionCatalogAccess = catalogAccess,
-      closingPatience: FiniteDuration = ExecutionCreator.ClosingPatience
+      lookLimit: FiniteDuration = ExecutionCreator.LookLimit
   ) extends ExecutionCreator(
         compiling = compiling.getOrElse(
           new FixtureCompilingService(bindingsFor = uid => {
@@ -593,7 +595,7 @@ class ExecutionResourceSpec
         compileDeadline = compileDeadline,
         expiry = expiry,
         access = access,
-        closingPatience = closingPatience
+        lookLimit = lookLimit
       )
 
   private def sessionUser(uid: Int): SessionUser = {
@@ -2158,23 +2160,29 @@ class ExecutionResourceSpec
   }
 
   it should "have the earlier executions closed off the request's thread, and go on without them when that takes too long" in {
-    val ended = created(post(request(cuid = clearingCuid)))
-    logged(ended.eid, "READY", "RUNNING", "COMPLETED")
+    // Of a workflow no other case executes: the one execution of it a create looks at is this.
+    val ended = created(post(request(wid = otherWid, cuid = clearingCuid)))
+    val log = logOf(ended.eid, wid = otherWid)
+    Seq("READY", "RUNNING", "COMPLETED").zipWithIndex.foreach {
+      case (state, index) => record(log, ended.eid, index + 1, state)
+    }
     val left = mutable.ListBuffer.empty[Runnable]
 
     created(
       post(
-        request(cuid = clearingCuid),
-        creator = new FixtureCreator(background = left += _, closingPatience = 50.millis)
+        request(wid = otherWid, cuid = clearingCuid),
+        creator = new FixtureCreator(background = left += _, lookLimit = 50.millis)
       )
     )
 
     row(ended.eid).getEndedAt shouldBe null
     left should have size 1
 
-    left.foreach(_.run())
+    left.toList.foreach(_.run())
 
     row(ended.eid).getEndedAt should not be null
+    // What gives way to the results of the one it closed is let go of off that thread too.
+    left should have size 2
   }
 
   it should "leave what another user's execution keeps as it closes an execution on a unit they share" in {
@@ -2184,6 +2192,10 @@ class ExecutionResourceSpec
     val creatorsResults = withResults(creators.eid)
     logged(creators.eid, "READY", "RUNNING", "COMPLETED")
     val readers = created(post(request(cuid = sharedCuid), uid = readerUid))
+    // The reader's create does not look at the creator's execution, whose results it never
+    // reuses: the creator's next create closes it.
+    row(creators.eid).getEndedAt shouldBe null
+    created(post(request(cuid = sharedCuid)))
     row(creators.eid).getEndedAt should not be null
     val readersResults = withResults(readers.eid)
     logged(readers.eid, "READY", "RUNNING", "COMPLETED")
@@ -2223,8 +2235,8 @@ class ExecutionResourceSpec
     val results = Seq(first, second, third)
       .map(execution => execution.eid -> withResults(execution.eid))
       .toMap
-    // Another unit's, whose log shows an ending too: not this create's to look at.
-    val elsewhere = created(post(request(cuid = closingOtherCuid)))
+    // Another user's, whose log shows an ending too: not this create's to look at.
+    val elsewhere = created(post(request(cuid = sharedCuid), uid = readerUid))
     logged(elsewhere.eid, "READY", "RUNNING", "KILLED")
     Seq(first, second, third, unstarted, elsewhere).foreach { execution =>
       row(execution.eid).getEndedAt shouldBe null
@@ -2254,7 +2266,7 @@ class ExecutionResourceSpec
     KeptResults.of(second.eid).map(_.uri) shouldBe results(second.eid)
     row(second.eid).getResultsExpiredAt shouldBe null
     // The one that runs is left open, and untouched; so are the ones no unit started, and
-    // the other unit's.
+    // the other user's.
     Seq(third, unstarted, next, elsewhere).foreach { execution =>
       withClue(s"execution ${execution.eid}: ") {
         val left = row(execution.eid)
@@ -2498,13 +2510,13 @@ class ExecutionResourceSpec
   /** When execution `eid` was created, as its row says. */
   private def createdAt(eid: Long): Long = row(eid).getStartingTime.getTime
 
-  /** Where the log of execution `eid` is. */
-  private def logOfUri(eid: Long, warehouse: Option[String] = None): URI =
-    ExecutionLogStore.logUri(WorkflowIdentity(testWid), ExecutionIdentity(eid), warehouse)
+  /** Where the log of execution `eid` of workflow `wid` is. */
+  private def logOfUri(eid: Long, warehouse: Option[String] = None, wid: Long = testWid): URI =
+    ExecutionLogStore.logUri(WorkflowIdentity(wid), ExecutionIdentity(eid), warehouse)
 
   /** Makes the log of execution `eid`, empty, as its unit does when it starts the run. */
-  private def logOf(eid: Long, warehouse: Option[String] = None): URI = {
-    val uri = logOfUri(eid, warehouse)
+  private def logOf(eid: Long, warehouse: Option[String] = None, wid: Long = testWid): URI = {
+    val uri = logOfUri(eid, warehouse, wid)
     withNamespace(eid, warehouse)
     ExecutionLogStore.create(uri, createdAt(eid), 30000L)
     uri
@@ -2772,8 +2784,12 @@ class ExecutionResourceSpec
     val log = logOf(execution.eid)
     record(log, execution.eid, 1, "RUNNING")
     record(log, execution.eid, 2, "KILLED", reason = Some("killed by the user"))
-    new ExecutionCloser(now = () => start + 60000L)
-      .closeIfEnded(ExecutionRecords.find(execution.eid).get) shouldBe true
+    new OpenExecutionLook(
+      ExecutionClosing.Settings.configured.copy(warehousesEnabled = false),
+      new ExecutionCloser(now = () => start + 60000L),
+      _ => (),
+      () => start + 60000L
+    ).closeIfEnded(ExecutionRecords.find(execution.eid).get) shouldBe true
 
     val answered = recorded().getLog(execution.eid, sessionUser(creatorUid))
 

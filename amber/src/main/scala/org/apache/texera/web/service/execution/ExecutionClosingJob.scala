@@ -21,17 +21,7 @@ package org.apache.texera.web.service.execution
 
 import com.typesafe.scalalogging.LazyLogging
 import io.dropwizard.lifecycle.Managed
-import org.apache.texera.amber.core.storage.ExecutionLabel
-import org.apache.texera.web.service.execution.ExecutionClosing.{
-  CheckRowsThenLose,
-  CloseEnded,
-  CloseNeverStarted,
-  CloseUnavailable,
-  Decision,
-  Read,
-  Wait,
-  Watch
-}
+import org.apache.texera.web.service.execution.ExecutionClosing.Watch
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 import java.util.concurrent.{
@@ -100,8 +90,10 @@ object ExecutionClosingJob {
 
 /**
   * Writes each execution's closing record, at the Dashboard service: every
-  * `execution-closing.interval-seconds` it looks at the executions that are still open, decides
-  * about each with [[ExecutionClosing]] and acts through [[ExecutionCloser]].
+  * `execution-closing.interval-seconds` it looks at the executions that are still open
+  * ([[OpenExecutionLook]]), decides about each with [[ExecutionClosing]] and acts through
+  * [[ExecutionCloser]]. A create closes the executions before it whose logs show how they ended
+  * with the same look, and leaves the rest to the job ([[ExecutionCreator]]).
   *
   * The same tick looks at the executions a verdict closed in the last
   * `execution-closing.revise-verdict-for-seconds`, and gives one the ending its log shows by
@@ -139,6 +131,7 @@ class ExecutionClosingJob(
 
   private var scheduler: ScheduledExecutorService = _
   private val lookThreads = ExecutionClosingJob.lookThreads()
+  private val look = new OpenExecutionLook(settings, closer, releaseReplaced, now)
 
   // What this job saw of each open execution's beat on its earlier ticks.
   private val watches = new ConcurrentHashMap[Long, Watch]()
@@ -194,44 +187,14 @@ class ExecutionClosingJob(
     expireByAgeWhenDue()
   }
 
-  private def lookAtOpen(execution: ExecutionRecord): Unit =
-    ExecutionClosing.withoutReading(execution, settings) match {
-      case Some(decision) => act(execution, decision, label = None)
-      case None =>
-        val read =
-          try closer.read(execution)
-          catch {
-            case NonFatal(failure) =>
-              // Each tick, without the trace: a lake that is down says so for every execution.
-              logger.warn(
-                s"The log of execution ${execution.eid} could not be read, so nothing is " +
-                  s"decided about it on this tick: $failure"
-              )
-              Read.Failed
-          }
-        val (decision, watch) =
-          ExecutionClosing.decide(
-            execution,
-            read,
-            Option(watches.get(execution.eid)),
-            settings,
-            now()
-          )
-        watch match {
-          case Some(watched) => watches.put(execution.eid, watched)
-          case None          => watches.remove(execution.eid)
-        }
-        val label = read match {
-          case Read.Log(label) => Some(label)
-          case _               => None
-        }
-        val closed = act(execution, decision, label)
-        decision match {
-          // One no unit started wrote no result that another could give way to.
-          case _: CloseEnded | _: CheckRowsThenLose if closed => releaseReplaced(execution)
-          case _                                              => ()
-        }
+  private def lookAtOpen(execution: ExecutionRecord): Unit = {
+    val decided = look.decide(execution, Option(watches.get(execution.eid)))
+    decided.watch match {
+      case Some(watched) => watches.put(execution.eid, watched)
+      case None          => watches.remove(execution.eid)
     }
+    look.act(execution, decided)
+  }
 
   /**
     * Has the results let go of that give way now that this job has closed `execution`
@@ -277,20 +240,6 @@ class ExecutionClosingJob(
       }
     }
   }
-
-  /** Acts on `decision` about `execution`, and answers whether that closed the execution. */
-  private def act(
-      execution: ExecutionRecord,
-      decision: Decision,
-      label: Option[ExecutionLabel]
-  ): Boolean =
-    decision match {
-      case Wait                      => false
-      case CloseEnded(ending)        => closer.close(execution, ending, fromLog = true)
-      case CloseNeverStarted         => closer.closeNeverStarted(execution)
-      case CheckRowsThenLose(reason) => closer.loseUnlessEnded(execution, reason, label)
-      case CloseUnavailable          => closer.closeUnavailable(execution)
-    }
 
   private def lookAtVerdict(execution: ExecutionRecord): Unit =
     if (ExecutionClosing.revisable(execution, settings, now()) && closer.reviseIfEnded(execution)) {

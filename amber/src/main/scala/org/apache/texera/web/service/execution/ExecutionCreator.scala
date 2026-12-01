@@ -73,7 +73,6 @@ import java.util.concurrent.{
   CompletableFuture,
   Executor,
   LinkedBlockingQueue,
-  RejectedExecutionException,
   ThreadPoolExecutor,
   TimeUnit,
   TimeoutException
@@ -102,12 +101,13 @@ object ExecutionCreator {
   val CompileDeadline: FiniteDuration = 60.seconds
 
   /**
-    * How long a create waits, once its plan is compiled, for the earlier executions of the
-    * workflow that have ended to be closed, which counts the results a create reuses: the time
-    * a close takes when the lake answers, several times over. A create that waited this long
-    * goes on, and reuses what is counted by then.
+    * How long a create waits for its looks at the user's earlier executions of the workflow,
+    * counted from when they begin, before its plan is compiled. A look reads a log and counts
+    * the execution's results, a few requests that a busy catalog answers in seconds, and what it
+    * closes in time is reused, which saves the new execution more than the wait. A look still
+    * under way then goes on without the create, which reuses none of that execution's results.
     */
-  val ClosingPatience: FiniteDuration = 15.seconds
+  val LookLimit: FiniteDuration = 10.seconds
 
   /**
     * How often a create looks for saved results again when one it found is gone, or was let go
@@ -162,6 +162,13 @@ object ExecutionCreator {
     */
   private case class Planned(text: String, read: Seq[SavedResult])
 
+  /**
+    * What a create waits for before it looks for saved results: by each execution before it
+    * that it looks at, what completes once the look is done, until `untilNanos` on the clock of
+    * `System.nanoTime`.
+    */
+  private case class Looks(done: Seq[(Long, CompletableFuture[Void])], untilNanos: Long)
+
   /** A plan larger than a computing unit takes: the answer to its create, a 400. */
   private final class PlanTooLarge(message: String) extends BadRequestException(message)
 }
@@ -194,12 +201,16 @@ final class WorkflowNotCompiled(
   *  1. The execution's row is inserted, as Created, with where it writes its replay log when
   *     replay logs are kept, and where the email about how its run ended goes when the request
   *     asks for one. No row is left by a request refused before this.
-  *  1. Off the request's thread, the workflow's earlier executions on the unit whose logs show
-  *     an ending are closed, without waiting for the closing job: an execution that ended
-  *     seconds ago keeps results the new one may reuse, and they are counted at its close. The
-  *     create waits for that once its plan is compiled, at most
-  *     [[ExecutionCreator.ClosingPatience]]. The results that give way to theirs are let go of
-  *     after it ([[ExecutionExpiry.releaseReplaced]]), which the create does not wait for.
+  *  1. Off the request's thread, the closing job's look is taken at each of the user's earlier
+  *     executions of the workflow that is still open, on whatever unit, and one whose log shows
+  *     how it ended is closed, without waiting for the job ([[OpenExecutionLook.closeIfEnded]]):
+  *     an execution that ended seconds ago keeps results the new one may reuse, and they are
+  *     counted at its close. Whatever else is decided about one is left to the job, and another
+  *     user's executions are not looked at, as their results are never reused. Once its plan is
+  *     compiled, the create waits for the looks until [[ExecutionCreator.LookLimit]] after they
+  *     began, and goes on without those still under way. The results that give way to those of
+  *     a closed execution are let go of after its close ([[ExecutionExpiry.releaseReplaced]]),
+  *     which the create does not wait for.
   *  1. The workflow compiling service is asked for the plan of the user's run, with the user's
   *     own token ([[WorkflowCompilingService.planToRun]]): it compiles the workflow (with a
   *     target, the target and what is upstream of it) under the site's settings as they stand,
@@ -252,11 +263,13 @@ final class WorkflowNotCompiled(
   * token can do ([[ExecutionCatalogAccess.drop]]). No email is sent about it: the user is
   * looking at the failure.
   *
-  * @param units           hands the plan to the execution's computing unit
-  * @param replayLogRoot   where runs keep their replay logs; None when they keep none
-  * @param background      closes the workflow's earlier executions, off the request's thread
-  * @param access          makes the execution's namespace and token, and drops them
-  * @param closingPatience how long a create waits for `background`
+  * @param units         hands the plan to the execution's computing unit
+  * @param replayLogRoot where runs keep their replay logs; None when they keep none
+  * @param background    looks at the user's earlier executions of the workflow, and lets go of
+  *                      what gives way to those it closes, off the request's thread
+  * @param access        makes the execution's namespace and token, and drops them
+  * @param lookLimit     how long after its looks at the earlier executions began a create waits
+  *                      for them
   */
 class ExecutionCreator(
     compiling: WorkflowCompilingService = WorkflowCompilingService.forDeployment,
@@ -274,10 +287,26 @@ class ExecutionCreator(
     compileDeadline: FiniteDuration = ExecutionCreator.CompileDeadline,
     expiry: ExecutionExpiry = ExecutionExpiry.forDeployment,
     access: ExecutionCatalogAccess = ExecutionCatalogAccess.forDeployment,
-    closingPatience: FiniteDuration = ExecutionCreator.ClosingPatience
+    lookLimit: FiniteDuration = ExecutionCreator.LookLimit
 ) extends LazyLogging {
-  import ExecutionCreator.{CheckedRequest, MaxColumnLength, PlanTooLarge, Planned, ReuseAttempts}
+  import ExecutionCreator.{
+    CheckedRequest,
+    Looks,
+    MaxColumnLength,
+    PlanTooLarge,
+    Planned,
+    ReuseAttempts
+  }
   import PhysicalPlanCodec.MaxPlanBytes
+
+  // The closing job's settings, with this service's switch of per-user warehouses: a create acts
+  // on a close with the ending a log shows alone, which no other setting changes.
+  private val look = new OpenExecutionLook(
+    ExecutionClosing.Settings.configured.copy(warehousesEnabled = warehousesEnabled),
+    closer,
+    releaseReplaced,
+    () => System.currentTimeMillis()
+  )
 
   /**
     * Creates the execution `request` asks for, for `user`, in the steps this class describes.
@@ -333,7 +362,7 @@ class ExecutionCreator(
     )
     // From here the row exists: whatever fails before a unit may have the plan closes it as
     // failed, with why, so it does not stay open although no unit can ever start it.
-    val earlierClosed = closingEarlier(eid, wid, checked.computingUnitId)
+    val earlierClosed = closingEarlier(eid, wid, uid)
     val planned = closingOnFailure(eid, warehouse, planNotMade) {
       val hints = costHints.load(checked.wid, uid)
       val made = compiling.planToRun(
@@ -427,96 +456,94 @@ class ExecutionCreator(
     }
 
   /**
-    * Has `background` close the earlier executions that ended ([[closeEndedBefore]]), for the
-    * create of execution `eid`, and then let go of the results that give way to theirs
-    * ([[ExecutionExpiry.releaseReplaced]]).
-    *
-    * @return what completes once they are closed, which is when their results are counted: a
-    *         create waits for that, and for no table to be dropped. Done already when the work
-    *         could not be handed over, which is logged
+    * Has `background` take a look at each execution of workflow `wid` that user `uid` made
+    * before execution `eid` and that is still open, which closes it if its log shows how it
+    * ended ([[OpenExecutionLook.closeIfEnded]]). Executions that cannot be listed, and one that
+    * cannot be handed over, are left to the closing job, which is logged.
     */
-  private def closingEarlier(
-      eid: ExecutionIdentity,
-      wid: WorkflowIdentity,
-      cuid: Int
-  ): CompletableFuture[Void] = {
-    val closed = new CompletableFuture[Void]()
-    try {
-      background.execute { () =>
-        val justClosed =
-          try closeEndedBefore(eid, wid, cuid)
-          finally closed.complete(null)
-        justClosed.foreach(expiry.releaseReplaced)
+  private def closingEarlier(eid: ExecutionIdentity, wid: WorkflowIdentity, uid: Int): Looks = {
+    val untilNanos = System.nanoTime() + lookLimit.toNanos
+    val earlier =
+      try ExecutionRecords.openBefore(wid.id, uid, eid.id)
+      catch {
+        case NonFatal(failure) =>
+          logger.warn(
+            s"The open executions of workflow ${wid.id} by user $uid could not be listed, so " +
+              "they are left to the closing job.",
+            failure
+          )
+          Nil
       }
-    } catch {
-      case refused: RejectedExecutionException =>
-        logger.warn(
-          s"The executions made before execution ${eid.id} were not handed over to be closed, " +
-            s"so they are left to the closing job: $refused"
-        )
-        closed.complete(null)
-    }
-    closed
+    Looks(earlier.flatMap(lookAt(_, eid)), untilNanos)
   }
 
   /**
-    * Waits for `earlierClosed`, at most [[closingPatience]]. A create that waited that long, or
-    * whose wait was cut short, goes on: the results of an execution that is not closed yet are
-    * not counted, and it reuses none of them.
+    * Has `background` look at `earlier`, an execution made before execution `eid`.
+    *
+    * @return the execution, with what completes once the look is done, failed or not; None when
+    *         the look could not be handed over
     */
-  private def awaitClosed(earlierClosed: CompletableFuture[Void], eid: ExecutionIdentity): Unit =
-    try earlierClosed.get(closingPatience.toMillis, TimeUnit.MILLISECONDS)
-    catch {
-      case _: TimeoutException =>
+  private def lookAt(
+      earlier: ExecutionRecord,
+      eid: ExecutionIdentity
+  ): Option[(Long, CompletableFuture[Void])] = {
+    val looked = new CompletableFuture[Void]()
+    try {
+      background.execute { () =>
+        try look.closeIfEnded(earlier)
+        catch {
+          case NonFatal(failure) =>
+            logger.warn(
+              s"Execution ${earlier.eid}, made before execution ${eid.id}, could not be " +
+                s"looked at, so it is left to the closing job: $failure"
+            )
+        } finally looked.complete(null)
+      }
+      Some(earlier.eid -> looked)
+    } catch {
+      case NonFatal(refused) =>
         logger.warn(
-          s"The executions made before execution ${eid.id} were not closed within " +
-            s"$closingPatience, so it may reuse none of their results."
+          s"Execution ${earlier.eid}, made before execution ${eid.id}, was not handed over to " +
+            s"be looked at, so it is left to the closing job: $refused"
         )
+        None
+    }
+  }
+
+  /**
+    * Waits for `looks` until they are done or their time is up, whichever is first. A create
+    * whose wait ended goes on, and the looks still under way go on without it: an execution
+    * that is not closed yet has no results counted, and the create reuses none of them.
+    */
+  private def awaitClosed(looks: Looks, eid: ExecutionIdentity): Unit =
+    try {
+      CompletableFuture
+        .allOf(looks.done.map(_._2): _*)
+        .get(math.max(0L, looks.untilNanos - System.nanoTime()), TimeUnit.NANOSECONDS)
+    } catch {
+      case _: TimeoutException =>
+        val late = looks.done.collect { case (earlier, looked) if !looked.isDone => earlier }
+        if (late.nonEmpty) {
+          logger.warn(
+            s"The looks at executions ${late.mkString(", ")}, made before execution ${eid.id}, " +
+              s"took longer than $lookLimit, so it reuses none of their results."
+          )
+        }
       case _: InterruptedException => Thread.currentThread().interrupt()
     }
 
   /**
-    * Closes each execution of workflow `wid` on computing unit `cuid` made before `eid` that is
-    * still open although its log shows an ending, as the closing job would on its next tick.
-    * One whose log shows no ending is left as it is: it may be running, or no unit has started
-    * it yet. So is one whose warehouse cannot be reached
-    * ([[ExecutionClosing.warehouseUnavailable]]), which the closing job closes without reading
-    * it.
-    *
-    * Nothing here is thrown: an execution that cannot be looked at stays open for the job.
-    *
-    * @return the executions it closed, oldest first
+    * Has `background` let go of the results that give way now that `execution` is closed
+    * ([[ExecutionExpiry.releaseReplaced]]): a create waits for no table to be dropped.
     */
-  private def closeEndedBefore(
-      eid: ExecutionIdentity,
-      wid: WorkflowIdentity,
-      cuid: Int
-  ): Seq[ExecutionRecord] =
-    try {
-      ExecutionRecords
-        .openBefore(wid.id, cuid, eid.id)
-        .filterNot(earlier =>
-          ExecutionClosing.warehouseUnavailable(earlier.warehouse, warehousesEnabled)
-        )
-        .filter { earlier =>
-          try closer.closeIfEnded(earlier)
-          catch {
-            case NonFatal(failure) =>
-              logger.warn(
-                s"Execution ${earlier.eid}, made before execution ${eid.id}, could not be " +
-                  s"looked at, so it is left to the closing job: $failure"
-              )
-              false
-          }
-        }
-    } catch {
-      case NonFatal(failure) =>
+  private def releaseReplaced(execution: ExecutionRecord): Unit =
+    try background.execute(() => expiry.releaseReplaced(execution))
+    catch {
+      case NonFatal(refused) =>
         logger.warn(
-          s"The open executions of workflow ${wid.id} on computing unit $cuid could not be " +
-            "listed, so they are left to the closing job.",
-          failure
+          s"The results that give way now that execution ${execution.eid} is closed were not " +
+            s"handed over to be let go of: $refused"
         )
-        Nil
     }
 
   /**

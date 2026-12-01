@@ -321,28 +321,31 @@ class ExecutionRecordsSpec
     open.find(_.eid == second).get shouldBe record(second)
   }
 
-  "ExecutionRecords.openBefore" should "list the open executions of the workflow on the unit made before another, oldest first" in {
+  "ExecutionRecords.openBefore" should "list the open executions of the workflow that the user created before another, on any unit, oldest first" in {
     val first = insertExecution()
     val closed = insertExecution()
     ExecutionRecords.close(closed, completed, None, createdAtMs + 1000L, fromLog = true)
     val second = insertExecution()
     val otherUnit = insertExecution(cuid = Some(sweptCuid))
     val unitless = insertExecution(cuid = None)
+    val otherUser = insertExecution(uid = grantedUid)
     val otherWorkflow = insertExecution(wid = publicWid)
     val before = insertExecution()
     val later = insertExecution()
 
     var found: Seq[ExecutionRecord] = Nil
     val statements =
-      recorder.record { found = ExecutionRecords.openBefore(testWid, liveCuid, before) }
+      recorder.record { found = ExecutionRecords.openBefore(testWid, creatorUid, before) }
 
     statements.map(_.verb) shouldBe Seq("SELECT")
     val listed = found.map(_.eid)
     listed shouldBe listed.sorted
-    listed should contain allOf (first, second)
-    listed should contain noneOf (closed, otherUnit, unitless, otherWorkflow, before, later)
+    listed should contain allOf (first, second, otherUnit, unitless)
+    listed should contain noneOf (closed, otherUser, otherWorkflow, before, later)
     found.find(_.eid == second).get shouldBe record(second)
-    found.forall(execution => execution.closing.isEmpty && execution.eid < before) shouldBe true
+    found.forall(execution =>
+      execution.closing.isEmpty && execution.eid < before && execution.uid == creatorUid
+    ) shouldBe true
   }
 
   /** The executions among `eids` whose rows meet `ExecutionRecords.statusAmong(codes)`. */
