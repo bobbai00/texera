@@ -107,11 +107,36 @@ describe("messageFrom", () => {
 });
 
 describe("picked", () => {
+  const densities = {
+    kind: "operator" as const,
+    workflowId: 8,
+    operatorId: "op6",
+    name: "Calculate densities",
+    operatorType: "PythonUDFV2",
+  };
+  const counts = { ...densities, operatorId: "op4", name: "Count points\nper region" };
+  const cohort = { kind: "dataset" as const, id: 2, name: "Cohort", ownerEmail: "bob@example.com" };
+
   test("is what a person picked, as the model reads it, and nothing when they picked nothing", () => {
-    expect(picked([{ kind: "dataset", id: 2, name: "Cohort", ownerEmail: "bob@example.com" }])).toBe(
-      "Picked to go with this message:\n- dataset Cohort (id 2, owner: bob@example.com)"
-    );
+    expect(picked([cohort])).toBe("Picked to go with this message:\n- dataset Cohort (id 2, owner: bob@example.com)");
     expect(picked([])).toBeUndefined();
     expect(picked()).toBeUndefined();
+  });
+
+  test("says plainly which operator of the chat's workflow a message is about, by its name and its id", () => {
+    expect(picked([densities])).toBe(
+      'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.'
+    );
+    // Several, each on a line of its own, its name on one line whatever it holds; then what else was picked.
+    expect(picked([cohort, densities, counts])).toBe(
+      "This message is about these operators of this chat's workflow:\n" +
+        '- "Calculate densities" (id op6, type PythonUDFV2)\n' +
+        '- "Count points per region" (id op4, type PythonUDFV2)\n\n' +
+        "Picked to go with this message:\n- dataset Cohort (id 2, owner: bob@example.com)"
+    );
+    expect(messageFrom("Bob", "Also give the density of both sides together.", [densities])).toBe(
+      "Bob: Also give the density of both sides together.\n\n" +
+        'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.'
+    );
   });
 });

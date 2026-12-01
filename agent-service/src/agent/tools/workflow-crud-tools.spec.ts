@@ -30,7 +30,8 @@ import { isErrorResult } from "./tools-utility";
 import { WorkflowState } from "../workflow-state";
 import { WorkflowSystemMetadata } from "../util/workflow-system-metadata";
 import type { OperatorMetadata } from "../../api/backend-api";
-import type { OperatorPredicate } from "../../types/workflow";
+import type { ExternalResource } from "../../api/v1/gen";
+import type { DerivedFrom, OperatorPredicate } from "../../types/workflow";
 
 // A single synthetic operator type with one input and one output port, backed
 // by a real (in-memory, no backend fetch) WorkflowSystemMetadata so the tools
@@ -961,6 +962,234 @@ describe("making a change where the workflow is kept", () => {
     await runTool(createDeleteOperatorTool(state, committing), { operatorId: "ghost" });
 
     expect(did).toEqual([]);
+  });
+});
+
+// With `externalResource` in the context, add_operator and modify_operator take `derivedFrom`: the places of an
+// external resource's code whose work the operator does. Each place is written on the operator, beside its
+// properties, with the name and the commit of its resource as the catalog says them to the person.
+describe("what an operator is derived from", () => {
+  const commit = "4bd7d1c2e5a0b1f3c6d9e8a7b6c5d4e3f2a1b0c9";
+  const analysis = "brainglobe_utils/brainmapper/analysis.py";
+  const utils: ExternalResource = {
+    rid: 21,
+    kind: "external-resource",
+    name: "brainglobe-utils",
+    creationTime: "2026-12-01T09:00:00Z",
+    owner: { uid: 3, name: "Alice", email: "alice@example.com" },
+    isPublic: false,
+    accessLevel: "OWN",
+    provider: "github",
+    url: "https://github.com/brainglobe/brainglobe-utils",
+    revision: commit,
+    fileCount: 120,
+  };
+  const place = (symbol?: string): DerivedFrom => ({
+    rid: 21,
+    name: "brainglobe-utils",
+    revision: commit,
+    path: analysis,
+    ...(symbol && { symbol }),
+  });
+  const ADD_OP1 = {
+    operatorId: "op1",
+    operatorType: "TestOp",
+    properties: { title: "counts" },
+    summary: "Count points",
+  };
+
+  /**
+   * A context whose catalog holds brainglobe-utils as the external resource 21 and nothing else for the person, and
+   * that records, in order, each resource it was asked for, each change committed with the places its operator had
+   * then, and each execution.
+   */
+  function lineageContext(state: WorkflowState) {
+    const did: string[] = [];
+    return {
+      did,
+      context: {
+        metadataStore,
+        externalResource: async (rid: number) => {
+          did.push(`look up ${rid}`);
+          if (rid === utils.rid) return utils;
+          throw new Error(`No external resource ${rid}.`);
+        },
+        commitChange: async (operatorIds: string[]) => {
+          const places = operatorIds.map(id => state.getOperator(id)?.derivedFrom?.map(each => each.symbol));
+          did.push(`commit ${operatorIds.join(",")} ${JSON.stringify(places)}`);
+        },
+        executeOperator: async (operatorId: string) => {
+          did.push(`execute ${operatorId}`);
+          return `Executed operator ${operatorId}`;
+        },
+      },
+    };
+  }
+
+  test("add_operator writes each place on the operator, beside its properties, with the resource's name and commit", async () => {
+    const state = new WorkflowState();
+    const { did, context: lineage } = lineageContext(state);
+
+    const result = await runTool(createAddOperatorTool(state, operatorSchemas, lineage), {
+      ...ADD_OP1,
+      derivedFrom: [
+        { resource: 21, path: analysis, symbol: "count_points_per_brain_region" },
+        { resource: 21, path: analysis, symbol: "combine_df_hemispheres" },
+      ],
+    });
+
+    expect(result).toBe(
+      "Added operator op1, input ports: 1, output ports: 1\n" +
+        `Derived from: resource 21 (brainglobe-utils, revision ${commit}), path ${analysis}, symbol count_points_per_brain_region; ` +
+        `resource 21 (brainglobe-utils, revision ${commit}), path ${analysis}, symbol combine_df_hemispheres\n` +
+        "Executed operator op1"
+    );
+    const operator = state.getOperator("op1")!;
+    expect(operator.derivedFrom).toEqual([place("count_points_per_brain_region"), place("combine_df_hemispheres")]);
+    // In the shape the canvas reads, key for key, and not among the properties the engine is given.
+    expect(Object.keys(operator.derivedFrom![0])).toEqual(["rid", "name", "revision", "path", "symbol"]);
+    expect(operator.operatorProperties).toEqual({ title: "counts" });
+    expect(state.toLogicalPlan().operators[0]).not.toHaveProperty("derivedFrom");
+    // The resource was asked for once, before the change was made where the workflow is kept, with its places.
+    expect(did).toEqual([
+      "look up 21",
+      'commit op1 [["count_points_per_brain_region","combine_df_hemispheres"]]',
+      "execute op1",
+    ]);
+  });
+
+  test("add_operator leaves out a symbol that is not given, and writes nothing for an empty list", async () => {
+    const state = new WorkflowState();
+    const { did, context: lineage } = lineageContext(state);
+    const add = createAddOperatorTool(state, operatorSchemas, lineage);
+
+    await runTool(add, { ...ADD_OP1, derivedFrom: [{ resource: 21, path: analysis }] });
+    await runTool(add, { ...ADD_OP1, operatorId: "op2", derivedFrom: [{ resource: 21, path: analysis, symbol: " " }] });
+    const without = await runTool(add, { ...ADD_OP1, operatorId: "op3", derivedFrom: [] });
+
+    expect(state.getOperator("op1")!.derivedFrom).toEqual([place()]);
+    expect(Object.keys(state.getOperator("op1")!.derivedFrom![0])).toEqual(["rid", "name", "revision", "path"]);
+    expect(state.getOperator("op2")!.derivedFrom).toEqual([place()]);
+    expect(state.getOperator("op3")).not.toHaveProperty("derivedFrom");
+    expect(without).toBe("Added operator op3, input ports: 1, output ports: 1\nExecuted operator op3");
+    expect(did.filter(each => each.startsWith("look up"))).toEqual(["look up 21", "look up 21"]);
+  });
+
+  test("add_operator refuses, in words, a resource that is not an external resource the person may read, and changes nothing", async () => {
+    const state = new WorkflowState();
+    state.addOperator(makeOperator("op0", 0, 1));
+    const before = structuredClone(state.getWorkflowContent());
+    const { did, context: lineage } = lineageContext(state);
+    const events: unknown[] = [];
+    const subscription = state.getWorkflowChangedStream().subscribe(event => events.push(event));
+
+    const result = await runTool(createAddOperatorTool(state, operatorSchemas, lineage), {
+      ...ADD_OP1,
+      inputOperatorIds: { "0": ["op0"] },
+      derivedFrom: [
+        { resource: 21, path: analysis, symbol: "count_points_per_brain_region" },
+        { resource: 41, path: "src/other.py" },
+      ],
+    });
+    subscription.unsubscribe();
+
+    expect(result).toStartWith(
+      "[ERROR] The operator was not added: derivedFrom names the resource 41, which could not be read as an " +
+        "external resource: No external resource 41. Each resource is the rid of an external resource, as adding it " +
+        "gave back."
+    );
+    expect(state.getWorkflowContent()).toEqual(before);
+    expect(events).toHaveLength(0);
+    // Neither committed nor executed.
+    expect(did).toEqual(["look up 21", "look up 41"]);
+  });
+
+  test("modify_operator replaces the places, keeps them when not given, and clears them with an empty list", async () => {
+    const state = new WorkflowState();
+    state.addOperator({ ...makeOperator("op1"), derivedFrom: [place("count_points_per_brain_region")] });
+    const { did, context: lineage } = lineageContext(state);
+    const modify = createModifyOperatorTool(state, lineage);
+
+    const replaced = await runTool(modify, {
+      operatorId: "op1",
+      summary: "Calculate densities",
+      derivedFrom: [{ resource: 21, path: analysis, symbol: "calculate_densities" }],
+    });
+    expect(replaced).toBe(
+      "Operator op1 modified\n" +
+        `Derived from: resource 21 (brainglobe-utils, revision ${commit}), path ${analysis}, symbol calculate_densities\n` +
+        "Executed operator op1"
+    );
+    expect(state.getOperator("op1")!.derivedFrom).toEqual([place("calculate_densities")]);
+
+    const kept = await runTool(modify, {
+      operatorId: "op1",
+      properties: { title: "both sides" },
+      summary: "Densities",
+    });
+    expect(kept).toBe("Operator op1 modified\nExecuted operator op1");
+    expect(state.getOperator("op1")!.derivedFrom).toEqual([place("calculate_densities")]);
+    expect(state.getOperator("op1")!.operatorProperties).toEqual({ title: "both sides" });
+
+    const cleared = await runTool(modify, { operatorId: "op1", summary: "Densities", derivedFrom: [] });
+    expect(cleared).toBe("Operator op1 modified\nDerived from: nothing\nExecuted operator op1");
+    expect(state.getOperator("op1")).not.toHaveProperty("derivedFrom");
+
+    // Only the list with a place was looked up, and each change was committed with what the operator had then.
+    expect(did).toEqual([
+      "look up 21",
+      'commit op1 [["calculate_densities"]]',
+      "execute op1",
+      'commit op1 [["calculate_densities"]]',
+      "execute op1",
+      "commit op1 [null]",
+      "execute op1",
+    ]);
+  });
+
+  test("modify_operator refuses a place it cannot record, and leaves the operator as it was", async () => {
+    const state = new WorkflowState();
+    state.addOperator(makeOperator("op0", 0, 1));
+    state.addOperator({
+      ...makeOperator("op1"),
+      operatorProperties: { title: "original" },
+      customDisplayName: "original",
+      derivedFrom: [place("count_points_per_brain_region")],
+    });
+    const before = structuredClone(state.getWorkflowContent());
+    const { did, context: lineage } = lineageContext(state);
+
+    const result = await runTool(createModifyOperatorTool(state, lineage), {
+      operatorId: "op1",
+      properties: { title: "changed" },
+      inputOperatorIds: { "0": ["op0"] },
+      summary: "changed",
+      derivedFrom: [{ resource: 7, path: "workflow.json" }],
+    });
+
+    expect(result).toStartWith(
+      "[ERROR] The operator was not changed: derivedFrom names the resource 7, which could not be read as an " +
+        "external resource: No external resource 7."
+    );
+    expect(state.getWorkflowContent()).toEqual(before);
+    expect(did).toEqual(["look up 7"]);
+  });
+
+  test("the tools take derivedFrom only where the context can look external resources up, and need a path", () => {
+    const state = new WorkflowState();
+    state.addOperator(makeOperator("op1"));
+    const { context: lineage } = lineageContext(state);
+    const shapeOf = (agentTool: any) => Object.keys(agentTool.inputSchema.shape);
+
+    expect(shapeOf(createAddOperatorTool(state, operatorSchemas, lineage))).toContain("derivedFrom");
+    expect(shapeOf(createModifyOperatorTool(state, lineage))).toContain("derivedFrom");
+    expect(shapeOf(createAddOperatorTool(state, operatorSchemas, context))).not.toContain("derivedFrom");
+    expect(shapeOf(createModifyOperatorTool(state, context))).not.toContain("derivedFrom");
+
+    const input = (createAddOperatorTool(state, operatorSchemas, lineage) as any).inputSchema;
+    expect(input.safeParse({ ...ADD_OP1, derivedFrom: [{ resource: 21, path: analysis }] }).success).toBe(true);
+    expect(input.safeParse({ ...ADD_OP1, derivedFrom: [{ resource: 21, path: "  " }] }).success).toBe(false);
+    expect(input.safeParse({ ...ADD_OP1, derivedFrom: [{ resource: "21", path: analysis }] }).success).toBe(false);
   });
 });
 

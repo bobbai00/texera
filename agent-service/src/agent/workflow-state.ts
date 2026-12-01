@@ -19,6 +19,7 @@
 
 import { Subject, Observable, merge, Subscription } from "rxjs";
 import type {
+  DerivedFrom,
   OperatorPredicate,
   OperatorLink,
   WorkflowContent,
@@ -155,6 +156,22 @@ export class WorkflowState {
       ...operator,
       customDisplayName: displayName,
     };
+    this.operators.set(operatorId, updatedOperator);
+    this.operatorPropertyChangeSubject.next({ operator: updatedOperator });
+    return true;
+  }
+
+  /**
+   * Sets the places an operator was derived from, in place of those it had. With none, the operator has no
+   * `derivedFrom` at all, as one that was never derived from anything.
+   */
+  updateOperatorDerivedFrom(operatorId: string, derivedFrom: readonly DerivedFrom[]): boolean {
+    const operator = this.operators.get(operatorId);
+    if (!operator) return false;
+
+    const { derivedFrom: _replaced, ...rest } = operator;
+    const updatedOperator: OperatorPredicate =
+      derivedFrom.length > 0 ? { ...rest, derivedFrom: [...derivedFrom] } : rest;
     this.operators.set(operatorId, updatedOperator);
     this.operatorPropertyChangeSubject.next({ operator: updatedOperator });
     return true;

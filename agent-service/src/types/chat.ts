@@ -40,6 +40,20 @@ export interface ResourceReference {
   path?: string;
 }
 
+/** An operator of the chat's workflow, which a person picks to say that their message is about it. */
+export interface OperatorReference {
+  kind: "operator";
+  /** The workflow it is in: the one the chat builds. */
+  workflowId: number;
+  operatorId: string;
+  /** Its name on the canvas. */
+  name: string;
+  operatorType: string;
+}
+
+/** What a person picks to go with a message: a dataset or a model, or an operator of the chat's workflow. */
+export type Reference = ResourceReference | OperatorReference;
+
 /** Who wrote a message. */
 export interface ChatAuthor {
   uid: number;
@@ -57,8 +71,8 @@ export interface ChatStep {
   /** Whether this is the last step of the agent's answer. */
   isEnd: boolean;
   author?: ChatAuthor;
-  /** The datasets and models a person picked to go with their message. */
-  references?: ResourceReference[];
+  /** The datasets and models a person picked to go with their message, and the operators it is about. */
+  references?: Reference[];
   toolCalls?: { toolName: string; toolCallId: string; input: unknown }[];
   toolResults?: { toolCallId: string; output: unknown; isError?: boolean }[];
 }
@@ -117,7 +131,8 @@ export type ChatCommand =
   | {
       type: "prompt";
       content: string;
-      references?: ResourceReference[];
+      /** What the person picked: datasets and models, and operators of the chat's workflow the message is about. */
+      references?: Reference[];
       /**
        * The warehouse the person's page has chosen for their executions, where the deployment has them. Where to
        * execute is the agent's to find and the person's to pick in the chat, so no unit is sent.

@@ -39,15 +39,7 @@ import { extractUserFromToken, validateToken } from "../api/auth-api";
 import { getBackendConfig } from "../api/backend-api";
 import { createLogger } from "../logger";
 import { AgentState, type UserInfo } from "../types/agent";
-import type {
-  ChatAccess,
-  ChatAuthor,
-  ChatCommand,
-  ChatEvent,
-  ChatInfo,
-  ChatStep,
-  ResourceReference,
-} from "../types/chat";
+import type { ChatAccess, ChatAuthor, ChatCommand, ChatEvent, ChatInfo, ChatStep, Reference } from "../types/chat";
 import { catalogChatStore } from "./catalog-chat-store";
 import { ChatMovedOn, ChatStoreError, type ChatMessage, type ChatStoreFor, type StoredChat } from "./chat-store";
 
@@ -193,15 +185,33 @@ export function chatStepsOf(messages: ChatMessage[], turnInProgress?: string): C
   return told;
 }
 
-/** The references a message came with, as far as they are what they should be. */
-function referencesOf(sent: unknown): ResourceReference[] {
+/**
+ * The references a message came with, as far as they are what they should be: datasets and models, and operators of
+ * the chat's workflow. An operator of another workflow, or one sent to a chat that has no workflow, is none.
+ *
+ * @param workflowId the workflow the chat builds, where it has one
+ */
+function referencesOf(sent: unknown, workflowId: number | undefined): Reference[] {
   if (!Array.isArray(sent)) return [];
   const text = (value: unknown) => (typeof value === "string" && value.length <= 2000 ? value : undefined);
-  return sent.slice(0, mostReferences).flatMap((each): ResourceReference[] => {
-    const { kind, id, name, ownerEmail, description, framework, format, version, path } = (each ?? {}) as Record<
-      string,
-      unknown
-    >;
+  return sent.slice(0, mostReferences).flatMap((each): Reference[] => {
+    const fields = (each ?? {}) as Record<string, unknown>;
+    const { kind, id, name, ownerEmail, description, framework, format, version, path } = fields;
+    if (kind === "operator") {
+      const { workflowId: of, operatorId, operatorType } = fields;
+      if (workflowId === undefined || of !== workflowId || !text(operatorId) || !text(name) || !text(operatorType)) {
+        return [];
+      }
+      return [
+        {
+          kind: "operator",
+          workflowId,
+          operatorId: operatorId as string,
+          name: name as string,
+          operatorType: operatorType as string,
+        },
+      ];
+    }
     if ((kind !== "dataset" && kind !== "model") || typeof id !== "number" || !text(name) || !text(ownerEmail)) {
       return [];
     }
@@ -402,7 +412,8 @@ export class Chat {
       });
       return;
     }
-    await this.answer(key, member, content, referencesOf(command.references), command.warehouseId);
+    const references = referencesOf(command.references, this.kept.workflowId);
+    await this.answer(key, member, content, references, command.warehouseId);
   }
 
   /**
@@ -443,7 +454,7 @@ export class Chat {
     key: string,
     member: ChatMember,
     content: string,
-    references: ResourceReference[],
+    references: Reference[],
     warehouseId: unknown
   ): Promise<void> {
     this.taken = authorOf(member.user);

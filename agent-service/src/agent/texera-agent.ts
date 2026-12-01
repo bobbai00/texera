@@ -91,9 +91,10 @@ import type { Logger } from "pino";
 import { createErrorResult, isErrorResult } from "./tools/tools-utility";
 import { changeRoom, readRoom, roomsInUse, tellPresence } from "../api/room-api";
 import { listComputingUnits, warehouseFor } from "../api/resource-api";
+import { readExternalResource } from "../api/external-resource-api";
 import { createWorkflow } from "../api/workflow-api";
 import type { WorkflowContent } from "../types/workflow";
-import type { ResourceReference } from "../types/chat";
+import type { Reference } from "../types/chat";
 import type { ChatMessage } from "../chat/chat-store";
 
 const PERSIST_DEBOUNCE_MS = 500;
@@ -168,8 +169,8 @@ export interface TurnOptions {
   /** Their token: everything the turn does, it does in their name. */
   token: string;
   author: UserInfo;
-  /** The datasets and models they picked to go with their message. */
-  references?: ResourceReference[];
+  /** The datasets and models they picked to go with their message, and the operators of the workflow it is about. */
+  references?: Reference[];
 }
 
 export interface AgentMessageResult {
@@ -510,6 +511,11 @@ export class TexeraAgent {
           }
         : undefined,
       commitChange: operatorIds => this.commitChange(operatorIds),
+      // An operator of a chat's workflow may be derived from the code of an external resource, such as a repository
+      // added in the chat: the resource is looked up in the name of whoever the agent works for then.
+      ...(this.conversational && {
+        externalResource: (rid: number) => readExternalResource(this.delegateConfig?.userToken ?? this.userToken, rid),
+      }),
     };
 
     // Nothing writes the workflow into the conversation: the model sees it whole only through
@@ -1094,8 +1100,13 @@ export class TexeraAgent {
         },
       ]);
       this.head = userStepId = step.id;
-      // What the person picked is what the chat read, as far as the conversation keeps that.
-      await Promise.all((turn?.references ?? []).map(reference => this.noteRead(reference.id)));
+      // The datasets and models the person picked are what the chat read, as far as the conversation keeps that. An
+      // operator they picked is part of the chat's own workflow.
+      await Promise.all(
+        (turn?.references ?? []).flatMap(reference =>
+          reference.kind === "operator" ? [] : [this.noteRead(reference.id)]
+        )
+      );
     };
 
     // The agent is busy from here on: whoever asks its state meanwhile is told so. Whatever fails after this, the

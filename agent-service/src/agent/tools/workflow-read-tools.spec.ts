@@ -145,6 +145,40 @@ describe("get_workflow", () => {
     expect(listing).toStartWith("## Operators\n\n### Operator `op1` (TestOp)\nSummary: op1\n");
   });
 
+  test("says what each operator was derived from, by what derivedFrom takes, under its summary", async () => {
+    const analysis = "brainglobe_utils/brainmapper/analysis.py";
+    const place = { rid: 21, name: "brainglobe-utils", revision: "4bd7d1c", path: analysis };
+    const workflowState = new WorkflowState();
+    workflowState.addOperator(makeOperator("op1", { customDisplayName: "Spots" }));
+    workflowState.addOperator(
+      makeOperator("op2", {
+        customDisplayName: "Count points per region",
+        derivedFrom: [
+          { ...place, symbol: "count_points_per_brain_region" },
+          { ...place, symbol: "combine_df_hemispheres" },
+        ],
+      })
+    );
+    workflowState.addOperator(makeOperator("op3", { customDisplayName: "From the file", derivedFrom: [place] }));
+    // As a room may hold it, written by someone's app: no list is no place.
+    workflowState.addOperator(makeOperator("op4", { derivedFrom: "analysis.py" as unknown as [] }));
+
+    const listing = await describeWorkflow(contextOf(workflowState));
+
+    expect(listing).toContain(
+      "### Operator `op2` (TestOp)\nSummary: Count points per region\nDerived from:\n" +
+        `  resource 21 (brainglobe-utils, revision 4bd7d1c), path ${analysis}, symbol count_points_per_brain_region\n` +
+        `  resource 21 (brainglobe-utils, revision 4bd7d1c), path ${analysis}, symbol combine_df_hemispheres\n` +
+        "Result: none kept"
+    );
+    expect(listing).toContain(
+      "Summary: From the file\nDerived from:\n" +
+        `  resource 21 (brainglobe-utils, revision 4bd7d1c), path ${analysis}\nResult: none kept`
+    );
+    expect(listing).toContain("### Operator `op1` (TestOp)\nSummary: Spots\nResult: none kept");
+    expect(listing).toContain("### Operator `op4` (TestOp)\nSummary: op4\nResult: none kept");
+  });
+
   test("orders operators and links topologically rather than by insertion order", async () => {
     const workflowState = new WorkflowState();
     // Inserted leaf-first, so insertion order is the reverse of the dataflow order.

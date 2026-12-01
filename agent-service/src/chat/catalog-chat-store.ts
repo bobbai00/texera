@@ -51,7 +51,7 @@ import {
   type NewMessage,
 } from "../api/v1/gen";
 import { env } from "../config/env";
-import type { ResourceReference } from "../types/chat";
+import type { Reference } from "../types/chat";
 import { ChatMovedOn, ChatStoreError, type ChatMessage, type ChatStore, type StoredChat } from "./chat-store";
 
 /** A chat as the catalog says its conversation to the caller. Nothing for one the caller has no level on. */
@@ -94,7 +94,7 @@ export function fromCatalog(items: Message[]): ChatMessage[] {
   for (const { seq, role, content, sender, creationTime, meta = {} } of items) {
     // The system prompt is the agent's own, made at each turn: a system message someone kept is no part of the chat.
     if (role === "system") continue;
-    const references = Array.isArray(meta.references) ? (meta.references as ResourceReference[]) : undefined;
+    const references = Array.isArray(meta.references) ? (meta.references as Reference[]) : undefined;
     const outputs =
       typeof meta.outputs === "object" && meta.outputs !== null ? (meta.outputs as Record<string, unknown>) : undefined;
     kept.push({

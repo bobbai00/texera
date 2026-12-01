@@ -44,9 +44,16 @@ const callTimeoutMs = 120_000;
  */
 export const mostAnswerChars = 8000;
 
-function upToTheMost(text: string): string {
-  return text.length > mostAnswerChars
-    ? `${text.slice(0, mostAnswerChars)}\n… (cut here: the answer was longer. Ask for less at a time.)`
+/**
+ * The tools whose answers are read further than that: a file of a repository is read whole, up to what a module
+ * usually holds, as a step is built from the code of the whole function and of what it calls.
+ */
+export const mostAnswerCharsOf: Readonly<Record<string, number>> = { read_external_resource_file: 48_000 };
+
+function upToTheMost(tool: string, text: string): string {
+  const most = mostAnswerCharsOf[tool] ?? mostAnswerChars;
+  return text.length > most
+    ? `${text.slice(0, most)}\n… (cut here: the answer was longer. Ask for less at a time.)`
     : text;
 }
 
@@ -180,7 +187,7 @@ export async function loadOutsideTools(
                 name: listed.name,
                 arguments: (input ?? {}) as Record<string, unknown>,
               });
-              const text = upToTheMost(textOf(answer.content));
+              const text = upToTheMost(listed.name, textOf(answer.content));
               return answer.isError ? createErrorResult(text) : text;
             } catch (error) {
               return createErrorResult(error instanceof Error ? error.message : String(error));

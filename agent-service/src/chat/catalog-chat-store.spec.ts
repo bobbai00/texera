@@ -180,6 +180,24 @@ describe("the catalog's message, as it is kept here", () => {
     expect("sender" in fromCatalog([stored(2, turn[4])])[0]).toBe(false);
   });
 
+  test("comes back with an operator it is about, as with a dataset that was picked", () => {
+    const densities = {
+      kind: "operator" as const,
+      workflowId: 8,
+      operatorId: "op6",
+      name: "Calculate densities",
+      operatorType: "PythonUDFV2",
+    };
+    const about: ChatMessage = {
+      ...turn[0],
+      message: { role: "user", content: "Also give the density of both sides together." },
+      shown: { references: [densities, cohort] },
+    };
+
+    expect(toCatalog(about).meta).toMatchObject({ references: [densities, cohort] });
+    expect(fromCatalog([stored(1, about)])[0].shown).toEqual({ references: [densities, cohort] });
+  });
+
   test("takes a message another client appended as a step and a turn of its own, sent when the catalog says", () => {
     const foreign: Message[] = [
       { seq: 7, role: "user", content: "Hello from a script", creationTime: "2026-11-30T10:00:00Z" },

@@ -31,7 +31,10 @@
 //   - the first message a person sends names a conversation that is still called "New chat";
 //   - a message's content is stored as it was sent and answered so, with the keys of every object in the order they
 //     came in. What is kept beside it, `meta`, is kept as PostgreSQL's jsonb keeps a value: an object comes back with
-//     its keys in jsonb's order, by length and then by letter, whatever order they were sent in.
+//     its keys in jsonb's order, by length and then by letter, whatever order they were sent in;
+//   - an external resource is read by its rid as a resource of any kind is (ResourceAccess.check, then
+//     ResourcesResource.require): one that is not there, or that the caller may not read, is "No resource <rid>.",
+//     and a rid of another kind, such as a conversation the caller reads, is "No external resource <rid>.", both 404.
 
 import { extractUserFromToken, validateToken } from "../api/auth-api";
 
@@ -75,6 +78,20 @@ export interface StubConversation {
   messages: StubMessage[];
   /** What it read: each resource's rid, with the uid of whoever recorded it. */
   reads: { rid: number; by: number }[];
+}
+
+/** An external resource as the catalog keeps it: a repository on GitHub, pinned at one commit. */
+export interface StubExternalResource {
+  rid: number;
+  name: string;
+  description?: string;
+  owner: Person;
+  creationTime: string;
+  url: string;
+  revision: string;
+  fileCount: number;
+  /** Who it is shared with, by uid. */
+  access: Map<number, "READ" | "WRITE">;
 }
 
 /** A request the catalog was sent, as far as tests look at one. */
@@ -130,6 +147,7 @@ const refusal = (status: number, code: string, message: string) => answer(status
 
 export class StubCatalog {
   readonly conversations = new Map<number, StubConversation>();
+  readonly externalResources = new Map<number, StubExternalResource>();
   /** The names of the workflows the catalog knows, by rid. One it does not know is called "Workflow <rid>". */
   readonly workflows = new Map<number, string>();
   /** The resources nobody may read, by rid: recording that a conversation read one is refused. */
@@ -179,13 +197,46 @@ export class StubCatalog {
     return rid;
   }
 
-  /** Shares a conversation with someone, as its owner does at the catalog, or changes what they were given. */
+  /**
+   * Adds a repository as an external resource of someone's, as `add_external_resource` does at the catalog.
+   * @returns its rid
+   */
+  addExternalResource(
+    owner: string,
+    {
+      name,
+      url,
+      revision,
+      description,
+      fileCount = 1,
+    }: Pick<StubExternalResource, "name" | "url" | "revision"> &
+      Partial<Pick<StubExternalResource, "description" | "fileCount">>
+  ): number {
+    const rid = this.nextRid++;
+    this.externalResources.set(rid, {
+      rid,
+      name,
+      ...(description && { description }),
+      owner: personOf(owner),
+      creationTime: new Date().toISOString(),
+      url,
+      revision,
+      fileCount,
+      access: new Map(),
+    });
+    return rid;
+  }
+
+  /**
+   * Shares a conversation or an external resource with someone, as its owner does at the catalog, or changes what
+   * they were given.
+   */
   share(rid: number, withToken: string, privilege: "READ" | "WRITE"): void {
-    this.conversations.get(rid)!.access.set(personOf(withToken).uid, privilege);
+    (this.conversations.get(rid) ?? this.externalResources.get(rid))!.access.set(personOf(withToken).uid, privilege);
   }
 
   unshare(rid: number, withToken: string): void {
-    this.conversations.get(rid)!.access.delete(personOf(withToken).uid);
+    (this.conversations.get(rid) ?? this.externalResources.get(rid))!.access.delete(personOf(withToken).uid);
   }
 
   /** Appends messages as someone, whatever the conversation holds by then: as another client of the catalog would. */
@@ -255,6 +306,9 @@ export class StubCatalog {
     if (!caller) return refusal(401, "401", "Credentials are required to access this resource.");
 
     const [, collection, id, part] = path.split("/");
+    if (collection === "external-resources" && part === undefined && request.method === "GET") {
+      return this.externalResource(Number(id), caller);
+    }
     const conversation = collection === "conversations" ? this.conversations.get(Number(id)) : undefined;
     const level = !conversation
       ? "NONE"
@@ -321,6 +375,30 @@ export class StubCatalog {
     }
 
     return refusal(404, "404", "HTTP 404 Not Found");
+  }
+
+  /** An external resource as the catalog answers it to someone who may read it. */
+  private externalResource(rid: number, caller: Person): Response {
+    const resource = this.externalResources.get(rid);
+    const found = resource ?? this.conversations.get(rid);
+    const level = !found ? "NONE" : found.owner.uid === caller.uid ? "OWN" : (found.access.get(caller.uid) ?? "NONE");
+    if (level === "NONE") return refusal(404, "not_found", `No resource ${rid}.`);
+    if (!resource) return refusal(404, "not_found", `No external resource ${rid}.`);
+    const { name, description, owner, creationTime, url, revision, fileCount } = resource;
+    return answer(200, {
+      rid,
+      kind: "external-resource",
+      name,
+      ...(description && { description }),
+      creationTime,
+      owner,
+      isPublic: false,
+      accessLevel: level,
+      provider: "github",
+      url,
+      revision,
+      fileCount,
+    });
   }
 }
 

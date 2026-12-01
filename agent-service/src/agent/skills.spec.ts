@@ -56,16 +56,18 @@ const notTools = new Set(["publication_date_start"]);
 describe("the skills that ship with the service", () => {
   const skills = shippedSkills();
 
-  test("are the eleven that cover what the agent does", () => {
+  test("are the thirteen that cover what the agent does", () => {
     expect(skills.map(skill => skill.name)).toEqual([
       "charts",
       "computing-units",
       "exploring-resources",
       "importing-data",
       "literature-review",
+      "operator-feedback",
       "python-udf",
       "r-udf",
       "reading-results",
+      "repositories",
       "sharing",
       "texera-workflows",
       "using-models",
@@ -147,6 +149,37 @@ describe("the skills that ship with the service", () => {
     expect(sharing.instructions).toContain("`conversations`, `workflows`, `datasets`, `models`, `computing-units`");
   });
 
+  test("say how a repository becomes a workflow: added, read, planned, built on the person's data with its lineage", () => {
+    const repositories = skills.find(skill => skill.name === "repositories")!;
+    expect(repositories.requires).toEqual(["add_external_resource"]);
+    const text = repositories.instructions;
+    for (const tool of ["add_external_resource", "list_external_resource_files", "read_external_resource_file"]) {
+      expect(text).toContain(`\`${tool}\``);
+    }
+    expect(text).toContain("Before you build, plan the steps");
+    expect(text).toContain("use a Texera operator when one does the same thing");
+    expect(text).toContain("Otherwise use a Python UDF whose code is the repository's, adapted to the table it gets");
+    expect(text).toContain("Use the person's data: the datasets they named or picked");
+    expect(text).toContain("Keep the repository's names where they still fit");
+    expect(text).toContain('`[{"resource": <its rid>, "path": "<the file\'s path>", "symbol": "<the function>"}]`');
+    expect(text).toContain("read its result and check it before you add the next");
+    expect(text).toContain("what could not be carried over, and why");
+    expect(text).toContain("what was adapted");
+  });
+
+  test("say how to take feedback on one operator: that one only, its lineage kept, executed again, said briefly", () => {
+    const feedback = skills.find(skill => skill.name === "operator-feedback")!;
+    // A message about an operator can come to any agent in a chat, whatever tools it has.
+    expect(feedback.requires).toEqual([]);
+    const text = feedback.instructions;
+    expect(text).toContain("Change it with `modify_operator` to do what was asked, and nothing else");
+    expect(text).toContain("leave `derivedFrom` out of the call, and the operator keeps it");
+    expect(text).toContain("Give `derivedFrom` only when the change replaces the code the operator came from");
+    expect(text).toContain("`modify_operator` executes the operator again. Read its result");
+    expect(text).toContain("Say in a sentence or two what changed");
+    expect(text).toContain("change nothing yet: say which operator would change and why, and ask whether to change it");
+  });
+
   test("ship in the service's image: its Dockerfile copies the directory they are in, and nothing leaves them out", () => {
     const service = resolve(import.meta.dir, "../..");
     const repository = resolve(service, "..");
@@ -193,6 +226,7 @@ describe("skillsFor", () => {
     // An agent that only builds a workflow.
     expect(skillsFor([]).map(skill => skill.name)).toEqual([
       "charts",
+      "operator-feedback",
       "python-udf",
       "r-udf",
       "reading-results",
@@ -204,15 +238,18 @@ describe("skillsFor", () => {
       "computing-units",
       "exploring-resources",
       "importing-data",
+      "operator-feedback",
       "python-udf",
       "r-udf",
       "reading-results",
       "texera-workflows",
       "using-models",
     ]);
-    // One that a deployment also gave a search of the literature: every skill but the one that needs the tools of
+    // One that a deployment also gave a search of the literature: every skill but the two that need the tools of
     // the Texera MCP Server.
-    expect(skillsFor([...chatAgentTools(), "search_pubmed"])).toEqual(skills.filter(skill => skill.name !== "sharing"));
+    expect(skillsFor([...chatAgentTools(), "search_pubmed"])).toEqual(
+      skills.filter(skill => skill.name !== "sharing" && skill.name !== "repositories")
+    );
     // And one in a deployment with that server too: all of them.
     expect(skillsFor([...chatAgentTools(), "search_pubmed", ...TEXERA_MCP_TOOLS])).toEqual(skills);
   });
