@@ -56,8 +56,9 @@ const notTools = new Set(["publication_date_start"]);
 describe("the skills that ship with the service", () => {
   const skills = shippedSkills();
 
-  test("are the ten that cover what the agent does", () => {
+  test("are the eleven that cover what the agent does", () => {
     expect(skills.map(skill => skill.name)).toEqual([
+      "charts",
       "computing-units",
       "exploring-resources",
       "importing-data",
@@ -191,6 +192,7 @@ describe("skillsFor", () => {
   test("offers an agent the skills it has the tools for", () => {
     // An agent that only builds a workflow.
     expect(skillsFor([]).map(skill => skill.name)).toEqual([
+      "charts",
       "python-udf",
       "r-udf",
       "reading-results",
@@ -198,6 +200,7 @@ describe("skillsFor", () => {
     ]);
     // An agent in a chat: it finds data and models, and chooses where to execute.
     expect(skillsFor(chatAgentTools()).map(skill => skill.name)).toEqual([
+      "charts",
       "computing-units",
       "exploring-resources",
       "importing-data",

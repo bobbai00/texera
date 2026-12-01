@@ -46,8 +46,26 @@ export function tupleToRecord(tuple: Tuple): Record<string, unknown> {
   return record;
 }
 
+// A chart that could not be drawn is a short page that says why, under a title such as "Bar chart is not available."
+// (render_error in the operators' Python).
+const chartNotDrawn = /<h1>[^<]*not available[^<]*<\/h1>/i;
+const notDrawnPageLength = 2000;
+
+/** What the model is given of a chart's page: the words of one that says why it could not be drawn, else nothing. */
+function visualizationPayload(content: unknown): string {
+  if (typeof content === "string" && content.length <= notDrawnPageLength && chartNotDrawn.test(content)) {
+    const words = content
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return `<chart not drawn: ${words}>`;
+  }
+  return "<skipped: visualization content>";
+}
+
 // Keep visualization payloads in stored results for frontend rendering, but do not
-// send their potentially large HTML/JSON bodies to the LLM in a tool result.
+// send their potentially large HTML/JSON bodies to the LLM in a tool result. A chart
+// that could not be drawn is the exception: what it says is what the model must fix.
 export function redactVisualizationPayloads(
   sampleTuples: ReadonlyArray<IndexedTuple>,
   resultMode: WebOutputMode
@@ -57,7 +75,7 @@ export function redactVisualizationPayloads(
   return sampleTuples.map(([rowIndex, tuple]) => {
     const fields = tuple.schema.attributes.map((attribute, index) =>
       attribute.attributeName === "html-content" || attribute.attributeName === "json-content"
-        ? "<skipped: visualization content>"
+        ? visualizationPayload(tuple.fields[index])
         : tuple.fields[index]
     );
     return [rowIndex, { schema: tuple.schema, fields }] as const;

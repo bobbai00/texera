@@ -152,6 +152,27 @@ describe("formatOperatorOutput - visualization rows", () => {
     expect(out).toContain("chart");
   });
 
+  test("keeps the words of a chart that could not be drawn, which say what to fix", () => {
+    const out = formatOperatorOutput(
+      "op1",
+      makeOpInfo({
+        outputTuples: 1,
+        resultMode: { type: "SetSnapshotMode" },
+        result: [
+          {
+            "html-content":
+              "<h1>Bar chart is not available.</h1>\n              <p>Reason is: Fields should not have the same value. </p>",
+          },
+        ],
+      })
+    );
+    expect(out).toContain(
+      "<chart not drawn: Bar chart is not available. Reason is: Fields should not have the same value.>"
+    );
+    expect(out).not.toContain("<h1>");
+    expect(out).not.toContain("<skipped: visualization content>");
+  });
+
   test("table result mode leaves visualization payload fields untouched", () => {
     const out = formatOperatorOutput(
       "op1",

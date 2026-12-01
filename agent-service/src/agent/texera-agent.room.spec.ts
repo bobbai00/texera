@@ -908,7 +908,7 @@ describe("what an agent in a chat reads of the tools it calls", () => {
     expect(agent.getAllSteps()[1].toolResults?.[0]).toEqual({
       toolCallId: "call-1",
       output:
-        '[ERROR] There is no skill named "cooking". Your skills are: computing-units, exploring-resources, ' +
+        '[ERROR] There is no skill named "cooking". Your skills are: charts, computing-units, exploring-resources, ' +
         "importing-data, python-udf, r-udf, reading-results, texera-workflows, using-models.",
       isError: true,
     });
