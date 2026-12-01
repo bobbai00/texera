@@ -1,0 +1,254 @@
+// Generated from the Texera API contract (api/) by @hey-api/openapi-ts. Do not edit.
+
+import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
+import { client } from './client.gen';
+import type { AppendMessagesData, AppendMessagesErrors, AppendMessagesResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteResourceData, DeleteResourceErrors, DeleteResourceResponses, EvaluateAccessData, EvaluateAccessErrors, EvaluateAccessResponses, FindUserData, FindUserErrors, FindUserResponses, GetConversationData, GetConversationErrors, GetConversationResourcesData, GetConversationResourcesErrors, GetConversationResourcesResponses, GetConversationResponses, GetCurrentUserData, GetCurrentUserErrors, GetCurrentUserResponses, GetResourceData, GetResourceErrors, GetResourceOfKindData, GetResourceOfKindErrors, GetResourceOfKindResponses, GetResourceResponses, GetVersionData, GetVersionErrors, GetVersionResponses, GrantAccessData, GrantAccessErrors, GrantAccessResponses, ListAccessData, ListAccessErrors, ListAccessResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListMessagesData, ListMessagesErrors, ListMessagesResponses, ListResourcesData, ListResourcesErrors, ListResourcesResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, RecordReadData, RecordReadErrors, RecordReadResponses, RevokeAccessData, RevokeAccessErrors, RevokeAccessResponses, SearchResourcesData, SearchResourcesErrors, SearchResourcesResponses, UpdateConversationData, UpdateConversationErrors, UpdateConversationResponses, UpdateResourceData, UpdateResourceErrors, UpdateResourceResponses } from './types.gen';
+
+export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
+    /**
+     * You can provide a client instance returned by `createClient()` instead of
+     * individual options. This might be also useful if you want to implement a
+     * custom client.
+     */
+    client?: Client;
+    /**
+     * You can pass arbitrary values through the `meta` object. This can be
+     * used to access values that aren't defined as part of the SDK function.
+     */
+    meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
+};
+
+/**
+ * Check the caller's access to one resource, for a service that must decide before it serves them.
+ */
+export const evaluateAccess = <ThrowOnError extends boolean = false>(options: Options<EvaluateAccessData, ThrowOnError>): RequestResult<EvaluateAccessResponses, EvaluateAccessErrors, ThrowOnError> => (options.client ?? client).post<EvaluateAccessResponses, EvaluateAccessErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/access/evaluation',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List the conversations the caller may read, the one with the newest activity first.
+ */
+export const listConversations = <ThrowOnError extends boolean = false>(options?: Options<ListConversationsData, ThrowOnError>): RequestResult<ListConversationsResponses, ListConversationsErrors, ThrowOnError> => (options?.client ?? client).get<ListConversationsResponses, ListConversationsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/conversations',
+    ...options
+});
+
+/**
+ * Start a conversation, which the caller owns.
+ */
+export const createConversation = <ThrowOnError extends boolean = false>(options: Options<CreateConversationData, ThrowOnError>): RequestResult<CreateConversationResponses, CreateConversationErrors, ThrowOnError> => (options.client ?? client).post<CreateConversationResponses, CreateConversationErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/conversations',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete a conversation, with its messages.
+ */
+export const deleteConversation = <ThrowOnError extends boolean = false>(options: Options<DeleteConversationData, ThrowOnError>): RequestResult<DeleteConversationResponses, DeleteConversationErrors, ThrowOnError> => (options.client ?? client).delete<DeleteConversationResponses, DeleteConversationErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/conversations/{rid}',
+    ...options
+});
+
+/**
+ * Read one conversation.
+ */
+export const getConversation = <ThrowOnError extends boolean = false>(options: Options<GetConversationData, ThrowOnError>): RequestResult<GetConversationResponses, GetConversationErrors, ThrowOnError> => (options.client ?? client).get<GetConversationResponses, GetConversationErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/conversations/{rid}',
+    ...options
+});
+
+/**
+ * Change a conversation: its name, its description, whether it is public, the workflow it is about.
+ */
+export const updateConversation = <ThrowOnError extends boolean = false>(options: Options<UpdateConversationData, ThrowOnError>): RequestResult<UpdateConversationResponses, UpdateConversationErrors, ThrowOnError> => (options.client ?? client).patch<UpdateConversationResponses, UpdateConversationErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/conversations/{rid}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Read the messages of a conversation, in their order.
+ */
+export const listMessages = <ThrowOnError extends boolean = false>(options: Options<ListMessagesData, ThrowOnError>): RequestResult<ListMessagesResponses, ListMessagesErrors, ThrowOnError> => (options.client ?? client).get<ListMessagesResponses, ListMessagesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/conversations/{rid}/messages',
+    ...options
+});
+
+/**
+ * Append messages to a conversation. The answer holds only the messages appended, as they were stored.
+ */
+export const appendMessages = <ThrowOnError extends boolean = false>(options: Options<AppendMessagesData, ThrowOnError>): RequestResult<AppendMessagesResponses, AppendMessagesErrors, ThrowOnError> => (options.client ?? client).post<AppendMessagesResponses, AppendMessagesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/conversations/{rid}/messages',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Record that a conversation read a resource.
+ */
+export const recordRead = <ThrowOnError extends boolean = false>(options: Options<RecordReadData, ThrowOnError>): RequestResult<RecordReadResponses, RecordReadErrors, ThrowOnError> => (options.client ?? client).post<RecordReadResponses, RecordReadErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/conversations/{rid}/reads',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Read what a conversation made and what it read.
+ */
+export const getConversationResources = <ThrowOnError extends boolean = false>(options: Options<GetConversationResourcesData, ThrowOnError>): RequestResult<GetConversationResourcesResponses, GetConversationResourcesErrors, ThrowOnError> => (options.client ?? client).get<GetConversationResourcesResponses, GetConversationResourcesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/conversations/{rid}/resources',
+    ...options
+});
+
+/**
+ * Search the resources the caller may read, across kinds.
+ */
+export const searchResources = <ThrowOnError extends boolean = false>(options?: Options<SearchResourcesData, ThrowOnError>): RequestResult<SearchResourcesResponses, SearchResourcesErrors, ThrowOnError> => (options?.client ?? client).get<SearchResourcesResponses, SearchResourcesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/resources',
+    ...options
+});
+
+/**
+ * Read one resource of any kind, by its rid alone.
+ */
+export const getResource = <ThrowOnError extends boolean = false>(options: Options<GetResourceData, ThrowOnError>): RequestResult<GetResourceResponses, GetResourceErrors, ThrowOnError> => (options.client ?? client).get<GetResourceResponses, GetResourceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/resources/{rid}',
+    ...options
+});
+
+/**
+ * Find the user who has an email address. Not found when no user has it.
+ */
+export const findUser = <ThrowOnError extends boolean = false>(options: Options<FindUserData, ThrowOnError>): RequestResult<FindUserResponses, FindUserErrors, ThrowOnError> => (options.client ?? client).get<FindUserResponses, FindUserErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/users',
+    ...options
+});
+
+/**
+ * Read who the caller is.
+ */
+export const getCurrentUser = <ThrowOnError extends boolean = false>(options?: Options<GetCurrentUserData, ThrowOnError>): RequestResult<GetCurrentUserResponses, GetCurrentUserErrors, ThrowOnError> => (options?.client ?? client).get<GetCurrentUserResponses, GetCurrentUserErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/users/me',
+    ...options
+});
+
+/**
+ * List the resources of one kind that the caller may read.
+ */
+export const listResources = <ThrowOnError extends boolean = false>(options: Options<ListResourcesData, ThrowOnError>): RequestResult<ListResourcesResponses, ListResourcesErrors, ThrowOnError> => (options.client ?? client).get<ListResourcesResponses, ListResourcesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/{kind}',
+    ...options
+});
+
+/**
+ * Delete a resource.
+ */
+export const deleteResource = <ThrowOnError extends boolean = false>(options: Options<DeleteResourceData, ThrowOnError>): RequestResult<DeleteResourceResponses, DeleteResourceErrors, ThrowOnError> => (options.client ?? client).delete<DeleteResourceResponses, DeleteResourceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/{kind}/{rid}',
+    ...options
+});
+
+/**
+ * Read one resource under its kind. Not found when the rid is of another kind.
+ */
+export const getResourceOfKind = <ThrowOnError extends boolean = false>(options: Options<GetResourceOfKindData, ThrowOnError>): RequestResult<GetResourceOfKindResponses, GetResourceOfKindErrors, ThrowOnError> => (options.client ?? client).get<GetResourceOfKindResponses, GetResourceOfKindErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/{kind}/{rid}',
+    ...options
+});
+
+/**
+ * Change what every kind has in common: the name, the description, whether it is public.
+ */
+export const updateResource = <ThrowOnError extends boolean = false>(options: Options<UpdateResourceData, ThrowOnError>): RequestResult<UpdateResourceResponses, UpdateResourceErrors, ThrowOnError> => (options.client ?? client).patch<UpdateResourceResponses, UpdateResourceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/{kind}/{rid}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Read who a resource is shared with.
+ */
+export const listAccess = <ThrowOnError extends boolean = false>(options: Options<ListAccessData, ThrowOnError>): RequestResult<ListAccessResponses, ListAccessErrors, ThrowOnError> => (options.client ?? client).get<ListAccessResponses, ListAccessErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/{kind}/{rid}/access',
+    ...options
+});
+
+/**
+ * Stop sharing a resource with a user. Write to take back someone else's access; read is enough to give up your own.
+ */
+export const revokeAccess = <ThrowOnError extends boolean = false>(options: Options<RevokeAccessData, ThrowOnError>): RequestResult<RevokeAccessResponses, RevokeAccessErrors, ThrowOnError> => (options.client ?? client).delete<RevokeAccessResponses, RevokeAccessErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/{kind}/{rid}/access/{uid}',
+    ...options
+});
+
+/**
+ * Share a resource with a user, or change what they were given.
+ */
+export const grantAccess = <ThrowOnError extends boolean = false>(options: Options<GrantAccessData, ThrowOnError>): RequestResult<GrantAccessResponses, GrantAccessErrors, ThrowOnError> => (options.client ?? client).put<GrantAccessResponses, GrantAccessErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/{kind}/{rid}/access/{uid}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List the versions of a resource, newest first. A resource of a kind that keeps no versions has none.
+ */
+export const listVersions = <ThrowOnError extends boolean = false>(options: Options<ListVersionsData, ThrowOnError>): RequestResult<ListVersionsResponses, ListVersionsErrors, ThrowOnError> => (options.client ?? client).get<ListVersionsResponses, ListVersionsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/{kind}/{rid}/versions',
+    ...options
+});
+
+/**
+ * Read one version of a resource.
+ */
+export const getVersion = <ThrowOnError extends boolean = false>(options: Options<GetVersionData, ThrowOnError>): RequestResult<GetVersionResponses, GetVersionErrors, ThrowOnError> => (options.client ?? client).get<GetVersionResponses, GetVersionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/{kind}/{rid}/versions/{vno}',
+    ...options
+});

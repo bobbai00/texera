@@ -1,0 +1,369 @@
+// Generated from the Texera API contract (api/) by api/scripts/generate-tables.ts. Do not edit.
+
+/** One MCP tool: an operation of the Texera API that the contract marks with x-mcp. */
+export interface Tool {
+  /** The tool's name, in snake_case. */
+  name: string;
+  /** What the tool is for, as an agent reads it. */
+  description: string;
+  /** Whether the tool only reads. */
+  readOnly: boolean;
+  /** Whether the tool may undo or remove something, where the contract says. */
+  destructive?: boolean;
+  /** Whether calling the tool again with the same arguments changes nothing more, where the contract says. */
+  idempotent?: boolean;
+  /** The operation the tool calls, by its id in the contract. */
+  operationId: string;
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  /** The operation's path under the API's root, with its parameters in braces. */
+  path: string;
+  /** The arguments that fill the path, in its order. */
+  pathParams: string[];
+  /** The arguments that go into the query. */
+  queryParams: string[];
+  /** The arguments that make the JSON body. */
+  bodyParams: string[];
+  /** The JSON Schema of the tool's arguments. */
+  inputSchema: {
+    type: "object";
+    properties: Record<string, object>;
+    required: string[];
+    additionalProperties: false;
+  };
+}
+
+/** Every tool, by name. */
+export const TOOLS: Tool[] = [
+  {
+    "name": "find_user",
+    "description": "Find a user by their exact email address, to share a resource with them.",
+    "readOnly": true,
+    "operationId": "findUser",
+    "method": "GET",
+    "path": "/v1/users",
+    "pathParams": [],
+    "queryParams": [
+      "email"
+    ],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "The user's email address, in full."
+        }
+      },
+      "required": [
+        "email"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_conversation_resources",
+    "description": "What a chat made and what it read.",
+    "readOnly": true,
+    "operationId": "getConversationResources",
+    "method": "GET",
+    "path": "/v1/conversations/{rid}/resources",
+    "pathParams": [
+      "rid"
+    ],
+    "queryParams": [],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the conversation."
+        }
+      },
+      "required": [
+        "rid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_resource",
+    "description": "Get one resource by its rid: its kind, name, description and owner, whether it is public, the conversation that made it, and what the caller may do with it.",
+    "readOnly": true,
+    "operationId": "getResource",
+    "method": "GET",
+    "path": "/v1/resources/{rid}",
+    "pathParams": [
+      "rid"
+    ],
+    "queryParams": [],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the resource."
+        }
+      },
+      "required": [
+        "rid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_access",
+    "description": "List who can reach a resource: its owner, whether it is public, and each user it is shared with and whether they may read or write.",
+    "readOnly": true,
+    "operationId": "listAccess",
+    "method": "GET",
+    "path": "/v1/{kind}/{rid}/access",
+    "pathParams": [
+      "kind",
+      "rid"
+    ],
+    "queryParams": [],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "workflows",
+            "datasets",
+            "models",
+            "computing-units",
+            "warehouses",
+            "environments",
+            "executions",
+            "conversations"
+          ],
+          "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
+        },
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the resource."
+        }
+      },
+      "required": [
+        "kind",
+        "rid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_versions",
+    "description": "List the versions of a workflow, a dataset or a model, newest first, each with its number, when it was made and its name.",
+    "readOnly": true,
+    "operationId": "listVersions",
+    "method": "GET",
+    "path": "/v1/{kind}/{rid}/versions",
+    "pathParams": [
+      "kind",
+      "rid"
+    ],
+    "queryParams": [],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "workflows",
+            "datasets",
+            "models",
+            "computing-units",
+            "warehouses",
+            "environments",
+            "executions",
+            "conversations"
+          ],
+          "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
+        },
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the resource."
+        }
+      },
+      "required": [
+        "kind",
+        "rid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "search_resources",
+    "description": "Search the resources the caller can read, across kinds: workflows, datasets, models, computing units, conversations.",
+    "readOnly": true,
+    "operationId": "searchResources",
+    "method": "GET",
+    "path": "/v1/resources",
+    "pathParams": [],
+    "queryParams": [
+      "kind",
+      "q",
+      "shared",
+      "createdIn",
+      "limit",
+      "cursor"
+    ],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "workflow",
+            "dataset",
+            "model",
+            "computing-unit",
+            "warehouse",
+            "environment",
+            "execution",
+            "conversation"
+          ],
+          "description": "Only resources of one kind."
+        },
+        "q": {
+          "type": "string",
+          "description": "Words to look for in the names and the descriptions."
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "True for only what others shared with the caller: what the caller may read and does not own."
+        },
+        "createdIn": {
+          "type": "integer",
+          "description": "Only what one conversation made: the rid of that conversation."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "The most items to answer with."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Where the page starts: the `nextCursor` of the page before it. Left out for the first page."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "share_resource",
+    "description": "Share a resource with a user: give them READ, to read it, or WRITE, to read and change it. Find the user's uid with find_user.",
+    "readOnly": false,
+    "destructive": false,
+    "idempotent": true,
+    "operationId": "grantAccess",
+    "method": "PUT",
+    "path": "/v1/{kind}/{rid}/access/{uid}",
+    "pathParams": [
+      "kind",
+      "rid",
+      "uid"
+    ],
+    "queryParams": [],
+    "bodyParams": [
+      "privilege"
+    ],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "workflows",
+            "datasets",
+            "models",
+            "computing-units",
+            "warehouses",
+            "environments",
+            "executions",
+            "conversations"
+          ],
+          "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
+        },
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the resource."
+        },
+        "uid": {
+          "type": "integer",
+          "description": "The uid of the user. `find_user` finds it from an email address."
+        },
+        "privilege": {
+          "type": "string",
+          "enum": [
+            "READ",
+            "WRITE"
+          ],
+          "description": "What a resource's access list gives a user: to read it, or to read and change it."
+        }
+      },
+      "required": [
+        "kind",
+        "rid",
+        "uid",
+        "privilege"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "unshare_resource",
+    "description": "Stop sharing a resource with a user: they lose what they were given on it.",
+    "readOnly": false,
+    "destructive": true,
+    "idempotent": true,
+    "operationId": "revokeAccess",
+    "method": "DELETE",
+    "path": "/v1/{kind}/{rid}/access/{uid}",
+    "pathParams": [
+      "kind",
+      "rid",
+      "uid"
+    ],
+    "queryParams": [],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "workflows",
+            "datasets",
+            "models",
+            "computing-units",
+            "warehouses",
+            "environments",
+            "executions",
+            "conversations"
+          ],
+          "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
+        },
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the resource."
+        },
+        "uid": {
+          "type": "integer",
+          "description": "The uid of the user. `find_user` finds it from an email address."
+        }
+      },
+      "required": [
+        "kind",
+        "rid",
+        "uid"
+      ],
+      "additionalProperties": false
+    }
+  },
+];
