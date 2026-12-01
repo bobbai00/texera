@@ -23,15 +23,11 @@ import jakarta.annotation.security.RolesAllowed
 import jakarta.ws.rs.NotFoundException
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.config.KubernetesConfig
-import org.apache.texera.dao.MockTexeraDB
-import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_COMPUTING_UNIT
-import org.apache.texera.dao.jooq.generated.enums.{
-  PrivilegeEnum,
-  UserRoleEnum,
-  WorkflowComputingUnitTypeEnum
-}
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.jooq.generated.Tables.RESOURCE
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
@@ -54,9 +50,10 @@ class AdminComputingUnitResourceSpec
   // database, so each case must start from a known-empty table — otherwise the exact-match
   // assertions below depend on the order ScalaTest happens to run the cases in. Safe to wipe
   // unqualified: MockTexeraDB provisions a fresh database per suite, so these are the only rows.
+  // A unit's own row goes with its resource row.
   override protected def beforeEach(): Unit = {
     super.beforeEach()
-    getDSLContext.deleteFrom(WORKFLOW_COMPUTING_UNIT).execute()
+    getDSLContext.deleteFrom(RESOURCE).execute()
   }
 
   override protected def afterAll(): Unit =
@@ -78,14 +75,19 @@ class AdminComputingUnitResourceSpec
 
   // Only local units are used here: a kubernetes unit would make the listing reach for the real
   // KubernetesClient singleton, and its stub seam is private[util].
-  private def localUnit(cuid: Int, uid: Int, name: String): WorkflowComputingUnit = {
-    val u = new WorkflowComputingUnit()
-    u.setCuid(cuid)
-    u.setUid(uid)
-    u.setName(name)
-    u.setType(WorkflowComputingUnitTypeEnum.local)
-    u
-  }
+  private def localUnit(
+      cuid: Int,
+      uid: Int,
+      name: String,
+      terminateTime: Timestamp = null
+  ): Unit =
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      uid,
+      name,
+      terminateTime = terminateTime,
+      cuid = cuid
+    )
 
   // The class-level @RolesAllowed(ADMIN) is what makes Jersey reject non-ADMIN callers; that this
   // spec calls the method directly is exactly why the annotation has to be asserted here. The
@@ -99,23 +101,20 @@ class AdminComputingUnitResourceSpec
 
   "listAllComputingUnits" should "return every non-terminated unit across users, marked WRITE" in {
     val userDao = new UserDao(getDSLContext.configuration())
-    val unitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
     val admin = makeUser(700, "admin")
     userDao.insert(admin)
     userDao.insert(makeUser(701, "other"))
-    unitDao.insert(localUnit(cuid = 700, uid = 700, name = "admin-cu"))
-    unitDao.insert(localUnit(cuid = 701, uid = 701, name = "other-cu"))
+    localUnit(cuid = 700, uid = 700, name = "admin-cu")
+    localUnit(cuid = 701, uid = 701, name = "other-cu")
     // A terminated unit must be excluded by the SQL filter.
-    val terminated = localUnit(cuid = 702, uid = 701, name = "terminated-cu")
-    terminated.setTerminateTime(new Timestamp(0L))
-    unitDao.insert(terminated)
+    localUnit(cuid = 702, uid = 701, name = "terminated-cu", terminateTime = new Timestamp(0L))
 
     val result = new AdminComputingUnitResource().listAllComputingUnits(new SessionUser(admin))
 
-    result.map(_.computingUnit.getCuid.intValue()) should contain theSameElementsAs Seq(700, 701)
+    result.map(_.computingUnit.cuid.intValue()) should contain theSameElementsAs Seq(700, 701)
     all(result.map(_.accessPrivilege)) shouldBe PrivilegeEnum.WRITE
     all(result.map(_.status)) shouldBe "Running" // local units
-    val byCuid = result.map(r => r.computingUnit.getCuid.intValue() -> r).toMap
+    val byCuid = result.map(r => r.computingUnit.cuid.intValue() -> r).toMap
     // isOwner tracks the caller; owner name/avatar are joined from the user table.
     byCuid(700).isOwner shouldBe true
     byCuid(700).ownerName shouldBe "admin"
@@ -126,12 +125,14 @@ class AdminComputingUnitResourceSpec
 
   it should "return an empty list when every unit is terminated" in {
     val userDao = new UserDao(getDSLContext.configuration())
-    val unitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
     val admin = makeUser(710, "lonely-admin")
     userDao.insert(admin)
-    val terminated = localUnit(cuid = 710, uid = 710, name = "only-terminated-cu")
-    terminated.setTerminateTime(new Timestamp(0L))
-    unitDao.insert(terminated)
+    localUnit(
+      cuid = 710,
+      uid = 710,
+      name = "only-terminated-cu",
+      terminateTime = new Timestamp(0L)
+    )
 
     new AdminComputingUnitResource().listAllComputingUnits(new SessionUser(admin)) shouldBe empty
   }
@@ -147,11 +148,10 @@ class AdminComputingUnitResourceSpec
   // every unit, but owns none of them — isOwner must not accidentally default to true.
   it should "mark no row as owned when the caller owns none of the units" in {
     val userDao = new UserDao(getDSLContext.configuration())
-    val unitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
     val admin = makeUser(730, "outsider-admin")
     userDao.insert(admin)
     userDao.insert(makeUser(731, "owner"))
-    unitDao.insert(localUnit(cuid = 731, uid = 731, name = "someone-elses-cu"))
+    localUnit(cuid = 731, uid = 731, name = "someone-elses-cu")
 
     val result = new AdminComputingUnitResource().listAllComputingUnits(new SessionUser(admin))
 

@@ -24,21 +24,13 @@ import jakarta.ws.rs.core.MediaType
 import jakarta.ws.rs._
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.auth.util.OwnerAccess
-import org.apache.texera.common.config.ComputingUnitConfig
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
-import org.apache.texera.dao.jooq.generated.Tables.COMPUTING_UNIT_USER_ACCESS
+import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, USER}
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  ComputingUnitUserAccessDao,
-  UserDao,
-  WorkflowComputingUnitDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.ComputingUnitUserAccess
+import org.apache.texera.resource.{AccessLevel, ComputingUnits, ResourceAccess}
 import org.apache.texera.service.resource.ComputingUnitAccessResource._
 import org.jooq.{DSLContext, EnumType}
-
-import scala.jdk.CollectionConverters._
 
 object ComputingUnitAccessResource {
   private def context: DSLContext =
@@ -46,84 +38,53 @@ object ComputingUnitAccessResource {
       .getInstance()
       .createDSLContext()
 
-  /**
-    * Identifies whether the given user has read-only access over the given computing unit
-    *
-    * @param cuid computing unit id
-    * @param uid user id
-    * @return boolean value indicating yes/no
-    */
-  def hasReadAccess(cuid: Integer, uid: Integer): Boolean = {
-    isOwner(cuid, uid) || getPrivilege(cuid, uid).eq(PrivilegeEnum.READ) || hasWriteAccess(
-      cuid,
-      uid
-    )
-  }
-
-  /**
-    * Identifies whether the given user has write access over the given computing unit
-    *
-    * @param cuid computing unit id
-    * @param uid user id
-    * @return boolean value indicating yes/no
-    */
-  def hasWriteAccess(cuid: Integer, uid: Integer): Boolean = {
-    isOwner(cuid, uid) || getPrivilege(cuid, uid).eq(PrivilegeEnum.WRITE)
-  }
-
-  /**
-    * Identifies whether the given user is the owner of the given computing unit
-    *
-    * @param cuid computing unit id
-    * @param uid user id
-    * @return boolean value indicating yes/no
-    */
-  def isOwner(cuid: Integer, uid: Integer): Boolean = {
-    val workflowComputingUnitDao = new WorkflowComputingUnitDao(context.configuration())
-    val unit = workflowComputingUnitDao.fetchOneByCuid(cuid)
-    unit != null && unit.getUid.equals(uid)
-  }
-
-  def getPrivilege(cuid: Integer, uid: Integer): PrivilegeEnum = {
-    val computingUnitUserAccessDao = new ComputingUnitUserAccessDao(context.configuration())
-    val accessList = computingUnitUserAccessDao
-      .fetchByUid(uid)
-      .asScala
-      .find(_.getCuid.equals(cuid))
-
-    accessList match {
-      case Some(access) => access.getPrivilege
-      case None         => null
-    }
-  }
-
   case class AccessEntry(email: String, name: String, privilege: EnumType) {}
 
 }
 
+/**
+  * Who a computing unit is shared with, by email: the access list every resource has, kept by the
+  * one access rule ([[ComputingUnits.levelOf]]). None of it is open while the deployment does not
+  * let units be shared.
+  */
 @Produces(Array(MediaType.APPLICATION_JSON))
 @RolesAllowed(Array("REGULAR", "ADMIN"))
 @Path("/access")
 class ComputingUnitAccessResource {
   private def ensureSharingIsEnabled(): Unit = {
-    if (!ComputingUnitConfig.sharingComputingUnitEnabled) {
+    if (!ComputingUnits.sharingEnabled) {
       throw new ForbiddenException(
         "The computing unit sharing feature is disabled by the administrator."
       )
     }
   }
-  final private val userDao = new UserDao(context.configuration())
 
   /**
     * Resolves an email to its user id, throwing a JAX-RS BadRequestException (400) when no
     * account matches — the service registers no ExceptionMapper for IllegalArgumentException,
     * so that would otherwise surface as an opaque HTTP 500. Shared by grant/revoke.
     */
-  private def resolveUidByEmail(email: String): Integer =
+  private def resolveUidByEmail(ctx: DSLContext, email: String): Integer =
     OwnerAccess
-      .registeredUid(context, email)
+      .registeredUid(ctx, email)
       .getOrElse(throw new BadRequestException("User with the given email does not exist"))
 
+  /** Refuses, with `refusal`, whoever may not change the unit, its access list included. */
+  private def requireWriteAccess(
+      ctx: DSLContext,
+      cuid: Integer,
+      uid: Integer,
+      refusal: String
+  ): Unit =
+    if (ComputingUnits.levelOf(ctx, cuid, uid) < AccessLevel.Write) {
+      throw new ForbiddenException(refusal)
+    }
+
+  /** Refuses any change to what the owner of the unit may do with it. */
+  private def requireNotOwner(ctx: DSLContext, cuid: Integer, uid: Integer): Unit =
+    OwnerAccess.requireNotOwner(ComputingUnits.levelOf(ctx, cuid, uid) == AccessLevel.Own)
+
+  /** Who the unit is shared with. Its owner is not among them: owning it is no row of the list. */
   @GET
   @Produces(Array(MediaType.APPLICATION_JSON))
   @Path("/computing-unit/list/{cuid}")
@@ -133,29 +94,17 @@ class ComputingUnitAccessResource {
   ): List[AccessEntry] = {
     ensureSharingIsEnabled()
     withTransaction(context) { ctx =>
-      val unit = new WorkflowComputingUnitDao(ctx.configuration()).fetchOneByCuid(cuid)
-      val grants = new ComputingUnitUserAccessDao(ctx.configuration()).fetchByCuid(cuid).asScala
-      val canRead =
-        unit != null && (unit.getUid.equals(user.getUid) || grants.exists(
-          _.getUid.equals(user.getUid)
-        ))
-      if (!canRead) {
+      if (ComputingUnits.levelOf(ctx, cuid, user.getUid) < AccessLevel.Read) {
         throw new ForbiddenException(s"You do not have access to computing unit $cuid")
       }
-      grants
-        .filterNot(_.getUid.equals(unit.getUid))
-        .map(access => {
-          val user = userDao.fetchOneByUid(access.getUid)
-          AccessEntry(
-            email = user.getEmail,
-            name = user.getName,
-            privilege = access.getPrivilege
-          )
-        })
+      ResourceAccess
+        .entries(ctx, cuid)
+        .map(entry => AccessEntry(entry.email, entry.name, entry.privilege))
         .toList
     }
   }
 
+  /** Shares the unit with the registered user of `email` at READ or WRITE, or changes what they have. */
   @PUT
   @Path("/computing-unit/grant/{cuid}/{email}/{privilege}")
   def grantAccess(
@@ -165,26 +114,15 @@ class ComputingUnitAccessResource {
       @PathParam("privilege") privilege: PrivilegeEnum
   ): Unit = {
     ensureSharingIsEnabled()
-    if (!hasWriteAccess(cuid, user.getUid)) {
-      throw new ForbiddenException("User does not have permission to grant access")
-    }
-
-    val granteeId = resolveUidByEmail(email)
-    OwnerAccess.requireNotOwner(isOwner(cuid, granteeId))
-
     withTransaction(context) { ctx =>
-      val computingUnitUserAccessDao = new ComputingUnitUserAccessDao(ctx.configuration())
-      val access = new ComputingUnitUserAccess
-      access.setCuid(cuid)
-      access.setUid(granteeId)
-      access.setPrivilege(privilege)
-      // merge (upsert) rather than insert: re-granting an existing grantee updates
-      // their privilege in place instead of hitting a duplicate-primary-key error
-      // (the (cuid, uid) PK). Mirrors DatasetAccessResource/WorkflowAccessResource.
-      computingUnitUserAccessDao.merge(access)
+      requireWriteAccess(ctx, cuid, user.getUid, "User does not have permission to grant access")
+      val granteeId = resolveUidByEmail(ctx, email)
+      requireNotOwner(ctx, cuid, granteeId)
+      ResourceAccess.grant(ctx, cuid, granteeId, privilege)
     }
   }
 
+  /** Takes back what the user of `email` was given; nothing happens when they were given nothing. */
   @DELETE
   @Path("/computing-unit/revoke/{cuid}/{email}")
   def revokeAccess(
@@ -193,22 +131,15 @@ class ComputingUnitAccessResource {
       @PathParam("email") email: String
   ): Unit = {
     ensureSharingIsEnabled()
-    if (!hasWriteAccess(cuid, user.getUid)) {
-      throw new ForbiddenException("User does not have permission to revoke access")
-    }
-
-    val granteeId = resolveUidByEmail(email)
-    OwnerAccess.requireNotOwner(isOwner(cuid, granteeId))
-
     withTransaction(context) { ctx =>
-      ctx
-        .delete(COMPUTING_UNIT_USER_ACCESS)
-        .where(COMPUTING_UNIT_USER_ACCESS.CUID.eq(cuid))
-        .and(COMPUTING_UNIT_USER_ACCESS.UID.eq(granteeId))
-        .execute()
+      requireWriteAccess(ctx, cuid, user.getUid, "User does not have permission to revoke access")
+      val granteeId = resolveUidByEmail(ctx, email)
+      requireNotOwner(ctx, cuid, granteeId)
+      ResourceAccess.revoke(ctx, cuid, granteeId)
     }
   }
 
+  /** The email of the unit's owner. A unit the caller may not use is one that is not there. */
   @GET
   @Path("/computing-unit/owner/{cuid}")
   def getOwner(
@@ -218,18 +149,19 @@ class ComputingUnitAccessResource {
     ensureSharingIsEnabled()
 
     withTransaction(context) { ctx =>
-      val workflowComputingUnitDao = new WorkflowComputingUnitDao(ctx.configuration())
-      val unit = workflowComputingUnitDao.fetchOneByCuid(cuid)
-      if (unit == null) {
+      if (ComputingUnits.levelOf(ctx, cuid, user.getUid) < AccessLevel.Read) {
         // JAX-RS exception so it maps to 404: the service registers no ExceptionMapper
         // for IllegalArgumentException, which would otherwise surface as an HTTP 500.
         // Message style matches ComputingUnitManagingResource's nonexistent-unit error.
         throw new NotFoundException(s"Computing unit with cuid=$cuid does not exist.")
       }
-
-      val uid = unit.getUid
-      val owner = userDao.fetchOneByUid(uid)
-      owner.getEmail
+      ctx
+        .select(USER.EMAIL)
+        .from(RESOURCE)
+        .join(USER)
+        .on(USER.UID.eq(RESOURCE.OWNER_UID))
+        .where(RESOURCE.RID.eq(cuid))
+        .fetchOne(USER.EMAIL)
     }
   }
 }

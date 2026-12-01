@@ -27,8 +27,8 @@ import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_COMPUTING_UNIT
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.WorkflowComputingUnit
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.resource.ComputingUnits
 import org.apache.texera.service.resource.ComputingUnitManagingResource.DashboardWorkflowComputingUnit
 import org.apache.texera.service.util.{ClusterCapacity, ComputingUnitHelpers}
 import org.jooq.DSLContext
@@ -68,36 +68,32 @@ class AdminComputingUnitResource {
     // which renders `terminate_time IN (null)` and matches nothing.
     val activeUnits =
       ctx
-        .selectFrom(WORKFLOW_COMPUTING_UNIT)
+        .select()
+        .from(ComputingUnits.joined)
         .where(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNull)
-        .fetchInto(classOf[WorkflowComputingUnit])
+        .fetch()
         .asScala
+        .map(ComputingUnits.entryIn)
         .toList
 
     val podSnapshots = ComputingUnitHelpers.podSnapshotsFor(activeUnits)
 
     // Wrap only the reconcile write, not the Kubernetes round trips above: keeps a pooled
-    // connection from being held open across them, while the transaction makes the batchUpdate
-    // all-or-nothing (autocommit would retire only some vanished units on a mid-batch failure).
-
+    // connection from being held open across them.
     val liveUnits = SqlServer.withTransaction(ctx) { txCtx =>
-      ComputingUnitHelpers.reconcileVanishedKubernetesUnits(
-        new WorkflowComputingUnitDao(txCtx.configuration()),
-        activeUnits,
-        podSnapshots
-      )
+      ComputingUnitHelpers.reconcileVanishedKubernetesUnits(txCtx, activeUnits, podSnapshots)
     }
 
     // Metrics only for survivors, so fetch after reconciliation.
     val podMetrics = ComputingUnitHelpers.podMetricsFor(liveUnits)
 
     val userDao = new UserDao(ctx.configuration())
-    val ownerInfo = ComputingUnitHelpers.resolveOwnerInfo(userDao, liveUnits.map(_.getUid).distinct)
+    val ownerInfo = ComputingUnitHelpers.resolveOwnerInfo(userDao, liveUnits.map(_.uid).distinct)
 
     liveUnits.map { unit =>
       ComputingUnitHelpers.buildDashboardUnit(
         unit,
-        isOwner = unit.getUid.equals(user.getUid),
+        isOwner = unit.uid.equals(user.getUid),
         canViewStatusReason = true,
         accessPrivilege = PrivilegeEnum.WRITE,
         ownerInfo = ownerInfo,

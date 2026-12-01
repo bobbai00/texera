@@ -22,23 +22,12 @@ package org.apache.texera.service.resource
 import jakarta.ws.rs.{BadRequestException, ForbiddenException, NotFoundException}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.config.ComputingUnitConfig
-import org.apache.texera.dao.MockTexeraDB
-import org.apache.texera.dao.jooq.generated.Tables.COMPUTING_UNIT_USER_ACCESS
-import org.apache.texera.dao.jooq.generated.enums.{
-  PrivilegeEnum,
-  UserRoleEnum,
-  WorkflowComputingUnitTypeEnum
-}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  ComputingUnitUserAccessDao,
-  UserDao,
-  WorkflowComputingUnitDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  ComputingUnitUserAccess,
-  User,
-  WorkflowComputingUnit
-}
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.jooq.generated.Tables.RESOURCE_ACCESS
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.{AccessLevel, ComputingUnits}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
@@ -46,8 +35,8 @@ import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 /**
   * Spec for [[ComputingUnitAccessResource]] with sharing ENABLED, backed by an embedded
   * Postgres (via [[MockTexeraDB]]). Covers the endpoints — grantAccess, revokeAccess,
-  * getComputingUnitAccessList, getOwner — and the companion-object privilege helpers
-  * (isOwner / getPrivilege / hasReadAccess / hasWriteAccess).
+  * getComputingUnitAccessList, getOwner — and the level the access rule gives each user of a
+  * unit ([[ComputingUnits.levelOf]]).
   *
   * The suite runs with COMPUTING_UNIT_SHARING_ENABLED=true (set in build.sbt), which
   * `ensureSharingIsEnabled()` requires; the first case asserts this so a missing env var
@@ -86,14 +75,6 @@ class ComputingUnitAccessResourceSpec
     user
   }
 
-  private val ownedUnit: WorkflowComputingUnit = {
-    val unit = new WorkflowComputingUnit
-    unit.setName("owned-unit")
-    unit.setType(WorkflowComputingUnitTypeEnum.local)
-    unit.setUri("")
-    unit
-  }
-
   private val nonExistentEmail: String = "nobody@test.com"
   private val nonExistentCuid: Integer = 999999
 
@@ -102,19 +83,23 @@ class ComputingUnitAccessResourceSpec
   lazy val ownerSession = new SessionUser(ownerUser)
   lazy val strangerSession = new SessionUser(strangerUser)
 
-  private def cuid: Integer = ownedUnit.getCuid
+  private var cuid: Integer = _
 
   private def accessEmails(cuid: Integer): List[String] =
     accessResource.getComputingUnitAccessList(ownerSession, cuid).map(_.email)
 
-  /** Inserts an access row directly, bypassing the grant endpoint, to set up helper tests. */
-  private def grantDirectly(uid: Integer, privilege: PrivilegeEnum): Unit = {
-    val access = new ComputingUnitUserAccess
-    access.setCuid(cuid)
-    access.setUid(uid)
-    access.setPrivilege(privilege)
-    new ComputingUnitUserAccessDao(getDSLContext.configuration()).insert(access)
-  }
+  /** Shares the unit directly, bypassing the grant endpoint, to set up helper tests. */
+  private def grantDirectly(uid: Integer, privilege: PrivilegeEnum): Unit =
+    ResourceFixtures.share(getDSLContext, cuid, uid, privilege)
+
+  /** Whether the unit's access list has a row for `uid`, whatever it says. */
+  private def hasRow(uid: Integer): Boolean =
+    getDSLContext.fetchExists(
+      RESOURCE_ACCESS,
+      RESOURCE_ACCESS.RID.eq(cuid).and(RESOURCE_ACCESS.UID.eq(uid))
+    )
+
+  private def levelOf(uid: Integer): AccessLevel = ComputingUnits.levelOf(getDSLContext, cuid, uid)
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()
@@ -125,14 +110,13 @@ class ComputingUnitAccessResourceSpec
     userDao.insert(granteeUser)
     userDao.insert(strangerUser)
 
-    ownedUnit.setUid(ownerUser.getUid)
-    new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(ownedUnit)
+    cuid = ResourceFixtures.computingUnit(getDSLContext, ownerUser.getUid, "owned-unit")
   }
 
   override protected def beforeEach(): Unit = {
     super.beforeEach()
     // every test starts with no explicit grants on the unit
-    getDSLContext.deleteFrom(COMPUTING_UNIT_USER_ACCESS).execute()
+    getDSLContext.deleteFrom(RESOURCE_ACCESS).execute()
   }
 
   override protected def afterAll(): Unit = {
@@ -205,7 +189,7 @@ class ComputingUnitAccessResourceSpec
       )
     }
     ex.getResponse.getStatus shouldEqual 403
-    ComputingUnitAccessResource.getPrivilege(cuid, ownerUser.getUid) shouldBe null
+    hasRow(ownerUser.getUid) shouldBe false
   }
 
   it should "reject a caller without write access with a 403" in {
@@ -214,6 +198,14 @@ class ComputingUnitAccessResourceSpec
     }
     ex.getResponse.getStatus shouldEqual 403
     ex.getMessage should include("does not have permission to grant access")
+  }
+
+  it should "refuse a share at NONE with a 400 and store nothing" in {
+    val ex = intercept[BadRequestException] {
+      accessResource.grantAccess(ownerSession, cuid, granteeUser.getEmail, PrivilegeEnum.NONE)
+    }
+    ex.getResponse.getStatus shouldEqual 400
+    hasRow(granteeUser.getUid) shouldBe false
   }
 
   // ===========================================================================
@@ -245,7 +237,7 @@ class ComputingUnitAccessResourceSpec
       accessResource.revokeAccess(new SessionUser(granteeUser), cuid, ownerUser.getEmail)
     }
     ex.getResponse.getStatus shouldEqual 403
-    ComputingUnitAccessResource.getPrivilege(cuid, ownerUser.getUid) shouldBe PrivilegeEnum.WRITE
+    hasRow(ownerUser.getUid) shouldBe true
   }
 
   it should "reject a caller without write access with a 403" in {
@@ -308,45 +300,33 @@ class ComputingUnitAccessResourceSpec
   }
 
   // ===========================================================================
-  // Privilege helpers (companion object)
+  // The level the access rule gives each user of the unit
   // ===========================================================================
 
-  "isOwner" should "be true only for the owner of an existing unit" in {
-    ComputingUnitAccessResource.isOwner(cuid, ownerUser.getUid) shouldBe true
-    ComputingUnitAccessResource.isOwner(cuid, strangerUser.getUid) shouldBe false
-    ComputingUnitAccessResource.isOwner(nonExistentCuid, ownerUser.getUid) shouldBe false
+  "the owner" should "own the unit, and own nothing else" in {
+    levelOf(ownerUser.getUid) shouldBe AccessLevel.Own
+    levelOf(strangerUser.getUid) shouldBe AccessLevel.None
+    ComputingUnits.levelOf(getDSLContext, nonExistentCuid, ownerUser.getUid) shouldBe
+      AccessLevel.None
   }
 
-  "getPrivilege" should "return null without a grant and the granted privilege otherwise" in {
-    ComputingUnitAccessResource.getPrivilege(cuid, strangerUser.getUid) shouldBe null
+  it should "own the unit whatever a row of its access list says" in {
+    grantDirectly(ownerUser.getUid, PrivilegeEnum.READ)
+    levelOf(ownerUser.getUid) shouldBe AccessLevel.Own
+  }
 
+  "a READ grantee" should "read but not write the unit" in {
     grantDirectly(granteeUser.getUid, PrivilegeEnum.READ)
-    ComputingUnitAccessResource.getPrivilege(
-      cuid,
-      granteeUser.getUid
-    ) shouldEqual PrivilegeEnum.READ
+    levelOf(granteeUser.getUid) shouldBe AccessLevel.Read
   }
 
-  "the owner" should "have both read and write access" in {
-    ComputingUnitAccessResource.hasReadAccess(cuid, ownerUser.getUid) shouldBe true
-    ComputingUnitAccessResource.hasWriteAccess(cuid, ownerUser.getUid) shouldBe true
-  }
-
-  "a READ grantee" should "have read but not write access" in {
-    grantDirectly(granteeUser.getUid, PrivilegeEnum.READ)
-    ComputingUnitAccessResource.hasReadAccess(cuid, granteeUser.getUid) shouldBe true
-    ComputingUnitAccessResource.hasWriteAccess(cuid, granteeUser.getUid) shouldBe false
-  }
-
-  "a WRITE grantee" should "have both read and write access" in {
+  "a WRITE grantee" should "read and write the unit" in {
     grantDirectly(granteeUser.getUid, PrivilegeEnum.WRITE)
-    ComputingUnitAccessResource.hasReadAccess(cuid, granteeUser.getUid) shouldBe true
-    ComputingUnitAccessResource.hasWriteAccess(cuid, granteeUser.getUid) shouldBe true
+    levelOf(granteeUser.getUid) shouldBe AccessLevel.Write
   }
 
-  "a user with no grant" should "have neither read nor write access" in {
-    ComputingUnitAccessResource.hasReadAccess(cuid, strangerUser.getUid) shouldBe false
-    ComputingUnitAccessResource.hasWriteAccess(cuid, strangerUser.getUid) shouldBe false
+  "a user with no grant" should "neither read nor write the unit" in {
+    levelOf(strangerUser.getUid) shouldBe AccessLevel.None
   }
 
   // ===========================================================================
@@ -363,5 +343,18 @@ class ComputingUnitAccessResourceSpec
 
   it should "return the owner's email for an existing unit" in {
     accessResource.getOwner(ownerSession, cuid) shouldEqual ownerUser.getEmail
+  }
+
+  it should "return it to whoever the unit is shared with" in {
+    grantDirectly(granteeUser.getUid, PrivilegeEnum.READ)
+    accessResource.getOwner(new SessionUser(granteeUser), cuid) shouldEqual ownerUser.getEmail
+  }
+
+  it should "answer a user the unit is not shared with as for a unit that is not there" in {
+    val ex = intercept[NotFoundException] {
+      accessResource.getOwner(strangerSession, cuid)
+    }
+    ex.getResponse.getStatus shouldEqual 404
+    ex.getMessage should include(s"Computing unit with cuid=$cuid does not exist")
   }
 }

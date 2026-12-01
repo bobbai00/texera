@@ -21,24 +21,15 @@ import jakarta.ws.rs.core.{HttpHeaders, MultivaluedHashMap, Response, UriInfo}
 import org.apache.texera.auth.JwtAuth
 import org.apache.texera.auth.util.HeaderField
 import org.apache.texera.common.config.ApplicationConfig
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
+  ResourceKindEnum,
   UserRoleEnum,
   WorkflowComputingUnitTypeEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserJupyterDao,
-  ComputingUnitUserAccessDao,
-  UserDao,
-  WorkflowComputingUnitDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  UserJupyter,
-  ComputingUnitUserAccess,
-  User,
-  WorkflowComputingUnit
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, UserJupyterDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, UserJupyter}
 import org.apache.texera.service.resource.AccessControlResource
 import org.mockito.Mockito._
 import org.scalatest.flatspec.AnyFlatSpec
@@ -53,6 +44,17 @@ class AccessControlResourceSpec
     with Matchers
     with BeforeAndAfterAll
     with MockTexeraDB {
+
+  /** A computing unit of the fixture: its id, its owner, its type and the address it records. */
+  private case class UnitFixture(
+      cuid: Integer,
+      owner: Integer,
+      unitType: WorkflowComputingUnitTypeEnum,
+      name: String,
+      uri: String = ""
+  ) {
+    def getCuid: Integer = cuid
+  }
 
   private val testURI: String = "http://localhost:8080/"
   // The one route a computing unit serves through the gateway.
@@ -98,79 +100,67 @@ class AccessControlResourceSpec
     user
   }
 
-  private val testCU: WorkflowComputingUnit = {
-    val cu = new WorkflowComputingUnit()
-    cu.setUid(2)
-    cu.setType(WorkflowComputingUnitTypeEnum.kubernetes)
-    cu.setCuid(2)
-    cu.setName("test-cu")
-    cu.setUri(testRecordedUri)
-    cu
-  }
+  // The units testUser1 owns are the routing fixtures: the gateway answers their owner WRITE, so
+  // the routing logic (not the access check) is what each routing test exercises.
+  private val testCU =
+    UnitFixture(
+      2,
+      testUser1.getUid,
+      WorkflowComputingUnitTypeEnum.kubernetes,
+      "test-cu",
+      testRecordedUri
+    )
 
   // A computing unit the user can access but for which no URI was ever recorded
   // (e.g. the pod was never created). Such a unit is not routable and must be
   // refused.
-  private val testCUNoUri: WorkflowComputingUnit = {
-    val cu = new WorkflowComputingUnit()
-    cu.setUid(2)
-    cu.setType(WorkflowComputingUnitTypeEnum.kubernetes)
-    cu.setCuid(3)
-    cu.setName("test-cu-no-uri")
-    cu
-  }
+  private val testCUNoUri =
+    UnitFixture(3, testUser1.getUid, WorkflowComputingUnitTypeEnum.kubernetes, "test-cu-no-uri")
 
   // A computing unit whose recorded URI is blank/whitespace-only — also treated
   // as "no URI recorded" and refused.
-  private val testCUBlankUri: WorkflowComputingUnit = {
-    val cu = new WorkflowComputingUnit()
-    cu.setUid(2)
-    cu.setType(WorkflowComputingUnitTypeEnum.kubernetes)
-    cu.setCuid(4)
-    cu.setName("test-cu-blank-uri")
-    cu.setUri("   ")
-    cu
-  }
+  private val testCUBlankUri =
+    UnitFixture(
+      4,
+      testUser1.getUid,
+      WorkflowComputingUnitTypeEnum.kubernetes,
+      "test-cu-blank-uri",
+      "   "
+    )
 
-  // A routable computing unit on which testUser1 holds READ (not WRITE). Every other
-  // fixture grants WRITE, so this is the only unit whose privilege header can tell a
-  // real lookup apart from a hard-coded WRITE.
-  private val testCUReadOnly: WorkflowComputingUnit = {
-    val cu = new WorkflowComputingUnit()
-    cu.setUid(2)
-    cu.setType(WorkflowComputingUnitTypeEnum.kubernetes)
-    cu.setCuid(5)
-    cu.setName("test-cu-read-only")
-    cu.setUri(testReadOnlyRecordedUri)
-    cu
-  }
+  // A routable computing unit of testUser2's that is shared with testUser1 at READ. Units are
+  // not shared in this suite's JVM (COMPUTING_UNIT_SHARING_ENABLED is unset), so the share
+  // gives testUser1 nothing, and only its owner is routed to it, to an address no other fixture
+  // records.
+  private val testCUReadOnly = UnitFixture(
+    5,
+    testUser2.getUid,
+    WorkflowComputingUnitTypeEnum.kubernetes,
+    "test-cu-read-only",
+    testReadOnlyRecordedUri
+  )
 
   // A perfectly routable computing unit owned by testUser2 on which testUser1 is
   // granted nothing at all. It is the only fixture whose refusal can come from the
-  // privilege check itself: every other refusal in this suite is produced either by
-  // the unit not existing or by it having no recorded URI.
-  private val testCUNoAccess: WorkflowComputingUnit = {
-    val cu = new WorkflowComputingUnit()
-    cu.setUid(testUser2.getUid)
-    cu.setType(WorkflowComputingUnitTypeEnum.kubernetes)
-    cu.setCuid(6)
-    cu.setName("test-cu-no-access")
-    cu.setUri(testNoAccessRecordedUri)
-    cu
-  }
+  // privilege check itself, with no share of it in the way.
+  private val testCUNoAccess = UnitFixture(
+    6,
+    testUser2.getUid,
+    WorkflowComputingUnitTypeEnum.kubernetes,
+    "test-cu-no-access",
+    testNoAccessRecordedUri
+  )
 
   // A local computing unit, as the editor records one: at the address a browser opens its
   // websocket at. That address says nothing to the gateway: a local unit is the one unit of its
   // deployment, at the endpoint the deployment configures.
-  private val testCULocal: WorkflowComputingUnit = {
-    val cu = new WorkflowComputingUnit()
-    cu.setUid(2)
-    cu.setType(WorkflowComputingUnitTypeEnum.local)
-    cu.setCuid(7)
-    cu.setName("test-cu-local")
-    cu.setUri("http://localhost:8080/wsapi")
-    cu
-  }
+  private val testCULocal = UnitFixture(
+    7,
+    testUser1.getUid,
+    WorkflowComputingUnitTypeEnum.local,
+    "test-cu-local",
+    "http://localhost:8080/wsapi"
+  )
 
   private var token: String = _
 
@@ -181,35 +171,28 @@ class AccessControlResourceSpec
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
     val userDao = new UserDao(getDSLContext.configuration())
-    val computingUnitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
-    val computingUnitOfUserDao = new ComputingUnitUserAccessDao(getDSLContext.configuration())
 
     // insert user, computing unit, and access privilege into the mock database
     userDao.insert(testUser1)
     userDao.insert(testUser2)
-    computingUnitDao.insert(testCU)
-    computingUnitDao.insert(testCUNoUri)
-    computingUnitDao.insert(testCUBlankUri)
-    computingUnitDao.insert(testCUReadOnly)
-    // Deliberately inserted with NO computing_unit_user_access row for testUser1.
-    computingUnitDao.insert(testCUNoAccess)
-    computingUnitDao.insert(testCULocal)
-
-    // Grant testUser1 WRITE access to every test computing unit so the routing
-    // logic (not the access check) is what each routing test exercises.
-    Seq(testCU, testCUNoUri, testCUBlankUri, testCULocal).foreach { cu =>
-      val cuAccess = new ComputingUnitUserAccess()
-      cuAccess.setUid(testUser1.getUid)
-      cuAccess.setCuid(cu.getCuid)
-      cuAccess.setPrivilege(PrivilegeEnum.WRITE)
-      computingUnitOfUserDao.insert(cuAccess)
-    }
-
-    val readOnlyAccess = new ComputingUnitUserAccess()
-    readOnlyAccess.setUid(testUser1.getUid)
-    readOnlyAccess.setCuid(testCUReadOnly.getCuid)
-    readOnlyAccess.setPrivilege(PrivilegeEnum.READ)
-    computingUnitOfUserDao.insert(readOnlyAccess)
+    // testCUNoAccess is deliberately shared with no one.
+    Seq(testCU, testCUNoUri, testCUBlankUri, testCUReadOnly, testCUNoAccess, testCULocal)
+      .foreach { cu =>
+        ResourceFixtures.computingUnit(
+          getDSLContext,
+          cu.owner,
+          cu.name,
+          cu.unitType,
+          uri = cu.uri,
+          cuid = cu.cuid
+        )
+      }
+    ResourceFixtures.share(
+      getDSLContext,
+      testCUReadOnly.getCuid,
+      testUser1.getUid,
+      PrivilegeEnum.READ
+    )
 
     // Per-user Jupyter: user 1 has one registered, user 2 deliberately does not.
     val jupyterDao = new UserJupyterDao(getDSLContext.configuration())
@@ -496,25 +479,36 @@ class AccessControlResourceSpec
       }
   }
 
-  it should "report the privilege and the recorded URI of the requested computing unit" in {
+  it should "refuse a user a unit is shared with while units are not shared" in {
     val (uri, headers) = mockRequest(testPath, Some(testCUReadOnly.getCuid.toString))
     val response = new AccessControlResource().authorizeGet(uri, headers)
 
-    // testUser1 holds READ (not WRITE) on this unit, and this unit's recorded URI
-    // differs from every other fixture's, so both headers are answered from the
-    // row actually looked up rather than from a constant.
-    response.getStatus shouldBe Response.Status.OK.getStatusCode
-    response.getHeaderString(
-      HeaderField.UserComputingUnitAccess
-    ) shouldBe PrivilegeEnum.READ.toString
-    response.getHeaderString("Host") shouldBe testReadOnlyRecordedUri
+    // testUser1 holds READ on this routable unit, which gives them nothing here.
+    response.getStatus shouldBe Response.Status.FORBIDDEN.getStatusCode
+    response.getHeaderString("Host") shouldBe null
+    response.getHeaderString(HeaderField.UserComputingUnitAccess) shouldBe null
+  }
+
+  it should "refuse the id of another kind as a computing unit, though the user owns what it names" in {
+    // The ids of every kind are one sequence: this is a conversation of testUser1's.
+    val conversation = ResourceFixtures.resource(
+      getDSLContext,
+      ResourceKindEnum.CONVERSATION,
+      testUser1.getUid,
+      "chat",
+      rid = 8
+    )
+    val (uri, headers) = mockRequest(testPath, Some(conversation.toString))
+    val response = new AccessControlResource().authorizeGet(uri, headers)
+
+    response.getStatus shouldBe Response.Status.FORBIDDEN.getStatusCode
   }
 
   it should "resolve the privilege and identity of the authenticated user, not a fixed one" in {
-    // testUser2 owns testCUReadOnly, so the owner branch of the lookup gives it WRITE,
-    // while testUser1 — the identity every other test authenticates as — only holds
-    // READ on that same unit. Answering for the wrong user is therefore visible in
-    // both the privilege header and the forwarded identity headers.
+    // testUser2 owns testCUReadOnly, so the lookup gives it WRITE and routes it to the address
+    // that unit records, while testUser1 — the identity every other test authenticates as —
+    // is refused that same unit. Answering for the wrong user is therefore visible in the
+    // status, the privilege header and the forwarded identity headers.
     val (uri, headers) = mockRequest(
       testPath,
       Some(testCUReadOnly.getCuid.toString),
@@ -529,6 +523,7 @@ class AccessControlResourceSpec
     response.getHeaderString(HeaderField.UserId) shouldBe testUser2.getUid.toString
     response.getHeaderString(HeaderField.UserName) shouldBe testUser2.getName
     response.getHeaderString(HeaderField.UserEmail) shouldBe testUser2.getEmail
+    response.getHeaderString("Host") shouldBe testReadOnlyRecordedUri
   }
 
   it should "authorize the /wsapi/workflow-websocket route using the access-token query parameter" in {

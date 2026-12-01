@@ -55,24 +55,15 @@ import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{OPERATOR_PORT_EXECUTIONS, WORKFLOW_EXECUTIONS}
-import org.apache.texera.dao.jooq.generated.enums.{
-  OutputModeEnum,
-  PrivilegeEnum,
-  UserRoleEnum,
-  WorkflowComputingUnitTypeEnum
-}
+import org.apache.texera.dao.jooq.generated.enums.{OutputModeEnum, PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.{
-  ComputingUnitUserAccessDao,
   OperatorPortExecutionsDao,
   UserDao,
-  WorkflowComputingUnitDao,
   WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  ComputingUnitUserAccess,
   OperatorPortExecutions,
   User,
-  WorkflowComputingUnit,
   WorkflowExecutions
 }
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature
@@ -139,7 +130,9 @@ class ResultResourceSpec
   private val grantee = newUser(2, "grantee")
   // Holds no grant: the workflow below is public, which is all this user has.
   private val publicViewer = newUser(3, "public-viewer")
-  // Shares the owner's computing unit, but not the workflow.
+  // The owner's computing unit is shared with this user, and the workflow is not. Units are not
+  // shared in this suite's JVM (COMPUTING_UNIT_SHARING_ENABLED is unset), so the share gives
+  // them nothing.
   private val unitSharer = newUser(4, "unit-sharer")
 
   private var wid: Integer = _
@@ -155,21 +148,15 @@ class ResultResourceSpec
     val userDao = new UserDao(configuration)
     Seq(owner, grantee, publicViewer, unitSharer).foreach(user => userDao.insert(user))
 
-    val computingUnit = new WorkflowComputingUnit
-    computingUnit.setUid(owner.getUid)
-    computingUnit.setName("owner-unit")
-    computingUnit.setCreationTime(new Timestamp(0L))
-    computingUnit.setType(WorkflowComputingUnitTypeEnum.local)
-    computingUnit.setUri("local://owner-unit")
-    computingUnit.setResource("{}")
-    new WorkflowComputingUnitDao(configuration).insert(computingUnit)
-    unit = computingUnit.getCuid
-
-    val unitAccess = new ComputingUnitUserAccess
-    unitAccess.setCuid(unit)
-    unitAccess.setUid(unitSharer.getUid)
-    unitAccess.setPrivilege(PrivilegeEnum.READ)
-    new ComputingUnitUserAccessDao(configuration).insert(unitAccess)
+    unit = ResourceFixtures.computingUnit(
+      getDSLContext,
+      owner.getUid,
+      "owner-unit",
+      uri = "local://owner-unit",
+      resourceJson = "{}",
+      creationTime = new Timestamp(0L)
+    )
+    ResourceFixtures.share(getDSLContext, unit, unitSharer.getUid, PrivilegeEnum.READ)
 
     wid = ResourceFixtures.workflow(
       getDSLContext,
@@ -369,9 +356,11 @@ class ResultResourceSpec
     val eid = insertExecution(publicViewer)
     storeResult(eid)
 
-    // The unit's owner, and a user the unit was shared with who holds nothing on the workflow.
-    for (caller <- Seq(owner, unitSharer); path <- readPaths(eid)) {
-      withClue(s"${caller.getName} on $path")(get(caller, path).getStatus shouldBe 200)
+    // The unit's owner may. The user the unit was shared with, who holds nothing on the
+    // workflow, may not: units are not shared here.
+    for (path <- readPaths(eid)) {
+      withClue(s"${owner.getName} on $path")(get(owner, path).getStatus shouldBe 200)
+      withClue(s"${unitSharer.getName} on $path")(get(unitSharer, path).getStatus shouldBe 403)
     }
   }
 

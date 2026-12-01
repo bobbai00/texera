@@ -21,12 +21,13 @@ package org.apache.texera.service.util
 import io.fabric8.kubernetes.client.KubernetesClientException
 import jakarta.ws.rs.NotFoundException
 import org.apache.texera.common.config.KubernetesConfig
+import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_COMPUTING_UNIT
 import org.apache.texera.dao.jooq.generated.enums.{
   WorkflowComputingUnitTerminationReasonEnum,
   WorkflowComputingUnitTypeEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.WorkflowComputingUnit
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.resource.ComputingUnitEntry
 import org.apache.texera.service.resource.ComputingUnitManagingResource.{
   DashboardWorkflowComputingUnit,
   WorkflowComputingUnitMetrics
@@ -39,10 +40,10 @@ import org.apache.texera.service.resource.ComputingUnitState.{
   Terminating,
   Unknown
 }
-import org.jooq.EnumType
+import org.jooq.{DSLContext, EnumType}
 
 import java.sql.Timestamp
-import scala.jdk.CollectionConverters.{CollectionHasAsScala, SeqHasAsJava}
+import scala.jdk.CollectionConverters.CollectionHasAsScala
 
 object ComputingUnitHelpers {
 
@@ -69,7 +70,7 @@ object ComputingUnitHelpers {
 
   /** Single-unit status plus its user-facing reason (see [[kubernetesStatusAndReason]]). */
   def getComputingUnitStatusWithReason(
-      unit: WorkflowComputingUnit
+      unit: ComputingUnitEntry
   ): (ComputingUnitState, Option[String]) =
     singleUnitStatusAndReason(unit, KubernetesClient)
 
@@ -82,10 +83,10 @@ object ComputingUnitHelpers {
     * overload already covers the cpu/memory resolution, so nothing there is worth pinning.)
     */
   private[util] def singleUnitStatusAndReason(
-      unit: WorkflowComputingUnit,
+      unit: ComputingUnitEntry,
       k8s: => KubernetesClient
   ): (ComputingUnitState, Option[String]) = {
-    unit.getType match {
+    unit.`type` match {
       // Local CUs are always “running”
       case WorkflowComputingUnitTypeEnum.local =>
         (Running, None)
@@ -95,7 +96,7 @@ object ComputingUnitHelpers {
         val client = k8s
         kubernetesStatusAndReason(
           client
-            .getPodByName(client.generatePodName(unit.getCuid))
+            .getPodByName(client.generatePodName(unit.cuid))
             .map(PodStatusSnapshot.fromPod)
         )
 
@@ -197,12 +198,12 @@ object ComputingUnitHelpers {
           (Pending, None)
     }
 
-  def getComputingUnitMetrics(unit: WorkflowComputingUnit): WorkflowComputingUnitMetrics = {
-    unit.getType match {
+  def getComputingUnitMetrics(unit: ComputingUnitEntry): WorkflowComputingUnitMetrics = {
+    unit.`type` match {
       case WorkflowComputingUnitTypeEnum.local =>
         WorkflowComputingUnitMetrics("NaN", "NaN")
       case WorkflowComputingUnitTypeEnum.kubernetes =>
-        val metrics = KubernetesClient.getPodMetrics(unit.getCuid)
+        val metrics = KubernetesClient.getPodMetrics(unit.cuid)
         WorkflowComputingUnitMetrics(
           metrics.getOrElse("cpu", ""),
           metrics.getOrElse("memory", "")
@@ -217,14 +218,14 @@ object ComputingUnitHelpers {
     * of a per-unit cluster call, so a listing costs O(1) round trips rather than one per unit.
     */
   def getComputingUnitStatusAndReason(
-      unit: WorkflowComputingUnit,
+      unit: ComputingUnitEntry,
       podSnapshots: Map[String, PodStatusSnapshot]
   ): (ComputingUnitState, Option[String]) = {
-    unit.getType match {
+    unit.`type` match {
       case WorkflowComputingUnitTypeEnum.local =>
         (Running, None)
       case WorkflowComputingUnitTypeEnum.kubernetes =>
-        kubernetesStatusAndReason(podSnapshots.get(KubernetesClient.generatePodName(unit.getCuid)))
+        kubernetesStatusAndReason(podSnapshots.get(KubernetesClient.generatePodName(unit.cuid)))
       case _ =>
         (Pending, None)
     }
@@ -232,15 +233,15 @@ object ComputingUnitHelpers {
 
   /** Resolves metrics from a pre-fetched pod-metrics map instead of a per-unit cluster call. */
   def getComputingUnitMetrics(
-      unit: WorkflowComputingUnit,
+      unit: ComputingUnitEntry,
       podMetrics: Map[String, Map[String, String]]
   ): WorkflowComputingUnitMetrics = {
-    unit.getType match {
+    unit.`type` match {
       case WorkflowComputingUnitTypeEnum.local =>
         WorkflowComputingUnitMetrics("NaN", "NaN")
       case WorkflowComputingUnitTypeEnum.kubernetes =>
         val metrics = podMetrics
-          .getOrElse(KubernetesClient.generatePodName(unit.getCuid), Map.empty[String, String])
+          .getOrElse(KubernetesClient.generatePodName(unit.cuid), Map.empty[String, String])
         WorkflowComputingUnitMetrics(
           metrics.getOrElse("cpu", ""),
           metrics.getOrElse("memory", "")
@@ -250,8 +251,8 @@ object ComputingUnitHelpers {
     }
   }
 
-  private def isKubernetes(unit: WorkflowComputingUnit): Boolean =
-    unit.getType match {
+  private def isKubernetes(unit: ComputingUnitEntry): Boolean =
+    unit.`type` match {
       case WorkflowComputingUnitTypeEnum.kubernetes => true
       case _                                        => false
     }
@@ -261,20 +262,20 @@ object ComputingUnitHelpers {
   // public overload binds the production singleton, passing it by-name to the private[util]
   // overload, which forces it only inside the guard's true branch — so the empty path never
   // touches the client, and tests drive the private overload with a stub.
-  def podSnapshotsFor(units: Seq[WorkflowComputingUnit]): Map[String, PodStatusSnapshot] =
+  def podSnapshotsFor(units: Seq[ComputingUnitEntry]): Map[String, PodStatusSnapshot] =
     podSnapshotsFor(units, KubernetesClient)
 
   private[util] def podSnapshotsFor(
-      units: Seq[WorkflowComputingUnit],
+      units: Seq[ComputingUnitEntry],
       k8s: => KubernetesClient
   ): Map[String, PodStatusSnapshot] =
     if (units.exists(isKubernetes)) k8s.getAllPodStatusSnapshots else Map.empty
 
-  def podMetricsFor(units: Seq[WorkflowComputingUnit]): Map[String, Map[String, String]] =
+  def podMetricsFor(units: Seq[ComputingUnitEntry]): Map[String, Map[String, String]] =
     podMetricsFor(units, KubernetesClient)
 
   private[util] def podMetricsFor(
-      units: Seq[WorkflowComputingUnit],
+      units: Seq[ComputingUnitEntry],
       k8s: => KubernetesClient
   ): Map[String, Map[String, String]] =
     if (units.exists(isKubernetes)) k8s.getAllPodMetrics else Map.empty
@@ -301,38 +302,40 @@ object ComputingUnitHelpers {
 
   /** A Kubernetes unit whose pod is absent from `podSnapshots` (deleted or TTL GC-ed). */
   private def isVanished(
-      unit: WorkflowComputingUnit,
+      unit: ComputingUnitEntry,
       podSnapshots: Map[String, PodStatusSnapshot]
   ): Boolean =
-    isKubernetes(unit) && !podSnapshots.contains(KubernetesClient.generatePodName(unit.getCuid))
+    isKubernetes(unit) && !podSnapshots.contains(KubernetesClient.generatePodName(unit.cuid))
 
   /** Partition into `(live, vanished)` by `podSnapshots`. Pure (no I/O), so it is unit-testable. */
   def partitionLiveUnits(
-      units: List[WorkflowComputingUnit],
+      units: List[ComputingUnitEntry],
       podSnapshots: Map[String, PodStatusSnapshot]
-  ): (List[WorkflowComputingUnit], List[WorkflowComputingUnit]) =
+  ): (List[ComputingUnitEntry], List[ComputingUnitEntry]) =
     units.partition(unit => !isVanished(unit, podSnapshots))
 
   /**
-    * Stamp `terminateTime` on vanished Kubernetes units (one batched update) and return the live
-    * ones. Shared by both listing endpoints so they agree on when a unit is terminated.
+    * Stamp `terminateTime` on vanished Kubernetes units (one update) and return the live ones.
+    * Shared by both listing endpoints so they agree on when a unit is terminated.
     */
   def reconcileVanishedKubernetesUnits(
-      dao: WorkflowComputingUnitDao,
-      units: List[WorkflowComputingUnit],
+      ctx: DSLContext,
+      units: List[ComputingUnitEntry],
       podSnapshots: Map[String, PodStatusSnapshot]
-  ): List[WorkflowComputingUnit] = {
-    val partitioned = partitionLiveUnits(units, podSnapshots)
-    val vanished = partitioned._2
+  ): List[ComputingUnitEntry] = {
+    val (live, vanished) = partitionLiveUnits(units, podSnapshots)
     if (vanished.nonEmpty) {
-      val now = new Timestamp(System.currentTimeMillis())
-      vanished.foreach { unit =>
-        unit.setTerminateTime(now)
-        unit.setTerminationReason(WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED)
-      }
-      dao.update(vanished.asJava)
+      ctx
+        .update(WORKFLOW_COMPUTING_UNIT)
+        .set(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME, new Timestamp(System.currentTimeMillis()))
+        .set(
+          WORKFLOW_COMPUTING_UNIT.TERMINATION_REASON,
+          WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED
+        )
+        .where(WORKFLOW_COMPUTING_UNIT.CUID.in(vanished.map(_.cuid): _*))
+        .execute()
     }
-    partitioned._1
+    live
   }
 
   /**
@@ -343,7 +346,7 @@ object ComputingUnitHelpers {
     * frontend shows a generic "unavailable" instead.
     */
   def buildDashboardUnit(
-      unit: WorkflowComputingUnit,
+      unit: ComputingUnitEntry,
       isOwner: Boolean,
       canViewStatusReason: Boolean,
       accessPrivilege: EnumType,
@@ -351,7 +354,7 @@ object ComputingUnitHelpers {
       podSnapshots: Map[String, PodStatusSnapshot],
       podMetrics: Map[String, Map[String, String]]
   ): DashboardWorkflowComputingUnit = {
-    val owner = ownerInfo.getOrElse(unit.getUid, (null, null))
+    val owner = ownerInfo.getOrElse(unit.uid, (null, null))
     val (status, statusReason) = getComputingUnitStatusAndReason(unit, podSnapshots)
     DashboardWorkflowComputingUnit(
       computingUnit = unit,

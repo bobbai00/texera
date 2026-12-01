@@ -88,7 +88,6 @@ import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SiteSettings, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
-  COMPUTING_UNIT_USER_ACCESS,
   OPERATOR_PORT_EXECUTIONS,
   RESOURCE,
   RESOURCE_ACCESS,
@@ -101,19 +100,10 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserRoleEnum,
-  UserWarehouseFlavorEnum,
-  WorkflowComputingUnitTypeEnum
+  UserWarehouseFlavorEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowExecutionsDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  WorkflowComputingUnit,
-  WorkflowExecutions
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions}
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
   ReplayExecutionInfo
@@ -207,8 +197,10 @@ import scala.util.{Try, Using}
   * them answer otherwise ([[RecordingComputingUnits]]).
   *
   * Users: `creatorUid` owns the workflows and most units; `readerUid` may only read
-  * `testWid`, only read `unitCuid`, and owns `readerCuid`; `strangerUid` has no right to
-  * `testWid` and owns `strangerCuid`.
+  * `testWid`, owns `readerCuid`, and has shares of `unitCuid` (READ) and `sharedCuid` (WRITE),
+  * which give them nothing: units are not shared in this suite's JVM
+  * (`COMPUTING_UNIT_SHARING_ENABLED` is unset); `strangerUid` has no right to `testWid` and owns
+  * `strangerCuid`.
   */
 class ExecutionResourceSpec
     extends AnyFlatSpec
@@ -348,25 +340,25 @@ class ExecutionResourceSpec
       (lastRunCuid, creatorUid, false)
     ).foreach {
       case (cuid, owner, terminated) =>
-        val unit = new WorkflowComputingUnit
-        unit.setCuid(cuid)
-        unit.setUid(owner)
-        unit.setName(s"execution-resource-unit-$cuid")
-        unit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-        if (terminated) unit.setTerminateTime(new Timestamp(System.currentTimeMillis()))
-        unit.setType(WorkflowComputingUnitTypeEnum.local)
-        unit.setUri("local://test")
-        unit.setResource("{}")
-        new WorkflowComputingUnitDao(cfg).insert(unit)
+        ResourceFixtures.computingUnit(
+          getDSLContext,
+          Integer.valueOf(owner),
+          s"execution-resource-unit-$cuid",
+          uri = "local://test",
+          resourceJson = "{}",
+          terminateTime = if (terminated) new Timestamp(System.currentTimeMillis()) else null,
+          cuid = Integer.valueOf(cuid),
+          creationTime = new Timestamp(System.currentTimeMillis())
+        )
     }
     Seq(unitCuid -> PrivilegeEnum.READ, sharedCuid -> PrivilegeEnum.WRITE).foreach {
       case (cuid, privilege) =>
-        getDSLContext
-          .insertInto(COMPUTING_UNIT_USER_ACCESS)
-          .set(COMPUTING_UNIT_USER_ACCESS.CUID, Integer.valueOf(cuid))
-          .set(COMPUTING_UNIT_USER_ACCESS.UID, Integer.valueOf(readerUid))
-          .set(COMPUTING_UNIT_USER_ACCESS.PRIVILEGE, privilege)
-          .execute()
+        ResourceFixtures.share(
+          getDSLContext,
+          Integer.valueOf(cuid),
+          Integer.valueOf(readerUid),
+          privilege
+        )
     }
 
     ResourceFixtures.dataset(
@@ -2185,13 +2177,13 @@ class ExecutionResourceSpec
     left should have size 2
   }
 
-  it should "leave what another user's execution keeps as it closes an execution on a unit they share" in {
-    // The creator's execution on a unit the reader may also run workflows on, and the reader's
-    // execution after it: each ended, and keeps a result of the same port.
+  it should "leave what another user's execution keeps as it closes an execution of the workflow" in {
+    // The creator's execution on their unit, and the reader's after it on the reader's own: each
+    // ended, and keeps a result of the same port.
     val creators = created(post(request(cuid = sharedCuid)))
     val creatorsResults = withResults(creators.eid)
     logged(creators.eid, "READY", "RUNNING", "COMPLETED")
-    val readers = created(post(request(cuid = sharedCuid), uid = readerUid))
+    val readers = created(post(request(cuid = readerCuid), uid = readerUid))
     // The reader's create does not look at the creator's execution, whose results it never
     // reuses: the creator's next create closes it.
     row(creators.eid).getEndedAt shouldBe null
@@ -2200,7 +2192,7 @@ class ExecutionResourceSpec
     val readersResults = withResults(readers.eid)
     logged(readers.eid, "READY", "RUNNING", "COMPLETED")
 
-    val next = created(post(request(cuid = sharedCuid), uid = readerUid))
+    val next = created(post(request(cuid = readerCuid), uid = readerUid))
 
     row(next.eid).getUid shouldBe readerUid
     row(readers.eid).getEndedAt should not be null
@@ -2209,6 +2201,16 @@ class ExecutionResourceSpec
     }
     KeptResults.of(creators.eid).map(_.uri) shouldBe creatorsResults
     KeptResults.of(readers.eid).map(_.uri) shouldBe readersResults
+  }
+
+  it should "refuse another user an execution on a unit shared with them, while units are not shared" in {
+    // The unit is shared with the reader at WRITE, and this deployment does not share units: the
+    // share gives the reader nothing, and the unit stays its owner's.
+    refused(403) {
+      post(request(cuid = sharedCuid), uid = readerUid)
+    } shouldBe s"You may not run workflows on computing unit $sharedCuid."
+
+    row(created(post(request(cuid = sharedCuid))).eid).getUid shouldBe creatorUid
   }
 
   // --- closing earlier executions ---
@@ -2236,7 +2238,7 @@ class ExecutionResourceSpec
       .map(execution => execution.eid -> withResults(execution.eid))
       .toMap
     // Another user's, whose log shows an ending too: not this create's to look at.
-    val elsewhere = created(post(request(cuid = sharedCuid), uid = readerUid))
+    val elsewhere = created(post(request(cuid = readerCuid), uid = readerUid))
     logged(elsewhere.eid, "READY", "RUNNING", "KILLED")
     Seq(first, second, third, unstarted, elsewhere).foreach { execution =>
       row(execution.eid).getEndedAt shouldBe null

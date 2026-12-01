@@ -54,9 +54,9 @@ import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.StatementRecorder.Statement
 import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_EXECUTIONS
-import org.apache.texera.dao.jooq.generated.enums.{UserRoleEnum, WorkflowComputingUnitTypeEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, StatementRecorder}
 import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
 import org.apache.texera.web.model.websocket.event.python.ConsoleUpdateEvent
@@ -170,15 +170,15 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
       "{}",
       new Timestamp(System.currentTimeMillis())
     )
-    val unit = new WorkflowComputingUnit
-    unit.setCuid(unitCuid)
-    unit.setUid(creatorUid)
-    unit.setName("unit-start-unit")
-    unit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    unit.setType(WorkflowComputingUnitTypeEnum.local)
-    unit.setUri("local://test")
-    unit.setResource("{}")
-    new WorkflowComputingUnitDao(cfg).insert(unit)
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      Integer.valueOf(creatorUid),
+      "unit-start-unit",
+      uri = "local://test",
+      resourceJson = "{}",
+      cuid = Integer.valueOf(unitCuid),
+      creationTime = new Timestamp(System.currentTimeMillis())
+    )
     // The table is qualified from the generated metadata, as the connection's search_path does
     // not hold texera_db.
     getDSLContext.execute(

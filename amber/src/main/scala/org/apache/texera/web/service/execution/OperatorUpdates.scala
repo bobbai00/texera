@@ -23,12 +23,10 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.typesafe.scalalogging.LazyLogging
 import org.apache.texera.amber.core.virtualidentity.OperatorIdentity
 import org.apache.texera.amber.core.workflow.PhysicalPlanCodec
-import org.apache.texera.auth.util.ComputingUnitAccess
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.{WORKFLOW_EXECUTIONS, WORKFLOW_VERSION}
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
-import org.apache.texera.resource.AccessLevel
+import org.apache.texera.resource.{AccessLevel, ComputingUnits}
 import org.apache.texera.web.model.http.request.execution.OperatorUpdateRequestBody
 import org.apache.texera.web.model.http.response.execution.OperatorUpdateResponse
 import org.apache.texera.web.resource.dashboard.user.workflow.Workflows
@@ -236,9 +234,7 @@ class OperatorUpdates(
     val cuid = execution.cuid.getOrElse {
       throw new ForbiddenException(s"Execution $eid was created for no computing unit.")
     }
-    if (
-      ComputingUnitAccess.getComputingUnitAccess(Integer.valueOf(cuid), uid) != PrivilegeEnum.WRITE
-    ) {
+    if (ComputingUnits.levelOf(Integer.valueOf(cuid), uid) < AccessLevel.Write) {
       throw new ForbiddenException(s"You may not run workflows on computing unit $cuid.")
     }
     cuid

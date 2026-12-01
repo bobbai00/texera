@@ -19,17 +19,10 @@ package org.apache.texera.auth.util
 
 import jakarta.ws.rs.ForbiddenException
 import org.apache.texera.dao.jooq.generated.Tables.USER
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.jooq.DSLContext
 
 /** The rules every shared resource applies to its owner and to the users it is shared with. */
 object OwnerAccess {
-
-  /** The owner always has WRITE; anyone else has what they were granted, or NONE.
-    * `granted` is by-name, so a lookup passed in is skipped for the owner.
-    */
-  def privilege(isOwner: Boolean, granted: => PrivilegeEnum): PrivilegeEnum =
-    if (isOwner) PrivilegeEnum.WRITE else Option(granted).getOrElse(PrivilegeEnum.NONE)
 
   val ownerChangeRefused = "You cannot modify the owner's permissions!"
 

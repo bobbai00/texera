@@ -21,7 +21,11 @@ package org.apache.texera.web
 
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.enums.{UserRoleEnum, WorkflowComputingUnitTypeEnum}
+import org.apache.texera.dao.jooq.generated.enums.{
+  ResourceKindEnum,
+  UserRoleEnum,
+  WorkflowComputingUnitTypeEnum
+}
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   UserDao,
   WorkflowComputingUnitDao,
@@ -98,6 +102,7 @@ trait ExecutionDatabaseTestSupport { this: MockTexeraDB =>
       vid = vidOpt.map(vid => Integer.valueOf(vid)).orNull
     )
 
+  /** A computing unit owned by `uid`, whose user row must exist. */
   protected def insertComputingUnit(
       uid: Int,
       name: String,
@@ -106,16 +111,16 @@ trait ExecutionDatabaseTestSupport { this: MockTexeraDB =>
       uri: Option[String] = Some("local://test"),
       resource: Option[String] = Some("{}")
   ): WorkflowComputingUnit = {
-    val cu = new WorkflowComputingUnit
-    cuidOpt.foreach(id => cu.setCuid(id))
-    cu.setUid(uid)
-    cu.setName(name)
-    if (unitType.isDefined) cu.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    unitType.foreach(cu.setType)
-    uri.foreach(cu.setUri)
-    resource.foreach(cu.setResource)
-    new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(cu)
-    cu
+    val cuid = ResourceFixtures.computingUnit(
+      getDSLContext,
+      uid,
+      name,
+      unitType.orNull,
+      uri.getOrElse(""),
+      resource.orNull,
+      cuid = cuidOpt.map(id => Integer.valueOf(id)).orNull
+    )
+    new WorkflowComputingUnitDao(getDSLContext.configuration()).fetchOneByCuid(cuid)
   }
 
   protected def insertWorkflowExecution(
@@ -184,9 +189,14 @@ trait ExecutionDatabaseTestSupport { this: MockTexeraDB =>
     if (uids.nonEmpty) {
       val boxedUids = uids.map(Integer.valueOf)
       if (includeComputingUnits) {
+        // A unit's own row goes with its resource row.
         getDSLContext
-          .deleteFrom(WORKFLOW_COMPUTING_UNIT)
-          .where(WORKFLOW_COMPUTING_UNIT.UID.in(boxedUids: _*))
+          .deleteFrom(RESOURCE)
+          .where(
+            RESOURCE.KIND
+              .eq(ResourceKindEnum.COMPUTING_UNIT)
+              .and(RESOURCE.OWNER_UID.in(boxedUids: _*))
+          )
           .execute()
       }
       getDSLContext.deleteFrom(USER).where(USER.UID.in(boxedUids: _*)).execute()

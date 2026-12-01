@@ -73,9 +73,8 @@ import org.apache.texera.auth.util.HeaderField
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
-import org.apache.texera.dao.jooq.generated.enums.WorkflowComputingUnitTypeEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.WorkflowLifecycleManager
 import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
 import org.apache.texera.web.model.websocket.event.WorkflowStateEvent
@@ -150,8 +149,11 @@ class SyncExecutionResourceSpec
   private val testWid = 9317
   private val testUid = 9317
 
-  /** The computing unit the executions run by id are created for. */
-  private val testCuid = 9317
+  /**
+    * The computing unit the executions run by id are created for. A unit's id is a resource's,
+    * from the sequence the workflow's id is from, so it is not the workflow's.
+    */
+  private val testCuid = 9319
 
   /** A second computing unit, which the console and result fixtures belong to. */
   private val fixtureCuid = 9318
@@ -217,16 +219,15 @@ class SyncExecutionResourceSpec
     )
 
     // workflow_executions.cuid is a foreign key: an execution is created for a unit that exists.
-    val unitDao = new WorkflowComputingUnitDao(cfg)
     List(testCuid -> "sync_exec_unit", fixtureCuid -> "sync_exec_fixture_unit").foreach {
       case (cuid, name) =>
-        val unit = new WorkflowComputingUnit
-        unit.setCuid(cuid)
-        unit.setUid(testUid)
-        unit.setName(name)
-        unit.setType(WorkflowComputingUnitTypeEnum.local)
-        unit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-        unitDao.insert(unit)
+        ResourceFixtures.computingUnit(
+          getDSLContext,
+          testUid,
+          name,
+          cuid = cuid,
+          creationTime = new Timestamp(System.currentTimeMillis())
+        )
     }
 
     consoleEid = insertExecution("console-fixture")

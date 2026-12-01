@@ -50,20 +50,9 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
-import org.apache.texera.dao.jooq.generated.enums.{
-  UserWarehouseFlavorEnum,
-  WorkflowComputingUnitTypeEnum
-}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowExecutionsDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  WorkflowComputingUnit,
-  WorkflowExecutions
-}
+import org.apache.texera.dao.jooq.generated.enums.UserWarehouseFlavorEnum
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
@@ -178,15 +167,15 @@ class ExecutionExpirySpec
 
   private def freshUnit(): Int = {
     val cuid = nextCuid.getAndIncrement()
-    val unit = new WorkflowComputingUnit
-    unit.setCuid(cuid)
-    unit.setUid(testUid)
-    unit.setName(s"execution-expiry-unit-$cuid")
-    unit.setCreationTime(new Timestamp(endedAtMs))
-    unit.setType(WorkflowComputingUnitTypeEnum.local)
-    unit.setUri("local://test")
-    unit.setResource("{}")
-    new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(unit)
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      Integer.valueOf(testUid),
+      s"execution-expiry-unit-$cuid",
+      uri = "local://test",
+      resourceJson = "{}",
+      cuid = Integer.valueOf(cuid),
+      creationTime = new Timestamp(endedAtMs)
+    )
     cuid
   }
 

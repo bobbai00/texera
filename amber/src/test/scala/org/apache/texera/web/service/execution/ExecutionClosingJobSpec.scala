@@ -62,19 +62,10 @@ import org.apache.texera.dao.jooq.generated.enums.WorkflowComputingUnitTerminati
 import org.apache.texera.dao.jooq.generated.enums.{
   UserRoleEnum,
   UserWarehouseFlavorEnum,
-  WorkflowComputingUnitTerminationReasonEnum,
-  WorkflowComputingUnitTypeEnum
+  WorkflowComputingUnitTerminationReasonEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowExecutionsDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  WorkflowComputingUnit,
-  WorkflowExecutions
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
 import org.apache.texera.web.resource.EmailMessage
@@ -233,17 +224,16 @@ class ExecutionClosingJobSpec
   private def executionsTable: String =
     s"${WORKFLOW_EXECUTIONS.getSchema.getName}.${WORKFLOW_EXECUTIONS.getName}"
 
-  private def insertUnit(cuid: Int): Unit = {
-    val unit = new WorkflowComputingUnit
-    unit.setCuid(cuid)
-    unit.setUid(ownerUid)
-    unit.setName(s"execution-closing-unit-$cuid")
-    unit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    unit.setType(WorkflowComputingUnitTypeEnum.local)
-    unit.setUri("local://test")
-    unit.setResource("{}")
-    new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(unit)
-  }
+  private def insertUnit(cuid: Int): Unit =
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      Integer.valueOf(ownerUid),
+      s"execution-closing-unit-$cuid",
+      uri = "local://test",
+      resourceJson = "{}",
+      cuid = Integer.valueOf(cuid),
+      creationTime = new Timestamp(System.currentTimeMillis())
+    )
 
   /** A computing unit of the owner's that no other case uses. */
   private def freshUnit(): Int = {

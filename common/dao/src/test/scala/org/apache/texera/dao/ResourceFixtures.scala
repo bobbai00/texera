@@ -27,9 +27,16 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   RESOURCE,
   RESOURCE_ACCESS,
   WORKFLOW,
+  WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_VERSION
 }
-import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, PrivilegeEnum, ResourceKindEnum}
+import org.apache.texera.dao.jooq.generated.enums.{
+  DefaultViewEnum,
+  PrivilegeEnum,
+  ResourceKindEnum,
+  WorkflowComputingUnitTerminationReasonEnum,
+  WorkflowComputingUnitTypeEnum
+}
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
   DatasetVersion,
   ModelVersion,
@@ -274,6 +281,40 @@ object ResourceFixtures {
     if (creationTime != null) row.setCreationTime(creationTime)
     row.insert()
     row.into(classOf[ModelVersion])
+  }
+
+  /** A computing unit owned by `owner`, local unless `unitType` says otherwise. @return its cuid */
+  def computingUnit(
+      ctx: DSLContext,
+      owner: Integer,
+      name: String = "unit",
+      unitType: WorkflowComputingUnitTypeEnum = WorkflowComputingUnitTypeEnum.local,
+      uri: String = "",
+      resourceJson: String = null,
+      terminateTime: Timestamp = null,
+      terminationReason: WorkflowComputingUnitTerminationReasonEnum = null,
+      createdIn: Integer = null,
+      cuid: Integer = null,
+      creationTime: Timestamp = null
+  ): Integer = {
+    val rid = resource(
+      ctx,
+      ResourceKindEnum.COMPUTING_UNIT,
+      owner,
+      name,
+      createdIn = createdIn,
+      rid = cuid,
+      creationTime = creationTime
+    )
+    val row = ctx.newRecord(WORKFLOW_COMPUTING_UNIT)
+    row.setCuid(rid)
+    row.setType(unitType)
+    row.setUri(uri)
+    if (resourceJson != null) row.setResource(resourceJson)
+    row.setTerminateTime(terminateTime)
+    row.setTerminationReason(terminationReason)
+    row.insert()
+    rid
   }
 
   /** Shares resource `rid` with `uid`, or changes what they have. */

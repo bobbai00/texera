@@ -34,7 +34,6 @@ import org.apache.texera.amber.core.workflow.{
 }
 import org.apache.texera.amber.engine.architecture.scheduling.ResultReuse
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
-import org.apache.texera.auth.util.ComputingUnitAccess
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 import org.apache.texera.dao.{SqlServer, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
@@ -42,9 +41,8 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
-import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
-import org.apache.texera.resource.AccessLevel
+import org.apache.texera.resource.{AccessLevel, ComputingUnits}
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
   ReplayExecutionInfo
@@ -836,9 +834,7 @@ class ExecutionCreator(
     if (Workflows.levelOf(Integer.valueOf(wid.toInt), uid) < AccessLevel.Read) {
       throw new ForbiddenException(s"You do not have access to workflow $wid.")
     }
-    if (
-      ComputingUnitAccess.getComputingUnitAccess(Integer.valueOf(cuid), uid) != PrivilegeEnum.WRITE
-    ) {
+    if (ComputingUnits.levelOf(Integer.valueOf(cuid), uid) < AccessLevel.Write) {
       throw new ForbiddenException(s"You may not run workflows on computing unit $cuid.")
     }
     val terminated = SqlServer

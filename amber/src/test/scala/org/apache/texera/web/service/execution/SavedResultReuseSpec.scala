@@ -57,7 +57,6 @@ import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.jooq.generated.Tables.{
-  COMPUTING_UNIT_USER_ACCESS,
   OPERATOR_PORT_EXECUTIONS,
   WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS
@@ -65,11 +64,10 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserRoleEnum,
-  WorkflowComputingUnitTerminationReasonEnum,
-  WorkflowComputingUnitTypeEnum
+  WorkflowComputingUnitTerminationReasonEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
 import org.apache.texera.web.service.WorkflowEmailNotifier
@@ -170,15 +168,15 @@ class SavedResultReuseSpec
   /** A computing unit of `uid`'s. */
   private def freshUnit(uid: Int = ownerUid): Int = {
     val cuid = nextCuid.getAndIncrement()
-    val unit = new WorkflowComputingUnit
-    unit.setCuid(cuid)
-    unit.setUid(uid)
-    unit.setName(s"saved-result-reuse-unit-$cuid")
-    unit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    unit.setType(WorkflowComputingUnitTypeEnum.local)
-    unit.setUri("local://test")
-    unit.setResource("{}")
-    new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(unit)
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      uid,
+      s"saved-result-reuse-unit-$cuid",
+      uri = "local://test",
+      resourceJson = "{}",
+      cuid = cuid,
+      creationTime = new Timestamp(System.currentTimeMillis())
+    )
     cuid
   }
 
@@ -820,15 +818,9 @@ class SavedResultReuseSpec
     }
   }
 
-  it should "not look at another user's open execution of the workflow, though it is on the same unit" in {
-    val (wid, shared) = (freshWorkflow(), freshUnit())
-    getDSLContext
-      .insertInto(COMPUTING_UNIT_USER_ACCESS)
-      .set(COMPUTING_UNIT_USER_ACCESS.CUID, Integer.valueOf(shared))
-      .set(COMPUTING_UNIT_USER_ACCESS.UID, Integer.valueOf(readerUid))
-      .set(COMPUTING_UNIT_USER_ACCESS.PRIVILEGE, PrivilegeEnum.WRITE)
-      .execute()
-    val owners = created(wid, shared)
+  it should "not look at another user's open execution of the workflow" in {
+    val (wid, owned, readersUnit) = (freshWorkflow(), freshUnit(), freshUnit(readerUid))
+    val owners = created(wid, owned)
     ran(wid, owners, rows = 5)
     val read = new ConcurrentLinkedQueue[URI]()
     val noting = quietCloser(label = uri => {
@@ -836,14 +828,14 @@ class SavedResultReuseSpec
       ExecutionLogStore.label(uri)
     })
 
-    val readers = created(wid, shared, uid = readerUid, by = creator(closer = noting))
+    val readers = created(wid, readersUnit, uid = readerUid, by = creator(closer = noting))
 
     read.asScala shouldBe empty
     closingOf(owners) shouldBe None
     KeptResults.of(owners.eid).map(_.rowCount) shouldBe Seq(None)
     readBy(readers) shouldBe empty
     // The owner's next create closes it, and reads its result.
-    readBy(created(wid, shared)).keySet shouldBe Set(searchPort)
+    readBy(created(wid, owned)).keySet shouldBe Set(searchPort)
   }
 
   // --- a saved result that goes while a create is under way ---

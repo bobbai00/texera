@@ -22,13 +22,9 @@ package org.apache.texera.web.service
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SqlServer, StatementRecorder}
 import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.enums.UserWarehouseFlavorEnum
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowExecutionsDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowComputingUnit}
+import org.apache.texera.dao.jooq.generated.enums.{ResourceKindEnum, UserWarehouseFlavorEnum}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.jooq.exception.DataAccessException
 import org.jooq.impl.{DSL, DefaultExecuteListenerProvider}
 import org.jooq.{ExecuteContext, ExecuteListener}
@@ -54,7 +50,6 @@ class ExecutionsMetadataPersistServiceSpec
 
   private var workflowExecutionsDao: WorkflowExecutionsDao = _
   private var userDao: UserDao = _
-  private var computingUnitDao: WorkflowComputingUnitDao = _
   private var seededVid: Integer = _
   private var seededCuid: Integer = _
   private var recorder: StatementRecorder = _
@@ -72,7 +67,6 @@ class ExecutionsMetadataPersistServiceSpec
     val cfg = getDSLContext.configuration()
     workflowExecutionsDao = new WorkflowExecutionsDao(cfg)
     userDao = new UserDao(cfg)
-    computingUnitDao = new WorkflowComputingUnitDao(cfg)
     cleanup()
 
     val user = new User
@@ -101,11 +95,7 @@ class ExecutionsMetadataPersistServiceSpec
 
     // workflow_executions.cuid has a FK to workflow_computing_unit; seed one
     // so an execution inserted for it doesn't trip the constraint.
-    val cu = new WorkflowComputingUnit
-    cu.setUid(testUid)
-    cu.setName("test-cu")
-    computingUnitDao.insert(cu)
-    seededCuid = cu.getCuid
+    seededCuid = ResourceFixtures.computingUnit(getDSLContext, testUid, "test-cu", unitType = null)
   }
 
   override protected def afterEach(): Unit = cleanup()
@@ -128,9 +118,12 @@ class ExecutionsMetadataPersistServiceSpec
       .execute()
     // The workflow's own row goes with its resource row.
     getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(testWid)).execute()
+    // A unit's own row goes with its resource row.
     getDSLContext
-      .deleteFrom(WORKFLOW_COMPUTING_UNIT)
-      .where(WORKFLOW_COMPUTING_UNIT.UID.eq(testUid))
+      .deleteFrom(RESOURCE)
+      .where(
+        RESOURCE.KIND.eq(ResourceKindEnum.COMPUTING_UNIT).and(RESOURCE.OWNER_UID.eq(testUid))
+      )
       .execute()
     getDSLContext.deleteFrom(USER).where(USER.UID.eq(testUid)).execute()
   }

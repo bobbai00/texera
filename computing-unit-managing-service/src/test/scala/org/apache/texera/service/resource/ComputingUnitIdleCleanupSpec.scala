@@ -24,11 +24,11 @@ import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{
   RESOURCE,
   USER => USER_TABLE,
-  WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.{
+  ResourceKindEnum,
   WorkflowComputingUnitTerminationReasonEnum,
   WorkflowComputingUnitTypeEnum
 }
@@ -43,6 +43,7 @@ import org.apache.texera.dao.jooq.generated.tables.pojos.{
   WorkflowExecutions,
   WorkflowVersion
 }
+import org.apache.texera.resource.ComputingUnitEntry
 import org.apache.texera.service.resource.ComputingUnitManagingResource.TerminatedComputingUnitInfo
 import org.apache.texera.service.util.KubernetesClient
 import org.mockito.ArgumentMatchers.anyInt
@@ -111,9 +112,14 @@ class ComputingUnitIdleCleanupSpec
       .deleteFrom(WORKFLOW_EXECUTIONS)
       .where(WORKFLOW_EXECUTIONS.UID.eq(testUserId))
       .execute()
+    // A unit's own row goes with its resource row.
     getDSLContext
-      .deleteFrom(WORKFLOW_COMPUTING_UNIT)
-      .where(WORKFLOW_COMPUTING_UNIT.UID.eq(testUserId))
+      .deleteFrom(RESOURCE)
+      .where(
+        RESOURCE.KIND
+          .eq(ResourceKindEnum.COMPUTING_UNIT)
+          .and(RESOURCE.OWNER_UID.eq(testUserId))
+      )
       .execute()
     getDSLContext
       .deleteFrom(WORKFLOW_VERSION)
@@ -133,19 +139,19 @@ class ComputingUnitIdleCleanupSpec
       creationMinutesBefore: Long = 120,
       terminated: Boolean = false
   ): WorkflowComputingUnit = {
-    val unit = new WorkflowComputingUnit
-    unit.setUid(testUserId)
-    unit.setName(name)
-    unit.setCreationTime(timestampMinutesBefore(creationMinutesBefore))
-    unit.setType(unitType)
-    unit.setUri("kubernetes://test")
-    unit.setResource("{}")
-    if (terminated) {
-      unit.setTerminateTime(timestampMinutesBefore(10))
-      unit.setTerminationReason(WorkflowComputingUnitTerminationReasonEnum.USER_REQUESTED)
-    }
-    workflowComputingUnitDao.insert(unit)
-    unit
+    val cuid = ResourceFixtures.computingUnit(
+      getDSLContext,
+      testUserId,
+      name,
+      unitType,
+      uri = "kubernetes://test",
+      resourceJson = "{}",
+      terminateTime = if (terminated) timestampMinutesBefore(10) else null,
+      terminationReason =
+        if (terminated) WorkflowComputingUnitTerminationReasonEnum.USER_REQUESTED else null,
+      creationTime = timestampMinutesBefore(creationMinutesBefore)
+    )
+    workflowComputingUnitDao.fetchOneByCuid(cuid)
   }
 
   /**
@@ -394,7 +400,7 @@ class ComputingUnitIdleCleanupSpec
     val cutoff = timestampMinutesBefore(idleTimeoutMinutes)
     val candidate = ComputingUnitManagingResource
       .idleKubernetesComputingUnitCandidates(cutoff)
-      .find(_.unit.getCuid == unit.getCuid)
+      .find(_.unit.cuid == unit.getCuid)
     candidate should not be empty
     (candidate.get, cutoff)
   }
@@ -531,8 +537,7 @@ class ComputingUnitIdleCleanupSpec
   }
 
   "lastComputingUnitActivityTime" should "prefer the latest execution timestamp over creation time" in {
-    val unit = new WorkflowComputingUnit
-    unit.setCreationTime(timestampMinutesBefore(120))
+    val unit = ComputingUnitEntry(creationTime = timestampMinutesBefore(120))
 
     ComputingUnitManagingResource.lastComputingUnitActivityTime(
       unit,
@@ -542,8 +547,7 @@ class ComputingUnitIdleCleanupSpec
   }
 
   it should "fall back to start time and then creation time" in {
-    val unit = new WorkflowComputingUnit
-    unit.setCreationTime(timestampMinutesBefore(120))
+    val unit = ComputingUnitEntry(creationTime = timestampMinutesBefore(120))
 
     ComputingUnitManagingResource.lastComputingUnitActivityTime(
       unit,

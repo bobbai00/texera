@@ -29,23 +29,16 @@ import jakarta.ws.rs.core.Response
 import org.apache.texera.common.config.{EnvironmentalVariable, StorageConfig}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.config.KubernetesConfig.maxNumOfRunningComputingUnitsPerUser
-import org.apache.texera.dao.MockTexeraDB
-import org.apache.texera.dao.jooq.generated.tables.ComputingUnitUserAccess.COMPUTING_UNIT_USER_ACCESS
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, WORKFLOW_COMPUTING_UNIT}
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
   UserRoleEnum,
   WorkflowComputingUnitTypeEnum
 }
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  ComputingUnitUserAccessDao,
-  UserDao,
-  WorkflowComputingUnitDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  ComputingUnitUserAccess,
-  User,
-  WorkflowComputingUnit
-}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.{ComputingUnitEntry, ComputingUnits, Resources}
 import org.apache.texera.service.resource.ComputingUnitManagingResource.{
   WorkflowComputingUnitCreationParams,
   WorkflowComputingUnitMetrics,
@@ -56,7 +49,6 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import scala.collection.mutable.ListBuffer
-import scala.jdk.CollectionConverters.CollectionHasAsScala
 
 // Drives the per-user computing-unit endpoints against the embedded database using
 // local units (so no Kubernetes calls are made).
@@ -100,21 +92,20 @@ class ComputingUnitManagingResourceSpec
   private lazy val creatorUser: SessionUser =
     new SessionUser(makeUser(903, "creator", UserRoleEnum.REGULAR))
 
-  private def localUnit(cuid: Int, name: String): WorkflowComputingUnit =
-    localUnitOwnedBy(cuid, uid, name)
-
-  private def localUnitOwnedBy(cuid: Int, ownerUid: Int, name: String): WorkflowComputingUnit = {
-    val unit = new WorkflowComputingUnit()
-    unit.setCuid(cuid)
-    unit.setUid(ownerUid)
-    unit.setName(name)
-    unit.setType(WorkflowComputingUnitTypeEnum.local)
-    unit
-  }
-
-  private def insertLocalUnit(cuid: Int, ownerUid: Int, name: String): Unit =
-    new WorkflowComputingUnitDao(getDSLContext.configuration())
-      .insert(localUnitOwnedBy(cuid, ownerUid, name))
+  /** A local unit of `ownerUid` with the id `cuid`, terminated at `terminateTime` if one is given. */
+  private def insertLocalUnit(
+      cuid: Int,
+      ownerUid: Int,
+      name: String,
+      terminateTime: java.sql.Timestamp = null
+  ): Unit =
+    ResourceFixtures.computingUnit(
+      getDSLContext,
+      ownerUid,
+      name,
+      terminateTime = terminateTime,
+      cuid = cuid
+    )
 
   private def isTerminated(cuid: Int): Boolean =
     new WorkflowComputingUnitDao(getDSLContext.configuration())
@@ -122,24 +113,19 @@ class ComputingUnitManagingResourceSpec
       .getTerminateTime != null
 
   private def unitName(cuid: Int): String =
-    new WorkflowComputingUnitDao(getDSLContext.configuration())
-      .fetchOneByCuid(cuid)
-      .getName
+    ComputingUnits.find(getDSLContext, cuid).get.name
 
   private def runningUnitCountOwnedBy(ownerUid: Int): Int =
-    new WorkflowComputingUnitDao(getDSLContext.configuration())
-      .fetchByUid(ownerUid)
-      .asScala
-      .count(_.getTerminateTime == null)
+    getDSLContext.fetchCount(
+      ComputingUnits.joined,
+      RESOURCE.OWNER_UID
+        .eq(Integer.valueOf(ownerUid))
+        .and(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNull)
+    )
 
-  /** Inserts an access row directly, bypassing the grant endpoint, to set up the rename tests. */
-  private def grantAccess(cuid: Int, granteeUid: Int, privilege: PrivilegeEnum): Unit = {
-    val access = new ComputingUnitUserAccess
-    access.setCuid(cuid)
-    access.setUid(granteeUid)
-    access.setPrivilege(privilege)
-    new ComputingUnitUserAccessDao(getDSLContext.configuration()).insert(access)
-  }
+  /** Shares a unit directly, bypassing the grant endpoint, to set up the rename tests. */
+  private def grantAccess(cuid: Int, granteeUid: Int, privilege: PrivilegeEnum): Unit =
+    ResourceFixtures.share(getDSLContext, cuid, granteeUid, privilege)
 
   // The cpu/memory/gpu/jvm/shm quantities are ignored for local units, so the create tests only
   // vary the fields the local branch actually reads: name, unitType and uri.
@@ -167,9 +153,8 @@ class ComputingUnitManagingResourceSpec
     userDao.insert(victimUser.getUser)
     userDao.insert(strangerUser.getUser)
     userDao.insert(creatorUser.getUser)
-    val unitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
-    unitDao.insert(localUnit(800, "cu-a"))
-    unitDao.insert(localUnit(801, "cu-b"))
+    insertLocalUnit(800, uid, "cu-a")
+    insertLocalUnit(801, uid, "cu-b")
   }
 
   override protected def afterAll(): Unit =
@@ -182,7 +167,7 @@ class ComputingUnitManagingResourceSpec
   "getComputingUnitInfo" should "return the owner's local unit with WRITE access and Running status" in {
     val info = resource.getComputingUnitInfo(800, user)
 
-    info.computingUnit.getCuid shouldBe 800
+    info.computingUnit.cuid shouldBe 800
     info.status shouldBe "Running"
     info.metrics shouldBe WorkflowComputingUnitMetrics("NaN", "NaN")
     info.isOwner shouldBe true
@@ -197,7 +182,7 @@ class ComputingUnitManagingResourceSpec
 
     val info = resource.getComputingUnitInfo(950, strangerUser)
 
-    info.computingUnit.getCuid.intValue() shouldBe 950
+    info.computingUnit.cuid.intValue() shouldBe 950
     info.isOwner shouldBe false
     info.accessPrivilege shouldBe PrivilegeEnum.READ
     info.ownerName shouldBe "victim"
@@ -209,12 +194,9 @@ class ComputingUnitManagingResourceSpec
     try {
       resource.getComputingUnitInfo(9510, user).accessPrivilege shouldBe PrivilegeEnum.WRITE
     } finally {
-      // Kept out of the owner's unit listing, which the tests below count.
-      getDSLContext
-        .deleteFrom(COMPUTING_UNIT_USER_ACCESS)
-        .where(COMPUTING_UNIT_USER_ACCESS.CUID.eq(9510))
-        .execute()
-      new WorkflowComputingUnitDao(getDSLContext.configuration()).deleteById(9510)
+      // Kept out of the owner's unit listing, which the tests below count. Its share and its own
+      // row go with its resource row.
+      ComputingUnits.delete(getDSLContext, 9510)
     }
   }
 
@@ -235,7 +217,7 @@ class ComputingUnitManagingResourceSpec
   "listComputingUnits" should "return the caller's owned, non-terminated units" in {
     val result = resource.listComputingUnits(user)
 
-    result.map(_.computingUnit.getCuid.intValue()) should contain theSameElementsAs Seq(800, 801)
+    result.map(_.computingUnit.cuid.intValue()) should contain theSameElementsAs Seq(800, 801)
     all(result.map(_.isOwner)) shouldBe true
     all(result.map(_.accessPrivilege)) shouldBe PrivilegeEnum.WRITE
     all(result.map(_.status)) shouldBe "Running"
@@ -246,14 +228,11 @@ class ComputingUnitManagingResourceSpec
     val userDao = new UserDao(getDSLContext.configuration())
     userDao.insert(lister.getUser)
 
-    val unitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
-    val activeOwned = localUnitOwnedBy(960, lister.getUid, "active-owned")
-    val terminatedOwned = localUnitOwnedBy(961, lister.getUid, "terminated-owned")
-    terminatedOwned.setTerminateTime(new java.sql.Timestamp(System.currentTimeMillis()))
-    val activeShared = localUnitOwnedBy(962, victimUser.getUid, "active-shared")
-    val terminatedShared = localUnitOwnedBy(963, victimUser.getUid, "terminated-shared")
-    terminatedShared.setTerminateTime(new java.sql.Timestamp(System.currentTimeMillis()))
-    unitDao.insert(activeOwned, terminatedOwned, activeShared, terminatedShared)
+    val now = new java.sql.Timestamp(System.currentTimeMillis())
+    insertLocalUnit(960, lister.getUid, "active-owned")
+    insertLocalUnit(961, lister.getUid, "terminated-owned", terminateTime = now)
+    insertLocalUnit(962, victimUser.getUid, "active-shared")
+    insertLocalUnit(963, victimUser.getUid, "terminated-shared", terminateTime = now)
     // Grant READ on both the shared unit and the caller's own unit (owned WRITE must win).
     grantAccess(960, granteeUid = lister.getUid, PrivilegeEnum.READ)
     grantAccess(962, granteeUid = lister.getUid, PrivilegeEnum.READ)
@@ -261,7 +240,7 @@ class ComputingUnitManagingResourceSpec
 
     val entries = resource
       .listComputingUnits(lister)
-      .map(e => (e.computingUnit.getCuid.intValue(), e.isOwner, e.accessPrivilege))
+      .map(e => (e.computingUnit.cuid.intValue(), e.isOwner, e.accessPrivilege))
     entries should contain theSameElementsAs Seq(
       (960, true, PrivilegeEnum.WRITE),
       (962, false, PrivilegeEnum.READ)
@@ -317,11 +296,11 @@ class ComputingUnitManagingResourceSpec
   }
 
   // Records each notification and whether the termination had committed (cuids 914-919).
-  private class RecordingNotifier extends ((WorkflowComputingUnit, User) => Unit) {
-    val notified = ListBuffer.empty[(WorkflowComputingUnit, User)]
+  private class RecordingNotifier extends ((ComputingUnitEntry, User) => Unit) {
+    val notified = ListBuffer.empty[(ComputingUnitEntry, User)]
     var committedWhenNotified = false
-    override def apply(unit: WorkflowComputingUnit, owner: User): Unit = {
-      committedWhenNotified = isTerminated(unit.getCuid)
+    override def apply(unit: ComputingUnitEntry, owner: User): Unit = {
+      committedWhenNotified = isTerminated(unit.cuid)
       notified += ((unit, owner))
     }
     def terminate(cuid: Int, by: SessionUser): Response =
@@ -334,8 +313,8 @@ class ComputingUnitManagingResourceSpec
 
     notifier.terminate(914, adminUser).getStatus shouldBe 200
 
-    notifier.notified.map(_._1.getCuid.intValue()) shouldBe Seq(914)
-    notifier.notified.head._1.getTerminateTime should not be null
+    notifier.notified.map(_._1.cuid.intValue()) shouldBe Seq(914)
+    notifier.notified.head._1.terminateTime should not be null
     notifier.notified.head._2.getEmail shouldBe "victim@example.com"
     notifier.committedWhenNotified shouldBe true
   }
@@ -394,14 +373,14 @@ class ComputingUnitManagingResourceSpec
     val created =
       resource.createWorkflowComputingUnit(localCreationParams("local-cu", Some(uri)), creatorUser)
 
-    val cuid = created.computingUnit.getCuid
+    val cuid = created.computingUnit.cuid
     cuid.intValue() should be > 0
-    created.computingUnit.getUid.intValue() shouldBe 903
-    created.computingUnit.getName shouldBe "local-cu"
-    created.computingUnit.getType shouldBe WorkflowComputingUnitTypeEnum.local
-    created.computingUnit.getUri shouldBe uri
-    created.computingUnit.getResource should include(s""""nodeAddresses":["$uri"]""")
-    created.computingUnit.getResource should include(""""cpuLimit":"NaN"""")
+    created.computingUnit.uid.intValue() shouldBe 903
+    created.computingUnit.name shouldBe "local-cu"
+    created.computingUnit.`type` shouldBe WorkflowComputingUnitTypeEnum.local
+    created.computingUnit.uri shouldBe uri
+    created.computingUnit.resource should include(s""""nodeAddresses":["$uri"]""")
+    created.computingUnit.resource should include(""""cpuLimit":"NaN"""")
     created.status shouldBe "Running"
     created.metrics shouldBe WorkflowComputingUnitMetrics("NaN", "NaN")
     created.isOwner shouldBe true
@@ -476,8 +455,8 @@ class ComputingUnitManagingResourceSpec
       creatorUser
     )
 
-    created.computingUnit.getName shouldBe "over-quota-local"
-    unitName(created.computingUnit.getCuid) shouldBe "over-quota-local"
+    created.computingUnit.name shouldBe "over-quota-local"
+    unitName(created.computingUnit.cuid) shouldBe "over-quota-local"
   }
 
   // Fixtures for the rename tests live in the 920s and are owned by "victim" (901) or
@@ -545,18 +524,18 @@ class ComputingUnitManagingResourceSpec
       resource.renameComputingUnit(99999, "new-name", strangerUser)
   }
 
-  it should "propagate a database failure and keep the name" in {
+  it should "refuse a name longer than a resource's name with 400 and keep the name" in {
     insertLocalUnit(cuid = 925, ownerUid = 902, name = "short-name")
-    val oversized = "x" * 200 // the name column is VARCHAR(128)
+    val oversized = "x" * (Resources.MaxNameLength + 1)
 
-    // The endpoint's `return Response(500)` inside the withTransaction lambda is a Scala
-    // non-local return (a ControlThrowable, not a RuntimeException), so jOOQ's transaction
-    // wraps it in DataAccessException("Rollback caused") and the intended 500 response is
-    // never produced; this pins the actual behavior.
-    a[org.jooq.exception.DataAccessException] should be thrownBy
-      resource.renameComputingUnit(925, oversized, strangerUser)
+    val response = resource.renameComputingUnit(925, oversized, strangerUser)
 
+    response.getStatus shouldBe 400
     unitName(925) shouldBe "short-name"
+    // What a resource's name may be: up to its length, trimmed.
+    val longest = "y" * Resources.MaxNameLength
+    resource.renameComputingUnit(925, s"  $longest ", strangerUser).getStatus shouldBe 200
+    unitName(925) shouldBe longest
   }
 
   "getComputingUnitTypes" should "list exactly the local type while kubernetes is disabled" in {

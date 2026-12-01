@@ -51,14 +51,14 @@ import org.apache.texera.amber.core.tuple.{Attribute, Schema, Tuple, TupleUtils}
 import org.apache.texera.amber.core.workflow.GlobalPortIdentity
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.auth.util.ComputingUnitAccess
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.{
   OPERATOR_PORT_EXECUTIONS,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
-import org.apache.texera.dao.jooq.generated.enums.{OutputModeEnum, PrivilegeEnum}
+import org.apache.texera.dao.jooq.generated.enums.OutputModeEnum
+import org.apache.texera.resource.{AccessLevel, ComputingUnits}
 import org.apache.texera.service.resource.ResultResource._
 import org.jooq.DSLContext
 
@@ -222,7 +222,7 @@ class ResultResource extends LazyLogging {
     val readable = execution != null && (
       execution.value1() == user.getUid ||
         Option(execution.value2()).exists(cuid =>
-          ComputingUnitAccess.getComputingUnitAccess(cuid, user.getUid) != PrivilegeEnum.NONE
+          ComputingUnits.levelOf(cuid, user.getUid) >= AccessLevel.Read
         )
     )
     if (!readable) {

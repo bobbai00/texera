@@ -44,22 +44,9 @@ import org.apache.texera.amber.util.ArrowUtils
 import org.apache.texera.auth.{JwtAuth, SessionUser}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{USER_WAREHOUSE, WORKFLOW_EXECUTIONS}
-import org.apache.texera.dao.jooq.generated.enums.{
-  PrivilegeEnum,
-  UserWarehouseFlavorEnum,
-  WorkflowComputingUnitTypeEnum
-}
-import org.apache.texera.dao.jooq.generated.tables.daos.{
-  UserDao,
-  WorkflowComputingUnitDao,
-  WorkflowExecutionsDao
-}
-import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
-  WorkflowComputingUnit,
-  WorkflowExecutions,
-  WorkflowVersion
-}
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserWarehouseFlavorEnum}
+import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions, WorkflowVersion}
 import org.apache.texera.web.model.http.request.result.{OperatorExportInfo, ResultExportRequest}
 import org.apache.texera.web.model.http.response.result.ResultExportResponse
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowExecutionsResource
@@ -420,7 +407,7 @@ class ResultExportServiceSpec
   private var testUser: User = _
   private var testVersion: WorkflowVersion = _
   private var otherVersion: WorkflowVersion = _
-  private var testComputingUnit: WorkflowComputingUnit = _
+  private var testCuid: Integer = _
   private var workflowExecutionsDao: WorkflowExecutionsDao = _
 
   private def insertWorkflow(wid: Int): WorkflowVersion = {
@@ -460,14 +447,14 @@ class ResultExportServiceSpec
     // The export routes ask for the right to read the workflow before they build the service.
     ResourceFixtures.share(getDSLContext, testWorkflowWid, testUserId, PrivilegeEnum.READ)
 
-    testComputingUnit = new WorkflowComputingUnit
-    testComputingUnit.setUid(testUserId)
-    testComputingUnit.setName("export-unit")
-    testComputingUnit.setCreationTime(new Timestamp(System.currentTimeMillis()))
-    testComputingUnit.setType(WorkflowComputingUnitTypeEnum.local)
-    testComputingUnit.setUri("local://test")
-    testComputingUnit.setResource("{}")
-    new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(testComputingUnit)
+    testCuid = ResourceFixtures.computingUnit(
+      getDSLContext,
+      testUserId,
+      "export-unit",
+      uri = "local://test",
+      resourceJson = "{}",
+      creationTime = new Timestamp(System.currentTimeMillis())
+    )
 
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
   }
@@ -516,7 +503,7 @@ class ResultExportServiceSpec
     execution.setBookmarked(false)
     execution.setName("export-execution")
     execution.setEnvironmentVersion("test-env-1.0")
-    execution.setCuid(testComputingUnit.getCuid)
+    execution.setCuid(testCuid)
     execution.setWhid(whid)
     workflowExecutionsDao.insert(execution)
     // The lake outlives this suite's database, and each run of the suite makes the same
