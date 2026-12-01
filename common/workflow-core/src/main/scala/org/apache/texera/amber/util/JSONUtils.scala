@@ -27,7 +27,11 @@ import com.fasterxml.jackson.module.noctordeser.NoCtorDeserModule
 import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import org.apache.texera.amber.core.state.StateReferenceModule
 import org.apache.texera.amber.core.workflow.PortIdentity
-import org.apache.texera.amber.util.serde.{PortIdentityKeyDeserializer, PortIdentityKeySerializer}
+import org.apache.texera.amber.util.serde.{
+  JsonValueEnumModule,
+  PortIdentityKeyDeserializer,
+  PortIdentityKeySerializer
+}
 
 import java.text.SimpleDateFormat
 import scala.collection.mutable
@@ -47,9 +51,15 @@ object JSONUtils {
     @JsonIgnore def isDefined: Boolean
   }
 
-  /** Registers what any mapper parsing workflows (Dropwizard's too) needs: Scala types and `$K`. */
+  /**
+    * Registers what any mapper parsing workflows (Dropwizard's too) needs: Scala types, `$K`, and
+    * enums read by their `@JsonValue`.
+    */
   def registerWorkflowModules(mapper: ObjectMapper): ObjectMapper =
-    mapper.registerModule(DefaultScalaModule).registerModule(new StateReferenceModule())
+    mapper
+      .registerModule(DefaultScalaModule)
+      .registerModule(new StateReferenceModule())
+      .registerModule(new JsonValueEnumModule())
 
   /**
     * A singleton object for configuring the Jackson `ObjectMapper` to handle JSON serialization and deserialization

@@ -28,9 +28,12 @@ import io.dropwizard.jersey.DropwizardResourceConfig
 import io.dropwizard.jersey.setup.JerseyEnvironment
 import io.dropwizard.jetty.MutableServletContextHandler
 import io.dropwizard.jetty.setup.ServletEnvironment
+import io.github.classgraph.ClassGraph
 import jakarta.servlet.{DispatcherType, Filter, FilterChain}
 import jakarta.servlet.http.{HttpServletRequest, HttpServletResponse}
 import org.apache.texera.amber.operator.LogicalOp
+import org.apache.texera.amber.operator.hashJoin.JoinType
+import org.apache.texera.amber.util.JSONUtils
 import org.apache.texera.auth.{RoleAnnotationEnforcer, UnauthorizedExceptionMapper}
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.service.WorkflowCompilingServiceRunSpec.SpecPayload
@@ -301,6 +304,32 @@ class WorkflowCompilingServiceRunSpec extends AnyFlatSpec with Matchers {
     mapper
       .readValue("""{"limit":"$n","operatorType":"Limit"}""", classOf[LogicalOp])
       .stateReferences shouldBe Map("/limit" -> "n")
+  }
+
+  /** Every enum of the operators and the types they are built from, as the classpath holds them. */
+  private lazy val operatorEnums: Seq[Class[_]] =
+    Using.resource(
+      new ClassGraph().acceptPackages("org.apache.texera.amber").enableClassInfo().scan()
+    ) { scan =>
+      scan.getAllEnums.loadClasses().asScala.toSeq.filter(_.isEnum)
+    }
+
+  it should "read every operator enum the way the engine's mapper does" in {
+    val mapper = initializedBootstrap().getObjectMapper
+    // Each constant's JSON value, such as a hash join's "left outer", and its Java name, read by
+    // both mappers: the engine reads the operators of a run with JSONUtils.objectMapper, so a
+    // value this service accepts must read the same there, and one it refuses must not.
+    val disagreements = for {
+      enumClass <- operatorEnums
+      constant <- enumClass.getEnumConstants.toSeq.map(_.asInstanceOf[Enum[_]])
+      json <- Seq[AnyRef](constant, constant.name).map(JSONUtils.objectMapper.writeValueAsString)
+      engine = Try(JSONUtils.objectMapper.readValue(json, enumClass)).toOption
+      service = Try(mapper.readValue(json, enumClass)).toOption
+      if service != engine
+    } yield s"${enumClass.getSimpleName} $json: engine reads $engine, service $service"
+
+    operatorEnums should contain(classOf[JoinType])
+    disagreements shouldBe empty
   }
 }
 

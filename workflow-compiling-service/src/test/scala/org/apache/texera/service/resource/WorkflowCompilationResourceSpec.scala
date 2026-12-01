@@ -27,8 +27,10 @@ import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.workflow.PortIdentity
 import org.apache.texera.amber.operator.LogicalOp
+import org.apache.texera.amber.operator.hashJoin.{HashJoinOpDesc, JoinType}
 import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.source.dataset.FileListerSourceOpDesc
+import org.apache.texera.amber.operator.source.fetcher.{DecodingMethod, URLFetcherOpDesc}
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.file.{FileScanOpDesc, FileScanSourceOpDesc}
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
@@ -113,6 +115,36 @@ class WorkflowCompilationResourceSpec
       opsToReuseResult = List.empty
     )
 
+  // Two texts joined on their one column, "line".
+  private def hashJoinPlan(joinType: JoinType): (HashJoinOpDesc[String], LogicalPlanPojo) = {
+    val left = textOp("north\nsouth")
+    val right = textOp("south\neast")
+    val join = new HashJoinOpDesc[String]()
+    join.buildAttributeName = "line"
+    join.probeAttributeName = "line"
+    join.joinType = joinType
+    val plan = LogicalPlanPojo(
+      operators = List(left, right, join),
+      links = List(
+        LogicalLink(
+          left.operatorIdentifier,
+          PortIdentity(0),
+          join.operatorIdentifier,
+          PortIdentity(0)
+        ),
+        LogicalLink(
+          right.operatorIdentifier,
+          PortIdentity(0),
+          join.operatorIdentifier,
+          PortIdentity(1)
+        )
+      ),
+      opsToViewResult = List.empty,
+      opsToReuseResult = List.empty
+    )
+    (join, plan)
+  }
+
   // The frontend serializes LogicalLink with `fromOpId` / `toOpId` as flat
   // strings, but the Scala case class stores them as nested `OperatorIdentity`
   // records. This helper mirrors the wire shape so the test exercises the
@@ -130,11 +162,14 @@ class WorkflowCompilationResourceSpec
   }
 
   private def postCompile(pojo: LogicalPlanPojo, as: User = owner): Response =
+    postCompileJson(encodePojoAsFrontendJson(pojo), as)
+
+  private def postCompileJson(json: String, as: User = owner): Response =
     resources
       .target("/compile")
       .request(MediaType.APPLICATION_JSON)
       .header("Authorization", bearerTokenOf(as))
-      .post(Entity.json(encodePojoAsFrontendJson(pojo)))
+      .post(Entity.json(json))
 
   "POST /compile" should "return HTTP 200 for a well-formed plan" in {
     val text = textOp("north\nsouth")
@@ -429,5 +464,47 @@ class WorkflowCompilationResourceSpec
       ) == 1
     )
     assert(settingsReads(planOf(textOp("north\nsouth"))) == 1)
+  }
+
+  it should "compile a hash join of every join type the operator offers" in {
+    // The editor and the agent send the values the operator's schema lists: "left outer" and
+    // the rest, not the constants' Java names.
+    JoinType.values().foreach { joinType =>
+      val (join, plan) = hashJoinPlan(joinType)
+      val response = postCompile(plan)
+      val body = response.readEntity(classOf[String])
+      assert(response.getStatus == 200, s"${joinType.getJoinType}: $body")
+      val rootNode = objectMapper.readTree(body)
+      assert(rootNode.get("type").asText() == "success", s"${joinType.getJoinType}: $body")
+      assert(rootNode.get("operatorOutputSchemas").has(join.operatorIdentifier.id), body)
+    }
+  }
+
+  it should "compile a URL fetcher that keeps the content as raw bytes" in {
+    val fetcher = new URLFetcherOpDesc()
+    fetcher.url = "https://example.com"
+    fetcher.decodingMethod = DecodingMethod.RAW_BYTES
+    val response = postCompile(planOf(fetcher))
+    val body = response.readEntity(classOf[String])
+    assert(response.getStatus == 200, body)
+    // Read as RAW_BYTES, "RAW BYTES" makes the content binary, where UTF-8 makes it a string.
+    val content = objectMapper
+      .readTree(body)
+      .get("operatorOutputSchemas")
+      .get(fetcher.operatorIdentifier.id)
+      .get("0_false")
+      .get(0)
+    assert(content.get("attributeType").asText() == "binary", body)
+  }
+
+  it should "answer 400 to a join type the hash join does not have" in {
+    val (join, plan) = hashJoinPlan(JoinType.INNER)
+    val request = objectMapper.readTree(encodePojoAsFrontendJson(plan))
+    request.get("operators").forEach { operator =>
+      if (operator.get("operatorID").asText() == join.operatorIdentifier.id) {
+        operator.asInstanceOf[ObjectNode].put("joinType", "sideways")
+      }
+    }
+    assertThat(postCompileJson(objectMapper.writeValueAsString(request)).getStatus).isEqualTo(400)
   }
 }

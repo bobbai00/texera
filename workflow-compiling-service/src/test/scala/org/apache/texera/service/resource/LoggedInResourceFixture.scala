@@ -19,21 +19,23 @@
 
 package org.apache.texera.service.resource
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.dropwizard.auth.AuthValueFactoryProvider
+import io.dropwizard.core.setup.Bootstrap
 import io.dropwizard.testing.junit5.ResourceExtension
-import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.service.{WorkflowCompilingService, WorkflowCompilingServiceConfiguration}
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature
 import org.scalatest.TestSuite
 
 /**
   * What a resource spec of this service needs to make requests as a logged-in user: the
-  * providers production registers through `AuthFeatures`, and two users around one private
-  * dataset, owned by `owner` and shared with nobody.
+  * providers production registers through `AuthFeatures`, the object mapper it reads and writes
+  * bodies with, and two users around one private dataset, owned by `owner` and shared with nobody.
   */
 trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
 
@@ -55,10 +57,21 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
   /** A file of the private dataset, named the way a user names it in an operator. */
   protected val privateDatasetFilePath = "/dataset/owner@test.com/private_dataset/v1/notes.txt"
 
+  /**
+    * The mapper Jersey reads and writes bodies with in production: Dropwizard's, as the service
+    * sets it up, so Dropwizard's own modules take part as they do there.
+    */
+  private lazy val serviceMapper: ObjectMapper = {
+    val service = new WorkflowCompilingService
+    val bootstrap = new Bootstrap[WorkflowCompilingServiceConfiguration](service)
+    service.initialize(bootstrap)
+    bootstrap.getObjectMapper
+  }
+
   protected def resourcesFor(resource: AnyRef): ResourceExtension =
     ResourceExtension
       .builder()
-      .setMapper(objectMapper)
+      .setMapper(serviceMapper)
       .addProvider(classOf[JwtAuthFilter])
       .addProvider(classOf[UnauthorizedExceptionMapper])
       .addProvider(classOf[RolesAllowedDynamicFeature])
