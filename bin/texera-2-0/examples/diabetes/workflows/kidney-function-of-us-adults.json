@@ -1,0 +1,265 @@
+{
+  "name": "Kidney function of US adults",
+  "description": "Each adult's eGFR by the CKD-EPI 2021 equation, and how many stand at each stage of chronic kidney disease.",
+  "content": {
+    "operators": [
+      {
+        "operatorID": "op1",
+        "operatorType": "CSVFileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load NHANES 2017-18",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true,
+          "fileName": "{{dataset:NHANES-2017-18-metabolic-panel/nhanes_2017_2018.csv}}"
+        }
+      },
+      {
+        "operatorID": "op2",
+        "operatorType": "FileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load CKD-EPI-2021-eGFR",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "encoding": "UTF_8",
+          "extract": false,
+          "outputFileName": false,
+          "attributeType": "binary",
+          "attributeName": "model",
+          "fileName": "{{model:CKD-EPI-2021-eGFR/model.py}}"
+        }
+      },
+      {
+        "operatorID": "op3",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "model",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": [
+              {
+                "id": 0,
+                "internal": false
+              }
+            ]
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Estimate eGFR",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "code": "from pytexera import *\nimport pandas as pd\n\n\nclass ProcessTableOperator(UDFTableOperator):\n    \"\"\"Applies a published formula, a model whose file is Python: predict(model, frame) gives the columns it adds.\"\"\"\n\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            formula = {}\n            exec(table[\"model\"].iloc[0].decode(\"utf-8\"), formula)\n            self.formula = formula\n            return\n        frame: pd.DataFrame = table\n        added = self.formula[\"predict\"](self.formula[\"load\"](None), frame)\n        for column in added.columns:\n            values = added[column].astype(object)\n            frame[column] = values.where(values.notna(), None).to_numpy()\n        yield frame\n",
+          "workers": 1,
+          "retainInputColumns": true,
+          "defaultEnv": true,
+          "outputColumns": [
+            {
+              "attributeName": "egfr",
+              "attributeType": "double"
+            },
+            {
+              "attributeName": "ckd_stage",
+              "attributeType": "string"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op4",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Adults by CKD stage",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "count",
+              "result attribute": "people"
+            },
+            {
+              "aggFunction": "average",
+              "attribute": "egfr",
+              "result attribute": "mean_egfr"
+            }
+          ],
+          "groupByKeys": [
+            "ckd_stage"
+          ]
+        }
+      },
+      {
+        "operatorID": "op5",
+        "operatorType": "Sort",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "By stage",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "attributes": [
+            {
+              "attribute": "ckd_stage",
+              "sortPreference": "ASC"
+            }
+          ]
+        }
+      }
+    ],
+    "operatorPositions": {
+      "op1": {
+        "x": 80,
+        "y": 80
+      },
+      "op2": {
+        "x": 80,
+        "y": 280
+      },
+      "op3": {
+        "x": 360,
+        "y": 80
+      },
+      "op4": {
+        "x": 640,
+        "y": 80
+      },
+      "op5": {
+        "x": 920,
+        "y": 80
+      }
+    },
+    "links": [
+      {
+        "linkID": "link-1",
+        "source": {
+          "operatorID": "op2",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-2",
+        "source": {
+          "operatorID": "op1",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-1"
+        }
+      },
+      {
+        "linkID": "link-3",
+        "source": {
+          "operatorID": "op3",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op4",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-4",
+        "source": {
+          "operatorID": "op4",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op5",
+          "portID": "input-0"
+        }
+      }
+    ],
+    "commentBoxes": [],
+    "settings": {
+      "dataTransferBatchSize": 400
+    }
+  }
+}

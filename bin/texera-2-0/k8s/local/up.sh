@@ -19,6 +19,7 @@
 # Texera 2.0 on a Kubernetes cluster on this machine, to try the deployment before a cloud has one.
 #
 #   bin/texera-2-0/k8s/local/up.sh <registry>/<tag>     the images, as the local Docker names them: t20/62592d44e
+#                                                       (bin/texera-2-0/build-images.sh <registry>/<tag> builds them)
 #   bin/texera-2-0/k8s/local/down.sh                    removes the cluster and everything in it
 #
 # The cluster is one kind node named texera-2-0, with a kubeconfig of its own (../.build/kubeconfig), so
@@ -88,7 +89,7 @@ RENDER=$rendered "$K8S/install.sh" "${values[@]}" >/dev/null
 wanted=$(grep -oE "$registry/[a-z0-9-]+:$tag" "$rendered" | sort -u)
 rm -f "$rendered"
 for image in $wanted; do
-  docker image inspect "$image" >/dev/null 2>&1 || { echo "up.sh: the local Docker has no image $image" >&2; exit 1; }
+  docker image inspect "$image" >/dev/null 2>&1 || { echo "up.sh: the local Docker has no image $image (bin/texera-2-0/build-images.sh $images builds them)" >&2; exit 1; }
 done
 echo "== loading the images that the node does not have yet"
 # An image built again under the same tag is loaded again, and its pods start from it once they are

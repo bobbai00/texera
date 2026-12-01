@@ -308,13 +308,13 @@ set too, or they are skipped.
    project `demo`, which waits for the other tests: its agent executes one workflow after another on the one engine,
    and beside it the other tests' executions outlast their waits.
 3. `brain-imaging-demo.spec.ts` is the demo of `bin/texera-2-0/examples/brain-imaging`, in two browsers, from the
-   chat the app opens on. A neuroscientist asks what the lab has, picks the bright spots a scan found in a mouse brain
-   and the model that finds the neurons among them, and asks how many neurons there are and which brain region has
-   the most. The agent starts the workflow, the page moves to it with the chat on the right, and the agent builds and
-   executes it. She shares the workflow from her list of workflows with a data scientist, who finds the chat, asks
-   the agent for a bar chart, executes the workflow and opens the chart, and adds an operator. It needs that folder's
-   demo, which its `load.py` loads, and skips itself without it. It is the project `brain-imaging-demo`, which waits
-   for `demo`.
+   chat the app opens on. Bob asks which models and data are related to brain imaging, and the agent searches for
+   them. He picks the bright spots a scan found in a mouse brain and the model that finds the neurons among them, and
+   asks how many neurons there are and which brain region has the most. The agent starts the workflow, the page moves
+   to it with the chat on the right, and the agent builds and executes it. He shares the workflow from his list of
+   workflows with Alice, who finds the chat, asks the agent for a bar chart, executes the workflow and opens the
+   chart, and adds an operator. It needs that folder's demo, which its `load.py` loads, and skips itself without it.
+   It is the project `brain-imaging-demo`, which waits for `demo`.
 
 ```bash
 ANTHROPIC_API_KEY=<key> yarn stack:up

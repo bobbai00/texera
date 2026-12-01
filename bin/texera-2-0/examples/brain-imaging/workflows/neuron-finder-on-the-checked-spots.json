@@ -1,0 +1,211 @@
+{
+  "name": "Neuron finder on the checked spots",
+  "description": "How often Neuron-finder agrees with the person who checked the spots by eye.",
+  "content": {
+    "operators": [
+      {
+        "operatorID": "op1",
+        "operatorType": "CSVFileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load the checked spots",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true,
+          "fileName": "{{dataset:Checked-spots/checked_spots.csv}}"
+        }
+      },
+      {
+        "operatorID": "op2",
+        "operatorType": "FileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load Neuron-finder",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "encoding": "UTF_8",
+          "extract": false,
+          "outputFileName": false,
+          "attributeType": "binary",
+          "attributeName": "model",
+          "fileName": "{{model:Neuron-finder/model.joblib}}"
+        }
+      },
+      {
+        "operatorID": "op3",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "model",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": [
+              {
+                "id": 0,
+                "internal": false
+              }
+            ]
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Find the neurons",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "code": "from pytexera import *\nimport io\nimport joblib\nimport pandas as pd\n\nFEATURES = [\"diameter_um\", \"circularity\", \"mean_red\", \"mean_green\", \"mean_blue\", \"mean_far_red\", \"local_contrast\", \"seam_distance_um\"]\n\n\nclass ProcessTableOperator(UDFTableOperator):\n    \"\"\"Applies Neuron-finder to each spot: whether it is a neuron, and the chance that it is one.\"\"\"\n\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            self.model = joblib.load(io.BytesIO(table[\"model\"].iloc[0]))\n            return\n        frame: pd.DataFrame = table\n        frame[\"predicted_neuron\"] = self.model.predict(frame[FEATURES]).astype(int)\n        frame[\"neuron_probability\"] = self.model.predict_proba(frame[FEATURES])[:, 1]\n        yield frame\n",
+          "workers": 1,
+          "retainInputColumns": true,
+          "defaultEnv": true,
+          "outputColumns": [
+            {
+              "attributeName": "predicted_neuron",
+              "attributeType": "long"
+            },
+            {
+              "attributeName": "neuron_probability",
+              "attributeType": "double"
+            }
+          ]
+        }
+      },
+      {
+        "operatorID": "op4",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Checked against found",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "count",
+              "result attribute": "spots"
+            }
+          ],
+          "groupByKeys": [
+            "is_neuron",
+            "predicted_neuron"
+          ]
+        }
+      }
+    ],
+    "operatorPositions": {
+      "op1": {
+        "x": 80,
+        "y": 80
+      },
+      "op2": {
+        "x": 80,
+        "y": 280
+      },
+      "op3": {
+        "x": 360,
+        "y": 80
+      },
+      "op4": {
+        "x": 640,
+        "y": 80
+      }
+    },
+    "links": [
+      {
+        "linkID": "link-1",
+        "source": {
+          "operatorID": "op2",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-2",
+        "source": {
+          "operatorID": "op1",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-1"
+        }
+      },
+      {
+        "linkID": "link-3",
+        "source": {
+          "operatorID": "op3",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op4",
+          "portID": "input-0"
+        }
+      }
+    ],
+    "commentBoxes": [],
+    "settings": {
+      "dataTransferBatchSize": 400
+    }
+  }
+}

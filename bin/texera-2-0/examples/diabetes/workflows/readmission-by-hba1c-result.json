@@ -1,0 +1,153 @@
+{
+  "name": "Readmission by HbA1c result",
+  "description": "Hospital encounters of patients with diabetes, by their HbA1c result and whether they came back.",
+  "content": {
+    "operators": [
+      {
+        "operatorID": "op1",
+        "operatorType": "CSVFileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load hospital encounters",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true,
+          "fileName": "{{dataset:Hospital-diabetes-encounters/encounters.csv}}"
+        }
+      },
+      {
+        "operatorID": "op2",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Encounters by HbA1c and readmission",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "count",
+              "result attribute": "encounters"
+            }
+          ],
+          "groupByKeys": [
+            "A1Cresult",
+            "readmitted"
+          ]
+        }
+      },
+      {
+        "operatorID": "op3",
+        "operatorType": "Sort",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "By HbA1c result",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "attributes": [
+            {
+              "attribute": "A1Cresult",
+              "sortPreference": "ASC"
+            },
+            {
+              "attribute": "readmitted",
+              "sortPreference": "ASC"
+            }
+          ]
+        }
+      }
+    ],
+    "operatorPositions": {
+      "op1": {
+        "x": 80,
+        "y": 80
+      },
+      "op2": {
+        "x": 360,
+        "y": 80
+      },
+      "op3": {
+        "x": 640,
+        "y": 80
+      }
+    },
+    "links": [
+      {
+        "linkID": "link-1",
+        "source": {
+          "operatorID": "op1",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op2",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-2",
+        "source": {
+          "operatorID": "op2",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-0"
+        }
+      }
+    ],
+    "commentBoxes": [],
+    "settings": {
+      "dataTransferBatchSize": 400
+    }
+  }
+}

@@ -237,9 +237,9 @@ the count by brain region are the same as before.
 2. The data: The paper's images are not public. `prepare.py` downloads the real Allen atlas (CCFv3, 100 um) and
    simulates four brains in it, with as many neurons in each region as the connection strengths that Sun et al.
    published (Cell Reports 2014) give, among the junk. It fits the one model. Each card says "Simulated" first.
-3. What is loaded: `load.py` loads three things as nora's (a neuroscientist), with dan (a data scientist) reading,
-   and gives each of them a computing unit and a warehouse. It shares its code with the diabetes demo's loader in
-   `bin/texera-2-0/examples/loading.py`.
+3. What is loaded: `load.py` loads three things as bob's, with alice reading, the people of the diabetes demo, and
+   gives each of them a computing unit (single-node's one engine, or a pod of the smallest size on Kubernetes) and a
+   warehouse. It shares its code with the diabetes demo's loader in `bin/texera-2-0/examples/loading.py`.
 
 | Kind | Name | What it is |
 | --- | --- | --- |
@@ -248,15 +248,16 @@ the count by brain region are the same as before.
 | model | Neuron-finder | Whether a spot is a neuron, from its size, shape and colour. On a brain it never saw, it finds 95% of the neurons, and 97% of what it calls a neuron is one |
 
 4. The scenario:
-   1. Nora signs in and lands in the chat. She asks "What data and models do we have?", and gets the three as cards.
-   2. She picks Mouse-brain-spots and Neuron-finder, and asks: "Use this model to find the real neurons among these
+   1. Bob signs in and lands in the chat. He asks "Which models and data are related to brain imaging?": the agent
+      searches the datasets and models he may read, and the ones it finds come back as cards.
+   2. He picks Mouse-brain-spots and Neuron-finder, and asks: "Use this model to find the real neurons among these
       spots. How many are there, and which brain region has the most?"
    3. The agent starts the workflow, and the page moves to its canvas with the chat on the right. The agent builds
       and executes it, and answers: 5,909 neurons, the most of them in CA3 (3,075), the next part of the hippocampus.
-   4. She shares the workflow with Dan in the app. He opens it, finds the chat, and asks: "Show the ten regions with
-      the most neurons as a bar chart." The chart's operators arrive on both canvases. He executes the workflow
-      himself and opens the chart.
-   5. Dan adds an operator himself, which arrives on her canvas.
+   4. He shares the workflow with Alice in the app. She opens it, finds the chat, and asks: "Show the ten regions
+      with the most neurons as a bar chart." The chart's operators arrive on both canvases. She executes the
+      workflow herself and opens the chart.
+   5. Alice adds an operator herself, which arrives on his canvas.
 5. More to try, in the README: a fourth brain's spots as a file to bring to the chat, `uploads/another_brain_spots.csv`
    (4,624 neurons of 17,103 spots, CA3 first with 2,757).
 6. The test: `frontend-react/e2e/ai/brain-imaging-demo.spec.ts`, the Playwright project `brain-imaging-demo`, which
@@ -264,20 +265,21 @@ the count by brain region are the same as before.
    and in 4.0 minutes on Haiku 5.5 (a run between them failed: item 8). In the first, the agent named the workflow "Real neurons in Mouse-brain-spots" and built it of six
    operators (the spots, the model, scoring, keeping the neurons, counting by region, sorting). It answered that 5,909
    of the 21,715 spots are neurons, CA3 the most with 3,075, then CA1 with 1,852, and said the spots are simulated. For
-   Dan it added a horizontal bar chart of the ten regions with the most.
+   the second person it added a horizontal bar chart of the ten regions with the most. Those runs had the people
+   nora and dan, before the user asked for Alice and Bob.
 7. Taken out to make it simpler, and in the branch's history at `51287d67e`: the atlas's regions and the published
    strengths as datasets, the tiles and the sections, the models of starter cells and of tile quality, the two
    formulas, the two saved workflows, and the first look at a dataset's page. The video of that version,
    `demo-videos/brain-imaging-demo.mp4` (84 seconds, not in the branch), shows Dan's plot of the neurons seen from
    the front.
 8. What running it showed, on November 30, 2026:
-   - Dan's bar chart leaves its optional Category Column at its default, "No Selection", and the React app marked
+   - The bar chart leaves its optional Category Column at its default, "No Selection", and the React app marked
      the operator red: `The input has no column "No Selection"`. It now takes the default of a column property that
      may be left out as naming no column, and offers it as a choice, as the Angular app does (`extraChoices` in
      `frontend-react/src/lib/workflow/property-schema.ts`).
    - In one of two runs the agent, after executing the chart, executed the workflow again only up to the operator
      before it, to read the numbers for its answer. The canvas shows the last execution, so the chart's result was
-     gone. The test now has Dan execute the whole workflow himself before he opens the chart.
+     gone. The test now has the second person execute the whole workflow before opening the chart.
 
 What the fuller demo showed about the product, none of it changed here:
 
@@ -299,13 +301,16 @@ What the fuller demo showed about the product, none of it changed here:
 
 Choices made while building, which nobody has confirmed yet:
 
-1. New people, nora and dan, so that their lists hold only neuroscience, beside alice and bob of the diabetes demo.
+1. The people: first nora and dan, so that their lists held only neuroscience. On November 30, 2026 the user asked
+   for Alice and Bob, the diabetes demo's people, with Bob building and sharing with Alice, and for a first question
+   that names a domain, so that the agent searches. On a stack with both demos each reads the other's resources too,
+   and the search tells them apart.
 2. The classifier works on measured features of each spot, not on images. A pipeline on real brains classifies
    image cubes with a deep network (Tyson et al. 2021).
 3. Three numbers the paper of Sun et al. does not give are assumptions of `prepare.py`, marked there: how the
    entorhinal cortex and the septum split into their parts, and a strength for the three sources the paper calls weak.
 4. The simpler version's names ("spots", Mouse-brain-spots, Checked-spots, Neuron-finder) and its choice of the three
-   resources and of Dan's bar chart are mine (November 30, 2026). The data and the model's numbers did not change.
+   resources and of the bar chart are mine (November 30, 2026). The data and the model's numbers did not change.
 
 ## Starting From A Chat
 
@@ -345,21 +350,23 @@ Until November 30, 2026, only the Docker Compose test stack ran everything of th
 Kubernetes too, and one deployment is up on AWS.
 
 1. The layer: `bin/texera-2-0/k8s` adds to the chart in `bin/k8s` what it lacked: the React app, its shared
-   editing service, the result service, the Bio MCP service, their routes, and the addresses the agent
-   service needs. Its templates are written as the chart's own and laid over it at install time
-   (`install.sh`), since `bin/k8s` is the engine branch's to change (item 7 of What Is Left). The chart has
-   two small changes of its own: `agentService.extraEnv` and `gatewayConfig.infrastructure`. Its README
-   says the rest.
+   editing service, the result service, the Resource Catalog Service, the Texera MCP Server, the Bio MCP
+   service, their routes, and the addresses the agent service needs. Its templates are written as the
+   chart's own and laid over it at install time (`install.sh`), since `bin/k8s` is the engine branch's to
+   change (item 7 of What Is Left). The chart has two small changes of its own: `agentService.extraEnv` and
+   `gatewayConfig.infrastructure`. Its README says the rest.
 2. A local cluster: `bin/texera-2-0/k8s/local/up.sh <registry>/<tag>` makes a kind cluster and installs
    there. With `E2E_UNIT=kubernetes` the end-to-end tests execute on units that are pods: 34 passed, and
    both of the demo's tests (`--project=demo --no-deps`), on Haiku 5.5. The notebook migration tool is off
    in the chart, so its test fails there.
 3. AWS: `bin/texera-2-0/aws` (Terraform in `cluster/`, and `deploy.sh`) made an EKS cluster `texera-beta` in
    us-west-2 with two Graviton nodes, S3 as the object store, and an application load balancer with a
-   certificate. Texera answers at https://texera-beta.dknet-ai.org, the React app at `/alpha/`. Against
-   it, 31 of 31 end-to-end tests passed without a model (the 4 that need one are skipped): no model key is
-   on the deployment. Its README says what is made, what is not done, and that Terraform's state is a
-   local file that git does not hold.
+   certificate. Texera answers at https://texera-beta.dknet-ai.org, which opens the React app. Since
+   November 30, 2026 it runs the images of `e7faefd22` with the model key, at the user's word, and holds the
+   brain-imaging demo, loaded by `deploy.sh demo` as bob with alice: their passwords are made there and kept
+   in `.build/demo-passwords.json`, not the README's. The demo's test passed against it in 6.4 minutes;
+   before the key, 31 of 31 end-to-end tests passed without a model. Its README says what is made, what is
+   not done, and that Terraform's state is a local file that git does not hold.
 4. What running there showed, and what was changed for it:
    - The React app could not make a computing unit of a cluster: it sent no memory for the engine and no
      shared memory. It now sends the Angular app's defaults (`engineMemoryOf` in
@@ -371,9 +378,27 @@ Kubernetes too, and one deployment is up on AWS.
      none: it is now told where the gateway and the File Service are.
    - The React app's image is built from the repository root (`frontend-react/Dockerfile`), since the app
      takes its logo and the operators' icons from the Angular app's assets.
-5. Images: The backend's are the thin layers of `b376ac928`, tagged again, since nothing of the backend
-   changed since; the unit's has the changed `iceberg_utils.py` copied in. Nothing builds the whole set
-   from this checkout in one step yet.
+5. Images: The deployment's are the thin layers of `b376ac928`, tagged again, since nothing of the backend
+   changed until the catalog; the unit's has the changed `iceberg_utils.py` copied in.
+   `bin/texera-2-0/build-images.sh <registry>/<tag>` now builds the whole set from this checkout in one
+   step ([How To Run And Check](#how-to-run-and-check)). It has only printed what it would do
+   (`--dry-run`): no image has been built with it yet.
+6. The catalog's two services: The Resource Catalog Service (`/api/v1`, port 9097) and the Texera MCP
+   Server (`/api/mcp`, port 9099) are in the layer as `templates/resource-catalog-service.yaml` and
+   `templates/mcp-service.yaml`, each with a switch in `values.yaml` (`resourceCatalogService`,
+   `mcpService`). The catalog is given the database and the token key as the config service is. The MCP
+   server holds no secret: it is told only where the gateway serves the API (`TEXERA_API_ENDPOINT`), and
+   calls it with its own caller's `Authorization` header.
+7. Their routes: `templates/routes.yaml` sends `/api/v1` to the catalog, and `/api/mcp` to the MCP server as
+   `/mcp`, with five minutes for a request, since a tool call lasts as long as the Texera API takes to
+   answer it. Both outrank the chart's `/api`, which would hand them to the Dashboard Service. The agent
+   service is told where the MCP server is (`TEXERA_MCP_ENDPOINT`, in `agentService.extraEnv`).
+8. Before the deployment on AWS has them: `deploy.sh cluster` again, which makes the two new repositories
+   (`aws/cluster/main.tf` lists them, and `deploy.sh images` now says which repository or image is
+   missing before it pushes any); the catalog's tables in the deployment's database, since Postgres
+   applies `sql/texera_ddl.sql` only to a new volume; then `build-images.sh`, `deploy.sh images` and
+   `deploy.sh install` with the model key. None of this has been done: the layer was only rendered
+   (`RENDER=<file> install.sh`) and the Terraform only validated.
 
 ## How To Run And Check
 
@@ -410,12 +435,42 @@ From `bio-mcp-service/`: `bun test` (4 tests), `bun run typecheck` and `bun run 
 The dev server needs a backend: `TEXERA_GATEWAY` pointing at a gateway, or `TEXERA_LOCAL_DEV=1` with the services of
 `bin/local-dev.sh`. The end-to-end tests run on `corepack yarn stack:up` (`frontend-react/e2e/stack`): bin/single-node
 as a project of its own, computing unit included, with a front that serves the React app and the shared editing
-service before the deployment's Envoy gateway. `IMAGE_REGISTRY` and `IMAGE_TAG` pick the images; the branch's were
-built as thin layers on the published ones, by the engine harness's `images/build.sh` with the result service added.
-The stack runs every service single-node runs by default. The agent service is built from the checkout, since the
-published image starts its executions the old way. The notebook migration service and Jupyter are the published
+service before the deployment's Envoy gateway. `IMAGE_REGISTRY` and `IMAGE_TAG` pick the images, which
+`bin/texera-2-0/build-images.sh` builds (below); before it, the branch's were built as thin layers on the published
+ones by the engine harness's `images/build.sh`, with the result service added by hand. The stack runs every service
+single-node runs by default. The agent service is built from the checkout, since the published image starts its
+executions the old way, and so is the Texera MCP Server. The notebook migration service and Jupyter are the published
 images: this branch changes nothing of them but the name of a database connection. The tests in `e2e/ai/` need
 `ANTHROPIC_API_KEY`, both where the stack starts and where the tests run; without it they are skipped.
+
+The images, and the catalog's two services in the Compose stacks:
+
+1. Images: `bin/texera-2-0/build-images.sh <registry>/<tag>` builds every image of the stack from the checkout, as
+   `<registry>/texera-<name>:<tag>`: the Scala services as thin layers on the published ones (one sbt for their
+   dists; the result service on the file service's image, the Resource Catalog Service on the config service's), the
+   agent service, the two MCP services, the shared editing service and the React app from their Dockerfiles, and the
+   notebook migration service and Jupyter as the published images under the new name. `--only <names>` builds some of
+   them, and `--dry-run` checks what a build needs and prints what it would do.
+2. The build's database: sbt generates the jOOQ classes from the database `STORAGE_JDBC_URL` names, with
+   `STORAGE_JDBC_USERNAME` and `STORAGE_JDBC_PASSWORD`, which must hold `sql/texera_ddl.sql` as the checkout has it.
+   The script stops when the address is unset or on port 5432, where another project's database answers on this
+   machine, and when sbt could not generate the classes.
+3. Resource Catalog Service: `resource-catalog-service` in `bin/single-node/docker-compose.yml`, on port 9097, with
+   the settings of `.env` as the config service has them. Its image is one of `IMAGE_REGISTRY` and `IMAGE_TAG`
+   (`bin/dockerfiles/resource-catalog-service.dockerfile` builds it whole, as the config service's does).
+4. Texera MCP Server: `mcp-service`, on port 9099 at `/mcp`. It holds no secret, so it is not given `.env`: only
+   where the gateway serves the API (`TEXERA_API_ENDPOINT`). The test stack builds it from the checkout
+   (`mcp-service/Dockerfile`), as it builds the agent service.
+5. Routes: The gateway (`bin/single-node/envoy.yaml`) sends `/api/v1` to the catalog, and `/api/mcp` to the MCP
+   server as `/mcp`, where a tool call may be silent for five minutes. Envoy takes the first route that matches, so
+   both stand before the Dashboard service's `/api/`, which took them until now. The test stack's front hands both
+   to that gateway with everything else.
+6. Agent service: `.env` tells it where the MCP server and the gateway are (`TEXERA_MCP_ENDPOINT`,
+   `TEXERA_GATEWAY_ENDPOINT`), and it starts once the MCP server is healthy.
+7. Local development: `bin/local-dev.sh` does not start the two services. Its gateway reaches them on the host, as
+   it does the others, once someone starts them there (ports 9097 and 9099).
+8. What was checked: Docker Compose accepts both stacks' files, Envoy accepts `envoy.yaml` (`--mode validate`), and
+   the build script prints its plan. No image was built and no stack was started with the two services.
 
 The demo needs its data besides: `bin/texera-2-0/examples/diabetes/README.md` says how `prepare.py` makes it and
 `load.py` loads it into the stack, as alice with bob on her team. Without it the demo's two tests are skipped. They
@@ -431,7 +486,7 @@ ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
 ```
 
 The brain-imaging demo needs its project likewise: `bin/texera-2-0/examples/brain-imaging/README.md` says how
-`prepare.py` makes it and `load.py` loads it, as nora with dan on her team. Its test is the project
+`prepare.py` makes it and `load.py` loads it, as bob with alice on his team. Its test is the project
 `brain-imaging-demo`, which runs after `demo`. The simpler version passed alone on November 30, 2026, in about four
 minutes (the fuller one took 10.5):
 
@@ -441,7 +496,7 @@ ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=brain-imaging-de
 
 To try it by hand, open http://127.0.0.1:18080/alpha/ as alice (`alice-password`) and ask the agent in the chat the
 app opens on, or in the Agent panel of a workflow. Open the same workflow as bob (`bob-password`) in another browser to
-work on it together. For the brain-imaging demo the two are nora (`nora-password`) and dan (`dan-password`).
+work on it together. The brain-imaging demo has the same two, the other way round: bob builds, and shares with alice.
 
 The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`, given the `STORAGE_JDBC_*` and
 `STORAGE_ICEBERG_CATALOG_*` settings of a Postgres that holds `sql/texera_ddl.sql` (`texera_db` and

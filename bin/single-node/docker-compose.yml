@@ -437,6 +437,9 @@ services:
         condition: service_healthy
       workflow-runtime-coordinator-service:
         condition: service_started
+      # Where its agents' tools are (TEXERA_MCP_ENDPOINT in .env).
+      mcp-service:
+        condition: service_healthy
     env_file:
       - .env
     # Also on the computing unit's network: it waits there for the executions it asked for.
@@ -516,6 +519,43 @@ services:
       timeout: 3s
       retries: 10
 
+  # ResourceCatalogService answers the unified resource API, /api/v1, for every kind of resource:
+  # lists and search, a resource's shared fields, its versions and its access list, the access
+  # check, and conversations with their messages.
+  resource-catalog-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io/apache}/texera-resource-catalog-service:${IMAGE_TAG:-latest}
+    container_name: resource-catalog-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:9097/api/healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # The Texera MCP Server gives an MCP client Texera's API as tools: the AgentService's agents,
+  # which reach it here, and a client of a user's own, which reaches it through the gateway at
+  # /api/mcp.
+  mcp-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io/apache}/texera-mcp-service:${IMAGE_TAG:-latest}
+    container_name: mcp-service
+    restart: unless-stopped
+    # No env_file here on purpose. It holds no secret: each call it makes goes through the gateway
+    # with the Authorization header its own caller sent, so it is given only where the gateway
+    # serves the API, not the whole .env (which holds the database, LakeFS and LiteLLM
+    # credentials).
+    environment:
+      - TEXERA_API_ENDPOINT=http://gateway:8080/api
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9099/healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   # Part 3: the gateway in front of Texera's micro services
   # Envoy, the proxy the Kubernetes deployment runs too, with envoy.yaml saying what Envoy Gateway
   # says there: a request for a service goes to that service, and a computing unit's websocket
@@ -534,6 +574,8 @@ services:
       - agent-service
       - notebook-migration-service
       - result-service
+      - resource-catalog-service
+      - mcp-service
     command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
     volumes:
       - ./envoy.yaml:/etc/envoy/envoy.yaml:ro

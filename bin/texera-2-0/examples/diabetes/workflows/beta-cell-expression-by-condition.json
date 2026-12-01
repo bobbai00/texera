@@ -1,0 +1,154 @@
+{
+  "name": "Beta-cell expression by condition",
+  "description": "The mean expression of each gene in the beta cells of donors with and without type 2 diabetes.",
+  "content": {
+    "operators": [
+      {
+        "operatorID": "op1",
+        "operatorType": "CSVFileScan",
+        "operatorVersion": "N/A",
+        "inputPorts": [],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Load the expression",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true,
+          "fileName": "{{dataset:Beta-cell-gene-expression-in-T2D/beta_cell_expression.csv}}"
+        }
+      },
+      {
+        "operatorID": "op2",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "Mean signal by gene and condition",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "aggregations": [
+            {
+              "aggFunction": "average",
+              "attribute": "signal",
+              "result attribute": "mean_signal"
+            }
+          ],
+          "groupByKeys": [
+            "gene",
+            "condition"
+          ]
+        }
+      },
+      {
+        "operatorID": "op3",
+        "operatorType": "Sort",
+        "operatorVersion": "N/A",
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false,
+            "dependencies": []
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "showAdvanced": false,
+        "isDisabled": false,
+        "customDisplayName": "By gene",
+        "dynamicInputPorts": false,
+        "dynamicOutputPorts": false,
+        "operatorProperties": {
+          "attributes": [
+            {
+              "attribute": "gene",
+              "sortPreference": "ASC"
+            },
+            {
+              "attribute": "condition",
+              "sortPreference": "ASC"
+            }
+          ]
+        }
+      }
+    ],
+    "operatorPositions": {
+      "op1": {
+        "x": 80,
+        "y": 80
+      },
+      "op2": {
+        "x": 360,
+        "y": 80
+      },
+      "op3": {
+        "x": 640,
+        "y": 80
+      }
+    },
+    "links": [
+      {
+        "linkID": "link-1",
+        "source": {
+          "operatorID": "op1",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op2",
+          "portID": "input-0"
+        }
+      },
+      {
+        "linkID": "link-2",
+        "source": {
+          "operatorID": "op2",
+          "portID": "output-0"
+        },
+        "target": {
+          "operatorID": "op3",
+          "portID": "input-0"
+        }
+      }
+    ],
+    "commentBoxes": [],
+    "settings": {
+      "dataTransferBatchSize": 400
+    }
+  }
+}

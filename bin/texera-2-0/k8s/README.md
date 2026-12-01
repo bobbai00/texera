@@ -22,14 +22,20 @@
 The chart in `bin/k8s` runs what upstream Texera runs. This folder adds what Texera 2.0 runs besides, which
 until now only the Docker Compose test stack had (`frontend-react/e2e/stack`):
 
-1. The React app: Its build, served at `/alpha/` (`frontend-react/Dockerfile`).
+1. The React app: Its build, served at `/alpha/` (`frontend-react/Dockerfile`). The address itself sends people
+   there (`reactFrontend.atRoot`), and the Angular app keeps its own paths, such as `/login` and `/user/workflow/<id>`.
 2. The shared editing service: The rooms the React app's editor and the agent edit a workflow in.
 3. The result service: The results of executions, read without a computing unit.
-4. The Bio MCP service: The biomedical tools the agent has.
+4. The Resource Catalog Service: The unified resource API, `/api/v1`: what every kind of resource shares, and
+   conversations.
+5. The Texera MCP Server: Texera's API as tools for an MCP client, at `/api/mcp`: the agent's own tools, and
+   those of a client a user connects.
+6. The Bio MCP service: The biomedical tools the agent has besides.
 
-It also gives the gateway its routes to the first three, and a Service of a fixed name (`gateway-svc`), and
-tells the agent service where the gateway, the File Service, the shared editing service and the Bio MCP
-service are. Without the first two of those addresses the agent finds no dataset or model on Kubernetes.
+It also gives the gateway its routes to the first five, and a Service of a fixed name (`gateway-svc`), and
+tells the agent service where the gateway, the File Service, the Texera MCP Server, the shared editing
+service and the Bio MCP service are. Without the first two of those addresses the agent finds no dataset or
+model on Kubernetes.
 
 ## How It Is Laid Over The Chart
 
@@ -50,6 +56,24 @@ port of every node instead (30080), and the cluster is asked for no load balance
 cluster sends to that port and keeps its name. `../aws` does that, and so does the local cluster below with
 a port of this machine.
 
+## The Resource Catalog Service And The Texera MCP Server
+
+1. Resource Catalog Service: `templates/resource-catalog-service.yaml`, on port 9097, with the switch
+   `resourceCatalogService.enabled`. It is given the chart's Postgres and the chart's settings
+   (`texeraEnvVars`), the key tokens are signed with among them, as the config service is.
+2. Its tables: They are in `sql/texera_ddl.sql`, which Postgres applies only to a new volume. A deployment
+   made before them needs the new statements alone: the whole file starts by dropping the database.
+3. Texera MCP Server: `templates/mcp-service.yaml`, on port 9099 at `/mcp`, with the switch
+   `mcpService.enabled`. It holds no secret and is given none of the chart's settings: only where the gateway
+   serves the API (`TEXERA_API_ENDPOINT`, `http://gateway-svc/api`), which it calls with its own caller's
+   `Authorization` header.
+4. Routes: `templates/routes.yaml` sends `/api/v1` to the catalog, and `/api/mcp` to the MCP server as `/mcp`,
+   with five minutes for a request: a tool call lasts as long as the Texera API takes to answer it, and the
+   server itself waits 255 seconds. A longer path outranks the chart's `/api`, which would otherwise hand
+   both to the Dashboard Service.
+5. Agent service: `agentService.extraEnv` names the MCP server's own address, `TEXERA_MCP_ENDPOINT`
+   (`http://mcp-service-svc:9099/mcp`). Leave the entry out where `mcpService.enabled` is off.
+
 ## Install
 
 ```
@@ -60,14 +84,18 @@ It installs into the cluster `kubectl` points at, or upgrades what is there, as 
 namespace `NAMESPACE` (default `texera`). Value flags follow as for `helm`, after this folder's `values.yaml`.
 `RENDER=<file>` writes what would be installed and installs nothing.
 
-A values file names where the images are, as for the chart: `texera.imageRegistry` and `texera.imageTag`. The
-chart's own images come from `bin/dockerfiles`, and this folder's from:
+A values file names where the images are, as for the chart: `texera.imageRegistry` and `texera.imageTag`.
+`bin/texera-2-0/build-images.sh <registry>/<tag>` builds them all from the checkout into the local Docker,
+the Scala services as thin layers on the published images; its `--help` says what it needs, and `--dry-run`
+what it would do. One at a time, the chart's own images come from `bin/dockerfiles`, and this folder's from:
 
 | Image | Built with |
 |---|---|
 | `texera-react-frontend` | `docker build -f frontend-react/Dockerfile .` |
 | `texera-shared-editing-service` | `docker build -f shared-editing-service/Dockerfile .` in `frontend-react/` |
 | `texera-result-service` | `bin/dockerfiles/result-service.dockerfile` |
+| `texera-resource-catalog-service` | `bin/dockerfiles/resource-catalog-service.dockerfile` |
+| `texera-mcp-service` | `docker build -f mcp-service/Dockerfile .` |
 | `texera-bio-mcp-service` | `docker build -f bio-mcp-service/Dockerfile .` |
 
 Single settings of Texera's services go in `texeraEnv`, a map by name. The chart keeps them as a list, which a
@@ -80,13 +108,14 @@ values file can only replace whole, so `install.sh` writes the map into the list
 ## A Local Cluster
 
 ```
+bin/texera-2-0/build-images.sh t20/62592d44e     # the images, from the checkout
 bin/texera-2-0/k8s/local/up.sh t20/62592d44e     # the images, as the local Docker names them
 bin/texera-2-0/k8s/local/down.sh                 # removes the cluster and its data
 ```
 
 `up.sh` makes a one-node kind cluster named `texera-2-0` with a kubeconfig of its own
 (`.build/kubeconfig`), loads the images into it, installs, and waits. Texera then answers on
-`http://127.0.0.1:18280`, the React app at `/alpha/`, and the object store on port 31000, where the chart
+`http://127.0.0.1:18280`, which opens the React app at `/alpha/`, and the object store on port 31000, where the chart
 points the links a browser downloads a dataset's file through. With `ANTHROPIC_API_KEY` set, the agent has a
 model.
 

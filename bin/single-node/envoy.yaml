@@ -145,6 +145,20 @@ static_resources:
                         - match: { prefix: /api/results/ }
                           route: { cluster: result-service, timeout: 0s, idle_timeout: 60s }
 
+                        # The unified resource API. Like every service's route above, it stands
+                        # before the Dashboard service's /api/ below, which would otherwise
+                        # take it. It and the next match whole path segments, as the chart's
+                        # routes do: /api/v10 and /api/mcpx stay the Dashboard service's.
+                        - match: { path_separated_prefix: /api/v1 }
+                          route: { cluster: resource-catalog-service, timeout: 0s, idle_timeout: 60s }
+
+                        # The Texera MCP Server, whose endpoint is /mcp: /api/mcp is sent on as
+                        # /mcp, and /api/mcp/<rest> as /mcp/<rest>. A tool call is one request,
+                        # silent for as long as the Texera API takes to answer it: five minutes
+                        # here, a little over the 255 s the server itself waits.
+                        - match: { path_separated_prefix: /api/mcp }
+                          route: { cluster: mcp-service, prefix_rewrite: /mcp, timeout: 0s, idle_timeout: 300s }
+
                         # Creating an execution asks the compiling service for the workflow's
                         # plan, which compiles it and reads the files it scans (the Dashboard
                         # waits up to 60s), then links the plan's files and hands the plan to
@@ -341,3 +355,33 @@ static_resources:
               - endpoint:
                   address:
                     socket_address: { address: result-service, port_value: 9102 }
+    - name: resource-catalog-service
+      type: STRICT_DNS
+      connect_timeout: 10s
+      dns_lookup_family: V4_PREFERRED
+      typed_dns_resolver_config:
+        name: envoy.network.dns_resolver.getaddrinfo
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.network.dns_resolver.getaddrinfo.v3.GetAddrInfoDnsResolverConfig
+      load_assignment:
+        cluster_name: resource-catalog-service
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: resource-catalog-service, port_value: 9097 }
+    - name: mcp-service
+      type: STRICT_DNS
+      connect_timeout: 10s
+      dns_lookup_family: V4_PREFERRED
+      typed_dns_resolver_config:
+        name: envoy.network.dns_resolver.getaddrinfo
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.network.dns_resolver.getaddrinfo.v3.GetAddrInfoDnsResolverConfig
+      load_assignment:
+        cluster_name: mcp-service
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: mcp-service, port_value: 9099 }

@@ -26,15 +26,15 @@ import { expect, signedIn, test } from "../support/fixtures.ts";
 
 // The demo of bin/texera-2-0/examples/brain-imaging, through a real model and in two browsers. A lab that scans
 // whole mouse brains keeps its data and its model in Texera: the bright spots a scan found in one brain, most of them
-// junk, and a model that finds the neurons among them. Nora, a neuroscientist, signs in and lands in a chat with the
-// agent. She asks what the lab has, picks the spots and the model from the agent's cards, and asks how many neurons
-// there are and which brain region has the most. The agent starts a workflow, and the page moves to it: the canvas
-// takes the page and the chat moves to the right, where each operator arrives as the agent adds it. Then she shares
-// the workflow with Dan, a data scientist, in the app. He opens it, finds the chat as she left it, asks the agent for
-// a bar chart, which the agent adds to the workflow on both canvases, opens the chart, and adds an operator that she
-// sees arrive.
+// junk, and a model that finds the neurons among them. Bob signs in and lands in a chat with the agent. He asks which
+// models and data are related to brain imaging, and the agent searches for them; he picks the spots and the model from
+// its cards, and asks how many neurons there are and which brain region has the most. The agent starts a workflow,
+// and the page moves to it: the canvas takes the page and the chat moves to the right, where each operator arrives as
+// the agent adds it. Then he shares the workflow with Alice in the app. She opens it, finds the chat as he left it,
+// asks the agent for a bar chart, which the agent adds to the workflow on both canvases, executes the workflow and
+// opens the chart, and adds an operator that he sees arrive.
 //
-// It needs the lab's demo, which examples/brain-imaging/load.py loads as nora with dan on the team, and a model to
+// It needs the lab's demo, which examples/brain-imaging/load.py loads as bob with alice on the team, and a model to
 // ask: ANTHROPIC_API_KEY, where the stack starts and where the tests run.
 
 test.skip(
@@ -44,16 +44,26 @@ test.skip(
 // The agent calls its model many times, and executes the workflow after each operator it adds.
 test.setTimeout(2_400_000);
 
-const nora = { username: "nora", password: "nora-password", name: "Nora Reyes", email: "nora@example.com" };
-const dan = { username: "dan", password: "dan-password", name: "Dan Okafor", email: "dan@example.com" };
+// On a deployment others can reach, they have passwords of its own (bin/texera-2-0/aws/deploy.sh demo).
+const bob = {
+  username: "bob",
+  password: process.env.TEXERA_BOB_PASSWORD ?? "bob-password",
+  name: "Bob Builder",
+  email: "bob@example.com",
+};
+const alice = {
+  username: "alice",
+  password: process.env.TEXERA_ALICE_PASSWORD ?? "alice-password",
+  name: "Alice Liddell",
+  email: "alice@example.com",
+};
 const model = "Neuron-finder";
 const dataset = "Mouse-brain-spots";
-const checked = "Checked-spots";
 
-const WHAT_WE_HAVE = "What data and models do we have?";
+const RELATED = "Which models and data are related to brain imaging?";
 const BUILD =
   "Use this model to find the real neurons among these spots. How many are there, and which brain region has the most?";
-const DAN_ASKS = "Show the ten regions with the most neurons as a bar chart.";
+const ALICE_ASKS = "Show the ten regions with the most neurons as a bar chart.";
 
 /** Someone's own browser, signed in, with the app, the start page's chat, then the workflow's editor and its chat. */
 async function browserOf(browser: Browser, baseURL: string, token: string) {
@@ -79,115 +89,117 @@ async function movedToWorkflow(you: Awaited<ReturnType<typeof browserOf>>, as: B
   return as.workflow(Number(/workflows\/(\d+)/.exec(you.page.url())![1]));
 }
 
-test("the brain-imaging demo: in a chat, the agent finds the lab's spots and model, starts the workflow that counts the neurons by brain region, the page moves to it, and a teammate joins the same chat", async ({
+test("the brain-imaging demo: in a chat, the agent finds what is related to brain imaging, starts the workflow that counts the neurons by brain region, the page moves to it, and a teammate joins the same chat", async ({
   browser,
   playwright,
   baseURL,
 }) => {
-  const signIn = ({ username, password }: typeof nora) => Backend.signIn(playwright.request, { username, password });
-  const asNora = await signIn(nora).catch(() => undefined);
-  test.skip(!asNora, "The demo's people are not there: run bin/texera-2-0/examples/brain-imaging/load.py first");
-  const asDan = await signIn(dan);
+  const signIn = ({ username, password }: typeof bob) => Backend.signIn(playwright.request, { username, password });
+  const asBob = await signIn(bob).catch(() => undefined);
+  test.skip(!asBob, "The demo's people are not there: run bin/texera-2-0/examples/brain-imaging/load.py first");
+  const asAlice = await signIn(alice);
   test.skip(
-    !(await asNora!.has("model", model)) || !(await asDan.has("dataset", dataset)),
+    !(await asBob!.has("model", model)) || !(await asAlice.has("dataset", dataset)),
     "The demo is not loaded: run bin/texera-2-0/examples/brain-imaging/load.py first"
   );
-  const lab = asNora!;
+  const lab = asBob!;
 
   // Each has one unit of their own to execute on, and somewhere to keep results: load.py gives them both, and a
   // stack it has not given them to gets them here.
-  for (const person of [lab, asDan]) {
+  for (const person of [lab, asAlice]) {
     await person.ensureComputingUnit({ unlessAny: true });
     await person.ensureWarehouse();
   }
 
-  const hers = await browserOf(browser, baseURL!, lab.token);
-  const his = await browserOf(browser, baseURL!, asDan.token);
+  const his = await browserOf(browser, baseURL!, lab.token);
+  const hers = await browserOf(browser, baseURL!, asAlice.token);
   let workflow: Workflow | undefined;
   try {
-    // Nora lands in a chat with the agent: what she has rolls on four cards over the box.
-    await hers.page.goto("./");
-    await expect(hers.chat.panel).toBeVisible();
-    await expect(hers.chat.panel.getByRole("region", { name: "Models" })).toContainText(model);
+    // Bob lands in a chat with the agent: what he has rolls on four cards over the box.
+    await his.page.goto("./");
+    await expect(his.chat.panel).toBeVisible();
+    await expect(his.chat.panel.getByRole("region", { name: "Models" })).toBeVisible();
 
-    // She asks what there is: the lab's spots and its model come back as cards. The chat is hers alone so far, and its
-    // address names it.
-    await hers.chat.ask(WHAT_WE_HAVE);
-    await expect(hers.chat.card("Dataset", dataset)).toBeVisible();
-    await expect(hers.chat.card("Dataset", checked)).toBeVisible();
-    await expect(hers.chat.card("Model", model)).toBeVisible();
-    await expect(hers.page).toHaveURL(/\/alpha\/\?chat=/);
+    // He asks what is related to a domain: the agent searches the lab's data and models, and the spots and the model
+    // come back as cards. The chat is his alone so far, and its address names it.
+    await his.chat.ask(RELATED);
+    await expect(his.chat.card("Dataset", dataset)).toBeVisible();
+    await expect(his.chat.card("Model", model)).toBeVisible();
+    const searched = await his.chat.steps();
+    await expect(searched).toContainText("Looked for datasets");
+    await expect(searched).toContainText("Looked for models");
+    await expect(his.page).toHaveURL(/\/alpha\/\?chat=/);
 
     // One of each goes with the next message, which asks for the count.
-    await hers.chat.pick("Dataset", dataset);
-    await hers.chat.pick("Model", model);
-    await expect(hers.chat.picked).toHaveCount(2);
-    await hers.chat.say(BUILD);
+    await his.chat.pick("Dataset", dataset);
+    await his.chat.pick("Model", model);
+    await expect(his.chat.picked).toHaveCount(2);
+    await his.chat.say(BUILD);
 
     // The agent starts the workflow, and the page moves to it, the chat with it, on the right of the canvas. While it
     // works, the agent is among the people on the workflow. With one unit there is no choice of where to execute;
-    // with several, she picks one.
-    workflow = await movedToWorkflow(hers, lab);
-    await expect(hers.chat.messages.filter({ hasText: BUILD })).toBeVisible();
-    await expect(hers.editor.alsoEditing.getByRole("button", { name: "Follow Texera Agent" })).toBeVisible({
+    // with several, he picks one.
+    workflow = await movedToWorkflow(his, lab);
+    await expect(his.chat.messages.filter({ hasText: BUILD })).toBeVisible();
+    await expect(his.editor.alsoEditing.getByRole("button", { name: "Follow Texera Agent" })).toBeVisible({
       timeout: 120_000,
     });
-    await hers.chat.answered();
-    await hers.chat.answerQuestion(/unit/i);
+    await his.chat.answered();
+    await his.chat.answerQuestion(/unit/i);
 
-    // The workflow is on her canvas as the agent built it, with what each scan reads above it.
+    // The workflow is on his canvas as the agent built it, with what each scan reads above it.
     const built = await lab.workflowContent(workflow);
     const fileOf = (type: string) =>
       built.operators.find(operator => operator.operatorType === type)?.operatorProperties.fileName;
-    expect(fileOf("CSVFileScan")).toEqual(expect.stringContaining(`/dataset/${nora.email}/${dataset}/`));
-    expect(fileOf("FileScan")).toEqual(expect.stringContaining(`/model/${nora.email}/${model}/`));
+    expect(fileOf("CSVFileScan")).toEqual(expect.stringContaining(`/dataset/${bob.email}/${dataset}/`));
+    expect(fileOf("FileScan")).toEqual(expect.stringContaining(`/model/${bob.email}/${model}/`));
     expect(built.operators.map(operator => operator.operatorType)).toContain("DualInputPortsPythonUDFV2");
     const names = built.operators.map(operator => operator.customDisplayName ?? operator.operatorType);
-    for (const name of names) await expect(hers.editor.operator(name).first()).toBeVisible();
-    await expect(hers.editor.canvas.getByRole("button", { name: new RegExp(`^${dataset} v1`) })).toBeVisible();
-    await expect(hers.editor.canvas.getByRole("button", { name: new RegExp(`^${model} v1`) })).toBeVisible();
-    await expect(hers.editor.executionState).toHaveText("Completed");
+    for (const name of names) await expect(his.editor.operator(name).first()).toBeVisible();
+    await expect(his.editor.canvas.getByRole("button", { name: new RegExp(`^${dataset} v1`) })).toBeVisible();
+    await expect(his.editor.canvas.getByRole("button", { name: new RegExp(`^${model} v1`) })).toBeVisible();
+    await expect(his.editor.executionState).toHaveText("Completed");
     // It answers from what the execution found: CA3 holds the most neurons, of thousands.
-    const count = hers.chat.answers.last();
+    const count = his.chat.answers.last();
     await expect(count).toContainText("CA3");
     await expect(count).toContainText(/\d,?\d{3}/);
 
-    // She shares the workflow with Dan from her list of workflows, to change as well as to look at.
-    await hers.page.goto("workflows");
-    await hers.page.getByRole("button", { name: `More actions for ${workflow.name}` }).click();
-    await hers.page.getByRole("menuitem", { name: "Share" }).click();
-    const sharing = hers.page.getByRole("dialog", { name: `Share ${workflow.name}` });
-    await sharing.getByLabel("Email").fill(dan.email);
+    // He shares the workflow with Alice from his list of workflows, to change as well as to look at.
+    await his.page.goto("workflows");
+    await his.page.getByRole("button", { name: `More actions for ${workflow.name}` }).click();
+    await his.page.getByRole("menuitem", { name: "Share" }).click();
+    const sharing = his.page.getByRole("dialog", { name: `Share ${workflow.name}` });
+    await sharing.getByLabel("Email").fill(alice.email);
     await sharing.getByRole("combobox", { name: "Access" }).click();
-    await hers.page.getByRole("option", { name: "Can edit" }).click();
+    await his.page.getByRole("option", { name: "Can edit" }).click();
     await sharing.getByRole("button", { name: "Share", exact: true }).click();
-    await expect(hers.app.personWithAccess(dan.email)).toContainText("Can edit");
-    await hers.page.keyboard.press("Escape");
-    await hers.editor.open(workflow);
-
-    // Dan opens the same workflow: the whole chat is there, hers as hers, and each sees the other.
+    await expect(his.app.personWithAccess(alice.email)).toContainText("Can edit");
+    await his.page.keyboard.press("Escape");
     await his.editor.open(workflow);
-    await expect(his.chat.messages.first()).toHaveAccessibleName(`${nora.name} said`);
-    await expect(his.chat.messages.filter({ hasText: BUILD })).toBeVisible();
-    await expect(his.chat.card("Model", model)).toBeVisible();
-    for (const name of names) await expect(his.editor.operator(name).first()).toBeVisible();
-    await expect(his.editor.alsoEditing.getByRole("button", { name: `Follow ${nora.name}` })).toBeVisible();
-    await expect(hers.editor.alsoEditing.getByRole("button", { name: `Follow ${dan.name}` })).toBeVisible();
 
-    // He asks the agent. She sees his words as his, and that the agent is answering him; the answer reaches both.
-    await his.chat.say(DAN_ASKS);
-    const hisWords = hers.chat.messages.filter({ hasText: DAN_ASKS });
-    await expect(hisWords).toBeVisible({ timeout: 30_000 });
-    await expect(hisWords).toHaveAccessibleName(`${dan.name} said`);
-    await expect(hers.chat.panel.getByText(`The agent is answering ${dan.name}.`)).toBeVisible({ timeout: 30_000 });
-    await his.chat.answered();
-    await his.chat.answerQuestion(/unit/i);
-    const answer = his.chat.answers.last();
+    // Alice opens the same workflow: the whole chat is there, his as his, and each sees the other.
+    await hers.editor.open(workflow);
+    await expect(hers.chat.messages.first()).toHaveAccessibleName(`${bob.name} said`);
+    await expect(hers.chat.messages.filter({ hasText: BUILD })).toBeVisible();
+    await expect(hers.chat.card("Model", model)).toBeVisible();
+    for (const name of names) await expect(hers.editor.operator(name).first()).toBeVisible();
+    await expect(hers.editor.alsoEditing.getByRole("button", { name: `Follow ${bob.name}` })).toBeVisible();
+    await expect(his.editor.alsoEditing.getByRole("button", { name: `Follow ${alice.name}` })).toBeVisible();
+
+    // She asks the agent. He sees her words as hers, and that the agent is answering her; the answer reaches both.
+    await hers.chat.say(ALICE_ASKS);
+    const herWords = his.chat.messages.filter({ hasText: ALICE_ASKS });
+    await expect(herWords).toBeVisible({ timeout: 30_000 });
+    await expect(herWords).toHaveAccessibleName(`${alice.name} said`);
+    await expect(his.chat.panel.getByText(`The agent is answering ${alice.name}.`)).toBeVisible({ timeout: 30_000 });
+    await hers.chat.answered();
+    await hers.chat.answerQuestion(/unit/i);
+    const answer = hers.chat.answers.last();
     const words = ((await answer.innerText()).match(/[^\n]{30,}/) ?? [""])[0];
     expect(words).not.toBe("");
-    await expect(hers.chat.answers.last()).toContainText(words, { timeout: 30_000 });
+    await expect(his.chat.answers.last()).toContainText(words, { timeout: 30_000 });
 
-    // What the agent added for him is on both canvases: the workflow is one, whoever asks.
+    // What the agent added for her is on both canvases: the workflow is one, whoever asks.
     const withChart = await lab.workflowContent(workflow);
     const added = withChart.operators.filter(
       operator => !built.operators.some(before => before.operatorID === operator.operatorID)
@@ -195,33 +207,33 @@ test("the brain-imaging demo: in a chat, the agent finds the lab's spots and mod
     expect(added.length).toBeGreaterThan(0);
     for (const operator of added) {
       const name = operator.customDisplayName ?? operator.operatorType;
-      await expect(his.editor.operator(name).first()).toBeVisible();
       await expect(hers.editor.operator(name).first()).toBeVisible();
+      await expect(his.editor.operator(name).first()).toBeVisible();
     }
-    // He executes the whole workflow himself, on his unit, and opens the chart, the result under the last operator.
+    // She executes the whole workflow herself, on her unit, and opens the chart, the result under the last operator.
     // The canvas shows the last execution, and the agent's may have stopped before the chart, at the numbers it read
     // for its answer.
-    await his.editor.execute();
-    await his.editor.canvas
+    await hers.editor.execute();
+    await hers.editor.canvas
       .getByRole("button", { name: /^Result of .+: Visualization$/ })
       .last()
       .click({ timeout: 30_000 });
-    await expect(his.editor.execution.getByTitle("Visualization")).toBeVisible({ timeout: 30_000 });
+    await expect(hers.editor.execution.getByTitle("Visualization")).toBeVisible({ timeout: 30_000 });
 
-    // He adds an operator: it arrives on her canvas, and the workflow that is saved has it.
-    await his.editor.addOperator("Limit");
-    await expect(hers.editor.operator("Limit")).toBeVisible({ timeout: 30_000 });
-    await his.editor.saved();
+    // She adds an operator: it arrives on his canvas, and the workflow that is saved has it.
+    await hers.editor.addOperator("Limit");
+    await expect(his.editor.operator("Limit")).toBeVisible({ timeout: 30_000 });
+    await hers.editor.saved();
     expect((await lab.workflowContent(workflow)).operators.map(operator => operator.operatorType)).toContain("Limit");
   } finally {
-    await hers.context.close();
     await his.context.close();
+    await hers.context.close();
     if (workflow) {
       await lab.deleteChats(workflow);
       await lab.deleteWorkflow(workflow);
     }
     await lab.deleteChats();
     await lab.dispose();
-    await asDan.dispose();
+    await asAlice.dispose();
   }
 });

@@ -51,6 +51,8 @@ locals {
     "texera-workflow-execution-coordinator",
     "texera-agent-service",
     "texera-result-service",
+    "texera-resource-catalog-service",
+    "texera-mcp-service",
     "texera-react-frontend",
     "texera-shared-editing-service",
     "texera-bio-mcp-service",

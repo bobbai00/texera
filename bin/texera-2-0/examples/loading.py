@@ -24,6 +24,14 @@ files of the version. A name in Texera is letters, digits, "_" and "-", so a car
 of anything else as one "-". A model's framework and format are the card's where the File Service knows them, and
 "other" where it does not.
 
+Each file of the example's workflows/ folder becomes a workflow of the owner's, which the reader may open. It holds
+the workflow's name, description and content, in which a dataset's or a model's file is written as
+{{dataset:<name>/<file>}} or {{model:<name>/<file>}}: it is loaded with the path of that file in the owner's newest
+version.
+
+People sign in with the passwords their example gives them, or, on a deployment others can reach, with passwords of
+its own: TEXERA_<LOGIN>_PASSWORD, such as TEXERA_BOB_PASSWORD (bin/texera-2-0/aws/deploy.sh demo makes them).
+
 Only the standard library is used.
 """
 
@@ -32,6 +40,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import pathlib
 import re
 import urllib.error
@@ -311,7 +320,7 @@ def arguments(description: str, data: pathlib.Path, owner: str) -> argparse.Argu
     parser.add_argument(
         "--replace",
         action="store_true",
-        help=f"make {owner}'s datasets and models of these names again, rather than leave them as they are",
+        help=f"make {owner}'s datasets, models and workflows of these names again, rather than leave them as they are",
     )
     return parser
 
@@ -324,6 +333,9 @@ def load_team(args: argparse.Namespace, people: dict, owner: str, reader: str) -
     admin = sign_in(gw, args.admin_user, args.admin_password)
     if admin is not None and admin.claims["role"] != "ADMIN":
         admin = None
+    # A deployment others can reach gives the people passwords of its own, which are not in the example's file.
+    for login, who in people.items():
+        who["password"] = os.environ.get(f"TEXERA_{login.upper()}_PASSWORD") or who["password"]
     print("== people" + ("" if admin else f" (no administrator signed in as {args.admin_user})"))
     team = {login: person(gw, admin, login, who) for login, who in people.items()}
     outcomes = []
@@ -333,3 +345,48 @@ def load_team(args: argparse.Namespace, people: dict, owner: str, reader: str) -
         for folder in folders(data / plural):
             outcomes.append(load(team[owner], kind, folder, mine, (reader, team[reader].claims["email"]), args.replace))
     return team, outcomes
+
+
+def newest_path(api: Api, mine: dict, kind: str, name: str, file: str) -> str:
+    """The path of a file in the newest version of a dataset or model of the owner's."""
+    if name not in mine[kind]:
+        raise Failure(f"a workflow reads the {kind} {name}, which its owner does not have")
+    found = mine[kind][name]
+    versions = api.must("GET", f"/{kind}/{found[kind][ID[kind]]}/version/list")
+    newest = max(versions, key=lambda version: version["creationTime"])["name"]
+    return f"/{kind}/{found['ownerEmail']}/{name}/{newest}/{file}"
+
+
+def load_workflows(team: dict, owner: str, reader: str, folder: pathlib.Path, replace: bool) -> list:
+    """Makes the workflow of each file of the folder as the owner's, unless the owner has one of its name, and lets
+    the reader open it. What was done with each."""
+    api = team[owner]
+    files = sorted(folder.glob("*.json")) if folder.is_dir() else []
+    print(f"== workflows, {owner}'s; {reader} may open each" + ("" if files else ": none"))
+    mine = {kind: owned(api, kind) for kind in ("dataset", "model")}
+    existing = {answer["workflow"]["name"]: answer["workflow"] for answer in api.must("GET", "/workflow/list") if answer["isOwner"]}
+    email = team[reader].claims["email"]
+    outcomes = []
+    for file in files:
+        template = json.loads(file.read_text())
+        name = template["name"]
+        found = existing.get(name)
+        if found and not replace:
+            let = share(api, "workflow", found["wid"], email)
+            print(f"   {name}: there" + (f"; {reader} may open it now" if let else ""))
+            outcomes.append("there")
+            continue
+        if found:
+            api.must("POST", "/workflow/delete", json_body={"wids": [found["wid"]]})
+        content = re.sub(
+            r"\{\{(dataset|model):([^/}]+)/([^}]+)\}\}",
+            lambda match: newest_path(api, mine, match[1], match[2], match[3]),
+            json.dumps(template["content"]),
+        )
+        made = api.must("POST", "/workflow/create", json_body={"name": name, "content": content})["workflow"]
+        if template.get("description"):
+            api.must("POST", "/workflow/update/description", json_body={"wid": made["wid"], "description": template["description"]})
+        share(api, "workflow", made["wid"], email)
+        print(f"   {name}: {'made again' if found else 'made'}, {len(template['content']['operators'])} operators")
+        outcomes.append("made")
+    return outcomes

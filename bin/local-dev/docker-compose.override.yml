@@ -70,6 +70,8 @@ services:
       - "agent-service:${HOST_LAN_IP}"
       - "notebook-migration-service:${HOST_LAN_IP}"
       - "result-service:${HOST_LAN_IP}"
+      - "resource-catalog-service:${HOST_LAN_IP}"
+      - "mcp-service:${HOST_LAN_IP}"
 
   # The default compose file points TEXERA_ORIGIN at the gateway's origin (:8080), but
   # the Angular dev server serves the app here, on :4200 (local-dev's gateway carries only

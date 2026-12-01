@@ -20,7 +20,8 @@
 # cluster for a load balancer whose name the cluster picks and changes when the Service is made again.
 #
 # This file gives the gateway a Service of a fixed name, gateway-svc, which the agent service reaches
-# datasets, models and computing units through as the user. With gatewayNodePort on, that Service is
+# datasets, models, computing units and the unified resource API through as the user, and the Texera MCP
+# Server every part of the API it gives as tools. With gatewayNodePort on, that Service is
 # also on one port of every node, for a load balancer made outside the cluster to send to, whose name is
 # then the deployment's to keep; and the proxy's own Service stays inside the cluster.
 apiVersion: gateway.envoyproxy.io/v1alpha1

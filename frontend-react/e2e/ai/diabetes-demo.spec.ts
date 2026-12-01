@@ -46,8 +46,19 @@ test.setTimeout(2_400_000);
 // One story after the other: both are Alice's, and execute on her one computing unit.
 test.describe.configure({ mode: "default" });
 
-const alice = { username: "alice", password: "alice-password", name: "Alice Liddell", email: "alice@example.com" };
-const bob = { username: "bob", password: "bob-password", name: "Bob Builder", email: "bob@example.com" };
+// On a deployment others can reach, they have passwords of its own (bin/texera-2-0/aws/deploy.sh demo).
+const alice = {
+  username: "alice",
+  password: process.env.TEXERA_ALICE_PASSWORD ?? "alice-password",
+  name: "Alice Liddell",
+  email: "alice@example.com",
+};
+const bob = {
+  username: "bob",
+  password: process.env.TEXERA_BOB_PASSWORD ?? "bob-password",
+  name: "Bob Builder",
+  email: "bob@example.com",
+};
 const model = "Undiagnosed-diabetes-risk";
 const dataset = "NHANES-2017-18-metabolic-panel";
 

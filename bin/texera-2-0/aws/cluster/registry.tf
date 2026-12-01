@@ -15,8 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# One ECR repository per image of the stack. deploy.sh builds and pushes them, tagged with the
-# commit; the nodes pull with their role. The last ten builds are kept.
+# One ECR repository per image of the stack (local.images, in main.tf). bin/texera-2-0/build-images.sh
+# builds the images and deploy.sh pushes them, under the tag they were built with; the nodes pull with
+# their role. The last ten builds are kept.
 resource "aws_ecr_repository" "image" {
   for_each             = toset(local.images)
   name                 = "texera/${each.key}"

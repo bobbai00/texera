@@ -20,7 +20,9 @@
 #
 #   bin/texera-2-0/aws/deploy.sh cluster               # the AWS side (cluster/): network, EKS, registry, buckets, load balancer, name
 #   bin/texera-2-0/aws/deploy.sh images <reg>/<tag>    # the images of that name in the local Docker, pushed to the registry
+#                                                      # (bin/texera-2-0/build-images.sh <reg>/<tag> builds them)
 #   bin/texera-2-0/aws/deploy.sh install [flags]       # the chart with the Texera 2.0 layer (../k8s), on the cluster
+#   bin/texera-2-0/aws/deploy.sh demo [brain] [diab.]  # the two demos of ../examples, as bob and alice
 #   bin/texera-2-0/aws/deploy.sh password              # the administrator's password (the login name is texera)
 #   bin/texera-2-0/aws/deploy.sh status                # pods, services, volumes
 #   bin/texera-2-0/aws/deploy.sh kubectl ...           # kubectl in the deployment's namespace
@@ -89,6 +91,8 @@ values() {
         exampleDataLoader: {enabled: false},
         # The load balancer of cluster/ingress.tf sends to this port of the nodes.
         gatewayNodePort: {enabled: true, port: $o.gateway_node_port.value},
+        # TLS ends at that load balancer, so the address sends people on to the React app with https.
+        reactFrontend: {rootScheme: "https"},
         # The object store is S3, with the keys of cluster/storage.tf.
         rustfs: {enabled: false, persistence: {enabled: false}},
         storage: {s3: {
@@ -128,7 +132,7 @@ value_flags() {
 images() {
   need docker; need aws
   local from=${1:?"usage: deploy.sh images <registry>/<tag>, as the local Docker names the images"}
-  local registry=${from%/*} tag=${from##*/} rendered wanted name
+  local registry=${from%/*} tag=${from##*/} rendered wanted name repositories missing=""
   load
   values "$tag"
   rendered=$(mktemp)
@@ -136,10 +140,23 @@ images() {
   RENDER=$rendered "$HERE/../k8s/install.sh" $(value_flags) >/dev/null
   wanted=$(grep -oE "$REGISTRY/[a-z0-9-]+:$tag" "$rendered" | sort -u)
   rm -f "$rendered"
+  # Before the first push: every image the chart names is in the local Docker (../build-images.sh builds
+  # them), and has its repository. A repository that joined cluster/'s list after the last `cluster` is
+  # made by the next one.
+  for image in $wanted; do
+    name=${image#"$REGISTRY"/}
+    docker image inspect "$registry/$name" >/dev/null 2>&1 || missing="$missing $registry/$name"
+  done
+  [ -z "$missing" ] || { echo "deploy.sh: the local Docker has no image:$missing (bin/texera-2-0/build-images.sh $from builds them)" >&2; exit 1; }
+  repositories=$(aws ecr describe-repositories --region "$REGION" --query 'repositories[].repositoryName' --output text | tr '\t' '\n')
+  for image in $wanted; do
+    name=${image#"$REGISTRY"/}
+    grep -qxF "${REGISTRY#*/}/${name%:*}" <<<"$repositories" || missing="$missing ${name%:*}"
+  done
+  [ -z "$missing" ] || { echo "deploy.sh: the registry has no repository for:$missing ($0 cluster makes it)" >&2; exit 1; }
   aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "${REGISTRY%%/*}" >/dev/null
   for image in $wanted; do
     name=${image#"$REGISTRY"/}
-    docker image inspect "$registry/$name" >/dev/null 2>&1 || { echo "deploy.sh: the local Docker has no image $registry/$name" >&2; exit 1; }
     echo "== pushing $name"
     docker tag "$registry/$name" "$image"
     docker push -q "$image" >/dev/null
@@ -173,11 +190,41 @@ EOF
   echo "== waiting for every service to be ready"
   # shellcheck disable=SC2046 # one word for each Deployment
   kube wait --for=condition=Available --timeout=20m $(kube get deployment -o name | grep -v python-language-server) >/dev/null
-  echo "== up: $PUBLIC/alpha/   (the administrator: texera, with the password of \`$0 password\`)"
+  echo "== up: $PUBLIC/   (the administrator: texera, with the password of \`$0 password\`)"
+}
+
+# The two demos (../examples), each as its prepare.py wrote it: the brain-imaging lab's, loaded as bob with alice on
+# his team, from the first folder given (by default ~/texera-brain-imaging); and the diabetes team's, as alice with
+# bob, from the second (by default ~/texera-diabetes), when it is there. A deployment others can reach gives the two
+# passwords of its own, not the READMEs': made here once, and kept in .build/demo-passwords.json for whoever shows
+# the demo.
+demo() {
+  need jq; need openssl; need python3
+  load
+  local brain=${1:-$HOME/texera-brain-imaging} diabetes=${2:-$HOME/texera-diabetes} passwords=$BUILD/demo-passwords.json
+  [ -d "$brain/datasets" ] || { echo "deploy.sh: no demo in $brain: run examples/brain-imaging/prepare.py --out $brain first" >&2; exit 1; }
+  if [ ! -f "$passwords" ]; then
+    mkdir -p "$BUILD"
+    (umask 077 && jq -n --arg bob "$(openssl rand -hex 8)" --arg alice "$(openssl rand -hex 8)" \
+      '{bob: $bob, alice: $alice}' >"$passwords")
+  fi
+  local administrator
+  administrator=$(out .app_secrets.value.administrator)
+  export TEXERA_BOB_PASSWORD TEXERA_ALICE_PASSWORD
+  TEXERA_BOB_PASSWORD=$(jq -r .bob "$passwords")
+  TEXERA_ALICE_PASSWORD=$(jq -r .alice "$passwords")
+  python3 "$ROOT/bin/texera-2-0/examples/brain-imaging/load.py" --data "$brain" --gw "$PUBLIC" --admin-password "$administrator"
+  if [ -d "$diabetes/datasets" ]; then
+    python3 "$ROOT/bin/texera-2-0/examples/diabetes/load.py" --data "$diabetes" --gw "$PUBLIC" --admin-password "$administrator"
+  else
+    echo "== no diabetes team in $diabetes (examples/diabetes/prepare.py --out $diabetes makes it): left out"
+  fi
+  echo "== bob and alice sign in at $PUBLIC/ with the passwords in $passwords"
 }
 
 case "${1:-}" in
   cluster) cluster ;;
+  demo) shift; demo "$@" ;;
   images) shift; images "$@" ;;
   install) shift; install "$@" ;;
   password) load; out .app_secrets.value.administrator ;;
@@ -188,5 +235,5 @@ case "${1:-}" in
     helm --kube-context "$CLUSTER" -n "$NAMESPACE" uninstall texera || true
     tf destroy -input=false -auto-approve
     ;;
-  *) echo "usage: $0 cluster | images <registry>/<tag> | install [value flags] | password | status | kubectl ... | destroy" >&2; exit 2 ;;
+  *) echo "usage: $0 cluster | images <registry>/<tag> | install [value flags] | demo [brain data] [diabetes data] | password | status | kubectl ... | destroy" >&2; exit 2 ;;
 esac

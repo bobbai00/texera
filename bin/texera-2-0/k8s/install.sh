@@ -95,3 +95,9 @@ fi
 echo "== installing release $RELEASE into namespace $NAMESPACE of $(kubectl config current-context)"
 # shellcheck disable=SC2086 # HELM_ARGS is a list of flags
 helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" --create-namespace "${values[@]}" ${HELM_ARGS:-}
+
+# The model proxy reads the provider keys (litellm.providerApiKeys) from a Secret when it starts, and the chart does not
+# restart it when they change: it is restarted here, so that a key given to this install is the one it uses.
+if kubectl -n "$NAMESPACE" get deployment "$RELEASE-litellm" >/dev/null 2>&1; then
+  kubectl -n "$NAMESPACE" rollout restart deployment "$RELEASE-litellm" >/dev/null
+fi

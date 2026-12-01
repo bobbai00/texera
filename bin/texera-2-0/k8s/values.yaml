@@ -16,13 +16,19 @@
 # under the License.
 
 # What Texera 2.0 adds to the chart in bin/k8s, which install.sh lays over it: the React app, the shared
-# editing service its editor works in, the result service, and the Bio MCP service whose tools the agent
-# has. The templates beside this file read the chart's own values too (texera.imageRegistry,
-# texera.imageTag, texeraImages.pullPolicy, texeraEnvVars), so one registry and one tag name every image.
+# editing service its editor works in, the result service, the Resource Catalog Service, the Texera MCP
+# Server, and the Bio MCP service whose tools the agent has too. The templates beside this file read the
+# chart's own values too (texera.imageRegistry, texera.imageTag, texeraImages.pullPolicy, texeraEnvVars),
+# so one registry and one tag name every image.
 
-# The React app, served at /alpha/ (frontend-react/Dockerfile).
+# The React app, served at /alpha/ (frontend-react/Dockerfile). With atRoot, the address itself (/) sends people
+# there; the Angular app keeps its own paths. Off, / is the Angular app's, as the chart has it.
 reactFrontend:
   enabled: true
+  atRoot: true
+  # The scheme / sends people on with: https where TLS ends before the gateway, as at a cloud's load balancer, which
+  # the gateway sees as http. Empty keeps the scheme the request came with.
+  rootScheme: ""
   numOfPods: 1
   imageName: texera-react-frontend
 
@@ -38,6 +44,21 @@ resultService:
   numOfPods: 1
   imageName: texera-result-service
 
+# Answers the unified resource API, /api/v1 (resource-catalog-service/): what every kind of resource
+# shares, and conversations. It keeps them in the chart's Postgres.
+resourceCatalogService:
+  enabled: true
+  numOfPods: 1
+  imageName: texera-resource-catalog-service
+
+# Texera's API as tools for an MCP client (mcp-service/): the agent's own, and at /api/mcp those of a client
+# a user connects. It calls the API through the gateway as whoever called it, and keeps nothing between
+# requests.
+mcpService:
+  enabled: true
+  numOfPods: 1
+  imageName: texera-mcp-service
+
 # Biomedical tools for the agent over MCP (bio-mcp-service/). It asks the sources it searches over the
 # internet.
 bioMcpService:
@@ -45,15 +66,18 @@ bioMcpService:
   imageName: texera-bio-mcp-service
 
 # What the agent service is told besides the chart's settings. It finds datasets, models and computing
-# units as the user through the gateway (templates/gateway.yaml), and reads the start of a file from the
-# File Service. It edits a workflow in its room on the shared editing service, and has the Bio MCP
-# service's tools: leave out the one of these two whose service is off.
+# units, and calls the unified resource API (/api/v1), as the user through the gateway
+# (templates/gateway.yaml), and reads the start of a file from the File Service. Its agents' tools are at
+# the Texera MCP Server. It edits a workflow in its room on the shared editing service, and has the Bio MCP
+# service's tools too: leave out the one of these three whose service is off.
 agentService:
   extraEnv:
     - name: TEXERA_GATEWAY_ENDPOINT
       value: http://gateway-svc
     - name: FILE_SERVICE_ENDPOINT
       value: http://file-service-svc:9092
+    - name: TEXERA_MCP_ENDPOINT
+      value: http://mcp-service-svc:9099/mcp
     - name: SHARED_EDITING_ENDPOINT
       value: http://shared-editing-service-svc:1235
     - name: AGENT_MCP_SERVERS

@@ -79,6 +79,8 @@ services:
       start_period: 20s
   dashboard-service: { container_name: texera-react-dashboard-service }
   result-service: { container_name: texera-react-result-service }
+  # The unified resource API, /api/v1, which single-node's gateway routes to it.
+  resource-catalog-service: { container_name: texera-react-resource-catalog-service }
   gateway:
     container_name: texera-react-gateway
     # Reached through `front`, never from the host.
@@ -93,6 +95,8 @@ services:
       - access-control-service
       - workflow-computing-unit-managing-service
       - result-service
+      - resource-catalog-service
+      - mcp-service
       - agent-service
       - litellm
       - notebook-migration-service
@@ -124,6 +128,8 @@ services:
   # through the Dashboard Service and waits for them on the unit, which the published image does not. It edits a
   # workflow in its room on the shared editing service, where whoever has the workflow open sees each change.
   # It also has the tools of the Bio MCP service, to say what is published on what it finds.
+  # Where the Texera MCP Server and the gateway are, it is told as in single-node, by bin/single-node/.env
+  # (TEXERA_MCP_ENDPOINT, TEXERA_GATEWAY_ENDPOINT).
   agent-service:
     container_name: texera-react-agent-service
     image: texera-react-agent-service
@@ -131,6 +137,12 @@ services:
     environment:
       SHARED_EDITING_ENDPOINT: "http://shared-editing-service:1235"
       AGENT_MCP_SERVERS: '{"biomcp": {"url": "http://bio-mcp-service:23010/bio-mcp"}}'
+  # The Texera MCP Server (mcp-service/), built from the checkout as the agent service is. The agent service reaches
+  # it directly, and an MCP client of a user's own through the front and the gateway, at /api/mcp.
+  mcp-service:
+    container_name: texera-react-mcp-service
+    image: texera-react-mcp-service
+    build: { context: ../.., dockerfile: mcp-service/Dockerfile }
   # Biomedical tools for the agent over MCP, such as a search of PubMed (bio-mcp-service/). It asks the sources it
   # searches over the internet, so an answer that cites the literature needs the stack to be online.
   bio-mcp-service:

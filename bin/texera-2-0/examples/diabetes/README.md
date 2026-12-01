@@ -40,6 +40,7 @@ What the team has, as `prepare.py` makes it and `load.py` loads it:
 | 12 datasets | The Pima diabetes cohort (614 women), NHANES 2017-18 metabolic panel (5,265 US adults), hospital diabetes encounters (101,766), CDC health indicators, early-stage symptoms, retinopathy features, diabetes progression, adolescent CGM readings, chronic kidney disease patients, a hepatitis C panel, a biliary cirrhosis trial, and beta-cell gene expression |
 | 9 fitted models | scikit-learn pipelines saved with joblib, each with a README and a `contract.json` that names the columns it reads and adds: diabetes onset risk (AUC 0.847), undiagnosed diabetes risk (0.722), 30-day readmission risk (0.663), and six more |
 | 6 published equations | CKD-EPI eGFR, kidney failure risk, FIB-4, HOMA, Fatty Liver Index and the Mayo PBC score, each as a Python file |
+| 15 workflows | The prototype's, rebuilt as Texera's (`workflows/`): each reads one of the datasets and sums it up, such as the onset rate by pregnancies or readmission by HbA1c result; five apply a published equation first, which a Python UDF reads from its model's file |
 | A file to bring | `uploads/screening_cohort.csv`: 154 women the onset-risk model never saw. It is not loaded: the demo attaches it |
 
 Names in Texera have letters, digits, `-` and `_` only, so "Pima diabetes cohort" is `Pima-diabetes-cohort`.
@@ -140,8 +141,9 @@ ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
    turns it on (`COMPUTING_UNIT_SHARING_ENABLED`). On single-node every unit is the deployment's one engine, so there
    are no sizes to pick.
 6. **Chats are kept in memory** by the Agent Service, and are gone when it restarts.
-7. **Left out:** the project and its brand, the team's own operators and its fifteen workflows, and `verify.py`,
-   `clean.py` and `scenario.py`.
+7. **Left out:** the project and its brand, the team's own operators, and `verify.py`, `clean.py` and `scenario.py`.
+   The fifteen workflows are Texera's here: the one that used the team's CGM operator counts and averages the
+   readings with Aggregate instead.
 
 ## Sources
 

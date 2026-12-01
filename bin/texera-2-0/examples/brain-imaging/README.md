@@ -32,13 +32,14 @@ agent on one workflow. It follows the use case of Ding et al.,
 2. **The catch.** A scan of the brain found 21,715 bright spots, and most of them are not neurons: glowing dust,
    stretches of blood vessel, the seams between the microscope's tiles, the edge of the tissue. The lab's model tells
    the neurons apart, from each spot's size, shape and colour.
-3. **The story.** Nora, a neuroscientist, asks the agent what the lab has, picks the spots and the model, and asks how
-   many neurons there are and where. The agent builds the workflow that answers it, on the canvas. Dan, a data
-   scientist, joins her in the same workflow and the same chat, and asks for a chart.
+3. **The story.** Bob asks the agent which models and data are related to brain imaging. The agent searches for them,
+   Bob picks the spots and the model, and asks how many neurons there are and where. The agent builds the workflow
+   that answers it, on the canvas. Bob shares it with Alice, who joins him in the same workflow and the same chat, and
+   asks for a chart.
 
 ## What the lab has
 
-As `prepare.py` makes it and `load.py` loads it, all of it Nora's, and Dan may read it:
+As `prepare.py` makes it and `load.py` loads it, all of it Bob's, and Alice may read it:
 
 | Kind | Name | What it is |
 | --- | --- | --- |
@@ -48,6 +49,10 @@ As `prepare.py` makes it and `load.py` loads it, all of it Nora's, and Dan may r
 | A file to bring | `uploads/another_brain_spots.csv` | The spots of one more brain. It is not loaded: someone can bring it to the chat |
 
 Names in Texera have letters, digits, `-` and `_` only, so "Mouse brain spots" is `Mouse-brain-spots`.
+
+The lab has three saved workflows too (`workflows/`), none of which counts the neurons of the brain the demo asks
+about: **Spots by brain region** (every spot, neurons and junk together), **Checked spots by kind**, and **Neuron
+finder on the checked spots** (how often the model agrees with the person who checked them).
 
 ## What is real, and what is simulated
 
@@ -89,18 +94,21 @@ needs only the standard library, and it is safe to run twice.
 python3 load.py --data ~/texera-brain-imaging --gw http://127.0.0.1:18080
 ```
 
-`load.py` registers nora and dan (passwords `nora-password` and `dan-password`), lets them in as the administrator
-where the deployment is invite-only, makes each dataset and the model with all its files in one version, gives dan
-read access to each, and gives each of the two a computing unit and a warehouse where the deployment has them to give.
+`load.py` registers bob and alice (passwords `bob-password` and `alice-password`), lets them in as the administrator
+where the deployment is invite-only, makes each dataset and the model with all its files in one version, gives alice
+read access to each, and gives each of the two a computing unit and a warehouse where the deployment has them to give:
+the one engine on a single-node stack, a pod of the smallest size on Kubernetes. They are the people of the diabetes
+demo too: on a stack with both, each also reads the other's data and models, and the agent's search tells them apart.
 
 The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set.
 
 ## The demo
 
-### Part 1: ask, pick, build (Nora)
+### Part 1: ask, pick, build (Bob)
 
-1. Sign in to the React app as nora (`http://127.0.0.1:18080/alpha/`). The app opens on a chat with the agent.
-2. Ask: *"What data and models do we have?"* The two datasets and the model come back as cards.
+1. Sign in to the React app as bob (`http://127.0.0.1:18080/alpha/`). The app opens on a chat with the agent.
+2. Ask: *"Which models and data are related to brain imaging?"* The agent searches the datasets and the models Bob may
+   read, and the ones it finds come back as cards: Mouse-brain-spots, Checked-spots and Neuron-finder.
 3. Press **+** on **Mouse-brain-spots** and on **Neuron-finder**: each card is marked and stands above the message box.
    Ask: *"Use this model to find the real neurons among these spots. How many are there, and which brain region has
    the most?"*
@@ -110,24 +118,24 @@ The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set.
 5. It answers: 5,909 of the 21,715 spots are neurons, and CA3, the next part of the hippocampus, has the most of them,
    3,075. Then come CA1 itself, with 1,852, and the subiculum, with 257.
 
-### Part 2: together (a second browser, signed in as dan)
+### Part 2: together (a second browser, signed in as alice)
 
-6. Nora opens **Workflows**, and in the workflow's menu chooses **Share**: dan's email, `dan@example.com`, with
+6. Bob opens **Workflows**, and in the workflow's menu chooses **Share**: alice's email, `alice@example.com`, with
    **Can edit**.
-7. Dan opens the workflow from his own list. The chat is there as Nora left it, her messages under her name, with the
+7. Alice opens the workflow from her own list. The chat is there as Bob left it, his messages under his name, with the
    cards. Each sees the other in the toolbar, and the other's pointer on the canvas.
-8. Dan asks: *"Show the ten regions with the most neurons as a bar chart."* Nora sees his words under his name, and
-   that the agent is answering him. The chart's operators arrive on both canvases, and the answer on both screens.
-9. Dan presses **Execute** to run the whole workflow himself, on his computing unit, and clicks **Visualization** under
-   the chart's operator to see the chart in the **Execution** panel. The canvas shows the last execution, and the
-   agent's last one may stop before the chart, at the numbers it reads for its answer.
-10. Dan adds an operator from the menu: it appears on Nora's canvas at once.
+8. Alice asks: *"Show the ten regions with the most neurons as a bar chart."* Bob sees her words under her name, and
+   that the agent is answering her. The chart's operators arrive on both canvases, and the answer on both screens.
+9. Alice presses **Execute** to run the whole workflow herself, on her computing unit, and clicks **Visualization**
+   under the chart's operator to see the chart in the **Execution** panel. The canvas shows the last execution, and
+   the agent's last one may stop before the chart, at the numbers it reads for its answer.
+10. Alice adds an operator from the menu: it appears on Bob's canvas at once.
 
 ### More to try
 
 In the start page's chat, press the paperclip and choose `~/texera-brain-imaging/uploads/another_brain_spots.csv`:
 *"Which of our models fits this file? Use it to count the neurons in each brain region."* The file becomes a dataset of
-Nora's. The agent picks `Neuron-finder`, finds 4,624 neurons among the 17,103 spots, and counts CA3 first, with 2,757.
+Bob's. The agent picks `Neuron-finder`, finds 4,624 neurons among the 17,103 spots, and counts CA3 first, with 2,757.
 
 ## Run it as a test
 

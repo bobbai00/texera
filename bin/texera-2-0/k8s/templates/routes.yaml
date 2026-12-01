@@ -18,7 +18,8 @@
 # The gateway's routes to the services this folder adds, as bin/single-node/envoy.yaml and the test
 # stack's front have them. A longer path outranks the chart's /api and / catch-alls, which stay as they
 # are.
-{{- if or .Values.resultService.enabled .Values.sharedEditingService.enabled .Values.reactFrontend.enabled }}
+{{- if or .Values.resultService.enabled .Values.resourceCatalogService.enabled .Values.mcpService.enabled
+  .Values.sharedEditingService.enabled .Values.reactFrontend.enabled }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -41,6 +42,37 @@ spec:
         - name: result-service-svc
           port: 9102
     {{- end }}
+    {{- if .Values.resourceCatalogService.enabled }}
+    # The unified resource API, which the chart's /api would otherwise hand to the Dashboard Service.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1
+      backendRefs:
+        - name: resource-catalog-service-svc
+          port: 9097
+    {{- end }}
+    {{- if .Values.mcpService.enabled }}
+    # The Texera MCP Server, whose endpoint is /mcp: /api/mcp is sent on as /mcp, and /api/mcp/<rest> as
+    # /mcp/<rest>. A tool call is one request, which lasts as long as the Texera API takes to answer it:
+    # Envoy's 15s default would end it, so it gets five minutes, a little over the 255 s the server itself
+    # waits.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/mcp
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /mcp
+      timeouts:
+        request: "300s"
+      backendRefs:
+        - name: mcp-service-svc
+          port: 9099
+    {{- end }}
     {{- if .Values.sharedEditingService.enabled }}
     # A room's websocket, open for as long as someone has the workflow open.
     - matches:
@@ -59,5 +91,23 @@ spec:
       backendRefs:
         - name: react-frontend-svc
           port: 8080
+    {{- if .Values.reactFrontend.atRoot }}
+    # The address itself opens the React app. An exact match outranks the chart's / catch-all, so the Angular app
+    # keeps every path of its own, such as /login and /user/workflow/<id>.
+    - matches:
+        - path:
+            type: Exact
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            {{- with .Values.reactFrontend.rootScheme }}
+            scheme: {{ . }}
+            {{- end }}
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /alpha/
+            statusCode: 302
+    {{- end }}
     {{- end }}
 {{- end }}
