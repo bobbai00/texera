@@ -27,15 +27,16 @@
 //   sender          the catalog's to say: it keeps a person's message as sent by whoever appended it.
 //   meta            what else is kept with a message: when it was sent, the step and the turn it is part of, what
 //                   the person picked to go with it (`references`), what its tools answered besides their words
-//                   (`outputs`), whether only the model reads it (`modelOnly`), and `exact`, below.
+//                   (`outputs`), and whether only the model reads it (`modelOnly`).
 //
-// The catalog keeps content as JSON in PostgreSQL's jsonb, which keeps what an object holds and not the order of its
-// keys, and takes no NUL character in a string. Both matter to what the model is sent. A provider's cache of one
-// request serves the next only where the two are the same to the letter, and the arguments of a tool call are sent
-// as JSON, key by key: read back in another order, they would be another request. So the JSON of a message that is
-// the model's or a tool's own making, the arguments of each call and what a tool answered as JSON, is also kept as
-// text, by the id of the call (`exact`), and read back from the text. And a string is kept without the NUL
-// characters the catalog would refuse the whole message for.
+// The catalog stores a message's content as it was sent and answers it so, with the keys of every object in the
+// order they came in. That is what lets a chat go on from the catalog: the content is given to it unchanged and
+// taken from it unchanged, so the model is sent again exactly what it was sent before, the arguments of its tool
+// calls key for key, and a provider's cache of the earlier request serves the next. Nothing here may change a
+// message's content on the way, in either direction.
+//
+// `meta` is kept another way, in which an object's keys come back in an order of the store's own. Nothing that is
+// read from it depends on that order: each value is read by its name.
 
 import type { ModelMessage } from "ai";
 import {
@@ -68,54 +69,9 @@ export function chatOf(conversation: Conversation): StoredChat | undefined {
   };
 }
 
-const isJson = (value: unknown): value is object => typeof value === "object" && value !== null;
-
-/**
- * The JSON in a message's content that is the model's or a tool's own making, as text, by the id of the call it is
- * of: the arguments of a tool call, and what a tool answered as JSON. Nothing for a message that holds none.
- */
-function exactOf({ content }: ModelMessage): Record<string, string> | undefined {
-  if (typeof content === "string") return undefined;
-  const exact: Record<string, string> = {};
-  for (const part of content) {
-    if (part.type === "tool-call" && isJson(part.input)) exact[part.toolCallId] = JSON.stringify(part.input);
-    if (part.type !== "tool-result") continue;
-    const { output } = part;
-    if ((output.type === "json" || output.type === "error-json") && isJson(output.value)) {
-      exact[part.toolCallId] = JSON.stringify(output.value);
-    }
-  }
-  return Object.keys(exact).length > 0 ? exact : undefined;
-}
-
-/** A message's content as it was sent, with each JSON that was also kept as text read back from the text. */
-function withExact(content: unknown, exact: unknown): unknown {
-  if (!Array.isArray(content) || !isJson(exact)) return content;
-  return content.map(part => {
-    const text = (exact as Record<string, unknown>)[part?.toolCallId];
-    if (typeof text !== "string") return part;
-    try {
-      if (part.type === "tool-call") return { ...part, input: JSON.parse(text) };
-      if (part.type === "tool-result") return { ...part, output: { ...part.output, value: JSON.parse(text) } };
-    } catch {
-      // Text that is no JSON was not kept here: the part is as the catalog has it.
-    }
-    return part;
-  });
-}
-
-/** A value as the catalog can keep it: every string in it without NUL characters. */
-function withoutNul<T>(value: T): T {
-  if (typeof value === "string") return value.replaceAll("\u0000", "") as T;
-  if (Array.isArray(value)) return value.map(withoutNul) as T;
-  if (!isJson(value)) return value;
-  return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, withoutNul(each)])) as T;
-}
-
 /** A kept message as the catalog takes it. Who sent it is not said: the catalog knows who appends. */
 export function toCatalog({ message, sentAt, step, turn, shown, modelOnly }: ChatMessage): NewMessage {
-  const exact = exactOf(message);
-  return withoutNul({
+  return {
     role: message.role,
     content: message.content,
     meta: {
@@ -125,9 +81,8 @@ export function toCatalog({ message, sentAt, step, turn, shown, modelOnly }: Cha
       ...(shown?.references?.length && { references: shown.references }),
       ...(shown?.outputs && Object.keys(shown.outputs).length > 0 && { outputs: shown.outputs }),
       ...(modelOnly && { modelOnly: true }),
-      ...(exact && { exact }),
     },
-  });
+  };
 }
 
 /**
@@ -143,7 +98,7 @@ export function fromCatalog(items: Message[]): ChatMessage[] {
     const outputs =
       typeof meta.outputs === "object" && meta.outputs !== null ? (meta.outputs as Record<string, unknown>) : undefined;
     kept.push({
-      message: { role, content: withExact(content, meta.exact) } as ModelMessage,
+      message: { role, content } as ModelMessage,
       ...(sender && { sender: { uid: sender.uid, name: sender.name } }),
       sentAt: typeof meta.sentAt === "number" ? meta.sentAt : Date.parse(creationTime),
       step: typeof meta.step === "string" ? meta.step : `message-${seq}`,

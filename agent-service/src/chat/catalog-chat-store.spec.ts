@@ -22,6 +22,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { Conversation, Message } from "../api/v1/gen";
+import { asRead } from "../agent/conversation";
 import { env } from "../config/env";
 import { StubCatalog, tokenOf } from "../testing/stub-catalog";
 import { catalogChatStore, chatOf, fromCatalog, toCatalog } from "./catalog-chat-store";
@@ -117,59 +118,29 @@ describe("a kept message, as the catalog takes it", () => {
     });
   });
 
-  test("keeps the arguments of a tool call, and what a tool answered as JSON, as text too, by the id of the call", () => {
-    // The order of an object's keys is part of what the model was sent, and JSON as the catalog keeps it has none.
-    expect(toCatalog(turn[1]).meta).toEqual({
-      sentAt: 1_700_000_000_100,
-      step: "s2",
-      turn: "t1",
-      exact: { c1: '{"query":"new","kind":"dataset"}', q1: '{"question":"Which?"}' },
-    });
+  test("gives the content as it is, whatever it holds: nothing of what the model was sent is changed on the way", () => {
+    // What a tool answered with a NUL character in it, as the start of a file may hold one.
     const answered: ChatMessage = {
       message: {
         role: "tool",
         content: [
-          {
-            type: "tool-result",
-            toolCallId: "c7",
-            toolName: "some_tool",
-            output: { type: "json", value: { rows: 3, columns: ["b", "a"] } },
-          },
+          { type: "tool-result", toolCallId: "c7", toolName: "read_file", output: { type: "text", value: "a\u0000b" } },
         ],
       },
       sentAt: 1,
       step: "s9",
       turn: "t9",
     };
-    expect(toCatalog(answered).meta!.exact).toEqual({ c7: '{"rows":3,"columns":["b","a"]}' });
-    // Words need none of it: a person's message, the agent's words, and a result that is text.
-    for (const message of [turn[0], turn[2], turn[4]]) expect("exact" in toCatalog(message).meta!).toBe(false);
-  });
 
-  test("keeps a string without the NUL characters the catalog would refuse the whole message for", () => {
-    const withNul: ChatMessage = {
-      message: {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "c1",
-            toolName: "read_file",
-            output: { type: "text", value: "a\u0000b\u0000" },
-          },
-        ],
-      },
-      sentAt: 1,
-      step: "s\u00001",
-      turn: "t1",
-      shown: { outputs: { c1: { text: "a\u0000b" } } },
-    };
-
-    const kept = toCatalog(withNul);
-
-    expect(JSON.stringify(kept)).not.toContain("\\u0000");
-    expect((kept.content as any)[0].output.value).toBe("ab");
-    expect(kept.meta).toMatchObject({ step: "s1", outputs: { c1: { text: "ab" } } });
+    for (const message of [...turn, answered]) {
+      // The very content, and so the same to the letter.
+      expect(toCatalog(message).content).toBe(message.message.content);
+    }
+    // The arguments of a call go in the order the model wrote them.
+    expect(JSON.stringify(toCatalog(turn[1]).content)).toContain('"input":{"query":"new","kind":"dataset"}');
+    // And nothing of the content is kept a second time, beside it.
+    expect(toCatalog(turn[1]).meta).toEqual({ sentAt: 1_700_000_000_100, step: "s2", turn: "t1" });
+    expect(toCatalog(answered).meta).toEqual({ sentAt: 1, step: "s9", turn: "t9" });
   });
 
   test("does not say who sent it: that is the catalog's to say, of whoever appends", () => {
@@ -231,67 +202,59 @@ describe("the catalog's message, as it is kept here", () => {
     ]);
   });
 
-  test("reads the arguments of a call back in the order the model wrote them, whatever order the catalog gives them in", () => {
-    const asked: ChatMessage = {
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "c1",
-            toolName: "add_operator",
-            input: { operatorType: "Limit", operatorId: "op2", properties: { limit: 1, a: { z: 1, b: 2 } } },
-          },
-        ],
-      },
-      sentAt: 1,
-      step: "s1",
-      turn: "t1",
-    };
-    const sent = toCatalog(asked);
-    // As jsonb gives it back: every object's keys by length, then by letter.
-    const reordered = {
-      ...sent,
-      content: [
-        {
-          type: "tool-call",
-          input: { operatorId: "op2", properties: { a: { b: 2, z: 1 }, limit: 1 }, operatorType: "Limit" },
-          toolName: "add_operator",
-          toolCallId: "c1",
-        },
-      ],
-    };
+  test("takes the content as the catalog gives it, key for key: it is what the model is sent again", () => {
+    const items = turn.map((message, at) => stored(at + 1, message));
 
-    const [kept] = fromCatalog([{ seq: 1, creationTime: "2026-11-30T10:00:00Z", ...reordered }]);
+    const kept = fromCatalog(items);
 
-    const [call] = kept.message.content as any[];
-    // The same to the letter as what the model wrote, which is what it is sent again.
-    expect(JSON.stringify(call.input)).toBe(
-      '{"operatorType":"Limit","operatorId":"op2","properties":{"limit":1,"a":{"z":1,"b":2}}}'
-    );
-    expect(JSON.stringify(call.input)).toBe(JSON.stringify((asked.message.content as any[])[0].input));
-    expect(kept).toEqual(asked);
+    // The very content the catalog answered, and so, as the catalog answers what it was sent, the same to the
+    // letter as what the model was sent before.
+    for (const [at, each] of kept.entries()) expect(each.message.content as unknown).toBe(items[at].content);
+    expect(JSON.stringify(kept.map(each => each.message))).toBe(JSON.stringify(turn.map(each => each.message)));
   });
 
-  test("takes a call as the catalog has it where its text is missing, or is none", () => {
-    const stored: Message[] = [
-      {
-        seq: 1,
-        role: "assistant",
-        content: [{ type: "tool-call", toolCallId: "c1", toolName: "get_workflow", input: { a: 1 } }],
-        creationTime: "2026-11-30T10:00:00Z",
-        meta: { exact: { c1: "{not json" } },
+  test("reads what is kept beside the content by name, in whatever order the catalog gives its keys", () => {
+    // As the catalog gives back what it keeps beside a message: every object's keys by length, then by letter.
+    const picked: Message = {
+      seq: 1,
+      role: "user",
+      content: "What data is there?",
+      sender: { uid: 3, name: "Alice", email: "alice@example.com" },
+      creationTime: "2026-11-30T10:00:00Z",
+      meta: {
+        step: "s1",
+        turn: "t1",
+        sentAt: 1_700_000_000_000,
+        references: [{ id: 5, kind: "dataset", name: "Cohort", ownerEmail: "alice@example.com" }],
       },
-      {
-        seq: 2,
-        role: "assistant",
-        content: [{ type: "tool-call", toolCallId: "c2", toolName: "get_workflow", input: { b: 2 } }],
-        creationTime: "2026-11-30T10:00:00Z",
-        meta: { exact: "nonsense" },
+    };
+    const answered: Message = {
+      seq: 3,
+      role: "tool",
+      content: turn[2].message.content,
+      creationTime: "2026-11-30T10:00:00Z",
+      meta: {
+        step: "s2",
+        turn: "t1",
+        sentAt: 1_700_000_000_100,
+        outputs: {
+          c1: {
+            text: found.text,
+            resources: [{ id: 5, kind: "dataset", name: "Cohort", ownerEmail: "alice@example.com" }],
+          },
+        },
       },
-    ];
+    };
 
-    expect(fromCatalog(stored).map(each => (each.message.content as any[])[0].input)).toEqual([{ a: 1 }, { b: 2 }]);
+    const [asked, results] = fromCatalog([picked, answered]);
+
+    expect(asked).toEqual(turn[0]);
+    expect(results).toEqual(turn[2]);
+    // What the model reads of a person's message is made from it by name: the same to the letter in any order.
+    expect(asRead(asked).content).toBe(asRead(turn[0]).content);
+    expect(asRead(asked).content).toBe(
+      "Alice: What data is there?\n\nPicked to go with this message:\n- dataset Cohort (id 5, owner: alice@example.com)"
+    );
   });
 
   test("leaves out a system message someone kept: the prompt is the agent's own, made at each turn", () => {
@@ -411,13 +374,19 @@ describe("the chat store that is the catalog", () => {
     // What an append answers is what was added, as it is kept: the catalog says who sent a person's message.
     expect(first).toEqual({ messages: [turn[0]], last: 1 });
     expect(rest).toEqual({ messages: turn.slice(1), last: 5 });
-    // The catalog gives an object's keys back in an order of its own, and holds the call's arguments so.
-    const atTheCatalog = catalog.conversations.get(id)!.messages[1].content as any[];
-    expect(JSON.stringify(atTheCatalog[1].input)).toBe('{"kind":"dataset","query":"new"}');
-    // The arguments of a call are read back as the model wrote them, to the letter.
-    const inputsOf = (message: ChatMessage) =>
-      (message.message.content as any[]).filter(part => part.type === "tool-call").map(part => part.input);
-    expect(JSON.stringify(inputsOf(rest.messages[0]))).toBe('[{"query":"new","kind":"dataset"},{"question":"Which?"}]');
+    // The catalog holds each message's content as it was sent, the arguments of a call in the order the model wrote
+    // them, and answers it so: what is read back is what was given, to the letter.
+    const atTheCatalog = catalog.conversations.get(id)!.messages;
+    expect(JSON.stringify(atTheCatalog.slice(0, turn.length).map(each => each.content))).toBe(
+      JSON.stringify(turn.map(each => each.message.content))
+    );
+    expect(JSON.stringify(rest.messages.map(each => each.message))).toBe(
+      JSON.stringify(turn.slice(1).map(each => each.message))
+    );
+    expect(JSON.stringify(rest.messages[0].message)).toContain('"input":{"query":"new","kind":"dataset"}');
+    // What is kept beside the content comes back with its keys in an order of the catalog's own, and reads the same.
+    expect(Object.keys(atTheCatalog[1].meta!)).toEqual(["step", "turn", "sentAt"]);
+    expect(Object.keys(toCatalog(turn[1]).meta!)).toEqual(["sentAt", "step", "turn"]);
     expect(his.messages[0].sender).toEqual({ uid: 4, name: "Bob" });
     expect(his.last).toBe(6);
     // Whoever reads them, a reader too, reads the same.
@@ -427,26 +396,6 @@ describe("the chat store that is the catalog", () => {
     // The catalog was given each person's own words, and named the chat after the first.
     expect(catalog.conversations.get(id)!.messages[0].content).toBe("What data is there?");
     expect((await catalogChatStore(alice).load(id))!.title).toBe("What data is there?");
-  });
-
-  test("adds a message that holds a NUL character, which the catalog would refuse, without it", async () => {
-    const id = shared();
-    const withNul: ChatMessage = {
-      message: {
-        role: "tool",
-        content: [
-          { type: "tool-result", toolCallId: "c1", toolName: "read_file", output: { type: "text", value: "a\u0000b" } },
-        ],
-      },
-      sentAt: 1,
-      step: "s1",
-      turn: "t1",
-    };
-
-    const added = await catalogChatStore(alice).append(id, [withNul], 0);
-
-    expect((added.messages[0].message.content as any[])[0].output.value).toBe("ab");
-    expect(catalog.conversations.get(id)!.messages).toHaveLength(1);
   });
 
   test("reads a chat from a place on, however many reads the catalog takes to give it", async () => {

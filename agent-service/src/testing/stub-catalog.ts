@@ -29,9 +29,9 @@
 //     and is refused with 409 when it is not, and all of an append is stored or none of it;
 //   - a person's message is stored as sent by whoever appended it;
 //   - the first message a person sends names a conversation that is still called "New chat";
-//   - what a message holds is kept as PostgreSQL's jsonb keeps it. An object comes back with its keys in jsonb's
-//     order, by length and then by letter, whatever order they were sent in, and a message that holds a NUL character
-//     in a string is refused.
+//   - a message's content is stored as it was sent and answered so, with the keys of every object in the order they
+//     came in. What is kept beside it, `meta`, is kept as PostgreSQL's jsonb keeps a value: an object comes back with
+//     its keys in jsonb's order, by length and then by letter, whatever order they were sent in.
 
 import { extractUserFromToken, validateToken } from "../api/auth-api";
 
@@ -119,13 +119,6 @@ function asJsonb(value: unknown): unknown {
       .sort(byLength)
       .map(key => [key, asJsonb((value as Record<string, unknown>)[key])])
   );
-}
-
-/** Whether a value holds a string jsonb refuses: one with a NUL character. */
-function holdsNul(value: unknown): boolean {
-  if (typeof value === "string") return value.includes("\u0000");
-  if (Array.isArray(value)) return value.some(holdsNul);
-  return typeof value === "object" && value !== null && Object.values(value).some(holdsNul);
 }
 
 const answer = (status: number, body?: unknown) =>
@@ -217,7 +210,7 @@ export class StubCatalog {
     const stored = messages.map(({ role, content, meta }, index) => ({
       seq: conversation.messages.length + index + 1,
       role,
-      content: asJsonb(content),
+      content,
       ...(role === "user" && { sender }),
       creationTime,
       ...(meta && Object.keys(meta).length > 0 && { meta: asJsonb(meta) as Record<string, unknown> }),
@@ -304,7 +297,6 @@ export class StubCatalog {
       if (!Array.isArray(messages)) return refusal(400, "bad_request", "Give the messages to append.");
       if (messages.some(message => message?.content === undefined || message.content === null))
         return refusal(400, "bad_request", "A message needs its content.");
-      if (holdsNul(messages)) return refusal(500, "500", "unsupported Unicode escape sequence");
       const lastSeq = conversation.messages.length;
       if (expectedLastSeq !== undefined && expectedLastSeq !== lastSeq) {
         return refusal(

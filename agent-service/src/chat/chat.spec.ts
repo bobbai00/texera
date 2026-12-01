@@ -890,7 +890,9 @@ describe("a chat, after the service restarts", () => {
     const id = startChat();
     const hers = open(id, alice);
     await hers.next("snapshot");
-    hers.say({ type: "prompt", content: "What data do I have?" });
+    // With something she picked, which is kept beside her words and read to the model with them.
+    const picked = { kind: "model", id: 26, name: "Onset-risk", ownerEmail: "alice@example.com" };
+    hers.say({ type: "prompt", content: "What data do I have?", references: [picked] });
     await hers.next("step", event => event.step.content === "You have one dataset." && event.step.isEnd);
     await hers.next("chat", event => event.chat.state === "AVAILABLE" && event.chat.title !== "New chat");
     hers.say({ type: "prompt", content: "What is in it?" });
@@ -937,16 +939,19 @@ describe("a chat, after the service restarts", () => {
     for (let at = 1; at < requests.length; at++) {
       expect(requests[at].slice(0, requests[at - 1].length)).toEqual(requests[at - 1]);
     }
-    // The same holds of the requests as the provider is given them, system prompt and all, and to the letter: a
+    // The same holds of the requests as the provider is given them, system prompt and all, byte for byte: a
     // provider's cache of one request serves the next. What the restart made anew, the agent, its prompt and its
-    // tools, is what it was.
+    // tools, is what it was, and what the catalog gives back is what it was given.
     const sent = sentTo(model);
     for (let at = 1; at < sent.length; at++)
       expect(sent[at].slice(0, sent[at - 1].length - 1)).toBe(beginningOf(sent[at - 1]));
     expect(toolsTo(model)[3]).toEqual(toolsTo(model)[1]);
     expect(promptsTo(model)[3]).toBe(promptsTo(model)[1]);
+    const asked =
+      "Alice: What data do I have?\n\nPicked to go with this message:\n" +
+      "- model Onset-risk (id 26, owner: alice@example.com)";
     expect(requests[1]).toEqual([
-      { user: "Alice: What data do I have?" },
+      { user: asked },
       { assistant: [{ call: "list_resources", input: { kind: "dataset", query: "patients" } }] },
       {
         tool: [
@@ -970,6 +975,12 @@ describe("a chat, after the service restarts", () => {
       { assistant: ["It holds new patients."] },
       { user: "Bob: Build a workflow on it" },
     ]);
+    // What she picked is read to the model again after the restart as it was before, though the catalog gives back
+    // what it keeps beside a message with its keys in an order of its own: it is read by name.
+    expect(requests[3][0]).toEqual({ user: asked });
+    const beside = catalog.conversations.get(id)!.messages[0].meta!;
+    expect(Object.keys((beside.references as object[])[0])).toEqual(["id", "kind", "name", "ownerEmail"]);
+    expect(Object.keys(picked)).toEqual(["kind", "id", "name", "ownerEmail"]);
     // The catalog holds the first turns as Alice's and the last as Bob's, each message as its sender wrote it.
     expect(keptAt(id).filter(each => each[0] === "user")).toEqual([
       ["user", "Alice", "What data do I have?"],
@@ -1037,13 +1048,13 @@ describe("a chat, after the service restarts", () => {
       },
       { user: "Bob: Unit 4" },
     ]);
-    // The question's arguments are read back in the order they were in, to the letter, though the catalog gives the
-    // keys of what it keeps back in an order of its own.
+    // The question's arguments are read back as they were, key for key: the catalog holds a message's content as it
+    // was sent, and the chat that is opened anew sends the model what it holds.
     expect(sentTo(model)[1]).toContain(
       '"input":{"question":"Where should this be executed?","options":[{"label":"Unit 4"},{"label":"A new unit"}]}'
     );
     const atTheCatalog = catalog.conversations.get(id)!.messages[1].content as any[];
-    expect(Object.keys(atTheCatalog[0].input)).toEqual(["options", "question"]);
+    expect(Object.keys(atTheCatalog[0].input)).toEqual(["question", "options"]);
   });
 
   test("shows an answer that was cut off as ended so without writing in the chat, and writes it with the next message", async () => {
@@ -1435,16 +1446,55 @@ describe("a chat's agent and the Texera MCP Server", () => {
     expect(requestsTo(model)[2].at(-1)).toEqual({
       tool: [{ result: "share_resource", output: { type: "text", value: "share_resource done" } }],
     });
-    // Each request begins with the one before it, to the letter, within her turn and from her turn to his: the
-    // arguments of a call are read back from the catalog as the model wrote them, though the catalog keeps the keys
-    // of what it holds in an order of its own.
+    // Each request begins with the one before it, byte for byte, within her turn and from her turn to his: the
+    // arguments of a call, which are in an order of the model's own, are read from the catalog as they were sent.
     const sent = sentTo(model);
     expect(sent).toHaveLength(5);
     for (let at = 1; at < sent.length; at++)
       expect(sent[at].slice(0, sent[at - 1].length - 1)).toBe(beginningOf(sent[at - 1]));
     expect(sent[4]).toContain('"input":{"kind":"conversations","rid":0,"uid":5,"privilege":"READ"}');
     const atTheCatalog = catalog.conversations.get(id)!.messages[3].content as any[];
-    expect(Object.keys(atTheCatalog[0].input)).toEqual(["rid", "uid", "kind", "privilege"]);
+    expect(Object.keys(atTheCatalog[0].input)).toEqual(["kind", "rid", "uid", "privilege"]);
+  });
+
+  test("has a chat that is opened anew send the model a request that begins, byte for byte, with the last one before", async () => {
+    const model = scriptedModel(
+      // The arguments in an order of the model's own, which is not the order of the alphabet, nor by length.
+      { tool: "share_resource", input: { privilege: "READ", kind: "conversations", uid: 5, rid: 0 } },
+      "Shared with Carol.",
+      "It is shared with Carol."
+    );
+    _useChatModelForTests(() => model);
+    const id = startChat();
+    const hers = open(id, alice);
+    await hers.next("snapshot");
+    hers.say({ type: "prompt", content: "Share this chat with Carol" });
+    await hers.next("step", event => event.step.content === "Shared with Carol." && event.step.isEnd);
+    await hers.next("chat", event => event.chat.state === "AVAILABLE" && event.chat.title !== "New chat");
+
+    // The service restarts: what the next request holds of the chat is read from the catalog.
+    _closeChatsForTests();
+    const his = open(id, bob);
+    await his.next("snapshot");
+    his.say({ type: "prompt", content: "Who is it shared with?" });
+    await his.next("step", event => event.step.content === "It is shared with Carol." && event.step.isEnd);
+
+    // The request after the restart begins with the last one before it, byte for byte, the call's arguments key
+    // for key as the model wrote them: a provider's cache of the earlier request serves this one.
+    const sent = sentTo(model);
+    expect(sent).toHaveLength(3);
+    expect(sent[1]).toContain('"input":{"privilege":"READ","kind":"conversations","uid":5,"rid":0}');
+    expect(sent[2].slice(0, sent[1].length - 1)).toBe(beginningOf(sent[1]));
+    expect(sent[2].slice(sent[1].length - 1)).toBe(
+      ',{"role":"assistant","content":[{"type":"text","text":"Shared with Carol."}]}' +
+        ',{"role":"user","content":[{"type":"text","text":"Bob: Who is it shared with?"}]}]'
+    );
+    // It rests on the content alone: the catalog holds it as it was sent, and nothing is kept of it a second time.
+    const [, called] = catalog.conversations.get(id)!.messages;
+    expect(JSON.stringify((called.content as any[])[0].input)).toBe(
+      '{"privilege":"READ","kind":"conversations","uid":5,"rid":0}'
+    );
+    expect(Object.keys(called.meta!).sort()).toEqual(["sentAt", "step", "turn"]);
   });
 
   test("works without the server when it cannot be reached: the agent has its own tools, and no skill it cannot use", async () => {
