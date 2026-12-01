@@ -193,7 +193,7 @@ func (s *Store) ListResources(ctx context.Context, f ResourceFilter) ([]Resource
 		add("lower(r.name) = lower($%d)", f.Name)
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
-		add("(r.search @@ plainto_tsquery('simple', $%d) OR r.name ILIKE '%%' || $%[1]d || '%%')", q)
+		add("(r.search @@ plainto_tsquery('english', $%d) OR r.name ILIKE '%%' || $%[1]d || '%%')", q)
 	}
 	if f.OriginConversation != nil {
 		add(`(r.origin ->> 'conversation' = $%d

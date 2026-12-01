@@ -3,8 +3,9 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Browser, expect, type Page, test } from "@playwright/test";
-import { api, ask, type Caller, cleanups, conversationOf, operatorList, say, signIn, tidyUp } from "./support";
+import { expect, type Page, test } from "@playwright/test";
+import { browserOf, emptied, shot, together, turnEnds, workHere } from "./demo";
+import { api, ask, type Caller, cleanups, conversationOf, say, signIn, tidyUp } from "./support";
 
 // The demo in the README of bin/texera-2-0/examples/diabetes, whole, through the real model and in
 // two browsers. In one story Alice asks what models and data there are, picks one of each from the
@@ -30,6 +31,8 @@ const WHICH_DATA = "What data do we have on US adults that I could use one of th
 const BUILD = "Build a workflow that applies this model to this dataset. I want to know how many people it flags as high risk, and whether that agrees with their HbA1c.";
 const BOB_ASKS = "What share of these people does it put above a 20% risk?";
 const ALICE_NOTES = "Thanks Bob, that is the number I was after.";
+// Alice works in the browser the scenario starts with, Bob in the second.
+const PEOPLE = { first: "Alice Liddell", second: "Bob Builder" };
 
 /** What load.py made: a project of the test's own. */
 function teamProject(): { rid: string } {
@@ -37,84 +40,6 @@ function teamProject(): { rid: string } {
   const name = `Diabetes research ${Date.now()}`;
   const out = execFileSync("python3", [`${EXAMPLE}/load.py`, "--data", DATA, "--gw", gw, "--project", name], { encoding: "utf8", timeout: 300_000 });
   return { rid: (out.trim().split("\n").at(-1) as string).split("/").at(-1) as string };
-}
-
-/** Another person's own browser, signed in. */
-async function browserOf(browser: Browser, user: string) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const page = await context.newPage();
-  await signIn(page, user);
-  cleanups.push(() => context.close());
-  return page;
-}
-
-/** Everything the project holds goes, then the project. */
-async function emptied(as: Caller, project: string) {
-  const items = ((await as("GET", `/resources?project=${project}&limit=500`)) as { items: { kind: string; metadata: { rid: string } }[] }).items;
-  const of = (kind: string) => items.filter(r => r.kind === kind);
-  for (const u of of("computing-unit")) await as.attempt("POST", `/computing-units/${u.metadata.rid}/terminate`, {});
-  for (const w of of("workflow")) {
-    const runs = (await as("GET", `/workflows/${w.metadata.rid}/executions?limit=50`)) as { items: { metadata: { rid: string } }[] };
-    for (const e of runs.items) await as.attempt("DELETE", `/workflows/${w.metadata.rid}/executions/${e.metadata.rid}`);
-  }
-  // What the project's settings name cannot go while they do.
-  await as.attempt("PUT", `/projects/${project}`, { spec: {} });
-  for (const kind of ["workflow", "conversation", "dataset", "model", "operator", "computing-unit", "agent-template"])
-    for (const r of of(kind)) await as.attempt("DELETE", `/resources/${r.metadata.rid}`);
-  await as.attempt("DELETE", `/projects/${project}`);
-}
-
-/** Waits for a turn that has started to end: the composer offers to stop it, then to send again. */
-async function turnEnds(page: Page) {
-  await expect(page.getByLabel("Stop generating")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByLabel("Stop generating")).toBeHidden({ timeout: 900_000 });
-}
-
-const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/demo-${name}.png` });
-
-/** Makes a project the one the person works in, as its page offers. */
-async function workHere(page: Page, as: Caller, project: string) {
-  await page.goto(`/projects/${project}`);
-  await page.locator("[data-work-here]").click();
-  await expect(page.locator("[data-working-here]")).toBeVisible();
-  // The badge is the app following at once; the catalog keeps the pick a moment later.
-  await expect.poll(async () => ((await as("GET", "/me")) as { preferences: { project?: string } }).preferences.project).toBe(project);
-}
-
-/** Two people open a workflow: they see each other, each other's pointers, and what the other adds. */
-async function together(page: Page, bobs: Page, as: Caller, workflow: string, name: string) {
-  await page.goto(`/workflows/${workflow}`);
-  await bobs.goto(`/workflows/${workflow}`);
-  await expect(page.locator("[data-workflow-canvas]")).toHaveAttribute("data-editable", "true", { timeout: 30_000 });
-  await expect(bobs.locator("[data-workflow-canvas]")).toHaveAttribute("data-editable", "true", { timeout: 30_000 });
-  const present = (on: Page) => on.locator("[data-presence] [data-present]");
-  await expect(present(page)).toHaveCount(2, { timeout: 15_000 });
-  await expect(present(bobs)).toHaveCount(2, { timeout: 15_000 });
-
-  // Each sees where the other points.
-  const point = async (on: Page, dx: number) => {
-    const box = (await on.locator("[data-workflow-canvas]").boundingBox()) as { x: number; y: number; width: number; height: number };
-    // Near the top: the results of the execution float over the bottom of the canvas.
-    await on.mouse.move(box.x + box.width / 2 + dx, box.y + 130, { steps: 5 });
-  };
-  await point(page, -80);
-  await expect(bobs.locator('[data-cursor="Alice Liddell"]')).toBeVisible({ timeout: 10_000 });
-  await point(bobs, 80);
-  await expect(page.locator('[data-cursor="Bob Builder"]')).toBeVisible({ timeout: 10_000 });
-  await shot(page, `${name}-each-others-pointers`);
-
-  // What he adds appears on her canvas, with no reload, and goes into the next version.
-  const before = await page.locator(".react-flow__node-operator").count();
-  const palette = await operatorList(bobs);
-  await palette.getByPlaceholder("Search operators").fill("Limit");
-  await palette.locator('[data-palette-operator="Limit"]').click();
-  await expect(page.locator(".react-flow__node-operator")).toHaveCount(before + 1, { timeout: 15_000 });
-  await expect(page.locator('.react-flow__node [data-operator-type="Limit"]')).toHaveCount(1);
-  await bobs.locator("[data-operator-done]").click();
-  await expect
-    .poll(async () => ((await as("GET", `/workflows/${workflow}`)) as { spec: { operators: { operatorType: string }[] } }).spec.operators.some(o => o.operatorType === "Limit"), { timeout: 30_000 })
-    .toBe(true);
-  await shot(page, `${name}-edited-together`);
 }
 
 type Message = { role: string; parts: { type: string; toolName?: string; text?: string; args?: unknown }[] };
@@ -267,7 +192,7 @@ test("the demo: a project at a glance, a file brought to the chat and analyzed w
   await expect(bobs.getByText("Screening cohort", { exact: true }).first()).toBeVisible();
   await shot(bobs, "7-bob-finds-the-workflow");
 
-  await together(page, bobs, alice, workflow.metadata.rid, "8");
+  await together(page, bobs, alice, workflow.metadata.rid, "8", PEOPLE);
 });
 
 test("the story: what models and data there are, an inference on the ones picked from their cards, on a unit she makes, and the chat shared with a teammate who takes part", async ({ page, browser, request }) => {
@@ -409,5 +334,5 @@ test("the story: what models and data there are, an inference on the ones picked
   }
 
   // They open the workflow it built together.
-  await together(page, bobs, alice, workflow.metadata.rid, "s9");
+  await together(page, bobs, alice, workflow.metadata.rid, "s9", PEOPLE);
 });

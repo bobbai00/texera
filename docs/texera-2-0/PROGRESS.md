@@ -2,6 +2,53 @@
 
 Newest first. Each entry: what was done, how it was verified, what is next.
 
+## 2026-11-30 (session 20): the brain-imaging demo on this branch
+
+The user's ask: make the neuroscience demo of the other branch (`feat/texera-2-0`, its
+`bin/texera-2-0/examples/brain-imaging` and the "Brain Imaging Demo Instruction" document) work end
+to end on this prototype, locally first, then at https://texera-beta.dknet-ai.org.
+
+- **The demo** (`bin/texera-2-0/examples/brain-imaging`): `prepare.py` as the other branch has it
+  (unchanged: the same simulated brains, model and expected answer), a `load.py` for this catalog
+  (Bob's project "Brain imaging lab" with Mouse-brain-spots, Checked-spots and Neuron-finder, Alice
+  on its team, Bob working in it so his first page is its chat), and a README with the steps as
+  they go here. What the loaders share moved to `bin/texera-2-0/examples/loading.py` (signing in,
+  the catalog client, a dataset or a model from a prepared folder, the label), which the diabetes
+  loader now imports.
+- **Alice is on the lab's team, not only shared the chat.** The agent acts as whoever asks, and a
+  chat's grants reach the chat, not what was made in it (a workflow's parent is its project). Shared
+  the chat alone, Alice's question for a chart was refused at every write, and the agent said so.
+  The diabetes demo has Bob on its team for the same reason.
+- **A search finds a word in any of its forms** (migration `0013_search_by_word_forms.sql`, the
+  query in `store/resources.go`): the search column used the simple configuration, so "brain" did
+  not find Checked-spots, whose description says "brains", and the agent answered with two of the
+  three. The column and the query now stem in English. Test `server/search_test.go`.
+- **A chat keeps building on the workflow it made** (rule 8 of `texera-agent.md`): asked by Alice
+  for a bar chart in Bob's chat, the agent once added it to Bob's workflow and once made a second
+  workflow beside it; a follow-up on a chat's results is now an edit of its workflow, so the
+  operators arrive on the canvas both have open.
+- **The look of a deployment** (`loading.py`: `look_of`, `wear`, `wear_everywhere`): the brain
+  loader's `--look <brand folder>` gives the whole deployment a brand's look, as the diabetes
+  loader's `--sign-in-page` does, without loading the diabetes project.
+- **Tests.** `frontend-next/e2e/brain-imaging.spec.ts` runs the demo through the real model in two
+  browsers, in a lab of its own, down to the ten bars Plotly draws in the chart's frame. What it and
+  `diabetes.spec.ts` share (a second browser, a project emptied, a turn's end, two people on one
+  canvas) moved to `e2e/demo.ts`; `together` takes the two people's names, so either may be first,
+  and counts the Limit operators already there.
+
+Verified on the OrbStack stack (images rolled from the tree: the engine, rebuilt because its image
+had been removed from Docker, and the catalog; migration 0013 ran on the stack's catalog, dumped
+first): the catalog's `go test -p 1 ./...` whole; frontend typecheck; `brain-imaging.spec.ts` in
+1.2 minutes on Haiku 5.5 (five runs: the first two found the access gap and the second workflow
+above, one met the catalog restarting, two passed); by hand as Bob, the cards, the unit question
+and the answer, 5,909 of 21,715 and CA3 with 3,075 then CA1 with 1,852, in about 40 seconds. The
+diabetes loader re-run on the stack after its helpers moved ("brought level" its agent copy with
+rule 8). Not run: `diabetes.spec.ts` after its helpers moved (typecheck only), `k8s.sh check`.
+
+Next: the same at https://texera-beta.dknet-ai.org, a cluster of this branch's own in us-west-2
+(the user's choice: the deployment there now, of `feat/texera-2-0`, is paused to come back later),
+with Bob's and Alice's passwords as the demo's instructions give them.
+
 ## 2026-11-22 (session 19): versions are the graph's nodes, arrows name their parts, a result is saved as a dataset version, and the canvas edits or shows an execution
 
 The user's definition of the resource graph: a DAG whose nodes are resources or resource

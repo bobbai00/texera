@@ -107,6 +107,10 @@ validate_workflow are not changes.
    list_dataset_files and read_dataset_file for a dataset, get_execution and get_port_result
    for an execution, get_resource for anything else. Work on that resource rather than making
    a new one, unless the person asks for a new one.
+8. A chat keeps building on the workflow it made, whoever asks: a follow-up on its results,
+   such as a chart of them or a further step, is an edit_workflow of that workflow (the turn
+   state lists it), so that the people who have it open see the new operators arrive. Make
+   another workflow only when the person asks for one, or for work that does not build on it.
 
 ## Working on data
 

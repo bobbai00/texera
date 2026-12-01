@@ -35,21 +35,16 @@ Only the standard library is used.
 """
 
 import argparse
-import base64
 import json
-import os
 import pathlib
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+# What the demos share; clean.py, scenario.py and verify.py reach these names through this module.
+from loading import LOADED, Person, dataset, folders, look_of, mark, model, named, project_named, rid_of, wear, wear_everywhere  # noqa: E402,F401
 
 PROJECT = "Diabetes research"
-# What this script puts in the project carries this label: the demo's own work does not, which is
-# how clean.py tells them apart.
-LOADED = "texera.demo"
 PROJECT_DESCRIPTION = (
     "The team's data, models and tools on diabetes, kidney and liver disease: cohorts followed for "
     "onset and survival, hospital encounters, a national survey of US adults, gene expression of "
@@ -62,157 +57,6 @@ OPERATOR_NAMES = {
     "calibration": "Risk calibration",
     "odds_ratio": "Odds ratio",
 }
-
-
-def password_of(user: str) -> str:
-    """A person's password: on the dev stack their own name (`admin` for the administrator); a
-    deployment with passwords of its own gives them in TEXERA_PASSWORDS, a JSON object by name."""
-    own = json.loads(os.environ.get("TEXERA_PASSWORDS") or "{}")
-    return {"texera-admin": "admin", **own}.get(user, user)
-
-
-def token(gw: str, user: str) -> str:
-    data = urllib.parse.urlencode(
-        {
-            "grant_type": "password",
-            "client_id": "texera-app",
-            "username": user,
-            "password": password_of(user),
-        }
-    ).encode()
-    with urllib.request.urlopen(
-        f"{gw}/auth/realms/texera/protocol/openid-connect/token", data, timeout=60
-    ) as r:
-        return json.load(r)["access_token"]
-
-
-class Person:
-    """One caller of the catalog API through the gateway."""
-
-    def __init__(self, gw: str, user: str):
-        self.gw, self.user, self.token = gw, user, token(gw, user)
-
-    def call(
-        self,
-        method: str,
-        path: str,
-        body=None,
-        *,
-        raw: bytes | None = None,
-        content_type: str = "application/json",
-    ):
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Content-Type": content_type,
-        }
-        data = (
-            raw
-            if raw is not None
-            else (None if body is None else json.dumps(body).encode())
-        )
-        req = urllib.request.Request(
-            f"{self.gw}/catalog/v1{path}", method=method, headers=headers, data=data
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=600) as r:
-                out = r.read()
-                return r.status, (json.loads(out) if out[:1] in (b"{", b"[") else out)
-        except urllib.error.HTTPError as e:
-            out = e.read()
-            return e.code, (
-                json.loads(out) if out[:1] == b"{" else out.decode(errors="replace")
-            )
-
-    def must(self, method: str, path: str, body=None, **kw):
-        status, out = self.call(method, path, body, **kw)
-        if status // 100 != 2:
-            sys.exit(f"{method} {path} -> {status}: {str(out)[:600]}")
-        return out
-
-
-def rid_of(uri: str) -> str:
-    return uri.split("/")[-1].split("@")[0]
-
-
-def named(person: Person, plural: str, project: str, name: str, where: str = "project"):
-    """The resource of a kind named so in the project, or what the project can use with `scope`, if there is one."""
-    query = urllib.parse.urlencode({where: project, "limit": 500})
-    for item in person.must("GET", f"/{plural}?{query}")["items"]:
-        if item["metadata"]["name"] == name:
-            return item
-    return None
-
-
-def folders(parent: pathlib.Path) -> list[pathlib.Path]:
-    """The folders under one, in order, and nothing a file browser leaves there."""
-    return sorted(p for p in parent.iterdir() if p.is_dir() and not p.name.startswith("."))
-
-
-def upload(
-    person: Person, plural: str, rid: str, folder: pathlib.Path, skip=("card.json",)
-) -> None:
-    for path in sorted(folder.iterdir()):
-        if path.is_file() and path.name not in skip and not path.name.startswith("."):
-            kind = "text/csv" if path.suffix == ".csv" else "application/octet-stream"
-            person.must(
-                "PUT",
-                f"/{plural}/{rid}/files/{path.name}",
-                raw=path.read_bytes(),
-                content_type=kind,
-            )
-
-
-def dataset(person: Person, project: str, folder: pathlib.Path) -> str:
-    card = json.loads((folder / "card.json").read_text())
-    found = named(person, "datasets", project, card["name"])
-    if found and found["metadata"]["head"] > 0:
-        print(f"   dataset {card['name']}: there, version {found['metadata']['head']}")
-        return found["metadata"]["uri"]
-    made = found or person.must(
-        "POST",
-        "/datasets",
-        {
-            "name": card["name"],
-            "description": card["description"],
-            "parent": project,
-            "spec": {"format": "csv"},
-        },
-    )
-    upload(person, "datasets", made["metadata"]["rid"], folder)
-    version = person.must(
-        "POST",
-        f"/datasets/{made['metadata']['rid']}/commit",
-        {"message": card["message"]},
-    )
-    print(
-        f"   dataset {card['name']}: version {version['vno']}, {len(version['content']['files'])} files"
-    )
-    return made["metadata"]["uri"]
-
-
-def model(person: Person, project: str, folder: pathlib.Path) -> str:
-    """A model version from its folder; its contract.json says what it reads and adds."""
-    card = json.loads((folder / "card.json").read_text())
-    found = named(person, "models", project, card["name"])
-    if found and found["metadata"]["head"] > 0:
-        print(f"   model {card['name']}: there, version {found['metadata']['head']}")
-        return found["metadata"]["uri"]
-    made = found or person.must(
-        "POST",
-        "/models",
-        {
-            "name": card["name"],
-            "description": card["description"],
-            "parent": project,
-            "spec": card["spec"],
-        },
-    )
-    upload(person, "models", made["metadata"]["rid"], folder)
-    person.must(
-        "POST", f"/models/{made['metadata']['rid']}/commit", {"message": card["message"]}
-    )
-    print(f"   model {card['name']}: {card['metrics']}")
-    return made["metadata"]["uri"]
 
 
 def workflow(person: Person, project: str, name: str, description: str, file: str, steps: list[dict]) -> str:
@@ -362,38 +206,9 @@ def team_workflows(
     return made
 
 
-def mark(person: Person, uris: list[str]) -> None:
-    """Labels what this script put in the project, keeping any other labels."""
-    for uri in uris:
-        rid = rid_of(uri)
-        labels = person.must("GET", f"/resources/{rid}")["metadata"].get("labels") or {}
-        if LOADED not in labels:
-            person.must("PATCH", f"/resources/{rid}", {"labels": {**labels, LOADED: "team"}})
-
-
-def data_url(path: pathlib.Path) -> str:
-    return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()
-
-
 def brand_of(data: pathlib.Path) -> dict | None:
     """The look in the data folder's brand/, if it has one."""
-    folder = data / "brand"
-    if not (folder / "brand.json").exists():
-        return None
-    return {
-        **json.loads((folder / "brand.json").read_text()),
-        "logoUrl": data_url(folder / "logo-small.png"),
-        "logoLargeUrl": data_url(folder / "logo-large.png"),
-    }
-
-
-def wear(person: Person, project: str, brand: dict, **defaults) -> None:
-    """Gives a project a look, keeping the rest of its settings."""
-    spec = person.must("GET", f"/projects/{project}").get("spec") or {}
-    spec["branding"] = brand
-    if defaults:
-        spec["defaults"] = {**(spec.get("defaults") or {}), **defaults}
-    person.must("PUT", f"/projects/{project}", {"spec": spec})
+    return look_of(data / "brand")
 
 
 def brand_agent(person: Person, project: str, brand_name: str) -> str:
@@ -486,22 +301,7 @@ def main() -> None:
     owner = Person(gw, args.owner)
 
     print(f"== the project, {args.owner}'s")
-    found = next(
-        (
-            p
-            for p in owner.must("GET", "/projects?limit=500")["items"]
-            if p["metadata"]["name"] == args.project
-        ),
-        None,
-    )
-    project = (
-        found
-        or owner.must(
-            "POST",
-            "/projects",
-            {"name": args.project, "description": PROJECT_DESCRIPTION, "spec": {}},
-        )
-    )["metadata"]["rid"]
+    project = project_named(owner, args.project, PROJECT_DESCRIPTION)
     print(f"   {args.project}: {project}")
     for name in filter(None, args.team.split(",")):
         member = Person(gw, name).must("GET", "/me")["principal"]["pid"]
@@ -533,7 +333,7 @@ def main() -> None:
         wear(owner, project, brand, agentTemplate=agent)
         owner.must("PATCH", f"/resources/{project}", {"description": brand["description"]})
         if args.sign_in_page:
-            wear(Person(gw, "texera-admin"), owner.must("GET", "/me")["rootProject"], brand)
+            wear_everywhere(gw, brand)
     mark(owner, loaded)
     print(f"\n{gw}/projects/{project}")
 

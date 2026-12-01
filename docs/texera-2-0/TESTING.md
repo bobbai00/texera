@@ -214,8 +214,21 @@ and why, and builds the pipeline on the unit she picks, the graph taking the ove
 with the AUC the data gives. She asks what is published and keeps the file. Bob, in his own browser,
 finds the workflow and the dataset; they open the workflow together, see each other at the top
 right and each other's pointers, and what he adds appears on her canvas (`test-results/demo-*.png`).
+
+`brain-imaging.spec.ts`, with the model and the prepared data (`TEXERA_BRAIN_DATA`, default
+`~/texera-brain-imaging`, written by the example's `prepare.py`): the demo in the README of
+`bin/texera-2-0/examples/brain-imaging`, whole, in two browsers, in a lab of its own with Alice on
+its team. Bob lands on the lab's chat; asked which models and data are related to brain imaging,
+the agent answers with the three cards; he picks the spots and the model and asks how many neurons
+there are and where, picks the Public unit when the agent asks, and the answer says 5,909 and CA3
+with 3,075, over all 21,715 spots, the graph beside it. He shares the chat; Alice finds it under
+Shared with me with his messages and cards, asks for a bar chart, and he sees her words, her turn
+and the answer; the chart is a BarChart operator of the workflow whose cylinder opens the chart on
+her canvas; they edit the workflow together (`test-results/demo-brain-*.png`).
+
 `e2e/support.ts` holds what the files share: signing in, the API caller, a page of every kind,
-and the tidying up each scenario owes the stack.
+and the tidying up each scenario owes the stack; `e2e/demo.ts` what the two demos share: a second
+person's browser, a project emptied, a turn's end, and two people on one canvas.
 
 ## Rules
 
