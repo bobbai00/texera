@@ -18,7 +18,14 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { loadOutsideTools, mcpServersOf, mostAnswerChars, type McpConnection, type McpServerConfig } from "./mcp-tools";
+import {
+  loadOutsideTools,
+  mcpServersOf,
+  mostAnswerChars,
+  mostAnswerCharsOf,
+  type McpConnection,
+  type McpServerConfig,
+} from "./mcp-tools";
 import { TEXERA_MCP_TOOLS, texeraMcpServer } from "./texera-mcp";
 import { StubMcpServer, stubTool } from "../testing/stub-mcp-server";
 
@@ -115,6 +122,26 @@ describe("loadOutsideTools", () => {
       `papers\n${"x".repeat(mostAnswerChars - 7)}\n… (cut here: the answer was longer. Ask for less at a time.)`
     );
     expect(whole).toBe("x".repeat(mostAnswerChars));
+  });
+
+  test("reads a file of a repository further before cutting it, as a step is built from a whole module", async () => {
+    const readFile = { ...search, name: "read_external_resource_file" };
+    const module = "x".repeat(20_000);
+    const huge = "x".repeat(mostAnswerCharsOf.read_external_resource_file! + 1);
+    const answering = (text: string) => server([readFile], () => ({ content: [{ type: "text", text }] }));
+
+    const whole = await run(
+      (await loadOutsideTools(servers, [], async () => answering(module))).tools.read_external_resource_file,
+      { rid: 1, path: "analysis.py" }
+    );
+    const cut = await run(
+      (await loadOutsideTools(servers, [], async () => answering(huge))).tools.read_external_resource_file,
+      { rid: 1, path: "analysis.py" }
+    );
+
+    expect(whole).toBe(module);
+    expect(cut).toEndWith("\n… (cut here: the answer was longer. Ask for less at a time.)");
+    expect(cut.length).toBeLessThan(huge.length + 100);
   });
 
   test("leaves out a server that cannot be reached, and says which, so that the agent works without it", async () => {
