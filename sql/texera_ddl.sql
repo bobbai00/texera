@@ -313,7 +313,9 @@ CREATE INDEX idx_conversation_wid ON conversation (wid) WHERE wid IS NOT NULL;
 -- message
 -- A conversation's messages, in the order they were appended: a weak entity identified by its
 -- conversation and seq. content is the message as the AI SDK holds it (a person's text, the
--- agent's text and tool calls, a tool's results), stored as it is and read back as it is.
+-- agent's text and tool calls, a tool's results), stored as it is and read back as it is: JSON,
+-- not JSONB, which would put the keys of an object in an order of its own, and the model must
+-- read a tool call exactly as it wrote it.
 --   sender_uid  who sent it, for a person's message
 --   meta        what the app shows with the message and the model does not read
 CREATE TABLE IF NOT EXISTS message
@@ -321,7 +323,7 @@ CREATE TABLE IF NOT EXISTS message
     cid           INT NOT NULL,
     seq           INT NOT NULL,
     role          VARCHAR(16) NOT NULL,
-    content       JSONB NOT NULL,
+    content       JSON NOT NULL,
     sender_uid    INT,
     meta          JSONB,
     creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

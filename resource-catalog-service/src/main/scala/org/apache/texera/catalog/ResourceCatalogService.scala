@@ -21,7 +21,6 @@ package org.apache.texera.catalog
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.databind.SerializationFeature
-import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import com.typesafe.scalalogging.LazyLogging
 import io.dropwizard.configuration.{EnvironmentVariableSubstitutor, SubstitutingSourceProvider}
 import io.dropwizard.core.setup.{Bootstrap, Environment}
@@ -60,7 +59,7 @@ class ResourceCatalogService
         new EnvironmentVariableSubstitutor(false)
       )
     )
-    bootstrap.getObjectMapper.registerModule(DefaultScalaModule)
+    bootstrap.getObjectMapper.registerModule(OrderedScalaModule)
     // The contract's date-times are strings, and a field that is absent is left out.
     bootstrap.getObjectMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
     bootstrap.getObjectMapper.setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
