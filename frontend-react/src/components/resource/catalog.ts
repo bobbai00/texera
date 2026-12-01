@@ -18,10 +18,11 @@
  */
 
 // The Texera API (api/), which the Resource Catalog Service serves under /api/v1: what every kind of resource shares,
-// who each is shared with, and the chats with the agent. Its client is generated from the contract into gen/, which is
-// never edited; this file sets that client up, once, and hands on the calls the app makes. Whatever calls the API
-// imports from here, never from gen/, so that no call is made before the client is set up. A call sends the session's
-// token, and one that fails throws an ApiError, as api() does for every other service.
+// who each is shared with, the chats with the agent, and the external resources with their files. Its client is
+// generated from the contract into gen/, which is never edited; this file sets that client up, once, and hands on the
+// calls the app makes. Whatever calls the API imports from here, never from gen/, so that no call is made before the
+// client is set up. A call sends the session's token, and one that fails throws an ApiError, as api() does for every
+// other service.
 
 import { ApiError } from "@/lib/api-client";
 import type { ResourceKind } from "@/lib/resource";
@@ -65,12 +66,17 @@ export function kindPath(kind: ResourceKind): KindPlural {
 export {
   createConversation,
   deleteConversation,
+  deleteExternalResource,
   findUser,
+  getExternalResource,
   getResourceOfKind,
   grantAccess,
   listAccess,
   listConversations,
+  listExternalResourceFiles,
+  listExternalResources,
   listResources,
+  readExternalResourceFile,
   revokeAccess,
   updateResource,
 } from "./gen/sdk.gen";
@@ -78,6 +84,9 @@ export type {
   AccessLevel as CatalogAccessLevel,
   AccessList,
   Conversation,
+  ExternalFileContent,
+  ExternalFileList,
+  ExternalResource as CatalogExternalResource,
   Resource as CatalogResource,
   ResourceRef as CatalogResourceRef,
 } from "./gen/types.gen";

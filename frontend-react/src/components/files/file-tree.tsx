@@ -22,17 +22,16 @@ import { DownloadIcon, FileIcon, FolderIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { Button } from "@/components/ui/button";
 import { formatBytes } from "@/lib/format";
-import { type DatasetFile, type FileNode, filePath } from "../api";
-import { foldersFirstThenByName } from "../files";
+import { type FileNode, filePath, foldersFirstThenByName, type ResourceFile } from "./files";
 
 export interface FileTreeProps extends ComponentProps<"ul"> {
   nodes: FileNode[];
   /** With it, every file's name is a button that chooses the file: to see what is in it, or for something else. */
-  onChoose?: (file: DatasetFile) => void;
+  onChoose?: (file: ResourceFile) => void;
   /** The path of the file that is chosen, which stands out. */
   chosen?: string;
   /** With it, every file has a button that downloads it. */
-  onDownload?: (file: DatasetFile) => void;
+  onDownload?: (file: ResourceFile) => void;
 }
 
 // A folder's or a file's row: its icon, then its name, which is cut short rather than pushing the rest out. Sizes
@@ -40,7 +39,7 @@ export interface FileTreeProps extends ComponentProps<"ul"> {
 const rowClassName = "flex h-8 items-center gap-2 rounded-md px-2 hover:bg-muted/60";
 const iconClassName = "[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
 
-/** The files and folders of a version, as nested lists, each named after its folder. */
+/** The files and folders of a version, or of a repository, as nested lists, each named after its folder. */
 export function FileTree({ nodes, onChoose, chosen, onDownload, className, ...props }: FileTreeProps) {
   return (
     <ul

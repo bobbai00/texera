@@ -207,14 +207,22 @@ describe("ResourceChip", () => {
     );
   });
 
-  it("opens what a model was made with and how it is saved, with a link to its page in the other app", async () => {
-    const { mid } = addModel(db, { name: "resnet", framework: "PyTorch", format: "safetensors" });
+  it("opens what a model was made with and how it is saved, with a link to its page at the version it names", async () => {
+    const { mid, versions } = addModel(db, {
+      name: "resnet",
+      framework: "PyTorch",
+      format: "safetensors",
+      versions: [{ name: "v1" }, { name: "v2" }, { name: "v3" }],
+    });
     const { user } = renderChip(resnet);
 
     const details = await open(user, "resnet v3");
 
     expect(details).toHaveTextContent("Model · v3");
-    expect(await within(details).findByRole("link", { name: "Open" })).toHaveAttribute("href", `/user/model/${mid}`);
+    expect(await within(details).findByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      `/models/${mid}?version=${versions[2].mvid}`
+    );
     // A model's version is read as a whole: it names no file.
     expect(termsOf(details)).toEqual([
       ["Owner", "texera"],

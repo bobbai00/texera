@@ -22,7 +22,10 @@ import { ArrowLeftIcon, DatabaseIcon, FileIcon, FolderOpenIcon } from "lucide-re
 import { useId, useState } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
+import { FileTree } from "@/components/files/file-tree";
+import { filePath } from "@/components/files/files";
 import { versionListQuery } from "@/components/resource/api";
+import { fileTreeQuery } from "@/components/resource/version-files";
 import { VersionSelect } from "@/components/resource/version-select";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,8 +40,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Resource } from "@/lib/resource";
 import { parseResourcePath, type ResourcePath, resourcePath } from "@/lib/resource-path";
-import { filePath, fileTreeQuery, readableDatasetsQuery } from "../api";
-import { FileTree } from "./file-tree";
+import { readableDatasetsQuery } from "../api";
 
 export interface DatasetPathPickerProps {
   /** The id that the field's label points to. */
@@ -214,7 +216,10 @@ function DatasetVersions({
     versions.data?.find(each => each.id === versionId) ??
     versions.data?.find(each => each.name === currentVersion) ??
     versions.data?.at(0);
-  const files = useQuery({ ...fileTreeQuery(dataset.id, version?.id ?? 0), enabled: version !== undefined });
+  const files = useQuery({
+    ...fileTreeQuery({ kind: "dataset", id: dataset.id }, version?.id ?? 0),
+    enabled: version !== undefined,
+  });
 
   return (
     <div className="space-y-3">

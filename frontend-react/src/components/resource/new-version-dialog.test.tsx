@@ -24,10 +24,11 @@ import { describe, expect, it, vi } from "vitest";
 import { admin } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
+import { addModel } from "@/testing/mock-api/model";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
 import { signInAs } from "@/testing/session";
-import { datasetQuery } from "../api";
+import { versionedResourceQuery } from "./api";
 import { NewVersionDialog } from "./new-version-dialog";
 
 const mebibyte = 1024 * 1024;
@@ -38,10 +39,10 @@ const readme = new File(["# Iris\n"], "README.md", { type: "text/markdown" });
 async function openNewVersionDialog(onVersionCreated = vi.fn()) {
   const iris = addDataset(db, { name: "iris" });
   signInAs(admin);
-  const dataset = await new QueryClient().fetchQuery(datasetQuery(iris.did));
+  const dataset = await new QueryClient().fetchQuery(versionedResourceQuery({ kind: "dataset", id: iris.did }));
   const rendered = renderWithProviders(
     <NewVersionDialog
-      dataset={dataset}
+      resource={dataset}
       onVersionCreated={onVersionCreated}
     />
   );
@@ -188,6 +189,38 @@ describe("NewVersionDialog", () => {
     expect(screen.queryByRole("list", { name: "Uploads" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Version description")).toHaveValue("");
     expect(createVersionButton()).toBeDisabled();
+  });
+
+  it("makes a version of a model's files the same way, which takes files up to a model's own limit", async () => {
+    // A model's limit is the model's, whatever the datasets' is.
+    db.settings.dataset_single_file_upload_max_size_mib = "1";
+    db.settings.model_single_file_upload_max_size_mib = "2";
+    const resnet = addModel(db, { name: "resnet" });
+    signInAs(admin);
+    const model = await new QueryClient().fetchQuery(versionedResourceQuery({ kind: "model", id: resnet.mid }));
+    const onVersionCreated = vi.fn();
+    const { user } = renderWithProviders(
+      <NewVersionDialog
+        resource={model}
+        onVersionCreated={onVersionCreated}
+      />
+    );
+    await user.click(screen.getByRole("button", { name: "New version" }));
+    expect(screen.getByRole("dialog", { name: "New version of resnet" })).toHaveTextContent(
+      "with the model's other files"
+    );
+
+    await user.upload(screen.getByLabelText("Add files"), [
+      new File([new Uint8Array(2 * mebibyte + 1)], "too-big.pt"),
+      new File([new Uint8Array(mebibyte + 1)], "weights.pt"),
+    ]);
+    await waitFor(() =>
+      expect(uploads()).toEqual(["too-big.pt Failed: Files can be at most 2 MB.", "weights.pt Uploaded"])
+    );
+    await user.click(createVersionButton());
+
+    await waitFor(() => expect(onVersionCreated).toHaveBeenCalledExactlyOnceWith(resnet.versions[0].mvid));
+    expect(Object.keys(resnet.versions[0].files)).toEqual(["weights.pt"]);
   });
 
   it("names a version without a description by its number", async () => {

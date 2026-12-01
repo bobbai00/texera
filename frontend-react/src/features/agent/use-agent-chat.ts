@@ -30,7 +30,7 @@ import {
   createChat,
   type ListedChats,
 } from "./api";
-import type { ChatInfo, ResourceReference } from "./protocol";
+import type { ChatInfo, Reference } from "./protocol";
 import { type Turn, turnsOf } from "./turns";
 import { useLiveChat } from "./use-live-chat";
 
@@ -66,7 +66,7 @@ export interface AgentChat {
   /** Whether the service refused the chat's socket, as for a chat that is not there for this person any more. */
   refused: boolean;
   /** Says something in the chat, with what was picked to go with it. The first message of a new chat starts it. */
-  say: (content: string, references: ResourceReference[]) => void;
+  say: (content: string, references: Reference[]) => void;
   stop: () => void;
   /** Why what was asked last was not done. */
   problem: string | undefined;
@@ -122,7 +122,7 @@ export function useAgentChat(
    * chat a teammate shared with them to write in, if there is one and they asked for no new one, and a new chat has
    * a model.
    */
-  const start = useMutation<Chat, Error, { content: string; references: ResourceReference[] }>({
+  const start = useMutation<Chat, Error, { content: string; references: Reference[] }>({
     mutationFn: async () => {
       const known = opened ? [] : chatsIn(await queryClient.fetchInfiniteQuery(chatListQuery(workflowId)));
       const newest = known.find(chat => can(chat, "edit"));

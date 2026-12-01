@@ -20,8 +20,8 @@
 import type { Grammar } from "@/components/code/code-look";
 
 /**
- * How a file of a dataset is shown, by its kind. The storage server calls every file "binary/octet-stream", so the
- * kind is told by the file's extension.
+ * How a file is shown, by its kind: a file of a dataset's or a model's version, or of a repository. The storage server
+ * calls every file "binary/octet-stream", so the kind is told by the file's extension.
  */
 export type FileKind =
   /** Rows of values, such as a CSV file, shown as a table. */

@@ -24,7 +24,7 @@ import { attachToChat } from "@/app/attach-to-chat";
 import { useSession } from "@/app/use-session";
 import { FullPageShell } from "@/components/layout/shell";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
-import { agentName } from "@/features/agent/protocol";
+import { agentName, type OperatorReference } from "@/features/agent/protocol";
 import { DatasetFilePicker, DatasetVersionPicker } from "@/features/dataset/components/dataset-path-picker";
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
@@ -83,6 +83,10 @@ function WorkflowRoute() {
   // The operator whose result the execution's panel shows, as the user chose it last: in the panel, or with the chip
   // of the result on the canvas.
   const [chosenResult, setChosenResult] = useState<ResultChoice>();
+  // The operator the user asked the agent about from the canvas, which goes with their next message, and the operator a
+  // message of the chat is about, which they clicked there to see on the canvas.
+  const [about, setAbout] = useState<OperatorReference>();
+  const [shownOperator, setShownOperator] = useState<{ operatorId: string }>();
   if (!session) return null;
   const operatorNames = Object.fromEntries(
     content.operators.map(each => [each.operatorID, operatorName(each, schemas)])
@@ -117,6 +121,8 @@ function WorkflowRoute() {
         }
         onCopied={id => void navigate({ to: "/workflows/$workflowId", params: { workflowId: id }, search: {} })}
         onSelect={setSelectedIds}
+        onAskAgent={operator => setAbout({ kind: "operator", workflowId, ...operator })}
+        show={shownOperator}
         toolbar={
           <ExecutionControls
             execution={execution}
@@ -137,6 +143,9 @@ function WorkflowRoute() {
               if (execution.units.some(unit => unit.id === unitId)) execution.chooseUnit(unitId);
             }}
             attach={attachToChat}
+            about={about}
+            onAbout={setAbout}
+            onShowOperator={operatorId => setShownOperator({ operatorId })}
           />
         }
         panel={

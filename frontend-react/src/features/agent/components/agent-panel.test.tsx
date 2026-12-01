@@ -17,8 +17,9 @@
  * under the License.
  */
 
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { delay, http, HttpResponse } from "msw";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { FloatingArea } from "@/components/floating/floating-area";
 import { admin, reader, type TestUser } from "@/testing/fixtures";
@@ -30,7 +31,7 @@ import { server } from "@/testing/server";
 import { sessionFor } from "@/testing/session";
 import { workflowContent } from "@/testing/workflow";
 import { chatListsKey } from "../api";
-import type { ChatStep, ResourceReference } from "../protocol";
+import type { ChatStep, OperatorReference, Reference, ResourceReference } from "../protocol";
 import { AgentPanel } from "./agent-panel";
 
 // The panel is tested against the fake catalog, which keeps the chats and who each is shared with, and the fake Agent
@@ -98,6 +99,45 @@ function open(
 }
 
 const box = () => screen.getByRole("textbox", { name: "Message the agent" });
+
+/**
+ * The panel as the editor's page has it: the page keeps the operator the user asks about, which goes with the next
+ * message, and is told which operator to show when a message's is clicked. `ask` asks about an operator, as the
+ * canvas's menu does.
+ */
+function openAsking(onShowOperator = vi.fn()) {
+  const { wid } = addWorkflow(db, { name: "Densities", content: workflowContent([]) });
+  let ask: (operator: OperatorReference) => void = () => {};
+  function Page() {
+    const [about, setAbout] = useState<OperatorReference>();
+    ask = setAbout;
+    return (
+      <AgentPanel
+        workflowId={wid}
+        userId={admin.uid}
+        about={about}
+        onAbout={setAbout}
+        onShowOperator={onShowOperator}
+      />
+    );
+  }
+  const view = renderWithProviders(
+    <FloatingArea
+      className="h-200 w-300"
+      panels={<Page />}>
+      <div />
+    </FloatingArea>,
+    { session: sessionFor(admin) }
+  );
+  const densities = (workflowId = wid): OperatorReference => ({
+    kind: "operator",
+    workflowId,
+    operatorId: "op6",
+    name: "Calculate densities",
+    operatorType: "PythonUDFV2",
+  });
+  return { ...view, wid, densities, ask: (operator: OperatorReference) => act(() => ask(operator)) };
+}
 
 /** Shows the panel of a workflow that is there already, to one of its people. */
 function openPanel(workflowId: number, user: TestUser) {
@@ -220,7 +260,7 @@ describe("AgentPanel", () => {
   });
 
   it("shows what the agent found as cards, and sends what is picked from them with the next message", async () => {
-    const asked: ResourceReference[][] = [];
+    const asked: Reference[][] = [];
     db.agent.answer = ({ references }) => {
       asked.push(references);
       return finds([onset, cohort], "Onset-risk fits the Screening-cohort.");
@@ -260,7 +300,7 @@ describe("AgentPanel", () => {
   });
 
   it("takes a file, which goes with the next message once the agent can read it, and says why when it cannot", async () => {
-    const asked: ResourceReference[][] = [];
+    const asked: Reference[][] = [];
     db.agent.answer = ({ references }) => {
       asked.push(references);
       return [{ content: "It holds 154 women." }];
@@ -295,6 +335,133 @@ describe("AgentPanel", () => {
 
     await user.upload(screen.getByLabelText("File to attach"), new File(["x"], "huge.bin"));
     expect(await screen.findByText("The file is larger than a dataset takes.")).toBeVisible();
+  });
+
+  it("puts an operator asked about in the box, with the keyboard, and sends it with the message as the service reads it", async () => {
+    const asked: Reference[][] = [];
+    db.agent.answer = ({ references }) => {
+      asked.push(references);
+      return [{ content: "Both sides together have 12.4 cells per cubic millimetre." }];
+    };
+    const onShowOperator = vi.fn();
+    const { user, ask, densities } = openAsking(onShowOperator);
+    await screen.findByRole("region", { name: "Agent" });
+
+    ask(densities());
+
+    const picked = await screen.findByRole("list", { name: "Picked to go with your message" });
+    expect(within(picked).getByText("About: Calculate densities")).toBeVisible();
+    await waitFor(() => expect(box()).toHaveFocus());
+    await user.keyboard("Also give the density of both sides together.{Enter}");
+
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toEqual([
+      {
+        kind: "operator",
+        workflowId: densities().workflowId,
+        operatorId: "op6",
+        name: "Calculate densities",
+        operatorType: "PythonUDFV2",
+      },
+    ]);
+    expect(screen.queryByRole("list", { name: "Picked to go with your message" })).not.toBeInTheDocument();
+    // The message that was sent says what it was about, which shows the operator on the canvas.
+    const sent = await screen.findByRole("region", { name: "You said" });
+    await user.click(within(sent).getByRole("button", { name: "About: Calculate densities" }));
+    expect(onShowOperator).toHaveBeenCalledExactlyOnceWith("op6");
+  });
+
+  it("takes an operator that was asked about out of the message, which then goes without it", async () => {
+    const asked: Reference[][] = [];
+    db.agent.answer = ({ references }) => {
+      asked.push(references);
+      return [{ content: "Done." }];
+    };
+    const { user, ask, densities } = openAsking();
+    await screen.findByRole("region", { name: "Agent" });
+    ask(densities());
+
+    await user.click(await screen.findByRole("button", { name: "Take Calculate densities out of your message" }));
+    await user.type(box(), "What is the workflow for?{Enter}");
+
+    await waitFor(() => expect(asked).toEqual([[]]));
+    expect(screen.queryByRole("button", { name: /^About:/ })).not.toBeInTheDocument();
+  });
+
+  it("asks about one operator at a time: another one asked about takes its place in the box", async () => {
+    const { ask, densities } = openAsking();
+    await screen.findByRole("region", { name: "Agent" });
+
+    ask(densities());
+    ask({ ...densities(), operatorId: "op7", name: "Count by region" });
+
+    const picked = await screen.findByRole("list", { name: "Picked to go with your message" });
+    await waitFor(() =>
+      expect(
+        within(picked)
+          .getAllByRole("listitem")
+          .map(item => item.textContent)
+      ).toEqual(["About: Count by region"])
+    );
+  });
+
+  it("shows on the canvas only an operator of this workflow that a message is about", async () => {
+    const onShowOperator = vi.fn();
+    const { user, wid, densities } = openAsking(onShowOperator);
+    const chat = addChat(db, { workflowId: wid, by: admin });
+    chat.steps = [
+      { ...said(admin, "Why so few?", "s1"), references: [densities(wid + 100)] },
+      { ...said(admin, "And here?", "s2"), references: [densities(wid)] },
+    ];
+    await screen.findByRole("region", { name: "Agent" });
+
+    const [elsewhere, here] = await screen.findAllByRole("button", { name: "About: Calculate densities" });
+    await user.click(elsewhere);
+    await user.click(here);
+
+    expect(onShowOperator).toHaveBeenCalledExactlyOnceWith("op6");
+  });
+
+  it("shows as a card an external resource the agent added, which opens its page", async () => {
+    db.agent.answer = () => [
+      {
+        toolCalls: [
+          {
+            toolName: "add_external_resource",
+            toolCallId: "c1",
+            input: { url: "https://github.com/brainglobe/brainglobe-utils" },
+          },
+        ],
+        toolResults: [
+          {
+            toolCallId: "c1",
+            output: JSON.stringify({
+              rid: 21,
+              kind: "external-resource",
+              name: "brainglobe-utils",
+              description: "Shared general purpose tools for the BrainGlobe project",
+              url: "https://github.com/brainglobe/brainglobe-utils",
+              revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+              fileCount: 87,
+            }),
+          },
+        ],
+      },
+      { content: "I added brainglobe-utils." },
+    ];
+    const { user } = open();
+
+    await user.type(await screen.findByRole("textbox", { name: "Message the agent" }), "Use brainglobe-utils{Enter}");
+
+    const card = await screen.findByRole("article", { name: "External resource brainglobe-utils" });
+    expect(within(card).getByRole("link", { name: "brainglobe-utils" })).toHaveAttribute(
+      "href",
+      "/external-resources/21"
+    );
+    expect(card).toHaveTextContent("Shared general purpose tools for the BrainGlobe project");
+    expect(card).toHaveTextContent("github.com/brainglobe/brainglobe-utils · 9f3b2c1");
+    // It is no dataset or model to pick for the next message.
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("offers no file to bring where the page gives it no way to keep one", async () => {

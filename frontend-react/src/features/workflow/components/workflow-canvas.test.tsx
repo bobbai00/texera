@@ -26,7 +26,7 @@ import { AreaContext } from "@/components/floating/area-context";
 import { noInsets } from "@/components/floating/geometry";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { Point } from "@/lib/workflow/model";
+import type { Operator, Point } from "@/lib/workflow/model";
 import { dragOnCanvas } from "@/testing/canvas";
 import { admin } from "@/testing/fixtures";
 import { renderWithProviders } from "@/testing/render";
@@ -874,6 +874,23 @@ describe("the room the cards take", () => {
     expect(at.y).toBeCloseTo(296);
   });
 
+  it("makes room above a card for what its operator was made from, as for what it reads", async () => {
+    measureCards(() => 64);
+    const derived = {
+      ...column,
+      operators: column.operators.map(each =>
+        each.operatorID === "under"
+          ? { ...each, derivedFrom: [{ rid: 21, name: "brainglobe-utils", revision: "9f3b2c1", path: "analysis.py" }] }
+          : each
+      ),
+    };
+
+    renderCanvas({ content: derived });
+
+    // As far apart as the rows are for a card with the chip of a version above it.
+    await waitFor(async () => expect(drawnAt(await card("Under"))).toBe("translate(0px, 320px)"));
+  });
+
   it("makes no room for chips that the viewer hides, and draws none", async () => {
     measureCards(() => 64);
     const { redraw } = renderCanvas({ content: reading });
@@ -1012,6 +1029,94 @@ describe("the chips around the cards", () => {
     expect(chipAt(await screen.findByRole("button", { name: "resnet v3" }))).toBe("translate(24px, -58px)");
     expect(chipAt(screen.getByRole("button", { name: "penguins v1" }))).toBe("translate(24px, -116px)");
     expect(chipLines()).toHaveLength(2);
+  });
+
+  /** What the agent made a UDF of: functions of a repository's file, at a commit. */
+  const commit = "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c";
+  const ofAnalysis = (symbol?: string) => ({
+    rid: 21,
+    name: "brainglobe-utils",
+    revision: commit,
+    path: "brainglobe_utils/brainmapper/analysis.py",
+    ...(symbol && { symbol }),
+  });
+
+  it("shows above a card what its operator was made from, above what it reads, each joined to it by a line", async () => {
+    const counting = {
+      ...operator("PythonUDFV2", "count", {
+        uiParameters: [parameter("birds", "/dataset/texera/penguins/v1", "dataset")],
+      }),
+      derivedFrom: [ofAnalysis("count_points_per_brain_region"), ofAnalysis()],
+    };
+    renderCanvas({ content: workflowContent([counting]) });
+
+    // What it reads stands nearest the card; what it was made from above that, in the order the operator says it.
+    expect(chipAt(await screen.findByRole("button", { name: "penguins v1" }))).toBe("translate(24px, -58px)");
+    const made = screen.getByRole("link", { name: "brainglobe-utils analysis.py · count_points_per_brain_region" });
+    expect(chipAt(made)).toBe("translate(24px, -116px)");
+    expect(chipAt(screen.getByRole("link", { name: "brainglobe-utils analysis.py" }))).toBe("translate(24px, -174px)");
+    expect(chipLines()).toHaveLength(3);
+    // The whole path and the commit show on hover, and are what describes it.
+    expect(made).toHaveAccessibleDescription(
+      `brainglobe_utils/brainmapper/analysis.py, count_points_per_brain_region, at commit ${commit}`
+    );
+    expect(made).toHaveClass("border-kind-external-resource");
+  });
+
+  it("opens the external resource's page on the file an operator was made from", async () => {
+    renderCanvas({
+      content: workflowContent([
+        { ...operator("PythonUDFV2", "count"), derivedFrom: [ofAnalysis("calculate_densities")] },
+      ]),
+    });
+
+    expect(await screen.findByRole("link", { name: /^brainglobe-utils/ })).toHaveAttribute(
+      "href",
+      "/external-resources/21?file=brainglobe_utils%2Fbrainmapper%2Fanalysis.py"
+    );
+  });
+
+  it("draws no chip of what an operator says it was made from that is not whole", async () => {
+    renderCanvas({
+      content: workflowContent([
+        // As a hand-made or older workflow may say it, which is not what the app writes.
+        {
+          ...operator("PythonUDFV2", "count"),
+          derivedFrom: [{ name: "brainglobe-utils", path: "analysis.py" }],
+        } as Operator,
+        operator("Limit", "limit"),
+      ]),
+    });
+
+    expect(await card("Python UDF")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /brainglobe-utils/ })).not.toBeInTheDocument();
+    expect(chipLines()).toEqual([]);
+  });
+
+  it("leaves the chip of what an operator was made from where the keyboard goes, after its card's own buttons", async () => {
+    const { user } = renderCanvas({
+      content: workflowContent([
+        { ...operator("PythonUDFV2", "count"), derivedFrom: [ofAnalysis("calculate_densities")] },
+        operator("Limit", "limit"),
+      ]),
+      onEdit: vi.fn(),
+      onPatch: vi.fn(),
+    });
+
+    (await card("Python UDF")).focus();
+    const reached: string[] = [];
+    for (let step = 0; step < 4; step++) {
+      await user.tab();
+      const focused = document.activeElement!;
+      reached.push(focused.getAttribute("aria-label") ?? focused.textContent ?? "");
+    }
+
+    expect(reached).toEqual([
+      "Keep the result of Python UDF",
+      "Edit Python UDF",
+      "brainglobe-utils analysis.py · calculate_densities",
+      "Limit",
+    ]);
   });
 
   it("puts each kept result under its card's right edge, joined to its output, and shows it when it is clicked", async () => {

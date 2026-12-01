@@ -86,6 +86,16 @@ export interface Chat {
   workflow?: { rid: number; name: string };
 }
 
+/** An external resource, as the catalog says it: a repository on GitHub, pinned at a commit. */
+export interface ExternalResource {
+  rid: number;
+  name: string;
+  url: string;
+  revision: string;
+  /** The chat it was added in, when one added it. */
+  createdIn?: { rid: number; name: string };
+}
+
 /** Who a resource is shared with, as the catalog says it for every kind (GET /api/v1/{kind}/{rid}/access). */
 export interface ResourceAccess {
   owner: { uid: number; name: string; email?: string };
@@ -97,6 +107,15 @@ export interface ResourceAccess {
   through?: { rid: number; name: string };
 }
 
+/** What an operator was made from: a file of an external resource at a commit, and the function in it. */
+export interface Derivation {
+  rid: number;
+  name: string;
+  revision: string;
+  path: string;
+  symbol?: string;
+}
+
 /** The parts of a saved workflow that the tests check. */
 export interface WorkflowContent {
   operators: {
@@ -104,6 +123,7 @@ export interface WorkflowContent {
     operatorType: string;
     customDisplayName?: string;
     operatorProperties: Record<string, unknown>;
+    derivedFrom?: Derivation[];
   }[];
   links: unknown[];
   commentBoxes: { commentBoxID: string; comments: { content: string; creatorName: string }[] }[];
@@ -381,6 +401,27 @@ export class Backend {
     });
     if (!response.ok()) return [];
     return ((await response.json()) as { items: Chat[] }).items;
+  }
+
+  /** The external resources this user may read, their own and those shared with them (GET /api/v1/external-resources). */
+  async externalResources(): Promise<ExternalResource[]> {
+    const response = await this.api.get("/api/v1/external-resources", {
+      params: { limit: 200 },
+      failOnStatusCode: false,
+    });
+    if (!response.ok()) return [];
+    return ((await response.json()) as { items: ExternalResource[] }).items;
+  }
+
+  /** One external resource, as the catalog says it now. */
+  async externalResource(rid: number): Promise<ExternalResource> {
+    const response = await this.api.get(`/api/v1/external-resources/${rid}`);
+    return (await response.json()) as ExternalResource;
+  }
+
+  /** Deletes what Texera keeps of one external resource of this user's own: the repository stays where it is. */
+  async deleteExternalResource(rid: number): Promise<void> {
+    await this.api.delete(`/api/v1/external-resources/${rid}`, { failOnStatusCode: false });
   }
 
   /** Deletes one chat of this user's own, with its messages. What it made stays. */

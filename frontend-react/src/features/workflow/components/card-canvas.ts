@@ -43,7 +43,10 @@ export type CardCanvas = Pick<
 
 export const CardCanvasContext = createContext<CardCanvas>({});
 
-/** The handle on the top edge of a card where the lines from the chips of the datasets and models it reads end. */
+/**
+ * The handle on the top edge of a card where the lines end from the chips of the datasets and models it reads, and of
+ * the code it was made from.
+ */
 export const resourcesHandle = "resources";
 
 /**

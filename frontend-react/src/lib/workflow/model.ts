@@ -38,6 +38,24 @@ export interface PortDescription {
   [key: string]: unknown;
 }
 
+/**
+ * What an operator was made from: a file of an external resource, a repository whose code the agent turned into the
+ * operator, at the revision it read it at, and the function or class in it, where it names one. Only the app and the
+ * agent read it: the engine is never sent it (plan.ts).
+ */
+export interface Derivation {
+  /** The external resource's id. */
+  rid: number;
+  /** Its name when the operator was made. */
+  name: string;
+  /** The commit the file was read at. */
+  revision: string;
+  /** The file's path from the resource's root, such as "brainglobe_utils/brainmapper/analysis.py". */
+  path: string;
+  /** The function or class in the file, such as "count_points_per_brain_region". */
+  symbol?: string;
+}
+
 /** An operator on the canvas: an operator type of the backend, with the values of its properties. */
 export interface Operator {
   /** Unique in the workflow: "<operatorType>-operator-<uuid>". */
@@ -58,6 +76,8 @@ export interface Operator {
   markedForReuse?: boolean;
   /** The name shown on the canvas. It starts as the type's name. */
   customDisplayName?: string;
+  /** What the operator was made from, as the agent says when it makes an operator of someone's code. */
+  derivedFrom?: Derivation[];
   [key: string]: unknown;
 }
 

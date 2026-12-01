@@ -25,9 +25,15 @@ import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/user-avatar";
 import { formatTimeOfDay } from "@/lib/format";
-import { type ResourceReference, sameResource } from "../protocol";
+import {
+  type OperatorReference,
+  type Reference,
+  referenceKey,
+  type ResourceReference,
+  sameResource,
+} from "../protocol";
 import { type Activity, chosenOf, type Question, type Turn } from "../turns";
-import { ResourceCard, ResourceChip } from "./resource-card";
+import { AddedResourceCard, OperatorChip, ResourceCard, ResourceChip } from "./resource-card";
 
 export interface ChatThreadProps {
   turns: Turn[];
@@ -41,14 +47,17 @@ export interface ChatThreadProps {
   onPick?: (resource: ResourceReference, picked: boolean) => void;
   /** Answers the question the agent's last answer ended on. Without it, as while the agent works, none is taken. */
   onAnswer?: (choice: string) => void;
+  /** Selects an operator a message is about on the canvas. Without it, as where there is no canvas, none is. */
+  onShowOperator?: (operator: OperatorReference) => void;
 }
 
 /**
- * A chat, turn by turn: each person's message, then what the agent did, the datasets and models it found, as cards
- * to pick from, its answer, and the question it ended on, if it ended on one. It follows the newest turn as it grows,
- * unless the reader has scrolled up to read something earlier.
+ * A chat, turn by turn: each person's message, with the operator it is about, then what the agent did, the datasets
+ * and models it found, as cards to pick from, the external resources it added, its answer, and the question it ended
+ * on, if it ended on one. It follows the newest turn as it grows, unless the reader has scrolled up to read something
+ * earlier.
  */
-export function ChatThread({ turns, agentName, userId, picked, onPick, onAnswer }: ChatThreadProps) {
+export function ChatThread({ turns, agentName, userId, picked, onPick, onAnswer, onShowOperator }: ChatThreadProps) {
   const end = useRef<HTMLDivElement>(null);
   /** Whether the reader is at the end of the chat, where what comes next is brought into view. */
   const following = useRef(true);
@@ -59,6 +68,7 @@ export function ChatThread({ turns, agentName, userId, picked, onPick, onAnswer 
       turn.activities.length +
       turn.answer.length +
       turn.cards.length +
+      turn.added.length +
       (turn.question ? 1 : 0) +
       (turn.done ? 1 : 0),
     0
@@ -91,7 +101,8 @@ export function ChatThread({ turns, agentName, userId, picked, onPick, onAnswer 
                   name={turn.message.author?.uid === userId ? "You" : (turn.message.author?.name ?? "Someone")}
                   avatar={turn.message.author?.name ?? "?"}
                   time={turn.message.timestamp}
-                  references={turn.message.references}>
+                  references={turn.message.references}
+                  onShowOperator={onShowOperator}>
                   <p className="whitespace-pre-wrap">{turn.message.content}</p>
                 </Message>
               )}
@@ -117,12 +128,14 @@ function Message({
   avatar,
   time,
   references,
+  onShowOperator,
   children,
 }: {
   name: string;
   avatar: string;
   time: number;
-  references?: ResourceReference[];
+  references?: Reference[];
+  onShowOperator?: (operator: OperatorReference) => void;
   children: ReactNode;
 }) {
   return (
@@ -142,9 +155,16 @@ function Message({
             className="flex flex-wrap gap-1">
             {references.map(reference => (
               <li
-                key={`${reference.kind}/${reference.id}`}
+                key={referenceKey(reference)}
                 className="max-w-full">
-                <ResourceChip resource={reference} />
+                {reference.kind === "operator" ? (
+                  <OperatorChip
+                    operator={reference}
+                    onShow={onShowOperator && (() => onShowOperator(reference))}
+                  />
+                ) : (
+                  <ResourceChip resource={reference} />
+                )}
               </li>
             ))}
           </ul>
@@ -209,6 +229,17 @@ function Answer({
                   picked={picked.some(each => sameResource(each, card))}
                   onPick={onPick && (on => onPick(card, on))}
                 />
+              </li>
+            ))}
+          </ul>
+        )}
+        {turn.added.length > 0 && (
+          <ul
+            aria-label="What the agent added"
+            className="space-y-1.5">
+            {turn.added.map(resource => (
+              <li key={resource.id}>
+                <AddedResourceCard resource={resource} />
               </li>
             ))}
           </ul>

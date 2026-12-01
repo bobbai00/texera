@@ -1,0 +1,185 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { AgentChat } from "../support/apps/agent-chat.ts";
+import { ExternalResourcePage } from "../support/apps/external-resource.ts";
+import { WorkflowEditor } from "../support/apps/workflow-editor.ts";
+import { Backend, type Derivation, type Workflow, type WorkflowContent } from "../support/backend.ts";
+import { expect, signedIn, test } from "../support/fixtures.ts";
+
+// A repository on GitHub turned into a workflow, through a real model, on the data of bin/texera-2-0/examples/
+// brain-imaging. Bob names brainglobe-utils to the agent in a new chat and asks for its summary of cells by brain
+// region on his spots, with the regions' volumes. The agent adds the repository as an external resource, pinned at its
+// commit, which its card in the chat shows, starts a workflow, and the page moves to it. Operators it made of the
+// repository's functions carry chips of where they came from: a chip opens the repository's page on that file, at
+// that commit. Back in the editor, Bob asks the agent about the operator that computes the densities, from the
+// canvas's menu, and the agent changes that operator's code, and no other's, which keeps its chip.
+//
+// It needs the lab's demo, which examples/brain-imaging/load.py loads as bob, with the regions' volumes in
+// Brain-regions, a model to ask, ANTHROPIC_API_KEY, where the stack starts and where the tests run, and GitHub, which
+// the catalog reads the repository from.
+
+test.skip(
+  !process.env.ANTHROPIC_API_KEY,
+  "The agent needs a model: start the stack, and the tests, with ANTHROPIC_API_KEY"
+);
+// The agent reads the repository's code, calls its model many times, and executes the workflow as it builds it.
+test.setTimeout(2_400_000);
+
+// On a deployment others can reach, he has a password of its own (bin/texera-2-0/aws/deploy.sh demo).
+const bob = { username: "bob", password: process.env.TEXERA_BOB_PASSWORD ?? "bob-password" };
+const spots = "Mouse-brain-spots";
+const regions = "Brain-regions";
+const repository = "brainglobe-utils";
+const module = "brainglobe_utils/brainmapper/analysis.py";
+
+const REQUEST =
+  "Turn https://github.com/brainglobe/brainglobe-utils into a workflow: use its summary of cells by brain region on " +
+  "Mouse-brain-spots, with the region volumes in Brain-regions.";
+const FEEDBACK = "Also give the density of both sides together.";
+
+type Operator = WorkflowContent["operators"][number];
+
+/** What an operator was made from of the repository's module, by the functions it names. */
+const fromModule = (operator: Operator): Derivation[] =>
+  (operator.derivedFrom ?? []).filter(each => each.name === repository && each.path === module);
+
+/** The name an operator goes by on the canvas: the one the agent gave it. */
+const nameOf = (operator: Operator) => operator.customDisplayName ?? operator.operatorType;
+
+test("a repository turned into a workflow: the agent adds it, operators made of its functions say so on the canvas, and feedback on one changes that one alone", async ({
+  browser,
+  playwright,
+  baseURL,
+}) => {
+  const lab = await Backend.signIn(playwright.request, bob).catch(() => undefined);
+  test.skip(!lab, "The demo's people are not there: run bin/texera-2-0/examples/brain-imaging/load.py first");
+  test.skip(
+    !(await lab!.has("dataset", spots)) || !(await lab!.has("dataset", regions)),
+    "The demo is not loaded: run bin/texera-2-0/examples/brain-imaging/load.py first"
+  );
+  const asBob = lab!;
+  await asBob.ensureComputingUnit({ unlessAny: true });
+  await asBob.ensureWarehouse();
+  // Whatever external resources he had before are his to keep: the test deletes the one it made.
+  const hadBefore = new Set((await asBob.externalResources()).map(each => each.rid));
+
+  const context = await browser.newContext({
+    baseURL,
+    viewport: { width: 1600, height: 1000 },
+    storageState: signedIn(baseURL!, asBob.token),
+  });
+  const page = await context.newPage();
+  const [chat, editor, resourcePage] = [new AgentChat(page), new WorkflowEditor(page), new ExternalResourcePage(page)];
+  let workflow: Workflow | undefined;
+  let chatId: number | undefined;
+  try {
+    // A new chat, which his first message starts.
+    await page.goto("./");
+    await expect(chat.panel).toBeVisible();
+    await chat.say(REQUEST);
+    await expect(page).toHaveURL(/[?&]chat=\d+/, { timeout: 60_000 });
+    chatId = Number(new URL(page.url()).searchParams.get("chat"));
+
+    // The agent adds the repository, whose card shows in the chat, starts the workflow, and the page moves to it, the
+    // chat with it on the right of the canvas.
+    await expect(chat.card("External resource", repository)).toBeVisible({ timeout: 600_000 });
+    await expect(page).toHaveURL(/\/workflows\/\d+\?chat=/, { timeout: 600_000 });
+    await expect(editor.canvas).toBeVisible({ timeout: 20_000 });
+    workflow = await asBob.workflow(Number(/workflows\/(\d+)/.exec(page.url())![1]));
+    await chat.answered();
+    await chat.answerQuestion(/unit/i);
+    const added = (await asBob.externalResources()).find(each => each.name === repository && !hadBefore.has(each.rid));
+    const utils = added ?? (await asBob.externalResources()).find(each => each.name === repository);
+    expect(utils).toBeDefined();
+    await expect(chat.card("External resource", repository).getByRole("link", { name: repository })).toHaveAttribute(
+      "href",
+      new RegExp(`/external-resources/${utils!.rid}$`)
+    );
+
+    // At least two of its operators were made of different functions of the module, and each says so above its card.
+    const built = await asBob.workflowContent(workflow);
+    const derived = built.operators.filter(operator => fromModule(operator).length > 0);
+    const functions = new Set(derived.flatMap(operator => fromModule(operator).map(each => each.symbol)));
+    expect(derived.length).toBeGreaterThanOrEqual(2);
+    expect(functions.size).toBeGreaterThanOrEqual(2);
+    for (const derivation of derived.flatMap(fromModule)) {
+      expect(derivation.rid).toBe(utils!.rid);
+      expect(derivation.revision).toBe(utils!.revision);
+    }
+    await editor.showAll();
+    const chips = editor.madeFrom(repository);
+    await expect(chips.first()).toBeVisible({ timeout: 30_000 });
+    expect(await chips.count()).toBeGreaterThanOrEqual(2);
+    const said = await chips.allInnerTexts();
+    expect(new Set(said.map(text => text.replace(/\s+/g, " ").trim())).size).toBeGreaterThanOrEqual(2);
+    for (const title of await chips.evaluateAll(links => links.map(link => link.getAttribute("title") ?? ""))) {
+      if (title.startsWith(module)) expect(title).toContain(utils!.revision);
+    }
+
+    // A chip opens the repository's page on the file, at the commit Texera refers to it at.
+    const densities = derived.find(operator =>
+      fromModule(operator).some(each => each.symbol === "calculate_densities")
+    );
+    expect(densities, "an operator made of calculate_densities").toBeDefined();
+    const densitiesChip = chips.filter({ hasText: "calculate_densities" }).first();
+    await densitiesChip.click();
+    await expect(page).toHaveURL(new RegExp(`/external-resources/${utils!.rid}\\?file=${encodeURIComponent(module)}$`));
+    await expect(resourcePage.code("analysis.py")).toContainText("def calculate_densities", { timeout: 30_000 });
+    await expect(resourcePage.commit(utils!.revision)).toHaveText(utils!.revision.slice(0, 7));
+
+    // Back in the editor, he asks the agent about that operator, from the canvas's menu on it, which puts it with his
+    // next message.
+    await page.goBack();
+    await expect(editor.canvas).toBeVisible({ timeout: 20_000 });
+    const name = nameOf(densities!);
+    await editor.askAgentAbout(name);
+    await expect(chat.about(name)).toBeVisible();
+    await expect(chat.box).toBeFocused();
+    await chat.say(FEEDBACK);
+    await expect(chat.messages.last().getByRole("button", { name: `About: ${name}` })).toBeVisible();
+    await chat.answered();
+    await chat.answerQuestion(/unit/i);
+
+    // That operator's code changed, and no other operator did; it still says what it was made from, on the canvas too.
+    const after = await asBob.workflowContent(workflow);
+    const now = after.operators.find(operator => operator.operatorID === densities!.operatorID);
+    expect(now, "the operator that was asked about is still there").toBeDefined();
+    expect(now!.operatorProperties.code).not.toEqual(densities!.operatorProperties.code);
+    expect(fromModule(now!)).toEqual(fromModule(densities!));
+    for (const before of built.operators.filter(operator => operator.operatorID !== densities!.operatorID)) {
+      const still = after.operators.find(operator => operator.operatorID === before.operatorID);
+      expect(still?.operatorProperties, `${nameOf(before)} is as it was`).toEqual(before.operatorProperties);
+    }
+    await editor.showAll();
+    await expect(editor.madeFrom(repository).filter({ hasText: "calculate_densities" })).toBeVisible();
+  } finally {
+    await context.close();
+    // The chat he started, the workflow it made, and the external resource it added, and nothing else of his.
+    if (workflow) {
+      await asBob.deleteChats(workflow);
+      await asBob.deleteWorkflow(workflow);
+    }
+    if (chatId !== undefined) await asBob.deleteChat(chatId);
+    for (const { rid } of await asBob.externalResources()) {
+      if (!hadBefore.has(rid)) await asBob.deleteExternalResource(rid);
+    }
+    await asBob.dispose();
+  }
+});

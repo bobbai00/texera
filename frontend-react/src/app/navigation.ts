@@ -67,6 +67,11 @@ export function navigationFor(
       },
       { label: kinds.model.plural, icon: kinds.model.icon, page: kinds.model.listPage, switch: "models_enabled" },
       {
+        label: kinds["external-resource"].plural,
+        icon: kinds["external-resource"].icon,
+        page: kinds["external-resource"].listPage,
+      },
+      {
         label: kinds["computing-unit"].plural,
         icon: kinds["computing-unit"].icon,
         page: kinds["computing-unit"].listPage,

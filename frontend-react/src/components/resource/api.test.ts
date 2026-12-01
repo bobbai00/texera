@@ -29,6 +29,7 @@ import { admin, newcomer, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addChat } from "@/testing/mock-api/agent";
 import { addDataset } from "@/testing/mock-api/dataset";
+import { addExternalResource } from "@/testing/mock-api/external-resource";
 import { addModel } from "@/testing/mock-api/model";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
@@ -36,6 +37,7 @@ import { signInAs } from "@/testing/session";
 import {
   accessQuery,
   provenanceOf,
+  versionedResourceQuery,
   renameResource,
   resourceKey,
   resourceListKey,
@@ -152,6 +154,86 @@ describe("resourceListQuery", () => {
     addDataset(db, { name: "newer", creationTime: nov12 + 1 });
 
     expect((await search({ kind: "dataset" })).resources.map(resource => resource.name)).toEqual(["newer", "older"]);
+  });
+
+  it("reads the external resources from the catalog, which alone keeps them, all at once, in the order asked for", async () => {
+    const chat = addChat(db, { by: admin, title: "Use brainglobe" });
+    addExternalResource(db, { name: "cellfinder", creationTime: nov12, createdIn: chat.id });
+    addExternalResource(db, {
+      name: "brainglobe-utils",
+      description: "Shared tools",
+      creationTime: nov12 + 1,
+      url: "https://github.com/brainglobe/brainglobe-utils",
+      revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+      ref: "main",
+      files: { "README.md": "# brainglobe-utils\n", "setup.py": "" },
+    });
+
+    const { resources, more } = await search({ kind: "external-resource" });
+
+    expect(more).toBe(false);
+    expect(resources.map(resource => resource.name)).toEqual(["brainglobe-utils", "cellfinder"]);
+    expect(resources[0]).toEqual({
+      kind: "external-resource",
+      id: resources[0].id,
+      name: "brainglobe-utils",
+      description: "Shared tools",
+      owner: "texera",
+      isPublic: false,
+      createdAt: nov12 + 1,
+      access: "owner",
+      provider: "github",
+      url: "https://github.com/brainglobe/brainglobe-utils",
+      revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+      ref: "main",
+      fileCount: 2,
+    });
+    // What a chat made says so, as the catalog tells it of every kind.
+    expect(resources[1].createdIn).toEqual({ kind: "conversation", id: chat.id, name: "Use brainglobe" });
+    expect((await search({ kind: "external-resource", orderBy: "NameAsc" })).resources.map(each => each.name)).toEqual([
+      "brainglobe-utils",
+      "cellfinder",
+    ]);
+    expect((await search({ kind: "external-resource", keywords: "tools" })).resources.map(each => each.name)).toEqual([
+      "brainglobe-utils",
+    ]);
+  });
+});
+
+describe("versionedResourceQuery", () => {
+  it("reads a dataset, or a model with what it was made with and how it is saved, under the resource's key", async () => {
+    const { did } = addDataset(db, { name: "iris" });
+    const { mid } = addModel(db, { name: "resnet", framework: "PyTorch", format: "safetensors" });
+    const queryClient = new QueryClient();
+
+    expect(await queryClient.fetchQuery(versionedResourceQuery({ kind: "dataset", id: did }))).toEqual({
+      kind: "dataset",
+      id: did,
+      name: "iris",
+      description: "",
+      owner: "texera",
+      isPublic: false,
+      createdAt: nov12,
+      access: "owner",
+    });
+    expect(await queryClient.fetchQuery(versionedResourceQuery({ kind: "model", id: mid }))).toMatchObject({
+      kind: "model",
+      id: mid,
+      name: "resnet",
+      framework: "PyTorch",
+      format: "safetensors",
+    });
+    expect(versionedResourceQuery({ kind: "model", id: mid }).queryKey).toEqual(
+      resourceKey({ kind: "model", id: mid })
+    );
+  });
+
+  it("fails with the server's message for a model the user may not read", async () => {
+    const { mid } = addModel(db, { name: "resnet", ownerUid: reader.uid });
+
+    await expect(new QueryClient().fetchQuery(versionedResourceQuery({ kind: "model", id: mid }))).rejects.toThrow(
+      "User has no access to this model"
+    );
   });
 });
 

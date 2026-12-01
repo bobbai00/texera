@@ -17,13 +17,16 @@
  * under the License.
  */
 
-// What every kind of resource has in common. Workflows, datasets, models, computing units and chats with the agent
-// are each owned by one user, shared with others at an access level, and listed, opened, shared and deleted in the
-// same way. A feature's api.ts turns the backend's answer for its kind into this shape, so the shared components in
-// components/resource/ never read a kind's own field names.
+// What every kind of resource has in common. Workflows, datasets, models, computing units, chats with the agent and
+// external resources are each owned by one user, shared with others at an access level, and listed, opened, shared
+// and deleted in the same way. A feature's api.ts turns the backend's answer for its kind into this shape, so the
+// shared components in components/resource/ never read a kind's own field names.
 
-/** The kinds of resources, named as the Texera API names them (api/). A chat with the agent is a "conversation". */
-export type ResourceKind = "workflow" | "dataset" | "model" | "computing-unit" | "conversation";
+/**
+ * The kinds of resources, named as the Texera API names them (api/). A chat with the agent is a "conversation", and
+ * what Texera refers to that is kept elsewhere, such as a repository on GitHub, an "external-resource".
+ */
+export type ResourceKind = "workflow" | "dataset" | "model" | "computing-unit" | "conversation" | "external-resource";
 
 /** A resource by its kind and id: all the backend needs to find it. One sequence numbers the ids of every kind. */
 export interface ResourceRef {
@@ -52,7 +55,10 @@ export const accessLabels: Record<AccessLevel, string> = {
 export interface Resource extends ResourceRef {
   name: string;
   description: string;
-  /** Who owns it, as the backend names them: by name for a workflow or a chat, by email for a dataset or a model. */
+  /**
+   * Who owns it, as the backend names them: by name for a workflow, a chat or an external resource, by email for a
+   * dataset or a model.
+   */
   owner: string;
   /** Whether anyone signed in may view it. Undefined where the backend does not say, as for a workflow in a list. */
   isPublic?: boolean;

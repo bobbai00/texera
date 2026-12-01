@@ -22,14 +22,16 @@ import { gateway } from "./e2e/support/backend.ts";
 import type { Options } from "./e2e/support/fixtures.ts";
 
 // The end-to-end tests run against a real backend, `yarn stack:up`, whose gateway serves both apps.
-// Each project runs the same scenarios: "react" on this app, "angular" on the app it replaces. "demo" and
-// "brain-imaging-demo" are each one long scenario on this app, which run once the others are over, one after the
-// other.
+// Each project runs the same scenarios: "react" on this app, "angular" on the app it replaces. "demo",
+// "brain-imaging-demo" and "external-resource-demo" are each one long scenario on this app, which wait until the others
+// are over, and then each other.
 const reactApp = { appKind: "react", baseURL: process.env.E2E_REACT_URL ?? `${gateway}/alpha/` } as const;
 /** The demo of bin/texera-2-0/examples/diabetes: for minutes, its agent executes one workflow after another. */
 const demo = "ai/diabetes-demo.spec.ts";
 /** The demo of bin/texera-2-0/examples/brain-imaging, which does the same in neuroscience. */
 const brainImagingDemo = "ai/brain-imaging-demo.spec.ts";
+/** A repository on GitHub turned into a workflow on the same demo's data, and feedback on one of its operators. */
+const externalResourceDemo = "ai/external-resource-demo.spec.ts";
 
 export default defineConfig<Options>({
   testDir: "./e2e",
@@ -52,7 +54,7 @@ export default defineConfig<Options>({
       name: "react",
       // The build at /alpha/ on the gateway, or a dev server: E2E_REACT_URL=http://localhost:5173/alpha/
       use: reactApp,
-      testIgnore: [demo, brainImagingDemo],
+      testIgnore: [demo, brainImagingDemo, externalResourceDemo],
     },
     {
       name: "angular",
@@ -74,6 +76,14 @@ export default defineConfig<Options>({
       use: reactApp,
       testMatch: [brainImagingDemo],
       dependencies: ["demo"],
+    },
+    {
+      // After the brain-imaging demo, whose data it executes on: --project=external-resource-demo --no-deps runs it
+      // alone.
+      name: "external-resource-demo",
+      use: reactApp,
+      testMatch: [externalResourceDemo],
+      dependencies: ["brain-imaging-demo"],
     },
   ],
 });

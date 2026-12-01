@@ -23,7 +23,7 @@ import { resourceListKey } from "@/components/resource/api";
 import { accessLevelOf } from "@/lib/resource";
 import { chatListsKey, tellChatLists } from "./api";
 import { ChatClient, type ChatSnapshot } from "./chat-client";
-import type { ChatInfo, ResourceReference } from "./protocol";
+import type { ChatInfo, Reference } from "./protocol";
 
 /** A chat that the page has open, live, as its socket tells it. */
 export interface LiveChat {
@@ -35,7 +35,7 @@ export interface LiveChat {
    * Says a message in the chat of this id as soon as its socket is there: the first message of a chat that was just
    * started, which the page says once it opens the chat.
    */
-  sayFirst: (chatId: number, content: string, references: ResourceReference[]) => void;
+  sayFirst: (chatId: number, content: string, references: Reference[]) => void;
 }
 
 const noChat: ChatSnapshot = { connected: false, refused: false, steps: [] };
@@ -52,9 +52,7 @@ const never = () => () => {};
 export function useLiveChat(chatId: number | undefined, warehouseId?: number): LiveChat {
   const queryClient = useQueryClient();
   /** The message that started a chat, to say in it once its socket is there. */
-  const first = useRef<{ chatId: number; content: string; references: ResourceReference[]; warehouseId?: number }>(
-    undefined
-  );
+  const first = useRef<{ chatId: number; content: string; references: Reference[]; warehouseId?: number }>(undefined);
   const client = useMemo(() => (chatId === undefined ? undefined : new ChatClient(chatId)), [chatId]);
   useEffect(() => {
     if (!client) return;

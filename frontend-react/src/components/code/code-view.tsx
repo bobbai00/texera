@@ -34,9 +34,9 @@ export interface CodeViewProps {
 }
 
 /**
- * Code or text to read, such as a workflow written as Python or a file of a dataset: highlighted, with its lines
- * numbered and its blocks folded, searched with Ctrl or ⌘ and F, selectable, and not to be changed. It is CodeMirror,
- * which draws only the lines on the screen, so long text stays quick.
+ * Code or text to read, such as a workflow written as Python or a file of a dataset or a repository: highlighted, with
+ * its lines numbered and its blocks folded, searched with Ctrl or ⌘ and F, selectable, and not to be changed. It is
+ * CodeMirror, which draws only the lines on the screen, so long text stays quick.
  */
 export function CodeView({ label, code, language = "text", wrap = false }: CodeViewProps) {
   const host = useRef<HTMLDivElement>(null);

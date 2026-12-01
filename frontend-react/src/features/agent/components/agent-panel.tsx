@@ -23,7 +23,7 @@ import { FloatingPanel } from "@/components/floating/floating-panel";
 import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { ResourceReference } from "../protocol";
+import type { OperatorReference, ResourceReference } from "../protocol";
 import { useAgentChat } from "../use-agent-chat";
 import { ChatBody } from "./chat-body";
 import { ModelChoice } from "./model-choice";
@@ -50,6 +50,15 @@ export interface AgentPanelProps {
    * user's. With it the chat takes a file, which then goes with the next message. Without it, it takes none.
    */
   attach?: (file: File) => Promise<ResourceReference>;
+  /**
+   * The operator of the workflow that the next message is about, as one the user asked the agent about from the
+   * canvas, which the page keeps: it stands in the chat's box until it is sent or taken out, which `onAbout` is told.
+   * Each new one shows the panel and puts the keyboard in the box.
+   */
+  about?: OperatorReference;
+  onAbout?: (about: OperatorReference | undefined) => void;
+  /** Selects an operator of the workflow on the canvas, as one a message is about, by its id. */
+  onShowOperator?: (operatorId: string) => void;
 }
 
 /**
@@ -59,16 +68,27 @@ export interface AgentPanelProps {
  * read it, or write in it too, and the agent answers each message in the name of whoever wrote it. The panel opens
  * the chat about the workflow that was written in last, of those the user may read.
  */
-export function AgentPanel({ workflowId, userId, chatId, warehouseId, onUnit, attach }: AgentPanelProps) {
+export function AgentPanel({
+  workflowId,
+  userId,
+  chatId,
+  warehouseId,
+  onUnit,
+  attach,
+  about,
+  onAbout,
+  onShowOperator,
+}: AgentPanelProps) {
   const panel = useFloatingPanel({ id: "workflow-agent", dock: "right", size: { width: 400, height: 640 } });
   const chat = useAgentChat(workflowId, warehouseId, onUnit, chatId);
   const starting = chat.chatId === undefined;
 
-  // A chat that the page was opened with is the one the user is in: its panel shows, however they left it last.
+  // A chat that the page was opened with is the one the user is in, and an operator they ask about is theirs to write
+  // about: the panel shows, however they left it last.
   const { setMinimized } = panel;
   useEffect(() => {
-    if (chatId !== undefined) setMinimized(false);
-  }, [chatId, setMinimized]);
+    if (chatId !== undefined || about !== undefined) setMinimized(false);
+  }, [chatId, about, setMinimized]);
 
   return (
     <FloatingPanel
@@ -109,6 +129,15 @@ export function AgentPanel({ workflowId, userId, chatId, warehouseId, onUnit, at
         chat={chat}
         userId={userId}
         attach={attach}
+        about={about}
+        onAbout={onAbout}
+        // Only an operator of this workflow is on this canvas.
+        onShowOperator={
+          onShowOperator &&
+          (operator => {
+            if (operator.workflowId === workflowId) onShowOperator(operator.operatorId);
+          })
+        }
         empty={
           <div className="flex min-h-72 flex-col justify-center gap-3 p-4 text-sm">
             <p className="font-medium">Ask the agent about this workflow</p>

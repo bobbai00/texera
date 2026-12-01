@@ -73,10 +73,11 @@ import {
   rowSpread,
   spread,
 } from "@/lib/workflow/canvas-geometry";
+import { derivationsOf } from "@/lib/workflow/derivations";
 import type { Mark, Marks } from "@/lib/workflow/diff";
 import type { ElementIds, OperatorPatch } from "@/lib/workflow/document";
 import { linkProblem } from "@/lib/workflow/links";
-import type { Link, Operator, Point, PortRef, WorkflowContent } from "@/lib/workflow/model";
+import type { Derivation, Link, Operator, Point, PortRef, WorkflowContent } from "@/lib/workflow/model";
 import type { Collaborator } from "@/lib/workflow/room";
 import { newLinkId, type OperatorSchema } from "@/lib/workflow/operator-schema";
 import { resourcesOf } from "@/lib/workflow/resources";
@@ -86,6 +87,7 @@ import { operatorName, typeName } from "../operator-name";
 import { presenceClassNames } from "../presence";
 import { CardCanvasContext, type CardPart, cardPartId, resourcesHandle } from "./card-canvas";
 import { CommentNode, type CommentNodeType } from "./comment-node";
+import { DerivationChipNode, type DerivationChipNodeType } from "./derivation-chip-node";
 import { OperatorNode, type OperatorNodeType } from "./operator-node";
 import { ResourceChipNode, type ResourceChipNodeType } from "./resource-chip-node";
 import { ResultChipNode, type ResultChipNodeType } from "./result-chip-node";
@@ -124,7 +126,8 @@ export interface WorkflowCanvasProps {
   results?: Record<string, OperatorResult>;
   /**
    * Whether each card has its chips around it, each joined to it by a dashed line: above it, the versions of the
-   * datasets and models its operator reads, and under it, the result it kept. Shown, unless the viewer chose otherwise.
+   * datasets and models its operator reads and the code of external resources it was made from, and under it, the
+   * result it kept. Shown, unless the viewer chose otherwise.
    */
   chips?: boolean;
   /**
@@ -207,8 +210,15 @@ const controlGap = 12;
 /** The room kept between what is selected and a panel, when the canvas slides it out from under one. */
 const slideGap = 32;
 
-const nodeTypes = { operator: OperatorNode, comment: CommentNode, resource: ResourceChipNode, result: ResultChipNode };
-type CanvasNode = OperatorNodeType | CommentNodeType | ResourceChipNodeType | ResultChipNodeType;
+const nodeTypes = {
+  operator: OperatorNode,
+  comment: CommentNode,
+  resource: ResourceChipNode,
+  derivation: DerivationChipNode,
+  result: ResultChipNode,
+};
+type CanvasNode =
+  OperatorNodeType | CommentNodeType | ResourceChipNodeType | DerivationChipNodeType | ResultChipNodeType;
 /**
  * How a link is drawn, in the colors of the tokens: with an arrow at the operator it leads to, and in the color of
  * its mark, if it was added or removed.
@@ -277,9 +287,9 @@ const nothingHeld: ReadonlyMap<string, Collaborator> = new Map();
 
 /**
  * The canvas of a workflow: its operators and the links between them, to look at or to edit, and around each operator's
- * card, its chips: above it, the versions of the datasets and models it reads, and under it, the result it kept. Where
- * panels float over it, it is drawn once it knows what they cover, so that the workflow is fitted into the rest from
- * the start.
+ * card, its chips: above it, the versions of the datasets and models it reads and then the code it was made from, and
+ * under it, the result it kept. Where panels float over it, it is drawn once it knows what they cover, so that the
+ * workflow is fitted into the rest from the start.
  */
 export function WorkflowCanvas(props: WorkflowCanvasProps) {
   const insets = useFloatingInsets();
@@ -349,8 +359,8 @@ function Canvas({
   // and removed.
   const nodeDescription = `react-flow__node-desc-${useStore(state => state.rfId)}`;
   const { screenToFlowPosition, fitView, getNodes, getNodesBounds, getViewport, setViewport } = useReactFlow();
-  // What stands around each card, unless the viewer hides it: the versions its operator reads, and the result it kept.
-  // The rows, the open card and the fit make room for it.
+  // What stands around each card, unless the viewer hides it: the versions its operator reads, the code it was made
+  // from, and the result it kept. The rows, the open card and the fit make room for it.
   const around = useMemo(
     (): Record<string, Around> => (chips ? aroundOf(content, schemas, results) : none),
     [chips, content, schemas, results]
@@ -434,16 +444,21 @@ function Canvas({
         const id = operator.operatorID;
         const name = operatorName(operator, schemas);
         const heldBy = held.get(id);
-        const { resources = [], result } = around[id] ?? {};
-        // Above the card as it is drawn, open or closed, and under it, as tall as it is drawn.
+        const { resources = [], derivations = [], result } = around[id] ?? {};
+        // Above the card as it is drawn, open or closed, what it reads nearest it and what it was made from above
+        // that, and under it, as tall as it is drawn.
         const size = id === openCard?.id ? openCard : operatorCard;
-        const reads = resourceChipPlaces(origin, size, resources.length).map(
-          (position, index): ResourceChipNodeType => ({
-            ...chipped(resourceChipId(id, index), id, position),
-            type: "resource",
-            data: { path: resources[index] },
-          })
-        );
+        const above = resourceChipPlaces(origin, size, resources.length + derivations.length);
+        const reads = resources.map((path, index): ResourceChipNodeType => ({
+          ...chipped(resourceChipId(id, index), id, above[index]),
+          type: "resource",
+          data: { path },
+        }));
+        const madeFrom = derivations.map((derivation, index): DerivationChipNodeType => ({
+          ...chipped(derivationChipId(id, index), id, above[resources.length + index]),
+          type: "derivation",
+          data: { derivation },
+        }));
         const kept: ResultChipNodeType[] = result
           ? resultChipPlaces(origin, heights[id] ?? operatorCard.height, 1).map(position => ({
               ...chipped(resultChipId(id), id, position),
@@ -477,7 +492,7 @@ function Canvas({
           },
         };
         // Each card's chips come after it, as the keyboard comes to them.
-        return [cardNode, ...reads, ...kept];
+        return [cardNode, ...reads, ...madeFrom, ...kept];
       });
       // Notes lie under the operators.
       return [...comments, ...draft, ...operators];
@@ -516,18 +531,22 @@ function Canvas({
         selected: selected.has(link.linkID),
         ...linkLook(marks?.links[link.linkID]),
       }));
-      // The chips' lines: straight down from each version to the card that reads it, and from the card's output to
-      // the result it kept.
+      // The chips' lines: straight down from each version, and from the code the card was made from, to the card, and
+      // from the card's output to the result it kept.
       const lines = content.operators.flatMap((operator): Edge[] => {
         const id = operator.operatorID;
-        const { resources = [], result } = around[id] ?? {};
+        const { resources = [], derivations = [], result } = around[id] ?? {};
         const output = operator.outputPorts.at(0)?.portID;
+        const above = [
+          ...resources.map((_, index) => resourceChipId(id, index)),
+          ...derivations.map((_, index) => derivationChipId(id, index)),
+        ];
         return [
-          ...resources.map((_, index) => ({
+          ...above.map(chip => ({
             ...chipLine,
-            id: `${resourceChipId(id, index)}:line`,
+            id: `${chip}:line`,
             type: "straight",
-            source: resourceChipId(id, index),
+            source: chip,
             target: id,
             targetHandle: resourcesHandle,
           })),
@@ -856,9 +875,13 @@ function Canvas({
   );
 }
 
-/** What stands around a card: the versions its operator reads, and what the execution shown kept of its output. */
+/**
+ * What stands around a card: the versions its operator reads, the code of external resources it was made from, and
+ * what the execution shown kept of its output.
+ */
 interface Around {
   resources: ResourcePath[];
+  derivations: Derivation[];
   result?: OperatorResult;
 }
 
@@ -872,8 +895,11 @@ function aroundOf(
   for (const operator of content.operators) {
     const schema = schemas.get(operator.operatorType);
     const resources = schema ? resourcesOf(operator, schema) : [];
+    const derivations = derivationsOf(operator);
     const result = results[operator.operatorID];
-    if (resources.length > 0 || result) around[operator.operatorID] = { resources, ...(result && { result }) };
+    if (resources.length + derivations.length > 0 || result) {
+      around[operator.operatorID] = { resources, derivations, ...(result && { result }) };
+    }
   }
   return around;
 }
@@ -881,9 +907,10 @@ function aroundOf(
 /** How many chips each card has, by operator, and the most that any card has of each kind, as the rows count them. */
 function chipCounts(around: Record<string, Around>): { counts: Record<string, CardChips>; most: CardChips } {
   const counts = Object.fromEntries(
-    Object.entries(around).map(([id, { resources, result }]) => [
+    Object.entries(around).map(([id, { resources, derivations, result }]) => [
       id,
-      { resources: resources.length, results: result ? 1 : 0 },
+      // What it reads and what it was made from stand above it alike.
+      { resources: resources.length + derivations.length, results: result ? 1 : 0 },
     ])
   );
   const all = Object.values(counts);
@@ -937,6 +964,9 @@ function sameNumbers(a: Record<string, number>, b: Record<string, number>): bool
 
 /** The id of a chip of a version an operator reads, by its place among the versions its settings name. */
 const resourceChipId = (operatorId: string, index: number) => `${operatorId}:resource:${index}`;
+
+/** The id of a chip of what an operator was made from, by its place among what the operator says it was made from. */
+const derivationChipId = (operatorId: string, index: number) => `${operatorId}:derivation:${index}`;
 
 /** The id of the chip of the result an operator kept. */
 const resultChipId = (operatorId: string) => `${operatorId}:result`;

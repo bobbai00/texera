@@ -33,7 +33,7 @@ import type {
   ChatEvent,
   ChatInfo,
   ChatStep,
-  ResourceReference,
+  Reference,
   ToolCall,
   ToolResult,
 } from "@/features/agent/protocol";
@@ -74,7 +74,7 @@ export interface MockAgent {
   /** The chats the service has open or has had open. A test adds a chat with addChat(). */
   chats: MockChat[];
   /** How the agent answers a message: the steps of its answer, first to last. By default it says "Done." */
-  answer: (said: { content: string; references: ResourceReference[]; by: TestUser }) => AnswerStep[];
+  answer: (said: { content: string; references: Reference[]; by: TestUser }) => AnswerStep[];
   /** How long each step of an answer takes. 0 tells them all at once. */
   stepMs: number;
   /** The computing unit the agent chooses with its first answer in a chat, if it is to choose one. */
@@ -258,7 +258,7 @@ export function agentHandlers(db: MockDb) {
     return true;
   }
 
-  async function answer(chat: MockChat, by: TestUser, content: string, references: ResourceReference[]) {
+  async function answer(chat: MockChat, by: TestUser, content: string, references: Reference[]) {
     const messageId = `message-${++ids}`;
     const step = (role: ChatStep["role"], more: Partial<ChatStep>): ChatStep => ({
       id: `step-${++ids}`,

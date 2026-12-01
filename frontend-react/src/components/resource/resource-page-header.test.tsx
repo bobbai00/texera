@@ -72,6 +72,20 @@ describe("ResourcePageHeader", () => {
     expect(container).not.toHaveTextContent("Made in the chat");
   });
 
+  it("says what else the page says of the resource after its owner and its date, before the chat it was made in", () => {
+    const chat = { kind: "conversation", id: 57, name: "Train a finder" } as const;
+    const { container } = renderWithProviders(
+      <ResourcePageHeader
+        resource={{ ...iris, kind: "model", createdIn: chat }}
+        details="Framework: sklearn · Format: joblib"
+      />
+    );
+
+    expect(container).toHaveTextContent(
+      "Owner: ada@example.com · Created Nov 12, 2026 · Framework: sklearn · Format: joblib · Made in the chat Train a finder"
+    );
+  });
+
   it("shows the page's buttons, and no badge for what the server did not say", () => {
     const { container } = renderWithProviders(
       <ResourcePageHeader

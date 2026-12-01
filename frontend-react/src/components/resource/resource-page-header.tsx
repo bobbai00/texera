@@ -27,16 +27,18 @@ import { ResourceOrigin } from "./resource-origin";
 
 export interface ResourcePageHeaderProps {
   resource: Resource;
+  /** What else the page says of the resource after its owner and its date, such as what a model was made with. */
+  details?: ReactNode;
   /** The page's buttons, such as the resource's actions. */
   actions?: ReactNode;
 }
 
 /**
  * The top of a resource's own page, the same for every kind: the list it belongs to, its name and description,
- * whether it is public, what the signed-in user may do with it, its owner, when it was made, and the chat it was made
- * in, if it was made in one.
+ * whether it is public, what the signed-in user may do with it, its owner, when it was made, what else the page says
+ * of it, and the chat it was made in, if it was made in one.
  */
-export function ResourcePageHeader({ resource, actions }: ResourcePageHeaderProps) {
+export function ResourcePageHeader({ resource, details, actions }: ResourcePageHeaderProps) {
   const kind = resourceKinds[resource.kind];
   return (
     <PageHeader
@@ -52,6 +54,7 @@ export function ResourcePageHeader({ resource, actions }: ResourcePageHeaderProp
       meta={
         <>
           Owner: {resource.owner} · Created {formatDate(resource.createdAt)}
+          {details && <> · {details}</>}
           {(resource.createdIn ?? resource.sharedThrough) && " · "}
           <ResourceOrigin resource={resource} />
         </>

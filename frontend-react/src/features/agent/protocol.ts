@@ -43,6 +43,36 @@ export interface ResourceReference {
 /** Whether two references name the same dataset or model. */
 export const sameResource = (a: ResourceReference, b: ResourceReference) => a.kind === b.kind && a.id === b.id;
 
+/**
+ * An operator of a workflow, as a person points the agent to one: what their message is about, as when they ask the
+ * agent about an operator from the canvas's menu. It is named by its workflow and its id there, and by what the canvas
+ * calls it and its type, for the agent to find it in the workflow it reads.
+ */
+export interface OperatorReference {
+  kind: "operator";
+  workflowId: number;
+  operatorId: string;
+  /** What the canvas calls it: the name it was given, or its type's. */
+  name: string;
+  operatorType: string;
+}
+
+/** What goes with a message: a dataset or a model the person picked, or an operator of the workflow it is about. */
+export type Reference = ResourceReference | OperatorReference;
+
+/** Whether two references name the same thing: the same dataset or model, or the same operator of one workflow. */
+export function sameReference(a: Reference, b: Reference): boolean {
+  if (a.kind === "operator")
+    return b.kind === "operator" && a.workflowId === b.workflowId && a.operatorId === b.operatorId;
+  return b.kind !== "operator" && sameResource(a, b);
+}
+
+/** A reference as a key among others, such as "dataset/7" or "operator/8/op6". */
+export const referenceKey = (reference: Reference) =>
+  reference.kind === "operator"
+    ? `operator/${reference.workflowId}/${reference.operatorId}`
+    : `${reference.kind}/${reference.id}`;
+
 /** Who wrote a message. */
 export interface ChatAuthor {
   uid: number;
@@ -73,8 +103,8 @@ export interface ChatStep {
   /** Whether this is the last step of the agent's answer. */
   isEnd: boolean;
   author?: ChatAuthor;
-  /** The datasets and models a person picked to go with their message. */
-  references?: ResourceReference[];
+  /** The datasets and models a person picked to go with their message, and the operator it is about. */
+  references?: Reference[];
   toolCalls?: ToolCall[];
   toolResults?: ToolResult[];
 }
@@ -138,10 +168,10 @@ export type ChatEvent =
  * What someone who has a chat open asks of it: to answer a message of theirs, or to stop the answer under way. Both
  * are for those who may write in the chat, which the service asks the catalog each time, in their name: someone who
  * may only read is told so in an `error`, and stays. A dataset or a model that goes with a message is named by its
- * id, a number.
+ * id, a number, and an operator it is about by its workflow's id and its own.
  */
 export type ChatCommand =
-  { type: "prompt"; content: string; references?: ResourceReference[]; warehouseId?: number } | { type: "stop" };
+  { type: "prompt"; content: string; references?: Reference[]; warehouseId?: number } | { type: "stop" };
 
 /** The name the agent goes by, in a chat as among the people in the workflow's room while it works there. */
 export const agentName = "Texera Agent";
@@ -150,3 +180,5 @@ export const agentName = "Texera Agent";
 export const askTool = "ask_user";
 export const listTool = "list_resources";
 export const keepTool = "keep_as_dataset";
+/** The tool of the Texera MCP Server that adds a repository on GitHub as an external resource. */
+export const addExternalTool = "add_external_resource";
