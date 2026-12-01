@@ -106,6 +106,13 @@ case class PhysicalPlan(
     dag.incomingEdgesOf(physicalOpId).asScala.map(e => dag.getEdgeSource(e)).toSet
   }
 
+  /**
+    * Whether the plan has a loop: its regions may execute more than once, each time writing the
+    * ports they store again. An execution of such a plan reuses no saved result, and none of
+    * its results is reused.
+    */
+  def hasLoop: Boolean = operators.exists(op => op.isLoopStart || op.requiresMaterializedExecution)
+
   def getUpstreamPhysicalLinks(physicalOpId: PhysicalOpIdentity): Set[PhysicalLink] = {
     links.filter(l => l.toOpId == physicalOpId)
   }

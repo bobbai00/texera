@@ -83,6 +83,38 @@ class CatalogIdentitySpec extends AnyFlatSpec with Matchers with BeforeAndAfterE
     CatalogIdentity.cacheIdentity(None) shouldBe "anonymous"
   }
 
+  it should "say which execution reads, in this JVM, the results another one saved" in {
+    // Execution 22 reads what 20 and 21 saved.
+    CatalogIdentity.readAs(20, 22)
+    CatalogIdentity.readAs(21, 22)
+
+    CatalogIdentity.readerOf(20) shouldBe 22L
+    CatalogIdentity.readerOf(21) shouldBe 22L
+    // An execution nobody reads the results of is asked for as itself.
+    CatalogIdentity.readerOf(22) shouldBe 22L
+    CatalogIdentity.readBy(22) shouldBe Set(20L, 21L)
+    CatalogIdentity.readBy(20) shouldBe empty
+
+    // A later reader takes the place of an earlier one.
+    CatalogIdentity.readAs(20, 23)
+    CatalogIdentity.readerOf(20) shouldBe 23L
+    CatalogIdentity.readBy(22) shouldBe Set(21L)
+    CatalogIdentity.readBy(23) shouldBe Set(20L)
+  }
+
+  it should "carry each execution's own token whoever reads its results: only its results are asked for as their reader" in {
+    CatalogIdentity.use(Executions)
+    CatalogIdentity.register(24, "token-24")
+    CatalogIdentity.register(25, "token-25")
+
+    CatalogIdentity.readAs(24, 25)
+
+    CatalogIdentity.tokenFor(Some(24)) shouldBe Some("token-24")
+    CatalogIdentity.tokenFor(Some(25)) shouldBe Some("token-25")
+    CatalogIdentity.tokenFor(Some(CatalogIdentity.readerOf(24))) shouldBe Some("token-25")
+    CatalogIdentity.cacheIdentity(Some(CatalogIdentity.readerOf(24))) shouldBe "execution-25"
+  }
+
   it should "register idempotently, a later token in the place of an earlier one" in {
     CatalogIdentity.register(6, "token-6")
     CatalogIdentity.register(6, "token-6")

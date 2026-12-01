@@ -1573,7 +1573,7 @@ class ExecutionRecorderSpec
     f.dataFileCount(f.consoleUri) shouldBe 1
   }
 
-  "An ending" should "store what waits, and leave one data file and one snapshot in each table that was written to" in {
+  "An ending" should "store what waits before the execution's end is written, and leave one data file and one snapshot in each table that was written to" in {
     val f = new Fixture()
     f.told("RUNNING")
     (1 to 3).foreach { n =>
@@ -1589,10 +1589,12 @@ class ExecutionRecorderSpec
     f.told("COMPLETED")
 
     val endedAt = f.clock.get()
+    // The end is the last row written: whoever reads it in the log finds the statistics of
+    // the whole execution beside it.
     f.asked.asScala.toSeq shouldBe Seq(
-      "log.append",
       "statistics.append",
       "console.append",
+      "log.append",
       "log.tidy-for-end",
       "statistics.tidy-for-end",
       "console.tidy-for-end"

@@ -29,10 +29,15 @@ import org.apache.texera.auth.CatalogTokens
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.web.service.{CatalogSetup, LakekeeperClient}
 
+import java.net.URI
+
 object ExecutionCatalogAccess {
 
   /** What an execution's catalog user may do in its namespace: make, change and read tables. */
   val Grants: Seq[String] = Seq("create", "modify", "select")
+
+  /** What it may do with a table of a result it reuses, which another execution wrote: read it. */
+  val ReuseGrants: Seq[String] = Seq("select")
 
   /** The Dashboard service's own, shared by its routes and its jobs. */
   lazy val forDeployment: ExecutionCatalogAccess = new ExecutionCatalogAccess()
@@ -47,8 +52,10 @@ object ExecutionCatalogAccess {
   * `eid` is in a namespace of its own, `execution-<eid>` ([[ExecutionNamespace]]), in the
   * warehouse it writes into, which this service makes when it creates the execution ([[open]]):
   * no computing unit makes one. On a REST catalog the execution also has a catalog user of its
-  * own, which may make, change and read the tables of its namespace and nothing else, and its
-  * unit sends the execution's token, which names that user, with every request to the catalog.
+  * own, which may make, change and read the tables of its namespace, read the tables of the
+  * results it reuses, which are in the namespaces of the executions that wrote them, and
+  * nothing else; its unit sends the execution's token, which names that user, with every
+  * request to the catalog.
   *
   * The token works until it expires ([[CatalogTokens.forExecution]]) or the user is deleted:
   * when the execution's results expire ([[revoke]]), and with its namespace ([[drop]]) when the
@@ -66,17 +73,21 @@ class ExecutionCatalogAccess(
     rest: Boolean = StorageConfig.icebergCatalogType == "rest",
     setup: () => Unit = () => CatalogSetup.ensure()
 ) {
-  import ExecutionCatalogAccess.{Grants, userOf}
+  import ExecutionCatalogAccess.{Grants, ReuseGrants, userOf}
 
   /**
     * Makes the namespace of execution `eid` in `warehouse` (None: the one executions write into
     * when they name none); on a REST catalog also the execution's catalog user, granted
-    * [[ExecutionCatalogAccess.Grants]] on that namespace.
+    * [[ExecutionCatalogAccess.Grants]] on that namespace, and
+    * [[ExecutionCatalogAccess.ReuseGrants]] on each table of `reused`.
     *
+    * @param reused the results of earlier executions the execution reads, each by the URI of its
+    *               result table, in `warehouse`: it reads that table and the port's state table
     * @return the token the execution's catalog requests carry; None on a catalog that is not a
     *         REST one, which takes no token
+    * @throws IllegalStateException if a table of `reused` is not there
     */
-  def open(eid: Long, warehouse: Option[String]): Option[String] = {
+  def open(eid: Long, warehouse: Option[String], reused: Seq[URI] = Nil): Option[String] = {
     setup()
     val namespace = ExecutionNamespace.of(eid)
     val catalog = IcebergCatalogInstance.getInstance(warehouse)
@@ -98,6 +109,16 @@ class ExecutionCatalogAccess(
       }
       client.createUser(userOf(eid), s"execution $eid")
       client.grantNamespace(namespaceId, userOf(eid), Grants)
+      reused.flatMap(ExecutionTables.tablesOfResult).distinct.foreach { table =>
+        val (tableNamespace, tableName) = ExecutionTables.nameOf(table)
+        val tableId = client.tableIdOf(warehouseName, tableNamespace, tableName).getOrElse {
+          throw new IllegalStateException(
+            s"Execution $eid reuses a result whose table $tableNamespace.$tableName of " +
+              s"warehouse $warehouseName is not there."
+          )
+        }
+        client.grantTable(warehouseName, tableId, userOf(eid), ReuseGrants)
+      }
       CatalogTokens.forExecution(eid)
     }
   }
@@ -112,13 +133,30 @@ class ExecutionCatalogAccess(
 
   /**
     * Ends what the token of execution `eid` can do ([[revoke]]), then drops its namespace in
-    * `warehouse` with all it holds. Revoking first keeps a unit that still runs the execution
-    * from making a table while the namespace is emptied. A namespace that is not there is
-    * dropped.
+    * `warehouse` with all it holds but the tables at `keep`. Revoking first keeps a unit that
+    * still runs the execution from making a table while the namespace is emptied. A namespace
+    * that is not there is dropped. With tables to keep the namespace stays, emptied of every
+    * other table ([[ExecutionTables.dropNamespace]]), until the last of them goes
+    * ([[dropEmptied]]).
+    *
+    * @param keep the tables of results that other executions still name as theirs
     */
-  def drop(eid: Long, warehouse: Option[String]): Unit = {
+  def drop(eid: Long, warehouse: Option[String], keep: Set[URI] = Set.empty): Unit = {
     revoke(eid)
-    dropNamespace(eid, warehouse)
+    if (keep.isEmpty) dropNamespace(eid, warehouse)
+    else ExecutionTables.dropNamespace(eid, warehouse, keep)
+  }
+
+  /**
+    * Drops the namespace of execution `eid` in `warehouse` if no table is left in it: for a
+    * namespace that outlived its execution only for tables other executions named.
+    *
+    * @return whether it was dropped, or was not there
+    */
+  def dropEmptied(eid: Long, warehouse: Option[String]): Boolean = {
+    val emptied = ExecutionTables.namespaceIsEmpty(eid, warehouse)
+    if (emptied) drop(eid, warehouse)
+    emptied
   }
 
   /**

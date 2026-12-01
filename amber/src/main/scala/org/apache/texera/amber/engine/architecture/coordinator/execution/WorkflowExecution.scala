@@ -34,6 +34,19 @@ case class WorkflowExecution() {
   private val regionExecutions: mutable.LinkedHashMap[RegionIdentity, RegionExecution] =
     mutable.LinkedHashMap()
 
+  // The physical operators of the plan the execution is of, by logical operator. Empty until
+  // told ([[expectOperators]]).
+  private var plannedOperators: Map[String, Set[PhysicalOpIdentity]] = Map.empty
+
+  /**
+    * Tells the execution every physical operator its plan has. A logical operator of several,
+    * in regions that execute one after another (a hash join's build and probe), has completed
+    * only once each of them has: between two of its regions it is still at work
+    * ([[getAllRegionExecutionsStats]]).
+    */
+  def expectOperators(physicalOpIds: Iterable[PhysicalOpIdentity]): Unit =
+    plannedOperators = physicalOpIds.toSet.groupBy(_.logicalOpId.id)
+
   /**
     * Initializes or retrieves a `RegionExecution` for a given `Region`. If not already
     * initialized, it creates and returns a new `RegionExecution`; otherwise, an assertion
@@ -89,6 +102,10 @@ case class WorkflowExecution() {
   /**
     * Retrieve the runtime stats of all `RegionExecutions`
     *
+    * A logical operator reports COMPLETED only once every physical operator the plan has for it
+    * has completed ([[expectOperators]]): while a region that holds one of them has not started,
+    * it reports RUNNING, and is not reused as a whole.
+    *
     * @return A `Map` with key being `Logical Operator ID` and the value being operator runtime statistics
     */
   def getAllRegionExecutionsStats: Map[String, OperatorMetrics] = {
@@ -105,7 +122,14 @@ case class WorkflowExecution() {
     val aggregatedStats: Map[String, OperatorMetrics] =
       statsMap.groupBy(_._1.logicalOpId.id).map {
         case (logicalOpId, stats) =>
-          (logicalOpId, aggregateMetrics(stats.values))
+          val aggregated = aggregateMetrics(stats.values)
+          // What no region has started yet of the logical operator.
+          val pending = plannedOperators.getOrElse(logicalOpId, Set.empty) -- stats.keySet
+          val shown =
+            if (aggregated.operatorState == COMPLETED && pending.nonEmpty) {
+              aggregated.withOperatorState(RUNNING).withReusedFromCache(false)
+            } else aggregated
+          (logicalOpId, shown)
       }
     aggregatedStats
   }

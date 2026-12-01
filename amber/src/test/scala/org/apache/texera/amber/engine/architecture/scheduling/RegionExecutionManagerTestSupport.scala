@@ -39,7 +39,7 @@ import org.apache.texera.amber.engine.architecture.common.{
   PekkoActorService,
   WorkflowActor
 }
-import org.apache.texera.amber.engine.architecture.coordinator.Coordinator
+import org.apache.texera.amber.engine.architecture.coordinator.{ClientEvent, Coordinator}
 import org.apache.texera.amber.engine.architecture.coordinator.execution.WorkflowExecution
 import org.apache.texera.amber.engine.architecture.messaginglayer.{
   NetworkInputGateway,
@@ -96,12 +96,15 @@ object RegionExecutionManagerTestSupport {
     * hold termination pending, fail an attempt, or allow it to succeed. `initializeExecutor`
     * responses are controlled by `initializeExecutorResponse`, allowing a test to simulate a worker
     * whose executor fails to initialize (e.g., a Python UDF with an error at import time).
+    *
+    * What the coordinator tells the client is kept as well, in the order it was told.
     */
   class CoordinatorRpcProbe(
       endWorkerResponse: WorkerRpcCall => Option[ControlReturn],
       initializeExecutorResponse: WorkerRpcCall => ControlReturn = _ => EmptyReturn()
   ) {
     val calls: mutable.ArrayBuffer[WorkerRpcCall] = mutable.ArrayBuffer()
+    val clientEvents: mutable.ArrayBuffer[ClientEvent] = mutable.ArrayBuffer()
     // The request each initializeExecutor call carried, in call order.
     private val initializationRequests: mutable.ArrayBuffer[InitializeExecutorRequest] =
       mutable.ArrayBuffer()
@@ -137,8 +140,8 @@ object RegionExecutionManagerTestSupport {
       message.payload match {
         case invocation: ControlInvocation =>
           recordAndMaybeFulfill(invocation)
-        case _ =>
-        // Client events and stats updates are irrelevant to the manager lifecycle assertions.
+        case event: ClientEvent => clientEvents += event
+        case _                  =>
       }
     }
 

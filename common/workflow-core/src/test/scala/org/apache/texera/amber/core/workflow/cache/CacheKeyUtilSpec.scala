@@ -19,7 +19,13 @@
 
 package org.apache.texera.amber.core.workflow.cache
 
-import org.apache.texera.amber.core.executor.{OpExecInitInfo, OpExecWithCode}
+import org.apache.texera.amber.core.executor.{
+  FileListing,
+  InputFile,
+  OpExecInitInfo,
+  OpExecWithCode,
+  OperatorInputs
+}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
   OperatorIdentity,
@@ -33,7 +39,10 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalLink,
   PhysicalOp,
   PhysicalPlan,
-  PortIdentity
+  PortIdentity,
+  PythonEnvironment,
+  PythonEnvironmentRef,
+  RepositoryMounts
 }
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -154,6 +163,155 @@ class CacheKeyUtilSpec extends AnyFlatSpec with Matchers {
       reuseStorage = true
     )
     keyOf(planWith(plain), "a").hash shouldEqual keyOf(planWith(decorated), "a").hash
+  }
+
+  // ----- what a key holds of one execution: nothing -----
+
+  /** a -> b, as the plan of execution `eid` in `warehouse`: `a` reads `inputs`. */
+  private def planOf(
+      eid: Long,
+      warehouse: Option[String] = None,
+      inputs: OperatorInputs = OperatorInputs.defaultInstance,
+      change: PhysicalOp => PhysicalOp = identity
+  ): PhysicalPlan = {
+    def op(name: String): PhysicalOp =
+      PhysicalOp
+        .oneToOnePhysicalOp(opId(name), workflowId, ExecutionIdentity(eid), OpExecInitInfo.Empty)
+        .withInputPorts(List(InputPort(PortIdentity(0))))
+        .withOutputPorts(List(OutputPort(PortIdentity(0))))
+        .withStorageLocations(warehouse)
+    PhysicalPlan(Set(change(op("a").withInputs(inputs)), op("b")), Set(link("a", "b")))
+  }
+
+  private val scanned = OperatorInputs(
+    files = Seq(
+      InputFile("dataset:///ds-1/c0mm1t/a.csv", physicalAddress = "s3://bucket/data/a1"),
+      InputFile("dataset:///ds-1/c0mm1t/b.csv", physicalAddress = "s3://bucket/data/b1")
+    ),
+    listing = Some(FileListing(Seq("/dataset/a@x.io/ds/v1/a.csv"))),
+    csvParserMaxColumns = Some(512)
+  )
+
+  it should "be the same in every execution of an unchanged plan, wherever each stores its ports" in {
+    val first = planOf(eid = 41, inputs = scanned)
+    val second = planOf(eid = 42, inputs = scanned)
+    // The two plans are of two executions, each storing its ports in a namespace of its own.
+    first.getOperator(opId("b")).storageLocation(PortIdentity(0)) should not equal
+      second.getOperator(opId("b")).storageLocation(PortIdentity(0))
+    Seq("a", "b").foreach { name =>
+      withClue(s"operator $name: ") {
+        keyOf(first, name) shouldEqual keyOf(second, name)
+      }
+    }
+    // No id of either execution, and no location of a port, is part of what is hashed.
+    val json = keyOf(first, "b").json
+    json should not include "41"
+    json should not include "eid"
+    json should not include "vfs:"
+    // A warehouse changes where a port is stored, not what it holds.
+    keyOf(planOf(eid = 43, warehouse = Some("user-7-1"), inputs = scanned), "b") shouldEqual
+      keyOf(first, "b")
+  }
+
+  it should "hold neither a file's link nor when the link expires" in {
+    val unlinked = planOf(eid = 41, inputs = scanned)
+    def linkedAt(expiresAtMs: Long): PhysicalPlan =
+      planOf(
+        eid = 42,
+        inputs = scanned.copy(files = scanned.files.map { file =>
+          file.copy(
+            url = s"http://store/${file.name}?X-Amz-Signature=$expiresAtMs",
+            expiresAtMs = expiresAtMs
+          )
+        })
+      )
+    // A file read through a link still names the object that holds it here, which no plan a
+    // unit is handed does: the link alone is what differs.
+    keyOf(linkedAt(1763856000000L), "b") shouldEqual keyOf(unlinked, "b")
+    keyOf(linkedAt(1763859600000L), "b") shouldEqual keyOf(unlinked, "b")
+    keyOf(unlinked, "b").json should not include "X-Amz-Signature"
+  }
+
+  it should "change when the object that holds a file an upstream operator reads changes, or the file's name does" in {
+    val base = keyOf(planOf(eid = 41, inputs = scanned), "b").hash
+    def reading(files: Seq[InputFile]): String =
+      keyOf(planOf(eid = 41, inputs = scanned.copy(files = files)), "b").hash
+    // Another version of the dataset: the same file, by another commit, in another object.
+    reading(
+      Seq(
+        InputFile("dataset:///ds-1/c0mm1t2/a.csv", physicalAddress = "s3://bucket/data/a2"),
+        scanned.files(1)
+      )
+    ) should not equal base
+    // The same name, kept in another object.
+    reading(
+      Seq(scanned.files.head.copy(physicalAddress = "s3://bucket/data/a2"), scanned.files(1))
+    ) should
+      not equal base
+    // One file fewer.
+    reading(scanned.files.take(1)) should not equal base
+    // The order the files come in is not theirs: a plan names them in the order of their names.
+    reading(scanned.files.reverse) shouldEqual base
+  }
+
+  it should "change when what a File Lister lists changes, or the column limit a CSV file is read under" in {
+    val base = keyOf(planOf(eid = 41, inputs = scanned), "b").hash
+    keyOf(
+      planOf(
+        eid = 41,
+        inputs = scanned.copy(listing = Some(FileListing(Seq("/dataset/a@x.io/ds/v2/a.csv"))))
+      ),
+      "b"
+    ).hash should not equal base
+    keyOf(planOf(eid = 41, inputs = scanned.copy(listing = None)), "b").hash should not equal base
+    keyOf(planOf(eid = 41, inputs = scanned.copy(csvParserMaxColumns = Some(513))), "b").hash should
+      not equal base
+  }
+
+  it should "change when the commit of a dataset or model the upstream code mounts changes" in {
+    def mounting(locators: String*): String =
+      keyOf(
+        planOf(
+          eid = 41,
+          change = _.copy(repositoryMounts = Some(RepositoryMounts(locators.toSet)))
+        ),
+        "b"
+      ).hash
+    mounting("dataset-1:c0mm1t") should not equal keyOf(planOf(eid = 41), "b").hash
+    mounting("dataset-1:c0mm1t") should not equal mounting("dataset-1:c0mm1t2")
+    mounting("dataset-1:c0mm1t", "model-2:m0d3l") shouldEqual
+      mounting("model-2:m0d3l", "dataset-1:c0mm1t")
+  }
+
+  it should "change with the packages of the Python environment an upstream operator executes in, not with its name" in {
+    def keyIn(environment: PythonEnvironment): String =
+      keyOf(
+        planOf(
+          eid = 41,
+          change = _.copy(pythonEnvironment = PythonEnvironmentRef.Resolved(environment))
+        ),
+        "b"
+      ).hash
+    val ml = PythonEnvironment("ml", Seq("numpy>=2.1.0", "tabulate==0.9.0"))
+    keyIn(ml) should not equal keyOf(planOf(eid = 41), "b").hash
+    keyIn(ml) should not equal keyIn(ml.copy(requirements = Seq("numpy>=2.2.0")))
+    keyIn(ml) shouldEqual keyIn(ml.copy(name = "renamed"))
+  }
+
+  it should "hash an operator that reads nothing from outside the execution by its executor and its schemas alone" in {
+    // None of these operators has inputs, mounts or an environment.
+    val json = keyOf(linearPlan(), "c").json
+    Seq("inputs", "repositoryMounts", "pythonRequirements", "pythonEnvironment").foreach { field =>
+      json should not include s""""$field""""
+    }
+  }
+
+  "CacheKeyUtil.computeCacheKeys" should "give every output port of a plan the key of its upstream sub-DAG" in {
+    val plan = linearPlan()
+    val keys = CacheKeyUtil.computeCacheKeys(plan)
+    keys.keySet shouldEqual Set("a", "b", "c").map(outputPort)
+    Seq("a", "b", "c").foreach(name => keys(outputPort(name)) shouldEqual keyOf(plan, name))
+    CacheKeyUtil.computeCacheKeys(PhysicalPlan(Set.empty, Set.empty)) shouldBe empty
   }
 
   "CacheKeyUtil.isSameComputation" should "treat two keys with the same hash and JSON as a match" in {

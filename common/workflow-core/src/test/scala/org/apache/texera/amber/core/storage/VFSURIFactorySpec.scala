@@ -69,6 +69,31 @@ class VFSURIFactorySpec extends AnyFlatSpec {
     assert(VFSURIFactory.decodeURI(stateURI).resourceType == VFSResourceType.STATE)
   }
 
+  "VFSURIFactory.portBaseOf" should "give the location a port's result and state hang off, from either of them" in {
+    Seq(None, Some("user-7-1")).foreach { warehouse =>
+      val baseURI = VFSURIFactory.createPortBaseURI(workflowId, executionId, portId, warehouse)
+      assert(VFSURIFactory.portBaseOf(VFSURIFactory.resultURI(baseURI)) == baseURI)
+      assert(VFSURIFactory.portBaseOf(VFSURIFactory.stateURI(baseURI)) == baseURI)
+    }
+  }
+
+  it should "refuse what is no result and no state of a port, or names more than one" in {
+    val baseURI = VFSURIFactory.createPortBaseURI(workflowId, executionId, portId)
+    Seq(
+      baseURI,
+      new URI(s"${VFSURIFactory.resultURI(baseURI)}/result"),
+      new URI(s"$baseURI/more/result"),
+      VFSURIFactory.createRuntimeStatisticsURI(workflowId, executionId),
+      VFSURIFactory.createExecutionLogURI(workflowId, executionId),
+      new URI("vfs:///wid/7/eid/11/result"),
+      new URI("file:///wid/7/eid/11/globalportid/x/result")
+    ).foreach { uri =>
+      withClue(s"$uri: ") {
+        assertThrows[IllegalArgumentException](VFSURIFactory.portBaseOf(uri))
+      }
+    }
+  }
+
   "VFSURIFactory.createRuntimeStatisticsURI" should "produce a runtimeStatistics URI without an opid segment" in {
     val uri = VFSURIFactory.createRuntimeStatisticsURI(workflowId, executionId)
     val path = uri.getPath

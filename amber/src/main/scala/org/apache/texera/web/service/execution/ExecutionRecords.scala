@@ -166,29 +166,6 @@ object ExecutionRecords {
       limit = Some(limit)
     )
 
-  /**
-    * The closed executions of workflow `wid` on computing unit `cuid` that still hold their
-    * results and were made before execution `before`, oldest first.
-    */
-  def unexpiredBefore(wid: Long, cuid: Int, before: Long): Seq[ExecutionRecord] =
-    select(
-      holdsResults(None)
-        .and(onUnit(wid, cuid))
-        .and(WORKFLOW_EXECUTIONS.EID.lt(Integer.valueOf(Math.toIntExact(before))))
-    )
-
-  /**
-    * The executions of workflow `wid` on computing unit `cuid` made after execution `after`,
-    * up to execution `upTo` itself, newest first.
-    */
-  def madeAfter(wid: Long, cuid: Int, after: Long, upTo: Long): Seq[ExecutionRecord] =
-    select(
-      onUnit(wid, cuid)
-        .and(WORKFLOW_EXECUTIONS.EID.gt(Integer.valueOf(Math.toIntExact(after))))
-        .and(WORKFLOW_EXECUTIONS.EID.le(Integer.valueOf(Math.toIntExact(upTo)))),
-      order = Seq(WORKFLOW_EXECUTIONS.EID.desc())
-    )
-
   /** Where execution `eid` keeps its replay log; None when it keeps none, or has no row. */
   def replayLogOf(eid: Long): Option[String] =
     Option(
@@ -237,8 +214,10 @@ object ExecutionRecords {
     *
     * @param unstartable no unit can ever start it, as its create failed and no unit took its
     *                    plan: in the same transaction its results are marked expired and the rows
-    *                    of its result tables deleted, so nothing looks for tables it never made,
-    *                    and it holds no bytes
+    *                    of the results it was to keep deleted, so nothing looks for tables it
+    *                    never made, and it holds no bytes. A row that names the table of a result
+    *                    it was to reuse is let go of before this (`ExecutionExpiry.release`),
+    *                    which drops a table nothing else names.
     * @return whether this call closed it
     */
   def close(
@@ -305,10 +284,11 @@ object ExecutionRecords {
 
   /**
     * Marks the results of execution `eid` expired as of `atMs`, records what its tables still
-    * hold, and deletes the rows of its result tables (`operator_port_executions`), so the result
-    * service lists none of them, in one transaction, unless it is open or its results are marked
-    * expired already. From then on its verdict is no longer replaced by an ending its log shows
-    * later ([[revise]]).
+    * hold, and deletes what rows it has left of the results it kept (`operator_port_executions`),
+    * so the result service lists none, in one transaction, unless it is open or its results are
+    * marked expired already. Whoever expires it has let go of those results before
+    * (`ExecutionExpiry.release`), which drops the tables nothing else names. From then on its
+    * verdict is no longer replaced by an ending its log shows later ([[revise]]).
     *
     * The row is read again by the UPDATE itself: with `pastAge`, it is marked only if its
     * results are still past that age, which a verdict replaced in the meantime may not be.

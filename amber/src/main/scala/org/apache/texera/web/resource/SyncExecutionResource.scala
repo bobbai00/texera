@@ -37,7 +37,8 @@ import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAg
 import org.apache.texera.amber.engine.common.executionruntimestate.{
   ExecutionConsoleStore,
   ExecutionMetadataStore,
-  ExecutionStatsStore
+  ExecutionStatsStore,
+  OperatorMetrics
 }
 import io.reactivex.rxjava3.core.Observable
 import org.apache.texera.web.service.{WorkflowExecutionService, WorkflowService}
@@ -234,24 +235,11 @@ class SyncExecutionResource(
     val currentConsoleState = executionService.executionStateStore.consoleStore.getState
     val currentStatsState = executionService.executionStateStore.statsStore.getState
 
-    // Require COMPLETED, not just "has output", so upstream operators finish flushing
-    // their data downstream before we tear the execution down.
-    //
-    // Multi-region operators (e.g., HashJoin: build region then probe region) report their
-    // aggregated logical state as COMPLETED for a brief window after the first region
-    // terminates and before the second region's workers are added to regionExecutions.
-    // Guard against firing during that window by also requiring every external input port
-    // of a target to be present in the operator's input metrics — port-1 stats only appear
-    // once probe actually starts consuming, which closes the race.
     def allTargetsCompleted(stats: ExecutionStatsStore): Boolean = {
       targetOperatorIds.nonEmpty && targetOperatorIds.forall { opId =>
-        stats.operatorInfo.get(opId).exists { metrics =>
-          val externalInputPortsReporting =
-            metrics.operatorStatistics.inputMetrics.count(!_.portId.internal)
-          val expectedExternalInputs = targetExpectedExternalInputs.getOrElse(opId, 0)
-          metrics.operatorState == COMPLETED &&
-          externalInputPortsReporting >= expectedExternalInputs
-        }
+        stats.operatorInfo
+          .get(opId)
+          .exists(isTargetFinished(_, targetExpectedExternalInputs.getOrElse(opId, 0)))
       }
     }
 
@@ -750,6 +738,28 @@ class SyncExecutionResource(
       case e: WarehouseUnavailableException => throw e
       case _: Exception                     => None
     }
+  }
+
+  /**
+    * Whether a target operator that reports `metrics` has finished, given how many external
+    * input ports it has in the plan.
+    *
+    * COMPLETED is required, not just "has output", so upstream operators finish flushing their
+    * data downstream before the execution is torn down. Multi-region operators (e.g., HashJoin:
+    * build region then probe region) report their aggregated logical state as COMPLETED for a
+    * brief window after the first region terminates and before the second region's workers are
+    * added to regionExecutions. That window is guarded against by also requiring every external
+    * input port of the target to be present in the operator's input metrics: port-1 stats only
+    * appear once probe actually starts consuming, which closes the race.
+    *
+    * A target the execution reuses has finished as it is: it had no worker and read no input,
+    * and its result is the one an earlier execution saved.
+    */
+  private def isTargetFinished(metrics: OperatorMetrics, expectedExternalInputs: Int): Boolean = {
+    val externalInputPortsReporting =
+      metrics.operatorStatistics.inputMetrics.count(!_.portId.internal)
+    metrics.operatorState == COMPLETED &&
+    (metrics.reusedFromCache || externalInputPortsReporting >= expectedExternalInputs)
   }
 
   private def isTerminalState(state: WorkflowAggregatedState): Boolean = {

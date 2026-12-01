@@ -33,6 +33,8 @@ object Cloning {
   val cloner = new Cloner()
   // prevent cloner from cloning scala Nil, which it cannot handle properly
   cloner.dontClone(classOf[WorkerStatistics])
+  // What an operator that is reused reports (OperatorExecution.completeAsReused): immutable.
+  cloner.dontClone(classOf[OperatorMetrics])
 }
 
 case class RegionExecution(region: Region) {

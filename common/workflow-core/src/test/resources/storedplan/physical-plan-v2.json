@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "workflowId": {
     "id": "7"
   },
@@ -480,5 +480,19 @@
         "seconds": 3.0
       }
     ]
-  }
+  },
+  "matchedResults": [
+    {
+      "port": {
+        "opId": {
+          "logicalOpId": {
+            "id": "scan"
+          },
+          "layerName": "main"
+        }
+      },
+      "storageLocation": "vfs:///wh/wh-1/wid/7/eid/41/globalportid/(logicalOpId=scan,layerName=main,portId=0,isInternal=false,isInput=false)",
+      "rowCount": "3"
+    }
+  ]
 }

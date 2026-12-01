@@ -86,6 +86,12 @@ object RegionExecutionManager {
 /**
   * The executor of a region.
   *
+  * A region the schedule skips (`Region.skipped`) is completed as it is handed over, with
+  * nothing executed: its operators get no worker, and stand as completed with the row counts of
+  * the saved results the execution reads in their place
+  * ([[OperatorExecution.completeAsReused]]). The operators of later regions read those results
+  * through their input ports, as they read what an earlier region of the execution stored.
+  *
   * We currently use a two-phase execution scheme to handle input-port dependency relationships. This is based on these
   * assumptions:
   *
@@ -131,8 +137,6 @@ class RegionExecutionManager(
     ensureMounted: Set[String] => Unit = RepositoryMountManager.ensureAllMounted
 ) extends AmberLogging {
 
-  initRegionExecution()
-
   private sealed trait RegionExecutionPhase
   private case object Unexecuted extends RegionExecutionPhase
   private case object ExecutingDependeePortsPhase extends RegionExecutionPhase
@@ -146,6 +150,44 @@ class RegionExecutionManager(
   // Both launch phases pass through launchPhaseExecutionInternal; the second must await the
   // first's mount rather than repeat it or race past it, hence a shared future, not a flag.
   private val mountFutureRef: AtomicReference[Future[Unit]] = new AtomicReference(null)
+
+  if (region.skipped) completeSkippedRegion() else initRegionExecution()
+
+  /**
+    * Completes the region without executing it: each of its operators stands as completed, with
+    * no worker, and reports the row count of each saved result the execution reads in its
+    * place. The client is told where each of those results is, as it is told of a port an
+    * operator stores, and the operators' statistics, for whoever shows them and for the
+    * execution's record.
+    */
+  private def completeSkippedRegion(): Unit = {
+    val regionExecution = workflowExecution.getRegionExecution(region.id)
+    val saved = region.resourceConfig.toSeq.flatMap(_.portConfigs.collect {
+      case (port, config: OutputPortConfig) => port -> config
+    })
+    region.getOperators.foreach { physicalOp =>
+      regionExecution
+        .initOperatorExecution(physicalOp.id)
+        .completeAsReused(saved.collect {
+          case (port, config) if port.opId == physicalOp.id =>
+            port.portId -> config.cachedTupleCount
+        }.toMap)
+    }
+    saved.foreach {
+      case (port, config) =>
+        asyncRPCClient.sendToClient(
+          OperatorPortResultUriAvailable(
+            port,
+            VFSURIFactory.resultURI(config.storageURIBase),
+            region.getOperator(port.opId).outputPorts(port.portId)._1.mode
+          )
+        )
+    }
+    val stats = workflowExecution.getAllRegionExecutionsStats
+    asyncRPCClient.sendToClient(ExecutionStatsUpdate(stats))
+    asyncRPCClient.sendToClient(RuntimeStatisticsPersist(stats))
+    setPhase(Completed)
+  }
 
   /**
     * Sync the status of `RegionExecution` and transition this manager's phase to `Completed` only when the

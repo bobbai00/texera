@@ -24,10 +24,17 @@ import org.apache.pekko.actor.{ActorSystem, Props}
 import org.apache.pekko.testkit.TestKit
 import org.apache.texera.amber.core.executor.{InputFile, OpExecWithClassName, OperatorInputs}
 import org.apache.texera.amber.core.storage.VFSURIFactory
-import org.apache.texera.amber.core.virtualidentity.{ActorVirtualIdentity, ChannelIdentity}
+import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
+import org.apache.texera.amber.core.virtualidentity.{
+  ActorVirtualIdentity,
+  ChannelIdentity,
+  ExecutionIdentity
+}
 import org.apache.texera.amber.core.workflow.{
   GlobalPortIdentity,
+  InputPort,
   OutputPort,
+  PhysicalLink,
   PhysicalOp,
   PortIdentity,
   RepositoryMounts
@@ -37,7 +44,12 @@ import org.apache.texera.amber.core.workflow.WorkflowContext.{
   DEFAULT_WORKFLOW_ID
 }
 import org.apache.texera.amber.engine.architecture.common.PekkoActorRefMappingService
-import org.apache.texera.amber.engine.architecture.coordinator.CoordinatorConfig
+import org.apache.texera.amber.engine.architecture.coordinator.{
+  CoordinatorConfig,
+  ExecutionStatsUpdate,
+  OperatorPortResultUriAvailable,
+  RuntimeStatisticsPersist
+}
 import org.apache.texera.amber.engine.architecture.coordinator.execution.WorkflowExecution
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns._
 import org.apache.texera.amber.engine.architecture.scheduling.RegionExecutionManagerTestSupport._
@@ -47,7 +59,11 @@ import org.apache.texera.amber.engine.architecture.scheduling.config.{
   ResourceConfig,
   WorkerConfig
 }
-import org.apache.texera.amber.engine.architecture.worker.statistics.WorkerState
+import org.apache.texera.amber.engine.architecture.worker.statistics.{
+  PortTupleMetricsMapping,
+  TupleMetrics,
+  WorkerState
+}
 import org.apache.texera.amber.engine.common.{AmberRuntime, RecordingInlineTimer}
 import org.apache.texera.amber.engine.common.virtualidentity.util.COORDINATOR
 import org.scalatest.BeforeAndAfterAll
@@ -105,6 +121,90 @@ class RegionExecutionManagerSpec
     assert(!fixture.actorRefService.hasActorRef(fixture.workerId))
     assert(workerState(fixture) == WorkerState.TERMINATED)
     assertControlChannelsAreRemoved(fixture)
+  }
+
+  it should "complete a region the schedule skips as it is handed over, with no worker, and tell the client what the execution reads in its place" in {
+    val lines = Right(Schema().add("line", AttributeType.STRING))
+    val output = Map(PortIdentity() -> ((OutputPort(), List.empty[PhysicalLink], lines)))
+    val scan = createSourceOp("scan").copy(outputPorts = output)
+    val search = createSourceOp("search").copy(
+      inputPorts = Map(PortIdentity() -> ((InputPort(), List.empty[PhysicalLink], lines))),
+      outputPorts = output
+    )
+    val searchPort = GlobalPortIdentity(search.id, PortIdentity())
+    // Where an earlier execution saved what the search found, eleven rows of it.
+    val saved =
+      VFSURIFactory.createPortBaseURI(DEFAULT_WORKFLOW_ID, ExecutionIdentity(7L), searchPort)
+    val region = Region(
+      RegionIdentity(1),
+      physicalOps = Set(scan, search),
+      physicalLinks = Set(PhysicalLink(scan.id, PortIdentity(), search.id, PortIdentity())),
+      ports = Set(
+        GlobalPortIdentity(scan.id, PortIdentity()),
+        GlobalPortIdentity(search.id, PortIdentity(), input = true),
+        searchPort
+      ),
+      resourceConfig =
+        Some(ResourceConfig(portConfigs = Map(searchPort -> OutputPortConfig(saved, Some(11L))))),
+      skipped = true
+    )
+    val workflowExecution = WorkflowExecution()
+    workflowExecution.initRegionExecution(region)
+    val rpcProbe = new CoordinatorRpcProbe(_ => None)
+    val coordinator = createCoordinatorHarness(rpcProbe)
+
+    val manager = new RegionExecutionManager(
+      region,
+      isRestart = false,
+      workflowExecution,
+      rpcProbe.asyncRPCClient,
+      CoordinatorConfig(None, None, None, None),
+      coordinator.actorService,
+      coordinator.actorRefService,
+      ensureMounted = _ => fail("a region that is skipped mounts nothing")
+    )
+
+    // Completed, having asked no worker anything.
+    assert(manager.isCompleted)
+    assert(rpcProbe.calls.isEmpty)
+    val regionExecution = workflowExecution.getRegionExecution(region.id)
+    assert(regionExecution.isCompleted)
+    assert(workflowExecution.isCompleted)
+    Seq(scan, search).foreach { op =>
+      val operatorExecution = regionExecution.getOperatorExecution(op.id)
+      assert(operatorExecution.isReused, op.id)
+      assert(operatorExecution.getWorkerIds.isEmpty, op.id)
+    }
+    // The client is told where the result it reads is, as of a port an operator stored, and
+    // what the operators report: both completed, reused, the search with the rows saved.
+    val stats = workflowExecution.getAllRegionExecutionsStats
+    assert(stats.keySet == Set("scan", "search"))
+    stats.values.foreach { metrics =>
+      assert(metrics.operatorState == WorkflowAggregatedState.COMPLETED)
+      assert(metrics.reusedFromCache)
+      assert(metrics.operatorStatistics.numWorkers == 0)
+    }
+    assert(
+      stats("search").operatorStatistics.outputMetrics ==
+        Seq(PortTupleMetricsMapping(PortIdentity(), TupleMetrics(11L, 0L)))
+    )
+    assert(stats("scan").operatorStatistics.outputMetrics.isEmpty)
+    assert(
+      rpcProbe.clientEvents.toSeq == Seq(
+        OperatorPortResultUriAvailable(
+          searchPort,
+          VFSURIFactory.resultURI(saved),
+          OutputPort().mode
+        ),
+        ExecutionStatsUpdate(stats),
+        RuntimeStatisticsPersist(stats)
+      )
+    )
+
+    // Looking at it again changes nothing.
+    await(manager.syncStatusAndTransitionRegionExecutionPhase())
+    assert(rpcProbe.calls.isEmpty)
+    assert(rpcProbe.clientEvents.size == 3)
   }
 
   /** An operator as a computing unit runs it: its code, and what the code reads mounted. */

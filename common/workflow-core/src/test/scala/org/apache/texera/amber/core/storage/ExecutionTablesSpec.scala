@@ -263,6 +263,76 @@ class ExecutionTablesSpec extends AnyFlatSpec with Matchers with EmbeddedJdbcCat
     }
   }
 
+  // --- the tables of a result ---
+
+  "ExecutionTables.tablesOfResult and resultOf" should "name the result and the state table of a port from either of them" in {
+    Seq(None, Some(warehouse)).foreach { warehouse =>
+      val base = locationOf(ExecutionIdentity(34), port("scan", 0), warehouse)
+      val (result, state) = (VFSURIFactory.resultURI(base), VFSURIFactory.stateURI(base))
+
+      ExecutionTables.tablesOfResult(result) shouldBe Seq(result, state)
+      ExecutionTables.resultOf(result) shouldBe result
+      ExecutionTables.resultOf(state) shouldBe result
+    }
+  }
+
+  it should "refuse a URI that names no table of a port" in {
+    val eid = ExecutionIdentity(34)
+    val base = locationOf(eid, port("scan", 0))
+    Seq(
+      base,
+      new URI(s"${VFSURIFactory.resultURI(base)}/more"),
+      ExecutionLogStore.logUri(workflowId, eid, None),
+      ConsoleMessageStore.consoleUri(workflowId, eid, None),
+      new URI("s3://elsewhere/wid/12/eid/34/result")
+    ).foreach { uri =>
+      withClue(s"$uri: ") {
+        an[IllegalArgumentException] should be thrownBy ExecutionTables.resultOf(uri)
+        an[IllegalArgumentException] should be thrownBy ExecutionTables.tablesOfResult(uri)
+      }
+    }
+  }
+
+  "ExecutionTables.nameOf" should "name a table by its namespace and its name there, as the catalog knows it" in {
+    val eid = freshExecution()
+    val result = made(VFSURIFactory.resultURI(locationOf(eid, port("scan", 0)))).head
+
+    val (namespace, name) = ExecutionTables.nameOf(result)
+
+    namespace shouldBe ExecutionNamespace.of(eid.id)
+    jdbcCatalog.tableExists(TableIdentifier.of(namespace, name)) shouldBe true
+    // The warehouse is no part of either: the same table of the same execution, elsewhere.
+    ExecutionTables.nameOf(
+      VFSURIFactory.resultURI(locationOf(eid, port("scan", 0), Some(warehouse)))
+    ) shouldBe ((namespace, name))
+    ExecutionTables
+      .nameOf(VFSURIFactory.stateURI(locationOf(eid, port("scan", 0))))
+      ._2 should not be
+      name
+  }
+
+  "ExecutionTables.rowCount" should "count the rows a table holds, over every append, and none of a table that is not there" in {
+    val eid = freshExecution()
+    val statistics = withNamespace(RuntimeStatisticsStore.statisticsUri(workflowId, eid, None))
+    ExecutionTables.rowCount(statistics) shouldBe None
+
+    RuntimeStatisticsStore.create(statistics)
+    ExecutionTables.rowCount(statistics) shouldBe Some(0L)
+
+    RuntimeStatisticsStore.append(statistics, Seq(statisticsRow("scan")))
+    RuntimeStatisticsStore.append(statistics, Seq(statisticsRow("scan"), statisticsRow("join")))
+    ExecutionTables.rowCount(statistics) shouldBe Some(3L)
+  }
+
+  it should "throw, not count nothing, when the catalog cannot answer" in {
+    val log = withNamespace(ExecutionLogStore.logUri(workflowId, freshExecution(), None))
+    ExecutionLogStore.create(log, 1794873600000L, 30000L)
+
+    whileCatalogUnavailable {
+      a[ServiceUnavailableException] should be thrownBy ExecutionTables.rowCount(log)
+    }
+  }
+
   /** Makes the table at each of `uris` in its execution's namespace, as a run's writers do. */
   private def made(uris: URI*): Seq[URI] = {
     uris.foreach(uri =>
@@ -474,6 +544,55 @@ class ExecutionTablesSpec extends AnyFlatSpec with Matchers with EmbeddedJdbcCat
         dataFiles.foreach(file => withClue(s"$file: ") { holds(io, file) shouldBe false })
         ExecutionTables.exists(other) shouldBe true
       }
+    }
+  }
+
+  it should "leave the tables it is to keep, alone in the namespace, and drop the namespace once none of them is left" in {
+    Seq(None, Some(warehouse)).foreach { warehouse =>
+      withClue(s"in warehouse $warehouse: ") {
+        val eid = freshExecution()
+        val base = locationOf(eid, port("scan", 0), warehouse)
+        val kept = made(VFSURIFactory.resultURI(base), VFSURIFactory.stateURI(base))
+        val others = made(
+          VFSURIFactory.resultURI(locationOf(eid, port("search", 0), warehouse)),
+          VFSURIFactory.stateURI(locationOf(eid, port("search", 0), warehouse)),
+          ConsoleMessageStore.consoleUri(workflowId, eid, warehouse),
+          ExecutionLogStore.logUri(workflowId, eid, warehouse)
+        )
+        ExecutionTables.namespaceIsEmpty(eid.id, warehouse) shouldBe false
+        // Another execution's table of the same port keeps nothing of this one's.
+        val elsewhere =
+          VFSURIFactory.resultURI(locationOf(ExecutionIdentity(eid.id + 1000), port("search", 0)))
+
+        ExecutionTables.dropNamespace(eid.id, warehouse, kept.toSet + elsewhere) should
+          contain theSameElementsAs others.map(ExecutionTables.nameOf(_)._2)
+
+        jdbcCatalog.namespaceExists(namespaceOf(eid)) shouldBe true
+        kept.foreach(uri => withClue(s"$uri: ") { ExecutionTables.exists(uri) shouldBe true })
+        others.foreach(uri => withClue(s"$uri: ") { ExecutionTables.exists(uri) shouldBe false })
+        ExecutionTables.namespaceIsEmpty(eid.id, warehouse) shouldBe false
+        // Asked again, it has nothing left to drop.
+        ExecutionTables.dropNamespace(eid.id, warehouse, kept.toSet) shouldBe Nil
+        jdbcCatalog.namespaceExists(namespaceOf(eid)) shouldBe true
+
+        // The last of them gone, the namespace is empty, and goes.
+        kept.foreach(ExecutionTables.drop(_) shouldBe true)
+        ExecutionTables.namespaceIsEmpty(eid.id, warehouse) shouldBe true
+        ExecutionTables.dropNamespace(eid.id, warehouse, kept.toSet) shouldBe Nil
+        jdbcCatalog.namespaceExists(namespaceOf(eid)) shouldBe false
+        // A namespace that is not there holds no table.
+        ExecutionTables.namespaceIsEmpty(eid.id, warehouse) shouldBe true
+      }
+    }
+  }
+
+  it should "throw, not say a namespace is empty, when the catalog cannot answer" in {
+    val eid = freshExecution()
+    made(VFSURIFactory.resultURI(locationOf(eid, port("scan", 0))))
+
+    whileCatalogUnavailable {
+      a[ServiceUnavailableException] should be thrownBy
+        ExecutionTables.namespaceIsEmpty(eid.id, None)
     }
   }
 

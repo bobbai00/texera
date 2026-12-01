@@ -17,12 +17,13 @@
 
 // The stored form of a physical plan made to run (StoredPhysicalPlan): what the engine needs to
 // run it, and what the run needs besides the plan (where it replays from, where it writes its
-// replay log, the costs an earlier run measured). And the stored form of a change to one operator
-// of a paused run (StoredOperatorUpdate), in the same format version.
-// PhysicalPlanCodec writes both and reads them back, as JSON with these field names.
+// replay log, the costs an earlier run measured, the saved results it reads). And the stored
+// form of a change to one operator of a paused run (StoredOperatorUpdate), in the same format
+// version. PhysicalPlanCodec writes both and reads them back, as JSON with these field names.
 //
-// - A plan is always written as the same text: its operators, their files and its cost hints
-//   are sorted, and its links are in an order that the plan's ports give.
+// - A plan is always written as the same text: its operators, their files, its cost hints and
+//   the saved results it reads are sorted, and its links are in an order that the plan's ports
+//   give.
 // - A field at its default value is left out, as proto3 JSON leaves it out, and a reader takes a
 //   field left out as its default. Every enum defined here starts with an UNSPECIFIED value that
 //   no plan holds, and a oneof is always set: a reader refuses either.
@@ -68,6 +69,9 @@ message StoredPhysicalPlan {
   // What an earlier run measured, for the scheduler's cost model. Absent: no earlier run, and a
   // region costs the number of its ports whose results are stored.
   StoredCostHints costHints = 10;
+  // The saved results of earlier executions that the execution reads in place of computing
+  // them, each output port once, in the order of the ports. Absent: it reads none.
+  repeated StoredMatchedResult matchedResults = 11;
 }
 
 message StoredWorkflowSettings {
@@ -225,6 +229,18 @@ message StoredOperatorCost {
   string logicalOperatorId = 1;
   // Finite, and at least 0.
   double seconds = 2;
+}
+
+// What an earlier execution of the workflow stored for an output port (CachedResult).
+message StoredMatchedResult {
+  // An output port of the plan.
+  GlobalPortIdentity port = 1;
+  // Where the result is stored: the URI its result and its state hang off, as
+  // StoredOutputPort.storageLocation names a port's own. A location of an earlier execution of
+  // the plan's workflow, in its warehouse, that names this port.
+  string storageLocation = 2;
+  // How many rows the result holds; at least 0.
+  int64 rowCount = 3;
 }
 
 // A change to one operator of a paused run (OperatorUpdate): the operator's new executor, what

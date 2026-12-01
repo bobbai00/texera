@@ -32,12 +32,16 @@ import org.apache.texera.amber.core.virtualidentity.{
   WorkflowIdentity
 }
 import org.apache.texera.amber.core.workflow.{InputPort, PhysicalOp, PortIdentity}
-import org.apache.texera.amber.engine.architecture.coordinator.CoordinatorConfig
+import org.apache.texera.amber.engine.architecture.coordinator.{
+  CoordinatorConfig,
+  ExecutionStateUpdate
+}
 import org.apache.texera.amber.engine.architecture.coordinator.execution.WorkflowExecution
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.{
   ControlError,
   EmptyReturn,
-  ErrorLanguage
+  ErrorLanguage,
+  WorkflowAggregatedState
 }
 import org.apache.texera.amber.engine.architecture.scheduling.RegionExecutionManagerTestSupport._
 import org.apache.texera.amber.engine.architecture.scheduling.config.{
@@ -160,6 +164,88 @@ class WorkflowExecutionManagerSpec
     assert(!coordinator.actorRefService.hasActorRef(firstWorkerId))
     assert(rpcProbe.initializedWorkers.contains(secondWorkerId))
     assert(rpcProbe.startedWorkers.contains(secondWorkerId))
+  }
+
+  /** A region of `physicalOp` that the schedule skips: an earlier execution saved its results. */
+  private def skippedRegion(regionId: Long, physicalOp: PhysicalOp): Region =
+    Region(
+      RegionIdentity(regionId),
+      physicalOps = Set(physicalOp),
+      physicalLinks = Set.empty,
+      resourceConfig = Some(ResourceConfig()),
+      skipped = true
+    )
+
+  it should "go on to the next regions by itself when those it handed over were all skipped" in {
+    val (reusedOp, otherReusedOp, executedOp) =
+      (
+        createSourceOp("reused-op"),
+        createSourceOp("other-reused-op"),
+        createSourceOp("executed-op")
+      )
+    val executedWorkerId = createWorkerId(executedOp)
+    val workflowExecution = WorkflowExecution()
+    seedReusableWorkerExecution(workflowExecution, seedRegionId = 101, executedOp, executedWorkerId)
+    val rpcProbe = new CoordinatorRpcProbe(endWorkerResponse = _ => Some(EmptyReturn()))
+    val coordinator = createCoordinatorHarness(rpcProbe)
+    registerLiveWorker(coordinator.actorRefService, executedWorkerId)
+    val workflowManager = new WorkflowExecutionManager(
+      workflowExecution,
+      CoordinatorConfig(None, None, None, None),
+      rpcProbe.asyncRPCClient
+    )
+    workflowManager.schedule = Schedule(
+      Map(
+        0 -> Set(skippedRegion(1, reusedOp), skippedRegion(2, otherReusedOp)),
+        1 -> Set(createSingleWorkerRegion(3, executedOp, executedWorkerId))
+      )
+    )
+    workflowManager.setupActorRefService(coordinator.actorRefService)
+
+    // No worker of a skipped region reports anything that would advance the execution.
+    await(workflowManager.advanceRegionExecutions(coordinator.actorService))
+
+    Seq(reusedOp, otherReusedOp).foreach { op =>
+      assert(workflowExecution.getLatestOperatorExecutionOption(op.id).exists(_.isReused), op.id)
+    }
+    assert(rpcProbe.initializedWorkers == Seq(executedWorkerId))
+    assert(rpcProbe.startedWorkers == Seq(executedWorkerId))
+    // The execution is under way: the client is not told that it completed.
+    assert(!rpcProbe.clientEvents.exists(_.isInstanceOf[ExecutionStateUpdate]))
+  }
+
+  it should "complete an execution whose every region is skipped, and tell the client so once" in {
+    val workflowExecution = WorkflowExecution()
+    val rpcProbe = new CoordinatorRpcProbe(endWorkerResponse = _ => None)
+    val coordinator = createCoordinatorHarness(rpcProbe)
+    val workflowManager = new WorkflowExecutionManager(
+      workflowExecution,
+      CoordinatorConfig(None, None, None, None),
+      rpcProbe.asyncRPCClient
+    )
+    workflowManager.schedule = Schedule(
+      Map(
+        0 -> Set(
+          skippedRegion(1, createSourceOp("scan")),
+          skippedRegion(2, createSourceOp("search"))
+        )
+      )
+    )
+    workflowManager.setupActorRefService(coordinator.actorRefService)
+
+    await(workflowManager.advanceRegionExecutions(coordinator.actorService))
+
+    assert(rpcProbe.calls.isEmpty)
+    assert(workflowExecution.isCompleted)
+    assert(!workflowManager.hasUnfinishedRegionManagers)
+    assert(!workflowManager.schedule.hasNext)
+    def completions: Seq[ExecutionStateUpdate] =
+      rpcProbe.clientEvents.collect { case update: ExecutionStateUpdate => update }.toSeq
+    assert(completions == Seq(ExecutionStateUpdate(WorkflowAggregatedState.COMPLETED)))
+    assert(rpcProbe.clientEvents.last == completions.head)
+
+    await(workflowManager.advanceRegionExecutions(coordinator.actorService))
+    assert(completions.size == 1)
   }
 
   // Same failure as a Python UDF whose code is missing `from pytexera import *`.

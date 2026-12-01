@@ -24,8 +24,10 @@ import org.apache.texera.amber.core.storage.{LakeFSDatasetVersionLister, LakeFSI
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
   OperatorIdentity,
+  PhysicalOpIdentity,
   WorkflowIdentity
 }
+import org.apache.texera.amber.core.workflow.cache.CacheKeyUtil
 import org.apache.texera.amber.core.workflow.{
   ExecutionMode,
   ExecutionPlan,
@@ -336,5 +338,81 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
 
     failure.getMessage shouldBe
       "The workflow's Data Transfer Batch Size is 0; set it to 1 or more."
+  }
+
+  // --- the keys a later execution finds saved results by ---
+
+  private def portOf(operator: String): GlobalPortIdentity =
+    GlobalPortIdentity(PhysicalOpIdentity(OperatorIdentity(operator), "main"), PortIdentity())
+
+  /** A scan of the small sales file, then a search of its regions for `keyword`. */
+  private def scanThenSearch(
+      keyword: String = "Asia",
+      scan: CSVScanSourceOpDesc = TestOperators.smallCsvScanOpDesc()
+  ): LogicalPlanPojo = {
+    val operators = List(
+      named(scan, "scan"),
+      named(TestOperators.keywordSearchOpDesc("Region", keyword), "search")
+    )
+    pojo(operators, chain(operators: _*))
+  }
+
+  /**
+    * The key of each output port of the plan made to run for `workflow` under `context`, as the
+    * service that links the plan's files computes them: from the plan before it is linked.
+    */
+  private def keysOf(
+      workflow: LogicalPlanPojo,
+      context: WorkflowContext = newContext(),
+      bindings: CompileFor.Run = fixtureBindings
+  ): Map[GlobalPortIdentity, String] =
+    CacheKeyUtil
+      .computeCacheKeys(planOf(PlanToRun.make(context, bindings, workflow)).plan)
+      .map { case (port, key) => port -> key.hash }
+
+  "The keys of a plan made to run" should "be the same in every execution of a workflow that did not change, in whichever warehouse it writes" in {
+    val first = keysOf(scanThenSearch())
+    val later = keysOf(
+      scanThenSearch(),
+      new WorkflowContext(
+        workflowId = WorkflowIdentity(31),
+        executionId = ExecutionIdentity(905),
+        workflowSettings = WorkflowSettings(dataTransferBatchSize = 400)
+      )
+    )
+
+    first.keySet shouldBe Set(portOf("scan"), portOf("search"))
+    first.values.foreach(_ should fullyMatch regex "[0-9a-f]{64}")
+    first(portOf("scan")) should not be first(portOf("search"))
+    // Another execution, with tables of its own in another warehouse, and another batch size.
+    later shouldBe first
+  }
+
+  it should "change for an operator whose property changed and for what is downstream of it, and for nothing upstream" in {
+    val before = keysOf(scanThenSearch("Asia"))
+
+    val searchChanged = keysOf(scanThenSearch("Europe"))
+    searchChanged(portOf("scan")) shouldBe before(portOf("scan"))
+    searchChanged(portOf("search")) should not be before(portOf("search"))
+
+    val limited = TestOperators.smallCsvScanOpDesc()
+    limited.limit = Some(5)
+    val scanChanged = keysOf(scanThenSearch("Asia", limited))
+    scanChanged(portOf("scan")) should not be before(portOf("scan"))
+    scanChanged(portOf("search")) should not be before(portOf("search"))
+  }
+
+  it should "change when a file an operator reads is kept elsewhere, as another version of a dataset's file is" in {
+    val before = keysOf(scanThenSearch())
+    // The same workflow, naming the same file, whose bytes the store now keeps at another
+    // address.
+    val moved = fixtureBindings.copy(locator = file => s"${FixtureInputs.locator.locate(file)}.v2")
+
+    val after = keysOf(scanThenSearch(), bindings = moved)
+
+    after(portOf("scan")) should not be before(portOf("scan"))
+    after(portOf("search")) should not be before(portOf("search"))
+    // And is the same again once it is kept where it was.
+    keysOf(scanThenSearch()) shouldBe before
   }
 }

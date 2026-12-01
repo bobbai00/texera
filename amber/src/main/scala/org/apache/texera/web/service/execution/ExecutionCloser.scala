@@ -24,7 +24,8 @@ import org.apache.texera.amber.core.storage.{
   ExecutionLabel,
   ExecutionLogEntry,
   ExecutionLogStore,
-  ExecutionTables
+  ExecutionTables,
+  RuntimeStatisticsStore
 }
 import org.apache.texera.dao.WorkflowExecutionStatus
 import org.apache.texera.web.service.WorkflowEmailNotifier
@@ -49,6 +50,24 @@ object ExecutionCloser {
       thread
     })
 
+  // The columns of the runtime statistics that say which operators completed.
+  private val StatusColumns = Set("operatorId", "status")
+
+  /**
+    * The logical operators that the statistics at `uri` say completed: those whose newest row
+    * holds that status. An operator of several physical operators completes with the last of
+    * them (`WorkflowExecution.getAllRegionExecutionsStats`), and one whose results were reused
+    * is completed too.
+    */
+  def completedOperatorsAt(uri: URI): Set[String] =
+    RuntimeStatisticsStore
+      .read(uri, StatusColumns)
+      .foldLeft(Map.empty[String, Int])((newest, row) => newest.updated(row.operatorId, row.status))
+      .collect {
+        case (operatorId, status) if status == WorkflowExecutionStatus.Completed.toInt => operatorId
+      }
+      .toSet
+
   /**
     * The bytes of the tables `execution` keeps in the lake ([[ExecutionTables]]). A table that is
     * not there counts nothing.
@@ -67,9 +86,16 @@ object ExecutionCloser {
   *
   * Whoever closes an execution writes its closing record with one conditional UPDATE
   * ([[ExecutionRecords.close]]), so of several that try, one does; that one then emails the
-  * execution's user, if the execution asked for that, records what the execution's tables hold
-  * and logs a line. The time an execution ended at comes from its unit's clock, so it is kept
-  * between the execution's creation and now.
+  * execution's user, if the execution asked for that, counts the rows of the results it keeps,
+  * records what the execution's tables hold and logs a line. The time an execution ended at
+  * comes from its unit's clock, so it is kept between the execution's creation and now.
+  *
+  * A result is counted once its operator has completed, as the execution's statistics say: its
+  * table is whole then, whatever became of the rest of the execution, as of one that failed further
+  * down or that was stopped once the operators it was asked for had finished. The count makes
+  * the result one a later execution may reuse ([[KeptResults.find]]). Only an execution closed
+  * with the ending its log holds is counted: until its unit has written an ending, the unit may
+  * still be writing its statistics and its tables.
   *
   * An execution is emailed about once, after the UPDATE that closed it and by the replica
   * that made it: a service that stops in between sends none, where the other order could send
@@ -79,12 +105,15 @@ object ExecutionCloser {
   * sent is logged, and changes nothing of the close.
   *
   * A lake call that throws is thrown on, never taken for "no log" or "no ending":
-  * the job logs it and looks at the execution again on its next tick. The one exception is the
-  * measuring of a closed execution's tables, whose failure is logged here, since the execution
-  * is closed by then.
+  * the job logs it and looks at the execution again on its next tick. The exceptions are the
+  * counting of a closed execution's results and the measuring of its tables, whose failures are
+  * logged here, since the execution is closed by then: a result that was not counted is not
+  * reused.
   *
   * @param now         the Dashboard service's clock, in epoch milliseconds
   * @param emailThread runs each send, off the thread that closes
+  * @param completed   the logical operators an execution's statistics, at a URI, say completed
+  * @param rowCount    how many rows the table at a URI holds; None when there is none
   */
 class ExecutionCloser(
     label: URI => Option[ExecutionLabel] = ExecutionLogStore.label,
@@ -92,7 +121,9 @@ class ExecutionCloser(
     storedBytes: ExecutionRecord => Long = ExecutionCloser.storedBytesOf,
     now: () => Long = () => System.currentTimeMillis(),
     emails: WorkflowEmailNotifier = new WorkflowEmailNotifier(),
-    emailThread: Executor = ExecutionCloser.emailThread
+    emailThread: Executor = ExecutionCloser.emailThread,
+    completed: URI => Set[String] = ExecutionCloser.completedOperatorsAt,
+    rowCount: URI => Option[Long] = ExecutionTables.rowCount
 ) extends LazyLogging {
 
   /** What the lake holds of `execution`, for [[ExecutionClosing.decide]]. */
@@ -107,6 +138,31 @@ class ExecutionCloser(
     */
   def close(execution: ExecutionRecord, ending: Ending, fromLog: Boolean): Boolean =
     closeRow(execution, ending, fromLog, emailed = true, measured = true)
+
+  /**
+    * Counts the rows of each result `execution` keeps, has not counted yet and wrote itself,
+    * whose operator completed. A result it reuses was counted when it was created.
+    */
+  private def count(execution: ExecutionRecord): Unit =
+    try {
+      val uncounted =
+        KeptResults.of(execution.eid).filter(result => result.rowCount.isEmpty && !result.isReused)
+      if (uncounted.nonEmpty) {
+        val done = completed(execution.statisticsUri)
+        val counts = uncounted
+          .filter(result => done.contains(result.port.opId.logicalOpId.id))
+          .flatMap(result => rowCount(result.uri).map(result.port -> _))
+          .toMap
+        KeptResults.count(execution.eid, counts)
+      }
+    } catch {
+      case NonFatal(failure) =>
+        logger.warn(
+          s"The results execution ${execution.eid} keeps could not be counted, so no later " +
+            "execution reuses them.",
+          failure
+        )
+    }
 
   /** Closes `execution` with the ending its log's label shows, if it shows one. */
   def closeIfEnded(execution: ExecutionRecord): Boolean =
@@ -198,6 +254,7 @@ class ExecutionCloser(
           ending.copy(endedAtMs = endedAtMs),
           corrects = execution.closing.map(was => Corrected(was.outcome, was.reason))
         )
+        count(execution)
         measure(execution)
       }
       revised
@@ -225,6 +282,7 @@ class ExecutionCloser(
           describe(ending.outcome, ending.reason) + (if (fromLog) ", as its log says." else ".")
       )
       if (emailed) email(execution, ending.copy(endedAtMs = endedAtMs), corrects = None)
+      if (fromLog) count(execution)
       if (measured) measure(execution)
     }
     closed

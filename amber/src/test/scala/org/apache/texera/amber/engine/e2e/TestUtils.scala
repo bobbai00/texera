@@ -298,7 +298,7 @@ object TestUtils {
   /**
     * The operators `plan` ends in: those no other operator reads from, whose results a run stores.
     */
-  private def terminalOperatorIds(plan: PhysicalPlan): List[OperatorIdentity] = {
+  def terminalOperatorIds(plan: PhysicalPlan): List[OperatorIdentity] = {
     val readFrom = plan.links.collect {
       case link if link.fromOpId.logicalOpId != link.toOpId.logicalOpId => link.fromOpId.logicalOpId
     }

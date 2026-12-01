@@ -59,9 +59,10 @@ import scala.util.control.NonFatal
   * version, and the message as JSON text.
   *
   * A plan is saved as the same text every time: its operators and its cost hints in the order
-  * of their operators' ids, the files an operator reads in the order of their names, and its
-  * links once, in an order every port finds its own links in. Each operator read back iterates
-  * its ports, and each port its links, in the order the saved plan did.
+  * of their operators' ids, the files an operator reads in the order of their names, the saved
+  * results it reads in the order of their ports, and its links once, in an order every port
+  * finds its own links in. Each operator read back iterates its ports, and each port its links,
+  * in the order the saved plan did.
   *
   * Only a plan made to run can be saved: no operator still holds a resource binding or names a
   * Python environment that was never resolved, every port has its schema, every output port its
@@ -77,7 +78,7 @@ import scala.util.control.NonFatal
 object PhysicalPlanCodec {
 
   /** The version of the format this codec writes, and the only one it reads. */
-  val FormatVersion: Int = 1
+  val FormatVersion: Int = 2
 
   /**
     * The most bytes of UTF-8 a plan's text may be, and an update's: 16 MiB. A plan holds a link
@@ -175,7 +176,8 @@ object PhysicalPlanCodec {
   private val SavedUpdate = Saved("operator update", "saved operator update", StoredOperatorUpdate)
 
   /**
-    * Saves `plan`. The ids, settings, warehouse and cost hints come from its context.
+    * Saves `plan`. The ids, settings, warehouse, cost hints and the saved results it reads come
+    * from its context.
     *
     * @throws IllegalArgumentException if the plan is not one made to run under its context, with
     *                                  a link to each file its operators read
@@ -206,7 +208,8 @@ object PhysicalPlanCodec {
       links = linksInPortOrder(physicalPlan),
       replay = plan.replay.map(encodeReplay),
       replayLogLocation = plan.replayLog.map(requireAbsolute(writesReplayLogTo, _)).map(_.toString),
-      costHints = context.costHints.map(encodeCostHints)
+      costHints = context.costHints.map(encodeCostHints),
+      matchedResults = encodeMatchedResults(context, physicalPlan)
     )
   }
 
@@ -242,13 +245,15 @@ object PhysicalPlanCodec {
     requireDistinct(operators.map(_.id))(id => s"Operator ${show(id)}")
     val plan = PhysicalPlan(operators.toSet, stored.links.toSet)
     requireConsistent(plan, settings.outputPortsNeedingStorage)
+    requireMatchedResults(workflowId, executionId, stored.warehouse, plan, stored.matchedResults)
     ExecutionPlan(
       context = new WorkflowContext(
         workflowId,
         executionId,
         settings,
         warehouse = stored.warehouse,
-        costHints = stored.costHints.map(decodeCostHints)
+        costHints = stored.costHints.map(decodeCostHints),
+        matchedResults = decodeMatchedResults(stored.matchedResults)
       ),
       plan = plan,
       replay = stored.replay.map(decodeReplay),
@@ -549,6 +554,30 @@ object PhysicalPlanCodec {
     stored
   }
 
+  /** The saved results `context` has the plan read, in the order they are saved in. */
+  private def encodeMatchedResults(
+      context: WorkflowContext,
+      plan: PhysicalPlan
+  ): Seq[StoredMatchedResult] = {
+    val stored = context.matchedResults.toSeq
+      .sortBy { case (port, _) => matchedOrderOf(port) }
+      .map {
+        case (port, saved) =>
+          StoredMatchedResult(
+            port = Some(port),
+            storageLocation = saved.storageUri.toString,
+            rowCount = saved.tupleCount.getOrElse(
+              refuse(
+                s"The saved result of ${show(port)} has no row count: only a result whose rows " +
+                  "were counted is read in place of computing it."
+              )
+            )
+          )
+      }
+    requireMatchedResults(context.workflowId, context.executionId, context.warehouse, plan, stored)
+    stored
+  }
+
   private def encodePartition(partition: PartitionInfo): StoredPartitionInfo =
     StoredPartitionInfo(partition match {
       case HashPartition(names)            => Kind.Hash(StoredHashPartition(names))
@@ -719,6 +748,14 @@ object PhysicalPlanCodec {
       stored.operators.map(cost => cost.logicalOperatorId -> cost.seconds).toMap
     )
   }
+
+  /** The saved results a plan reads, each checked by [[requireMatchedResults]]. */
+  private def decodeMatchedResults(
+      stored: Seq[StoredMatchedResult]
+  ): Map[GlobalPortIdentity, CachedResult] =
+    stored.map { matched =>
+      matched.port.get -> CachedResult(new URI(matched.storageLocation), Some(matched.rowCount))
+    }.toMap
 
   /**
     * An operator's ports on one side, keyed by port id, built in the order they are stored, each
@@ -920,6 +957,76 @@ object PhysicalPlanCodec {
         s"$what, which is not that port's location in execution ${executionId.id} of workflow " +
           s"${workflowId.id}" + warehouse.fold(".")(name => s", in warehouse '$name'.")
       )
+    }
+  }
+
+  /** What saved results are saved in the order of: their ports', an operator's by number. */
+  private def matchedOrderOf(port: GlobalPortIdentity): ((String, String), Int, Boolean) =
+    (orderOf(port.opId), port.portId.id, port.portId.internal)
+
+  /**
+    * Fails unless each of `matched`, the saved results a plan of `plan` reads, is of an output
+    * port the plan has, given once and in the order of the ports, holds at least 0 rows, and is
+    * stored where an earlier execution of the plan's workflow stored that port, in the plan's
+    * warehouse. A unit reads a saved result where its plan says, so a plan cannot have it read
+    * another workflow's results, another warehouse's, or another port's.
+    */
+  private def requireMatchedResults(
+      workflowId: WorkflowIdentity,
+      executionId: ExecutionIdentity,
+      warehouse: Option[String],
+      plan: PhysicalPlan,
+      matched: Seq[StoredMatchedResult]
+  ): Unit = {
+    val ports =
+      matched.map(_.port.getOrElse(refuse("A saved result the plan reads names no port.")))
+    requireDistinct(ports)(port => s"The saved result of ${show(port)}")
+    requireOrdered(
+      ports.map(matchedOrderOf),
+      "The saved results the plan reads are not in the order of their ports"
+    ) { case ((logicalOpId, layerName), portId, _) => s"port $portId of $logicalOpId-$layerName" }
+    matched.zip(ports).foreach {
+      case (saved, port) =>
+        val isOutputPort = !port.input &&
+          plan.operators.exists(op => op.id == port.opId && op.outputPorts.contains(port.portId))
+        if (!isOutputPort) {
+          refuse(
+            s"The plan reads the saved result of ${show(port)}, which is not an output port of " +
+              "the plan."
+          )
+        }
+        if (saved.rowCount < 0) {
+          refuse(
+            s"The saved result of ${show(port)} holds ${saved.rowCount} rows, but a result holds " +
+              "at least 0."
+          )
+        }
+        val what = s"The plan reads the saved result of ${show(port)} at '${saved.storageLocation}'"
+        val location =
+          uriOf(s"The plan reads the saved result of ${show(port)} at", saved.storageLocation)
+        if (location.isOpaque || !location.isAbsolute) {
+          refuse(s"$what, which is not the location of a port.")
+        }
+        val named =
+          try VFSURIFactory.decodeURI(VFSURIFactory.resultURI(location))
+          catch {
+            case e: IllegalArgumentException =>
+              refuse(s"$what, which is not the location of a port: ${e.getMessage}", e)
+          }
+        val earlier = named.executionId.id >= 1 && named.executionId.id < executionId.id
+        // Anything more than a port's location, such as another segment, would name another
+        // table.
+        val portLocation =
+          VFSURIFactory.createPortBaseURI(workflowId, named.executionId, port, warehouse)
+        if (
+          named.workflowId != workflowId || !earlier || named.warehouse != warehouse ||
+          !named.globalPortId.contains(port) || location != portLocation
+        ) {
+          refuse(
+            s"$what, which is not that port's location in an earlier execution of workflow " +
+              s"${workflowId.id}" + warehouse.fold(".")(name => s", in warehouse '$name'.")
+          )
+        }
     }
   }
 

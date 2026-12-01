@@ -21,7 +21,7 @@ package org.apache.texera.web.resource
 
 import io.reactivex.rxjava3.disposables.Disposable
 import org.apache.texera.amber.core.executor.{InputFile, OpExecWithClassName, OperatorInputs}
-import org.apache.texera.amber.core.storage.CatalogIdentity
+import org.apache.texera.amber.core.storage.{CatalogIdentity, VFSURIFactory}
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
@@ -30,7 +30,9 @@ import org.apache.texera.amber.core.virtualidentity.{
   WorkflowIdentity
 }
 import org.apache.texera.amber.core.workflow.{
+  CachedResult,
   ExecutionPlan,
+  GlobalPortIdentity,
   OutputPort,
   PhysicalOp,
   PhysicalPlan,
@@ -44,6 +46,7 @@ import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAg
   FAILED,
   RUNNING
 }
+import org.apache.texera.amber.engine.architecture.scheduling.config.WorkerConfig
 import org.apache.texera.amber.engine.common.executionrecord.RecordingExecutionRecorder
 import org.apache.texera.web.WorkflowLifecycleManager
 import org.apache.texera.web.service.WorkflowExecutionService.RunServices
@@ -111,16 +114,31 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
 
   /**
     * The plan of execution `eid` of workflow `workflow`, as the Dashboard service writes it: one
-    * source, which reads `reads` through their links, writing into `warehouse`.
+    * source, which reads `reads` through their links, writing into `warehouse`; with `savedBy`,
+    * it reads what that earlier execution saved of the source in place of executing it.
     */
   private def planOf(
       eid: Long,
       workflow: Long = wid,
       warehouse: Option[String] = None,
-      reads: Seq[InputFile] = Seq.empty
+      reads: Seq[InputFile] = Seq.empty,
+      savedBy: Option[Long] = None
   ): String = {
     val context = new WorkflowContext(WorkflowIdentity(workflow), ExecutionIdentity(eid))
     context.warehouse = warehouse
+    val port = GlobalPortIdentity(lines(workflow, eid).id, PortIdentity())
+    context.matchedResults = savedBy.map { earlier =>
+      port -> CachedResult(
+        VFSURIFactory
+          .createPortBaseURI(
+            WorkflowIdentity(workflow),
+            ExecutionIdentity(earlier),
+            port,
+            warehouse
+          ),
+        Some(3L)
+      )
+    }.toMap
     PhysicalPlanCodec.toJson(
       PhysicalPlanCodec.encode(
         ExecutionPlan(
@@ -343,6 +361,42 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
     CatalogIdentity.registered(eid) shouldBe Some(token)
     service.heldAsRecorded shouldBe Seq((eid, Some(token)))
     service.started.map(_._1.context.executionId.id) shouldBe Seq(eid)
+  }
+
+  it should "have the unit ask the catalog for a saved result the plan reads as the plan's execution" in {
+    val (source, eid) = (firstEid + 30, firstEid + 31)
+    val token = s"catalog-token-of-execution-$eid"
+    val service = new EnginelessService()
+    val routes = new Routes(Map(wid -> service), tokenRequired = true)
+
+    assertDone(routes.start(startOf(planOf(eid, savedBy = Some(source)), token = token), caller()))
+
+    service.started.map(_._1.context.matchedResults.size) shouldBe Seq(1)
+    CatalogIdentity.registered(eid) shouldBe Some(token)
+    // The unit holds no token of the execution that saved the result: it reads that result as
+    // the execution that reuses it, which the catalog lets read it.
+    CatalogIdentity.registered(source) shouldBe None
+    CatalogIdentity.readBy(eid) shouldBe Set(source)
+    CatalogIdentity.readerOf(source) shouldBe eid
+    CatalogIdentity.readerOf(eid) shouldBe eid
+    val mode = CatalogIdentity.mode
+    CatalogIdentity.use(CatalogIdentity.Executions)
+    try CatalogIdentity.tokenFor(Some(CatalogIdentity.readerOf(source))) shouldBe Some(token)
+    finally CatalogIdentity.use(mode)
+    // Each of the execution's workers is told, to do the same in its own JVM.
+    WorkerConfig.generateWorkerConfigs(lines(wid, eid)).map(_.reusedExecutions).distinct shouldBe
+      List(Set(source))
+  }
+
+  it should "read as no other execution for a start that carries no token, where the lake takes none" in {
+    val (source, eid) = (firstEid + 32, firstEid + 33)
+    val routes = new Routes(Map(wid -> new EnginelessService()))
+
+    assertDone(routes.start(startOf(planOf(eid, savedBy = Some(source))), caller()))
+
+    CatalogIdentity.registered(eid) shouldBe None
+    CatalogIdentity.readBy(eid) shouldBe empty
+    CatalogIdentity.readerOf(source) shouldBe source
   }
 
   it should "refuse a start that carries no token, where a token is required, asking for no workflow's service" in {

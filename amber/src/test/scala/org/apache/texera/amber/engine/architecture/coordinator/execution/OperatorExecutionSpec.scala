@@ -19,9 +19,14 @@
 
 package org.apache.texera.amber.engine.architecture.coordinator.execution
 
-import org.apache.texera.amber.core.virtualidentity.ActorVirtualIdentity
+import org.apache.texera.amber.core.virtualidentity.{
+  ActorVirtualIdentity,
+  OperatorIdentity,
+  PhysicalOpIdentity
+}
 import org.apache.texera.amber.core.workflow.PortIdentity
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState
+import org.apache.texera.amber.engine.architecture.scheduling.{Region, RegionIdentity}
 import org.apache.texera.amber.engine.architecture.worker.statistics.{
   PortTupleMetricsMapping,
   TupleMetrics,
@@ -282,5 +287,95 @@ class OperatorExecutionSpec extends AnyFlatSpec {
     w.getInputPortExecution(port).setCompleted()
     assert(opExec.isInputPortCompleted(port))
     assert(!opExec.isOutputPortCompleted(port))
+  }
+
+  // ---------------------------------------------------------------------------
+  // completeAsReused: an operator that stands as completed without workers
+  // ---------------------------------------------------------------------------
+
+  "OperatorExecution.completeAsReused" should
+    "have the operator report COMPLETED, as reused, with the saved row counts and no worker" in {
+    val opExec = OperatorExecution()
+    assert(!opExec.isReused)
+    assert(!opExec.getStats.reusedFromCache)
+
+    opExec.completeAsReused(
+      Map(PortIdentity(1) -> Some(7L), PortIdentity(0) -> Some(40L), PortIdentity(2) -> None)
+    )
+
+    assert(opExec.isReused)
+    assert(opExec.getState == WorkflowAggregatedState.COMPLETED)
+    val metrics = opExec.getStats
+    assert(metrics.operatorState == WorkflowAggregatedState.COMPLETED)
+    assert(metrics.reusedFromCache)
+    val stats = metrics.operatorStatistics
+    assert(stats.inputMetrics.isEmpty)
+    // Each port whose saved rows were counted, in the order of the ports; no size is known.
+    assert(stats.outputMetrics == Seq(portTupleMetrics(0, 40L, 0L), portTupleMetrics(1, 7L, 0L)))
+    assert(stats.numWorkers == 0)
+    assert(stats.dataProcessingTime == 0L)
+    assert(stats.controlProcessingTime == 0L)
+    assert(stats.idleTime == 0L)
+    assert(opExec.getWorkerIds.isEmpty)
+  }
+
+  it should "count every port of the operator as completed, though no worker reported it" in {
+    val opExec = OperatorExecution()
+    opExec.completeAsReused(Map.empty)
+
+    assert(opExec.isInputPortCompleted(PortIdentity(0)))
+    assert(opExec.isOutputPortCompleted(PortIdentity(3)))
+    assert(opExec.getStats.operatorStatistics.outputMetrics.isEmpty)
+  }
+
+  it should "refuse an operator that has a worker, and give an operator that is reused none" in {
+    val executed = OperatorExecution()
+    executed.initWorkerExecution(workerId("w-1"))
+    assertThrows[IllegalStateException] {
+      executed.completeAsReused(Map.empty)
+    }
+    assert(!executed.isReused)
+
+    val reused = OperatorExecution()
+    reused.completeAsReused(Map.empty)
+    assertThrows[AssertionError] {
+      reused.initWorkerExecution(workerId("w-1"))
+    }
+    assert(reused.getWorkerIds.isEmpty)
+  }
+
+  "OperatorExecution.getStats (workers COMPLETED)" should "not report an operator that was executed as reused" in {
+    val opExec = OperatorExecution()
+    setState(opExec.initWorkerExecution(workerId("w-1")), WorkerState.COMPLETED)
+
+    assert(opExec.getStats.operatorState == WorkflowAggregatedState.COMPLETED)
+    assert(!opExec.getStats.reusedFromCache)
+    assert(!opExec.isReused)
+  }
+
+  "An OperatorExecution copied for a later region" should "report as the one it is a copy of: by its workers, or as reused" in {
+    val regionExecution = RegionExecution(Region(RegionIdentity(1), Set.empty, Set.empty))
+
+    val executed = OperatorExecution()
+    setState(executed.initWorkerExecution(workerId("w-1")), WorkerState.RUNNING)
+    val executedCopy = regionExecution.initOperatorExecution(
+      PhysicalOpIdentity(OperatorIdentity("executed"), "main"),
+      Some(executed)
+    )
+    assert(executedCopy ne executed)
+    assert(!executedCopy.isReused)
+    assert(executedCopy.getWorkerIds == Set(workerId("w-1")))
+    assert(!executedCopy.getStats.reusedFromCache)
+    assert(executedCopy.getStats.operatorStatistics.numWorkers == 1)
+    assert(!executedCopy.isOutputPortCompleted(PortIdentity(0)))
+
+    val reused = OperatorExecution()
+    reused.completeAsReused(Map(PortIdentity(0) -> Some(3L)))
+    val reusedCopy = regionExecution.initOperatorExecution(
+      PhysicalOpIdentity(OperatorIdentity("reused"), "main"),
+      Some(reused)
+    )
+    assert(reusedCopy.isReused)
+    assert(reusedCopy.getStats == reused.getStats)
   }
 }

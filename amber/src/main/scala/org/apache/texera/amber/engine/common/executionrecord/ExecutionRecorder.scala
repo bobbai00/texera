@@ -167,6 +167,9 @@ private final case class WriteKind(failed: String, madeAgain: String)
   *    commit; then the console messages that wait. A change of state commits too, right after
   *    its row, and the console is stored without a tick whenever `consoleBatchRows` messages
   *    came since it was last stored.
+  *  - The execution's end is the last row its record takes: the commit that writes it stores
+  *    the statistics and the console first. So whoever reads the end in the log, as the service
+  *    that closes the execution does, finds the statistics of the whole execution beside it.
   *  - A table that reached `tidyEveryAppends` appends since its last tidy is tidied; a beat is
   *    no append.
   *  - After the run's last row the ticks come every `endRetryMs`. Once everything is written,
@@ -441,9 +444,17 @@ private[executionrecord] final class LakeExecutionRecorder(
     }
 
   private def commit(): Unit = {
-    writeLog()
-    storeStatistics()
-    storeConsole()
+    val ending =
+      withLock(unwritten.exists(_.state.exists(ExecutionLogStore.EndStates.contains)))
+    if (ending) {
+      storeStatistics()
+      storeConsole()
+      writeLog()
+    } else {
+      writeLog()
+      storeStatistics()
+      storeConsole()
+    }
     if (!endWritten) tables.foreach(_.tidyIfDue())
     else if (withLock(nothingWaits)) {
       tables.foreach(_.tidyForEnd())

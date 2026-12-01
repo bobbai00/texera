@@ -139,14 +139,28 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   private def contextOf(
       settings: WorkflowSettings = WorkflowSettings(400, ExecutionMode.PIPELINED),
       warehouse: Option[String] = None,
-      costHints: Option[CostHints] = None
+      costHints: Option[CostHints] = None,
+      matchedResults: Map[GlobalPortIdentity, CachedResult] = Map.empty
   ): WorkflowContext =
     new WorkflowContext(
       workflowId,
       executionId,
       settings,
       warehouse = warehouse,
-      costHints = costHints
+      costHints = costHints,
+      matchedResults = matchedResults
+    )
+
+  /** What execution `eid` of this spec's workflow stored for `port`, in `warehouse`. */
+  private def savedBy(
+      eid: Long,
+      port: GlobalPortIdentity,
+      warehouse: Option[String],
+      rows: Long
+  ): CachedResult =
+    CachedResult(
+      VFSURIFactory.createPortBaseURI(workflowId, ExecutionIdentity(eid), port, warehouse),
+      Some(rows)
     )
 
   /** Saves `plan`, made to run under `context`, with nothing else for the run. */
@@ -257,6 +271,13 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
         ExecutionIdentity(41),
         Map("udf" -> 12.5, "scan" -> 0.0, "agg" -> 1e-3, "removed-since" -> 7200.25)
       )
+    ),
+    // What two earlier executions stored, one of them no row at all.
+    matchedResults = Map(
+      GlobalPortIdentity(udf.id, PortIdentity(0)) ->
+        savedBy(41, GlobalPortIdentity(udf.id, PortIdentity(0)), fullWarehouse, rows = 0),
+      GlobalPortIdentity(scan.id, PortIdentity(0)) ->
+        savedBy(39, GlobalPortIdentity(scan.id, PortIdentity(0)), fullWarehouse, rows = 1200)
     )
   )
 
@@ -797,10 +818,14 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
 
   // ----- what a run needs besides its plan -----
 
-  it should "save and read back a replay, a replay log and cost hints, each one alone or absent" in {
+  it should "save and read back a replay, a replay log, cost hints and saved results, each one alone or absent" in {
     val bare = ExecutionPlan(contextOf(warehouse = fullWarehouse), fullPlan)
     val withHints = ExecutionPlan(
       contextOf(warehouse = fullWarehouse, costHints = fullContext.costHints),
+      fullPlan
+    )
+    val withSavedResults = ExecutionPlan(
+      contextOf(warehouse = fullWarehouse, matchedResults = fullContext.matchedResults),
       fullPlan
     )
     Seq(
@@ -808,6 +833,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       "a replay" -> bare.copy(replay = Some(fullReplay)),
       "a replay log" -> bare.copy(replayLog = fullExecutionPlan.replayLog),
       "cost hints" -> withHints,
+      "saved results" -> withSavedResults,
       "all of them" -> fullExecutionPlan
     ).foreach {
       case (what, plan) =>
@@ -870,10 +896,43 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     val hints = fullContext.costHints.map(hints =>
       hints.copy(secondsByLogicalOperator = hints.secondsByLogicalOperator.toSeq.reverse.toMap)
     )
-    val context = contextOf(fullContext.workflowSettings, fullContext.warehouse, hints)
+    val context = contextOf(
+      fullContext.workflowSettings,
+      fullContext.warehouse,
+      hints,
+      fullContext.matchedResults
+    )
     assert(
       PhysicalPlanCodec.toJson(PhysicalPlanCodec.encode(fullExecutionPlan.copy(context = context)))
         == PhysicalPlanCodec.toJson(stored)
+    )
+  }
+
+  it should "save the saved results a plan reads in the order of their ports, the same text whatever order they come in" in {
+    val stored = PhysicalPlanCodec.encode(fullExecutionPlan)
+    assert(
+      stored.matchedResults.map(saved => (saved.getPort.opId.logicalOpId.id, saved.rowCount)) ==
+        Seq("scan" -> 1200L, "udf" -> 0L)
+    )
+    val reversed = contextOf(
+      fullContext.workflowSettings,
+      fullContext.warehouse,
+      fullContext.costHints,
+      fullContext.matchedResults.toSeq.reverse.toMap
+    )
+    assert(
+      PhysicalPlanCodec.toJson(PhysicalPlanCodec.encode(fullExecutionPlan.copy(context = reversed)))
+        == PhysicalPlanCodec.toJson(stored)
+    )
+    // A result of no row is a result: its count, at its default, is left out of the text.
+    val read =
+      PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(PhysicalPlanCodec.toJson(stored)))
+    assert(read.context.matchedResults == fullContext.matchedResults)
+    assert(
+      read.context
+        .matchedResults(GlobalPortIdentity(udf.id, PortIdentity(0)))
+        .tupleCount
+        .contains(0L)
     )
   }
 
@@ -938,7 +997,14 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       classOf[WorkflowContext].getDeclaredFields.toSeq
         .filterNot(field => field.isSynthetic || Modifier.isStatic(field.getModifiers))
         .map(_.getName),
-      saved = Set("workflowId", "executionId", "workflowSettings", "warehouse", "costHints"),
+      saved = Set(
+        "workflowId",
+        "executionId",
+        "workflowSettings",
+        "warehouse",
+        "costHints",
+        "matchedResults"
+      ),
       leftOut = Map.empty
     )
   }
@@ -953,6 +1019,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
         fullContext.costHints.get,
         Set("sourceExecutionId", "secondsByLogicalOperator")
       ),
+      ("CachedResult", fullContext.matchedResults.head._2, Set("storageUri", "tupleCount")),
       (
         "OperatorUpdate",
         update,
@@ -1092,7 +1159,11 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       )
     ),
     warehouse = Some("wh-1"),
-    costHints = Some(CostHints(ExecutionIdentity(41), Map("udf" -> 3.0, "join" -> 12.5)))
+    costHints = Some(CostHints(ExecutionIdentity(41), Map("udf" -> 3.0, "join" -> 12.5))),
+    matchedResults = Map(
+      GlobalPortIdentity(goldenScan.id, PortIdentity(0)) ->
+        savedBy(41, GlobalPortIdentity(goldenScan.id, PortIdentity(0)), Some("wh-1"), rows = 3)
+    )
   )
   private val goldenExecutionPlan = ExecutionPlan(
     goldenContext,
@@ -1116,14 +1187,14 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   private val goldenPlans: Seq[(String, ExecutionPlan)] = Seq(
-    "physical-plan-v1.json" -> goldenExecutionPlan,
-    "physical-plan-v1-materialized.json" ->
+    "physical-plan-v2.json" -> goldenExecutionPlan,
+    "physical-plan-v2-materialized.json" ->
       ExecutionPlan(goldenMaterializedContext, planOf(Seq(goldenSource), Nil))
   )
 
   // The first plan as the compile that made it hands it on, before its files are linked: its
   // scan's file where it is kept, and none of what the service that creates the execution adds.
-  private val goldenUnlinkedFile = "physical-plan-v1-unlinked.json"
+  private val goldenUnlinkedFile = "physical-plan-v2-unlinked.json"
   private val goldenUnlinkedPlan = ExecutionPlan(
     contextOf(goldenContext.workflowSettings, goldenContext.warehouse),
     PhysicalPlan(
@@ -1137,7 +1208,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   // The UDF's code changed while the run is paused; it reads the same datasets and models.
-  private val goldenUpdateFile = "operator-update-v1.json"
+  private val goldenUpdateFile = "operator-update-v2.json"
   private val goldenChangedUdf =
     goldenUdf.copy(opExecInitInfo = OpExecWithCode("yield tuple_  # changed", "python"))
   private val goldenUpdate = OperatorUpdate(
@@ -1554,6 +1625,110 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )("cost hints name an operator with no id")
   }
 
+  /** `fullExecutionPlan` with the saved results its context has it read replaced. */
+  private def readingSaved(saved: (GlobalPortIdentity, CachedResult)*): ExecutionPlan =
+    fullExecutionPlan.copy(context =
+      contextOf(
+        fullContext.workflowSettings,
+        fullContext.warehouse,
+        fullContext.costHints,
+        saved.toMap
+      )
+    )
+
+  private val scanPort = GlobalPortIdentity(scan.id, PortIdentity(0))
+
+  it should "refuse to save a saved result of no output port of the plan, with no row count, or of fewer rows than none" in {
+    val saved = savedBy(41, scanPort, fullWarehouse, rows = 3)
+    val gone = GlobalPortIdentity(opId("removed-since"), PortIdentity(0))
+    assertRefused(
+      PhysicalPlanCodec.encode(readingSaved(gone -> savedBy(41, gone, fullWarehouse, rows = 3)))
+    )(
+      "reads the saved result of output port 0 of operator removed-since-main, which is not an " +
+        "output port of the plan"
+    )
+    val noSuchPort = scanPort.copy(portId = PortIdentity(5))
+    assertRefused(
+      PhysicalPlanCodec.encode(
+        readingSaved(noSuchPort -> savedBy(41, noSuchPort, fullWarehouse, rows = 3))
+      )
+    )("output port 5 of operator scan-main, which is not an output port of the plan")
+    val input = GlobalPortIdentity(udf.id, PortIdentity(0), input = true)
+    assertRefused(PhysicalPlanCodec.encode(readingSaved(input -> saved)))(
+      "input port 0 of operator udf-main, which is not an output port of the plan"
+    )
+    assertRefused(
+      PhysicalPlanCodec.encode(readingSaved(scanPort -> saved.copy(tupleCount = None)))
+    )(
+      "The saved result of output port 0 of operator scan-main has no row count"
+    )
+    Seq(-1L, Long.MinValue).foreach { rows =>
+      assertRefused(
+        PhysicalPlanCodec.encode(readingSaved(scanPort -> saved.copy(tupleCount = Some(rows))))
+      )(s"holds $rows rows, but a result holds at least 0")
+    }
+  }
+
+  it should "refuse to save a saved result that is not stored where an earlier execution of the workflow stored that port, in the plan's warehouse" in {
+    def at(location: URI) =
+      PhysicalPlanCodec.encode(readingSaved(scanPort -> CachedResult(location, Some(3L))))
+    def base(wid: Long, eid: Long, port: GlobalPortIdentity, warehouse: Option[String]) =
+      VFSURIFactory.createPortBaseURI(
+        WorkflowIdentity(wid),
+        ExecutionIdentity(eid),
+        port,
+        warehouse
+      )
+    val notThatPort = "which is not that port's location in an earlier execution of workflow 7, " +
+      "in warehouse 'lake-wh'."
+    Seq(
+      "another workflow's" -> base(8, 41, scanPort, fullWarehouse),
+      "another warehouse's" -> base(7, 41, scanPort, Some("other-wh")),
+      "the shared warehouse's" -> base(7, 41, scanPort, None),
+      "another port's" -> base(7, 41, GlobalPortIdentity(udf.id, PortIdentity(0)), fullWarehouse),
+      "the plan's own execution's" -> base(7, 42, scanPort, fullWarehouse),
+      "a later execution's" -> base(7, 43, scanPort, fullWarehouse),
+      "no execution's" -> base(7, 0, scanPort, fullWarehouse),
+      // More than the port's location names another table.
+      "the port's result table" ->
+        VFSURIFactory.resultURI(base(7, 41, scanPort, fullWarehouse)),
+      "a table beside the port's" ->
+        new URI(s"${base(7, 41, scanPort, fullWarehouse)}/more")
+    ).foreach {
+      case (whose, location) =>
+        withClue(s"$whose: ") {
+          assertRefused(at(location))(
+            s"reads the saved result of output port 0 of operator scan-main at '$location'",
+            notThatPort
+          )
+        }
+    }
+    // In a plan of the shared warehouse, a result in a warehouse of its own.
+    assertRefused(
+      PhysicalPlanCodec.encode(
+        ExecutionPlan(
+          contextOf(matchedResults = Map(scanPort -> savedBy(41, scanPort, fullWarehouse, 3))),
+          planOf(Seq(scan), Nil)
+        )
+      )
+    )("which is not that port's location in an earlier execution of workflow 7.")
+    Seq(
+      "vfs:///wid/7/eid/41/runtimestatistics",
+      "vfs:///wid/7/eid/41",
+      "file:///tmp/result",
+      "mailto:someone@example.com",
+      "wid/7/eid/41/globalportid/x",
+      ""
+    ).foreach { location =>
+      withClue(s"'$location': ") {
+        assertRefused(at(new URI(location)))(
+          s"reads the saved result of output port 0 of operator scan-main at '$location'",
+          "which is not"
+        )
+      }
+    }
+  }
+
   it should "refuse to save a file with no name or no link, given twice or out of the order of the names, or whose link expires at the epoch or before; and a column limit below 1" in {
     val file = scanInputs.files.head
     def reading(files: InputFile*) =
@@ -1944,6 +2119,59 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     }
   }
 
+  it should "refuse a saved result of no port, out of order, given twice, of fewer rows than none, or stored anywhere but where an earlier execution of the workflow stored that port" in {
+    val saved = valid.matchedResults
+    assert(saved.map(_.getPort.opId.logicalOpId.id) == Seq("scan", "udf"))
+    assertUnreadable(valid.update(_.matchedResults(0).optionalPort := None))(
+      "A saved result the plan reads names no port."
+    )
+    assertUnreadable(valid.update(_.matchedResults := saved.reverse))(
+      "The saved results the plan reads are not in the order of their ports: port 0 of udf-main " +
+        "comes before port 0 of scan-main."
+    )
+    assertUnreadable(valid.update(_.matchedResults :+= saved.head.withRowCount(1L)))(
+      "The saved result of output port 0 of operator scan-main appears twice"
+    )
+    assertUnreadable(valid.update(_.matchedResults(0).rowCount := -1L))(
+      "The saved result of output port 0 of operator scan-main holds -1 rows, but a result " +
+        "holds at least 0."
+    )
+    assertUnreadable(valid.update(_.matchedResults(0).port.portId.id := 9))(
+      "output port 9 of operator scan-main, which is not an output port of the plan"
+    )
+    // The location the other port's result is stored at, and a location in the shared warehouse.
+    assertUnreadable(
+      valid.update(_.matchedResults(0).storageLocation := saved(1).storageLocation)
+    )("which is not that port's location in an earlier execution of workflow 7")
+    assertUnreadable(
+      valid.update(
+        _.matchedResults(0).storageLocation :=
+          saved.head.storageLocation.replace("/wh/lake-wh/", "/")
+      )
+    )("which is not that port's location in an earlier execution of workflow 7, in warehouse")
+    assertUnreadable(
+      valid.update(
+        _.matchedResults(0).storageLocation :=
+          saved.head.storageLocation.replace("/eid/39/", "/eid/42/")
+      )
+    )("which is not that port's location in an earlier execution of workflow 7")
+    // More than the port's location: the result table itself, and a table beside it.
+    Seq("/result", "/more").foreach { more =>
+      assertUnreadable(
+        valid.update(_.matchedResults(0).storageLocation := saved.head.storageLocation + more)
+      )("which is not that port's location in an earlier execution of workflow 7")
+    }
+    Seq("", "not a uri", "file:///tmp/result", "vfs:///wid/7/eid/39/consolemessages").foreach {
+      location =>
+        withClue(s"'$location': ") {
+          assertUnreadable(valid.update(_.matchedResults(0).storageLocation := location))(
+            s"reads the saved result of output port 0 of operator scan-main at '$location'",
+            "which is not"
+          )
+        }
+    }
+  }
+
   it should "refuse a file with no name or no link, given twice or out of the order of the names, or whose link expires at the epoch or before; and a column limit below 1" in {
     def reading(edit: OperatorInputs => OperatorInputs) =
       withStoredOp(scan.id)(_.update(_.inputs.modify(edit)))
@@ -2001,7 +2229,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   it should "write each field but one at its default" in {
     val written = compact(parse(validJson))
     Seq(
-      "\"formatVersion\":1",
+      "\"formatVersion\":2",
       // port 0 of an operator is the default of a port's id, and is left out
       "{\"fromOpId\":{\"logicalOpId\":{\"id\":\"scan\"},\"layerName\":\"main\"}," +
         "\"toOpId\":{\"logicalOpId\":{\"id\":\"udf\"},\"layerName\":\"main\"}}",
@@ -2033,7 +2261,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       save(contextOf(), planOf(Seq(operator("op")), Nil))
     )
     assert(
-      compact(parse(noneOfThem)) == "{\"formatVersion\":1,\"workflowId\":{\"id\":\"7\"}," +
+      compact(parse(noneOfThem)) == "{\"formatVersion\":2,\"workflowId\":{\"id\":\"7\"}," +
         "\"executionId\":{\"id\":\"42\"},\"settings\":{\"dataTransferBatchSize\":400," +
         "\"executionMode\":\"PIPELINED\"},\"operators\":[{\"id\":{\"logicalOpId\":{\"id\":\"op\"}," +
         "\"layerName\":\"main\"},\"opExecInitInfo\":{\"opExecWithClassName\":{\"className\":" +
@@ -2103,33 +2331,34 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     assert(repeated != validJson)
     assertRefused(PhysicalPlanCodec.fromJson(repeated))("not JSON", "Duplicate field 'isLoopStart'")
     // the version too, which is read before anything else
-    assertRefused(PhysicalPlanCodec.fromJson("{\"formatVersion\": 1, " + validJson.drop(1)))(
+    assertRefused(PhysicalPlanCodec.fromJson("{\"formatVersion\": 2, " + validJson.drop(1)))(
       "Duplicate field 'formatVersion'"
     )
   }
 
   it should "refuse JSON in another format version before looking at its fields" in {
     val laterVersion = editedJson(validJson) {
-      case ("formatVersion", _)  => Some("formatVersion" -> JInt(2))
-      case ("isLoopStart", flag) => Some("aFieldOfVersion2" -> flag)
+      case ("formatVersion", _)  => Some("formatVersion" -> JInt(3))
+      case ("isLoopStart", flag) => Some("aFieldOfVersion3" -> flag)
     }
     assert(
       refusal(PhysicalPlanCodec.fromJson(laterVersion)) ==
-        "The plan is in format version 2, but this reader reads version 1."
+        "The plan is in format version 3, but this reader reads version 2."
     )
-    Seq(JInt(0) -> "0", JString("1") -> "\"1\"", JDouble(1.0) -> "1.0").foreach {
+    // The version before, which had no saved results, among them.
+    Seq(JInt(0) -> "0", JInt(1) -> "1", JString("2") -> "\"2\"", JDouble(2.0) -> "2.0").foreach {
       case (version, written) =>
         val json = editedJson(validJson) {
           case ("formatVersion", _) => Some("formatVersion" -> version)
         }
         assertRefused(PhysicalPlanCodec.fromJson(json))(
-          s"The plan is in format version $written, but this reader reads version 1."
+          s"The plan is in format version $written, but this reader reads version 2."
         )
     }
     val noVersion = editedJson(validJson) { case ("formatVersion", _) => None }
     assert(
       refusal(PhysicalPlanCodec.fromJson(noVersion)) ==
-        "The plan names no format version; this reader reads version 1."
+        "The plan names no format version; this reader reads version 2."
     )
   }
 
@@ -2256,7 +2485,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
           "repositoryMounts"
         ) ++ changedUdf.pythonEnvironment.environmentName.map(_ => "pythonEnvironment")
     )
-    assert(fields("formatVersion") == JInt(1))
+    assert(fields("formatVersion") == JInt(PhysicalPlanCodec.FormatVersion))
     assert(compact(fields("opId")) == """{"logicalOpId":{"id":"udf"},"layerName":"main"}""")
     // no port, link, schema or partitioning of the running operator
     Seq("inputPorts", "outputPorts", "links", "schema", "partitionRequirement").foreach { field =>
@@ -2336,23 +2565,23 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )("The operator update names no operator.")
     // another version, or none, before anything else
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JInt(2))
-      case ("opId", id)         => Some("aFieldOfVersion2" -> id)
-    })("The operator update is in format version 2, but this reader reads version 1.")
+      case ("formatVersion", _) => Some("formatVersion" -> JInt(3))
+      case ("opId", id)         => Some("aFieldOfVersion3" -> id)
+    })("The operator update is in format version 3, but this reader reads version 2.")
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JString("1"))
+      case ("formatVersion", _) => Some("formatVersion" -> JString("2"))
     })(
-      "The operator update is in format version \"1\", but this reader reads version 1."
+      "The operator update is in format version \"2\", but this reader reads version 2."
     )
     refused(editedJson(json) { case ("formatVersion", _) => None })(
-      "The operator update names no format version; this reader reads version 1."
+      "The operator update names no format version; this reader reads version 2."
     )
     // not one JSON object
     refused(json.take(json.length / 2))("The operator update is not JSON")
     refused("")("The operator update is not JSON")
     refused("[]")("The operator update is not a JSON object")
     refused(json + json)("The operator update is not JSON", "Trailing token")
-    refused(json.replaceFirst("\"formatVersion\": ", "\"formatVersion\": 1, \"formatVersion\": "))(
+    refused(json.replaceFirst("\"formatVersion\": ", "\"formatVersion\": 2, \"formatVersion\": "))(
       "Duplicate field 'formatVersion'"
     )
     // a plan is not a change

@@ -20,6 +20,7 @@
 package org.apache.texera.web.service.execution
 
 import org.apache.texera.amber.core.executor.{InputFile, OpExecWithClassName, OperatorInputs}
+import org.apache.texera.amber.core.storage.VFSURIFactory
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
@@ -28,8 +29,10 @@ import org.apache.texera.amber.core.virtualidentity.{
   WorkflowIdentity
 }
 import org.apache.texera.amber.core.workflow.{
+  CachedResult,
   ExecutionMode,
   ExecutionPlan,
+  GlobalPortIdentity,
   OutputPort,
   PhysicalOp,
   PhysicalPlan,
@@ -81,9 +84,30 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
         )
       )
 
+  /** The output port of the source `name`. */
+  private def portOf(name: String): GlobalPortIdentity =
+    GlobalPortIdentity(PhysicalOpIdentity(OperatorIdentity(name), "main"), PortIdentity())
+
+  /** Where execution `execution` of `workflow` stores the port of source `name`. */
+  private def storedBy(
+      execution: Long,
+      name: String = "lines",
+      workflow: Long = wid,
+      warehouse: Option[String] = None
+  ): URI =
+    VFSURIFactory.createPortBaseURI(
+      WorkflowIdentity(workflow),
+      ExecutionIdentity(execution),
+      portOf(name),
+      warehouse
+    )
+
   /**
     * The plan of a run of the sources `reads` names, each with the files it reads through links,
     * as the Dashboard writes it: of `lines` alone, which reads none, unless a case gives others.
+    *
+    * @param saved where the plan reads the saved result of a source from, three rows each
+    * @param loop  whether the sources start a loop
     */
   private def planText(
       workflow: Long = wid,
@@ -91,7 +115,9 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
       warehouse: Option[String] = None,
       reads: Map[String, Seq[InputFile]] = Map("lines" -> Seq.empty),
       replay: Option[URI] = None,
-      replayLog: Option[URI] = None
+      replayLog: Option[URI] = None,
+      saved: Map[String, URI] = Map.empty,
+      loop: Boolean = false
   ): String =
     PhysicalPlanCodec.toJson(
       PhysicalPlanCodec.encode(
@@ -100,7 +126,10 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
             WorkflowIdentity(workflow),
             ExecutionIdentity(execution),
             WorkflowSettings(dataTransferBatchSize = 77, executionMode = ExecutionMode.PIPELINED),
-            warehouse = warehouse
+            warehouse = warehouse,
+            matchedResults = saved.map {
+              case (name, location) => portOf(name) -> CachedResult(location, Some(3L))
+            }
           ),
           PhysicalPlan(
             reads.map {
@@ -108,6 +137,7 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
                 source(name, workflow, execution)
                   .withStorageLocations(warehouse)
                   .withInputs(OperatorInputs(files = files))
+                  .withIsLoopStart(loop)
             }.toSet,
             Set.empty
           ),
@@ -309,6 +339,99 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
     )
     check(plan).left.getOrElse(fail("passed")) should
       startWith("The plan writes its replay log to file:/etc/texera/")
+  }
+
+  // --- saved results ---
+
+  it should "pass a plan that reads what an earlier execution of its workflow saved, in the warehouse it writes into" in {
+    check(planText(saved = Map("lines" -> storedBy(eid - 1))))
+      .map(_.context.matchedResults) shouldBe
+      Right(Map(portOf("lines") -> CachedResult(storedBy(eid - 1), Some(3L))))
+
+    val inOwnWarehouse = storedBy(1, warehouse = Some(ownWarehouse))
+    check(planText(warehouse = Some(ownWarehouse), saved = Map("lines" -> inOwnWarehouse)))
+      .map(_.context.matchedResults.values.map(_.storageUri).toSeq) shouldBe
+      Right(Seq(inOwnWarehouse))
+  }
+
+  it should "refuse a plan that reads a saved result anywhere but where an earlier execution of its workflow stored that port" in {
+    // The Dashboard service writes no such plan, and its writer refuses one: each is the text
+    // of a plan it writes, with the location of the saved result changed.
+    val honest = storedBy(eid - 1).toString
+    val text = planText(saved = Map("lines" -> storedBy(eid - 1)))
+    text should include(s""""$honest"""")
+    def reading(location: String): String = text.replace(s""""$honest"""", s""""$location"""")
+    def refusalOf(location: String): String =
+      check(reading(location)).left.getOrElse(fail(s"a plan that reads $location passed"))
+    val what = "The plan reads the saved result of output port 0 of operator lines-main at"
+
+    Seq(
+      storedBy(eid - 1, workflow = wid + 1), // another workflow's
+      storedBy(eid), // the execution's own, which holds nothing yet
+      storedBy(eid + 1), // a later execution's
+      storedBy(0),
+      storedBy(eid - 1, warehouse = Some(ownWarehouse)), // another warehouse's
+      storedBy(eid - 1, name = "other"), // another port's
+      // more than the port's location: the result table itself, and a table beside it
+      VFSURIFactory.resultURI(storedBy(eid - 1)),
+      new URI(s"$honest/more")
+    ).foreach { location =>
+      withClue(s"$location: ") {
+        refusalOf(location.toString) shouldBe
+          s"$what '$location', which is not that port's location in an earlier execution of " +
+            s"workflow $wid."
+      }
+    }
+    // No table of the lake at all.
+    Seq(
+      "s3://another-bucket/results/lines",
+      "file:///etc/passwd",
+      "http://169.254.169.254/latest/meta-data/",
+      "vfs:///wid/9751/globalportid/lines"
+    ).foreach { location =>
+      withClue(s"$location: ") {
+        refusalOf(location) should startWith(
+          s"$what '$location', which is not the location of a port"
+        )
+      }
+    }
+    Seq("mailto:someone@example.com", "relative/location").foreach { location =>
+      withClue(s"$location: ") {
+        refusalOf(location) shouldBe s"$what '$location', which is not the location of a port."
+      }
+    }
+    // In a warehouse, the refusal names it.
+    val inWarehouse = planText(
+      warehouse = Some(ownWarehouse),
+      saved = Map("lines" -> storedBy(eid - 1, warehouse = Some(ownWarehouse)))
+    )
+    val shared = storedBy(eid - 1).toString
+    check(
+      inWarehouse.replace(storedBy(eid - 1, warehouse = Some(ownWarehouse)).toString, shared)
+    ) shouldBe Left(
+      s"$what '$shared', which is not that port's location in an earlier execution of " +
+        s"workflow $wid, in warehouse '$ownWarehouse'."
+    )
+  }
+
+  it should "refuse a plan that reads saved results and has a loop, replays, or writes a replay log" in {
+    val saved = Map("lines" -> storedBy(eid - 1))
+    def refusal(reason: String): Left[String, ExecutionPlan] =
+      Left(
+        s"The plan reads the saved results of earlier executions, and $reason: such an " +
+          "execution computes every result itself."
+      )
+
+    check(planText(saved = saved, loop = true)) shouldBe refusal("has a loop")
+    check(
+      planText(saved = saved, replay = Some(logRoot.resolve(s"$wid/${eid - 1}/")))
+    ) shouldBe refusal("replays a log")
+    check(
+      planText(saved = saved, replayLog = Some(logRoot.resolve(s"$wid/$eid/")))
+    ) shouldBe refusal("writes a replay log")
+    // Each is a plan the unit takes when it reads no saved result.
+    check(planText(loop = true)).isRight shouldBe true
+    check(planText(replayLog = Some(logRoot.resolve(s"$wid/$eid/")))).isRight shouldBe true
   }
 
   // --- the execution a plan names, for the answer to a start that is not done ---

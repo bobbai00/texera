@@ -51,12 +51,20 @@ object DefaultCostEstimator {
   * [[DefaultCostEstimator.DEFAULT_OPERATOR_COST]]. Without them, the cost is the number of materialized ports in the
   * region. The estimator reads no statistics itself.
   */
-class DefaultCostEstimator(
+class DefaultCostEstimator private (
     workflowContext: WorkflowContext,
     val resourceAllocator: ResourceAllocator,
-    val actorId: ActorVirtualIdentity
+    val actorId: ActorVirtualIdentity,
+    announced: Boolean
 ) extends CostEstimator
     with AmberLogging {
+
+  def this(
+      workflowContext: WorkflowContext,
+      resourceAllocator: ResourceAllocator,
+      actorId: ActorVirtualIdentity
+  ) =
+    this(workflowContext, resourceAllocator, actorId, announced = false)
 
   // The run's past statistics; hints that name no operator are none.
   private val pastStatistics: Option[CostHints] =
@@ -65,18 +73,25 @@ class DefaultCostEstimator(
   private val operatorEstimatedTimeOption: Option[Map[String, Double]] =
     pastStatistics.map(_.secondsByLogicalOperator)
 
-  pastStatistics match {
-    case None =>
-      logger.info(
-        s"WID: ${workflowContext.workflowId.id}, EID: ${workflowContext.executionId.id}, " +
-          s"no past execution statistics available. Using number of materialized output ports as the cost. "
-      )
-    case Some(hints) =>
-      logger.info(
-        s"WID: ${workflowContext.workflowId.id}, EID: ${workflowContext.executionId.id}, " +
-          s"using the statistics of execution ${hints.sourceExecutionId.id} for the cost."
-      )
+  // Said once for a schedule, by the estimator the others were made from.
+  if (!announced) {
+    pastStatistics match {
+      case None =>
+        logger.info(
+          s"WID: ${workflowContext.workflowId.id}, EID: ${workflowContext.executionId.id}, " +
+            s"no past execution statistics available. Using number of materialized output ports as the cost. "
+        )
+      case Some(hints) =>
+        logger.info(
+          s"WID: ${workflowContext.workflowId.id}, EID: ${workflowContext.executionId.id}, " +
+            s"using the statistics of execution ${hints.sourceExecutionId.id} for the cost."
+        )
+    }
   }
+
+  /** A cost estimator of the same past statistics that allocates with `newAllocator`. */
+  def withResourceAllocator(newAllocator: ResourceAllocator): DefaultCostEstimator =
+    new DefaultCostEstimator(workflowContext, newAllocator, actorId, announced = true)
 
   override def allocateResourcesAndEstimateCost(
       region: Region,

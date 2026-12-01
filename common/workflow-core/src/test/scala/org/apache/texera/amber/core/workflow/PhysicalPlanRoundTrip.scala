@@ -90,7 +90,10 @@ object PhysicalPlanRoundTrip extends Assertions {
     assert(read.replayLog == original.replayLog)
   }
 
-  /** Fails unless `read` has the ids, settings, warehouse and cost hints of `original`. */
+  /**
+    * Fails unless `read` has the ids, settings, warehouse, cost hints and saved results of
+    * `original`.
+    */
   def assertSameContext(original: WorkflowContext, read: WorkflowContext): Unit = {
     assert(read.workflowId == original.workflowId)
     assert(read.executionId == original.executionId)
@@ -102,6 +105,7 @@ object PhysicalPlanRoundTrip extends Assertions {
     )
     assert(read.warehouse == original.warehouse)
     assert(read.costHints == original.costHints)
+    assert(read.matchedResults == original.matchedResults)
   }
 
   /**

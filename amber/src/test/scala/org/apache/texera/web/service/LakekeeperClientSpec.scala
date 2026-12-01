@@ -551,6 +551,89 @@ class LakekeeperClientSpec
     }
   }
 
+  // --- the tables of the results an execution reuses ---
+
+  private val tablesOf5 = s"/catalog/v1/$warehousePrefix/namespaces/execution-5/tables"
+
+  /** [[catalog]], with table wid_7_eid_5_result in namespace execution-5 of warehouse texera. */
+  private val tables: PartialFunction[Request, (Int, String)] = catalog.orElse {
+    case Request("GET", path, Some("snapshots=refs"), _, _)
+        if path == s"$tablesOf5/wid_7_eid_5_result" =>
+      (
+        200,
+        """{"metadata-location": "s3://texera-iceberg/5/metadata/1.json",
+          | "metadata": {"format-version": 2, "table-uuid": "table-of-5", "snapshots": []}}""".stripMargin
+      )
+    case Request("GET", path, _, _, _) if path == s"$tablesOf5/wid_7_eid_5_nameless" =>
+      (200, """{"metadata": {"format-version": 2}}""")
+    case Request("GET", path, _, _, _) if path == s"$tablesOf5/wid_7_eid_5_state" =>
+      (404, """{"error":{"message":"not found","type":"NoSuchTableException","code":404}}""")
+  }
+
+  "tableIdOf" should "find a table's id in its namespace, by its warehouse's prefix, and none for a table that is not there" in {
+    withLakekeeper(tables) { (stub, lakekeeper) =>
+      lakekeeper.tableIdOf("texera", "execution-5", "wid_7_eid_5_result") shouldBe
+        Some("table-of-5")
+      lakekeeper.tableIdOf("texera", "execution-5", "wid_7_eid_5_state") shouldBe None
+
+      // Only the table's references are asked for: no snapshot is read for its id.
+      stub.requests.map(_.line) shouldBe List(
+        "GET /catalog/v1/config?warehouse=texera",
+        s"GET $tablesOf5/wid_7_eid_5_result?snapshots=refs",
+        s"GET $tablesOf5/wid_7_eid_5_state?snapshots=refs"
+      )
+      allCarriedThePlatformsToken(stub)
+    }
+  }
+
+  it should "fail on a table the catalog gives no id of, and on a catalog that does not answer" in {
+    withLakekeeper(tables) { (_, lakekeeper) =>
+      intercept[RuntimeException](
+        lakekeeper.tableIdOf("texera", "execution-5", "wid_7_eid_5_nameless")
+      ).getMessage should include("no id")
+      intercept[RuntimeException](
+        lakekeeper.tableIdOf("texera", "execution-5", "wid_7_eid_5_unanswered")
+      ).getMessage should include("500")
+    }
+  }
+
+  private val assignmentsOfTable =
+    s"/management/v1/permissions/warehouse/$warehousePrefix/table/table-of-5/assignments"
+
+  "grantTable" should "write one assignment per kind for the user, on the table's id in its warehouse" in {
+    withLakekeeper(catalog.orElse {
+      case Request("POST", `assignmentsOfTable`, _, _, _) => (204, "")
+    }) { (stub, lakekeeper) =>
+      lakekeeper.grantTable("texera", "table-of-5", "oidc~texera-execution-6", Seq("select"))
+
+      stub.requests.map(_.line) shouldBe List(
+        "GET /catalog/v1/config?warehouse=texera",
+        s"POST $assignmentsOfTable"
+      )
+      val payload = json(stub.requests.last.body)
+      payload.fieldNames().asScala.toSet shouldBe Set("writes")
+      payload.get("writes").iterator().asScala.toList.map { write =>
+        (write.get("type").asText(), write.get("user").asText())
+      } shouldBe List(("select", "oidc~texera-execution-6"))
+      allCarriedThePlatformsToken(stub)
+    }
+  }
+
+  it should "take a refused write for granted when the user holds the grant already, and fail on any other refusal" in {
+    withLakekeeper(catalog.orElse {
+      case Request("POST", `assignmentsOfTable`, _, _, _) =>
+        (409, """{"error":{"message":"exists","type":"TupleAlreadyExists","code":409}}""")
+      case Request("GET", `assignmentsOfTable`, _, _, _) =>
+        (200, """{"assignments": [{"type": "select", "user": "oidc~texera-execution-6"}]}""")
+    }) { (stub, lakekeeper) =>
+      lakekeeper.grantTable("texera", "table-of-5", "oidc~texera-execution-6", Seq("select"))
+      intercept[RuntimeException](
+        lakekeeper.grantTable("texera", "table-of-5", "oidc~texera-execution-7", Seq("select"))
+      ).getMessage should include("409")
+      allCarriedThePlatformsToken(stub)
+    }
+  }
+
   "deleteUser" should "delete the user at its id, unencoded where the id is unreserved, and take a missing one for deleted" in {
     Seq(204, 404).foreach { status =>
       withLakekeeper({

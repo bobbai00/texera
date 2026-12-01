@@ -181,4 +181,83 @@ class WorkflowExecutionSpec extends AnyFlatSpec with BarePhysicalPlanFixture {
     assert(result.exists(_ eq newerExecution))
     assert(!result.exists(_ eq olderExecution))
   }
+
+  /** A region of the one physical operator `layer` of the logical operator `opId`. */
+  private def regionOfLayer(regionId: Long, opId: String, layer: String): Region =
+    Region(RegionIdentity(regionId), Set(op(opId, layer)), Set.empty)
+
+  "WorkflowExecution.getAllRegionExecutionsStats" should
+    "report a logical operator as completed only once each physical operator its plan has for it has completed" in {
+    val we = WorkflowExecution()
+    val (build, probe) = (physicalOpId("join", "build"), physicalOpId("join", "probe"))
+    we.expectOperators(Seq(build, probe, physicalOpId("scan")))
+
+    // The region of the build has executed; that of the probe has not started.
+    we.initRegionExecution(regionOfLayer(0, "join", "build"))
+      .initOperatorExecution(build)
+      .initWorkerExecution(ActorVirtualIdentity("w0"))
+      .updateState(1L, WorkerState.COMPLETED)
+    assert(we.getAllRegionExecutionsStats("join").operatorState == WorkflowAggregatedState.RUNNING)
+
+    val probing = we
+      .initRegionExecution(regionOfLayer(1, "join", "probe"))
+      .initOperatorExecution(probe)
+      .initWorkerExecution(ActorVirtualIdentity("w1"))
+    probing.updateState(1L, WorkerState.RUNNING)
+    assert(we.getAllRegionExecutionsStats("join").operatorState == WorkflowAggregatedState.RUNNING)
+
+    probing.updateState(2L, WorkerState.COMPLETED)
+    assert(
+      we.getAllRegionExecutionsStats("join").operatorState == WorkflowAggregatedState.COMPLETED
+    )
+    // An operator no region has started reports nothing yet.
+    assert(!we.getAllRegionExecutionsStats.contains("scan"))
+  }
+
+  it should "report an operator as reused only once no physical operator of it is left to execute, and each was reused" in {
+    val (build, probe) = (physicalOpId("join", "build"), physicalOpId("join", "probe"))
+
+    // Its build is reused, and its probe executes later.
+    val partly = WorkflowExecution()
+    partly.expectOperators(Seq(build, probe))
+    partly
+      .initRegionExecution(regionOfLayer(0, "join", "build"))
+      .initOperatorExecution(build)
+      .completeAsReused(Map.empty)
+    val pending = partly.getAllRegionExecutionsStats("join")
+    assert(pending.operatorState == WorkflowAggregatedState.RUNNING)
+    assert(!pending.reusedFromCache)
+    partly
+      .initRegionExecution(regionOfLayer(1, "join", "probe"))
+      .initOperatorExecution(probe)
+      .initWorkerExecution(ActorVirtualIdentity("w1"))
+      .updateState(1L, WorkerState.COMPLETED)
+    val executed = partly.getAllRegionExecutionsStats("join")
+    assert(executed.operatorState == WorkflowAggregatedState.COMPLETED)
+    assert(!executed.reusedFromCache)
+
+    // Both are reused.
+    val wholly = WorkflowExecution()
+    wholly.expectOperators(Seq(build, probe))
+    val skipped = wholly.initRegionExecution(
+      Region(RegionIdentity(0), Set(op("join", "build"), op("join", "probe")), Set.empty)
+    )
+    skipped.initOperatorExecution(build).completeAsReused(Map.empty)
+    skipped.initOperatorExecution(probe).completeAsReused(Map.empty)
+    val reused = wholly.getAllRegionExecutionsStats("join")
+    assert(reused.operatorState == WorkflowAggregatedState.COMPLETED)
+    assert(reused.reusedFromCache)
+  }
+
+  it should "go by the operators that have started alone when it was not told the plan's" in {
+    val we = WorkflowExecution()
+    we.initRegionExecution(regionOfLayer(0, "join", "build"))
+      .initOperatorExecution(physicalOpId("join", "build"))
+      .initWorkerExecution(ActorVirtualIdentity("w0"))
+      .updateState(1L, WorkerState.COMPLETED)
+
+    assert(
+      we.getAllRegionExecutionsStats("join").operatorState == WorkflowAggregatedState.COMPLETED
+    )
+  }
 }

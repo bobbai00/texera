@@ -20,9 +20,9 @@
 package org.apache.texera.web.resource
 
 import com.typesafe.scalalogging.LazyLogging
-import org.apache.texera.amber.core.storage.CatalogIdentity
+import org.apache.texera.amber.core.storage.{CatalogIdentity, VFSURIFactory}
 import org.apache.texera.amber.core.virtualidentity.WorkflowIdentity
-import org.apache.texera.amber.core.workflow.PhysicalPlanCodec
+import org.apache.texera.amber.core.workflow.{ExecutionPlan, PhysicalPlanCodec}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.web.service.execution.ExecutionStart
 import org.apache.texera.web.service.{WorkflowExecutionService, WorkflowService}
@@ -96,8 +96,8 @@ class ExecutionHandoverResource(
     *
     * The start is checked ([[WorkflowService.checkStart]]) before the workflow's service is
     * asked for, so a start its checks refuse leaves no service behind. Then the token it carries
-    * is held for its execution (`holdToken`), and it is started on that service
-    * ([[WorkflowService.startChecked]]).
+    * is held for its execution, and for the saved results its plan reads (`holdToken`), and it
+    * is started on that service ([[WorkflowService.startChecked]]).
     *
     * @return 204 once the start is taken, also for a run that then fails: its failure is the
     *         run's, recorded and shown to its sessions. Otherwise 409 with why.
@@ -112,7 +112,7 @@ class ExecutionHandoverResource(
         for {
           asked <- Option(request).toRight("The request has no body.")
           checked <- WorkflowService.checkStart(asked.plan, user, asked.computingUnitId)
-          _ <- holdToken(checked.executionId, asked.catalogToken)
+          _ <- holdToken(checked.executionPlan, asked.catalogToken)
           run <- workflowServiceOf(checked.workflowId, asked.computingUnitId).startChecked(checked)
         } yield run
       } catch {
@@ -127,20 +127,29 @@ class ExecutionHandoverResource(
   }
 
   /**
-    * Holds `token`, the token a start of execution `eid` carries, in this JVM: every catalog
-    * request about the execution made here carries it, and the execution's workers are handed
-    * it ([[CatalogIdentity]]). An execution keeps the token it was first started with: a later
-    * start of it, which the unit refuses as already started, changes nothing. A start that
+    * Holds `token`, the token a start of the execution of `plan` carries, in this JVM: every
+    * catalog request about the execution made here carries it, and the execution's workers are
+    * handed it ([[CatalogIdentity]]). So does every request for a saved result the plan reads,
+    * which is asked for as the plan's execution ([[CatalogIdentity.readAs]]): the catalog lets
+    * the token read those tables. An execution keeps the token it was first started with: a
+    * later start of it, which the unit refuses as already started, changes nothing. A start that
     * carries none is refused where a token is required.
     */
-  private def holdToken(eid: Long, token: String): Either[String, Unit] =
+  private def holdToken(plan: ExecutionPlan, token: String): Either[String, Unit] = {
+    val eid = plan.context.executionId.id
     Option(token).filterNot(_.isBlank) match {
       case Some(held) =>
         if (CatalogIdentity.registered(eid).isEmpty) CatalogIdentity.register(eid, held)
+        plan.context.matchedResults.values
+          .map(saved => VFSURIFactory.decodeURI(VFSURIFactory.resultURI(saved.storageUri)))
+          .map(_.executionId.id)
+          .toSet
+          .foreach((source: Long) => CatalogIdentity.readAs(source, eid))
         Right(())
       case None if tokenRequired => Left("The start carries no token for the lake.")
       case None                  => Right(())
     }
+  }
 
   /**
     * Queues the change the request carries for the run of the execution it names, which applies
