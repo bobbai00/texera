@@ -659,11 +659,21 @@ CREATE TABLE IF NOT EXISTS model_upload_session_part
 );
 
 -- operator_port_executions
--- The result tables of an execution, one row for each output port whose result the workflow keeps:
+-- The results an execution keeps, one row for each output port whose result the workflow keeps:
 -- written by the Dashboard service when it creates the execution, from the plan it hands the
 -- computing unit, which writes those tables and no row. With the output mode, the results can be
--- listed without the plan or opening each table (#8994). result_size and result_count are not
--- recorded: a page of a result counts its own rows.
+-- listed without the plan or opening each table (#8994). result_size is not recorded.
+--
+-- A row is also what a later execution finds a result by, to reuse it instead of computing it
+-- again. cache_key_hash is the key of the port: a SHA-256 over its operator and everything
+-- upstream of it (CacheKeyUtil), the same in every execution of an unchanged workflow; NULL for
+-- a port that is never reused, as in a workflow with a loop. result_count is how many rows the
+-- result holds, set when the execution closes, for a port whose operator completed: a row with
+-- a count is one a later execution of the workflow by the same user may reuse. An execution
+-- that reuses a result keeps no copy of it: it has a row for each saved result it reads, whether
+-- or not the workflow keeps that port's result, which names the same table (result_uri), with
+-- the count, and reused_from is the execution that wrote the table. A result table is kept for
+-- as long as a row names it, and dropped once none does.
 CREATE TABLE operator_port_executions
 (
     workflow_execution_id INT NOT NULL,
@@ -672,9 +682,18 @@ CREATE TABLE operator_port_executions
     result_size           BIGINT DEFAULT 0,
     output_mode           output_mode_enum,
     result_count          BIGINT,
+    cache_key_hash        CHAR(64),
+    reused_from           INT,
     PRIMARY KEY (workflow_execution_id, global_port_id),
-    FOREIGN KEY (workflow_execution_id) REFERENCES workflow_executions(eid) ON DELETE CASCADE
+    FOREIGN KEY (workflow_execution_id) REFERENCES workflow_executions(eid) ON DELETE CASCADE,
+    FOREIGN KEY (reused_from) REFERENCES workflow_executions(eid) ON DELETE SET NULL
 );
+
+-- What a create looks a port's saved result up by, among the rows that can be reused; and what
+-- dropping a result table asks first, whether a row still names it.
+CREATE INDEX idx_operator_port_executions_cache_key ON operator_port_executions (cache_key_hash, global_port_id)
+    WHERE result_count IS NOT NULL;
+CREATE INDEX idx_operator_port_executions_result_uri ON operator_port_executions (result_uri);
 
 -- operator_port_cache
 -- Caches a materialized output port result so it can be reused across executions.

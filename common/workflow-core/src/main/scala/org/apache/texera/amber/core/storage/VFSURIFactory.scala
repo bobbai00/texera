@@ -176,6 +176,26 @@ object VFSURIFactory {
 
   def stateURI(baseURI: URI): URI = appendResource(baseURI, VFSResourceType.STATE)
 
+  /**
+    * The base URI of the port whose result or state is at `uri`: the URI both hang off
+    * ([[createPortBaseURI]]).
+    *
+    * @throws java.lang.IllegalArgumentException if `uri` is not the result or the state of a port
+    */
+  def portBaseOf(uri: URI): URI = {
+    val components = decodeURI(uri)
+    val port = components.globalPortId.getOrElse(
+      throw new IllegalArgumentException(s"Not the result or the state of a port: $uri")
+    )
+    val base =
+      createPortBaseURI(components.workflowId, components.executionId, port, components.warehouse)
+    // Anything more, such as another segment, would name another table.
+    if (uri != resultURI(base) && uri != stateURI(base)) {
+      throw new IllegalArgumentException(s"Not the result or the state of a port: $uri")
+    }
+    base
+  }
+
   private def appendResource(baseURI: URI, resourceType: VFSResourceType.Value): URI =
     new URI(s"$baseURI/${resourceType.toString.toLowerCase}")
 

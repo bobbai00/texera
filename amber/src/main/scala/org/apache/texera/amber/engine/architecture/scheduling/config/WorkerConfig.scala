@@ -51,6 +51,7 @@ case object WorkerConfig {
     val catalogToken = CatalogIdentity
       .registered(physicalOp.executionId.id)
       .fold(CatalogToken.None)(CatalogToken(_))
+    val reusedExecutions = CatalogIdentity.readBy(physicalOp.executionId.id)
     List.tabulate(workerCount)(idx =>
       WorkerConfig(
         VirtualIdentityUtils.createWorkerIdentity(physicalOp.workflowId, physicalOp.id, idx),
@@ -60,7 +61,8 @@ case object WorkerConfig {
         },
         largeBinaryBaseUri = largeBinaryBaseUri,
         executionId = physicalOp.executionId,
-        catalogToken = catalogToken
+        catalogToken = catalogToken,
+        reusedExecutions = reusedExecutions
       )
     )
   }
@@ -77,15 +79,21 @@ case class WorkerConfig(
     // which the worker holds as it starts (holdCatalogToken) and a Python worker hands to its
     // process. No token where the unit was handed none.
     executionId: ExecutionIdentity = WorkflowContext.DEFAULT_EXECUTION_ID,
-    catalogToken: CatalogToken = CatalogToken.None
+    catalogToken: CatalogToken = CatalogToken.None,
+    // The executions whose saved results the worker's execution reads: the worker asks for
+    // those results as its own execution.
+    reusedExecutions: Set[Long] = Set.empty
 ) {
 
   /**
     * Holds the worker's token in this JVM, for its execution: from then on, every catalog
-    * request made here about the execution carries it. A worker given no token holds none.
+    * request made here about the execution carries it, and so does every request for a saved
+    * result it reads of another execution ([[CatalogIdentity.readAs]]). A worker given no token
+    * holds none.
     */
   def holdCatalogToken(): Unit =
     if (catalogToken != CatalogToken.None) {
       CatalogIdentity.register(executionId.id, catalogToken.value)
+      reusedExecutions.foreach(CatalogIdentity.readAs(_, executionId.id))
     }
 }

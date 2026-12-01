@@ -229,6 +229,14 @@ class SchedulingConfigsSpec extends AnyFlatSpec {
     val uri = new URI("vfs:///wid/1/eid/1/result")
     val cfg = OutputPortConfig(uri)
     assert(cfg.storageURIs == List(uri))
+    assert(cfg.cachedTupleCount.isEmpty)
+  }
+
+  it should "preserve an optional cachedTupleCount" in {
+    val uri = new URI("vfs:///wid/1/eid/1/result")
+    val cfg = OutputPortConfig(uri, cachedTupleCount = Some(42L))
+    assert(cfg.storageURIs == List(uri))
+    assert(cfg.cachedTupleCount.contains(42L))
   }
 
   "IntermediateInputPortConfig" should "expose every URI it was constructed with" in {
@@ -350,6 +358,21 @@ class SchedulingConfigsSpec extends AnyFlatSpec {
     assert(configs.map(_.catalogToken) == List.fill(3)(CatalogToken("token-of-execution-9641001")))
   }
 
+  it should "tell every worker which executions' saved results its execution reads" in {
+    val eid = ExecutionIdentity(9641011L)
+    CatalogIdentity.readAs(9641009L, eid.id)
+    CatalogIdentity.readAs(9641010L, eid.id)
+    // Another execution reads another one's.
+    CatalogIdentity.readAs(9641008L, 9641012L)
+
+    val configs = WorkerConfig.generateWorkerConfigs(
+      physicalOp(parallelizable = true, suggested = Some(2), executionId = eid)
+    )
+
+    assert(configs.map(_.reusedExecutions) == List.fill(2)(Set(9641009L, 9641010L)))
+    assert(WorkerConfig(actor("w")).reusedExecutions.isEmpty)
+  }
+
   it should "give no token to the workers of an execution this unit holds none for" in {
     val eid = ExecutionIdentity(9641002L)
 
@@ -392,5 +415,28 @@ class SchedulingConfigsSpec extends AnyFlatSpec {
     WorkerConfig(actor("w"), executionId = eid).holdCatalogToken()
 
     assert(CatalogIdentity.registered(eid.id).isEmpty)
+  }
+
+  it should "have this JVM ask for the saved results the worker's execution reads as that execution" in {
+    val eid = ExecutionIdentity(9641021L)
+    assert(CatalogIdentity.readerOf(9641020L) == 9641020L)
+
+    WorkerConfig(
+      actor("w"),
+      executionId = eid,
+      catalogToken = CatalogToken("t-9641021"),
+      reusedExecutions = Set(9641020L)
+    ).holdCatalogToken()
+
+    assert(CatalogIdentity.readerOf(9641020L) == eid.id)
+    assert(CatalogIdentity.readBy(eid.id) == Set(9641020L))
+    // Where the lake takes no token, a worker holds none, and reads as nobody else.
+    WorkerConfig(
+      actor("w"),
+      executionId = ExecutionIdentity(9641023L),
+      reusedExecutions = Set(9641022L)
+    )
+      .holdCatalogToken()
+    assert(CatalogIdentity.readerOf(9641022L) == 9641022L)
   }
 }

@@ -1,0 +1,782 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.texera.web.service.execution
+
+import org.apache.texera.amber.core.storage.model.VirtualDocument
+import org.apache.texera.amber.core.storage.{
+  DocumentFactory,
+  ExecutionLogEntry,
+  ExecutionLogStore,
+  ExecutionTables,
+  InputLinker,
+  RuntimeStatisticsRow,
+  RuntimeStatisticsStore,
+  VFSURIFactory
+}
+import org.apache.texera.amber.core.tuple.{AttributeType, Schema, Tuple}
+import org.apache.texera.amber.core.virtualidentity.{
+  ExecutionIdentity,
+  OperatorIdentity,
+  PhysicalOpIdentity,
+  WorkflowIdentity
+}
+import org.apache.texera.amber.core.workflow.{
+  CachedResult,
+  ExecutionMode,
+  ExecutionPlan,
+  GlobalPortIdentity,
+  PhysicalPlanCodec,
+  PortIdentity,
+  WorkflowSettings
+}
+import org.apache.texera.amber.engine.architecture.scheduling.ResultReuse
+import org.apache.texera.amber.engine.e2e.TestUtils
+import org.apache.texera.amber.operator.limit.LimitOpDesc
+import org.apache.texera.amber.operator.loop.{LoopEndOpDesc, LoopStartOpDesc}
+import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
+import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
+import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
+import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
+import org.apache.texera.common.config.StorageConfig
+import org.apache.texera.dao.jooq.generated.Tables.{
+  OPERATOR_PORT_EXECUTIONS,
+  WORKFLOW_EXECUTIONS,
+  WORKFLOW_OF_USER,
+  WORKFLOW_USER_ACCESS
+}
+import org.apache.texera.dao.jooq.generated.enums.{
+  PrivilegeEnum,
+  UserRoleEnum,
+  WorkflowComputingUnitTypeEnum
+}
+import org.apache.texera.dao.jooq.generated.tables.daos.{
+  UserDao,
+  WorkflowComputingUnitDao,
+  WorkflowDao,
+  WorkflowVersionDao
+}
+import org.apache.texera.dao.jooq.generated.tables.pojos.{
+  User,
+  Workflow,
+  WorkflowComputingUnit,
+  WorkflowVersion
+}
+import org.apache.texera.dao.{MockTexeraDB, WorkflowExecutionStatus}
+import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
+import org.apache.texera.web.service.WorkflowEmailNotifier
+import org.apache.texera.web.service.execution.ComputingUnitClient.Refused
+import org.scalatest.BeforeAndAfterAll
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import java.net.URI
+import java.nio.file.Files
+import java.sql.Timestamp
+import java.util.UUID
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import java.util.concurrent.{CountDownLatch, Executor, Executors, TimeUnit}
+import javax.ws.rs.WebApplicationException
+import scala.util.Try
+
+/**
+  * What a create reuses of the results earlier executions saved, from the create's side: the
+  * rows are in `MockTexeraDB`, the tables in the catalog the build's tests use, and the creator
+  * is the Dashboard service's, with a compiling service that compiles in this JVM
+  * ([[FixtureCompilingService]]), catalog users and grants kept rather than made
+  * ([[RecordingCatalogAccess]]), and units that keep the plan they are handed
+  * ([[RecordingComputingUnits]]). No unit executes one: a case writes what a unit leaves of an execution
+  * that completed, its results, its statistics and its log's ending, and the next create
+  * closes that execution as it would any that ended, which counts its results.
+  *
+  * Each case has a workflow and a computing unit of its own.
+  */
+class SavedResultReuseSpec
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterAll
+    with MockTexeraDB {
+
+  private val ownerUid = 9841
+  private val readerUid = 9842
+  private val firstCreatedEid = 984000
+  private val nextWid = new AtomicInteger(9850)
+  private val nextCuid = new AtomicInteger(9870)
+
+  private val catalogAccess = new RecordingCatalogAccess()
+  private val handedOver = new RecordingComputingUnits()
+
+  private val requestUri = new URI("http://texera.example:4200/api/executions")
+
+  private val scanPort = port("scan")
+  private val searchPort = port("search")
+
+  private def user(uid: Int): User = {
+    val user = new User
+    user.setUid(uid)
+    user.setName(s"saved-result-reuse-user-$uid")
+    user.setEmail(s"saved-result-reuse-$uid@example.com")
+    user.setRole(UserRoleEnum.REGULAR)
+    user
+  }
+
+  override protected def beforeAll(): Unit = {
+    super.beforeAll()
+    initializeDBAndReplaceDSLContext()
+    Seq(ownerUid, readerUid).foreach(uid =>
+      new UserDao(getDSLContext.configuration()).insert(user(uid))
+    )
+    // The executions made below take ids no other suite's tables are named after.
+    getDSLContext.execute(
+      "select setval(pg_get_serial_sequence(?, ?), ?, true)",
+      s"${WORKFLOW_EXECUTIONS.getSchema.getName}.${WORKFLOW_EXECUTIONS.getName}",
+      WORKFLOW_EXECUTIONS.EID.getName,
+      Integer.valueOf(firstCreatedEid)
+    )
+  }
+
+  override protected def afterAll(): Unit =
+    try catalogAccess.opened.keySet.foreach(eid => Try(TestUtils.dropExecutionNamespace(eid)))
+    finally {
+      closeConnectionPool()
+      super.afterAll()
+    }
+
+  // --- rows ---
+
+  private def port(operator: String): GlobalPortIdentity =
+    GlobalPortIdentity(PhysicalOpIdentity(OperatorIdentity(operator), "main"), PortIdentity())
+
+  /** A workflow the owner owns and the reader may read. */
+  private def freshWorkflow(): Int = {
+    val wid = nextWid.getAndIncrement()
+    val cfg = getDSLContext.configuration()
+    val workflow = new Workflow
+    workflow.setWid(wid)
+    workflow.setName(s"saved-result-reuse-spec-$wid")
+    workflow.setContent("{}")
+    workflow.setDescription("")
+    workflow.setCreationTime(new Timestamp(System.currentTimeMillis()))
+    workflow.setLastModifiedTime(new Timestamp(System.currentTimeMillis()))
+    new WorkflowDao(cfg).insert(workflow)
+    val version = new WorkflowVersion
+    version.setWid(wid)
+    version.setContent("{}")
+    version.setCreationTime(new Timestamp(System.currentTimeMillis()))
+    new WorkflowVersionDao(cfg).insert(version)
+    getDSLContext
+      .insertInto(WORKFLOW_OF_USER)
+      .set(WORKFLOW_OF_USER.UID, Integer.valueOf(ownerUid))
+      .set(WORKFLOW_OF_USER.WID, Integer.valueOf(wid))
+      .execute()
+    getDSLContext
+      .insertInto(WORKFLOW_USER_ACCESS)
+      .set(WORKFLOW_USER_ACCESS.UID, Integer.valueOf(readerUid))
+      .set(WORKFLOW_USER_ACCESS.WID, Integer.valueOf(wid))
+      .set(WORKFLOW_USER_ACCESS.PRIVILEGE, PrivilegeEnum.READ)
+      .execute()
+    wid
+  }
+
+  /** A computing unit of `uid`'s. */
+  private def freshUnit(uid: Int = ownerUid): Int = {
+    val cuid = nextCuid.getAndIncrement()
+    val unit = new WorkflowComputingUnit
+    unit.setCuid(cuid)
+    unit.setUid(uid)
+    unit.setName(s"saved-result-reuse-unit-$cuid")
+    unit.setCreationTime(new Timestamp(System.currentTimeMillis()))
+    unit.setType(WorkflowComputingUnitTypeEnum.local)
+    unit.setUri("local://test")
+    unit.setResource("{}")
+    new WorkflowComputingUnitDao(getDSLContext.configuration()).insert(unit)
+    cuid
+  }
+
+  /** What a row holds beside what a [[KeptResult]] shows: its key, and the execution it names. */
+  private def keyAndWriterOf(
+      eid: Long,
+      port: GlobalPortIdentity
+  ): (Option[String], Option[Long]) = {
+    val row = getDSLContext
+      .select(OPERATOR_PORT_EXECUTIONS.CACHE_KEY_HASH, OPERATOR_PORT_EXECUTIONS.REUSED_FROM)
+      .from(OPERATOR_PORT_EXECUTIONS)
+      .where(
+        OPERATOR_PORT_EXECUTIONS.WORKFLOW_EXECUTION_ID
+          .eq(Integer.valueOf(eid.toInt))
+          .and(OPERATOR_PORT_EXECUTIONS.GLOBAL_PORT_ID.eq(port.serializeAsString))
+      )
+      .fetchOne()
+    (Option(row.value1()), Option(row.value2()).map(_.longValue()))
+  }
+
+  // --- workflows ---
+
+  private def named[T <: LogicalOp](op: T, id: String): T = {
+    op.setOperatorId(id)
+    op
+  }
+
+  private def link(from: String, to: String): LogicalLink =
+    LogicalLink(OperatorIdentity(from), PortIdentity(), OperatorIdentity(to), PortIdentity())
+
+  /** `ops`, each sending what it makes to the next; the results of `viewed` are kept too. */
+  private def chain(ops: Seq[LogicalOp], viewed: List[String] = Nil): LogicalPlanPojo = {
+    val ids = ops.map(_.operatorIdentifier.id).toList
+    LogicalPlanPojo(
+      ops.toList,
+      ids.zip(ids.drop(1)).map { case (from, to) => link(from, to) },
+      viewed,
+      List.empty
+    )
+  }
+
+  /** A scan of a fixture file, then a search of what it reads for `keyword`. */
+  private def searchPlan(keyword: String = "Asia"): LogicalPlanPojo =
+    chain(
+      Seq(
+        named(TestOperators.smallCsvScanOpDesc(), "scan"),
+        named(TestOperators.keywordSearchOpDesc("Region", keyword), "search")
+      )
+    )
+
+  /**
+    * [[searchPlan]], with a limit on what the search finds; the result of the search is kept as
+    * well when it is `viewed`.
+    */
+  private def limitedPlan(viewed: List[String] = Nil): LogicalPlanPojo = {
+    val limit = named(new LimitOpDesc, "limit")
+    limit.limit = 2
+    chain(
+      Seq(
+        named(TestOperators.smallCsvScanOpDesc(), "scan"),
+        named(TestOperators.keywordSearchOpDesc("Region", "Asia"), "search"),
+        limit
+      ),
+      viewed
+    )
+  }
+
+  /** Two lines, each sent once through a loop that limits what it is sent. */
+  private def loopPlan(): LogicalPlanPojo = {
+    val lines = named(new TextInputSourceOpDesc(), "lines")
+    lines.textInput = "0\n1"
+    val start = named(new LoopStartOpDesc(), "start")
+    start.initialization = "i = 0"
+    start.output = "table.iloc[i]"
+    val limit = named(new LimitOpDesc, "limit")
+    limit.limit = 3
+    val end = named(new LoopEndOpDesc(), "end")
+    end.update = "i += 1"
+    end.condition = "i < len(table)"
+    chain(Seq(lines, start, limit, end))
+  }
+
+  // --- creates ---
+
+  /**
+    * The Dashboard service's creator, bound to the fixture files: it closes the earlier
+    * executions that ended on the thread of the create, with a closer that sends no email, and
+    * lets go of what gives way with an expiry that deletes no large binary.
+    */
+  private def creator(
+      linker: InputLinker = FixtureInputs.linker,
+      units: ComputingUnitClient = handedOver,
+      logRoot: Option[URI] = None,
+      background: Executor = _.run(),
+      expiring: ExecutionExpiry = expiry
+  ): ExecutionCreator =
+    new ExecutionCreator(
+      compiling = new FixtureCompilingService(),
+      units = units,
+      linker = linker,
+      replayLogRoot = logRoot,
+      warehousesEnabled = false,
+      costHints = new CostHintsLoader(1) {
+        override def load(wid: Long, uid: Int) = None
+      },
+      background = background,
+      closer = new ExecutionCloser(
+        emails = new WorkflowEmailNotifier((_, _) => Right(())),
+        emailThread = _.run()
+      ),
+      expiry = expiring,
+      access = catalogAccess
+    )
+
+  private val expiry =
+    new ExecutionExpiry(warehousesEnabled = false, deleteBinaries = _ => (), access = catalogAccess)
+
+  private def request(wid: Int, cuid: Int, plan: LogicalPlanPojo): CreateExecutionRequest =
+    CreateExecutionRequest(
+      wid = wid,
+      executionName = "saved-result-reuse-spec",
+      engineVersion = "1.4.0-spec",
+      logicalPlan = TestUtils.sentPlan(plan),
+      workflowSettings = Some(WorkflowSettings(77, ExecutionMode.PIPELINED)),
+      emailNotificationEnabled = false,
+      computingUnitId = cuid,
+      warehouseId = None,
+      replayFromExecution = None,
+      targetOperatorId = None
+    )
+
+  /** An execution of `plan`, as its create leaves it, with the plan its unit was handed. */
+  private def created(
+      wid: Int,
+      cuid: Int,
+      plan: LogicalPlanPojo = searchPlan(),
+      uid: Int = ownerUid,
+      by: ExecutionCreator = creator()
+  ): CreatedExecution =
+    handedOver.created(
+      by.create(
+        request(wid, cuid, plan),
+        user(uid),
+        requestUri,
+        FixtureCompilingService.authorizationOf(uid)
+      )
+    )
+
+  /** The plan the unit of `execution` was handed, read as the unit reads it. */
+  private def planOf(execution: CreatedExecution): ExecutionPlan =
+    PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(execution.plan))
+
+  /** The saved results the plan of `execution` has its unit read. */
+  private def readBy(execution: CreatedExecution): Map[GlobalPortIdentity, CachedResult] =
+    planOf(execution).context.matchedResults
+
+  /** The logical operators the unit of `execution` skips, as its scheduler decides. */
+  private def skippedBy(execution: CreatedExecution): Set[String] = {
+    val plan = planOf(execution)
+    ResultReuse
+      .of(plan.context, plan.plan, plan.context.matchedResults)
+      .skipped
+      .map(_.logicalOpId.id)
+  }
+
+  // --- what a unit leaves ---
+
+  private def tableOfLines(uri: URI, rows: Int): URI = {
+    val schema = Schema().add("line", AttributeType.STRING)
+    val document =
+      DocumentFactory.createDocument(uri, schema).asInstanceOf[VirtualDocument[Tuple]]
+    val writer = document.writer(UUID.randomUUID().toString)
+    writer.open()
+    (1 to rows).foreach(line => writer.putOne(Tuple(schema, Array[Any](s"line $line"))))
+    writer.close()
+    uri
+  }
+
+  /**
+    * Leaves of `execution` of `wid` what its unit does when it ends as `ending`: the
+    * result and the state table of each result it keeps and computes itself, `rows` rows in
+    * each result; its statistics, which say that each of `completed` completed, as an operator
+    * that was executed to its end and one whose result was reused both do; and its log, ended.
+    *
+    * @return the results it computed
+    */
+  private def ran(
+      wid: Int,
+      execution: CreatedExecution,
+      rows: Int,
+      completed: Seq[String] = Seq("scan", "search"),
+      ending: String = "COMPLETED"
+  ): Seq[KeptResult] = {
+    val (workflowId, executionId) = (WorkflowIdentity(wid), ExecutionIdentity(execution.eid))
+    val computed = KeptResults.of(execution.eid).filterNot(_.isReused)
+    computed.foreach { kept =>
+      ExecutionTables.tablesOfResult(kept.uri).foreach(tableOfLines(_, rows))
+    }
+    val statistics = RuntimeStatisticsStore.statisticsUri(workflowId, executionId, None)
+    RuntimeStatisticsStore.create(statistics)
+    val atMs = System.currentTimeMillis()
+    RuntimeStatisticsStore.append(
+      statistics,
+      completed.map { operator =>
+        RuntimeStatisticsRow(
+          operator,
+          atMs,
+          0,
+          0,
+          rows,
+          rows * 10L,
+          0,
+          0,
+          0,
+          1,
+          WorkflowExecutionStatus.Completed.toInt
+        )
+      }
+    )
+    val log = ExecutionLogStore.logUri(workflowId, executionId, None)
+    ExecutionLogStore.create(log, atMs, 30000L)
+    Seq("READY", "RUNNING", ending).zipWithIndex.foreach {
+      case (state, index) =>
+        ExecutionLogStore.append(
+          log,
+          Seq(ExecutionLogEntry.state(index + 1L, atMs + index, state)),
+          atMs + index
+        )
+    }
+    computed
+  }
+
+  /** The select grants that reading the result at `uri`, with the state of its port, takes. */
+  private def readGrantsOf(uri: URI): Map[String, Seq[String]] =
+    ExecutionTables
+      .tablesOfResult(uri)
+      .map { table =>
+        val (namespace, name) = ExecutionTables.nameOf(table)
+        RecordingLakekeeper.tableIdOf(
+          StorageConfig.icebergRESTCatalogWarehouseName,
+          namespace,
+          name
+        ) -> Seq("select")
+      }
+      .toMap
+
+  private def tableGrantsOf(execution: CreatedExecution): Map[String, Seq[String]] =
+    catalogAccess.management.tableGrantsOf(ExecutionCatalogAccess.userOf(execution.eid))
+
+  // --- an unchanged workflow ---
+
+  "A create" should "have an execution of an unchanged workflow read the result the one before it saved, and execute no operator" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    // Nothing is saved yet: the first computes everything, into a table of its own.
+    readBy(first) shouldBe empty
+    skippedBy(first) shouldBe empty
+    val Seq(own) = KeptResults.of(first.eid)
+    own shouldBe KeptResult(first.eid, searchPort, own.uri, None)
+    own.writer shouldBe first.eid
+    keyAndWriterOf(first.eid, searchPort)._1.map(_.length) shouldBe Some(64)
+    tableGrantsOf(first) shouldBe empty
+    ran(wid, first, rows = 5) shouldBe Seq(own)
+
+    val second = created(wid, cuid)
+
+    // The create closed the first, which counted the result its search completed.
+    ExecutionRecords.find(first.eid).flatMap(_.closing).map(_.outcome) shouldBe
+      Some(WorkflowExecutionStatus.Completed)
+    KeptResults.of(first.eid) shouldBe Seq(own.copy(rowCount = Some(5L)))
+    // The plan its unit is handed reads that result, by the location its table hangs off.
+    readBy(second) shouldBe
+      Map(searchPort -> CachedResult(VFSURIFactory.portBaseOf(own.uri), Some(5L)))
+    skippedBy(second) shouldBe Set("scan", "search")
+    // The result it keeps is that table: nothing is copied, and it writes none of its own.
+    KeptResults.of(second.eid) shouldBe Seq(KeptResult(second.eid, searchPort, own.uri, Some(5L)))
+    keyAndWriterOf(second.eid, searchPort) shouldBe
+      ((keyAndWriterOf(first.eid, searchPort)._1, Some(first.eid)))
+    // Its catalog user may read the table, and the state of its port, and no other of the
+    // first's tables.
+    tableGrantsOf(second) shouldBe readGrantsOf(own.uri)
+    // Its unit takes the plan.
+    ExecutionStart
+      .check(second.plan, ownerUid, System.currentTimeMillis(), false, None)
+      .map(_.context.matchedResults) shouldBe Right(readBy(second))
+  }
+
+  it should "keep the table for the executions that go on reading it, whatever becomes of the row that first offered it" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    val Seq(saved) = ran(wid, first, rows = 5)
+    val second = created(wid, cuid)
+    // The second reads all it keeps: its unit writes its log and its statistics alone.
+    ran(wid, second, rows = 0) shouldBe empty
+
+    val third = created(wid, cuid)
+
+    // The second is closed: the first's result gives way to it, and its table stays, named by
+    // the second's row, which is where the third found it.
+    KeptResults.of(first.eid) shouldBe empty
+    ExecutionTables.tablesOfResult(saved.uri).foreach(ExecutionTables.exists(_) shouldBe true)
+    val reused = KeptResult(second.eid, searchPort, saved.uri, Some(5L))
+    KeptResults.of(second.eid) shouldBe Seq(reused)
+    readBy(third) shouldBe
+      Map(searchPort -> CachedResult(VFSURIFactory.portBaseOf(saved.uri), Some(5L)))
+    KeptResults.of(third.eid) shouldBe Seq(reused.copy(eid = third.eid))
+    // It still says which execution wrote the table.
+    keyAndWriterOf(third.eid, searchPort)._2 shouldBe Some(first.eid)
+    tableGrantsOf(third) shouldBe readGrantsOf(saved.uri)
+
+    // The results of the first expire: the table outlives them, for the two that name it.
+    expiry.expire(first.eid) shouldBe true
+    ExecutionTables.tablesOfResult(saved.uri).foreach(ExecutionTables.exists(_) shouldBe true)
+    readBy(created(wid, cuid)).keySet shouldBe Set(searchPort)
+  }
+
+  // --- a changed workflow ---
+
+  it should "compute a port again when what is upstream of it changed, and have the new result take the place of the old" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    val Seq(old) = ran(wid, first, rows = 5)
+
+    val second = created(wid, cuid, searchPlan(keyword = "Europe"))
+
+    // Another search: its key is another, so nothing is read, and it writes a table of its own.
+    readBy(second) shouldBe empty
+    skippedBy(second) shouldBe empty
+    val Seq(own) = KeptResults.of(second.eid)
+    own.writer shouldBe second.eid
+    own.rowCount shouldBe None
+    keyAndWriterOf(second.eid, searchPort)._1 should not be keyAndWriterOf(first.eid, searchPort)._1
+    tableGrantsOf(second) shouldBe empty
+    ran(wid, second, rows = 2)
+
+    // Once it is closed, the old result of the port gives way to it.
+    val third = created(wid, cuid, searchPlan(keyword = "Europe"))
+
+    KeptResults.of(first.eid) shouldBe empty
+    ExecutionTables.exists(old.uri) shouldBe false
+    readBy(third) shouldBe
+      Map(searchPort -> CachedResult(VFSURIFactory.portBaseOf(own.uri), Some(2L)))
+    // The workflow as it was before finds its result no more, and computes it again.
+    readBy(created(wid, cuid)) shouldBe empty
+  }
+
+  it should "have an execution with an operator appended read the saved result of what is unchanged, and execute the new operator alone" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val limitPort = port("limit")
+    val first = created(wid, cuid)
+    val Seq(saved) = ran(wid, first, rows = 5)
+
+    val second = created(wid, cuid, limitedPlan())
+
+    // The limit reads what the search saved; the scan and the search are skipped.
+    readBy(second) shouldBe
+      Map(searchPort -> CachedResult(VFSURIFactory.portBaseOf(saved.uri), Some(5L)))
+    skippedBy(second) shouldBe Set("scan", "search")
+    // It keeps a result of its own for the limit, and a row for the result it reads, though
+    // its workflow stores the limit's alone: the table stays for as long as it may read it.
+    planOf(second).resultTables.map(_.port) shouldBe Seq(limitPort)
+    val Seq(limited, read) = KeptResults.of(second.eid)
+    limited shouldBe KeptResult(second.eid, limitPort, limited.uri, None)
+    limited.writer shouldBe second.eid
+    read shouldBe KeptResult(second.eid, searchPort, saved.uri, Some(5L))
+    keyAndWriterOf(second.eid, searchPort)._2 shouldBe Some(first.eid)
+    keyAndWriterOf(second.eid, limitPort)._2 shouldBe None
+    tableGrantsOf(second) shouldBe readGrantsOf(saved.uri)
+    ran(wid, second, rows = 2, completed = Seq("scan", "search", "limit")) shouldBe Seq(limited)
+
+    // The same workflow again reads the limit's result, and nothing upstream of it.
+    val third = created(wid, cuid, limitedPlan())
+
+    readBy(third) shouldBe
+      Map(limitPort -> CachedResult(VFSURIFactory.portBaseOf(limited.uri), Some(2L)))
+    skippedBy(third) shouldBe Set("scan", "search", "limit")
+    KeptResults.of(third.eid) shouldBe Seq(KeptResult(third.eid, limitPort, limited.uri, Some(2L)))
+    // What the search saved is still the second's to offer: the search alone finds it there.
+    readBy(created(wid, cuid)) shouldBe
+      Map(searchPort -> CachedResult(VFSURIFactory.portBaseOf(saved.uri), Some(5L)))
+  }
+
+  it should "count the result of an operator that completed in an execution that failed further down, and no other of its results" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val limitPort = port("limit")
+    val plan = limitedPlan(viewed = List("search"))
+    val first = created(wid, cuid, plan)
+    val Seq(limited, searched) = KeptResults.of(first.eid)
+    (limited.port, searched.port) shouldBe ((limitPort, searchPort))
+    // The limit failed: its result is not whole.
+    ran(wid, first, rows = 4, completed = Seq("scan", "search"), ending = "FAILED")
+
+    val second = created(wid, cuid, plan)
+
+    ExecutionRecords.find(first.eid).flatMap(_.closing).map(_.outcome) shouldBe
+      Some(WorkflowExecutionStatus.Failed)
+    KeptResults.of(first.eid) shouldBe Seq(limited, searched.copy(rowCount = Some(4L)))
+    // The next execution reads what the search saved, and executes the limit again.
+    readBy(second) shouldBe
+      Map(searchPort -> CachedResult(VFSURIFactory.portBaseOf(searched.uri), Some(4L)))
+    skippedBy(second) shouldBe Set("scan", "search")
+    KeptResults.of(second.eid).map(kept => (kept.port, kept.writer)) shouldBe
+      Seq(limitPort -> second.eid, searchPort -> first.eid)
+  }
+
+  // --- whose results, and which executions ---
+
+  it should "have another user of the workflow compute what its owner saved" in {
+    val (wid, ownersUnit, readersUnit) = (freshWorkflow(), freshUnit(), freshUnit(readerUid))
+    val owners = created(wid, ownersUnit)
+    ran(wid, owners, rows = 5)
+    // Counted, as the owner's next create finds.
+    readBy(created(wid, ownersUnit)).keySet shouldBe Set(searchPort)
+
+    val readers = created(wid, readersUnit, uid = readerUid)
+
+    readBy(readers) shouldBe empty
+    KeptResults.of(readers.eid).map(_.writer) shouldBe Seq(readers.eid)
+    tableGrantsOf(readers) shouldBe empty
+  }
+
+  it should "look for no saved result for an execution that writes a replay log, and offer none of its results" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val logRoot = Files.createTempDirectory("saved-result-reuse-spec").toUri
+    val first = created(wid, cuid)
+    ran(wid, first, rows = 5)
+
+    val logging = created(wid, cuid, by = creator(logRoot = Some(logRoot)))
+
+    planOf(logging).replayLog should not be empty
+    readBy(logging) shouldBe empty
+    KeptResults.of(logging.eid).map(_.writer) shouldBe Seq(logging.eid)
+    // Its port has no key: its result, counted like any other, is found by no later execution.
+    keyAndWriterOf(logging.eid, searchPort) shouldBe ((None, None))
+    ran(wid, logging, rows = 4)
+
+    val after = created(wid, cuid)
+
+    KeptResults.of(logging.eid).map(_.rowCount) shouldBe Seq(Some(4L))
+    readBy(after) shouldBe empty
+  }
+
+  it should "look for no saved result for a workflow with a loop, and offer none of its results" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val endPort = port("end")
+    val first = created(wid, cuid, loopPlan())
+    planOf(first).plan.hasLoop shouldBe true
+    KeptResults.of(first.eid).map(_.port) shouldBe Seq(endPort)
+    keyAndWriterOf(first.eid, endPort) shouldBe ((None, None))
+    ran(wid, first, rows = 2, completed = Seq("lines", "start", "limit", "end"))
+
+    val second = created(wid, cuid, loopPlan())
+
+    KeptResults.of(first.eid).map(_.rowCount) shouldBe Seq(Some(2L))
+    readBy(second) shouldBe empty
+    skippedBy(second) shouldBe empty
+    KeptResults.of(second.eid).map(_.writer) shouldBe Seq(second.eid)
+  }
+
+  // --- the executions that ended before a create ---
+
+  it should "wait for the executions before it to be closed, and not for what gives way to them to be let go of" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    val Seq(saved) = ran(wid, first, rows = 5)
+    // Letting go of what gives way to a closed execution's results takes as long as the case
+    // has it take.
+    val (asked, letGo) = (new CountDownLatch(1), new CountDownLatch(1))
+    val slow = new ExecutionExpiry(
+      warehousesEnabled = false,
+      deleteBinaries = _ => (),
+      access = catalogAccess
+    ) {
+      override def releaseReplaced(execution: ExecutionRecord): Boolean = {
+        asked.countDown()
+        letGo.await(60, TimeUnit.SECONDS)
+        super.releaseReplaced(execution)
+      }
+    }
+    val thread = Executors.newSingleThreadExecutor()
+    try {
+      val second = created(wid, cuid, by = creator(background = thread, expiring = slow))
+
+      // Answered while that is still under way: the first was closed, and its result counted
+      // and read.
+      letGo.getCount shouldBe 1L
+      asked.await(30, TimeUnit.SECONDS) shouldBe true
+      KeptResults.of(first.eid) shouldBe Seq(saved.copy(rowCount = Some(5L)))
+      readBy(second).keySet shouldBe Set(searchPort)
+    } finally {
+      letGo.countDown()
+      thread.shutdown()
+      thread.awaitTermination(60, TimeUnit.SECONDS) shouldBe true
+    }
+  }
+
+  // --- a saved result that goes while a create is under way ---
+
+  it should "make the plan again, reading nothing, when a saved result is let go of before it could keep it" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    val Seq(saved) = ran(wid, first, rows = 5)
+    // The files of a plan are linked between the look for saved results and their recording:
+    // there, the first's results go, as when it is deleted.
+    val once = new AtomicBoolean(true)
+    val racing = creator(linker = address => {
+      if (once.getAndSet(false)) {
+        KeptResults.of(first.eid).map(_.rowCount) shouldBe Seq(Some(5L))
+        expiry.dropAll(first.eid)
+      }
+      FixtureInputs.linker.link(address)
+    })
+
+    val second = created(wid, cuid, by = racing)
+
+    once.get() shouldBe false
+    ExecutionTables.exists(saved.uri) shouldBe false
+    readBy(second) shouldBe empty
+    skippedBy(second) shouldBe empty
+    KeptResults.of(second.eid).map(_.writer) shouldBe Seq(second.eid)
+    tableGrantsOf(second) shouldBe empty
+  }
+
+  it should "compute a result again when a table of the saved one is gone from the lake, and offer that one to no later execution" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    val Seq(saved) = ran(wid, first, rows = 5)
+    // The result is there, and the state of its port, which a unit reads with it, is not.
+    ExecutionTables.drop(VFSURIFactory.stateURI(VFSURIFactory.portBaseOf(saved.uri))) shouldBe true
+
+    val second = created(wid, cuid)
+
+    readBy(second) shouldBe empty
+    skippedBy(second) shouldBe empty
+    KeptResults.of(second.eid).map(_.writer) shouldBe Seq(second.eid)
+    tableGrantsOf(second) shouldBe empty
+    // The first keeps its row, counted no more: the next execution does not find it either.
+    KeptResults.of(first.eid) shouldBe Seq(saved)
+    saved.rowCount shouldBe None
+    readBy(created(wid, cuid)) shouldBe empty
+  }
+
+  it should "let go of the saved result it recorded when its unit refuses its plan" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    val Seq(saved) = ran(wid, first, rows = 5)
+    val refusing = new RecordingComputingUnits(Refused("The unit is shutting down."))
+
+    val refused = intercept[WebApplicationException] {
+      creator(units = refusing)
+        .create(
+          request(wid, cuid, searchPlan()),
+          user(ownerUid),
+          requestUri,
+          FixtureCompilingService.authorizationOf(ownerUid)
+        )
+    }
+
+    refused.getResponse.getStatus shouldBe 409
+    val Seq(handed) = refusing.starts
+    val eid = ExecutionStart.executionNamedBy(handed.text).get
+    // The plan it was refused read the saved result, and its row is gone with its namespace.
+    PhysicalPlanCodec
+      .decode(PhysicalPlanCodec.fromJson(handed.text))
+      .context
+      .matchedResults
+      .keySet shouldBe Set(searchPort)
+    KeptResults.of(eid) shouldBe empty
+    // The result stays the first's to offer.
+    KeptResults.of(first.eid) shouldBe Seq(saved.copy(rowCount = Some(5L)))
+    ExecutionTables.exists(saved.uri) shouldBe true
+    readBy(created(wid, cuid)).keySet shouldBe Set(searchPort)
+  }
+}

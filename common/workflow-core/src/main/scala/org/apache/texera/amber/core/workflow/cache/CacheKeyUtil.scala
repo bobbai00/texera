@@ -19,15 +19,16 @@
 
 package org.apache.texera.amber.core.workflow.cache
 
-import com.fasterxml.jackson.databind.SerializationFeature
+import com.fasterxml.jackson.databind.{JsonNode, SerializationFeature}
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.google.common.hash.Hashing
-import org.apache.texera.amber.core.executor.OpExecInitInfo
+import org.apache.texera.amber.core.executor.{OpExecInitInfo, OperatorInputs}
 import org.apache.texera.amber.core.workflow.{
   GlobalPortIdentity,
   PhysicalLink,
   PhysicalOp,
-  PhysicalPlan
+  PhysicalPlan,
+  PythonEnvironmentRef
 }
 import org.apache.texera.amber.util.JSONUtils
 
@@ -51,6 +52,9 @@ case class StorageCacheKey(json: String, hash: String)
   *   - the target output port,
   *   - all operators in the sub-DAG (sorted),
   *   - their exec init info (proto string),
+  *   - what they read from outside the execution: their files, each by its name and the object
+  *     that holds it, what a File Lister lists, the datasets and models their code mounts, each
+  *     pinned to a commit, and the packages of the Python environment they execute in,
   *   - their output schemas (string form when available),
   *   - all edges between those operators (sorted).
   *
@@ -58,6 +62,12 @@ case class StorageCacheKey(json: String, hash: String)
   * produce identical hashes; any change in structure or configuration changes the hash. Sort
   * orders use the full port identity (id + internal flag) so the payload is stable regardless
   * of Map/Set iteration order.
+  *
+  * The payload holds nothing of the execution a plan is made for: no execution id, no location
+  * its ports are stored at, and no link to a file or when it expires. So a port has the same
+  * key in every execution of an unchanged workflow that reads unchanged files. A key is that
+  * of a plan before its files are linked ([[PhysicalPlan.linkedBy]]), which is the plan that
+  * says which object holds each file: a link takes that address's place.
   */
 object CacheKeyUtil {
 
@@ -77,6 +87,19 @@ object CacheKeyUtil {
     val json = objectMapper.writeValueAsString(payload)
     StorageCacheKey(json, sha256Hex(json))
   }
+
+  /**
+    * The cache key of every output port of `plan`, each computed from the sub-DAG upstream of
+    * its operator ([[computeCacheKey]]).
+    */
+  def computeCacheKeys(plan: PhysicalPlan): Map[GlobalPortIdentity, StorageCacheKey] =
+    plan.operators.flatMap { op =>
+      lazy val subDag = plan.getTransitiveUpstreamSubPlan(op.id)
+      op.outputPorts.keys.map { portId =>
+        val port = GlobalPortIdentity(op.id, portId)
+        port -> computeCacheKey(subDag, port)
+      }
+    }.toMap
 
   /**
     * Whether two cache keys identify the same upstream computation.
@@ -138,6 +161,22 @@ object CacheKeyUtil {
     node.put("physicalOpId", op.id.toString)
     node.put("logicalOpId", op.id.logicalOpId.toString)
     node.set("opExec", serializeOpExec(op.opExecInitInfo))
+    // Each only where the operator has it: an operator that reads nothing from outside the
+    // execution is hashed by its executor and its schemas alone.
+    if (op.inputs != OperatorInputs.defaultInstance) {
+      node.set[JsonNode]("inputs", serializeInputs(op.inputs))
+    }
+    op.repositoryMounts.foreach { mounts =>
+      val locators = objectMapper.createArrayNode()
+      mounts.locators.toSeq.sorted.foreach(locators.add)
+      node.set[JsonNode]("repositoryMounts", locators)
+    }
+    op.pythonEnvironment match {
+      case PythonEnvironmentRef.Resolved(environment) =>
+        node.put("pythonRequirements", environment.digest)
+      case PythonEnvironmentRef.Named(name)   => node.put("pythonEnvironment", name)
+      case PythonEnvironmentRef.EngineDefault =>
+    }
 
     val schemaArray = objectMapper.createArrayNode()
     op.outputPorts.toList
@@ -173,6 +212,29 @@ object CacheKeyUtil {
     edge.put("toPortId", link.toPortId.id)
     edge.put("toInternal", link.toPortId.internal)
     edge
+  }
+
+  /**
+    * What an operator reads from outside the execution, without what only one execution has of
+    * it: a file's link and when the link expires.
+    */
+  private def serializeInputs(inputs: OperatorInputs): ObjectNode = {
+    val node = objectMapper.createObjectNode()
+    val files = objectMapper.createArrayNode()
+    inputs.files.sortBy(_.name).foreach { file =>
+      val fileNode = objectMapper.createObjectNode()
+      fileNode.put("name", file.name)
+      fileNode.put("physicalAddress", file.physicalAddress)
+      files.add(fileNode)
+    }
+    node.set[JsonNode]("files", files)
+    inputs.listing.foreach { listing =>
+      val listed = objectMapper.createArrayNode()
+      listing.files.foreach(listed.add)
+      node.set[JsonNode]("listing", listed)
+    }
+    inputs.csvParserMaxColumns.foreach(limit => node.put("csvParserMaxColumns", limit))
+    node
   }
 
   // Derived from the shared JSONUtils.objectMapper so configuration stays in sync, with

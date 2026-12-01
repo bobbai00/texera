@@ -70,6 +70,7 @@ import org.apache.texera.dao.jooq.generated.tables.pojos.{
 import org.apache.texera.web.model.http.request.result.{OperatorExportInfo, ResultExportRequest}
 import org.apache.texera.web.model.http.response.result.ResultExportResponse
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowExecutionsResource
+import org.apache.texera.web.service.execution.{KeptResults, ResultToKeep}
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach, PrivateMethodTester}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -579,10 +580,11 @@ class ResultExportServiceSpec
       warehouse: Option[String] = None
   ): URI = {
     val table = VFSURIFactory.resultURI(locationOf(eid, port, warehouse))
-    ExecutionsMetadataPersistService.insertResultTables(
-      ExecutionIdentity(eid.longValue()),
-      Seq(ResultTable(port, table, OutputMode.SET_SNAPSHOT))
-    )
+    KeptResults.keep(
+      testWorkflowWid.longValue(),
+      eid.longValue(),
+      Seq(ResultToKeep(ResultTable(port, table, OutputMode.SET_SNAPSHOT), keyHash = None))
+    ) shouldBe true
     table
   }
 

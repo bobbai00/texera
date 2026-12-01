@@ -107,9 +107,9 @@ object ExecutionClosingJob {
   * `execution-closing.revise-verdict-for-seconds`, and gives one the ending its log shows by
   * then: a unit that was cut off from the lake for a while is not lost.
   *
-  * The job also expires results ([[ExecutionExpiry]]), on a thread of its own: those a run has
-  * replaced, once a tick finds that a unit has started a later execution of the workflow on
-  * the unit, or closes an execution that one has replaced; and, at most every
+  * The job also lets go of results ([[ExecutionExpiry]]), on a thread of its own: those that
+  * give way to a later execution's, as the job closes an execution a unit may have started or gives
+  * it its log's ending in a verdict's place; and, at most every
   * `result-cleanup.collection-check-interval-in-seconds` and first on its first tick, those of
   * the executions that ended longer ago than `result-cleanup.ttl-in-seconds`.
   *
@@ -142,9 +142,6 @@ class ExecutionClosingJob(
 
   // What this job saw of each open execution's beat on its earlier ticks.
   private val watches = new ConcurrentHashMap[Long, Watch]()
-
-  // The open executions a tick found started, for which it had expired what they replaced.
-  private val replacing = ConcurrentHashMap.newKeySet[Long]()
 
   // When this job last had the results past their age expired, on its own clock, and whether
   // that pass is still to end. Only the ticking thread reads and writes the time.
@@ -192,7 +189,6 @@ class ExecutionClosingJob(
     // An execution that is no longer open is no longer watched.
     val stillOpen = open.map(_.eid).toSet.asJava
     watches.keySet().retainAll(stillOpen)
-    replacing.retainAll(stillOpen)
     lookAtEach(open)(lookAtOpen)
     lookAtEach(verdicts)(lookAtVerdict)
     expireByAgeWhenDue()
@@ -231,42 +227,24 @@ class ExecutionClosingJob(
         }
         val closed = act(execution, decision, label)
         decision match {
-          // One no unit started holds nothing, and replaced nothing.
-          case _: CloseEnded | _: CheckRowsThenLose if closed =>
-            expireReplaced(execution, closed = true)
-          case _ if label.exists(_.state.nonEmpty) => expireReplaced(execution, closed = false)
-          case _                                   => ()
+          // One no unit started wrote no result that another could give way to.
+          case _: CloseEnded | _: CheckRowsThenLose if closed => releaseReplaced(execution)
+          case _                                              => ()
         }
     }
 
   /**
-    * Has the results expired that a run replaced on the unit of `execution`, of the workflow's
-    * executions there, when the look at `execution` found one of the two things that can make
-    * them so:
-    *  - a unit has started `execution`, which replaces the earlier ones; handed over once for
-    *    an execution, unless it fails, which the next tick tries again;
-    *  - this job closed `execution`, which a unit may have run: a later one may have replaced
-    *    it while it was open, and it replaced the earlier ones.
+    * Has the results let go of that give way now that this job has closed `execution`
+    * ([[ExecutionExpiry.releaseReplaced]]): off the thread that looks, since it drops tables.
     */
-  private def expireReplaced(execution: ExecutionRecord, closed: Boolean): Unit =
-    execution.cuid.foreach { cuid =>
-      if (closed || replacing.add(execution.eid)) {
-        val upTo = if (closed) ExecutionExpiry.UpToNewest else execution.eid
-        val replace: Runnable = () =>
-          if (!expiry.expireReplaced(execution.wid, cuid, upTo)) {
-            replacing.remove(execution.eid)
-          }
-        try expiryThread.execute(replace)
-        catch {
-          case NonFatal(refused) =>
-            replacing.remove(execution.eid)
-            logger.warn(
-              s"What was replaced on computing unit $cuid when execution ${execution.eid} " +
-                s"${if (closed) "was closed" else "started"} was not handed over to be expired: " +
-                s"$refused"
-            )
-        }
-      }
+  private def releaseReplaced(execution: ExecutionRecord): Unit =
+    try expiryThread.execute(() => expiry.releaseReplaced(execution))
+    catch {
+      case NonFatal(refused) =>
+        logger.warn(
+          s"The results that give way now that execution ${execution.eid} is closed were not " +
+            s"handed over to be let go of: $refused"
+        )
     }
 
   /**
@@ -315,7 +293,9 @@ class ExecutionClosingJob(
     }
 
   private def lookAtVerdict(execution: ExecutionRecord): Unit =
-    if (ExecutionClosing.revisable(execution, settings, now())) closer.reviseIfEnded(execution)
+    if (ExecutionClosing.revisable(execution, settings, now()) && closer.reviseIfEnded(execution)) {
+      releaseReplaced(execution)
+    }
 
   /**
     * Runs `look` on each of `executions`, a batch at a time, giving a batch `lookLimit`: a look

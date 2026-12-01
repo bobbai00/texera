@@ -21,15 +21,18 @@ package org.apache.texera.web.service.execution
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.typesafe.scalalogging.LazyLogging
-import org.apache.texera.amber.core.storage.{InputLinker, LakeFSInputLinker}
+import org.apache.texera.amber.core.storage.{ExecutionTables, InputLinker, LakeFSInputLinker}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
+import org.apache.texera.amber.core.workflow.cache.CacheKeyUtil
 import org.apache.texera.amber.core.workflow.{
   CostHints,
   ExecutionPlan,
+  GlobalPortIdentity,
   PhysicalPlanCodec,
   ReplaySource,
   WorkflowSettings
 }
+import org.apache.texera.amber.engine.architecture.scheduling.ResultReuse
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
 import org.apache.texera.auth.util.{ComputingUnitAccess, WorkflowAccess}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
@@ -66,10 +69,13 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.{
   BlockingQueue,
+  CompletableFuture,
   Executor,
   LinkedBlockingQueue,
+  RejectedExecutionException,
   ThreadPoolExecutor,
-  TimeUnit
+  TimeUnit,
+  TimeoutException
 }
 import javax.ws.rs.core.Response
 import javax.ws.rs.{
@@ -93,6 +99,20 @@ object ExecutionCreator {
     * before it and the plan's links and write after it.
     */
   val CompileDeadline: FiniteDuration = 60.seconds
+
+  /**
+    * How long a create waits, once its plan is compiled, for the earlier executions of the
+    * workflow that have ended to be closed, which counts the results a create reuses: the time
+    * a close takes when the lake answers, several times over. A create that waited this long
+    * goes on, and reuses what is counted by then.
+    */
+  val ClosingPatience: FiniteDuration = 15.seconds
+
+  /**
+    * How often a create looks for saved results again when one it found is gone, or was let go
+    * of before it could keep it. After that it computes every result itself.
+    */
+  val ReuseAttempts = 3
 
   /**
     * A pool of at most `threads` daemon threads named after `name`, which holds the work they
@@ -134,6 +154,15 @@ object ExecutionCreator {
       warehouseId: Option[Int],
       replay: Option[ReplayExecutionInfo]
   )
+
+  /**
+    * The plan of an execution as its computing unit is handed it, with the saved results it
+    * reads.
+    */
+  private case class Planned(text: String, read: Seq[SavedResult])
+
+  /** A plan larger than a computing unit takes: the answer to its create, a 400. */
+  private final class PlanTooLarge(message: String) extends BadRequestException(message)
 }
 
 /**
@@ -164,6 +193,12 @@ final class WorkflowNotCompiled(
   *  1. The execution's row is inserted, as Created, with where it writes its replay log when
   *     replay logs are kept, and where the email about how its run ended goes when the request
   *     asks for one. No row is left by a request refused before this.
+  *  1. Off the request's thread, the workflow's earlier executions on the unit whose logs show
+  *     an ending are closed, without waiting for the closing job: an execution that ended
+  *     seconds ago keeps results the new one may reuse, and they are counted at its close. The
+  *     create waits for that once its plan is compiled, at most
+  *     [[ExecutionCreator.ClosingPatience]]. The results that give way to theirs are let go of
+  *     after it ([[ExecutionExpiry.releaseReplaced]]), which the create does not wait for.
   *  1. The workflow compiling service is asked for the plan of the user's run, with the user's
   *     own token ([[WorkflowCompilingService.planToRun]]): it compiles the workflow (with a
   *     target, the target and what is upstream of it) under the site's settings as they stand,
@@ -177,41 +212,50 @@ final class WorkflowNotCompiled(
   *     has too many compiles waiting (503).
   *  1. What the plan needs that only this service has is added to it: a link to each file its
   *     operators read, signed with this service's keys to the object store; the cost hints of
-  *     the user's newest completed run of the workflow; and the replay log it replays and the
-  *     one it writes. A plan that cannot be made for another reason, such as the storage not
-  *     answering while the cost hints are read, closes the row as failed too (500).
+  *     the user's newest completed run of the workflow; the replay log it replays and the one
+  *     it writes; and the saved results it reads in place of computing them. A plan that cannot
+  *     be made for another reason, such as the storage not answering while the cost hints are
+  *     read, closes the row as failed too (500).
+  *  1. The saved results are those the user's earlier executions of the workflow keep for
+  *     output ports of the plan whose key is unchanged ([[KeptResults.find]]): the key of a
+  *     port is a hash of its operator and everything upstream of it, with the files they read
+  *     ([[CacheKeyUtil]]). Of those found, the plan holds the ones the execution reads
+  *     ([[ResultReuse]]), each of which must still be in the lake. None is looked for in a
+  *     plan with a loop, nor for an execution that replays or writes a replay log: such an
+  *     execution computes every result itself.
   *  1. A plan larger than a computing unit takes ([[PhysicalPlanCodec.MaxPlanBytes]]) closes the
   *     row as failed, "its plan is too large" (400).
-  *  1. The result tables the plan names are recorded, a row each
-  *     ([[ExecutionsMetadataPersistService.insertResultTables]]): the result service lists and
-  *     reads the execution's results by them. A record that fails closes the row as failed,
-  *     "its plan could not be made" (500).
+  *  1. The results the execution keeps are recorded, a row each ([[KeptResults.keep]]), with
+  *     the key of its port: those its plan stores, and each saved result it reads. The result
+  *     service lists and reads the execution's results by them, and a later execution finds
+  *     them by the key. The row of a saved result names that result's table, so nothing is
+  *     copied, and the table stays for as long as the execution may read it. A saved result
+  *     that was let go of since it was found is not kept: the plan is made again without it. A
+  *     record that fails closes the row as failed, "its plan could not be made" (500).
   *  1. The execution's namespace is made in the warehouse it writes into, and on a REST catalog
-  *     the token its unit writes there with ([[ExecutionCatalogAccess.open]]). A catalog that
-  *     cannot do that closes the row as failed, "its plan could not be made" (500).
+  *     the token its unit writes there with, which also reads the tables of the saved results
+  *     in the plan ([[ExecutionCatalogAccess.open]]). A catalog that cannot do that closes the
+  *     row as failed, "its plan could not be made" (500).
   *  1. The plan is handed to the computing unit, for the user, with the token
   *     ([[ComputingUnitClient.start]]), and the unit starts the execution: the execution's id is
   *     answered (201). A unit that refuses the start closes the row as failed, with the unit's
   *     reason (409), and so does a unit that cannot be reached (503). A unit that was sent the
   *     plan and does not answer may have started the execution: the row stays open (504), with
   *     its namespace and its token, and the closing job closes it by what its log shows.
-  *  1. Off the request's thread, the workflow's earlier executions on the unit whose logs show
-  *     an ending are closed, without waiting for the closing job: a run that ended seconds ago
-  *     is replaced like any other. Then the results of its closed executions on the unit that a
-  *     later one has replaced are expired ([[ExecutionExpiry.expireReplaced]]). The new
-  *     execution replaces none until a unit runs it, which the closing job finds.
   *
   * A create fails in one way: with the JAX-RS exception of its status, which the Dashboard answers
   * as `{"code", "message"}`. One that fails once its row exists and before a unit may have the
   * plan closes the row itself ([[ExecutionRecords.close]]): no engine and no log will ever say
-  * how such an execution ended. It also drops the execution's namespace, with any table a start
-  * the unit refused made in it, and ends what its token can do ([[ExecutionCatalogAccess.drop]]).
-  * No email is sent about it: the user is looking at the failure.
+  * how such an execution ended. It also lets go of the results it had recorded, drops the
+  * execution's namespace, with any table a start the unit refused made in it, and ends what its
+  * token can do ([[ExecutionCatalogAccess.drop]]). No email is sent about it: the user is
+  * looking at the failure.
   *
-  * @param units         hands the plan to the execution's computing unit
-  * @param replayLogRoot where runs keep their replay logs; None when they keep none
-  * @param background    runs what a create leaves to be done after it has answered
-  * @param access        makes the execution's namespace and token, and drops them
+  * @param units           hands the plan to the execution's computing unit
+  * @param replayLogRoot   where runs keep their replay logs; None when they keep none
+  * @param background      closes the workflow's earlier executions, off the request's thread
+  * @param access          makes the execution's namespace and token, and drops them
+  * @param closingPatience how long a create waits for `background`
   */
 class ExecutionCreator(
     compiling: WorkflowCompilingService = WorkflowCompilingService.forDeployment,
@@ -221,16 +265,17 @@ class ExecutionCreator(
     warehousesEnabled: Boolean = StorageConfig.warehouseEnabled,
     costHints: CostHintsLoader = new CostHintsLoader(),
     background: Executor = ExecutionCreator.daemonThreads(
-      "execution-replacing",
-      threads = 1,
+      "execution-closing-earlier",
+      threads = 4,
       waiting = new LinkedBlockingQueue[Runnable]()
     ),
     closer: ExecutionCloser = new ExecutionCloser(),
     compileDeadline: FiniteDuration = ExecutionCreator.CompileDeadline,
     expiry: ExecutionExpiry = ExecutionExpiry.forDeployment,
-    access: ExecutionCatalogAccess = ExecutionCatalogAccess.forDeployment
+    access: ExecutionCatalogAccess = ExecutionCatalogAccess.forDeployment,
+    closingPatience: FiniteDuration = ExecutionCreator.ClosingPatience
 ) extends LazyLogging {
-  import ExecutionCreator.{CheckedRequest, MaxColumnLength}
+  import ExecutionCreator.{CheckedRequest, MaxColumnLength, PlanTooLarge, Planned, ReuseAttempts}
   import PhysicalPlanCodec.MaxPlanBytes
 
   /**
@@ -287,7 +332,8 @@ class ExecutionCreator(
     )
     // From here the row exists: whatever fails before a unit may have the plan closes it as
     // failed, with why, so it does not stay open although no unit can ever start it.
-    val (plan, resultTables) = closingOnFailure(eid, warehouse, planNotMade) {
+    val earlierClosed = closingEarlier(eid, wid, checked.computingUnitId)
+    val planned = closingOnFailure(eid, warehouse, planNotMade) {
       val hints = costHints.load(checked.wid, uid)
       val made = compiling.planToRun(
         PlanRequest(
@@ -301,20 +347,13 @@ class ExecutionCreator(
         authorization,
         compileDeadline
       )
-      val linked = linkedPlan(made, wid, eid, warehouse, hints, replay, replayLog)
-      (PhysicalPlanCodec.toJson(PhysicalPlanCodec.encode(linked)), linked.resultTables)
+      awaitClosed(earlierClosed, eid)
+      plannedFrom(made, wid, eid, uid, warehouse, hints, replay, replayLog)
     }
-    closingOnFailure(eid, warehouse, _ => ExecutionClosing.PlanTooLarge)(requireFits(eid, plan))
-    closingOnFailure(eid, warehouse, planNotMade)(
-      ExecutionsMetadataPersistService.insertResultTables(eid, resultTables)
+    val catalogToken = closingOnFailure(eid, warehouse, planNotMade)(
+      access.open(eid.id, warehouse, planned.read.map(_.uri))
     )
-    val catalogToken =
-      closingOnFailure(eid, warehouse, planNotMade)(access.open(eid.id, warehouse))
-    handOver(eid, checked.computingUnitId, plan, uid, warehouse, catalogToken)
-    background.execute(() => {
-      closeEndedBefore(eid, wid, checked.computingUnitId)
-      expiry.expireReplaced(wid.id, checked.computingUnitId, eid.id)
-    })
+    handOver(eid, checked.computingUnitId, planned.text, uid, warehouse, catalogToken)
     CreateExecutionResponse(eid.id)
   }
 
@@ -373,7 +412,7 @@ class ExecutionCreator(
     */
   private def requireFits(eid: ExecutionIdentity, plan: String): Unit =
     PhysicalPlanCodec.oversizeMiB(plan).foreach { mib =>
-      throw new BadRequestException(
+      throw new PlanTooLarge(
         String.format(
           Locale.ROOT,
           "Execution %d could not be created. Its plan is %.1f MiB, and a plan may be at most " +
@@ -387,22 +426,78 @@ class ExecutionCreator(
     }
 
   /**
+    * Has `background` close the earlier executions that ended ([[closeEndedBefore]]), for the
+    * create of execution `eid`, and then let go of the results that give way to theirs
+    * ([[ExecutionExpiry.releaseReplaced]]).
+    *
+    * @return what completes once they are closed, which is when their results are counted: a
+    *         create waits for that, and for no table to be dropped. Done already when the work
+    *         could not be handed over, which is logged
+    */
+  private def closingEarlier(
+      eid: ExecutionIdentity,
+      wid: WorkflowIdentity,
+      cuid: Int
+  ): CompletableFuture[Void] = {
+    val closed = new CompletableFuture[Void]()
+    try {
+      background.execute { () =>
+        val justClosed =
+          try closeEndedBefore(eid, wid, cuid)
+          finally closed.complete(null)
+        justClosed.foreach(expiry.releaseReplaced)
+      }
+    } catch {
+      case refused: RejectedExecutionException =>
+        logger.warn(
+          s"The executions made before execution ${eid.id} were not handed over to be closed, " +
+            s"so they are left to the closing job: $refused"
+        )
+        closed.complete(null)
+    }
+    closed
+  }
+
+  /**
+    * Waits for `earlierClosed`, at most [[closingPatience]]. A create that waited that long, or
+    * whose wait was cut short, goes on: the results of an execution that is not closed yet are
+    * not counted, and it reuses none of them.
+    */
+  private def awaitClosed(earlierClosed: CompletableFuture[Void], eid: ExecutionIdentity): Unit =
+    try earlierClosed.get(closingPatience.toMillis, TimeUnit.MILLISECONDS)
+    catch {
+      case _: TimeoutException =>
+        logger.warn(
+          s"The executions made before execution ${eid.id} were not closed within " +
+            s"$closingPatience, so it may reuse none of their results."
+        )
+      case _: InterruptedException => Thread.currentThread().interrupt()
+    }
+
+  /**
     * Closes each execution of workflow `wid` on computing unit `cuid` made before `eid` that is
     * still open although its log shows an ending, as the closing job would on its next tick.
     * One whose log shows no ending is left as it is: it may be running, or no unit has started
     * it yet. So is one whose warehouse cannot be reached
-    * ([[ExecutionClosing.warehouseUnavailable]]), which the closing job closes without reading it.
+    * ([[ExecutionClosing.warehouseUnavailable]]), which the closing job closes without reading
+    * it.
     *
     * Nothing here is thrown: an execution that cannot be looked at stays open for the job.
+    *
+    * @return the executions it closed, oldest first
     */
-  private def closeEndedBefore(eid: ExecutionIdentity, wid: WorkflowIdentity, cuid: Int): Unit =
+  private def closeEndedBefore(
+      eid: ExecutionIdentity,
+      wid: WorkflowIdentity,
+      cuid: Int
+  ): Seq[ExecutionRecord] =
     try {
       ExecutionRecords
         .openBefore(wid.id, cuid, eid.id)
         .filterNot(earlier =>
           ExecutionClosing.warehouseUnavailable(earlier.warehouse, warehousesEnabled)
         )
-        .foreach { earlier =>
+        .filter { earlier =>
           try closer.closeIfEnded(earlier)
           catch {
             case NonFatal(failure) =>
@@ -410,6 +505,7 @@ class ExecutionCreator(
                 s"Execution ${earlier.eid}, made before execution ${eid.id}, could not be " +
                   s"looked at, so it is left to the closing job: $failure"
               )
+              false
           }
         }
     } catch {
@@ -419,6 +515,7 @@ class ExecutionCreator(
             "listed, so they are left to the closing job.",
           failure
         )
+        Nil
     }
 
   /**
@@ -441,17 +538,30 @@ class ExecutionCreator(
 
   /**
     * Closes the row of execution `eid`, whose create failed, as failed for `reason`: as one no
-    * unit ever started, which it is, so nothing looks for its results. Then drops its namespace
-    * in `warehouse`, with any table a start its unit refused made, and ends what its token can
-    * do ([[ExecutionCatalogAccess.drop]]): no unit runs it. A close or a drop that fails is
-    * logged, not thrown, since the caller is owed the create's own failure: the closing job then
-    * closes a row left open as never started.
+    * unit ever started, which it is, so nothing looks for its results. The results it had
+    * recorded are let go of first, so a saved result it meant to reuse is kept by its row no
+    * longer. Then its namespace in `warehouse` is dropped, with any table a start its unit
+    * refused made, and what its token can do ends ([[ExecutionCatalogAccess.drop]]): no unit
+    * runs it. A step that fails is logged, not thrown, since the caller is owed the create's
+    * own failure: the closing job then closes a row left open as never started.
     */
   private def closeUnstartable(
       eid: ExecutionIdentity,
       reason: String,
       warehouse: Option[String]
   ): Unit = {
+    try {
+      ExecutionRecords
+        .find(eid.id)
+        .foreach(execution => expiry.release(execution.wid, KeptResults.of(eid.id)))
+    } catch {
+      case NonFatal(kept) =>
+        logger.warn(
+          s"The results execution ${eid.id}, whose create failed, had recorded could not be " +
+            "let go of.",
+          kept
+        )
+    }
     try {
       ExecutionRecords.close(
         eid.id,
@@ -478,17 +588,31 @@ class ExecutionCreator(
   /**
     * The plan the compiling service made for execution `eid` of workflow `wid`, `made`, as the
     * computing unit runs it: each file its operators read linked, at the address the plan gives
-    * it, and the run's cost hints, the replay log it replays and the one it writes added.
+    * it, and the run's cost hints, the replay log it replays, the one it writes and the saved
+    * results it reads added. The results the execution keeps are recorded with it
+    * ([[KeptResults.keep]]).
+    *
+    * A saved result is found by the key of its port, which is that of the plan before its
+    * files are linked. A plan with a loop, and the plan of an execution that replays or writes
+    * a replay log, reads none, and none of its results is found later: its ports have no key.
+    * A saved result whose table, or the state table of whose port, is not in the lake is not
+    * read, and is offered to no execution from then on. When one of those the plan was to read
+    * is such, or was let go of between being found and being kept, the plan is made again with
+    * what is found then; the last of [[ReuseAttempts]] reads none.
+    *
+    * @param uid the user the execution is created for, whose saved results alone are found
+    * @throws PlanTooLarge if the plan is larger than a computing unit takes
     */
-  private def linkedPlan(
+  private def plannedFrom(
       made: String,
       wid: WorkflowIdentity,
       eid: ExecutionIdentity,
+      uid: Int,
       warehouse: Option[String],
       hints: Option[CostHints],
       replay: Option[ReplaySource],
       replayLog: Option[URI]
-  ): ExecutionPlan = {
+  ): Planned = {
     val unlinked = PhysicalPlanCodec.decodeUnlinked(PhysicalPlanCodec.fromJson(made))
     val context = unlinked.context
     if (context.workflowId != wid || context.executionId != eid || context.warehouse != warehouse) {
@@ -498,12 +622,73 @@ class ExecutionCreator(
       )
     }
     context.costHints = hints
-    ExecutionPlan(context, unlinked.plan.linkedBy(linker), replay, replayLog)
+    val keys: Map[GlobalPortIdentity, String] =
+      if (unlinked.plan.hasLoop || replay.isDefined || replayLog.isDefined) Map.empty
+      else CacheKeyUtil.computeCacheKeys(unlinked.plan).map { case (port, key) => port -> key.hash }
+
+    def attempt(left: Int): Planned = {
+      val found =
+        if (left > 1) KeptResults.find(wid.id, uid, warehouse, eid.id, keys)
+        else Map.empty[GlobalPortIdentity, SavedResult]
+      val reuse = ResultReuse.of(
+        context,
+        unlinked.plan,
+        found.map { case (port, saved) => port -> saved.cached }
+      )
+      val read = reuse.read.keys.toSeq.map(found)
+      val gone = read.filterNot(saved =>
+        ExecutionTables.tablesOfResult(saved.uri).forall(ExecutionTables.exists)
+      )
+      if (gone.nonEmpty) {
+        // A unit that read one would fail its execution, and so would the next: the rows that
+        // offer them offer them no more.
+        KeptResults.withdraw(wid.id, gone.map(_.offeredBy))
+        logger.warn(
+          s"Execution ${eid.id} of workflow ${wid.id} was to read saved results whose tables " +
+            s"are not in the lake, which are offered no more: " +
+            s"${gone.map(saved => s"${saved.uri} (execution ${saved.eid})").mkString(", ")}. " +
+            "Its plan is made again."
+        )
+        attempt(left - 1)
+      } else {
+        context.matchedResults = reuse.read
+        val plan = ExecutionPlan(context, unlinked.plan.linkedBy(linker), replay, replayLog)
+        val text = PhysicalPlanCodec.toJson(PhysicalPlanCodec.encode(plan))
+        requireFits(eid, text)
+        // A row for each saved result it reads, whether or not the plan stores that port, and
+        // one for each result the plan stores that it computes.
+        val kept = read.map { saved =>
+          val port = unlinked.plan.getOperator(saved.port.opId).outputPorts(saved.port.portId)._1
+          ResultToKeep.reusing(saved, port.mode, keys.get(saved.port))
+        } ++ plan.resultTables
+          .filterNot(table => reuse.read.contains(table.port))
+          .map(table => ResultToKeep(table, keys.get(table.port)))
+        if (KeptResults.keep(wid.id, eid.id, kept)) {
+          if (read.nonEmpty) {
+            logger.info(
+              s"Execution ${eid.id} of workflow ${wid.id} reads the saved results of " +
+                s"executions ${read.map(_.eid).distinct.sorted.mkString(", ")}, ${read.size} of " +
+                s"them, and skips ${reuse.skipped.size} of its " +
+                s"${unlinked.plan.operators.size} operators."
+            )
+          }
+          Planned(text, read)
+        } else {
+          logger.info(
+            s"A saved result execution ${eid.id} of workflow ${wid.id} was to read was let go " +
+              "of meanwhile: its plan is made again."
+          )
+          attempt(left - 1)
+        }
+      }
+    }
+    attempt(ReuseAttempts)
   }
 
   /** Why an execution whose plan could not be made is closed, given what failed. */
   private def planNotMade(failure: Throwable): String =
     failure match {
+      case _: PlanTooLarge                                                                        => ExecutionClosing.PlanTooLarge
       case refused: CompileRefused if refused.status == Response.Status.BAD_REQUEST.getStatusCode =>
         // One operator's error, the same one whenever the workflow is compiled; of a workflow
         // the compiler cannot read, why.

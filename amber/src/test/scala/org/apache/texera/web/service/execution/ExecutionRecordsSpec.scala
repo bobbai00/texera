@@ -983,54 +983,6 @@ class ExecutionRecordsSpec
     listed(verdictsBeforeMs = endedAtMs + 1L) shouldBe Seq(verdict, fromLog)
   }
 
-  "ExecutionRecords.unexpiredBefore" should "list the closed executions of the workflow on the unit that hold their results and were made before another, oldest first" in {
-    val (unit, otherUnit) = (freshUnit(), freshUnit())
-    val first = closedAt(createdAtMs + 5000L, unit)
-    val elsewhere = closedAt(createdAtMs + 5000L, otherUnit)
-    val otherWorkflows = closedAt(createdAtMs + 5000L, unit, wid = publicWid)
-    val expired = closedAt(createdAtMs + 5000L, unit)
-    ExecutionRecords.expire(expired, createdAtMs + 9000L, 1L)
-    val unstartable = unstartableAt(createdAtMs + 5000L, unit)
-    val open = insertExecution(cuid = Some(unit))
-    val second = closedAt(createdAtMs + 5000L, unit)
-    val bound = insertExecution(cuid = Some(unit))
-    val later = closedAt(createdAtMs + 5000L, unit)
-
-    var held: Seq[ExecutionRecord] = Nil
-    val statements = recorder.record {
-      held = ExecutionRecords.unexpiredBefore(testWid, unit, bound)
-    }
-
-    statements.map(_.verb) shouldBe Seq("SELECT")
-    held.map(_.eid) shouldBe Seq(first, second)
-    held.map(
-      _.eid
-    ) should contain noneOf (elsewhere, otherWorkflows, expired, unstartable, open, later)
-    held.head shouldBe record(first)
-  }
-
-  "ExecutionRecords.madeAfter" should "list the executions of the workflow on the unit made after one, up to another, newest first" in {
-    val (unit, otherUnit) = (freshUnit(), freshUnit())
-    val after = closedAt(createdAtMs + 5000L, unit)
-    val closed = closedAt(createdAtMs + 5000L, unit)
-    insertExecution(cuid = Some(otherUnit))
-    insertExecution(wid = publicWid, cuid = Some(unit))
-    val open = insertExecution(cuid = Some(unit))
-    val unstartable = unstartableAt(createdAtMs + 5000L, unit)
-    val upTo = insertExecution(cuid = Some(unit))
-    insertExecution(cuid = Some(unit))
-
-    var made: Seq[ExecutionRecord] = Nil
-    val statements = recorder.record {
-      made = ExecutionRecords.madeAfter(testWid, unit, after, upTo)
-    }
-
-    statements.map(_.verb) shouldBe Seq("SELECT")
-    made.map(_.eid) shouldBe Seq(upTo, unstartable, open, closed)
-    made.last shouldBe record(closed)
-    ExecutionRecords.madeAfter(testWid, unit, upTo, upTo) shouldBe Nil
-  }
-
   // --- who may read ---
 
   "ExecutionRecords.mayRead" should "let the user who created the execution read it" in {

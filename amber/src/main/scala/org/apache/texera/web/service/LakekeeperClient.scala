@@ -76,7 +76,8 @@ object LakekeeperClient {
 /**
   * Client for the Lakekeeper APIs the Dashboard service uses: to set the catalog up
   * ([[CatalogSetup]]), to manage per-user warehouses (#6870), and to let each execution use its
-  * own namespace and nothing else (`ExecutionCatalogAccess`).
+  * own namespace, read the tables of the results it reuses, and nothing else
+  * (`ExecutionCatalogAccess`).
   *
   * Two API families are involved: the **management** API (`/management/v1/...`) bootstraps the
   * server and manages projects, warehouses, users and their grants, and the **catalog** API
@@ -279,6 +280,49 @@ class LakekeeperClient(
     val response = post(url, payload)
     if (!isSuccess(response.getStatus) && !holds(url, user, kinds)) {
       failOn(response.getStatus, response.getBody, s"grant $user on namespace $namespaceId")
+    }
+  }
+
+  /**
+    * The id Lakekeeper gave table `table` of namespace `namespace` of the warehouse named
+    * `warehouseName`, which grants name it by; None when there is no such table.
+    */
+  def tableIdOf(warehouseName: String, namespace: String, table: String): Option[String] = {
+    val response =
+      get(
+        s"$catalogBase/${prefixOf(warehouseName)}/namespaces/${segment(namespace)}/tables/" +
+          segment(table)
+      )
+        // Only the id is read: the table's snapshots, however many, are left out.
+        .queryString("snapshots", "refs")
+        .asString()
+    if (response.getStatus == 404) None
+    else {
+      failOn(response.getStatus, response.getBody, s"look up table '$namespace.$table'")
+      val id = mapper.readTree(response.getBody).path("metadata").path("table-uuid")
+      if (!id.isTextual) {
+        throw new RuntimeException(
+          s"Lakekeeper answered table '$namespace.$table' with no id: ${response.getBody}"
+        )
+      }
+      Some(id.asText())
+    }
+  }
+
+  /**
+    * Grants catalog user `user` each of `kinds` (such as `select`) on the table whose id is
+    * `tableId`, of the warehouse named `warehouseName`. A grant the user holds already is
+    * granted.
+    */
+  def grantTable(warehouseName: String, tableId: String, user: String, kinds: Seq[String]): Unit = {
+    val url = s"$managementBase/permissions/warehouse/${segment(prefixOf(warehouseName))}/table/" +
+      s"${segment(tableId)}/assignments"
+    val payload = mapper.createObjectNode()
+    val writes = payload.putArray("writes")
+    kinds.foreach(kind => writes.addObject().put("type", kind).put("user", user))
+    val response = post(url, payload)
+    if (!isSuccess(response.getStatus) && !holds(url, user, kinds)) {
+      failOn(response.getStatus, response.getBody, s"grant $user on table $tableId")
     }
   }
 

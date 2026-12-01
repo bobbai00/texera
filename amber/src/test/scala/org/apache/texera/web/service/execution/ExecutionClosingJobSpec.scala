@@ -30,6 +30,8 @@ import org.apache.texera.amber.core.storage.{
   ExecutionLogEntry,
   ExecutionLogStore,
   ExecutionTables,
+  RuntimeStatisticsRow,
+  RuntimeStatisticsStore,
   VFSURIFactory
 }
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema, Tuple}
@@ -47,6 +49,7 @@ import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.dao.jooq.generated.Tables.{
+  OPERATOR_PORT_EXECUTIONS,
   USER_WAREHOUSE,
   WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS,
@@ -102,7 +105,7 @@ import java.util.concurrent.{
   Executor,
   TimeUnit
 }
-import scala.concurrent.duration.{DurationInt, FiniteDuration}
+import scala.concurrent.duration.{Duration, DurationInt, FiniteDuration}
 import scala.jdk.CollectionConverters._
 import scala.util.Try
 
@@ -266,14 +269,22 @@ class ExecutionClosingJobSpec
       .where(WORKFLOW_COMPUTING_UNIT.CUID.eq(Integer.valueOf(cuid)))
       .execute()
 
-  /** Closes what earlier cases left open, and leaves none of their verdicts to revise. */
-  private def settle(): Unit =
+  /**
+    * Closes what earlier cases left open, leaves none of their verdicts to revise, and none of
+    * their results for a later create to reuse.
+    */
+  private def settle(): Unit = {
     getDSLContext.execute(
       s"""update $executionsTable
          |set outcome = coalesce(outcome, 5),
          |    ended_at = coalesce(ended_at, starting_time),
          |    outcome_from_log = true""".stripMargin
     )
+    getDSLContext
+      .update(OPERATOR_PORT_EXECUTIONS)
+      .setNull(OPERATOR_PORT_EXECUTIONS.RESULT_COUNT)
+      .execute()
+  }
 
   private def row(execution: ExecutionRecord): WorkflowExecutions =
     new WorkflowExecutionsDao(getDSLContext.configuration())
@@ -331,7 +342,10 @@ class ExecutionClosingJobSpec
   /** The units' side of a create: they take each plan handed over, and run none. */
   private val handedOver = new RecordingComputingUnits()
 
-  /** Creates as the Dashboard does, bound to the fixture files; nothing is expired afterwards. */
+  /**
+    * Creates as the Dashboard does, bound to the fixture files. It closes no earlier execution,
+    * which is left to the job under test, and waits for none to be closed.
+    */
   private val creator = new ExecutionCreator(
     compiling = new FixtureCompilingService(),
     units = handedOver,
@@ -343,7 +357,8 @@ class ExecutionClosingJobSpec
     },
     background = _ => (),
     expiry = new NotingExpiry(),
-    access = catalogAccess
+    access = catalogAccess,
+    closingPatience = Duration.Zero
   )
 
   private val requestUri = new URI("http://texera.example:4200/api/executions")
@@ -475,6 +490,38 @@ class ExecutionClosingJobSpec
       .headOption
       .map(VFSURIFactory.resultURI)
       .getOrElse(fail(s"the plan of execution ${execution.eid} names no port"))
+    tableOfLines(uri, rows)
+  }
+
+  /**
+    * Gives `execution` the table of the one result it keeps, with `rows` rows, and the state
+    * table of its port, as its unit makes both.
+    */
+  private def withKeptResult(execution: ExecutionRecord, rows: Int): URI =
+    KeptResults.of(execution.eid) match {
+      case Seq(kept) =>
+        tableOfLines(VFSURIFactory.stateURI(VFSURIFactory.portBaseOf(kept.uri)), rows = 0)
+        tableOfLines(kept.uri, rows)
+      case others => fail(s"execution ${execution.eid} keeps ${others.size} results, not one")
+    }
+
+  /**
+    * Stores what the unit of `execution` recorded of its operators last: for each, in the
+    * order given, the status it was in.
+    */
+  private def withStatistics(execution: ExecutionRecord, statuses: (String, Short)*): Unit = {
+    val uri = execution.statisticsUri
+    if (!ExecutionTables.exists(uri)) RuntimeStatisticsStore.create(uri)
+    RuntimeStatisticsStore.append(
+      uri,
+      statuses.map {
+        case (operator, status) =>
+          RuntimeStatisticsRow(operator, System.currentTimeMillis(), 0, 0, 0, 0, 0, 0, 0, 1, status)
+      }
+    )
+  }
+
+  private def tableOfLines(uri: URI, rows: Int): URI = {
     val schema = Schema().add("line", AttributeType.STRING)
     val document =
       DocumentFactory.createDocument(uri, schema).asInstanceOf[VirtualDocument[Tuple]]
@@ -490,22 +537,22 @@ class ExecutionClosingJobSpec
   private class Outage extends RuntimeException("the lake is out of reach")
 
   /**
-    * An expiry that expires nothing, and notes what it is asked for: the unit and the execution
-    * of each call for what a run replaced, which it answers with `replaced`, and the time of
+    * An expiry that lets go of nothing, and notes what it is asked for: the closed execution of
+    * each call for the results that give way, which it answers with `released`, and the time of
     * each pass by age. [[ExecutionExpirySpec]] owns what an expiry does.
     */
-  private class NotingExpiry(replaced: (Int, Long) => Boolean = (_, _) => true)
+  private class NotingExpiry(released: Long => Boolean = _ => true)
       extends ExecutionExpiry(
         warehousesEnabled = false,
         deleteBinaries = _ => (),
         access = catalogAccess
       ) {
-    val replacedBy = new ConcurrentLinkedQueue[(Int, Long)]()
+    val closed = new ConcurrentLinkedQueue[Long]()
     val passes = new ConcurrentLinkedQueue[PastAge]()
 
-    override def expireReplaced(wid: Long, cuid: Int, replacedBy: Long): Boolean = {
-      this.replacedBy.add((cuid, replacedBy))
-      replaced(cuid, replacedBy)
+    override def releaseReplaced(execution: ExecutionRecord): Boolean = {
+      closed.add(execution.eid)
+      released(execution.eid)
     }
 
     override def expirePast(pastAge: PastAge): Int = {
@@ -527,8 +574,8 @@ class ExecutionClosingJobSpec
     * A job under test and what it is made of. Its lake calls are the stores', unless a case
     * replaces one; each label read and each measuring is noted. No email leaves it: each one
     * it would send is noted, and `deliver` answers whether it was sent, on the thread that
-    * closes unless a case gives another. It expires nothing, and notes what it would have
-    * expired, on the thread that asks, unless a case gives it an expiry or a thread. Making one
+    * closes unless a case gives another. It lets go of nothing, and notes what it was asked to,
+    * on the thread that asks, unless a case gives it an expiry or a thread. Making one
     * closes what earlier cases left open and settles their verdicts, unless it is to keep them.
     */
   private class Fixture(
@@ -542,7 +589,8 @@ class ExecutionClosingJobSpec
       deliver: EmailMessage => Either[String, Unit] = _ => Right(()),
       emailThread: Executor = _.run(),
       expiry: AtomicLong => ExecutionExpiry = _ => new NotingExpiry(),
-      expiryThread: Executor = _.run()
+      expiryThread: Executor = _.run(),
+      completed: URI => Set[String] = ExecutionCloser.completedOperatorsAt
   ) {
     if (!keepVerdicts) settle()
 
@@ -568,7 +616,8 @@ class ExecutionClosingJobSpec
         emails.add(message)
         deliver(message)
       }),
-      emailThread = emailThread
+      emailThread = emailThread,
+      completed = completed
     )
     val job = new ExecutionClosingJob(
       settings = jobSettings,
@@ -1141,6 +1190,113 @@ class ExecutionClosingJobSpec
     )
   }
 
+  // --- the results a closed execution keeps ---
+
+  private val atWork: Short = WorkflowExecutionStatus.Running
+
+  it should "count the rows of each result the execution keeps whose operator completed, as it closes it with its log's ending" in {
+    val fixture = new Fixture()
+    val execution = running()
+    val result = withKeptResult(execution, rows = 200)
+    // As its unit recorded them: the search was at work, and then completed.
+    withStatistics(execution, "scan" -> atWork, "search" -> atWork)
+    withStatistics(execution, "scan" -> completed, "search" -> completed)
+    append(execution, "COMPLETED", 9000L)
+    KeptResults.of(execution.eid).map(_.rowCount) shouldBe Seq(None)
+
+    fixture.tick()
+
+    closingOf(execution).map(_.outcome) shouldBe Some(completed)
+    val Seq(kept) = KeptResults.of(execution.eid)
+    kept shouldBe KeptResult(execution.eid, kept.port, result, Some(200L))
+    kept.port.opId.logicalOpId shouldBe OperatorIdentity("search")
+  }
+
+  it should "count the result of an operator that completed in an execution that failed, and of no operator that did not" in {
+    val fixture = new Fixture()
+    // The search completed, and the execution failed after it.
+    val failedLater = running()
+    withKeptResult(failedLater, rows = 7)
+    withStatistics(failedLater, "scan" -> completed, "search" -> completed)
+    append(failedLater, "FAILED", 9000L, errors = Seq(error("boom")))
+    // The search was still at work as the execution failed: what it wrote is not whole.
+    val failedWithin = running()
+    withKeptResult(failedWithin, rows = 7)
+    withStatistics(failedWithin, "scan" -> completed, "search" -> atWork)
+    append(failedWithin, "FAILED", 9000L, errors = Seq(error("boom")))
+    // The statistics say the search completed, and its table is not there.
+    val tableless = running()
+    withStatistics(tableless, "scan" -> completed, "search" -> completed)
+    append(tableless, "COMPLETED", 9000L)
+    // No statistics at all.
+    val unrecorded = running()
+    withKeptResult(unrecorded, rows = 7)
+    append(unrecorded, "COMPLETED", 9000L)
+
+    fixture.tick()
+
+    Seq(failedLater, failedWithin, tableless, unrecorded).foreach { execution =>
+      closingOf(execution) should not be empty
+    }
+    KeptResults.of(failedLater.eid).map(_.rowCount) shouldBe Seq(Some(7L))
+    KeptResults.of(failedWithin.eid).map(_.rowCount) shouldBe Seq(None)
+    KeptResults.of(tableless.eid).map(_.rowCount) shouldBe Seq(None)
+    KeptResults.of(unrecorded.eid).map(_.rowCount) shouldBe Seq(None)
+  }
+
+  it should "count nothing as it closes an execution by a verdict, and count once its log's ending takes the verdict's place" in {
+    val fixture = new Fixture()
+    val execution = running()
+    withKeptResult(execution, rows = 12)
+    withStatistics(execution, "scan" -> completed, "search" -> completed)
+    // Its beat stands still, and it is closed as lost: its unit may still be writing, so
+    // nothing of it is counted, whatever its statistics say so far.
+    fixture.tick(lostAfterTicks + 1)
+    closingOf(execution).map(closing => (closing.reason, closing.fromLog)) shouldBe
+      Some((Some("unit lost"), false))
+    KeptResults.of(execution.eid).map(_.rowCount) shouldBe Seq(None)
+
+    // Its unit was only cut off, and ended the execution.
+    append(execution, "COMPLETED", 9000L)
+    fixture.tick()
+
+    closingOf(execution).map(closing => (closing.outcome, closing.fromLog)) shouldBe
+      Some((completed, true))
+    KeptResults.of(execution.eid).map(_.rowCount) shouldBe Seq(Some(12L))
+    // What gives way to its results was let go of at each of the two closes.
+    fixture.noted.closed.asScala.toSeq shouldBe Seq(execution.eid, execution.eid)
+  }
+
+  it should "close an execution whose results cannot be counted, which is logged: none of them is reused" in {
+    val fixture = new Fixture(completed = _ => throw new Outage)
+    val execution = running()
+    withKeptResult(execution, rows = 3)
+    append(execution, "COMPLETED", 9000L)
+
+    val lines = logged { fixture.tick() }
+
+    closingOf(execution).map(_.outcome) shouldBe Some(completed)
+    KeptResults.of(execution.eid).map(_.rowCount) shouldBe Seq(None)
+    lines.collect { case (Level.WARN, line) => line } shouldBe Seq(
+      s"The results execution ${execution.eid} keeps could not be counted, so no later " +
+        "execution reuses them."
+    )
+    // Measured all the same.
+    row(execution).getStoredBytes.longValue() should be > 0L
+  }
+
+  "ExecutionCloser.completedOperatorsAt" should "name the operators whose newest statistics say completed" in {
+    val execution = running()
+    withStatistics(execution, "scan" -> atWork, "search" -> completed, "join" -> atWork)
+    withStatistics(execution, "scan" -> completed, "search" -> atWork)
+    withStatistics(execution, "sort" -> completed)
+
+    // The search was completed, and then at work again, as an operator of two regions is.
+    ExecutionCloser.completedOperatorsAt(execution.statisticsUri) shouldBe Set("scan", "sort")
+    // An execution whose unit stored no statistics has none that completed.
+    ExecutionCloser.completedOperatorsAt(running().statisticsUri) shouldBe empty
+  }
+
   // --- several Dashboards ---
 
   it should "close each execution once when two jobs run on one database" in {
@@ -1158,51 +1314,46 @@ class ExecutionClosingJobSpec
     }
   }
 
-  // --- results a run replaced ---
+  // --- results that give way to a later execution's ---
 
-  "The job" should "have what a run replaced expired once it finds that a unit started the run, and not before" in {
+  "The job" should "have the results that give way let go of as it closes an execution, and not while it is open" in {
     val fixture = new Fixture()
-    val unit = freshUnit()
-    val execution = created(unit)
+    val execution = created(freshUnit())
 
     fixture.tick()
-    fixture.noted.replacedBy.asScala shouldBe empty
-
-    // Started, with a log that names no state yet.
+    // Started, and under way: nothing gives way to what it keeps until it is closed.
     withLog(execution)
-    fixture.tick()
-    fixture.noted.replacedBy.asScala shouldBe empty
-
     append(execution, "READY", 2000L)
-    fixture.tick()
-    fixture.noted.replacedBy.asScala.toSeq shouldBe Seq((unit, execution.eid))
-
-    // Once for an execution, however long it runs.
     append(execution, "RUNNING", 3000L)
-    beat(execution, 33000L)
+    fixture.tick()
+    fixture.noted.closed.asScala shouldBe empty
+
+    append(execution, "COMPLETED", 9000L)
+    fixture.tick()
+    fixture.noted.closed.asScala.toSeq shouldBe Seq(execution.eid)
+
+    // Once: it is open no more.
     fixture.tick(3)
-    fixture.noted.replacedBy.asScala.toSeq shouldBe Seq((unit, execution.eid))
+    fixture.noted.closed.asScala.toSeq shouldBe Seq(execution.eid)
   }
 
-  it should "have what was replaced on its unit expired as it closes an execution that a unit may have run" in {
+  it should "have them let go of as it closes an execution as lost, which a unit may have started" in {
     val fixture = new Fixture()
-    val (endedUnit, lostUnit) = (freshUnit(), freshUnit())
     // Started and ended between two ticks, and lost with its unit.
-    val ended = running(endedUnit)
+    val ended = running(freshUnit())
     append(ended, "COMPLETED", 9000L)
+    val lostUnit = freshUnit()
     val lost = running(lostUnit)
     terminate(lostUnit, GARBAGE_COLLECTED)
 
     fixture.tick(2)
 
     Seq(ended, lost).foreach(execution => closingOf(execution) should not be empty)
-    // Once each, of every execution on the unit: a later one may have replaced the one closed.
-    fixture.noted.replacedBy.asScala.toSet shouldBe
-      Set((endedUnit, ExecutionExpiry.UpToNewest), (lostUnit, ExecutionExpiry.UpToNewest))
-    fixture.noted.replacedBy.asScala should have size 2
+    // Once each.
+    fixture.noted.closed.asScala.toSeq.sorted shouldBe Seq(ended.eid, lost.eid).sorted
   }
 
-  it should "have nothing expired as it closes an execution that no unit started" in {
+  it should "have nothing let go of as it closes an execution that no unit started" in {
     val fixture = new Fixture()
     val unstarted = created(freshUnit())
     val unreachable = inserted(warehouse = Some(whid))
@@ -1212,93 +1363,106 @@ class ExecutionClosingJobSpec
 
     closingOf(unstarted).flatMap(_.reason) shouldBe Some(ExecutionClosing.NeverStarted)
     closingOf(unreachable).flatMap(_.reason) shouldBe Some(ExecutionClosing.WarehouseUnavailable)
-    fixture.noted.replacedBy.asScala shouldBe empty
+    fixture.noted.closed.asScala shouldBe empty
   }
 
-  it should "ask again on the next tick when what a run replaced could not be expired" in {
-    val answers = new ConcurrentLinkedQueue[Boolean](Seq(false, false, true).asJava)
-    val fixture = new Fixture(expiry = _ => new NotingExpiry((_, _) => answers.poll()))
-    val unit = freshUnit()
-    val execution = running(unit)
+  it should "ask once, whatever the answer: what could not be let go of is kept until it expires" in {
+    val fixture = new Fixture(expiry = _ => new NotingExpiry(released = _ => false))
+    val execution = running(freshUnit())
+    append(execution, "COMPLETED", 9000L)
 
-    (1 to 5).foreach { tick =>
-      beat(execution, 3000L + tick * 30000L)
-      fixture.tick()
-    }
+    fixture.tick(4)
 
-    fixture.noted.replacedBy.asScala.toSeq shouldBe Seq.fill(3)((unit, execution.eid))
+    fixture.noted.closed.asScala.toSeq shouldBe Seq(execution.eid)
   }
 
-  it should "expire it off the thread that looks, and go on when it cannot be handed over" in {
+  it should "have them let go of off the thread that looks, and go on when that cannot be handed over" in {
     val left = new ConcurrentLinkedQueue[Runnable]()
     val fixture = new Fixture(expiryThread = task => left.add(task))
-    val unit = freshUnit()
-    val execution = running(unit)
+    val execution = running(freshUnit())
+    append(execution, "COMPLETED", 9000L)
 
     fixture.tick()
 
-    // The pass by age of the job's first tick, and what the run replaced: neither has run.
+    // The pass by age of the job's first tick, and what gives way to the closed execution's
+    // results: neither was done.
     left should have size 2
-    fixture.noted.replacedBy.asScala shouldBe empty
+    fixture.noted.closed.asScala shouldBe empty
     fixture.noted.passes.asScala shouldBe empty
     left.asScala.foreach(_.run())
-    fixture.noted.replacedBy.asScala.toSeq shouldBe Seq((unit, execution.eid))
+    fixture.noted.closed.asScala.toSeq shouldBe Seq(execution.eid)
 
     val refusing =
       new Fixture(expiryThread = _ => throw new IllegalStateException("shut down"))
     val ended = running(freshUnit())
     append(ended, "COMPLETED", 9000L)
-    noException should be thrownBy refusing.tick()
+    val lines = jobLogged { noException should be thrownBy refusing.tick() }
     closingOf(ended).map(_.outcome) shouldBe Some(completed)
+    lines should contain(
+      (
+        Level.WARN,
+        s"The results that give way now that execution ${ended.eid} is closed were not handed " +
+          "over to be let go of: java.lang.IllegalStateException: shut down"
+      )
+    )
   }
 
-  it should "expire the results of the run before, with the log and statistics kept, once the next run has started" in {
+  it should "let go of the result the execution before keeps for a port once the next one is closed, and of nothing else of it" in {
     val fixture = new Fixture(expiry = new RealExpiry(_))
     val unit = freshUnit()
     val first = running(unit)
-    val result = withResult(first, rows = 200)
+    val result = withKeptResult(first, rows = 200)
     append(first, "COMPLETED", 9000L)
     fixture.tick()
-    val closedWith = row(first).getStoredBytes.longValue()
-    closedWith shouldBe Seq(first.logUri, result).map(ExecutionTables.storedBytes).sum
+    row(first).getStoredBytes.longValue() shouldBe
+      Seq(first.logUri, result).map(ExecutionTables.storedBytes).sum
 
-    // The next execution is created: the unit still shows the first.
-    val second = created(unit)
+    // The next execution is created, and its unit executes it: the first keeps its result.
+    val second = running(unit)
+    val secondResult = withKeptResult(second, rows = 20)
     fixture.tick()
     ExecutionTables.exists(result) shouldBe true
-    row(first).getResultsExpiredAt shouldBe null
+    KeptResults.of(first.eid).map(_.uri) shouldBe Seq(result)
 
-    // The unit starts it.
-    withLog(second)
-    append(second, "READY", 2000L)
+    // It ends, and the job closes it.
+    append(second, "COMPLETED", 9000L)
     fixture.tick()
 
     ExecutionTables.exists(result) shouldBe false
+    KeptResults.of(first.eid) shouldBe empty
+    // The first one is not expired: its log stays, and its token works.
     ExecutionTables.exists(first.logUri) shouldBe true
-    row(first).getResultsExpiredAt shouldBe new Timestamp(fixture.clock.get())
-    row(first).getStoredBytes.longValue() shouldBe ExecutionTables.storedBytes(first.logUri)
-    row(first).getStoredBytes.longValue() should be < closedWith
+    row(first).getResultsExpiredAt shouldBe null
     closingOf(first).map(_.outcome) shouldBe Some(completed)
-    row(second).getResultsExpiredAt shouldBe null
+    catalogAccess.management
+      .revokedSinceMade(ExecutionCatalogAccess.userOf(first.eid)) shouldBe false
+    ExecutionTables.exists(secondResult) shouldBe true
+    KeptResults.of(second.eid).map(_.uri) shouldBe Seq(secondResult)
   }
 
-  it should "expire the results of a run that the next run replaced while it ran, on the tick that closes it" in {
+  it should "let go of what an execution that was replaced while it was under way keeps, once the one that replaced it is closed" in {
     val fixture = new Fixture(expiry = new RealExpiry(_))
     val unit = freshUnit()
     val first = running(unit)
-    val result = withResult(first, rows = 20)
-    // The unit starts the next execution, which ends the run it holds.
-    val second = created(unit)
-    withLog(second)
-    append(second, "READY", 2000L)
+    val result = withKeptResult(first, rows = 20)
+    // The unit starts the next execution, which ends the one it holds.
+    val second = running(unit)
     append(first, "KILLED", 9000L, reason = Some(s"replaced by execution ${second.eid}"))
 
     fixture.tick()
 
+    // Closed, and keeping its result still: the one that replaced it is open.
     closingOf(first).map(_.outcome) shouldBe Some(killed)
-    ExecutionTables.exists(result) shouldBe false
-    row(first).getResultsExpiredAt shouldBe new Timestamp(fixture.clock.get())
     closingOf(second) shouldBe None
+    ExecutionTables.exists(result) shouldBe true
+
+    append(second, "COMPLETED", 9000L)
+    fixture.tick()
+
+    closingOf(second).map(_.outcome) shouldBe Some(completed)
+    ExecutionTables.exists(result) shouldBe false
+    KeptResults.of(first.eid) shouldBe empty
+    row(first).getResultsExpiredAt shouldBe null
   }
 
   // --- results past their age ---

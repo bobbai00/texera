@@ -39,5 +39,10 @@ class WorkflowContext(
     // URI segment. None routes to the shared default warehouse.
     var warehouse: Option[String] = None,
     // For the scheduler's cost model (see CostHints). None when no earlier execution gives any.
-    var costHints: Option[CostHints] = None
+    var costHints: Option[CostHints] = None,
+    // The saved results of earlier executions that this one reads in place of computing them
+    // (see CachedResult), by output port. The Dashboard service finds them when it creates the
+    // execution, and hands them over with the plan: a computing unit looks none up. Empty
+    // means the scheduler works exactly as it does without saved results.
+    var matchedResults: Map[GlobalPortIdentity, CachedResult] = Map.empty
 )

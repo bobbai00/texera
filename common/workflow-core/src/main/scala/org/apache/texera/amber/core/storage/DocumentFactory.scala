@@ -70,9 +70,9 @@ object DocumentFactory {
 
   /**
     * The iceberg coordinates a VFS URI resolves to: which warehouse's catalog, which execution
-    * the table is of, which namespace (the execution's, [[ExecutionNamespace]]), and which table
-    * (storage key). One resolver shared by every VFS entry point below, so the decode steps
-    * cannot drift apart (promised in #6944 review).
+    * the table is asked for as ([[askedAs]]), which namespace (that of the execution the table
+    * is of, [[ExecutionNamespace]]), and which table (storage key). One resolver shared by every
+    * VFS entry point below, so the decode steps cannot drift apart (promised in #6944 review).
     */
   private case class IcebergLocation(
       warehouse: Option[String],
@@ -87,13 +87,28 @@ object DocumentFactory {
 
   private def resolveIcebergLocation(uri: URI): IcebergLocation = {
     val components = decodeURI(uri)
-    val execution = components.executionId.id
     IcebergLocation(
       components.warehouse,
-      execution,
-      ExecutionNamespace.of(execution),
+      askedAs(uri),
+      ExecutionNamespace.of(components.executionId.id),
       sanitizeURIPath(uri)
     )
+  }
+
+  /**
+    * The execution whose catalog requests those about the table at `uri` are: the one the URI
+    * names, which made the table, or, for the result or the state of a port that another
+    * execution reads in this JVM in place of computing it, that execution
+    * ([[CatalogIdentity.readAs]]). The table stays in the namespace of the execution that made
+    * it either way.
+    */
+  private[storage] def askedAs(uri: URI): Long = {
+    val components = decodeURI(uri)
+    val made = components.executionId.id
+    components.resourceType match {
+      case VFSResourceType.RESULT | VFSResourceType.STATE => CatalogIdentity.readerOf(made)
+      case _                                              => made
+    }
   }
 
   private val tupleSerde: (IcebergSchema, Tuple) => Record = IcebergUtil.toGenericRecord
@@ -272,22 +287,47 @@ object DocumentFactory {
   }
 
   /**
-    * Drops the namespace of execution `eid` in `warehouse` with every table in it, each table
-    * purged, its data files and all (see [[ExecutionTables.dropNamespace]]).
+    * Drops the namespace of execution `eid` in `warehouse` with every table in it but those at
+    * `keep`, each table purged, its data files and all (see [[ExecutionTables.dropNamespace]]).
+    * The namespace stays while it holds a table that is kept.
     *
     * @return the names of the tables dropped; none when there is no such namespace
     */
-  private[storage] def dropNamespace(eid: Long, warehouse: Option[String]): Seq[String] = {
+  private[storage] def dropNamespace(
+      eid: Long,
+      warehouse: Option[String],
+      keep: Set[URI] = Set.empty
+  ): Seq[String] = {
     val catalog = IcebergCatalogInstance.getInstance(warehouse, Some(eid))
     val namespace = ExecutionNamespace.of(eid)
+    val kept = keep.map(sanitizeURIPath)
     val listed =
       try Some(catalog.listTables(Namespace.of(namespace)).asScala.toSeq)
       catch { case _: NoSuchNamespaceException => None }
     listed.fold(Seq.empty[String]) { tables =>
-      val dropped = tables.filter(table => catalog.dropTable(table, true)).map(_.name())
-      IcebergUtil.dropNamespace(catalog, namespace)
+      val (staying, going) = tables.partition(table => kept.contains(table.name()))
+      val dropped = going.filter(table => catalog.dropTable(table, true)).map(_.name())
+      if (staying.isEmpty) IcebergUtil.dropNamespace(catalog, namespace)
       dropped
     }
+  }
+
+  /**
+    * Whether the namespace of execution `eid` in `warehouse` holds no table; also when there is
+    * no such namespace.
+    */
+  private[storage] def namespaceIsEmpty(eid: Long, warehouse: Option[String]): Boolean =
+    try {
+      IcebergCatalogInstance
+        .getInstance(warehouse, Some(eid))
+        .listTables(Namespace.of(ExecutionNamespace.of(eid)))
+        .isEmpty
+    } catch { case _: NoSuchNamespaceException => true }
+
+  /** The namespace and the name of the table a VFS URI resolves to. */
+  private[storage] def tableNameOf(uri: URI): (String, String) = {
+    val location = resolveIcebergLocation(uri)
+    (location.namespace, location.storageKey)
   }
 
   /**

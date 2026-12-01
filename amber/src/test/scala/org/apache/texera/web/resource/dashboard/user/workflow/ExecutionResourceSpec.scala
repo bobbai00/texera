@@ -46,12 +46,15 @@ import org.apache.texera.amber.core.storage.{
   ListedFile,
   VFSURIFactory
 }
+import org.apache.texera.amber.core.storage.model.VirtualDocument
+import org.apache.texera.amber.core.tuple.{AttributeType, Schema, Tuple}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
   OperatorIdentity,
   PhysicalOpIdentity,
   WorkflowIdentity
 }
+import org.apache.texera.amber.core.workflow.OutputPort.OutputMode
 import org.apache.texera.amber.core.workflow.{
   CostHints,
   ExecutionMode,
@@ -63,6 +66,7 @@ import org.apache.texera.amber.core.workflow.{
   PythonEnvironment,
   PythonEnvironmentRef,
   ReplaySource,
+  ResultTable,
   WorkflowSettings
 }
 import org.apache.texera.amber.core.workflowruntimestate.FatalErrorType.{
@@ -159,10 +163,12 @@ import org.apache.texera.web.service.execution.{
   ExecutionRecords,
   ExecutionStart,
   FixtureCompilingService,
+  KeptResults,
   OperatorUpdates,
   RecordingCatalogAccess,
   RecordingComputingUnits,
   RecordingLakekeeper,
+  ResultToKeep,
   StubCompilingServer,
   WorkflowCompilingService,
   WorkflowCompilingServiceClient
@@ -558,9 +564,8 @@ class ExecutionResourceSpec
     * The creator under test, set up as the case needs. Its compiling service compiles in this
     * JVM, bound to the fixture files and versions in place of a user's, and its files are
     * linked to the fixture server. `resolvedFor` records the user each plan was bound for. The
-    * site's settings stay the ones the database holds,
-    * and what a create leaves for after its answer is done before it returns, unless a case
-    * says otherwise.
+    * site's settings stay the ones the database holds, and the earlier executions a create has
+    * closed are closed on its own thread, unless a case says otherwise.
     *
     * @param bindings  what the compiling service binds a plan to, given what the deployment
     *                  binds it to for its user; the fixtures', unless a case gives another
@@ -582,7 +587,8 @@ class ExecutionResourceSpec
       val resolvedFor: mutable.ListBuffer[Integer] = mutable.ListBuffer.empty,
       compiling: Option[WorkflowCompilingService] = None,
       units: ComputingUnitClient = handedOver,
-      access: ExecutionCatalogAccess = catalogAccess
+      access: ExecutionCatalogAccess = catalogAccess,
+      closingPatience: FiniteDuration = ExecutionCreator.ClosingPatience
   ) extends ExecutionCreator(
         compiling = compiling.getOrElse(
           new FixtureCompilingService(bindingsFor = uid => {
@@ -600,7 +606,8 @@ class ExecutionResourceSpec
         closer = closer,
         compileDeadline = compileDeadline,
         expiry = expiry,
-        access = access
+        access = access,
+        closingPatience = closingPatience
       )
 
   private def sessionUser(uid: Int): SessionUser = {
@@ -1654,18 +1661,14 @@ class ExecutionResourceSpec
 
   /**
     * The create of an execution of the search plan whose unit answers `answer` to its plan:
-    * the failure it is answered, the units it was handed to, and what it left to be done after
-    * its answer.
+    * the failure it is answered, and the units it was handed to.
     */
-  private def createdOn(
-      answer: Handover
-  ): (WebApplicationException, NotingUnits, mutable.ListBuffer[Runnable]) = {
+  private def createdOn(answer: Handover): (WebApplicationException, NotingUnits) = {
     val units = new NotingUnits(answer)
-    val left = mutable.ListBuffer.empty[Runnable]
     val failure = intercept[WebApplicationException] {
-      post(request(), creator = new FixtureCreator(units = units, background = left += _))
+      post(request(), creator = new FixtureCreator(units = units))
     }
-    (failure, units, left)
+    (failure, units)
   }
 
   it should "answer 409 with the unit's reason, and record the execution FAILED, when its unit refuses to start it" in {
@@ -1673,7 +1676,7 @@ class ExecutionResourceSpec
     val since = System.currentTimeMillis()
     val why = s"This is computing unit $otherUnitCuid, not $unitCuid."
 
-    val (failure, units, left) = createdOn(Refused(why))
+    val (failure, units) = createdOn(Refused(why))
 
     failure.getResponse.getStatus shouldBe 409
     executionCount shouldBe before + 1
@@ -1692,8 +1695,6 @@ class ExecutionResourceSpec
     closedAtCreate(eid, s"its computing unit did not start it: $why", since)
     resultRowsOf(eid) shouldBe empty
     accessDropped(eid)
-    // A create that fails replaces no run of the unit.
-    left shouldBe empty
   }
 
   it should "drop the tables a start its unit refused made, with the execution's namespace" in {
@@ -1726,7 +1727,7 @@ class ExecutionResourceSpec
     val before = executionCount
     val since = System.currentTimeMillis()
 
-    val (failure, units, left) =
+    val (failure, units) =
       createdOn(Unreached(new java.net.ConnectException("Connection refused")))
 
     failure.getResponse.getStatus shouldBe 503
@@ -1739,13 +1740,12 @@ class ExecutionResourceSpec
     closedAtCreate(eid, "its computing unit could not be reached", since)
     resultRowsOf(eid) shouldBe empty
     accessDropped(eid)
-    left shouldBe empty
   }
 
   it should "answer 504, and leave the execution open, when its unit does not say whether it started it" in {
     val before = executionCount
 
-    val (failure, units, left) =
+    val (failure, units) =
       createdOn(Unanswered(new java.net.http.HttpTimeoutException("request timed out")))
 
     failure.getResponse.getStatus shouldBe 504
@@ -1767,8 +1767,6 @@ class ExecutionResourceSpec
     resultRowsOf(eid) shouldBe units.rowsAtHandover
     hasNamespace(eid) shouldBe true
     catalogAccess.management.revokedSinceMade(ExecutionCatalogAccess.userOf(eid)) shouldBe false
-    // Whether it replaced the unit's last run is not known yet.
-    left shouldBe empty
   }
 
   // --- the namespace and the token cannot be made ---
@@ -2107,10 +2105,30 @@ class ExecutionResourceSpec
     }
   }
 
-  // --- expiring what earlier runs left ---
+  // --- what earlier executions keep ---
 
-  it should "leave the results of the unit's last run alone until a unit has started a later execution" in {
-    insertExecution(961911, testWid, clearingCuid, status = 3) // what the unit ran last
+  /** Makes a table of three lines at `uri`, as a unit's writers make a result. */
+  private def tableOfLines(uri: URI): URI = {
+    val schema = Schema().add("line", AttributeType.STRING)
+    val document =
+      DocumentFactory.createDocument(uri, schema).asInstanceOf[VirtualDocument[Tuple]]
+    val writer = document.writer(java.util.UUID.randomUUID().toString)
+    writer.open()
+    (1 to 3).foreach(line => writer.putOne(Tuple(schema, Array[Any](s"line $line"))))
+    writer.close()
+    uri
+  }
+
+  /** Gives execution `eid` the table of each result it keeps, as its unit writes them. */
+  private def withResults(eid: Long): Seq[URI] = {
+    withNamespace(eid)
+    val tables = KeptResults.of(eid).map(kept => tableOfLines(kept.uri))
+    tables should not be empty
+    tables
+  }
+
+  it should "let go of nothing an earlier execution keeps as it creates one, though a unit has started a later one" in {
+    insertExecution(961911, testWid, clearingCuid, status = 3) // what the unit executed last
     insertExecution(961913, testWid, otherUnitCuid, status = 3) // another unit's
     insertExecution(961914, otherWid, clearingCuid, status = 3) // another workflow's
     val consoles = mutable.Map(
@@ -2126,63 +2144,76 @@ class ExecutionResourceSpec
         }
       }
 
-    // A workflow that does not compile, then two executions whose plans the unit was handed
-    // and which it has written nothing of yet: the unit still shows its last run.
+    // A workflow that does not compile, then two executions whose plans the unit was handed.
     compileFailure(post(request(plan = brokenPlan(), cuid = clearingCuid)))
     val abandoned = created(post(request(cuid = clearingCuid)))
     val started = created(post(request(cuid = clearingCuid)))
     row(abandoned.eid).getEndedAt shouldBe null
-    kept(961911, 961913, 961914)
+    // What the unit executed last keeps a result of the port the new executions keep one of.
+    val port = KeptResults.of(started.eid).head.port
+    val lastResult = VFSURIFactory.resultURI(
+      VFSURIFactory.createPortBaseURI(WorkflowIdentity(testWid), ExecutionIdentity(961911), port)
+    )
+    KeptResults.keep(
+      testWid,
+      961911,
+      Seq(ResultToKeep(ResultTable(port, tableOfLines(lastResult), OutputMode.SET_SNAPSHOT), None))
+    ) shouldBe true
 
-    // The unit starts the second: its log names the run's first states.
+    // The unit starts the second, and a third is created: an execution takes no other's place
+    // until it is closed.
     logged(started.eid, "READY", "RUNNING")
     consoles += started.eid -> withConsole(testWid, started.eid.toInt)
     created(post(request(cuid = clearingCuid)))
 
-    hasTable(consoles(961911)) shouldBe false
-    row(961911).getResultsExpiredAt should not be null
-    row(961911).getStoredBytes shouldBe 0L
-    kept(961913, 961914, started.eid)
-    // Expired, not deleted: the execution stays in the history as it ended.
-    row(961911).getOutcome shouldBe 3
+    kept(961911, 961913, 961914, started.eid)
+    hasTable(lastResult) shouldBe true
+    KeptResults.of(961911).map(_.uri) shouldBe Seq(lastResult)
   }
 
-  it should "expire what a run replaced once it has answered, not while the request waits" in {
-    insertExecution(961941, testWid, clearingCuid, status = 3)
-    insertExecution(961942, testWid, clearingCuid, status = 1)
-    val replaced = withConsole(testWid, 961941)
-    logged(961942, "READY", "RUNNING")
+  it should "have the earlier executions closed off the request's thread, and go on without them when that takes too long" in {
+    val ended = created(post(request(cuid = clearingCuid)))
+    logged(ended.eid, "READY", "RUNNING", "COMPLETED")
     val left = mutable.ListBuffer.empty[Runnable]
 
     created(
-      post(request(cuid = clearingCuid), creator = new FixtureCreator(background = left += _))
+      post(
+        request(cuid = clearingCuid),
+        creator = new FixtureCreator(background = left += _, closingPatience = 50.millis)
+      )
     )
 
-    hasTable(replaced) shouldBe true
+    row(ended.eid).getEndedAt shouldBe null
     left should have size 1
 
     left.foreach(_.run())
 
-    hasTable(replaced) shouldBe false
+    row(ended.eid).getEndedAt should not be null
   }
 
-  it should "expire what a run of another user replaced on a unit they share" in {
-    // The creator's last run on a unit the reader may also run workflows on, and the reader's
-    // run after it.
-    insertExecution(961931, testWid, sharedCuid, status = 3)
-    insertExecution(961932, testWid, sharedCuid, status = 1, uid = readerUid)
-    val creators = withConsole(testWid, 961931)
-    val readers = withConsole(testWid, 961932)
-    logged(961932, "READY", "RUNNING")
+  it should "leave what another user's execution keeps as it closes an execution on a unit they share" in {
+    // The creator's execution on a unit the reader may also run workflows on, and the reader's
+    // execution after it: each ended, and keeps a result of the same port.
+    val creators = created(post(request(cuid = sharedCuid)))
+    val creatorsResults = withResults(creators.eid)
+    logged(creators.eid, "READY", "RUNNING", "COMPLETED")
+    val readers = created(post(request(cuid = sharedCuid), uid = readerUid))
+    row(creators.eid).getEndedAt should not be null
+    val readersResults = withResults(readers.eid)
+    logged(readers.eid, "READY", "RUNNING", "COMPLETED")
 
-    val execution = created(post(request(cuid = sharedCuid), uid = readerUid))
+    val next = created(post(request(cuid = sharedCuid), uid = readerUid))
 
-    row(execution.eid).getUid shouldBe readerUid
-    hasTable(creators) shouldBe false
-    hasTable(readers) shouldBe true
+    row(next.eid).getUid shouldBe readerUid
+    row(readers.eid).getEndedAt should not be null
+    (creatorsResults ++ readersResults).foreach { table =>
+      withClue(s"$table: ") { hasTable(table) shouldBe true }
+    }
+    KeptResults.of(creators.eid).map(_.uri) shouldBe creatorsResults
+    KeptResults.of(readers.eid).map(_.uri) shouldBe readersResults
   }
 
-  // --- closing earlier runs ---
+  // --- closing earlier executions ---
 
   /** Makes the log of execution `eid` and records `states` in it, a second apart. */
   private def logged(eid: Long, states: String*): URI = {
@@ -2191,7 +2222,7 @@ class ExecutionResourceSpec
     log
   }
 
-  it should "close an earlier execution whose log shows an ending while its row is still open, then expire what was replaced" in {
+  it should "close an earlier execution whose log shows an ending while its row is still open, then let go of the result that gives way to a later one's" in {
     // The unit ran three executions and has just ended the second; a fourth was created and
     // never started. The closing job has looked at none of them, so every row is open.
     val Seq(first, second, third, unstarted) =
@@ -2202,6 +2233,9 @@ class ExecutionResourceSpec
     logged(third.eid, "READY", "RUNNING")
     val consoles = Seq(first, second, third)
       .map(execution => execution.eid -> withConsole(testWid, execution.eid.toInt))
+      .toMap
+    val results = Seq(first, second, third)
+      .map(execution => execution.eid -> withResults(execution.eid))
       .toMap
     // Another unit's, whose log shows an ending too: not this create's to look at.
     val elsewhere = created(post(request(cuid = closingOtherCuid)))
@@ -2222,13 +2256,17 @@ class ExecutionResourceSpec
     // What they hold was measured as they were closed: a plan and a log, at least.
     row(first.eid).getStoredBytes.longValue() should be > 0L
     row(second.eid).getStoredBytes.longValue() should be > 0L
-    // The first, which later runs replaced, is expired: its log stays.
-    hasTable(consoles(first.eid)) shouldBe false
-    row(first.eid).getResultsExpiredAt should not be null
+    // The result the first keeps gives way to the second's, which was closed after it. All
+    // else of the first stays: its results are not expired.
+    results(first.eid).foreach(table => withClue(s"$table: ") { hasTable(table) shouldBe false })
+    KeptResults.of(first.eid) shouldBe empty
+    hasTable(consoles(first.eid)) shouldBe true
     hasTable(logOfUri(first.eid)) shouldBe true
-    // The second, closed and replaced by the third's run as well, is expired too.
-    hasTable(consoles(second.eid)) shouldBe false
-    row(second.eid).getResultsExpiredAt should not be null
+    row(first.eid).getResultsExpiredAt shouldBe null
+    // The second keeps its own: no later execution is closed.
+    results(second.eid).foreach(table => withClue(s"$table: ") { hasTable(table) shouldBe true })
+    KeptResults.of(second.eid).map(_.uri) shouldBe results(second.eid)
+    row(second.eid).getResultsExpiredAt shouldBe null
     // The one that runs is left open, and untouched; so are the ones no unit started, and
     // the other unit's.
     Seq(third, unstarted, next, elsewhere).foreach { execution =>
@@ -2240,25 +2278,28 @@ class ExecutionResourceSpec
       }
     }
     hasTable(consoles(third.eid)) shouldBe true
+    results(third.eid).foreach(table => withClue(s"$table: ") { hasTable(table) shouldBe true })
   }
 
-  it should "keep the results of the run it has just closed, which the unit ran last, and expire those of the run before it" in {
+  it should "keep the result of the execution it has just closed, and let go of that of the one before it" in {
     // The unit ran two executions, one after the other; the closing job has looked at neither.
     val Seq(before, last) = (1 to 2).map(_ => created(post(request(cuid = lastRunCuid))))
     logged(before.eid, "READY", "RUNNING", "COMPLETED")
     logged(last.eid, "READY", "RUNNING", "COMPLETED")
-    val consoles = Seq(before, last)
-      .map(execution => execution.eid -> withConsole(testWid, execution.eid.toInt))
+    val results = Seq(before, last)
+      .map(execution => execution.eid -> withResults(execution.eid))
       .toMap
 
     created(post(request(cuid = lastRunCuid)))
 
-    Seq(before, last).foreach(execution => row(execution.eid).getEndedAt should not be null)
-    hasTable(consoles(before.eid)) shouldBe false
-    row(before.eid).getResultsExpiredAt should not be null
-    // What the unit still shows, until it starts the execution just created.
-    hasTable(consoles(last.eid)) shouldBe true
-    row(last.eid).getResultsExpiredAt shouldBe null
+    Seq(before, last).foreach { execution =>
+      row(execution.eid).getEndedAt should not be null
+      row(execution.eid).getResultsExpiredAt shouldBe null
+    }
+    results(before.eid).foreach(table => withClue(s"$table: ") { hasTable(table) shouldBe false })
+    KeptResults.of(before.eid) shouldBe empty
+    results(last.eid).foreach(table => withClue(s"$table: ") { hasTable(table) shouldBe true })
+    KeptResults.of(last.eid).map(_.uri) shouldBe results(last.eid)
   }
 
   it should "leave earlier executions to the closing job when their logs cannot be read" in {

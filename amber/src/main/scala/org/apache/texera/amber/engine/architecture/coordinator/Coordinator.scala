@@ -150,6 +150,7 @@ class Coordinator(
     attachRuntimeServicesToCPState()
     cp.workflowScheduler.updateSchedule(physicalPlan)
     cp.workflowExecutionManager.schedule = cp.workflowScheduler.getSchedule
+    cp.workflowExecution.expectOperators(cp.workflowScheduler.physicalPlan.operators.map(_.id))
 
     val regions: List[(Long, List[String])] =
       cp.workflowScheduler.getSchedule.getRegions.map { region =>

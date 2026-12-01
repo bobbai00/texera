@@ -173,6 +173,7 @@ class SyncExecutionResourceSpec
   private val isTerminalState = PrivateMethod[Boolean](Symbol("isTerminalState"))
   private val isCausedByTimeout = PrivateMethod[Boolean](Symbol("isCausedByTimeout"))
   private val hasConsoleError = PrivateMethod[Boolean](Symbol("hasConsoleError"))
+  private val isTargetFinished = PrivateMethod[Boolean](Symbol("isTargetFinished"))
   private val symmetricTruncateCellValue =
     PrivateMethod[String](Symbol("symmetricTruncateCellValue"))
   private val truncateSingleTuple = PrivateMethod[ObjectNode](Symbol("truncateSingleTuple"))
@@ -535,6 +536,41 @@ class SyncExecutionResourceSpec
     ).filter(state => resource invokePrivate isTerminalState(state))
 
     terminal should contain theSameElementsAs List(COMPLETED, FAILED, KILLED, TERMINATED)
+  }
+
+  "isTargetFinished" should "take a completed target for finished once each of its external input ports reports" in {
+    def finished(target: OperatorMetrics, expectedExternalInputs: Int): Boolean =
+      resource invokePrivate isTargetFinished(target, expectedExternalInputs)
+
+    finished(metrics(COMPLETED, Seq(0 -> 5L), Seq(0 -> 5L)), 1) shouldBe true
+    finished(metrics(COMPLETED, Seq(0 -> 5L, 1 -> 7L), Seq(0 -> 3L)), 2) shouldBe true
+    finished(metrics(COMPLETED, Nil, Seq(0 -> 5L)), 0) shouldBe true
+    // A join between its two regions: completed for a moment, its probe input yet to report.
+    finished(metrics(COMPLETED, Seq(0 -> 5L), Nil), 2) shouldBe false
+    finished(metrics(COMPLETED, Nil, Nil), 1) shouldBe false
+    // An internal port is none of the ports the plan counts.
+    val internal = metrics(COMPLETED, Seq(0 -> 5L), Nil).update(
+      _.operatorStatistics.inputMetrics :+= PortTupleMetricsMapping(
+        PortIdentity(0, internal = true),
+        TupleMetrics(5, 0)
+      )
+    )
+    finished(internal, 2) shouldBe false
+    // Not completed, whatever reports.
+    finished(metrics(RUNNING, Seq(0 -> 5L), Seq(0 -> 5L)), 1) shouldBe false
+  }
+
+  it should "take a target the execution reuses for finished as it is: it read no input, and never will" in {
+    def finished(target: OperatorMetrics, expectedExternalInputs: Int): Boolean =
+      resource invokePrivate isTargetFinished(target, expectedExternalInputs)
+    val reused = metrics(COMPLETED, Nil, Seq(0 -> 5L)).withReusedFromCache(true)
+
+    finished(reused, 1) shouldBe true
+    finished(reused, 2) shouldBe true
+    // The same numbers of an operator that was executed are those of one still to read its input.
+    finished(reused.withReusedFromCache(false), 1) shouldBe false
+    // Reused as a whole only once it is completed: until then it is at work.
+    finished(reused.withOperatorState(RUNNING), 1) shouldBe false
   }
 
   "hasConsoleError" should "find an ERROR anywhere in any operator's console" in {
@@ -1369,6 +1405,25 @@ class SyncExecutionResourceSpec
     service.records(execution.eid).states shouldBe
       Seq(("RUNNING", None), ("COMPLETED", Some("stopped once its target operators finished")))
     told.synchronized(told.toList) shouldBe List("Running", "Completed")
+  }
+
+  it should "answer for a target the execution reuses, which completed with no worker and no input" in {
+    val execution = createdExecution()
+    val service = new EnginelessService(atStart = store => {
+      store.transitionTo(RUNNING)
+      store.statsStore.updateState(
+        _.withOperatorInfo(
+          Map("limit" -> metrics(COMPLETED, Nil, Seq(0 -> 2L)).withReusedFromCache(true))
+        )
+      )
+    })
+    startOn(service, execution)
+
+    val result = new ResourceOn(service).awaitExecution(execution.eid, waitRequest(), syncUser())
+
+    result.success shouldBe true
+    result.state shouldBe "Completed"
+    result.operators.keySet shouldBe Set("limit")
   }
 
   it should "answer a run that failed as it started as failed, with its error and the target asked about" in {

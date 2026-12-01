@@ -28,7 +28,6 @@ import org.apache.texera.amber.core.storage.{
   ConsoleMessageStore,
   ConsoleRow,
   DocumentFactory,
-  ExecutionLabel,
   ExecutionLogEntry,
   ExecutionLogStore,
   ExecutionNamespace,
@@ -40,10 +39,13 @@ import org.apache.texera.amber.core.storage.{
 }
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema, Tuple}
 import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, PhysicalOpIdentity}
-import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity}
+import org.apache.texera.amber.core.workflow.OutputPort.OutputMode
+import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity, ResultTable}
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.util.IcebergUtil
+import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.dao.jooq.generated.Tables.{
+  OPERATOR_PORT_EXECUTIONS,
   USER_WAREHOUSE,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
@@ -99,6 +101,7 @@ class ExecutionExpirySpec
     with MockTexeraDB {
 
   private val testUid = 9871
+  private val otherUid = 9874
   private val testWid = 9872
   private val otherWid = 9873
   private val warehouseName = s"user-$testUid-7"
@@ -108,6 +111,7 @@ class ExecutionExpirySpec
   private val nextEid = new AtomicInteger(987100)
   private val madeEids = new ConcurrentLinkedQueue[Int]()
   private val nextCuid = new AtomicInteger(9880)
+  private val nextWid = new AtomicInteger(987300)
 
   private val endedAtMs = 1794873600000L
   private val expiredAtMs = endedAtMs + 3600000L
@@ -124,26 +128,15 @@ class ExecutionExpirySpec
     initializeDBAndReplaceDSLContext()
     val cfg = getDSLContext.configuration()
 
-    val user = new User
-    user.setUid(testUid)
-    user.setName("execution-expiry-spec-user")
-    user.setEmail(s"execution-expiry-${UUID.randomUUID()}@example.com")
-    new UserDao(cfg).insert(user)
-
-    Seq(testWid, otherWid).foreach { wid =>
-      val workflow = new Workflow
-      workflow.setWid(wid)
-      workflow.setName(s"execution-expiry-spec-$wid")
-      workflow.setContent("{}")
-      workflow.setCreationTime(new Timestamp(endedAtMs))
-      workflow.setLastModifiedTime(new Timestamp(endedAtMs))
-      new WorkflowDao(cfg).insert(workflow)
-      val version = new WorkflowVersion
-      version.setWid(wid)
-      version.setContent("{}")
-      version.setCreationTime(new Timestamp(endedAtMs))
-      new WorkflowVersionDao(cfg).insert(version)
+    Seq(testUid, otherUid).foreach { uid =>
+      val user = new User
+      user.setUid(uid)
+      user.setName(s"execution-expiry-spec-user-$uid")
+      user.setEmail(s"execution-expiry-${UUID.randomUUID()}@example.com")
+      new UserDao(cfg).insert(user)
     }
+
+    Seq(testWid, otherWid).foreach(workflow)
 
     val warehouse = getDSLContext.newRecord(USER_WAREHOUSE)
     warehouse.setUid(testUid)
@@ -168,6 +161,29 @@ class ExecutionExpirySpec
 
   // --- rows ---
 
+  /** Makes workflow `wid`, with the one version its executions are of. */
+  private def workflow(wid: Int): Unit = {
+    val cfg = getDSLContext.configuration()
+    val workflow = new Workflow
+    workflow.setWid(wid)
+    workflow.setName(s"execution-expiry-spec-$wid")
+    workflow.setContent("{}")
+    workflow.setCreationTime(new Timestamp(endedAtMs))
+    workflow.setLastModifiedTime(new Timestamp(endedAtMs))
+    new WorkflowDao(cfg).insert(workflow)
+    val version = new WorkflowVersion
+    version.setWid(wid)
+    version.setContent("{}")
+    version.setCreationTime(new Timestamp(endedAtMs))
+    new WorkflowVersionDao(cfg).insert(version)
+  }
+
+  private def freshWorkflow(): Int = {
+    val wid = nextWid.getAndIncrement()
+    workflow(wid)
+    wid
+  }
+
   private def freshUnit(): Int = {
     val cuid = nextCuid.getAndIncrement()
     val unit = new WorkflowComputingUnit
@@ -186,9 +202,9 @@ class ExecutionExpirySpec
   private lazy val someUnit = freshUnit()
 
   /**
-    * An execution of `wid` on `cuid`: open, unless `outcome` closes it, as of `endedAtMs`. Its
-    * namespace is made, as the Dashboard service makes it at the create, empty: what an earlier
-    * run of the suite left in it is dropped.
+    * An execution of `wid` on `cuid` by `uid`: open, unless `outcome` closes it, as of
+    * `endedAtMs`. Its namespace is made, as the Dashboard service makes it at the create, empty:
+    * what an earlier run of the suite left in it is dropped.
     *
     * @param fromLog whether the outcome is its log's ending, not a verdict
     */
@@ -196,6 +212,7 @@ class ExecutionExpirySpec
       outcome: Option[Short] = Some(completed),
       cuid: Int = someUnit,
       wid: Int = testWid,
+      uid: Int = testUid,
       fromLog: Boolean = true,
       endedAt: Long = endedAtMs,
       warehouse: Option[Integer] = None,
@@ -212,7 +229,7 @@ class ExecutionExpirySpec
       .insertInto(WORKFLOW_EXECUTIONS)
       .set(WORKFLOW_EXECUTIONS.EID, Integer.valueOf(eid))
       .set(WORKFLOW_EXECUTIONS.VID, vid)
-      .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(testUid))
+      .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(uid))
       .set(WORKFLOW_EXECUTIONS.CUID, Integer.valueOf(cuid))
       .set(WORKFLOW_EXECUTIONS.STARTING_TIME, new Timestamp(endedAt - 60000L))
       .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
@@ -364,22 +381,16 @@ class ExecutionExpirySpec
     */
   private class Fixture(
       warehousesEnabled: Boolean = false,
-      label: URI => Option[ExecutionLabel] = ExecutionLogStore.label,
       beforeBinaries: Long => Unit = _ => (),
       deleteReplayLog: String => Unit = ExecutionExpiry.deleteReplayLog,
       batchSize: Int = ExecutionExpiry.BatchSize,
       val lakekeeper: RecordingLakekeeper = new RecordingLakekeeper()
   ) {
     val binaries = new ConcurrentLinkedQueue[Long]()
-    val labelsRead = new ConcurrentLinkedQueue[URI]()
     val clock = new AtomicLong(expiredAtMs)
 
     val expiry = new ExecutionExpiry(
       warehousesEnabled = warehousesEnabled,
-      label = uri => {
-        labelsRead.add(uri)
-        label(uri)
-      },
       deleteBinaries = eid => {
         beforeBinaries(eid)
         binaries.add(eid)
@@ -871,197 +882,464 @@ class ExecutionExpirySpec
     row(verdict).getResultsExpiredAt shouldBe new Timestamp(expiredAtMs)
   }
 
-  // --- expireReplaced ---
+  // --- results shared between executions ---
 
-  "ExecutionExpiry.expireReplaced" should "expire the closed executions of the workflow on the unit made before one a unit has started, and only those" in {
-    val fixture = new Fixture()
-    val (unit, otherUnit) = (freshUnit(), freshUnit())
-    val folder = replayLog()
-    // Closed, on the unit, holding results: completed, failed by a verdict, and with a replay log.
-    val first = ran(made(cuid = unit))
-    val second = ran(made(outcome = Some(failed), cuid = unit, fromLog = false))
-    val third = ran(made(cuid = unit, replayLog = Some(folder.toUri.toString)))
-    // Expired already.
-    val expired = ran(made(cuid = unit))
-    fixture.expiry.expire(expired.eid) shouldBe true
-    // Open: it may still run.
-    val open = ran(made(outcome = None, cuid = unit))
-    // Another unit's and another workflow's.
-    val elsewhere = ran(made(cuid = otherUnit))
-    val otherWorkflows = ran(made(cuid = unit, wid = otherWid))
-    // What the unit runs now: started, and not ended.
-    val running = withLog(made(outcome = None, cuid = unit), "READY", "RUNNING")
-    // Made since, and started by no unit.
-    val created = made(outcome = None, cuid = unit)
-    fixture.binaries.clear()
+  private val otherPort = port("search", 0)
 
-    val lines = logged {
-      fixture.expiry.expireReplaced(testWid, unit, created.eid) shouldBe true
-    }
+  /** The key of a port, as a create records it: any 64 characters do here. */
+  private val someKey = "a" * 64
 
-    Seq(first, second, third).foreach { replaced =>
-      withClue(s"execution ${replaced.eid}: ") {
-        producedBy(replaced).foreach(has(_) shouldBe false)
-        keptBy(replaced).foreach(has(_) shouldBe true)
-        row(replaced).getResultsExpiredAt shouldBe new Timestamp(expiredAtMs)
-        row(replaced).getStoredBytes.longValue() shouldBe bytesOf(keptBy(replaced))
-      }
-    }
-    fixture.binariesDeleted shouldBe Seq(first, second, third).map(_.eid)
-    // Replaced, not past its age: its replay log stays, for a replay of it.
-    Files.list(folder).count() shouldBe 2L
-    row(third).getLogLocation shouldBe folder.toUri.toString
-    Seq(open, elsewhere, otherWorkflows).foreach { left =>
-      withClue(s"execution ${left.eid}: ") {
-        producedBy(left).foreach(has(_) shouldBe true)
-        row(left).getResultsExpiredAt shouldBe null
-      }
-    }
-    row(expired).getResultsExpiredAt shouldBe new Timestamp(expiredAtMs)
-    lines.map(_._2) shouldBe Seq(first, second, third).map { replaced =>
-      s"The results of execution ${replaced.eid} of workflow $testWid are expired, which " +
-        s"execution ${running.eid} replaced on computing unit $unit; its log and statistics " +
-        s"hold ${row(replaced).getStoredBytes} bytes."
-    }
+  /**
+    * Records that `execution` keeps the result of `port`, in the table it wrote, as its create
+    * does; counted, as its close counts it, unless `rows` is None.
+    */
+  private def keeps(
+      execution: ExecutionRecord,
+      port: GlobalPortIdentity = storedPort,
+      rows: Option[Long] = Some(3L)
+  ): KeptResult = {
+    KeptResults.keep(
+      execution.wid,
+      execution.eid,
+      Seq(
+        ResultToKeep(
+          ResultTable(port, resultOf(execution, port), OutputMode.SET_SNAPSHOT),
+          Some(someKey)
+        )
+      )
+    ) shouldBe true
+    rows.foreach(count => KeptResults.count(execution.eid, Map(port -> count)) shouldBe 1)
+    resultKeptBy(execution, port)
   }
 
-  it should "keep what the unit ran last until it has started a later execution" in {
-    val fixture = new Fixture()
-    val unit = freshUnit()
-    val shown = ran(made(cuid = unit))
-    // Created and not started, failed at its create, and started with no state written yet.
-    val abandoned = made(outcome = None, cuid = unit)
-    val notCompiled = made(outcome = None, cuid = unit)
-    ExecutionRecords.close(
-      notCompiled.eid,
-      failed,
-      Some("compile error: boom"),
-      endedAtMs,
-      fromLog = false,
-      unstartable = true
-    ) shouldBe true
-    val next = withLog(made(outcome = None, cuid = unit))
-
-    fixture.expiry.expireReplaced(testWid, unit, next.eid) shouldBe true
-
-    producedBy(shown).foreach(has(_) shouldBe true)
-    row(shown).getResultsExpiredAt shouldBe null
-    fixture.binariesDeleted shouldBe Nil
-
-    // The unit writes the run's first state.
-    ExecutionLogStore.append(
-      next.logUri,
-      Seq(ExecutionLogEntry.state(1L, endedAtMs + 5000L, "READY")),
-      endedAtMs + 5000L
+  /** `saved`, as an execution that reads it in place of computing its port records it. */
+  private def reusing(saved: KeptResult): ResultToKeep =
+    ResultToKeep.reusing(
+      SavedResult(saved.eid, saved.port, saved.uri, saved.rowCount.get),
+      OutputMode.SET_SNAPSHOT,
+      Some(someKey)
     )
 
-    fixture.expiry.expireReplaced(testWid, unit, next.eid) shouldBe true
-
-    producedBy(shown).foreach(has(_) shouldBe false)
-    row(shown).getResultsExpiredAt shouldBe new Timestamp(expiredAtMs)
-    Seq(abandoned, next).foreach(left => row(left).getResultsExpiredAt shouldBe null)
+  /** Records that `execution` reuses `saved` for its port: its row names the same table. */
+  private def reuses(execution: ExecutionRecord, saved: KeptResult): KeptResult = {
+    KeptResults.keep(execution.wid, execution.eid, Seq(reusing(saved))) shouldBe true
+    resultKeptBy(execution, saved.port)
   }
 
-  it should "take an ending that its log gave an execution for a start, without reading its log again" in {
+  private def resultKeptBy(execution: ExecutionRecord, port: GlobalPortIdentity): KeptResult =
+    KeptResults
+      .of(execution.eid)
+      .find(_.port == port)
+      .getOrElse(fail(s"execution ${execution.eid} keeps no result of $port"))
+
+  /** The execution that the row `execution` keeps for the stored port says wrote its table. */
+  private def reusedFromOf(execution: ExecutionRecord): Option[Long] =
+    Option(
+      getDSLContext
+        .select(OPERATOR_PORT_EXECUTIONS.REUSED_FROM)
+        .from(OPERATOR_PORT_EXECUTIONS)
+        .where(
+          OPERATOR_PORT_EXECUTIONS.WORKFLOW_EXECUTION_ID
+            .eq(Integer.valueOf(execution.eid.toInt))
+            .and(OPERATOR_PORT_EXECUTIONS.GLOBAL_PORT_ID.eq(storedPort.serializeAsString))
+        )
+        .fetchOne(OPERATOR_PORT_EXECUTIONS.REUSED_FROM)
+    ).map(_.longValue())
+
+  /** An execution a unit executed, which keeps the result of the one port it stored, counted. */
+  private def kept(execution: ExecutionRecord): ExecutionRecord = {
+    keeps(ran(execution))
+    execution
+  }
+
+  private def portTablesOf(
+      execution: ExecutionRecord,
+      port: GlobalPortIdentity = storedPort
+  ): Seq[URI] = Seq(resultOf(execution, port), stateOf(execution, port))
+
+  /** The saved result a later execution of `wid` by the suite's user finds for the stored port. */
+  private def offered(wid: Int): Option[SavedResult] =
+    KeptResults
+      .find(wid, testUid, None, before = Int.MaxValue, Map(storedPort -> someKey))
+      .get(storedPort)
+
+  // Each case below has a workflow of its own: the executions of another case are not among
+  // the earlier ones of its executions.
+
+  "ExecutionExpiry.releaseReplaced" should "let go of what the user's earlier closed executions of the workflow keep for the ports the closed one keeps, and of nothing else" in {
     val fixture = new Fixture()
-    val unit = freshUnit()
-    val first = ran(made(cuid = unit))
-    // Ended in its log, and closed by it: what the unit ran last.
-    val last = ran(made(cuid = unit))
-    val created = made(outcome = None, cuid = unit)
+    val wid = freshWorkflow()
+    // Closed before, keeping the results of two ports.
+    val earlier = kept(made(wid = wid))
+    portTablesOf(earlier, otherPort).foreach(tableOfLines(_))
+    keeps(earlier, otherPort)
+    // Still open, another user's, and another workflow's: each keeps the result of the port.
+    val open = kept(made(wid = wid, outcome = None))
+    val anothers = kept(made(wid = wid, uid = otherUid))
+    val otherWorkflows = kept(made(wid = otherWid))
+    // The one that closes, and one made after it, which is still open.
+    val closed = kept(made(wid = wid))
+    val later = kept(made(wid = wid, outcome = None))
 
-    fixture.expiry.expireReplaced(testWid, unit, created.eid) shouldBe true
+    val lines = logged { fixture.expiry.releaseReplaced(closed) shouldBe true }
 
-    row(first).getResultsExpiredAt shouldBe new Timestamp(expiredAtMs)
-    row(last).getResultsExpiredAt shouldBe null
-    producedBy(last).foreach(has(_) shouldBe true)
-    // Only the one that was created and may have been started since is read.
-    fixture.labelsRead.asScala.toSeq shouldBe Seq(created.logUri)
-  }
-
-  it should "take a run that a verdict closed for a start, if its log names a state" in {
-    val fixture = new Fixture()
-    val unit = freshUnit()
-    val first = ran(made(cuid = unit))
-    // Its unit was lost under its run: closed by a verdict, with a log that names a state.
-    val lost =
-      withLog(made(outcome = Some(failed), cuid = unit, fromLog = false), "READY", "RUNNING")
-    // Closed by a verdict with no log: its unit was terminated before it started it.
-    val unstarted = made(outcome = Some(failed), cuid = unit, fromLog = false)
-
-    fixture.expiry.expireReplaced(testWid, unit, unstarted.eid) shouldBe true
-
-    row(first).getResultsExpiredAt shouldBe new Timestamp(expiredAtMs)
-    row(lost).getResultsExpiredAt shouldBe null
-    fixture.labelsRead.asScala.toSeq shouldBe Seq(unstarted.logUri, lost.logUri)
-  }
-
-  it should "replace nothing when no earlier execution holds results, reading no log" in {
-    val fixture = new Fixture()
-    val unit = freshUnit()
-    val running = withLog(made(outcome = None, cuid = unit), "READY", "RUNNING")
-
-    fixture.expiry.expireReplaced(testWid, unit, running.eid) shouldBe true
-
-    fixture.labelsRead.asScala shouldBe empty
-  }
-
-  it should "keep every result, and say so, when a log cannot be read" in {
-    val outage = new Outage
-    val fixture = new Fixture(label = _ => throw outage)
-    val unit = freshUnit()
-    val first = ran(made(cuid = unit))
-    val running = withLog(made(outcome = None, cuid = unit), "READY", "RUNNING")
-
-    val lines = logged {
-      fixture.expiry.expireReplaced(testWid, unit, running.eid) shouldBe false
+    // The earlier one's result of the port is gone, with the port's state, and its row.
+    portTablesOf(earlier).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe false })
+    KeptResults.of(earlier.eid).map(_.port) shouldBe Seq(otherPort)
+    // What it keeps for the other port stays, with all else it left: it is not expired.
+    (portTablesOf(earlier, otherPort) ++ keptBy(earlier) :+ consoleOf(earlier)).foreach { uri =>
+      withClue(s"$uri: ") { has(uri) shouldBe true }
     }
-
-    row(first).getResultsExpiredAt shouldBe null
-    producedBy(first).foreach(has(_) shouldBe true)
+    row(earlier).getResultsExpiredAt shouldBe null
+    fixture.binariesDeleted shouldBe Nil
+    fixture.revoked shouldBe Nil
+    Seq(open, anothers, otherWorkflows, closed, later).foreach { left =>
+      withClue(s"execution ${left.eid}: ") {
+        KeptResults.of(left.eid).map(_.port) shouldBe Seq(storedPort)
+        portTablesOf(left).foreach(has(_) shouldBe true)
+      }
+    }
     lines shouldBe Seq(
       (
-        Level.WARN,
-        s"What execution ${running.eid} of workflow $testWid replaced on computing unit $unit " +
-          "could not be told, so the earlier executions keep their results."
+        Level.INFO,
+        s"Execution ${closed.eid} of workflow $wid is closed: let go of the results that a " +
+          s"later execution keeps too, 1 of them, of executions ${earlier.eid}."
       )
     )
   }
 
-  it should "not read the log of an execution whose warehouse cannot be reached: it counts as not started" in {
+  it should "let go of the closed execution's own results where a later execution was closed before it" in {
     val fixture = new Fixture()
-    val unit = freshUnit()
-    val first = ran(made(cuid = unit))
-    // In a per-user warehouse, while those are disabled.
-    val unreachable =
-      withLog(made(outcome = None, cuid = unit, warehouse = Some(whid)), "READY", "RUNNING")
+    val wid = freshWorkflow()
+    val earlier = kept(made(wid = wid))
+    // Still open when the one made after it closes: it keeps what it keeps.
+    val slow = kept(made(wid = wid, outcome = None))
+    val fast = kept(made(wid = wid))
 
-    fixture.expiry.expireReplaced(testWid, unit, unreachable.eid) shouldBe true
+    fixture.expiry.releaseReplaced(fast) shouldBe true
 
-    row(first).getResultsExpiredAt shouldBe null
-    fixture.labelsRead.asScala shouldBe empty
+    KeptResults.of(earlier.eid) shouldBe empty
+    KeptResults.of(slow.eid).map(_.port) shouldBe Seq(storedPort)
+    portTablesOf(slow).foreach(has(_) shouldBe true)
+
+    // Now it closes: the newer one's result is the one that stays.
+    ExecutionRecords.close(slow.eid, completed, None, endedAtMs, fromLog = true) shouldBe true
+    fixture.expiry.releaseReplaced(record(slow.eid)) shouldBe true
+
+    KeptResults.of(slow.eid) shouldBe empty
+    portTablesOf(slow).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe false })
+    KeptResults.of(fast.eid).map(_.port) shouldBe Seq(storedPort)
+    portTablesOf(fast).foreach(has(_) shouldBe true)
+    offered(wid).map(_.eid) shouldBe Some(fast.eid)
   }
 
-  it should "log an execution that cannot be expired, go on to the next, and answer that one failed" in {
+  it should "keep the table of a result the closed execution reuses, and let go of the row that offered it" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    val source = made(wid = wid)
+    val saved = keeps(ran(source))
+    val closed = made(wid = wid)
+    val reused = reuses(closed, saved)
+    reused shouldBe KeptResult(closed.eid, storedPort, saved.uri, saved.rowCount)
+    reused.isReused shouldBe true
+    saved.isReused shouldBe false
+    reusedFromOf(closed) shouldBe Some(source.eid)
+    reusedFromOf(source) shouldBe None
+
+    fixture.expiry.releaseReplaced(closed) shouldBe true
+
+    KeptResults.of(source.eid) shouldBe empty
+    KeptResults.of(closed.eid) shouldBe Seq(reused)
+    // No row of the execution that wrote it names it any more, and it stays where it is.
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe true })
+    // The next execution finds it in the row of the one that reused it.
+    offered(wid) shouldBe Some(SavedResult(closed.eid, storedPort, saved.uri, 3L))
+  }
+
+  it should "keep a table that another execution still names, though the closed one computed the port itself" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    val source = made(wid = wid)
+    val saved = keeps(ran(source))
+    // Still open, and reading what the first one saved.
+    val reader = made(wid = wid, outcome = None)
+    reuses(reader, saved)
+    val closed = kept(made(wid = wid))
+
+    fixture.expiry.releaseReplaced(closed) shouldBe true
+
+    KeptResults.of(source.eid) shouldBe empty
+    KeptResults.of(reader.eid).map(_.uri) shouldBe Seq(saved.uri)
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe true })
+  }
+
+  it should "let go of nothing for an execution that keeps no result, or none of a port an earlier one keeps" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    val earlier = kept(made(wid = wid))
+    val keepsNone = ran(made(wid = wid))
+    val keepsAnother = made(wid = wid)
+    portTablesOf(keepsAnother, otherPort).foreach(tableOfLines(_))
+    keeps(keepsAnother, otherPort)
+
+    logged {
+      fixture.expiry.releaseReplaced(keepsNone) shouldBe true
+      fixture.expiry.releaseReplaced(keepsAnother) shouldBe true
+    } shouldBe Nil
+
+    KeptResults.of(earlier.eid).map(_.port) shouldBe Seq(storedPort)
+    portTablesOf(earlier).foreach(has(_) shouldBe true)
+  }
+
+  it should "take the place of a result that was never counted as well" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    // It failed before the port's operator completed: its result is not one to reuse.
+    val failedBefore = ran(made(wid = wid, outcome = Some(failed)))
+    keeps(failedBefore, rows = None)
+    offered(wid) shouldBe None
+    val closed = kept(made(wid = wid))
+
+    fixture.expiry.releaseReplaced(closed) shouldBe true
+
+    KeptResults.of(failedBefore.eid) shouldBe empty
+    portTablesOf(failedBefore).foreach(has(_) shouldBe false)
+  }
+
+  it should "leave the results in a per-user warehouse where they are while those are disabled" in {
+    val wid = freshWorkflow()
+    val earlier = ran(made(wid = wid, warehouse = Some(whid)))
+    val saved = keeps(earlier)
+    saved.uri.toString should include(s"/wh/$warehouseName/")
+    val closed = ran(made(wid = wid, warehouse = Some(whid)))
+    keeps(closed)
+
+    logged {
+      new Fixture(warehousesEnabled = false).expiry.releaseReplaced(closed) shouldBe true
+    } shouldBe Nil
+
+    KeptResults.of(earlier.eid) shouldBe Seq(saved)
+    portTablesOf(earlier).foreach(has(_) shouldBe true)
+
+    new Fixture(warehousesEnabled = true).expiry.releaseReplaced(closed) shouldBe true
+
+    KeptResults.of(earlier.eid) shouldBe empty
+    portTablesOf(earlier).foreach(has(_) shouldBe false)
+  }
+
+  it should "say so and answer false when something fails, leaving the row offered to nobody, for the expiry of its execution to finish" in {
     val outage = new Outage
-    val unit = freshUnit()
-    val stuck = ran(made(cuid = unit))
-    val replaced = ran(made(cuid = unit))
-    val running = withLog(made(outcome = None, cuid = unit), "READY", "RUNNING")
-    val failing = new Fixture(beforeBinaries = eid => if (eid == stuck.eid) throw outage)
+    val wid = freshWorkflow()
+    val source = made(wid = wid)
+    val saved = keeps(ran(source))
+    val reader = made(wid = wid)
+    val reused = reuses(reader, saved)
+    // The table outlives the results of the execution that wrote it, with its large binaries.
+    new Fixture().expiry.expire(source.eid) shouldBe true
+    val closed = kept(made(wid = wid))
+    val failing = new Fixture(beforeBinaries = _ => throw outage)
 
-    val lines = logged {
-      failing.expiry.expireReplaced(testWid, unit, running.eid) shouldBe false
-    }
+    val lines = logged { failing.expiry.releaseReplaced(closed) shouldBe false }
 
-    row(stuck).getResultsExpiredAt shouldBe null
-    row(replaced).getResultsExpiredAt shouldBe new Timestamp(expiredAtMs)
-    lines.collect { case (Level.WARN, line) => line } shouldBe Seq(
-      s"The results of execution ${stuck.eid} could not be expired, so it keeps them."
+    KeptResults.of(reader.eid) shouldBe Seq(reused.copy(rowCount = None))
+    lines shouldBe Seq(
+      (
+        Level.WARN,
+        s"The results that give way now that execution ${closed.eid} of workflow $wid is " +
+          "closed could not all be let go of, so some are kept until they expire."
+      )
     )
 
-    new Fixture().expiry.expireReplaced(testWid, unit, running.eid) shouldBe true
-    row(stuck).getResultsExpiredAt shouldBe new Timestamp(expiredAtMs)
+    val fixture = new Fixture()
+    fixture.expiry.expire(reader.eid) shouldBe true
+
+    KeptResults.of(reader.eid) shouldBe empty
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe false })
+    fixture.binariesDeleted shouldBe Seq(source.eid, reader.eid)
+  }
+
+  "ExecutionExpiry.release" should "drop a table with the last row that names it, and not before" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    val source = made(wid = wid)
+    val saved = keeps(ran(source))
+    val (first, second) = (made(wid = wid), made(wid = wid))
+    val firstRow = reuses(first, saved)
+    // Found in the row of an execution that reuses it itself.
+    val secondRow = reuses(second, firstRow)
+    reusedFromOf(second) shouldBe Some(source.eid)
+
+    fixture.expiry.release(wid, Seq(saved)) shouldBe Seq(saved)
+    fixture.expiry.release(wid, Seq(firstRow)) shouldBe Seq(firstRow)
+
+    KeptResults.of(source.eid) ++ KeptResults.of(first.eid) shouldBe empty
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe true })
+
+    fixture.expiry.release(wid, Seq(secondRow)) shouldBe Seq(secondRow)
+
+    KeptResults.of(second.eid) shouldBe empty
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe false })
+    // The execution that wrote it is neither expired nor deleted: the rest of it stays.
+    (keptBy(source) :+ consoleOf(source)).foreach(has(_) shouldBe true)
+    fixture.binariesDeleted shouldBe Nil
+  }
+
+  it should "offer a result to no later execution from the moment it is let go of" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    val source = made(wid = wid)
+    val saved = keeps(ran(source))
+    offered(wid).map(_.uri) shouldBe Some(saved.uri)
+
+    // Withdrawn, as a release withdraws it before it drops the table.
+    KeptResults.withdraw(wid, Seq(saved)) shouldBe Set(saved.uri)
+
+    offered(wid) shouldBe None
+    // An execution that found it before keeps none of it: its create looks again.
+    val late = made(wid = wid, outcome = None)
+    val own = ResultToKeep(
+      ResultTable(otherPort, resultOf(late, otherPort), OutputMode.SET_SNAPSHOT),
+      Some(someKey)
+    )
+    KeptResults.keep(wid, late.eid, Seq(own, reusing(saved))) shouldBe false
+    KeptResults.of(late.eid) shouldBe empty
+
+    fixture.expiry.release(wid, Seq(saved))
+    portTablesOf(source).foreach(has(_) shouldBe false)
+  }
+
+  // --- expiring and deleting an execution whose result another one reuses ---
+
+  "An execution whose result a later one reuses" should "keep that result's table when its own results expire, with the large binaries its rows may point to" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    val source = made(wid = wid)
+    val saved = keeps(ran(source))
+    // A second port it stored, which it keeps too, and one it stored without keeping it.
+    portTablesOf(source, otherPort).foreach(tableOfLines(_))
+    keeps(source, otherPort)
+    val unkept = portTablesOf(source, port("join", 1)).map(tableOfLines(_))
+    val reader = made(wid = wid)
+    val reused = reuses(reader, saved)
+
+    val lines = logged { fixture.expiry.expire(source.eid) shouldBe true }
+
+    // Its rows are gone, and every table it left that no row names.
+    KeptResults.of(source.eid) shouldBe empty
+    (portTablesOf(source, otherPort) ++ unkept :+ consoleOf(source)).foreach { uri =>
+      withClue(s"$uri: ") { has(uri) shouldBe false }
+    }
+    // The result the reader names stays, with the port's state.
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe true })
+    KeptResults.of(reader.eid) shouldBe Seq(reused)
+    fixture.binariesDeleted shouldBe Nil
+    fixture.revoked shouldBe Seq(source.eid)
+    val after = row(source)
+    after.getResultsExpiredAt shouldBe new Timestamp(expiredAtMs)
+    after.getStoredBytes.longValue() shouldBe bytesOf(keptBy(source) ++ portTablesOf(source))
+    lines shouldBe Seq(
+      (
+        Level.INFO,
+        s"The results of execution ${source.eid} of workflow $wid are expired; its log, its " +
+          s"statistics and the results that later executions reuse, 1 of them, hold " +
+          s"${after.getStoredBytes} bytes."
+      )
+    )
+    // Expired, it offers the result no more: the reader's row does.
+    offered(wid).map(_.eid) shouldBe Some(reader.eid)
+
+    // When the reader lets go of it, the table goes, and what was kept for it.
+    fixture.expiry.expire(reader.eid) shouldBe true
+
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe false })
+    fixture.binariesDeleted shouldBe Seq(source.eid, reader.eid)
+    keptBy(source).foreach(has(_) shouldBe true)
+    hasNamespace(source) shouldBe true
+    offered(wid) shouldBe None
+  }
+
+  it should "keep that table, alone in its namespace, when it is deleted, until the later one lets go of it" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    val source = made(wid = wid)
+    val saved = keeps(ran(source))
+    portTablesOf(source, otherPort).foreach(tableOfLines(_))
+    val reader = made(wid = wid)
+    val reused = reuses(reader, saved)
+
+    val lines = logged { fixture.expiry.dropAll(source.eid) }
+
+    (keptBy(source) ++ portTablesOf(source, otherPort) :+ consoleOf(source)).foreach { uri =>
+      withClue(s"$uri: ") { has(uri) shouldBe false }
+    }
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe true })
+    hasNamespace(source) shouldBe true
+    fixture.revoked shouldBe Seq(source.eid)
+    fixture.binariesDeleted shouldBe Nil
+    KeptResults.of(source.eid) shouldBe empty
+    lines.map(_._2) shouldBe Seq(
+      s"Dropped what execution ${source.eid} of workflow $wid kept: every table of its " +
+        s"namespace execution-${source.eid} but those of the results that later executions " +
+        "reuse, 1 of them."
+    )
+
+    // Its row goes, as whoever deletes an execution deletes it: the reader's row names the
+    // table still, and no longer the execution that wrote it.
+    getDSLContext
+      .deleteFrom(WORKFLOW_EXECUTIONS)
+      .where(WORKFLOW_EXECUTIONS.EID.eq(Integer.valueOf(source.eid.toInt)))
+      .execute() shouldBe 1
+    KeptResults.of(reader.eid) shouldBe Seq(reused)
+    reusedFromOf(reader) shouldBe None
+
+    fixture.expiry.expire(reader.eid) shouldBe true
+
+    // The last table of the deleted execution goes, and with it its namespace and its binaries.
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe false })
+    hasNamespace(source) shouldBe false
+    fixture.binariesDeleted shouldBe Seq(source.eid, reader.eid)
+  }
+
+  "An execution that reuses a result" should "leave the table to the execution that keeps it when it expires or is deleted itself" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    val source = made(wid = wid)
+    val saved = keeps(ran(source))
+    val (expiring, deleted) = (made(wid = wid), made(wid = wid))
+    reuses(expiring, saved)
+    reuses(deleted, saved)
+
+    fixture.expiry.expire(expiring.eid) shouldBe true
+    fixture.expiry.dropAll(deleted.eid)
+
+    KeptResults.of(expiring.eid) ++ KeptResults.of(deleted.eid) shouldBe empty
+    KeptResults.of(source.eid) shouldBe Seq(saved)
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe true })
+    hasNamespace(deleted) shouldBe false
+    // Each lost its own large binaries, and the first one none.
+    fixture.binariesDeleted shouldBe Seq(expiring.eid, deleted.eid)
+    row(source).getResultsExpiredAt shouldBe null
+    offered(wid).map(_.eid) shouldBe Some(source.eid)
+  }
+
+  it should "drop the table when it is the last to name it, as it is deleted" in {
+    val fixture = new Fixture()
+    val wid = freshWorkflow()
+    val source = made(wid = wid)
+    val saved = keeps(ran(source))
+    val reader = made(wid = wid)
+    reuses(reader, saved)
+    // The first one's results expire: the table is the reader's alone from then on.
+    fixture.expiry.expire(source.eid) shouldBe true
+    portTablesOf(source).foreach(has(_) shouldBe true)
+    fixture.binariesDeleted shouldBe Nil
+
+    fixture.expiry.dropAll(reader.eid)
+
+    portTablesOf(source).foreach(uri => withClue(s"$uri: ") { has(uri) shouldBe false })
+    fixture.binariesDeleted shouldBe Seq(source.eid, reader.eid)
+    // The first one keeps its log and its statistics: it is expired, not deleted.
+    keptBy(source).foreach(has(_) shouldBe true)
   }
 
   // --- dropAll ---

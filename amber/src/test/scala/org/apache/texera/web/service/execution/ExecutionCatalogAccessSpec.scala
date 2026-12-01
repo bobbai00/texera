@@ -42,6 +42,8 @@ import org.apache.texera.web.service.execution.RecordingLakekeeper.{
   Granted,
   LookedUp,
   NamespaceDropped,
+  TableGranted,
+  TableLookedUp,
   UserDeleted,
   UserMade
 }
@@ -49,6 +51,7 @@ import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
@@ -94,6 +97,27 @@ class ExecutionCatalogAccessSpec extends AnyFlatSpec with Matchers with BeforeAn
     )
 
   private def userOf(eid: Long): String = s"oidc~texera-execution-$eid"
+
+  /** Where execution `eid` stores the result and the state of the port of `operator`. */
+  private def portTablesOf(eid: Long, operator: String = "scan"): (URI, URI) = {
+    val base = VFSURIFactory.createPortBaseURI(
+      WorkflowIdentity(9771),
+      ExecutionIdentity(eid),
+      GlobalPortIdentity(PhysicalOpIdentity(OperatorIdentity(operator), "main"), PortIdentity())
+    )
+    (VFSURIFactory.resultURI(base), VFSURIFactory.stateURI(base))
+  }
+
+  private def table(uri: URI): URI = {
+    DocumentFactory.createDocument(uri, Schema().add("line", AttributeType.STRING))
+    uri
+  }
+
+  /** The id [[RecordingLakekeeper]] answers for the table at `uri`, in the shared warehouse. */
+  private def tableIdOf(uri: URI): String = {
+    val (namespace, name) = ExecutionTables.nameOf(uri)
+    RecordingLakekeeper.tableIdOf(sharedWarehouse, namespace, name)
+  }
 
   // --- open ---
 
@@ -203,6 +227,83 @@ class ExecutionCatalogAccessSpec extends AnyFlatSpec with Matchers with BeforeAn
     )
   }
 
+  it should "let the execution's user read the result and the state table of each result it reuses, and no other table of the execution that wrote them" in {
+    val lakekeeper = new RecordingLakekeeper()
+    val access = new ExecutionCatalogAccess(lakekeeper, rest = true, setup = () => ())
+    val (writer, reader) = (freshEid(), freshEid())
+    access.open(writer, None)
+    val (result, state) = portTablesOf(writer)
+    Seq(result, state).foreach(table)
+    // What else the writer keeps: its log, and the result of another port.
+    ExecutionLogStore.create(
+      ExecutionLogStore.logUri(WorkflowIdentity(9771), ExecutionIdentity(writer), None),
+      System.currentTimeMillis(),
+      30000L
+    )
+    table(portTablesOf(writer, "search")._1)
+
+    // Named twice, as by two ports that read it: granted once.
+    val token = access.open(reader, None, reused = Seq(result, result))
+
+    token shouldBe defined
+    val (namespace, resultName) = ExecutionTables.nameOf(result)
+    namespace shouldBe s"execution-$writer"
+    lakekeeper.calls.dropWhile(_ != UserDeleted(userOf(reader))) shouldBe Seq(
+      UserDeleted(userOf(reader)),
+      LookedUp(sharedWarehouse, s"execution-$reader"),
+      UserMade(userOf(reader), s"execution $reader"),
+      Granted(
+        RecordingLakekeeper.idOf(sharedWarehouse, s"execution-$reader"),
+        userOf(reader),
+        Seq("create", "modify", "select")
+      ),
+      TableLookedUp(sharedWarehouse, namespace, resultName),
+      TableGranted(sharedWarehouse, tableIdOf(result), userOf(reader), Seq("select")),
+      TableLookedUp(sharedWarehouse, namespace, ExecutionTables.nameOf(state)._2),
+      TableGranted(sharedWarehouse, tableIdOf(state), userOf(reader), Seq("select"))
+    )
+    lakekeeper.tableGrantsOf(userOf(reader)) shouldBe
+      Map(tableIdOf(result) -> Seq("select"), tableIdOf(state) -> Seq("select"))
+    // Nothing of the writer's namespace as a whole, and nothing for the writer's own user.
+    lakekeeper.calls
+      .collect { case granted: Granted if granted.user == userOf(reader) => granted }
+      .map(_.namespaceId) shouldBe Seq(
+      RecordingLakekeeper.idOf(sharedWarehouse, s"execution-$reader")
+    )
+    lakekeeper.tableGrantsOf(userOf(writer)) shouldBe empty
+  }
+
+  it should "fail when a table of a result the execution reuses is not there" in {
+    val lakekeeper = new RecordingLakekeeper()
+    val access = new ExecutionCatalogAccess(lakekeeper, rest = true, setup = () => ())
+    val (writer, reader) = (freshEid(), freshEid())
+    access.open(writer, None)
+    // The result is there, and the state of its port is not.
+    val (result, state) = portTablesOf(writer)
+    table(result)
+
+    val failure = intercept[IllegalStateException] {
+      access.open(reader, None, reused = Seq(result))
+    }
+
+    val (namespace, stateName) = ExecutionTables.nameOf(state)
+    failure.getMessage shouldBe s"Execution $reader reuses a result whose table " +
+      s"$namespace.$stateName of warehouse $sharedWarehouse is not there."
+    lakekeeper.tableGrantsOf(userOf(reader)).keySet shouldBe Set(tableIdOf(result))
+  }
+
+  it should "look no table up for the results an execution reuses on a catalog that is not a REST one" in {
+    val lakekeeper = new RecordingLakekeeper()
+    val access = new ExecutionCatalogAccess(lakekeeper, rest = false, setup = () => ())
+    val (writer, reader) = (freshEid(), freshEid())
+    access.open(writer, None)
+
+    access.open(reader, None, reused = Seq(table(portTablesOf(writer)._1))) shouldBe None
+
+    hasNamespace(reader) shouldBe true
+    lakekeeper.calls shouldBe empty
+  }
+
   it should "make only the namespace, and answer no token, on a catalog that is not a REST one" in {
     val lakekeeper = new RecordingLakekeeper()
     val eid = freshEid()
@@ -277,6 +378,44 @@ class ExecutionCatalogAccessSpec extends AnyFlatSpec with Matchers with BeforeAn
     )
     // Revoked while the namespace was still there: a unit can make no table while it empties.
     namespaceAtRevoke shouldBe Some(true)
+  }
+
+  it should "leave the tables it is to keep, alone in the namespace, with the execution's catalog user deleted" in {
+    Seq(true, false).foreach { rest =>
+      withClue(s"rest = $rest: ") {
+        val lakekeeper = new RecordingLakekeeper()
+        val access = new ExecutionCatalogAccess(lakekeeper, rest = rest, setup = () => ())
+        val eid = freshEid()
+        access.open(eid, None)
+        val (result, state) = portTablesOf(eid)
+        val log = ExecutionLogStore.logUri(WorkflowIdentity(9771), ExecutionIdentity(eid), None)
+        ExecutionLogStore.create(log, System.currentTimeMillis(), 30000L)
+        val (otherResult, otherState) = portTablesOf(eid, "search")
+        val others = Seq(log, table(otherResult), table(otherState))
+        Seq(result, state).foreach(table)
+
+        access.drop(eid, None, keep = Set(result, state))
+
+        hasNamespace(eid) shouldBe true
+        Seq(result, state).foreach(uri =>
+          withClue(s"$uri: ") { ExecutionTables.exists(uri) shouldBe true }
+        )
+        others.foreach(uri => withClue(s"$uri: ") { ExecutionTables.exists(uri) shouldBe false })
+        ExecutionTables.namespaceIsEmpty(eid, None) shouldBe false
+        // The namespace is not the catalog's to drop whole: its other tables went one by one.
+        lakekeeper.calls.collect { case dropped: NamespaceDropped => dropped } shouldBe empty
+        lakekeeper.calls.lastOption shouldBe Option.when(rest)(UserDeleted(userOf(eid)))
+
+        // Once the last of them is gone, the namespace goes when asked.
+        access.dropEmptied(eid, None) shouldBe false
+        hasNamespace(eid) shouldBe true
+        Seq(result, state).foreach(ExecutionTables.drop)
+        access.dropEmptied(eid, None) shouldBe true
+        hasNamespace(eid) shouldBe false
+        // One that is not there is dropped.
+        access.dropEmptied(eid, None) shouldBe true
+      }
+    }
   }
 
   it should "change nothing of an execution with no namespace, as often as asked" in {

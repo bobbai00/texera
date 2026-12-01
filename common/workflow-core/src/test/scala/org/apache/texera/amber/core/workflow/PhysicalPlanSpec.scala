@@ -276,6 +276,17 @@ class PhysicalPlanSpec extends AnyFlatSpec {
     assert(result.getOperator(op.id).outputPorts(PortIdentity(0))._3.toOption.contains(intSchema))
   }
 
+  // ----- loops -----
+
+  "PhysicalPlan.hasLoop" should "say whether an operator of the plan starts a loop, or is one of a loop's" in {
+    val chain = PhysicalPlan(Set(physicalOp("a"), physicalOp("b")), Set(link("a", "b")))
+    assert(!chain.hasLoop)
+    assert(!PhysicalPlan(Set.empty, Set.empty).hasLoop)
+
+    assert(chain.setOperator(physicalOp("b").withIsLoopStart(true)).hasLoop)
+    assert(chain.setOperator(physicalOp("b").withRequiresMaterializedExecution(true)).hasLoop)
+  }
+
   // ----- structural equality -----
 
   "PhysicalPlan" should "compare structurally" in {

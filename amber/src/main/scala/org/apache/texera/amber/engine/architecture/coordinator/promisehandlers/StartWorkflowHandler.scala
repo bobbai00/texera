@@ -26,10 +26,16 @@ import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
   EmptyRequest
 }
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.StartWorkflowResponse
-import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState.RUNNING
+import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState.{
+  COMPLETED,
+  RUNNING
+}
 
 /** start the workflow by starting the source workers
   * note that this SHOULD only be called once per workflow
+  *
+  * A workflow whose schedule skips every region, as each reads what an earlier execution saved,
+  * has completed by the time this answers: it starts no worker, so nothing is polled for it.
   *
   * possible sender: client
   */
@@ -44,9 +50,15 @@ trait StartWorkflowHandler {
       cp.workflowExecutionManager
         .advanceRegionExecutions(cp.actorService)
         .map(_ => {
-          cp.coordinatorTimerService.enableStatusUpdate()
-          cp.coordinatorTimerService.enableRuntimeStatisticsCollection()
-          StartWorkflowResponse(RUNNING)
+          val completed = cp.workflowExecution.isCompleted &&
+            !cp.workflowScheduler.hasPendingRegions &&
+            !cp.workflowExecutionManager.hasUnfinishedRegionManagers
+          if (completed) StartWorkflowResponse(COMPLETED)
+          else {
+            cp.coordinatorTimerService.enableStatusUpdate()
+            cp.coordinatorTimerService.enableRuntimeStatisticsCollection()
+            StartWorkflowResponse(RUNNING)
+          }
         })
     } else {
       StartWorkflowResponse(cp.workflowExecution.getState)

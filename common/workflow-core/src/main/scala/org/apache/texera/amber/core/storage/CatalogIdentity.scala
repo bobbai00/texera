@@ -34,7 +34,8 @@ import scala.collection.concurrent.TrieMap
   *    Service.
   *  - [[Executions]]: a request about an execution carries the token the execution was
   *    [[register]]ed with in this JVM, and any other request carries none. For the computing
-  *    unit's JVMs, its master and its workers, which hold no secret to make a token with.
+  *    unit's JVMs, its master and its workers, which hold no secret to make a token with. A
+  *    saved result another execution reads here is asked for as that execution ([[readAs]]).
   *
   * A JVM starts [[Anonymous]], and its main says which it is before its first catalog request.
   */
@@ -52,6 +53,9 @@ object CatalogIdentity {
 
   private val tokens = TrieMap.empty[Long, String]
 
+  // For an execution whose saved results another one reads in this JVM, the reader.
+  private val readers = TrieMap.empty[Long, Long]
+
   def use(mode: Mode): Unit = current = mode
 
   def mode: Mode = current
@@ -66,6 +70,25 @@ object CatalogIdentity {
 
   /** The token execution `eid` was registered with in this JVM. */
   def registered(eid: Long): Option[String] = tokens.get(eid)
+
+  /**
+    * Has this JVM ask for the results execution `source` saved as execution `reader`, which
+    * reads them ([[readerOf]]): the catalog lets the reader read those tables, whatever became
+    * of the token `source` wrote them with. Only its results: what else is asked about
+    * `source`, such as what its record still writes, is asked as `source`. A later reader takes
+    * the place of an earlier one.
+    */
+  def readAs(source: Long, reader: Long): Unit = readers.put(source, reader)
+
+  /** The executions whose saved results execution `reader` reads in this JVM ([[readAs]]). */
+  def readBy(reader: Long): Set[Long] =
+    readers.iterator.collect { case (source, `reader`) => source }.toSet
+
+  /**
+    * The execution this JVM asks for a result of execution `source` as: the one that reads the
+    * results `source` saved ([[readAs]]), or `source` itself.
+    */
+  def readerOf(source: Long): Long = readers.getOrElse(source, source)
 
   /** What a catalog request about execution `eid` (None: about no execution) carries. */
   def tokenFor(eid: Option[Long]): Option[String] =

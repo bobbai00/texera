@@ -474,6 +474,25 @@ class ResultResourceSpec
     getJson(owner, resultsPath(eid)).size shouldBe 0
   }
 
+  "A result an execution reuses" should "be listed for it, and read from the table of the execution that wrote it" in {
+    // The first execution stored the result; the second keeps it without a copy: its row names
+    // the same table, in the first one's namespace, as the Dashboard service records it.
+    val writer = insertExecution(owner)
+    val saved = storeResult(writer, data = rows.take(7))
+    val reader = insertExecution(owner)
+    insertRow(reader, globalPort("op"), saved.toString, count = 7L)
+    VFSURIFactory.decodeURI(saved).executionId.id shouldBe writer.longValue()
+
+    getJson(owner, resultsPath(reader)) shouldBe mapper.readTree(
+      """[{"operatorId":"op","portIndex":0,"outputMode":"SET_SNAPSHOT","rowCount":7}]"""
+    )
+    val page = getJson(owner, pagesPath(reader))
+    page.get("rowCount").asLong shouldBe 7
+    page.get("table").size shouldBe 7
+    page shouldBe getJson(owner, pagesPath(writer))
+    get(owner, statisticsPath(reader)).getStatus shouldBe 200
+  }
+
   "GET a page" should "return the requested rows with the schema and the full row count" in {
     val eid = insertExecution(owner)
     storeResult(eid)

@@ -44,8 +44,11 @@ object ExecutionStart {
     * Reads `plan`, the plan a request to start an execution carries, and checks it. It must be a
     * plan this unit reads, which names its execution and its workflow; writing into the default
     * warehouse or one of the user's own ([[UserWarehouse]]), which this deployment serves;
-    * replaying and writing replay logs only where this unit keeps them; and with none of the
-    * links its operators read files through expired by `nowMs`.
+    * replaying and writing replay logs only where this unit keeps them; with none of the
+    * links its operators read files through expired by `nowMs`; and reading saved results only
+    * where an earlier execution of its workflow stored them in its warehouse, which the plan's
+    * reader checks ([[PhysicalPlanCodec.decode]]), and only as a plan with no loop that neither
+    * replays nor writes a replay log.
     *
     * @param uid           the user who asks to start the execution
     * @param replayLogRoot what executions' replay logs are resolved against on this unit; None
@@ -74,6 +77,7 @@ object ExecutionStart {
       } else {
         misplacedReplayLog(executionPlan, replayLogRoot)
           .orElse(expiredLinks(executionPlan, nowMs))
+          .orElse(savedResultsNotToRead(executionPlan))
           .toLeft(executionPlan)
       }
     }
@@ -99,6 +103,26 @@ object ExecutionStart {
       .map { expiry =>
         s"The plan's input links expired at ${Instant.ofEpochMilli(expiry)}. Run the workflow again."
       }
+
+  /**
+    * Why `plan` may not read the saved results it names in place of computing them. A plan with
+    * a loop executes regions more than once, each time writing the ports it stores again, so
+    * none of its operators can be left out. A plan that replays must do what the log it replays
+    * recorded, and one that writes a replay log must be one a later execution can replay: both
+    * compute every result.
+    */
+  private def savedResultsNotToRead(plan: ExecutionPlan): Option[String] = {
+    val why =
+      if (plan.context.matchedResults.isEmpty) None
+      else if (plan.plan.hasLoop) Some("has a loop")
+      else if (plan.replay.isDefined) Some("replays a log")
+      else if (plan.replayLog.isDefined) Some("writes a replay log")
+      else None
+    why.map(reason =>
+      s"The plan reads the saved results of earlier executions, and $reason: such an " +
+        "execution computes every result itself."
+    )
+  }
 
   /**
     * Why `plan` may not replay, or write, a replay log it names, on a unit whose replay logs are

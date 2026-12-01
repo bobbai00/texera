@@ -220,4 +220,43 @@ class DefaultCostEstimatorSpec extends AnyFlatSpec with Matchers {
     costOf(workflow, keywordRegion) shouldBe 0.75
     searchResult.cost shouldBe 2.5 + 0.75
   }
+
+  /** A resource allocator of `workflow`'s own, as each sub-plan of a schedule search has one. */
+  private def allocatorOf(workflow: Workflow): DefaultResourceAllocator =
+    new DefaultResourceAllocator(
+      workflow.physicalPlan,
+      new ExecutionClusterInfo(),
+      workflow.context.workflowSettings
+    )
+
+  "DefaultCostEstimator.withResourceAllocator" should "estimate with the same cost hints, through the allocator it is given" in {
+    val workflow = csvToKeyword(contextWith(hints(csvId -> 0.25, keywordId -> 0.75)))
+    val costEstimator =
+      new DefaultCostEstimator(workflow.context, allocatorOf(workflow), COORDINATOR)
+    val secondAllocator = allocatorOf(workflow)
+
+    val scopedEstimator = costEstimator.withResourceAllocator(secondAllocator)
+
+    assert(scopedEstimator.resourceAllocator eq secondAllocator)
+    val region = regionOf(workflow, workflow.physicalPlan.operators)
+    scopedEstimator.allocateResourcesAndEstimateCost(region, 1)._2 shouldBe 0.75
+    costEstimator.allocateResourcesAndEstimateCost(region, 1)._2 shouldBe 0.75
+  }
+
+  it should "go on counting stored ports when the run has no cost hints" in {
+    val workflow = csvToKeyword(contextWith(None))
+    val ops = workflow.physicalPlan.operators
+    val costEstimator =
+      new DefaultCostEstimator(workflow.context, allocatorOf(workflow), COORDINATOR)
+
+    val scopedEstimator = costEstimator.withResourceAllocator(allocatorOf(workflow))
+
+    scopedEstimator.allocateResourcesAndEstimateCost(regionOf(workflow, ops), 1)._2 shouldBe 0.0
+    scopedEstimator
+      .allocateResourcesAndEstimateCost(
+        regionOf(workflow, ops, storedPorts = outputPortsOf(ops)),
+        1
+      )
+      ._2 shouldBe 2.0
+  }
 }

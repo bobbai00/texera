@@ -177,6 +177,13 @@ class WorkflowExecutionManager(
           .toSeq
       )
       .unit
+      .flatMap { _ =>
+        // Regions the schedule skips are completed as they are handed over, and have no worker
+        // whose report would advance the execution: the next regions are started from here.
+        if (nextRegions.forall(region => regionExecutionManagers(region.id).isCompleted)) {
+          advanceRegionExecutions(actorService)
+        } else Future.Unit
+      }
   }
 
   def getRegionOfLink(link: PhysicalLink): Region = {

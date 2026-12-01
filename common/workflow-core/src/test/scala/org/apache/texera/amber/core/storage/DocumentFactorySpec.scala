@@ -428,4 +428,39 @@ class DocumentFactorySpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
     }
     thrown.getMessage should include("dropping the table")
   }
+
+  "askedAs" should "ask for a saved result another execution reads as that execution, and for every other table as the execution it is of" in {
+    val port =
+      GlobalPortIdentity(PhysicalOpIdentity(OperatorIdentity("scan"), "main"), PortIdentity())
+    // Executions no other spec of this JVM names.
+    val (wid, writer, reader) = (WorkflowIdentity(15), ExecutionIdentity(770001), 770002L)
+    Seq(None, Some("user-7-1")).foreach { warehouse =>
+      val base = VFSURIFactory.createPortBaseURI(wid, writer, port, warehouse)
+      val (result, state) = (VFSURIFactory.resultURI(base), VFSURIFactory.stateURI(base))
+      val record = Seq(
+        VFSURIFactory.createExecutionLogURI(wid, writer, warehouse),
+        VFSURIFactory.createRuntimeStatisticsURI(wid, writer, warehouse),
+        VFSURIFactory.createConsoleMessagesURI(wid, writer, warehouse)
+      )
+      withClue(s"in warehouse $warehouse: ") {
+        // Read by nobody: each table is asked for as the execution that made it.
+        (Seq(result, state) ++ record).map(DocumentFactory.askedAs).distinct shouldBe
+          Seq(writer.id)
+
+        CatalogIdentity.readAs(writer.id, reader)
+        try {
+          // The result and the state of its port, which the reader may read.
+          Seq(result, state).map(DocumentFactory.askedAs) shouldBe Seq(reader, reader)
+          // Its record, which it may still be writing, is asked for as itself.
+          record.map(DocumentFactory.askedAs).distinct shouldBe Seq(writer.id)
+          // And what the reader makes itself, as the reader.
+          DocumentFactory.askedAs(
+            VFSURIFactory.resultURI(
+              VFSURIFactory.createPortBaseURI(wid, ExecutionIdentity(reader), port, warehouse)
+            )
+          ) shouldBe reader
+        } finally CatalogIdentity.readAs(writer.id, writer.id)
+      }
+    }
+  }
 }
