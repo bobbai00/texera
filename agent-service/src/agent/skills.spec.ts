@@ -167,7 +167,7 @@ describe("the skills that ship with the service", () => {
     expect(text).toContain("what was adapted");
   });
 
-  test("say how to take feedback on one operator: that one only, its lineage kept, executed again, said briefly", () => {
+  test("say how to take feedback on one operator: that one and only what feeds it, its lineage kept, executed again, said briefly", () => {
     const feedback = skills.find(skill => skill.name === "operator-feedback")!;
     // A message about an operator can come to any agent in a chat, whatever tools it has.
     expect(feedback.requires).toEqual([]);
@@ -177,7 +177,9 @@ describe("the skills that ship with the service", () => {
     expect(text).toContain("Give `derivedFrom` only when the change replaces the code the operator came from");
     expect(text).toContain("`modify_operator` executes the operator again. Read its result");
     expect(text).toContain("Say in a sentence or two what changed");
-    expect(text).toContain("change nothing yet: say which operator would change and why, and ask whether to change it");
+    expect(text).toContain("When what was asked needs an operator that feeds this one to change as well");
+    expect(text).toContain("then say which other operator changed and why");
+    expect(text).toContain("Never change an operator that comes after this one, or one that does not lead to it.");
   });
 
   test("ship in the service's image: its Dockerfile copies the directory they are in, and nothing leaves them out", () => {

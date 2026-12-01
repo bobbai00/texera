@@ -400,6 +400,29 @@ account).
     Agent Service; an unchanged execution took 0.5 s instead of 5.5 s; each step the agent added reused the step
     before it.
 
+## External Resources, Model Pages And Feedback On An Operator
+
+On branch `t20/catalog`, December 1, 2026. The design is in the same design page, under "External Resources, Model
+Pages And Operator Feedback".
+
+1. A model has the React app's own page, the dataset's: datasets and models share one page for their versions,
+   files, previews, new versions, sharing and deleting. Nothing of a model opens the Angular app.
+2. A new kind, `external-resource`: a public GitHub repository that Texera refers to at one commit. The catalog adds
+   one by its address (GitHub's API; `GITHUB_TOKEN`, when set, raises its rate limit), keeps its files' list in
+   `external_resource`, and reads a file at the pinned commit (raw files, up to 256 KiB). Its routes are in the
+   contract; `add_external_resource`, `list_external_resource_files` and `read_external_resource_file` are tools of
+   the Texera MCP Server, which the agent has. `sql/updates/56.sql` brings an existing database there.
+3. An operator may carry `derivedFrom` beside its settings: the external resource, the commit, the file and the
+   function it was made from. The agent sets it with `add_operator` and `modify_operator` (the service fills in the
+   name and commit from the catalog); the engine never sees it; the canvas draws it as a chip above the operator,
+   which opens the repository's page on the file, at the function.
+4. "Ask the agent about this" on an operator's menu puts the operator above the chat's box; the message is sent with
+   it as a reference, and the agent changes that operator, and an operator that feeds it only when the change needs
+   it (skill `operator-feedback`). Skill `repositories` says how to turn a repository into a workflow.
+5. The use case is Part 3 of `bin/texera-2-0/examples/brain-imaging/README.md`; the Playwright project
+   `external-resource-demo` plays it with a real model. On the local cluster (`bin/texera-2-0/k8s/local/up.sh`),
+   with `E2E_GATEWAY=http://127.0.0.1:18280 E2E_UNIT=kubernetes`, it passes in about 2.6 minutes.
+
 ## Kubernetes And AWS
 
 Until November 30, 2026, only the Docker Compose test stack ran everything of this branch. It now runs on

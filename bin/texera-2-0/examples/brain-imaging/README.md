@@ -134,6 +134,24 @@ The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set.
    agent's last one may stop before the chart, at the numbers it reads for its answer.
 10. Alice adds an operator from the menu: it appears on Bob's canvas at once.
 
+### Part 3: a repository as a workflow (Bob)
+
+11. In a new chat, Bob asks: *"Turn https://github.com/brainglobe/brainglobe-utils into a workflow: use its summary of
+    cells by brain region on Mouse-brain-spots, with the region volumes in Brain-regions."* The agent adds the
+    repository as an external resource, pinned at its current commit (its card shows in the chat), reads
+    `brainglobe_utils/brainmapper/analysis.py`, and builds the workflow: a count of the cells by region and side
+    (`count_points_per_brain_region`), the two sides on one row with a total (`combine_df_hemispheres`), and the
+    cells per mm³ with the regions' volumes (`calculate_densities`). It says what it adapted: the repository
+    divides each side by that side's own volume, which the demo's regions do not have.
+12. On the canvas, a chip of brainglobe-utils stands above each operator made of its code, with the file and the
+    function. A click opens the repository's page on that file, at the function, at the commit Texera refers to.
+13. Bob right-clicks the operator that computes the densities and chooses **Ask the agent about this**, and says:
+    *"Also give each side's density, taking half of the region's volume for each side."* The agent changes that
+    operator, executes it again and says what changed. It changes an operator before it only when the change needs
+    it, and then says which; it never changes one after it.
+
+A model's page, opened from **Models** or from a chip, is the React app's own: its versions, files and README.
+
 ### More to try
 
 In the start page's chat, press the paperclip and choose `~/texera-brain-imaging/uploads/another_brain_spots.csv`:

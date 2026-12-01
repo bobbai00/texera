@@ -18,7 +18,7 @@
 -->
 ---
 name: operator-feedback
-description: Change one operator when a message is about it - doing what the person asked and nothing else, keeping what it was derived from, executing it again, and saying in a sentence or two what changed.
+description: Change an operator when a message is about it - doing what the person asked and nothing else, changing an operator that feeds it only when it must, keeping what it was derived from, executing it again, and saying in a sentence or two what changed.
 ---
 
 # Feedback on an operator
@@ -31,4 +31,4 @@ A person may pick an operator on the canvas and write about it, such as "Also gi
 4. `modify_operator` executes the operator again. Read its result, and check that the change is there, such as a new column with plausible values. When the execution fails, fix the same operator.
 5. Say in a sentence or two what changed, with a number from the result.
 
-When what was asked needs another operator to change as well, such as a column this operator does not get from its input, change nothing yet: say which operator would change and why, and ask whether to change it.
+When what was asked needs an operator that feeds this one to change as well, such as a column this operator does not get from its input, change that one too, and only in what this one needs from it; then say which other operator changed and why. Never change an operator that comes after this one, or one that does not lead to it.

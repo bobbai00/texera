@@ -29,7 +29,8 @@ import { expect, signedIn, test } from "../support/fixtures.ts";
 // commit, which its card in the chat shows, starts a workflow, and the page moves to it. Operators it made of the
 // repository's functions carry chips of where they came from: a chip opens the repository's page on that file, at
 // that commit. Back in the editor, Bob asks the agent about the operator that computes the densities, from the
-// canvas's menu, and the agent changes that operator's code, and no other's, which keeps its chip.
+// canvas's menu, and the agent changes that operator, which keeps its chip, and an operator before it only when the
+// change needs it, never one after it.
 //
 // It needs the lab's demo, which examples/brain-imaging/load.py loads as bob, with the regions' volumes in
 // Brain-regions, a model to ask, ANTHROPIC_API_KEY, where the stack starts and where the tests run, and GitHub, which
@@ -63,6 +64,25 @@ const fromModule = (operator: Operator): Derivation[] =>
 /** The name an operator goes by on the canvas: the one the agent gave it. */
 const nameOf = (operator: Operator) => operator.customDisplayName ?? operator.operatorType;
 
+/** The operators of a workflow that lead to one, through its links: those whose results reach it. */
+function before(id: string, content: WorkflowContent): Set<string> {
+  const previous = new Map<string, string[]>();
+  for (const link of content.links as { source: { operatorID: string }; target: { operatorID: string } }[]) {
+    previous.set(link.target.operatorID, [...(previous.get(link.target.operatorID) ?? []), link.source.operatorID]);
+  }
+  const seen = new Set<string>();
+  const visit = (at: string) => {
+    for (const each of previous.get(at) ?? []) {
+      if (!seen.has(each)) {
+        seen.add(each);
+        visit(each);
+      }
+    }
+  };
+  visit(id);
+  return seen;
+}
+
 /**
  * Of some operators of a workflow, the one furthest along the flow: none of the others is after it. A function of the
  * repository may be built of several operators, such as a join that brings in what it reads and the step that computes
@@ -86,7 +106,7 @@ function lastOf(operators: Operator[], content: WorkflowContent): Operator | und
   return operators.find(operator => ![...after(operator.operatorID)].some(id => ids.has(id)));
 }
 
-test("a repository turned into a workflow: the agent adds it, operators made of its functions say so on the canvas, and feedback on one changes that one alone", async ({
+test("a repository turned into a workflow: the agent adds it, operators made of its functions say so on the canvas, and feedback on one changes that one and what feeds it", async ({
   browser,
   playwright,
   baseURL,
@@ -183,16 +203,23 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     await chat.answered();
     await chat.answerQuestion(/unit/i);
 
-    // That operator's settings changed, its code or its formulas, whichever it has, and no other operator's did; it still
-    // says what it was made from, on the canvas too.
+    // That operator's settings changed, its code or its formulas, whichever it has, and it still says what it was made
+    // from, on the canvas too.
     const after = await asBob.workflowContent(workflow);
     const now = after.operators.find(operator => operator.operatorID === densities!.operatorID);
     expect(now, "the operator that was asked about is still there").toBeDefined();
     expect(now!.operatorProperties, `${name} changed`).not.toEqual(densities!.operatorProperties);
     expect(fromModule(now!)).toEqual(fromModule(densities!));
-    for (const before of built.operators.filter(operator => operator.operatorID !== densities!.operatorID)) {
-      const still = after.operators.find(operator => operator.operatorID === before.operatorID);
-      expect(still?.operatorProperties, `${nameOf(before)} is as it was`).toEqual(before.operatorProperties);
+    // Any other operator that changed feeds that one, and changed only to give it what it needs: nothing after it, or
+    // off the way to it, changed.
+    const feeding = before(densities!.operatorID, after);
+    for (const was of built.operators.filter(operator => operator.operatorID !== densities!.operatorID)) {
+      const is = after.operators.find(operator => operator.operatorID === was.operatorID);
+      if (JSON.stringify(is?.operatorProperties) === JSON.stringify(was.operatorProperties)) continue;
+      expect(
+        feeding.has(was.operatorID),
+        `${nameOf(was)}, which does not feed ${name}, changed: ${JSON.stringify(was.operatorProperties)} -> ${JSON.stringify(is?.operatorProperties)}`
+      ).toBe(true);
     }
     await editor.showAll();
     await expect(editor.madeFrom(repository).filter({ hasText: "calculate_densities" })).toBeVisible();
