@@ -17,8 +17,9 @@
  * under the License.
  */
 
-// The hub (HubResource.scala, DashboardResource.publicSearch), making resources public (WorkflowResource.scala,
-// DatasetResource.scala, ModelResource.scala), and copying a public workflow (WorkflowResource.cloneWorkflow).
+// The hub (HubResource.scala, DashboardResource.publicSearch), and copying a public workflow
+// (WorkflowResource.cloneWorkflow). A resource is made public or private through the catalog (./catalog), as every
+// kind is.
 
 import { http, HttpResponse } from "msw/http";
 import { errorResponse, privilegeOf } from "./access";
@@ -44,16 +45,6 @@ export function hubHandlers(db: MockDb) {
     const user = signedInUser(db, request);
     return user instanceof Response ? undefined : user;
   };
-  const toggled = (type: HubType) =>
-    http.post<{ id: string }>(`/api/${type}/:id/update/publicity`, ({ request, params }) => {
-      const user = signedInUser(db, request);
-      if (user instanceof Response) return user;
-      const resource = resourceOf(type, Number(params.id));
-      if (!resource || privilegeOf(resource, user.uid) !== "WRITE") return errorResponse(403, "No access.");
-      resource.isPublic = !resource.isPublic;
-      return new HttpResponse(null, { status: 200 });
-    });
-
   return [
     // GET /dashboard/publicSearch?resourceType=&query=&orderBy=&start=&count=&owner=… -> everyone's public resources
     // of the type, searched as the user's own are. It searches as no one, whoever asks: the public ones alone, whatever
@@ -123,7 +114,7 @@ export function hubHandlers(db: MockDb) {
       if (user instanceof Response) return user;
       const original = db.workflows.find(each => each.wid === Number(params.wid));
       const resource = original && resourceOf("workflow", original.wid);
-      if (!original || !resource || (!resource.isPublic && privilegeOf(resource, user.uid) === "NONE")) {
+      if (!original || !resource || (!resource.isPublic && privilegeOf(db, resource, user.uid) === "NONE")) {
         return errorResponse(403, "No sufficient access privilege.");
       }
       db.clones.push(original.wid);
@@ -134,20 +125,5 @@ export function hubHandlers(db: MockDb) {
       });
       return HttpResponse.json(copy.wid);
     }),
-
-    // PUT /workflow/public/{wid} and /workflow/private/{wid}, by someone who may change the workflow.
-    http.put<{ visibility: string; wid: string }>("/api/workflow/:visibility/:wid", ({ request, params }) => {
-      if (params.visibility !== "public" && params.visibility !== "private") return undefined;
-      const user = signedInUser(db, request);
-      if (user instanceof Response) return user;
-      const resource = resourceOf("workflow", Number(params.wid));
-      if (!resource || privilegeOf(resource, user.uid) !== "WRITE") return errorResponse(403, "No access.");
-      resource.isPublic = params.visibility === "public";
-      return new HttpResponse(null, { status: 204 });
-    }),
-
-    // POST /dataset/{did}/update/publicity and /model/{mid}/update/publicity turn its publicity over.
-    toggled("dataset"),
-    toggled("model"),
   ];
 }

@@ -21,21 +21,23 @@ import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
 import { expect, fn, screen, within } from "storybook/test";
 import { Button } from "@/components/ui/button";
-import { ownerQuery, type SharedWith, sharedWithQuery, visibilityQuery } from "./api";
+import type { ResourceRef } from "@/lib/resource";
+import { accessQuery, type ResourceAccess } from "./api";
 import { ShareDialog } from "./share-dialog";
 
-const iris = { kind: "dataset", id: 12, name: "iris" } as const;
+const iris = { kind: "dataset", id: 12, name: "iris", access: "owner" } as const;
+const chat = { kind: "conversation", id: 57, name: "How many neurons are there?", access: "owner" } as const;
 
-/**
- * Puts the owner, the people and whether the dataset is public, which the dialog loads, in the story's cache, so the
- * story calls no server.
- */
-function withAccess(owner: string, people: SharedWith[]): Decorator {
+/** Puts who may reach a resource, which the dialog loads, in the story's cache, so the story calls no server. */
+function withAccess(resource: ResourceRef, access: Partial<ResourceAccess>): Decorator {
   return Story => {
     const queryClient = useQueryClient();
-    queryClient.setQueryData(ownerQuery(iris).queryKey, owner);
-    queryClient.setQueryData(sharedWithQuery(iris).queryKey, people);
-    queryClient.setQueryData(visibilityQuery(iris).queryKey, false);
+    queryClient.setQueryData(accessQuery(resource).queryKey, {
+      owner: "texera",
+      isPublic: false,
+      people: [],
+      ...access,
+    });
     return <Story />;
   };
 }
@@ -64,10 +66,12 @@ type Story = StoryObj<typeof meta>;
 
 export const SharedWithTwoPeople: Story = {
   decorators: [
-    withAccess("texera", [
-      { email: "ada@example.com", name: "ada", access: "view" },
-      { email: "grace@example.com", name: "grace", access: "edit" },
-    ]),
+    withAccess(iris, {
+      people: [
+        { uid: 4, email: "ada@example.com", name: "ada", access: "view" },
+        { uid: 5, email: "grace@example.com", name: "grace", access: "edit" },
+      ],
+    }),
   ],
   play: async () => {
     await expect(await peopleWithAccess()).toEqual([
@@ -79,8 +83,37 @@ export const SharedWithTwoPeople: Story = {
 };
 
 export const SharedWithNoOne: Story = {
-  decorators: [withAccess("texera", [])],
+  decorators: [withAccess(iris, {})],
   play: async () => {
     await expect(await peopleWithAccess()).toEqual(["texera Owner"]);
+  },
+};
+
+/** A chat's dialog says what the chat made, which goes to whoever the chat is shared with. A chat is never public. */
+export const AChatThatMadeAWorkflow: Story = {
+  args: { resource: chat },
+  decorators: [
+    withAccess(chat, {
+      people: [{ uid: 4, email: "alice@example.com", name: "Alice Liddell", access: "edit" }],
+      follows: [{ kind: "workflow", id: 61, name: "Neuron count" }],
+    }),
+  ],
+  play: async () => {
+    const dialog = await screen.findByRole("dialog");
+    await expect(dialog).toHaveTextContent("Also shared: the workflow Neuron count.");
+    await expect(within(dialog).queryByRole("checkbox", { name: "Public" })).not.toBeInTheDocument();
+  },
+};
+
+/** The dialog of something a chat made names the chat whose people have it too. */
+export const MadeInAChat: Story = {
+  args: { resource: { kind: "workflow", id: 61, name: "Neuron count", access: "owner" } },
+  decorators: [
+    withAccess({ kind: "workflow", id: 61 }, { through: { kind: "conversation", id: chat.id, name: chat.name } }),
+  ],
+  play: async () => {
+    await expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "This workflow is also shared with everyone the chat How many neurons are there? is shared with."
+    );
   },
 };

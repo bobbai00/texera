@@ -38,11 +38,11 @@ describe("the settings of the deployment", () => {
 
     await screen.findByRole("heading", { name: "Datasets" });
     expect(navigationLinks()).toEqual([
-      "Chat",
       "Workflows",
       "Datasets",
       "Computing units",
       "Environments",
+      "New chat",
       "Public workflows",
       "Public datasets",
       "Public models",
@@ -56,6 +56,7 @@ describe("the settings of the deployment", () => {
 
     await screen.findByRole("heading", { name: "Datasets" });
     expect(screen.queryByRole("list", { name: "Your work" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Chats" })).not.toBeInTheDocument();
   });
 
   it("switches an area off for everyone, and the navigation follows", async () => {

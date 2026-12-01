@@ -23,6 +23,7 @@ import { formatDate } from "@/lib/format";
 import type { Resource } from "@/lib/resource";
 import { resourceKinds } from "./kinds";
 import { AccessBadge, VisibilityBadge } from "./resource-badges";
+import { ResourceOrigin } from "./resource-origin";
 
 export interface ResourcePageHeaderProps {
   resource: Resource;
@@ -32,7 +33,8 @@ export interface ResourcePageHeaderProps {
 
 /**
  * The top of a resource's own page, the same for every kind: the list it belongs to, its name and description,
- * whether it is public, what the signed-in user may do with it, its owner, and when it was made.
+ * whether it is public, what the signed-in user may do with it, its owner, when it was made, and the chat it was made
+ * in, if it was made in one.
  */
 export function ResourcePageHeader({ resource, actions }: ResourcePageHeaderProps) {
   const kind = resourceKinds[resource.kind];
@@ -47,7 +49,13 @@ export function ResourcePageHeader({ resource, actions }: ResourcePageHeaderProp
         </>
       }
       description={resource.description}
-      meta={`Owner: ${resource.owner} · Created ${formatDate(resource.createdAt)}`}
+      meta={
+        <>
+          Owner: {resource.owner} · Created {formatDate(resource.createdAt)}
+          {(resource.createdIn ?? resource.sharedThrough) && " · "}
+          <ResourceOrigin resource={resource} />
+        </>
+      }
       actions={actions}
     />
   );

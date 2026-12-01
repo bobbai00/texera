@@ -17,18 +17,23 @@
  * under the License.
  */
 
-// What every kind of resource has in common. Workflows, datasets, models and computing units are each owned by
-// one user, shared with others at an access level, and listed, opened, shared and deleted in the same way. A
-// feature's api.ts turns the backend's answer for its kind into this shape, so the shared components in
+// What every kind of resource has in common. Workflows, datasets, models, computing units and chats with the agent
+// are each owned by one user, shared with others at an access level, and listed, opened, shared and deleted in the
+// same way. A feature's api.ts turns the backend's answer for its kind into this shape, so the shared components in
 // components/resource/ never read a kind's own field names.
 
-/** The kinds of resources, named as the backend's access endpoints name them. */
-export type ResourceKind = "workflow" | "dataset" | "model" | "computing-unit";
+/** The kinds of resources, named as the Texera API names them (api/). A chat with the agent is a "conversation". */
+export type ResourceKind = "workflow" | "dataset" | "model" | "computing-unit" | "conversation";
 
-/** A resource by its kind and id: all the backend needs to find it. */
+/** A resource by its kind and id: all the backend needs to find it. One sequence numbers the ids of every kind. */
 export interface ResourceRef {
   kind: ResourceKind;
   id: number;
+}
+
+/** A resource by its kind, its id and its name: enough to name it and to link to it. */
+export interface NamedResourceRef extends ResourceRef {
+  name: string;
 }
 
 /** What the signed-in user may do with a resource. Each level includes the ones before it. */
@@ -47,13 +52,20 @@ export const accessLabels: Record<AccessLevel, string> = {
 export interface Resource extends ResourceRef {
   name: string;
   description: string;
-  /** Who owns it, as the backend names them: by name for a workflow, by email for a dataset or a model. */
+  /** Who owns it, as the backend names them: by name for a workflow or a chat, by email for a dataset or a model. */
   owner: string;
   /** Whether anyone signed in may view it. Undefined where the backend does not say, as for a workflow in a list. */
   isPublic?: boolean;
   /** In epoch milliseconds. */
   createdAt: number;
   access: AccessLevel;
+  /** The chat that made it, for a resource made in one. */
+  createdIn?: NamedResourceRef;
+  /**
+   * The chat through which the resource reached the user, when that is how it did: it was made in that chat, and the
+   * chat is shared with them. Whoever takes the chat back takes the resource back with it.
+   */
+  sharedThrough?: NamedResourceRef;
 }
 
 /** A saved state of a resource that can be opened again. */
@@ -84,11 +96,26 @@ export function toAccessLevel(answer: {
   return "none";
 }
 
-/** What a user can do with a resource, and the least access level each takes. The backend enforces the same. */
+/** The access levels as the Texera API names them (api/), each as the app's own level. */
+const apiLevels = { NONE: "none", READ: "view", WRITE: "edit", OWN: "owner" } as const satisfies Record<
+  string,
+  AccessLevel
+>;
+
+/** The app's access level for the level the Texera API says the user has on a resource. */
+export function accessLevelOf(level: keyof typeof apiLevels): AccessLevel {
+  return apiLevels[level];
+}
+
+/**
+ * What a user can do with a resource, and the least access level each takes. The backend enforces the same: whether
+ * a resource is public is its owner's alone to say, as deleting it is.
+ */
 const requiredAccess = {
   view: "view",
   edit: "edit",
   share: "edit",
+  publish: "owner",
   delete: "owner",
 } as const satisfies Record<string, AccessLevel>;
 
@@ -97,4 +124,9 @@ export type ResourceAction = keyof typeof requiredAccess;
 /** Whether the signed-in user may do this with the resource. Every button that acts on a resource asks here. */
 export function can(resource: Pick<Resource, "access">, action: ResourceAction): boolean {
   return accessLevels.indexOf(resource.access) >= accessLevels.indexOf(requiredAccess[action]);
+}
+
+/** Whether the resource is the signed-in user's own, and not one that reached them from someone else. */
+export function isOwn(resource: Pick<Resource, "access">): boolean {
+  return accessLevels.indexOf(resource.access) >= accessLevels.indexOf("owner");
 }

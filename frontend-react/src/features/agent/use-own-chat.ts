@@ -17,17 +17,24 @@
  * under the License.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { chatModelsQuery, createChat, ownChatsKey } from "./api";
+import type { Resource } from "@/lib/resource";
+import { type Chat, chatListQuery, chatListsKey, chatModelsQuery, chatResource, chatsIn, createChat } from "./api";
 import type { ChatInfo, ResourceReference } from "./protocol";
 import { type Turn, turnsOf } from "./turns";
 import { useLiveChat } from "./use-live-chat";
 
-/** A chat of the user's own, as the start page has it open. */
+/** A chat that the start page has open. */
 export interface OwnChat {
-  /** The chat as the service last told it: none before the first message. */
+  /** The chat as its socket last told it: none before the first message, or until the service has told it. */
   chat: ChatInfo | undefined;
+  /**
+   * The chat as the resource it is: its name, its owner and what the user may do with it. The catalog says these,
+   * so they are as the list of chats holds them, which a rename or a change of who the chat is shared with reaches
+   * first; while the list has no such chat, they are as the socket told them when it opened.
+   */
+  resource: Resource | undefined;
   /** The models the deployment offers, and the one a new chat's agent thinks with. */
   models: string[];
   model: string | undefined;
@@ -37,6 +44,8 @@ export interface OwnChat {
   working: boolean;
   /** Whether what is said reaches the service: there is no chat yet, or its socket is open. */
   connected: boolean;
+  /** Whether the service refused the chat's socket, as for a chat that is not there for this person. */
+  refused: boolean;
   /** Says something in the chat, with what was picked to go with it. The first message starts the chat. */
   say: (content: string, references: ResourceReference[]) => void;
   stop: () => void;
@@ -45,18 +54,19 @@ export interface OwnChat {
 }
 
 /**
- * The chat of the user's own that the start page has open: the one of this id, or, with none, the one their next
- * message starts, which `onStarted` is told of, for the page to name it in its address from then on. Such a chat has
- * no workflow until its agent starts one.
+ * The chat that the start page has open: the one of this id, the user's own or one shared with them, or, with none,
+ * the one their next message starts, which `onStarted` is told of, for the page to name it in its address from then
+ * on. A chat started here has no workflow until its agent starts one.
  */
-export function useOwnChat(chatId: string | undefined, onStarted: (chatId: string) => void): OwnChat {
+export function useOwnChat(chatId: number | undefined, onStarted: (chatId: number) => void): OwnChat {
   const queryClient = useQueryClient();
   const { data: models = [] } = useQuery(chatModelsQuery());
+  const { data: lists } = useInfiniteQuery(chatListQuery());
   const [chosenModel, chooseModel] = useState<string>();
   const model = chosenModel ?? models.at(0);
   const { snapshot, client, sayFirst } = useLiveChat(chatId);
 
-  const start = useMutation<ChatInfo, Error, { content: string; references: ResourceReference[] }>({
+  const start = useMutation<Chat, Error, { content: string; references: ResourceReference[] }>({
     mutationFn: async () => {
       const thinksWith = chosenModel ?? (await queryClient.fetchQuery(chatModelsQuery())).at(0);
       if (thinksWith === undefined) throw new Error("This deployment offers the agent no model.");
@@ -64,21 +74,24 @@ export function useOwnChat(chatId: string | undefined, onStarted: (chatId: strin
     },
     onSuccess: (chat, { content, references }) => {
       sayFirst(chat.id, content, references);
-      void queryClient.invalidateQueries({ queryKey: ownChatsKey });
+      void queryClient.invalidateQueries({ queryKey: chatListsKey });
       onStarted(chat.id);
     },
   });
 
   const turns = useMemo(() => turnsOf(snapshot.steps), [snapshot.steps]);
   const chat = chatId === undefined ? undefined : snapshot.chat;
+  const listed = chatId === undefined ? undefined : chatsIn(lists).find(each => each.id === chatId);
   return {
     chat,
+    resource: listed ?? (chat && chatResource(chat)),
     models,
     model,
     chooseModel,
     turns,
     working: start.isPending || chat?.state === "GENERATING" || chat?.state === "STOPPING",
     connected: client === undefined || snapshot.connected,
+    refused: snapshot.refused,
     say: (content, references) => {
       if (client) client.say(content, references);
       else start.mutate({ content, references });

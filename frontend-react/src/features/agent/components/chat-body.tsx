@@ -20,6 +20,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
+import { can, type Resource } from "@/lib/resource";
 import { cn } from "cn";
 import { agentName, type ChatInfo, type ResourceReference, sameResource } from "../protocol";
 import type { Turn } from "../turns";
@@ -29,9 +30,13 @@ import { ChatThread } from "./chat-thread";
 /** What a chat body shows and does, from the hook that keeps the chat open. */
 export interface ChatBodyChat {
   chat: ChatInfo | undefined;
+  /** The chat as the resource it is, which says what the user may do in it: none before the chat is known. */
+  resource: Resource | undefined;
   turns: Turn[];
   working: boolean;
   connected: boolean;
+  /** Whether the service refused the chat's socket, as for a chat that is not there for this person. */
+  refused: boolean;
   say: (content: string, references: ResourceReference[]) => void;
   stop: () => void;
   problem: string | undefined;
@@ -58,6 +63,8 @@ export interface ChatBodyProps {
 /**
  * A chat with the agent: its messages and the agent's answers, with the datasets and models it found as cards, and the
  * box to write in. A card's button, or a file brought to the chat, puts a dataset or a model with the next message.
+ * Someone the chat is shared with only to read watches it: the box is closed to them, and nothing is theirs to pick
+ * or to answer.
  */
 export function ChatBody({ chat, userId, empty, gathered = false, attach }: ChatBodyProps) {
   /** The datasets and models picked from the agent's cards to go with the next message. */
@@ -81,6 +88,14 @@ export function ChatBody({ chat, userId, empty, gathered = false, attach }: Chat
   });
   const problem = chat.problem ?? attaching.error;
   const starting = turns.length === 0;
+  /** Whether the person may only read the chat, as the catalog says: writing in it, and stopping its agent, take more. */
+  const reading = chat.resource !== undefined && !can(chat.resource, "edit");
+  // The box is closed to someone who may only read, and on a chat the service refused: why that is, it has said.
+  const closed = reading
+    ? "You can read this chat but not write in it."
+    : chat.refused
+      ? "Nothing can be said in this chat."
+      : undefined;
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col", gathered && starting && "justify-center gap-6")}>
@@ -92,8 +107,8 @@ export function ChatBody({ chat, userId, empty, gathered = false, attach }: Chat
           agentName={agentName}
           userId={userId}
           picked={picked}
-          onPick={pick}
-          onAnswer={working || !chat.connected ? undefined : say}
+          onPick={reading ? undefined : pick}
+          onAnswer={working || !chat.connected || reading ? undefined : say}
         />
       )}
       {problem && (
@@ -109,6 +124,7 @@ export function ChatBody({ chat, userId, empty, gathered = false, attach }: Chat
         answering={chat.chat?.turnOf && chat.chat.turnOf.uid !== userId ? chat.chat.turnOf.name : undefined}
         onStop={chat.stop}
         blocked={chat.connected ? undefined : "Connecting to the agent…"}
+        closed={closed}
         onAttach={attach && (file => attaching.mutate(file))}
         attaching={attaching.isPending ? attaching.variables.name : undefined}
       />

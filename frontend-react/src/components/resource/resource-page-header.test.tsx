@@ -52,6 +52,26 @@ describe("ResourcePageHeader", () => {
     expect(within(breadcrumb).getByRole("link", { name: "Datasets" })).toHaveAttribute("href", "/datasets");
   });
 
+  it("says the chat the resource was made in, which opens the chat", () => {
+    const chat = { kind: "conversation", id: 57, name: "Keep this file" } as const;
+    const { container } = renderWithProviders(<ResourcePageHeader resource={{ ...iris, createdIn: chat }} />);
+
+    expect(container).toHaveTextContent(
+      "Owner: ada@example.com · Created Nov 12, 2026 · Made in the chat Keep this file"
+    );
+    expect(screen.getByRole("link", { name: "Keep this file" })).toHaveAttribute("href", "/?chat=57");
+  });
+
+  it("says that the resource is shared with the user through a chat, when that is how they have it", () => {
+    const chat = { kind: "conversation", id: 57, name: "Keep this file" } as const;
+    const { container } = renderWithProviders(
+      <ResourcePageHeader resource={{ ...iris, createdIn: chat, sharedThrough: chat }} />
+    );
+
+    expect(container).toHaveTextContent("Created Nov 12, 2026 · Shared with you through the chat Keep this file");
+    expect(container).not.toHaveTextContent("Made in the chat");
+  });
+
   it("shows the page's buttons, and no badge for what the server did not say", () => {
     const { container } = renderWithProviders(
       <ResourcePageHeader

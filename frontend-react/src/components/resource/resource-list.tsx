@@ -26,6 +26,7 @@ import { formatDate } from "@/lib/format";
 import type { Resource } from "@/lib/resource";
 import { resourceKinds, resourcePage } from "./kinds";
 import { VisibilityBadge } from "./resource-badges";
+import { ResourceOrigin } from "./resource-origin";
 
 /** How a list lays out its resources: a row for each, or a card for each. Each says the same either way. */
 export type ResourceView = "list" | "cards";
@@ -48,8 +49,9 @@ export interface ResourceListProps<T extends Resource> {
 
 /**
  * Resources of any kind: what each is, who owns it, and when it was made, in rows or in cards. Each name opens the
- * resource's page. The list fits the space it is given, not the screen: in a narrow place, such as a chat message,
- * a row's owner and date move under its name, and the cards stand in one column.
+ * resource's page, and one that reached the user through a chat says so under it, with the way to the chat. The list
+ * fits the space it is given, not the screen: in a narrow place, such as a chat message, a row's owner and date move
+ * under its name, and the cards stand in one column.
  */
 export function ResourceList<T extends Resource>({
   label,
@@ -155,6 +157,15 @@ function ResourceItem({
       {resource.description}
     </p>
   );
+  // What reached the user through a chat says which chat, on a line of its own, where a long name is cut and not the
+  // resource's.
+  const origin = resource.sharedThrough && (
+    <p
+      title={`Shared with you through the chat ${resource.sharedThrough.name}`}
+      className="truncate text-muted-foreground">
+      <ResourceOrigin resource={{ sharedThrough: resource.sharedThrough }} />
+    </p>
+  );
   const owner = (
     <p className="flex min-w-0 items-center gap-2 text-muted-foreground">
       <UserAvatar name={resource.owner} />
@@ -169,7 +180,7 @@ function ResourceItem({
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">{heading}</div> {actions && <div className="-my-1 shrink-0">{actions}</div>}
         </div>{" "}
-        {description} {/* The owners stand at the foot of the cards, level across a row of them. */}
+        {description} {origin} {/* The owners stand at the foot of the cards, level across a row of them. */}
         <div className="mt-auto pt-2">{owner}</div>
       </li>
     );
@@ -178,7 +189,7 @@ function ResourceItem({
     <li className="flex items-center gap-3 px-4 py-3">
       <div className="grid min-w-0 flex-1 gap-x-6 gap-y-1 @2xl:grid-cols-[minmax(0,1fr)_auto] @2xl:items-center">
         <div className="min-w-0 space-y-0.5">
-          {heading} {description}
+          {heading} {description} {origin}
         </div>{" "}
         {owner}
       </div>

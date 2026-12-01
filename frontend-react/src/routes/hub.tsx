@@ -23,6 +23,7 @@ import { navigationFor } from "@/app/navigation";
 import { useSession } from "@/app/use-session";
 import { Shell } from "@/components/layout/shell";
 import { isOn, publicSettingsQuery } from "@/components/settings/api";
+import { ChatList } from "@/features/agent/components/chat-list";
 
 // The hub's pages: anyone may open them, signed in or not, on a deployment that has a hub.
 export const Route = createFileRoute("/hub")({
@@ -39,7 +40,7 @@ function Hub() {
   return (
     <Shell
       user={session ?? undefined}
-      navigation={navigationFor(session, settings)}>
+      navigation={navigationFor(session, settings, <ChatList />)}>
       <Outlet />
     </Shell>
   );

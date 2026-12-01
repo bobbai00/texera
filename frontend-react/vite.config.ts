@@ -50,8 +50,8 @@ const routeTreeFileHeader = [
 // No backend service sends CORS headers, so the dev server forwards the API to them on the same origin.
 // By default it goes to a gateway that routes like bin/single-node (the e2e stack, `yarn stack:up`).
 // With TEXERA_LOCAL_DEV=1 it goes to the services of a bin/local-dev.sh stack, with the routes of
-// frontend/proxy.config.json that this app calls. A computing unit's socket goes through local development's
-// gateway, which checks who may reach the unit, as every deployment's gateway does.
+// frontend/proxy.config.json that this app calls, and those of the unified resource API. A computing unit's socket
+// goes through local development's gateway, which checks who may reach the unit, as every deployment's gateway does.
 const gateway = process.env.TEXERA_GATEWAY ?? "http://127.0.0.1:18080";
 // The shared editing service, in whose rooms workflows are edited: `yarn shared-editing` starts one here.
 const sharedEditing = { target: process.env.TEXERA_SHARED_EDITING ?? "http://127.0.0.1:1235", ws: true };
@@ -70,6 +70,14 @@ const proxy: Record<string, string | ProxyOptions> =
         "/api/computing-unit": "http://localhost:8888",
         "/api/cu-image": "http://localhost:8888",
         "/api/config": "http://localhost:9094",
+        // The Resource Catalog Service, which serves the unified resource API, and the Texera MCP Server, whose
+        // endpoint is /mcp. Each takes whole path segments, as the gateway routes them, so /api/v10 and /api/mcpx stay
+        // the Dashboard service's. Both stand before that service's /api, which would otherwise take them.
+        "^/api/v1(/|\\?|$)": "http://localhost:9097",
+        "^/api/mcp(/|\\?|$)": {
+          target: "http://localhost:9099",
+          rewrite: path => path.replace(/^\/api\/mcp/, "/mcp"),
+        },
         "/api": "http://localhost:8080",
         "/wsapi": { target: "http://localhost:8086", ws: true },
         "/shared-editing": sharedEditing,

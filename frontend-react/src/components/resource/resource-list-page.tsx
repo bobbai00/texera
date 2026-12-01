@@ -20,11 +20,11 @@
 import type { ReactNode } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { Page, PageHeader } from "@/components/layout/page";
-import type { ResourceKind } from "@/lib/resource";
+import type { ListedKind } from "./api";
 import { resourceKinds } from "./kinds";
 import { ResourceBrowser, type ResourceBrowserProps } from "./resource-browser";
 
-export interface ResourceListPageProps<K extends ResourceKind> extends Pick<
+export interface ResourceListPageProps<K extends ListedKind> extends Pick<
   ResourceBrowserProps<K>,
   "kind" | "scope" | "deletion" | "itemDetails" | "itemPage"
 > {
@@ -42,7 +42,7 @@ export interface ResourceListPageProps<K extends ResourceKind> extends Pick<
  * The page that lists resources of one kind: the user's own and those shared with them, or the hub's, which are
  * everyone's public ones. It is the same page for every kind and both lists.
  */
-export function ResourceListPage<K extends ResourceKind>({
+export function ResourceListPage<K extends ListedKind>({
   kind,
   scope = "yours",
   description,

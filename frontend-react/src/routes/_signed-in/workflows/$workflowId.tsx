@@ -42,13 +42,15 @@ export const Route = createFileRoute("/_signed-in/workflows/$workflowId")({
     parse: ({ workflowId }) => (/^\d+$/.test(workflowId) ? { workflowId: Number(workflowId) } : false),
     stringify: ({ workflowId }) => ({ workflowId: String(workflowId) }),
   },
-  // A version of the workflow is shown in its place: ?version=681. The chat with the agent to open first, as the one
-  // the user started on the start page: ?chat=chat-3-1f2e.
-  validateSearch: (search: Record<string, unknown>): { version?: number; chat?: string } => {
+  // A version of the workflow is shown in its place: ?version=681. The chat with the agent to open first, by its id,
+  // as the one the user started on the start page: ?chat=57.
+  validateSearch: (search: Record<string, unknown>): { version?: number; chat?: number } => {
     const version = Number(search.version);
+    const chat = Number(search.chat);
     return {
       ...(Number.isInteger(version) && version > 0 && { version }),
-      ...(typeof search.chat === "string" && search.chat !== "" && { chat: search.chat }),
+      // Anything else an address says of a chat names none: said outright, since what is left unsaid stays as it came.
+      chat: Number.isInteger(chat) && chat > 0 ? chat : undefined,
     };
   },
   loader: ({ context: { queryClient }, params: { workflowId } }) =>

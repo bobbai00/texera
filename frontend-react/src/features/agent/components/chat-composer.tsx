@@ -37,6 +37,11 @@ export interface ChatComposerProps {
   onStop: () => void;
   /** Why nothing can be said now, such as a connection that is away. */
   blocked?: string;
+  /**
+   * Why this person says nothing here at all, as someone who may only read the chat: the box takes no words, and the
+   * answer under way is not theirs to stop.
+   */
+  closed?: string;
   /** Brings a file to the chat: it then stands among what is picked. Without it, no file is offered to bring. */
   onAttach?: (file: File) => void;
   /** The name of the file that is being brought, while it is. */
@@ -46,7 +51,7 @@ export interface ChatComposerProps {
 /**
  * Where a message to the agent is written: sent with Enter, a new line with Shift and Enter. What is picked from the
  * agent's cards, and a file that is brought, stands above the words and goes with them. While the agent answers, the
- * button stops it.
+ * button stops it. For someone who may only read the chat, the box is closed, and says so.
  */
 export function ChatComposer({
   picked,
@@ -56,6 +61,7 @@ export function ChatComposer({
   answering,
   onStop,
   blocked,
+  closed,
   onAttach,
   attaching,
 }: ChatComposerProps) {
@@ -63,7 +69,7 @@ export function ChatComposer({
   const file = useRef<HTMLInputElement>(null);
   const content = text.trim();
   // A message waits for the file that is to go with it.
-  const canSay = content !== "" && !working && blocked === undefined && attaching === undefined;
+  const canSay = content !== "" && !working && blocked === undefined && closed === undefined && attaching === undefined;
 
   function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -132,7 +138,7 @@ export function ChatComposer({
               size="icon"
               aria-label="Attach a file"
               title="Attach a file: it becomes a dataset of yours that the agent can read"
-              disabled={attaching !== undefined}
+              disabled={attaching !== undefined || closed !== undefined}
               onClick={() => file.current?.click()}>
               <PaperclipIcon />
             </Button>
@@ -143,6 +149,7 @@ export function ChatComposer({
           placeholder={working ? "The agent is working…" : "Ask the agent, or tell it what to build…"}
           rows={2}
           value={text}
+          disabled={closed !== undefined}
           className="max-h-40 min-h-0 resize-none"
           onChange={event => setText(event.target.value)}
           onKeyDown={handleKeyDown}
@@ -154,6 +161,7 @@ export function ChatComposer({
             size="icon"
             aria-label="Stop the agent"
             title="Stop the agent"
+            disabled={closed !== undefined}
             onClick={onStop}>
             <SquareIcon />
           </Button>
@@ -168,11 +176,11 @@ export function ChatComposer({
           </Button>
         )}
       </div>
-      {(blocked ?? (working && answering)) && (
+      {(closed ?? blocked ?? (working && answering)) && (
         <p
           role="status"
           className="text-xs text-muted-foreground">
-          {blocked ?? `The agent is answering ${answering}.`}
+          {closed ?? blocked ?? `The agent is answering ${answering}.`}
         </p>
       )}
     </form>

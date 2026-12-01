@@ -30,9 +30,10 @@ import { expect, signedIn, test } from "../support/fixtures.ts";
 // models and data are related to brain imaging, and the agent searches for them; he picks the spots and the model from
 // its cards, and asks how many neurons there are and which brain region has the most. The agent starts a workflow,
 // and the page moves to it: the canvas takes the page and the chat moves to the right, where each operator arrives as
-// the agent adds it. Then he shares the workflow with Alice in the app. She opens it, finds the chat as he left it,
-// asks the agent for a bar chart, which the agent adds to the workflow on both canvases, executes the workflow and
-// opens the chart, and adds an operator that he sees arrive.
+// the agent adds it. Then he shares the chat with Alice, from the chat itself, and nothing else: the workflow the chat
+// made goes with it. She finds the chat among her chats, marked as his, and the workflow among her workflows, opens
+// it, finds the chat as he left it, asks the agent for a bar chart, which the agent adds to the workflow on both
+// canvases, executes the workflow and opens the chart, and adds an operator that he sees arrive.
 //
 // It needs the lab's demo, which examples/brain-imaging/load.py loads as bob with alice on the team, and a model to
 // ask: ANTHROPIC_API_KEY, where the stack starts and where the tests run.
@@ -89,7 +90,7 @@ async function movedToWorkflow(you: Awaited<ReturnType<typeof browserOf>>, as: B
   return as.workflow(Number(/workflows\/(\d+)/.exec(you.page.url())![1]));
 }
 
-test("the brain-imaging demo: in a chat, the agent finds what is related to brain imaging, starts the workflow that counts the neurons by brain region, the page moves to it, and a teammate joins the same chat", async ({
+test("the brain-imaging demo: in a chat, the agent finds what is related to brain imaging, starts the workflow that counts the neurons by brain region, the page moves to it, and a teammate the chat is shared with has the chat and the workflow", async ({
   browser,
   playwright,
   baseURL,
@@ -114,6 +115,8 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
   const his = await browserOf(browser, baseURL!, lab.token);
   const hers = await browserOf(browser, baseURL!, asAlice.token);
   let workflow: Workflow | undefined;
+  /** The chat Bob starts, by the id its address names it by: a conversation of the catalog's. */
+  let chatId: number | undefined;
   try {
     // Bob lands in a chat with the agent: what he has rolls on four cards over the box.
     await his.page.goto("./");
@@ -128,7 +131,10 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     const searched = await his.chat.steps();
     await expect(searched).toContainText("Looked for datasets");
     await expect(searched).toContainText("Looked for models");
-    await expect(his.page).toHaveURL(/\/alpha\/\?chat=/);
+    await expect(his.page).toHaveURL(/\/alpha\/\?chat=\d+$/);
+    chatId = Number(new URL(his.page.url()).searchParams.get("chat"));
+    // The chat is among his chats, named by what he first asked.
+    await expect(his.app.chat(RELATED).first()).toBeVisible();
 
     // One of each goes with the next message, which asks for the count.
     await his.chat.pick("Dataset", dataset);
@@ -164,22 +170,36 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     await expect(count).toContainText("CA3");
     await expect(count).toContainText(/\d,?\d{3}/);
 
-    // He shares the workflow with Alice from his list of workflows, to change as well as to look at.
-    await his.page.goto("workflows");
-    await his.page.getByRole("button", { name: `More actions for ${workflow.name}` }).click();
-    await his.page.getByRole("menuitem", { name: "Share" }).click();
-    const sharing = his.page.getByRole("dialog", { name: `Share ${workflow.name}` });
-    await sharing.getByLabel("Email").fill(alice.email);
-    await sharing.getByRole("combobox", { name: "Access" }).click();
-    await his.page.getByRole("option", { name: "Can edit" }).click();
-    await sharing.getByRole("button", { name: "Share", exact: true }).click();
-    await expect(his.app.personWithAccess(alice.email)).toContainText("Can edit");
-    await his.page.keyboard.press("Escape");
-    await his.editor.open(workflow);
+    // So far both are his alone: Alice has neither the chat nor the workflow.
+    expect((await asAlice.chats()).map(chat => chat.rid)).not.toContain(chatId);
 
-    // Alice opens the same workflow: the whole chat is there, his as his, and each sees the other.
-    await hers.editor.open(workflow);
+    // He shares the chat with Alice from the chat itself, to write in as well as to read, and shares nothing else by
+    // hand: the dialog says that the workflow the chat made goes with it.
+    const sharing = await his.chat.share(alice.email, "Can edit");
+    await expect(sharing).toContainText(`Also shared: the workflow ${workflow.name}`);
+    await his.page.keyboard.press("Escape");
+    // The workflow is shared with no one itself: whoever the chat is shared with has it through the chat.
+    const itsAccess = await lab.access("workflows", workflow.wid);
+    expect(itsAccess.entries).toEqual([]);
+    expect(itsAccess.through?.rid).toBe(chatId);
+
+    // In Alice's browser the chat is among her chats, marked as Bob's, and the workflow it made is among her
+    // workflows, marked with the chat it reached her through.
+    await hers.page.goto("./");
+    // The one written in last comes first, should an earlier run have left her another of that name.
+    await expect(hers.app.chat(RELATED).first()).toContainText(`by ${bob.name}`);
+    await hers.page.goto("workflows");
+    const listed = hers.app.workflow(workflow.name).first();
+    await expect(listed).toContainText(`Shared with you through the chat ${RELATED}`);
+
+    // She opens the workflow from her list: the chat is there as Bob left it, his messages under his name, with the
+    // cards, and each sees the other.
+    await listed.getByRole("link", { name: workflow.name, exact: true }).click();
+    await expect(hers.page).toHaveURL(new RegExp(`/workflows/${workflow.wid}$`));
+    await expect(hers.editor.canvas).toBeVisible({ timeout: 20_000 });
+    await expect(hers.editor.toolbar).toContainText(`Shared with you through the chat ${RELATED}`);
     await expect(hers.chat.messages.first()).toHaveAccessibleName(`${bob.name} said`);
+    await expect(hers.chat.messages.filter({ hasText: RELATED })).toBeVisible();
     await expect(hers.chat.messages.filter({ hasText: BUILD })).toBeVisible();
     await expect(hers.chat.card("Model", model)).toBeVisible();
     for (const name of names) await expect(hers.editor.operator(name).first()).toBeVisible();
@@ -228,11 +248,12 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
   } finally {
     await his.context.close();
     await hers.context.close();
+    // The chat he started and the workflow it made, and nothing else of his: the catalog keeps his other chats.
     if (workflow) {
       await lab.deleteChats(workflow);
       await lab.deleteWorkflow(workflow);
     }
-    await lab.deleteChats();
+    if (chatId !== undefined) await lab.deleteChat(chatId);
     await lab.dispose();
     await asAlice.dispose();
   }

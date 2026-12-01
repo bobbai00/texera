@@ -22,8 +22,9 @@
 // test can change something and then see it, as on the real backend.
 
 import { type TestUser, users } from "../fixtures";
-import { accessHandlers, type MockResource } from "./access";
+import type { MockResource } from "./access";
 import { authHandlers } from "./auth";
+import { catalogHandlers, type MockConversation } from "./catalog";
 import { configHandlers, defaultSettings } from "./config";
 import { datasetHandlers, type MockDataset } from "./dataset";
 import type { MockTable } from "./engine";
@@ -40,8 +41,10 @@ import { type MockWorkflow, workflowHandlers } from "./workflow";
 /** The records of the fake backend. Handlers read and change them, and tests may too. */
 export interface MockDb {
   users: TestUser[];
-  /** Who owns each resource, whether it is public, and who it is shared with. */
+  /** Every resource, of any kind: who owns it, whether it is public, who it is shared with, and the chat that made it. */
   resources: MockResource[];
+  /** The chats with the agent, as the catalog keeps them. A test adds one with addChat() from ./agent. */
+  conversations: MockConversation[];
   /** The datasets, with their versions and files. A test adds one with addDataset() from ./dataset. */
   datasets: MockDataset[];
   /** A test adds one with addWorkflow() from ./workflow. */
@@ -77,13 +80,14 @@ export interface MockDb {
   warehouses: { whid: number; name: string }[] | undefined;
   /** The settings an admin can change, such as the largest file a dataset takes. */
   settings: typeof defaultSettings;
-  /** The Agent Service: the workflows' chats, and how the agent answers. A test adds a chat with addChat() from ./agent. */
+  /** The Agent Service: the chats it has open, and how the agent answers. A test adds a chat with addChat() from ./agent. */
   agent: MockAgent;
 }
 
 export const db: MockDb = {
   users: [],
   resources: [],
+  conversations: [],
   datasets: [],
   workflows: [],
   models: [],
@@ -107,6 +111,7 @@ export const db: MockDb = {
 export function resetMockApi(): void {
   db.users = structuredClone(users);
   db.resources = [];
+  db.conversations = [];
   db.datasets = [];
   db.workflows = [];
   db.models = [];
@@ -128,7 +133,7 @@ export function resetMockApi(): void {
 
 export const handlers = [
   ...authHandlers(db),
-  ...accessHandlers(db),
+  ...catalogHandlers(db),
   ...configHandlers(db),
   ...searchHandlers(db),
   ...datasetHandlers(db),

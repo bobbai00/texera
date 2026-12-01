@@ -18,9 +18,9 @@
  */
 
 import { linkOptions } from "@tanstack/react-router";
-import { BoxIcon, DatabaseIcon, type LucideIcon, ServerIcon, WorkflowIcon } from "lucide-react";
+import { BoxIcon, DatabaseIcon, type LucideIcon, MessagesSquareIcon, ServerIcon, WorkflowIcon } from "lucide-react";
 import type { PageTarget } from "@/components/layout/page-link";
-import type { ResourceKind, ResourceRef } from "@/lib/resource";
+import type { ResourceKind } from "@/lib/resource";
 
 /**
  * The classes that draw something in a kind's own color, written out in full so that the build finds each. Its text
@@ -97,10 +97,34 @@ export const resourceKinds = {
     // A unit has no page of its own: all there is to it is in the list.
     canBePublic: false,
   },
+  // A chat with the agent, which the Texera API calls a conversation.
+  conversation: {
+    singular: "Chat",
+    plural: "Chats",
+    icon: MessagesSquareIcon,
+    // The user's chats are listed in the navigation, beside the page the app opens on, where a new one starts.
+    listPage: linkOptions({ to: "/" }),
+    // A chat opens on that page, which moves on to the editor of the chat's workflow once the chat has one.
+    page: id => linkOptions({ to: "/", search: { chat: id } }),
+    // There is no hub of chats: a chat is for the people it is shared with.
+    canBePublic: false,
+  },
 } satisfies Record<ResourceKind, ResourceKindInfo>;
 
-/** The page of a resource of any kind, if its kind has pages. */
-export function resourcePage({ kind, id }: ResourceRef): PageTarget | undefined {
-  const { page }: ResourceKindInfo = resourceKinds[kind];
-  return page?.(id);
+/** What the app knows of a kind by the name the Texera API gives it: nothing, of a kind the API has and the app does not. */
+function kindInfo(kind: string): ResourceKindInfo | undefined {
+  return Object.hasOwn(resourceKinds, kind) ? resourceKinds[kind as ResourceKind] : undefined;
+}
+
+/** The page of a resource of any kind, if the app has pages for its kind. */
+export function resourcePage({ kind, id }: { kind: string; id: number }): PageTarget | undefined {
+  return kindInfo(kind)?.page?.(id);
+}
+
+/**
+ * What a resource of a kind is called within a sentence, such as "workflow", "chat" or "computing unit": by the
+ * app's own name for the kind, or, for a kind the Texera API has and the app does not, by the API's word for it.
+ */
+export function kindWord(kind: string): string {
+  return kindInfo(kind)?.singular.toLowerCase() ?? kind.replace(/-/g, " ");
 }

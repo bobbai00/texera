@@ -17,27 +17,26 @@
  * under the License.
  */
 
-import { Link } from "@tanstack/react-router";
-import { MessageSquarePlusIcon } from "lucide-react";
 import { useEffect } from "react";
-import { Button } from "@/components/ui/button";
+import { isOwn } from "@/lib/resource";
 import type { ResourceReference } from "../protocol";
 import { useOwnChat } from "../use-own-chat";
 import { chatTransitionName } from "./agent-panel";
 import { ChatBody } from "./chat-body";
 import { ModelChoice } from "./model-choice";
+import { ShareChat } from "./share-chat";
 import { StartDeck } from "./start-deck";
 
 export interface StartChatProps {
   /** The chat that is open, by its id: none for a new one, which the first message starts. */
-  chatId?: string;
+  chatId?: number;
   /** The signed-in user. */
   userId: number;
   userName: string;
   /** Told the chat that the first message started, for the page to name it in its address. */
-  onStarted: (chatId: string) => void;
+  onStarted: (chatId: number) => void;
   /** Told the workflow that the chat's agent started, for the page to move to it, the chat with it. */
-  onWorkflow: (chatId: string, workflowId: number) => void;
+  onWorkflow: (chatId: number, workflowId: number) => void;
   /**
    * Makes of a file something the agent and a workflow can read, from the feature that keeps data: a dataset of the
    * user's. With it the chat takes a file, which then goes with the next message.
@@ -54,6 +53,8 @@ function greetingAt(hour: number): string {
  * Where people land: a chat with the agent. Before the first message the user's datasets, models, workflows and
  * recent chats roll on four cards over the box. The agent finds data and models and shows them as cards, which the
  * user picks for their next message. Once it starts a workflow, the page moves to that workflow, and the chat with it.
+ * A chat that is open says its name, whose it is when it is someone else's, and is shared from its header: the
+ * navigation beside the page lists the chats and starts a new one.
  */
 export function StartChat({ chatId, userId, userName, onStarted, onWorkflow, attach }: StartChatProps) {
   const chat = useOwnChat(chatId, onStarted);
@@ -70,7 +71,11 @@ export function StartChat({ chatId, userId, userName, onStarted, onWorkflow, att
       className="mx-auto flex h-full w-full max-w-3xl flex-col bg-background px-4 pb-4">
       {chatId !== undefined && (
         <header className="flex h-12 shrink-0 items-center gap-2 border-b">
-          <h1 className="min-w-0 flex-1 truncate font-medium">{chat.chat?.title ?? "Chat"}</h1>
+          <h1 className="min-w-0 truncate font-medium">{chat.resource?.name ?? "Chat"}</h1>
+          {chat.resource && !isOwn(chat.resource) && (
+            <span className="shrink-0 text-sm text-muted-foreground">by {chat.resource.owner}</span>
+          )}
+          <span className="flex-1" />
           {chat.working && (
             <span
               role="status"
@@ -78,15 +83,7 @@ export function StartChat({ chatId, userId, userName, onStarted, onWorkflow, att
               Working
             </span>
           )}
-          <Button
-            variant="ghost"
-            size="sm"
-            asChild>
-            <Link to="/">
-              <MessageSquarePlusIcon />
-              New chat
-            </Link>
-          </Button>
+          {chat.resource && <ShareChat chat={chat.resource} />}
         </header>
       )}
       <div className="min-h-0 flex-1">

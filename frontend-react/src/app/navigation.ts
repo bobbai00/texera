@@ -19,7 +19,7 @@
 
 import {
   GaugeIcon,
-  MessageSquareIcon,
+  MessageSquarePlusIcon,
   ImagesIcon,
   MailIcon,
   PackageIcon,
@@ -29,23 +29,30 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { linkOptions } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import type { NavigationGroup } from "@/components/layout/sidebar";
 import { resourceKinds } from "@/components/resource/kinds";
 import { isOn, type Settings } from "@/components/settings/api";
-import type { Session } from "@/lib/session";
+import { isActive, type Session } from "@/lib/session";
 
 /**
- * The main navigation for a user, as the Angular app's sidebar has it: their work, and for an administrator the
- * administration pages. An area the administrator switched off in the settings is not in it. The pages that have
- * not moved to React yet are named by their path in the Angular app (app-routing.constant.ts).
+ * The main navigation for a user, as the Angular app's sidebar has it: their work, under it their chats with the
+ * agent, and for an administrator the administration pages. An area the administrator switched off in the settings is
+ * not in it. The pages that have not moved to React yet are named by their path in the Angular app
+ * (app-routing.constant.ts).
+ *
+ * @param recentChats the user's recent chats, as items of a list, from the feature that has them: they stand under
+ *   "New chat"
  */
-export function navigationFor(session: Pick<Session, "role"> | null, settings: Settings): NavigationGroup[] {
+export function navigationFor(
+  session: Pick<Session, "role"> | null,
+  settings: Settings,
+  recentChats?: ReactNode
+): NavigationGroup[] {
   const kinds = resourceKinds;
   const yourWork: NavigationGroup = {
     label: "Your work",
     items: [
-      // Where the app opens: the chat with the agent. Only the start page itself is it, not every page under "/".
-      { label: "Chat", icon: MessageSquareIcon, page: linkOptions({ to: "/", activeOptions: { exact: true } }) },
       {
         label: kinds.workflow.plural,
         icon: kinds.workflow.icon,
@@ -70,6 +77,19 @@ export function navigationFor(session: Pick<Session, "role"> | null, settings: S
     ]
       .filter(item => item.switch === undefined || isOn(settings, item.switch))
       .map(({ label, icon, page }) => ({ label, icon, page })),
+  };
+  const chats: NavigationGroup = {
+    label: kinds.conversation.plural,
+    items: [
+      // Where the app opens: a chat with the agent that the first message starts. Only that page with no chat open
+      // is it, not a chat that is open there, nor every page under "/".
+      {
+        label: "New chat",
+        icon: MessageSquarePlusIcon,
+        page: linkOptions({ to: "/", activeOptions: { exact: true } }),
+      },
+    ],
+    more: recentChats,
   };
   const admin: NavigationGroup = {
     label: "Admin",
@@ -96,9 +116,12 @@ export function navigationFor(session: Pick<Session, "role"> | null, settings: S
         page: linkOptions({ to: "/hub", search: { kind } }),
       })),
   };
+  const signedInToWork = session !== null && isOn(settings, "your_work_enabled");
   const groups = [
-    // Someone who is not signed in has only the hub; anyone else has their own work first.
-    ...(session && isOn(settings, "your_work_enabled") ? [yourWork] : []),
+    // Someone who is not signed in has only the hub; anyone else has their own work first, and then their chats,
+    // once their account is one that may use Texera: the catalog lists nothing for any other.
+    ...(signedInToWork ? [yourWork] : []),
+    ...(signedInToWork && isActive(session) ? [chats] : []),
     ...(isOn(settings, "hub_enabled") ? [hub] : []),
   ];
   return session?.role === "ADMIN" ? [...groups, admin] : groups;

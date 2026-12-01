@@ -17,15 +17,18 @@
  * under the License.
  */
 
-// A fake Agent Service, for the chats with the agent (agent-service/src/chat): it keeps chats in memory, lets into a
-// workflow's chat whoever may open the workflow and into a chat without one only its creator, and tells everyone who
-// has a chat open each message and each step of the answer. There is no model behind it: a test says how the agent
-// answers (`db.agent.answer`), step by step, and the fake tells the steps as the real service does, the last one again
-// once the answer is over. An agent in a chat without a workflow starts one when a test says so
-// (`db.agent.startsWorkflow`), as the real one does with its start_workflow tool.
+// A fake Agent Service, for the live part of the chats with the agent (agent-service/src/chat). A chat is a
+// conversation of the catalog (./catalog), which keeps its name, its owner and who it is shared with; this service
+// keeps its socket alone. It lets in whoever the catalog lets read the chat, takes messages from whoever may write in
+// it, asking the catalog each time, and tells everyone who has the chat open each message and each step of the answer.
+// There is no model behind it: a test says how the agent answers (`db.agent.answer`), step by step, and the fake tells
+// the steps as the real service does, the last one again once the answer is over. An agent in a chat without a
+// workflow starts one when a test says so (`db.agent.startsWorkflow`), as the real one does with its start_workflow
+// tool: the workflow is made in the chat.
 
 import { http, HttpResponse, ws } from "msw";
 import type {
+  ChatAuthor,
   ChatCommand,
   ChatEvent,
   ChatInfo,
@@ -35,8 +38,9 @@ import type {
   ToolResult,
 } from "@/features/agent/protocol";
 import type { TestUser } from "../fixtures";
-import { privilegeOf } from "./access";
+import { atLeast, type MockLevel, type MockResource, standingOf } from "./access";
 import { signedInUser } from "./auth";
+import { addConversation, appendMessage } from "./catalog";
 import type { MockDb } from "./index";
 import { addWorkflow } from "./workflow";
 
@@ -47,14 +51,27 @@ export interface AnswerStep {
   toolResults?: ToolResult[];
 }
 
+/** What the service keeps of a chat while it is open: its steps, and where its agent stands. The rest is the catalog's. */
 export interface MockChat {
-  info: ChatInfo;
+  /** The id of the chat: the rid of its conversation (db.conversations). */
+  id: number;
   steps: ChatStep[];
+  state: ChatInfo["state"];
+  /** Whose message the agent is answering, while it is. */
+  turnOf?: ChatAuthor;
+  /** The computing unit the agent executes on, once one is chosen. */
+  computingUnitId?: number;
+  /**
+   * The chat's name and its workflow as the catalog said them when the service last asked: when someone opened the
+   * chat, and at each message. What the catalog was told since, as a new name, the service tells only after that.
+   */
+  kept?: { title: string; workflowId?: number };
 }
 
 export interface MockAgent {
   /** The models the deployment offers an agent, in its order. */
   models: string[];
+  /** The chats the service has open or has had open. A test adds a chat with addChat(). */
   chats: MockChat[];
   /** How the agent answers a message: the steps of its answer, first to last. By default it says "Done." */
   answer: (said: { content: string; references: ResourceReference[]; by: TestUser }) => AnswerStep[];
@@ -64,6 +81,16 @@ export interface MockAgent {
   choosesUnit?: number;
   /** The name of the workflow the agent starts, in a chat that has none, before the first step of its answer. */
   startsWorkflow?: string;
+  /**
+   * Whether the service cannot reach the catalog: it opens no chat then, and closes the socket as one that failed,
+   * and it takes no message, which it says and no more.
+   */
+  catalogDown?: boolean;
+  /**
+   * Why an answer stops without an end, after the steps it is scripted to take, if it is to: everyone is told why,
+   * and then the whole chat anew, with the answer shown as cut off.
+   */
+  stopsWith?: string;
 }
 
 export const newAgent = (): MockAgent => ({
@@ -73,65 +100,163 @@ export const newAgent = (): MockAgent => ({
   stepMs: 0,
 });
 
+/** What the service says to someone who may read a chat and asks for what only its writers may (READ_ONLY in chat.ts). */
+export const readOnly = "You can read this chat but not write in it.";
+const noSuchChat = "There is no such chat.";
+const catalogDown = "The catalog could not be reached.";
+/** What ends an answer that was cut off (CUT_OFF in conversation.ts). */
+export const cutOff = "This answer was cut off before it ended. Send another message to continue.";
+/** The service closes a socket it refuses with 1008, and one it could not open for another reason with 1011. */
+const refused = 1008;
+const failed = 1011;
+
+/**
+ * Says why to a socket and then closes it, as the service does. The close waits a moment, so that what was said
+ * arrives first, as it does over a real connection: this fake drops whatever is sent to a socket that is closing.
+ */
+function sayAndClose(
+  socket: { send: (data: string) => void; close: (code: number, reason: string) => void },
+  message: string,
+  code: number
+): void {
+  socket.send(JSON.stringify({ type: "error", message } satisfies ChatEvent));
+  setTimeout(() => socket.close(code, code === refused ? "refused" : "failed"), 0);
+}
+
 let ids = 0;
 
-/** A chat that is there already, as one a teammate started: of a workflow, or with none, of its creator's own. */
+/** What the service keeps of the chat of this id, from the first time it is asked for. */
+function liveChat(db: MockDb, id: number): MockChat {
+  const known = db.agent.chats.find(chat => chat.id === id);
+  if (known) return known;
+  const chat: MockChat = { id, steps: [], state: "AVAILABLE" };
+  db.agent.chats.push(chat);
+  return chat;
+}
+
+/**
+ * A chat that is there already, as one someone started earlier: about a workflow, or about none. It is its starter's,
+ * and shared with whoever the test says.
+ */
 export function addChat(
   db: MockDb,
   {
     workflowId,
     by,
-    title = "New chat",
+    title,
     steps = [],
-  }: { workflowId?: number; by: TestUser; title?: string; steps?: ChatStep[] }
+    grants,
+    startedAt,
+  }: {
+    workflowId?: number;
+    by: TestUser;
+    title?: string;
+    steps?: ChatStep[];
+    grants?: MockResource["grants"];
+    /** When it was started, in epoch milliseconds: now, unless the test says. */
+    startedAt?: number;
+  }
 ): MockChat {
-  const chat: MockChat = {
-    info: {
-      id: `chat-${++ids}`,
-      ...(workflowId !== undefined && { workflowId }),
-      title,
-      modelType: db.agent.models[0],
-      createdBy: { uid: by.uid, name: by.name },
-      createdAt: Date.now(),
-      state: "AVAILABLE",
-    },
-    steps,
-  };
-  db.agent.chats.push(chat);
+  const { cid } = addConversation(db, {
+    ownerUid: by.uid,
+    name: title,
+    modelType: db.agent.models[0],
+    workflowId,
+    grants,
+    creationTime: startedAt,
+  });
+  const chat = liveChat(db, cid);
+  chat.steps = steps;
   return chat;
+}
+
+/** Reads the chat from the catalog again, as the service does when a chat is opened and at each message. */
+function renew(db: MockDb, chat: MockChat): void {
+  const conversation = db.conversations.find(each => each.cid === chat.id);
+  if (!conversation) return;
+  const workflow = db.resources.find(each => each.type === "workflow" && each.id === conversation.wid);
+  chat.kept = { title: conversation.name, ...(workflow && { workflowId: workflow.id }) };
+}
+
+/** A chat as the service tells it to one of the people who have it open: what they may do in it is theirs alone. */
+export function chatInfo(db: MockDb, chat: MockChat, accessLevel: ChatInfo["accessLevel"]): ChatInfo {
+  if (!chat.kept) renew(db, chat);
+  const conversation = db.conversations.find(each => each.cid === chat.id)!;
+  const resource = db.resources.find(each => each.type === "conversation" && each.id === chat.id)!;
+  const owner = db.users.find(user => user.uid === resource.ownerUid);
+  const { title, workflowId } = chat.kept!;
+  return {
+    id: chat.id,
+    ...(workflowId !== undefined && { workflowId }),
+    title,
+    modelType: conversation.modelType,
+    createdBy: { uid: resource.ownerUid, name: owner?.name ?? "Former user" },
+    createdAt: conversation.creationTime,
+    state: chat.state,
+    ...(chat.turnOf && { turnOf: chat.turnOf }),
+    ...(chat.computingUnitId !== undefined && { computingUnitId: chat.computingUnitId }),
+    accessLevel,
+  };
+}
+
+/** Someone who has a chat open: who they are, what they were last told they may do, and the way to tell them. */
+interface Member {
+  user: TestUser;
+  accessLevel: ChatInfo["accessLevel"];
+  send: (data: string) => void;
+  close: (code: number, reason: string) => void;
 }
 
 export function agentHandlers(db: MockDb) {
   const socket = ws.link(/\/api\/agents\/chats\/[^/]+\/socket/);
-  /** Who has each chat open. */
-  const open = new Map<string, Set<{ send: (data: string) => void }>>();
+  /** Who has each chat open, by the chat's id. */
+  const open = new Map<number, Set<Member>>();
+  const say = (member: Pick<Member, "send">, event: ChatEvent) => member.send(JSON.stringify(event));
   const tell = (chat: MockChat, event: ChatEvent) => {
-    for (const client of open.get(chat.info.id) ?? []) client.send(JSON.stringify(event));
+    for (const member of open.get(chat.id) ?? []) say(member, event);
   };
-  /** Whether a user may open a workflow, which is whether they may read its chats (memberOf in chat.ts). */
-  const mayOpen = (workflowId: number, uid: number) => {
-    const workflow = db.resources.find(resource => resource.type === "workflow" && resource.id === workflowId);
-    return workflow !== undefined && (workflow.isPublic || privilegeOf(workflow, uid) !== "NONE");
-  };
-  /** The user of a request about a workflow's chats, or the refusal they get. */
-  const member = (request: Request, workflowId: number): TestUser | Response => {
-    const user = signedInUser(db, request);
-    if (user instanceof Response) return HttpResponse.json({ error: "A valid token is needed." }, { status: 401 });
-    if (!mayOpen(workflowId, user.uid)) {
-      return HttpResponse.json({ error: "This user may not open the workflow." }, { status: 403 });
+  /** Tells everyone who has the chat open the chat itself again, each with what they may do in it. */
+  const tellChat = (chat: MockChat) => {
+    for (const member of open.get(chat.id) ?? []) {
+      say(member, { type: "chat", chat: chatInfo(db, chat, member.accessLevel) });
     }
-    return user;
   };
-  /** The user of a request about a chat, if they may read it (readerOf in chat.ts), or the refusal they get. */
-  const reader = (request: Request, chat: MockChat | undefined): TestUser | Response => {
-    const user = signedInUser(db, request);
-    if (user instanceof Response) return HttpResponse.json({ error: "A valid token is needed." }, { status: 401 });
-    const { workflowId } = chat?.info ?? {};
-    if (!chat || (workflowId === undefined && chat.info.createdBy.uid !== user.uid)) {
-      return HttpResponse.json({ error: "There is no such chat." }, { status: 404 });
+  /** What a user may do with the chat of this id now, as the catalog says: "NONE" for a chat there is not. */
+  const levelOn = (chatId: number, uid: number): MockLevel => {
+    const resource = db.resources.find(each => each.type === "conversation" && each.id === chatId);
+    return resource ? standingOf(db, resource, uid).level : "NONE";
+  };
+
+  /**
+   * Whether someone may write in the chat now, which the catalog is asked each time (mayWrite in chat.ts). Someone
+   * who may only read is told so, and stays. Someone for whom there is no such chat any more is told and let go.
+   * Someone whose level changed since they were last told is told the chat again, alone.
+   */
+  function mayWrite(chat: MockChat, member: Member): boolean {
+    if (db.agent.catalogDown) {
+      say(member, { type: "error", message: catalogDown });
+      return false;
     }
-    return workflowId === undefined ? user : member(request, workflowId);
-  };
+    const level = levelOn(chat.id, member.user.uid);
+    if (level === "NONE") {
+      open.get(chat.id)?.delete(member);
+      sayAndClose(member, noSuchChat, refused);
+      return false;
+    }
+    // The chat is read anew for the question: everyone is told it again if it is called something else by now.
+    const before = chat.kept?.title;
+    renew(db, chat);
+    if (chat.kept?.title !== before) tellChat(chat);
+    if (level !== member.accessLevel) {
+      member.accessLevel = level;
+      say(member, { type: "chat", chat: chatInfo(db, chat, level) });
+    }
+    if (!atLeast(level, "WRITE")) {
+      say(member, { type: "error", message: readOnly });
+      return false;
+    }
+    return true;
+  }
 
   async function answer(chat: MockChat, by: TestUser, content: string, references: ResourceReference[]) {
     const messageId = `message-${++ids}`;
@@ -150,14 +275,13 @@ export function agentHandlers(db: MockDb) {
       else chat.steps[at] = told;
       tell(chat, { type: "step", step: told });
     };
-    if (chat.info.title === "New chat") chat.info.title = content.slice(0, 60);
-    chat.info = { ...chat.info, state: "GENERATING", turnOf: { uid: by.uid, name: by.name } };
-    tell(chat, { type: "chat", chat: chat.info });
-    if (chat.info.workflowId === undefined && db.agent.startsWorkflow !== undefined) {
-      const started = addWorkflow(db, { name: db.agent.startsWorkflow, ownerUid: by.uid });
-      chat.info = { ...chat.info, workflowId: started.wid };
-      tell(chat, { type: "chat", chat: chat.info });
-    }
+    chat.state = "GENERATING";
+    chat.turnOf = { uid: by.uid, name: by.name };
+    tellChat(chat);
+    // The message is the catalog's to keep, which names a chat nobody has named by its first one. Everyone is told
+    // the message, and then the chat again, as it is called now.
+    const before = db.conversations.find(each => each.cid === chat.id)?.name;
+    appendMessage(db, chat.id, content);
     tellStep(
       step("user", {
         content,
@@ -166,93 +290,88 @@ export function agentHandlers(db: MockDb) {
         ...(references.length > 0 && { references }),
       })
     );
+    const conversation = db.conversations.find(each => each.cid === chat.id);
+    if (conversation && conversation.name !== before) {
+      renew(db, chat);
+      tellChat(chat);
+    }
+    if (conversation && conversation.wid === undefined && db.agent.startsWorkflow !== undefined) {
+      // The workflow is made in the chat, so whoever the chat is shared with has the workflow too.
+      const started = addWorkflow(db, { name: db.agent.startsWorkflow, ownerUid: by.uid, createdIn: chat.id });
+      conversation.wid = started.wid;
+      renew(db, chat);
+      tellChat(chat);
+    }
     let last: ChatStep | undefined;
     for (const scripted of db.agent.answer({ content, references, by })) {
       if (db.agent.stepMs > 0) await new Promise(resolve => setTimeout(resolve, db.agent.stepMs));
       // An answer that was stopped goes no further.
-      if (chat.info.state !== "GENERATING") break;
+      if (chat.state !== "GENERATING") break;
       last = step("agent", scripted);
       tellStep(last);
     }
-    // The last step is told again, as the last, once the answer is over.
-    if (last) tellStep({ ...last, isEnd: true });
-    chat.info = {
-      ...chat.info,
-      turnOf: undefined,
-      state: "AVAILABLE",
-      ...(db.agent.choosesUnit !== undefined && { computingUnitId: db.agent.choosesUnit }),
-    };
-    tell(chat, { type: "chat", chat: chat.info });
+    chat.turnOf = undefined;
+    chat.state = "AVAILABLE";
+    if (db.agent.choosesUnit !== undefined) chat.computingUnitId = db.agent.choosesUnit;
+    if (db.agent.stopsWith !== undefined) {
+      // An answer that stopped without an end: everyone is told why, and then the whole chat anew, as it is kept,
+      // which shows the answer as cut off (tellEnd in chat.ts).
+      tell(chat, { type: "error", message: db.agent.stopsWith });
+      chat.steps.push(step("agent", { id: `${messageId}-cut-off`, content: cutOff, isEnd: true }));
+      for (const member of open.get(chat.id) ?? []) {
+        say(member, { type: "snapshot", chat: chatInfo(db, chat, member.accessLevel), steps: chat.steps });
+      }
+    } else if (last) {
+      // The last step is told again, as the last, once the answer is over.
+      tellStep({ ...last, isEnd: true });
+    }
+    tellChat(chat);
   }
 
   return [
     // The models the Access Control Service lists from the deployment's model gateway.
     http.get("/api/models", () => HttpResponse.json({ data: db.agent.models.map(id => ({ id, object: "model" })) })),
 
-    // ?workflowId=<id>: a workflow's chats, for whoever may open it; without it, the chats the user started.
-    http.get("/api/agents/chats", ({ request }) => {
-      const asked = new URL(request.url).searchParams.get("workflowId");
-      if (asked !== null) {
-        const workflowId = Number(asked);
-        const user = member(request, workflowId);
-        if (user instanceof Response) return user;
-        return HttpResponse.json({
-          chats: db.agent.chats.filter(chat => chat.info.workflowId === workflowId).map(chat => chat.info),
-        });
-      }
-      const user = signedInUser(db, request);
-      if (user instanceof Response) return HttpResponse.json({ error: "A valid token is needed." }, { status: 401 });
-      return HttpResponse.json({
-        chats: db.agent.chats.filter(chat => chat.info.createdBy.uid === user.uid).map(chat => chat.info),
-      });
-    }),
-
-    http.post("/api/agents/chats", async ({ request }) => {
-      const { modelType, workflowId } = (await request.clone().json()) as { modelType: string; workflowId?: number };
-      const user = workflowId === undefined ? signedInUser(db, request) : member(request, workflowId);
-      if (user instanceof Response) return user;
-      const chat = addChat(db, { workflowId, by: user });
-      chat.info.modelType = modelType;
-      return HttpResponse.json(chat.info);
-    }),
-
-    http.delete("/api/agents/chats/:id", ({ request, params }) => {
-      const chat = db.agent.chats.find(each => each.info.id === params.id);
-      const user = reader(request, chat);
-      if (user instanceof Response) return user;
-      if (chat!.info.createdBy.uid !== user.uid) {
-        return HttpResponse.json({ error: "Only whoever started a chat may end it." }, { status: 403 });
-      }
-      db.agent.chats = db.agent.chats.filter(each => each !== chat);
-      return HttpResponse.json({ deleted: true });
-    }),
-
+    // /agents/chats/{rid}/socket?access-token=: the chat, live, to whoever may read it. Someone who may not, as for
+    // a chat there is not, is told so and refused; when the catalog cannot be asked, the socket fails.
     socket.addEventListener("connection", ({ client }) => {
-      const [, chatId] = /chats\/([^/]+)\/socket/.exec(client.url.pathname) ?? [];
+      const [, id] = /chats\/([^/]+)\/socket/.exec(client.url.pathname) ?? [];
+      const chatId = /^\d+$/.test(id ?? "") ? Number(id) : NaN;
       const token = client.url.searchParams.get("access-token") ?? "";
-      const chat = db.agent.chats.find(each => each.info.id === chatId);
-      const user = reader(new Request(client.url, { headers: { Authorization: `Bearer ${token}` } }), chat);
-      if (user instanceof Response || !chat) {
-        client.send(JSON.stringify({ type: "error", message: "There is no such chat." } satisfies ChatEvent));
-        client.close(1008, "refused");
-        return;
-      }
-      const clients = open.get(chat.info.id) ?? new Set();
-      open.set(chat.info.id, clients.add(client));
-      client.send(JSON.stringify({ type: "snapshot", chat: chat.info, steps: chat.steps } satisfies ChatEvent));
-      client.addEventListener("close", () => clients.delete(client));
+      const user = signedInUser(db, new Request(client.url, { headers: { Authorization: `Bearer ${token}` } }));
+      const level = user instanceof Response ? "NONE" : levelOn(chatId, user.uid);
+      const link = {
+        send: (data: string) => client.send(data),
+        close: (code: number, reason: string) => client.close(code, reason),
+      };
+      if (user instanceof Response || level === "NONE") return sayAndClose(link, noSuchChat, refused);
+      if (db.agent.catalogDown) return sayAndClose(link, catalogDown, failed);
+      const chat = liveChat(db, chatId);
+      // Whoever opens a chat is told it as the catalog has it then, and so is everyone else if that is news.
+      const before = chat.kept;
+      renew(db, chat);
+      if (before && (before.title !== chat.kept?.title || before.workflowId !== chat.kept?.workflowId)) tellChat(chat);
+      const member: Member = { user, accessLevel: level, ...link };
+      const members = open.get(chat.id) ?? new Set();
+      open.set(chat.id, members.add(member));
+      say(member, { type: "snapshot", chat: chatInfo(db, chat, level), steps: chat.steps });
+      client.addEventListener("close", () => members.delete(member));
       client.addEventListener("message", event => {
         const command = JSON.parse(event.data as string) as ChatCommand;
         if (command.type === "stop") {
-          chat.info = { ...chat.info, state: "STOPPING" };
+          // Stopping an answer is for those who may write in the chat, as sending the message it answers is.
+          if (mayWrite(chat, member) && chat.turnOf) chat.state = "STOPPING";
           return;
         }
-        if (chat.info.state !== "AVAILABLE") {
-          const message = `The agent is answering ${chat.info.turnOf?.name ?? "someone"}. Wait until it is done, or stop it.`;
-          client.send(JSON.stringify({ type: "error", message } satisfies ChatEvent));
+        if (chat.turnOf) {
+          say(member, {
+            type: "error",
+            message: `The agent is answering ${chat.turnOf.name}. Wait until it is done, or stop it.`,
+          });
           return;
         }
-        void answer(chat, user, command.content, command.references ?? []);
+        if (!mayWrite(chat, member)) return;
+        void answer(chat, member.user, command.content, command.references ?? []);
       });
     }),
   ];

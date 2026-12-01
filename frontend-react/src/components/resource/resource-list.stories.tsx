@@ -45,6 +45,8 @@ const resources: Resource[] = [
     owner: "Ada Lovelace",
     createdAt: nov12 - day,
     access: "edit",
+    // It reached the user through a chat that is shared with them, which its mark names.
+    sharedThrough: { kind: "conversation", id: 57, name: "Which flowers are which species?" },
   },
   {
     kind: "model",
@@ -67,8 +69,17 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** Resources of several kinds in one list, as a search across kinds finds them. */
-export const MixedKinds: Story = {};
+/**
+ * Resources of several kinds in one list, as a search across kinds finds them. One that reached the user through a
+ * chat says so under its name, with the way to the chat.
+ */
+export const MixedKinds: Story = {
+  play: async ({ canvas }) => {
+    const row = canvas.getAllByRole("listitem")[1];
+    await expect(row).toHaveTextContent("Shared with you through the chat Which flowers are which species?");
+    await expect(canvas.getByRole("link", { name: "Which flowers are which species?" })).toBeVisible();
+  },
+};
 
 export const WithActions: Story = {
   args: { itemActions: () => <Button variant="outline">Open</Button> },

@@ -27,6 +27,7 @@ import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { PagePending } from "@/components/layout/page";
 import { PageLink } from "@/components/layout/page-link";
 import { resourceKinds } from "@/components/resource/kinds";
+import { ResourceOrigin } from "@/components/resource/resource-origin";
 import { Button } from "@/components/ui/button";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import { formatTime } from "@/lib/format";
@@ -608,6 +609,12 @@ export function WorkflowEditor({
             className="ml-2 shrink-0 text-sm text-muted-foreground">
             {readonly ? "View only" : offline ? "Offline" : saveLabels[save]}
           </span>
+          {/* A workflow that a chat made says so, and whoever has it through that chat is told that too. */}
+          {(workflow.createdIn ?? workflow.sharedThrough) && (
+            <p className="ml-2 min-w-0 truncate text-sm text-muted-foreground">
+              <ResourceOrigin resource={workflow} />
+            </p>
+          )}
         </div>
         {/* In a narrow place the controls move to a line of their own, under the name. */}
         <div className="flex flex-wrap items-center gap-1">

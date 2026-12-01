@@ -27,6 +27,7 @@ import type { ResourceReference } from "../protocol";
 import { useAgentChat } from "../use-agent-chat";
 import { ChatBody } from "./chat-body";
 import { ModelChoice } from "./model-choice";
+import { ShareChat } from "./share-chat";
 
 /**
  * What the chat is called where it moves from one page to another, as from the start page into a workflow's editor:
@@ -39,7 +40,7 @@ export interface AgentPanelProps {
   /** The signed-in user. */
   userId: number;
   /** The chat to open first, by its id, as the one the user started on the start page. */
-  chatId?: string;
+  chatId?: number;
   /** The warehouse the page chose for the user's executions, where the deployment has them. */
   warehouseId?: number;
   /** Told the computing unit the agent executes on, once it has chosen one, for the page to execute there too. */
@@ -52,15 +53,16 @@ export interface AgentPanelProps {
 }
 
 /**
- * The workflow's chat with the agent, beside the canvas. The agent finds the user's datasets and models, builds the
- * workflow on the canvas, where everyone who has it open watches each operator arrive, executes it, and answers.
- * The chat is the workflow's: everyone who may open the workflow reads it and writes in it, and the agent answers
- * each message in the name of whoever wrote it.
+ * A chat with the agent about the workflow, beside the canvas. The agent finds the user's datasets and models, builds
+ * the workflow on the canvas, where everyone who has it open watches each operator arrive, executes it, and answers.
+ * A chat is its starter's own until they share it, from here or from the list of chats: the people it is shared with
+ * read it, or write in it too, and the agent answers each message in the name of whoever wrote it. The panel opens
+ * the chat about the workflow that was written in last, of those the user may read.
  */
 export function AgentPanel({ workflowId, userId, chatId, warehouseId, onUnit, attach }: AgentPanelProps) {
   const panel = useFloatingPanel({ id: "workflow-agent", dock: "right", size: { width: 400, height: 640 } });
   const chat = useAgentChat(workflowId, warehouseId, onUnit, chatId);
-  const starting = chat.chat === undefined;
+  const starting = chat.chatId === undefined;
 
   // A chat that the page was opened with is the one the user is in: its panel shows, however they left it last.
   const { setMinimized } = panel;
@@ -77,11 +79,17 @@ export function AgentPanel({ workflowId, userId, chatId, warehouseId, onUnit, at
       status={chat.working ? <span role="status">Working</span> : undefined}
       actions={
         <>
-          {chat.chats.length > 1 && chat.chat && (
+          {chat.chats.length > 1 && chat.chatId !== undefined && (
             <ChatChoice
               chats={chat.chats}
-              chatId={chat.chat.id}
+              chatId={chat.chatId}
               onOpen={chat.open}
+            />
+          )}
+          {chat.resource && (
+            <ShareChat
+              chat={chat.resource}
+              compact
             />
           )}
           {!starting && (
@@ -97,7 +105,7 @@ export function AgentPanel({ workflowId, userId, chatId, warehouseId, onUnit, at
         </>
       }>
       <ChatBody
-        key={chat.chat?.id ?? "new"}
+        key={chat.chatId ?? "new"}
         chat={chat}
         userId={userId}
         attach={attach}
@@ -106,7 +114,7 @@ export function AgentPanel({ workflowId, userId, chatId, warehouseId, onUnit, at
             <p className="font-medium">Ask the agent about this workflow</p>
             <p className="text-muted-foreground">
               It finds your datasets and models, builds the workflow here on the canvas, executes it, and tells you what
-              it found. Everyone who has this workflow open sees this chat and can write in it.
+              it found. The chat is yours alone until you share it.
             </p>
             {starting && (
               <ModelChoice
@@ -127,14 +135,14 @@ function ChatChoice({
   chatId,
   onOpen,
 }: {
-  chats: { id: string; title: string }[];
-  chatId: string;
-  onOpen: (chatId: string) => void;
+  chats: { id: number; title: string }[];
+  chatId: number;
+  onOpen: (chatId: number) => void;
 }) {
   return (
     <Select
-      value={chatId}
-      onValueChange={onOpen}>
+      value={String(chatId)}
+      onValueChange={id => onOpen(Number(id))}>
       <SelectTrigger
         size="sm"
         aria-label="Chat"
@@ -145,7 +153,7 @@ function ChatChoice({
         {chats.map(each => (
           <SelectItem
             key={each.id}
-            value={each.id}>
+            value={String(each.id)}>
             {each.title}
           </SelectItem>
         ))}

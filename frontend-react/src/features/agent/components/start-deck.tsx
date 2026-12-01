@@ -17,17 +17,17 @@
  * under the License.
  */
 
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { linkOptions } from "@tanstack/react-router";
-import { type LucideIcon, MessagesSquareIcon } from "lucide-react";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import type { LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PageLink, type PageTarget } from "@/components/layout/page-link";
-import { resourceListQuery } from "@/components/resource/api";
+import { resourceListQuery, type SearchableKind } from "@/components/resource/api";
 import { resourceKinds, resourcePage } from "@/components/resource/kinds";
 import { formatTime } from "@/lib/format";
-import type { ResourceKind } from "@/lib/resource";
+import { isOwn } from "@/lib/resource";
 import { cn } from "cn";
-import { ownChatsQuery } from "../api";
+import { chatListQuery } from "../api";
+import { chatPage } from "../chat-page";
 
 /** How often a card shows its next resource, and how far apart the cards do it, so that they do not all at once. */
 const rollEveryMs = 3600;
@@ -66,7 +66,7 @@ export function StartDeck() {
   );
 }
 
-function ResourceCard({ kind, after }: { kind: Exclude<ResourceKind, "computing-unit">; after: number }) {
+function ResourceCard({ kind, after }: { kind: SearchableKind; after: number }) {
   const { data } = useInfiniteQuery(resourceListQuery({ kind }));
   const first = data?.pages[0];
   const info = resourceKinds[kind];
@@ -88,28 +88,23 @@ function ResourceCard({ kind, after }: { kind: Exclude<ResourceKind, "computing-
   );
 }
 
+/** The chats the navigation lists too: the user's own and those shared with them, the one written in last first. */
 function ChatsCard({ after }: { after: number }) {
-  const { data: chats } = useQuery(ownChatsQuery());
-  const faces = (chats ?? []).map((chat): Face => ({
-    key: chat.id,
-    name: chat.title,
-    about: formatTime(chat.createdAt),
-    // A chat that has a workflow opens in that workflow's editor, beside its canvas.
-    page:
-      chat.workflowId === undefined
-        ? linkOptions({ to: "/", search: { chat: chat.id } })
-        : linkOptions({
-            to: "/workflows/$workflowId",
-            params: { workflowId: chat.workflowId },
-            search: { chat: chat.id },
-          }),
+  const { data } = useInfiniteQuery(chatListQuery());
+  const first = data?.pages[0];
+  const faces = (first?.chats ?? []).map((chat): Face => ({
+    key: String(chat.id),
+    name: chat.name,
+    // A chat of someone else's says whose it is.
+    about: `${isOwn(chat) ? "" : `by ${chat.owner} · `}${formatTime(chat.lastActiveAt)}`,
+    page: chatPage(chat),
   }));
   return (
     <DeckCard
       title="Recent chats"
-      icon={MessagesSquareIcon}
+      icon={resourceKinds.conversation.icon}
       faces={faces}
-      count={chats && String(chats.length)}
+      count={first && `${first.chats.length}${first.next === undefined ? "" : "+"}`}
       after={after}
     />
   );

@@ -65,6 +65,38 @@ describe("turnsOf", () => {
     ]);
   });
 
+  it("shows an answer that was cut off as ended so: by the step the service ends it with", () => {
+    // What the service tells of a chat whose answer stopped without an end: a last step, whose id ends in -cut-off,
+    // that says so, after what the agent had done by then.
+    const [turn] = turnsOf([
+      said("m1", "Count the neurons"),
+      step("m1", {
+        content: "I'll read the file first.",
+        toolCalls: [
+          { toolName: "read_file", toolCallId: "c1", input: { path: "/dataset/a@b/Spots/v1/spots.csv" } },
+          { toolName: "execute_operator", toolCallId: "c2", input: { operatorId: "op1" } },
+        ],
+        toolResults: [{ toolCallId: "c1", output: "spots.csv (2 KB):\na,b" }],
+      }),
+      step("m1", {
+        id: "m1-cut-off",
+        content: "This answer was cut off before it ended. Send another message to continue.",
+        isEnd: true,
+        toolCalls: [],
+        toolResults: [],
+      }),
+    ]);
+
+    expect(turn.done).toBe(true);
+    expect(turn.answer).toBe("This answer was cut off before it ended. Send another message to continue.");
+    // What the agent was doing when it was cut off did not go through; what it had done stays done.
+    expect(turn.activities.map(({ label, state }) => [label, state])).toEqual([
+      ["Read a file", "done"],
+      ["Executed the workflow", "failed"],
+    ]);
+    expect(turn.thoughts).toEqual(["I'll read the file first."]);
+  });
+
   it("says what the agent did in a line each, and how each went", () => {
     const [turn] = turnsOf([
       said("m1", "Build it"),

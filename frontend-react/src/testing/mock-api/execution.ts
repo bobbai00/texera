@@ -35,7 +35,7 @@ import type {
 } from "@/lib/execution/protocol";
 import type { LogicalPlan } from "@/lib/workflow/plan";
 import { admin } from "../fixtures";
-import { errorResponse, type MockResource, privilegeOf } from "./access";
+import { errorResponse, type MockResource, nextRid, privilegeOf } from "./access";
 import { signedInUser } from "./auth";
 import { evaluate, type MockTable } from "./engine";
 import type { MockDb } from "./index";
@@ -66,7 +66,7 @@ export function addComputingUnit(
   }
 ): MockComputingUnit {
   const unit: MockComputingUnit = {
-    cuid: Math.max(0, ...db.computingUnits.map(other => other.cuid)) + 1,
+    cuid: nextRid(db),
     name: seed.name,
     creationTime: Date.UTC(2026, 10, 12, 12),
     status: seed.status ?? "Running",
@@ -292,7 +292,7 @@ export function executionHandlers(db: MockDb) {
   /** Whether a user may read a workflow, and so its executions (WorkflowAccess.hasReadAccess). */
   const mayRead = (wid: number, uid: number) => {
     const workflow = workflowResource(wid);
-    return workflow.isPublic || privilegeOf(workflow, uid) !== "NONE";
+    return workflow.isPublic || privilegeOf(db, workflow, uid) !== "NONE";
   };
   /**
    * The execution whose results a request asks the result service for, if its user may read them: whoever started
@@ -304,7 +304,7 @@ export function executionHandlers(db: MockDb) {
     if (user instanceof Response) return user;
     const record = db.executionRecords.find(each => each.eid === eid);
     const unit = record && unitResource(record.cuid);
-    return record && (record.uid === user.uid || (unit !== undefined && privilegeOf(unit, user.uid) !== "NONE"))
+    return record && (record.uid === user.uid || (unit !== undefined && privilegeOf(db, unit, user.uid) !== "NONE"))
       ? record
       : errorResponse(403, `you cannot read the results of execution ${eid}`);
   };
@@ -435,7 +435,7 @@ export function executionHandlers(db: MockDb) {
           const resource = db.resources.find(
             candidate => candidate.type === "computing-unit" && candidate.id === unit.cuid
           )!;
-          const privilege = privilegeOf(resource, user.uid);
+          const privilege = privilegeOf(db, resource, user.uid);
           if (privilege === "NONE") return [];
           const owner = db.users.find(candidate => candidate.uid === resource.ownerUid)!;
           const { cuid, name, creationTime, status, type, resource: limits } = unit;
@@ -541,7 +541,7 @@ export function executionHandlers(db: MockDb) {
       if (!mayRead(wid, user.uid)) return errorResponse(403, `You do not have access to workflow ${wid}.`);
       // A unit that does not exist is one the user may not run workflows on. A terminated one is still theirs.
       const unit = unitResource(computingUnitId);
-      if (!unit || privilegeOf(unit, user.uid) !== "WRITE")
+      if (!unit || privilegeOf(db, unit, user.uid) !== "WRITE")
         return errorResponse(403, `You may not run workflows on computing unit ${computingUnitId}.`);
       if (!db.computingUnits.some(each => each.cuid === computingUnitId))
         return errorResponse(409, `Computing unit ${computingUnitId} is terminated.`);
@@ -622,7 +622,7 @@ export function executionHandlers(db: MockDb) {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const record = db.executionRecords.find(each => each.eid === Number(params.eid));
-      if (!record || (record.uid !== user.uid && privilegeOf(workflowResource(record.wid), user.uid) === "NONE"))
+      if (!record || (record.uid !== user.uid && privilegeOf(db, workflowResource(record.wid), user.uid) === "NONE"))
         return errorResponse(403, `You may not read execution ${params.eid}.`);
       const answer: ExecutionStateAnswer = {
         eid: record.eid,
@@ -639,7 +639,7 @@ export function executionHandlers(db: MockDb) {
     http.get<{ wid: string; eid: string }>("/api/executions/:wid/stats/:eid", ({ request, params }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
-      if (privilegeOf(workflowResource(Number(params.wid)), user.uid) === "NONE") return errorResponse(401, "");
+      if (privilegeOf(db, workflowResource(Number(params.wid)), user.uid) === "NONE") return errorResponse(401, "");
       const record = db.executionRecords.find(each => each.eid === Number(params.eid));
       if (!record || record.statistics.length === 0)
         return errorResponse(500, "There was an error processing your request.");
@@ -702,7 +702,7 @@ export function executionHandlers(db: MockDb) {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const { wid, eId, executionName } = (await request.json()) as { wid: number; eId: number; executionName: string };
-      if (privilegeOf(workflowResource(wid), user.uid) !== "WRITE")
+      if (privilegeOf(db, workflowResource(wid), user.uid) !== "WRITE")
         return errorResponse(403, "No sufficient access privilege.");
       const record = db.executionRecords.find(each => each.eid === eId);
       if (record) record.name = executionName;
@@ -719,7 +719,7 @@ export function executionHandlers(db: MockDb) {
         eIds: number[];
         isBookmarked: boolean;
       };
-      if (privilegeOf(workflowResource(wid), user.uid) !== "WRITE")
+      if (privilegeOf(db, workflowResource(wid), user.uid) !== "WRITE")
         return errorResponse(403, "No sufficient access privilege.");
       for (const record of db.executionRecords) if (eIds.includes(record.eid)) record.bookmarked = !isBookmarked;
       return new HttpResponse(null, { status: 204 });
@@ -730,7 +730,7 @@ export function executionHandlers(db: MockDb) {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const { wid, eIds } = (await request.json()) as { wid: number; eIds: number[] };
-      if (privilegeOf(workflowResource(wid), user.uid) !== "WRITE")
+      if (privilegeOf(db, workflowResource(wid), user.uid) !== "WRITE")
         return errorResponse(403, "No sufficient access privilege.");
       db.executionRecords = db.executionRecords.filter(record => !eIds.includes(record.eid));
       return new HttpResponse(null, { status: 204 });
@@ -743,7 +743,7 @@ export function executionHandlers(db: MockDb) {
       const user = signedInUser(db, new Request(client.url, { headers: { Authorization: `Bearer ${token}` } }));
       const unit = unitResource(cuid);
       // What the gateway tells the unit its user may do on it (ServletAwareConfigurator).
-      const access = user instanceof Response || !unit ? "NONE" : privilegeOf(unit, user.uid);
+      const access = user instanceof Response || !unit ? "NONE" : privilegeOf(db, unit, user.uid);
       if (access === "NONE") {
         // The gateway lets through no one whose token it cannot read or who may not use the unit
         // (AccessControlResource.checkComputingUnitAccess), and the unit closes a socket that comes without its

@@ -1,0 +1,510 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+// The Resource Catalog Service (resource-catalog-service/, whose contract is api/): what every kind of resource
+// shares, under /api/v1. It lists the resources a user reaches, says and changes who each is shared with, and keeps
+// the chats with the agent, which are resources of the kind "conversation". Its answers and refusals are written from
+// the service's code (ResourcesResource, AccessResource, ConversationsResource, UsersResource, ErrorMapper), and who
+// may do what is the one rule of ./access.
+
+import { http, HttpResponse } from "msw/http";
+import { KINDS } from "@/components/resource/gen/kinds.gen";
+import type { TestUser } from "../fixtures";
+import { atLeast, type MockLevel, type MockResource, nextRid, reaches, standingOf } from "./access";
+import { signedInUser } from "./auth";
+import type { MockDb } from "./index";
+
+/** What a chat with the agent adds to its resource (the conversation table). Who owns it and who it is shared with are in db.resources. */
+export interface MockConversation {
+  /** Its rid. */
+  cid: number;
+  name: string;
+  description: string | null;
+  /** The model that answers in it. */
+  modelType: string;
+  /** The workflow it is about, once it has one. */
+  wid?: number;
+  /** In epoch milliseconds. */
+  creationTime: number;
+  /** When its last message was appended. None while it holds no message. */
+  lastMessageTime?: number;
+  messageCount: number;
+}
+
+/** What a new chat is called until its first message names it (Conversations.Untitled). */
+export const untitled = "New chat";
+
+/** A chat as a test describes it. Only its owner is needed. */
+export interface ConversationSeed {
+  ownerUid: number;
+  name?: string;
+  modelType: string;
+  workflowId?: number;
+  grants?: MockResource["grants"];
+  creationTime?: number;
+}
+
+/** Adds a conversation, as if its owner had started it, and returns it. */
+export function addConversation(db: MockDb, seed: ConversationSeed): MockConversation {
+  const conversation: MockConversation = {
+    cid: nextRid(db),
+    name: seed.name ?? untitled,
+    description: null,
+    modelType: seed.modelType,
+    ...(seed.workflowId !== undefined && { wid: seed.workflowId }),
+    creationTime: seed.creationTime ?? Date.now(),
+    messageCount: 0,
+  };
+  db.conversations.push(conversation);
+  db.resources.push({
+    type: "conversation",
+    id: conversation.cid,
+    ownerUid: seed.ownerUid,
+    isPublic: false,
+    grants: seed.grants ?? [],
+  });
+  return conversation;
+}
+
+/**
+ * Records that a message was appended to a conversation, as the Agent Service does for each one. The first message a
+ * person sends names a chat nobody has named: the start of its text, cut at a word (Conversations.nameFrom).
+ */
+export function appendMessage(db: MockDb, cid: number, text: string, at = Date.now()): void {
+  const conversation = db.conversations.find(each => each.cid === cid);
+  if (!conversation) return;
+  const words = text.trim().replace(/\s+/g, " ");
+  if (conversation.messageCount === 0 && conversation.name === untitled && words !== "") {
+    const cut = words.slice(0, nameLength);
+    const atWord = cut.lastIndexOf(" ");
+    conversation.name = words.length <= nameLength ? words : `${atWord > nameLength / 2 ? cut.slice(0, atWord) : cut}…`;
+  }
+  conversation.messageCount += 1;
+  conversation.lastMessageTime = at;
+}
+
+/** How much of a first message becomes the chat's name. */
+const nameLength = 60;
+const maxNameLength = 256;
+const defaultPage = 50;
+const maxPage = 200;
+
+/** The words the service has for each status (ErrorMapper.codeOf). */
+const codes: Record<number, string> = {
+  400: "bad_request",
+  401: "unauthorized",
+  403: "forbidden",
+  404: "not_found",
+  405: "not_allowed",
+};
+
+/** A refusal in the contract's shape: a word for code to read, and a message for a person. */
+function refusal(status: number, message: string) {
+  return HttpResponse.json({ code: codes[status] ?? "refused", message }, { status });
+}
+
+/** A kind as a sentence names it: "computing unit" for "computing-unit" (ResourceAccess.kindWord). */
+const kindWord = (kind: string) => kind.replace(/-/g, " ");
+
+/** What a refusal calls the level an operation needs (ResourceAccess.wordFor). */
+const levelWord = (level: MockLevel) => (level === "OWN" ? "to own" : level === "WRITE" ? "edit" : "view");
+
+const iso = (time: number) => new Date(time).toISOString();
+
+export function catalogHandlers(db: MockDb) {
+  /** The part of a resource every kind shares, which its kind's own record holds here: its name and when it was made. */
+  function sharedOf(resource: MockResource): { name: string; description?: string | null; creationTime: number } {
+    const { type, id } = resource;
+    const record =
+      type === "workflow"
+        ? db.workflows.find(each => each.wid === id)
+        : type === "dataset"
+          ? db.datasets.find(each => each.did === id)
+          : type === "model"
+            ? db.models.find(each => each.mid === id)
+            : type === "computing-unit"
+              ? db.computingUnits.find(each => each.cuid === id)
+              : db.conversations.find(each => each.cid === id);
+    // A test may put a resource among the records with nothing of its kind behind it.
+    return record ?? { name: `${kindWord(type)} ${id}`, creationTime: 0 };
+  }
+
+  function userRef(uid: number) {
+    const user = db.users.find(each => each.uid === uid);
+    return user ? { uid, name: user.name, email: user.email } : { uid, name: "Former user" };
+  }
+
+  const resourceRef = (resource: MockResource) => ({
+    rid: resource.id,
+    kind: resource.type,
+    name: sharedOf(resource).name,
+  });
+
+  const conversationOf = (rid: number | undefined) =>
+    rid === undefined ? undefined : db.resources.find(each => each.type === "conversation" && each.id === rid);
+
+  /** A resource as the contract answers it to a user (Views.fill). */
+  function view(resource: MockResource, uid: number) {
+    const { name, description, creationTime } = sharedOf(resource);
+    const { level, through } = standingOf(db, resource, uid);
+    const createdIn = conversationOf(resource.createdIn);
+    const sharedThrough = conversationOf(through);
+    return {
+      rid: resource.id,
+      kind: resource.type,
+      name,
+      ...(description && { description }),
+      creationTime: iso(creationTime),
+      createdBy: userRef(resource.ownerUid),
+      owner: userRef(resource.ownerUid),
+      isPublic: resource.isPublic,
+      ...(createdIn && { createdIn: resourceRef(createdIn) }),
+      accessLevel: level,
+      ...(sharedThrough && { sharedThrough: resourceRef(sharedThrough) }),
+    };
+  }
+
+  /** A conversation as the contract answers it: a resource, with what a chat adds to one. */
+  function conversationView(resource: MockResource, uid: number) {
+    const conversation = db.conversations.find(each => each.cid === resource.id)!;
+    const workflow = db.resources.find(each => each.type === "workflow" && each.id === conversation.wid);
+    return {
+      ...view(resource, uid),
+      modelType: conversation.modelType,
+      ...(workflow && { workflow: resourceRef(workflow) }),
+      ...(conversation.lastMessageTime !== undefined && { lastMessageTime: iso(conversation.lastMessageTime) }),
+      messageCount: conversation.messageCount,
+    };
+  }
+
+  /**
+   * The resource a path names and its user, when the user has the level the operation needs on it; otherwise the
+   * service's refusal. A resource the user may not even read is not found, as one there is not, and a rid of another
+   * kind than the path's is not found either (ResourceAccess.require, PermissionFilter).
+   */
+  function required(request: Request, params: { rid: string; kind?: string }, needs: MockLevel) {
+    const user = signedInUser(db, request);
+    if (user instanceof Response) return user;
+    const kind = params.kind === undefined ? undefined : KINDS.find(each => each.plural === params.kind)?.kind;
+    if (params.kind !== undefined && kind === undefined) {
+      return refusal(404, `There is no kind of resource called ${params.kind}.`);
+    }
+    if (!/^\d+$/.test(params.rid)) return refusal(404, "No such resource.");
+    const rid = Number(params.rid);
+    const resource = db.resources.find(each => each.id === rid);
+    const level = resource ? standingOf(db, resource, user.uid).level : "NONE";
+    if (!resource || !atLeast(level, "READ")) return refusal(404, `No resource ${rid}.`);
+    if (!atLeast(level, needs)) {
+      return refusal(
+        403,
+        `You need ${levelWord(needs)} access to the ${kindWord(resource.type)} ${sharedOf(resource).name}.`
+      );
+    }
+    if (kind !== undefined && kind !== resource.type) return refusal(404, `No ${kindWord(kind)} ${rid}.`);
+    return { user, resource, level };
+  }
+
+  /** One page of a list: by default fifty, at most two hundred, from where the cursor says (Catalog.pageSize, Views.nextCursor). */
+  function page<T>(items: T[], query: URLSearchParams) {
+    const asked = Number(query.get("limit") ?? 0);
+    const limit = asked > 0 ? Math.min(asked, maxPage) : defaultPage;
+    const offset = Math.max(0, Number.parseInt(query.get("cursor") ?? "0", 10) || 0);
+    const shown = items.slice(offset, offset + limit);
+    return { items: shown, ...(shown.length >= limit && { nextCursor: String(offset + shown.length) }) };
+  }
+
+  /** The resources a user reaches that match, newest first (Catalog.search). */
+  function search(user: TestUser, query: URLSearchParams, kind: string | undefined) {
+    const words = (query.get("q") ?? "").trim().toLowerCase();
+    const shared = query.get("shared") === "true";
+    const createdIn = query.get("createdIn");
+    return db.resources
+      .filter(resource => {
+        const { name, description } = sharedOf(resource);
+        return (
+          reaches(db, resource, user.uid) &&
+          (kind === undefined || resource.type === kind) &&
+          (words === "" || `${name} ${description ?? ""}`.toLowerCase().includes(words)) &&
+          (!shared || resource.ownerUid !== user.uid) &&
+          (createdIn === null || resource.createdIn === Number(createdIn))
+        );
+      })
+      .sort((a, b) => sharedOf(b).creationTime - sharedOf(a).creationTime || b.id - a.id);
+  }
+
+  /** The name a request gives a resource, trimmed, or the service's refusal of it (Resources.named). */
+  function named(name: string): string | Response {
+    const trimmed = name.trim();
+    if (trimmed === "") return refusal(400, "A resource needs a name.");
+    if (trimmed.length > maxNameLength) return refusal(400, `A name is at most ${maxNameLength} characters.`);
+    return trimmed;
+  }
+
+  /**
+   * Changes the shared fields a request gives, a writer's to do, and the public flag, its owner's alone
+   * (ResourcesResource.update). It answers with a refusal where there is one.
+   */
+  function update(
+    resource: MockResource,
+    level: MockLevel,
+    changes: { name?: string; description?: string; isPublic?: boolean }
+  ): Response | undefined {
+    if (changes.isPublic !== undefined && !atLeast(level, "OWN")) {
+      return refusal(403, `You need to own access to the ${kindWord(resource.type)} ${sharedOf(resource).name}.`);
+    }
+    const shared = sharedOf(resource);
+    if (changes.name !== undefined) {
+      const name = named(changes.name);
+      if (name instanceof Response) return name;
+      shared.name = name;
+    }
+    // An empty description is no description.
+    if (changes.description !== undefined) shared.description = changes.description.trim() || null;
+    if (changes.isPublic !== undefined) resource.isPublic = changes.isPublic;
+    return undefined;
+  }
+
+  /** A workflow that a conversation is to be about, which its user must be able to read (Conversations.requireWorkflow). */
+  function workflowFor(user: TestUser, wid: number): Response | undefined {
+    const workflow = db.resources.find(each => each.id === wid);
+    if (!workflow || !atLeast(standingOf(db, workflow, user.uid).level, "READ")) {
+      return refusal(404, `No resource ${wid}.`);
+    }
+    return workflow.type === "workflow" ? undefined : refusal(400, `Resource ${wid} is not a workflow.`);
+  }
+
+  return [
+    // GET /v1/users?email= -> the user who has exactly this email, whatever its case.
+    http.get("/api/v1/users", ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const email = (new URL(request.url).searchParams.get("email") ?? "").trim();
+      if (email === "") return refusal(400, "Give the email of the account to find.");
+      const found = db.users.find(each => each.email.toLowerCase() === email.toLowerCase());
+      return found ? HttpResponse.json(userRef(found.uid)) : refusal(404, `No account has the email ${email}.`);
+    }),
+
+    // GET /v1/resources?kind=&q=&shared=&createdIn=&limit=&cursor= -> what the user reaches, across kinds.
+    http.get("/api/v1/resources", ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const query = new URL(request.url).searchParams;
+      const found = search(user, query, query.get("kind") ?? undefined);
+      return HttpResponse.json(
+        page(
+          found.map(resource => view(resource, user.uid)),
+          query
+        )
+      );
+    }),
+
+    // GET /v1/resources/{rid} -> one resource, by its rid alone.
+    http.get<{ rid: string }>("/api/v1/resources/:rid", ({ request, params }) => {
+      const found = required(request, params, "READ");
+      if (found instanceof Response) return found;
+      return HttpResponse.json(view(found.resource, found.user.uid));
+    }),
+
+    // GET /v1/conversations?workflow=&limit=&cursor= -> the user's own chats and those shared with them, the one
+    // written in last first.
+    http.get("/api/v1/conversations", ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const query = new URL(request.url).searchParams;
+      const workflow = query.get("workflow");
+      const lastWritten = (resource: MockResource) => {
+        const { lastMessageTime, creationTime } = db.conversations.find(each => each.cid === resource.id)!;
+        return lastMessageTime ?? creationTime;
+      };
+      const found = db.resources
+        .filter(resource => resource.type === "conversation" && reaches(db, resource, user.uid))
+        .filter(
+          resource =>
+            workflow === null || db.conversations.find(each => each.cid === resource.id)?.wid === Number(workflow)
+        )
+        .sort((a, b) => lastWritten(b) - lastWritten(a) || b.id - a.id);
+      return HttpResponse.json(
+        page(
+          found.map(resource => conversationView(resource, user.uid)),
+          query
+        )
+      );
+    }),
+
+    // POST /v1/conversations {modelType, workflow?, name?} -> the conversation, which is the caller's.
+    http.post("/api/v1/conversations", async ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const asked = (await request.json()) as { modelType?: string; workflow?: number; name?: string };
+      if (!asked.modelType?.trim()) return refusal(400, "A conversation needs the model it talks to.");
+      if (asked.workflow !== undefined) {
+        const refused = workflowFor(user, asked.workflow);
+        if (refused) return refused;
+      }
+      const conversation = addConversation(db, {
+        ownerUid: user.uid,
+        name: asked.name?.trim() || undefined,
+        modelType: asked.modelType.trim(),
+        workflowId: asked.workflow,
+      });
+      return HttpResponse.json(conversationView(conversationOf(conversation.cid)!, user.uid));
+    }),
+
+    // GET /v1/conversations/{rid}/resources -> {created, read}: what the chat made, and what it read. The fake
+    // Agent Service records no reads.
+    http.get<{ rid: string }>("/api/v1/conversations/:rid/resources", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "conversations" }, "READ");
+      if (found instanceof Response) return found;
+      const created = db.resources
+        .filter(resource => resource.createdIn === found.resource.id && reaches(db, resource, found.user.uid))
+        .map(resource => view(resource, found.user.uid));
+      return HttpResponse.json({ created, read: [] });
+    }),
+
+    http.get<{ rid: string }>("/api/v1/conversations/:rid", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "conversations" }, "READ");
+      if (found instanceof Response) return found;
+      return HttpResponse.json(conversationView(found.resource, found.user.uid));
+    }),
+
+    // PATCH /v1/conversations/{rid} {name?, description?, isPublic?, workflow?}: a writer's to do.
+    http.patch<{ rid: string }>("/api/v1/conversations/:rid", async ({ request, params }) => {
+      const found = required(request, { ...params, kind: "conversations" }, "WRITE");
+      if (found instanceof Response) return found;
+      const changes = (await request.json()) as {
+        name?: string;
+        description?: string;
+        isPublic?: boolean;
+        workflow?: number;
+      };
+      const refused =
+        update(found.resource, found.level, changes) ??
+        (changes.workflow === undefined ? undefined : workflowFor(found.user, changes.workflow));
+      if (refused) return refused;
+      if (changes.workflow !== undefined) {
+        db.conversations.find(each => each.cid === found.resource.id)!.wid = changes.workflow;
+      }
+      return HttpResponse.json(conversationView(found.resource, found.user.uid));
+    }),
+
+    // DELETE /v1/conversations/{rid}: its owner's to do. Its messages go with it; what it made stays, and is no longer
+    // anyone's through it.
+    http.delete<{ rid: string }>("/api/v1/conversations/:rid", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "conversations" }, "OWN");
+      if (found instanceof Response) return found;
+      const { id } = found.resource;
+      db.resources = db.resources.filter(resource => resource !== found.resource);
+      db.conversations = db.conversations.filter(conversation => conversation.cid !== id);
+      for (const resource of db.resources) if (resource.createdIn === id) delete resource.createdIn;
+      db.agent.chats = db.agent.chats.filter(chat => chat.id !== id);
+      return new HttpResponse(null, { status: 204 });
+    }),
+
+    // GET /v1/{kind}/{rid}/access -> {owner, isPublic, entries, follows?, through?}, to whoever may read it.
+    http.get<{ kind: string; rid: string }>("/api/v1/:kind/:rid/access", ({ request, params }) => {
+      const found = required(request, params, "READ");
+      if (found instanceof Response) return found;
+      const { resource } = found;
+      const through = conversationOf(resource.createdIn);
+      return HttpResponse.json({
+        owner: userRef(resource.ownerUid),
+        isPublic: resource.isPublic,
+        entries: resource.grants
+          .flatMap(({ uid, privilege }) => (db.users.some(each => each.uid === uid) ? [{ uid, privilege }] : []))
+          .map(({ uid, privilege }) => ({ user: userRef(uid), privilege }))
+          .sort((a, b) => a.user.name.localeCompare(b.user.name) || a.user.uid - b.user.uid),
+        // What a conversation made is shared with whoever the conversation is shared with.
+        ...(resource.type === "conversation" && {
+          follows: db.resources.filter(each => each.createdIn === resource.id).map(resourceRef),
+        }),
+        ...(through && { through: resourceRef(through) }),
+      });
+    }),
+
+    // PUT /v1/{kind}/{rid}/access/{uid} {privilege}: shares the resource, or changes what the person was given.
+    http.put<{ kind: string; rid: string; uid: string }>(
+      "/api/v1/:kind/:rid/access/:uid",
+      async ({ request, params }) => {
+        const found = required(request, params, "WRITE");
+        if (found instanceof Response) return found;
+        const { privilege } = (await request.json()) as { privilege?: string };
+        if (privilege !== "READ" && privilege !== "WRITE") return refusal(400, "Share with READ or WRITE.");
+        const uid = Number(params.uid);
+        if (!db.users.some(each => each.uid === uid)) return refusal(404, `No user ${params.uid}.`);
+        if (uid === found.resource.ownerUid) return refusal(400, "The owner already has every access to it.");
+        found.resource.grants = [...found.resource.grants.filter(grant => grant.uid !== uid), { uid, privilege }];
+        return HttpResponse.json({ user: userRef(uid), privilege });
+      }
+    ),
+
+    // DELETE /v1/{kind}/{rid}/access/{uid}: a writer takes back anyone's share; a person gives up their own with no
+    // more than read.
+    http.delete<{ kind: string; rid: string; uid: string }>("/api/v1/:kind/:rid/access/:uid", ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const uid = Number(params.uid);
+      const found = required(request, params, uid === user.uid ? "READ" : "WRITE");
+      if (found instanceof Response) return found;
+      found.resource.grants = found.resource.grants.filter(grant => grant.uid !== uid);
+      return new HttpResponse(null, { status: 204 });
+    }),
+
+    // GET /v1/{kind}/{rid} -> one resource under its kind.
+    http.get<{ kind: string; rid: string }>("/api/v1/:kind/:rid", ({ request, params }) => {
+      const found = required(request, params, "READ");
+      if (found instanceof Response) return found;
+      return HttpResponse.json(view(found.resource, found.user.uid));
+    }),
+
+    // PATCH /v1/{kind}/{rid} {name?, description?, isPublic?}: what every kind has in common.
+    http.patch<{ kind: string; rid: string }>("/api/v1/:kind/:rid", async ({ request, params }) => {
+      const found = required(request, params, "WRITE");
+      if (found instanceof Response) return found;
+      const changes = (await request.json()) as { name?: string; description?: string; isPublic?: boolean };
+      const refused = update(found.resource, found.level, changes);
+      if (refused) return refused;
+      return HttpResponse.json(view(found.resource, found.user.uid));
+    }),
+
+    // DELETE /v1/{kind}/{rid}: a kind that keeps more than its rows is deleted through its own service.
+    http.delete<{ kind: string; rid: string }>("/api/v1/:kind/:rid", ({ request, params }) => {
+      const found = required(request, params, "OWN");
+      if (found instanceof Response) return found;
+      return refusal(
+        405,
+        `A ${kindWord(found.resource.type)} is deleted through its own service, which removes what it keeps elsewhere.`
+      );
+    }),
+
+    // GET /v1/{kind}?q=&shared=&createdIn=&limit=&cursor= -> the resources of one kind that the user reaches.
+    http.get<{ kind: string }>("/api/v1/:kind", ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const kind = KINDS.find(each => each.plural === params.kind)?.kind;
+      if (kind === undefined) return refusal(404, `There is no kind of resource called ${params.kind}.`);
+      const query = new URL(request.url).searchParams;
+      return HttpResponse.json(
+        page(
+          search(user, query, kind).map(resource => view(resource, user.uid)),
+          query
+        )
+      );
+    }),
+  ];
+}

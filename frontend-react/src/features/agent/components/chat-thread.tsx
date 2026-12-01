@@ -37,7 +37,8 @@ export interface ChatThreadProps {
   userId: number;
   /** The datasets and models picked to go with the next message. */
   picked: ResourceReference[];
-  onPick: (resource: ResourceReference, picked: boolean) => void;
+  /** Picks a card to go with the next message, or lets go of it. Without it, as for someone who only reads, none is. */
+  onPick?: (resource: ResourceReference, picked: boolean) => void;
   /** Answers the question the agent's last answer ended on. Without it, as while the agent works, none is taken. */
   onAnswer?: (choice: string) => void;
 }
@@ -164,7 +165,7 @@ function Answer({
   turn: Turn;
   agentName: string;
   picked: ResourceReference[];
-  onPick: (resource: ResourceReference, picked: boolean) => void;
+  onPick?: (resource: ResourceReference, picked: boolean) => void;
   chosen?: string;
   onAnswer?: (choice: string) => void;
 }) {
@@ -206,7 +207,7 @@ function Answer({
                 <ResourceCard
                   resource={card}
                   picked={picked.some(each => sameResource(each, card))}
-                  onPick={on => onPick(card, on)}
+                  onPick={onPick && (on => onPick(card, on))}
                 />
               </li>
             ))}
