@@ -22,7 +22,7 @@
 Branch `feat/texera-2-0`, on the fork `bobbai00/texera`. First handed over on November 25, 2026, and brought up to
 date on November 29, 2026. Everything below is either in the branch or listed under What Is Left.
 
-Branch `t20/catalog` (December 1, 2026, local and not pushed) builds on it, from `e7faefd22`: one resource table and
+Branch `t20/catalog` (December 1, 2026, on the fork `bobbai00/texera`) builds on it, from `e7faefd22`: one resource table and
 one access rule, a Resource Catalog Service and a Texera MCP Server generated from one contract, chats stored and
 shared as resources, the agent on native messages and skills, and a result cache. See
 [Unified Resources, Shared Chats And The Result Cache](#unified-resources-shared-chats-and-the-result-cache); `git log
