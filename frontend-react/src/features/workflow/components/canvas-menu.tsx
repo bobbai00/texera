@@ -26,6 +26,7 @@ import {
   MessageSquarePlusIcon,
   PlayIcon,
   ScissorsIcon,
+  SparklesIcon,
   Trash2Icon,
 } from "lucide-react";
 import { type ReactNode, useId } from "react";
@@ -51,6 +52,8 @@ export interface CanvasMenuProps {
   onArrange: () => void;
   /** Executing the workflow up to the one operator that is selected, which another feature does. */
   upTo?: ExecutionUpTo;
+  /** Asks the agent about the one operator that is selected, in the chat beside the canvas, which another feature has. */
+  onAsk?: () => void;
 }
 
 // The key that goes with a letter for a shortcut: ⌘ on a Mac, Ctrl elsewhere.
@@ -63,7 +66,16 @@ const modifier = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl+";
  * to act on, it cannot be chosen, and says who is editing. An item that cannot be chosen for a reason stays where the
  * keyboard goes, as the card's buttons do, and says why under its name; one with nothing to act on is passed over.
  */
-export function CanvasMenu({ target, operators, commands, readonly, onComment, onArrange, upTo }: CanvasMenuProps) {
+export function CanvasMenu({
+  target,
+  operators,
+  commands,
+  readonly,
+  onComment,
+  onArrange,
+  upTo,
+  onAsk,
+}: CanvasMenuProps) {
   const ids = useId();
   /** The id of the line under an item's name that says why the item cannot be chosen now, which describes it. */
   const reasonId = (item: string) => `${ids}-${item}`;
@@ -198,6 +210,15 @@ export function CanvasMenu({ target, operators, commands, readonly, onComment, o
               reason={executeReason}>
               Execute up to here
             </Named>
+          </ContextMenuItem>
+        </>
+      )}
+      {operators.length === 1 && onAsk && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={onAsk}>
+            <SparklesIcon />
+            Ask the agent about this
           </ContextMenuItem>
         </>
       )}

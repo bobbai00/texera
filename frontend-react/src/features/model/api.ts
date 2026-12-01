@@ -18,7 +18,8 @@
  */
 
 // The calls the app makes to the File Service's /model endpoints (ModelResource.scala), beyond what every kind
-// of resource shares: finding models and sharing them go through components/resource/api.ts.
+// of resource shares: finding models and sharing them go through components/resource/api.ts, and the files of their
+// versions, which a dataset's have alike, through components/resource/version-files.ts.
 
 import { api } from "@/lib/api-client";
 import type { ResourceDeletion } from "@/lib/resource";

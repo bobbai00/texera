@@ -309,6 +309,42 @@ describe("the rooms' API, for someone outside the room", () => {
     await vi.waitFor(() => expect(savedContent(wid)).toEqual(ada.document.content()));
   });
 
+  it("keeps what the agent says an operator was made from, through a change of its code, and saves it", async () => {
+    const { wid } = addWorkflow(db, { name: "Densities", content: saved });
+    const ada = await open(admin, wid);
+    const madeFrom = [
+      {
+        rid: 21,
+        name: "brainglobe-utils",
+        revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+        path: "brainglobe_utils/brainmapper/analysis.py",
+        symbol: "calculate_densities",
+      },
+    ];
+    const udf = {
+      ...operator("PythonUDFV2", "densities", { [codeProperty]: "def densities():\n    pass\n" }),
+      derivedFrom: madeFrom,
+    };
+    const { content: base } = (await read(admin, wid)).body as { content: WorkflowContent };
+
+    await change(admin, wid, base, { ...base, operators: [...base.operators, udf] });
+    const { content: added } = (await read(admin, wid)).body as { content: WorkflowContent };
+    const recoded = added.operators.map(each =>
+      each.operatorID === "densities"
+        ? {
+            ...each,
+            operatorProperties: { ...each.operatorProperties, [codeProperty]: "def densities():\n    return 2\n" },
+          }
+        : each
+    );
+    await change(admin, wid, added, { ...added, operators: recoded });
+
+    await vi.waitFor(() => expect(ada.document.code("densities")?.toJSON()).toBe("def densities():\n    return 2\n"));
+    const densities = (content: WorkflowContent) => content.operators.find(each => each.operatorID === "densities");
+    expect(densities(ada.document.content())?.derivedFrom).toEqual(madeFrom);
+    await vi.waitFor(() => expect(densities(savedContent(wid))?.derivedFrom).toEqual(madeFrom));
+  });
+
   it("opens a room nobody is in for a change, saves it, and lets go of the room", async () => {
     const { wid } = addWorkflow(db, { name: "Iris", content: saved });
 

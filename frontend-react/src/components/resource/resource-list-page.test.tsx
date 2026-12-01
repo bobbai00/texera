@@ -93,7 +93,7 @@ describe("ResourceListPage", () => {
   it.each([
     ["dataset", "Datasets", () => addDataset(db, { name: "iris" }), "/datasets/1"],
     ["workflow", "Workflows", () => addWorkflow(db, { name: "iris" }), "/workflows/1"],
-    ["model", "Models", () => addModel(db, { name: "iris" }), "/user/model/1"],
+    ["model", "Models", () => addModel(db, { name: "iris" }), "/models/1"],
   ] as const)("lists the %ss, each name opening the resource's page", async (kind, label, add, href) => {
     add();
 

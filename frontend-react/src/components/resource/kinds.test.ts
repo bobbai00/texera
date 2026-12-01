@@ -125,8 +125,8 @@ const toned = Object.entries<ResourceKindInfo>(resourceKinds).flatMap(([kind, { 
 );
 
 describe("the colors of the kinds", () => {
-  it("are those of the datasets and the models, which operators read", () => {
-    expect(toned.map(({ kind }) => kind)).toEqual(["dataset", "model"]);
+  it("are those of the datasets and the models, which operators read, and of the external resources they are made from", () => {
+    expect(toned.map(({ kind }) => kind)).toEqual(["dataset", "model", "external-resource"]);
   });
 
   it.each(toned)("draw $kind in its own token", ({ kind, tone }) => {

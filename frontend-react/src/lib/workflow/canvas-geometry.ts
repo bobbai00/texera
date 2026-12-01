@@ -18,7 +18,7 @@
  */
 
 // Where the canvas draws what is not in the workflow's places: the chips of the datasets and models an operator
-// reads, above its card, and of its results, under it; the rows further apart while cards are taller than the layout
+// reads and of the code it was made from, above its card, and of its results, under it; the rows further apart while cards are taller than the layout
 // counts them; and the cards under a card open for editing lower, to make room for it. All of it is the viewer's own
 // drawing: the workflow keeps the places it has with every card closed and saying its settings in one line, and a
 // move writes those places (`keptPlaces`), never the drawn ones.
@@ -43,7 +43,10 @@ export const operatorCard = { width: 248, height: 64 };
  */
 export const operatorSpacing = { column: operatorCard.width + 72, row: operatorCard.height + 64 };
 
-/** The chip of a dataset or a model, above the card of an operator that reads it: its size, and the room under it. */
+/**
+ * The chip of a dataset or a model that an operator reads, or of the code it was made from, above the operator's card:
+ * its size, and the room under it.
+ */
 export const resourceChip = { width: 200, height: 36, gap: 22 };
 
 /**
@@ -53,7 +56,10 @@ export const resourceChip = { width: 200, height: 36, gap: 22 };
  */
 export const resultChip = { width: 116, height: 30, gap: 22, apart: 8, perLine: 2 };
 
-/** How many chips a card has: of the datasets and models it reads, above it, and of its results, under it. */
+/**
+ * How many chips a card has: of the datasets and models it reads and of the code it was made from, above it, and of
+ * its results, under it.
+ */
 export interface CardChips {
   resources?: number;
   results?: number;

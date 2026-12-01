@@ -18,11 +18,18 @@
  */
 
 import { useMutation } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { can, type Resource } from "@/lib/resource";
 import { cn } from "cn";
-import { agentName, type ChatInfo, type ResourceReference, sameResource } from "../protocol";
+import {
+  agentName,
+  type ChatInfo,
+  type OperatorReference,
+  type Reference,
+  type ResourceReference,
+  sameResource,
+} from "../protocol";
 import type { Turn } from "../turns";
 import { ChatComposer } from "./chat-composer";
 import { ChatThread } from "./chat-thread";
@@ -37,7 +44,7 @@ export interface ChatBodyChat {
   connected: boolean;
   /** Whether the service refused the chat's socket, as for a chat that is not there for this person. */
   refused: boolean;
-  say: (content: string, references: ResourceReference[]) => void;
+  say: (content: string, references: Reference[]) => void;
   stop: () => void;
   problem: string | undefined;
 }
@@ -58,22 +65,46 @@ export interface ChatBodyProps {
    * user's. With it the chat takes a file, which then goes with the next message. Without it, it takes none.
    */
   attach?: (file: File) => Promise<ResourceReference>;
+  /**
+   * The operator of the workflow that the next message is about, as one the person asked the agent about from the
+   * canvas: it stands in the box until it is sent or taken out, which `onAbout` is told. Each new one puts the keyboard
+   * in the box.
+   */
+  about?: OperatorReference;
+  onAbout?: (about: OperatorReference | undefined) => void;
+  /** Selects an operator that a message is about on the canvas, where the page has one. */
+  onShowOperator?: (operator: OperatorReference) => void;
 }
 
 /**
- * A chat with the agent: its messages and the agent's answers, with the datasets and models it found as cards, and the
- * box to write in. A card's button, or a file brought to the chat, puts a dataset or a model with the next message.
- * Someone the chat is shared with only to read watches it: the box is closed to them, and nothing is theirs to pick
- * or to answer.
+ * A chat with the agent: its messages and the agent's answers, with the datasets and models it found and the external
+ * resources it added as cards, and the box to write in. A card's button, or a file brought to the chat, puts a dataset
+ * or a model with the next message, and the canvas's menu the operator the message is about. Someone the chat is
+ * shared with only to read watches it: the box is closed to them, and nothing is theirs to pick or to answer.
  */
-export function ChatBody({ chat, userId, empty, gathered = false, attach }: ChatBodyProps) {
+export function ChatBody({
+  chat,
+  userId,
+  empty,
+  gathered = false,
+  attach,
+  about,
+  onAbout,
+  onShowOperator,
+}: ChatBodyProps) {
   /** The datasets and models picked from the agent's cards to go with the next message. */
   const [picked, setPicked] = useState<ResourceReference[]>([]);
   const { turns, working } = chat;
+  const box = useRef<HTMLTextAreaElement>(null);
+  // An operator someone asks about is theirs to write about next.
+  useEffect(() => {
+    if (about) box.current?.focus();
+  }, [about]);
 
   function say(content: string) {
-    chat.say(content, picked);
+    chat.say(content, [...(about ? [about] : []), ...picked]);
     setPicked([]);
+    if (about) onAbout?.(undefined);
   }
   function pick(resource: ResourceReference, on: boolean) {
     setPicked(current => [...current.filter(each => !sameResource(each, resource)), ...(on ? [resource] : [])]);
@@ -109,6 +140,7 @@ export function ChatBody({ chat, userId, empty, gathered = false, attach }: Chat
           picked={picked}
           onPick={reading ? undefined : pick}
           onAnswer={working || !chat.connected || reading ? undefined : say}
+          onShowOperator={onShowOperator}
         />
       )}
       {problem && (
@@ -117,8 +149,9 @@ export function ChatBody({ chat, userId, empty, gathered = false, attach }: Chat
         </div>
       )}
       <ChatComposer
-        picked={picked}
-        onUnpick={resource => pick(resource, false)}
+        picked={about ? [about, ...picked] : picked}
+        onUnpick={reference => (reference.kind === "operator" ? onAbout?.(undefined) : pick(reference, false))}
+        boxRef={box}
         onSay={say}
         working={working}
         answering={chat.chat?.turnOf && chat.chat.turnOf.uid !== userId ? chat.chat.turnOf.name : undefined}

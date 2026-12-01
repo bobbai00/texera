@@ -17,12 +17,12 @@
  * under the License.
  */
 
-// The calls that are the same for every kind of resource: listing them, finding the one a path names, their
-// versions, who a resource is shared with, and where it came from. The answers are turned into the app's own shapes
-// here, so the backend's words stop at this file: its privilege, READ or WRITE, is the app's access level, "view" or
-// "edit", and its rid, did, mid, wid, cuid, dvid and mvid are an id. Lists and versions are still read from each
-// kind's own service; who a resource is shared with, and the chat it came from, are the catalog's to say for every
-// kind (catalog.ts).
+// The calls that are the same for every kind of resource: listing them, finding the one a path names, reading a
+// dataset or a model, their versions, who a resource is shared with, and where it came from. The answers are turned
+// into the app's own shapes here, so the backend's words stop at this file: its privilege, READ or WRITE, is the app's
+// access level, "view" or "edit", and its rid, did, mid, wid, cuid, dvid and mvid are an id. Lists and versions are
+// still read from each kind's own service, but for the external resources, which only the catalog keeps; who a
+// resource is shared with, and the chat it came from, are the catalog's to say for every kind (catalog.ts).
 
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
@@ -42,6 +42,7 @@ import {
 } from "@/lib/resource";
 import {
   type AccessList,
+  type CatalogExternalResource,
   type CatalogResource,
   type CatalogResourceRef,
   findUser,
@@ -49,6 +50,7 @@ import {
   grantAccess,
   kindPath,
   listAccess,
+  listExternalResources,
   listResources,
   revokeAccess,
   updateResource,
@@ -103,7 +105,7 @@ interface WorkflowAnswer {
 }
 
 /** The dataset of a server's answer, as a resource. */
-export function fromDatasetAnswer({ dataset, ...answer }: DatasetAnswer): Resource {
+export function fromDatasetAnswer({ dataset, ...answer }: DatasetAnswer): Resource & { kind: "dataset" } {
   return fromVersionedAnswer("dataset", dataset.did, dataset, answer);
 }
 
@@ -112,18 +114,17 @@ function fromModelAnswer({ model, ...answer }: ModelAnswer): Model {
   const { framework, format } = model;
   return {
     ...fromVersionedAnswer("model", model.mid, model, answer),
-    kind: "model",
     ...(framework && { framework }),
     ...(format && { format }),
   };
 }
 
-function fromVersionedAnswer(
-  kind: VersionedKind,
+function fromVersionedAnswer<K extends VersionedKind>(
+  kind: K,
   id: number,
   { name, description, isPublic, creationTime }: DatasetAnswer["dataset"] | ModelAnswer["model"],
   { ownerEmail, accessPrivilege, isOwner }: Omit<DatasetAnswer, "dataset">
-): Resource {
+): Resource & { kind: K } {
   return {
     kind,
     id,
@@ -154,8 +155,11 @@ function fromWorkflowAnswer({ workflow, ownerName, accessLevel, isOwner }: Workf
  */
 export type ListedKind = Exclude<ResourceKind, "conversation">;
 
-/** The kinds the backend's search finds. Computing units are listed by their own service. */
-export type SearchableKind = Exclude<ListedKind, "computing-unit">;
+/**
+ * The kinds the Dashboard Service's search finds. Computing units are listed by their own service, and external
+ * resources by the catalog, which alone keeps them.
+ */
+export type SearchableKind = Exclude<ListedKind, "computing-unit" | "external-resource">;
 
 /** The kinds whose resources have versions, of files, which workflows read by their paths (resource-path.ts). */
 export type VersionedKind = ResourcePath["kind"];
@@ -170,12 +174,34 @@ export interface Model extends Resource {
   format?: string;
 }
 
+/** A dataset or a model, as either is read: a model says what it was made with and how it is saved, where it does. */
+export type VersionedResource = Resource & { kind: VersionedKind } & Partial<Pick<Model, "framework" | "format">>;
+
+/**
+ * Something kept outside Texera that Texera refers to, at one revision: for now a repository on GitHub, whose files
+ * the catalog lists and reads at that revision.
+ */
+export interface ExternalResource extends Resource {
+  kind: "external-resource";
+  /** Where it is kept: "github". */
+  provider: string;
+  /** Its address, as a person opens it: https://github.com/<owner>/<repository>. */
+  url: string;
+  /** The revision it is pinned at, a commit, at which whatever Texera reads of it is read. */
+  revision: string;
+  /** The branch or tag whose head the revision was when it was added, where the catalog says. */
+  ref?: string;
+  /** How many files it holds at its revision. */
+  fileCount: number;
+}
+
 /** What each kind of resource is in the app: workflows and datasets are no more than a resource. */
 interface ResourcesOfKinds {
   workflow: Resource;
   dataset: Resource;
   model: Model;
   "computing-unit": ComputingUnit;
+  "external-resource": ExternalResource;
 }
 
 export type ResourceOf<K extends ListedKind> = ResourcesOfKinds[K];
@@ -230,9 +256,9 @@ const changingIntervalMs = 3_000;
  * The resources of a kind with the words asked for, in the order asked for, a part at a time: the user's, or the
  * public ones of everyone, which anyone may read, signed in or not. Workflows, datasets and models are found by
  * the one search the Dashboard Service has for them (DashboardResource.scala). Computing units are listed by their
- * own service, all at once, so they are found and ordered here. One of the user's list that reached them through a
- * chat says so (`sharedThrough`), as the catalog tells it. A list in which a resource is changing, such as a unit that
- * is starting or ending, is read again until none is.
+ * own service, and external resources by the catalog, all at once, so they are ordered here. One of the user's list
+ * that reached them through a chat says so (`sharedThrough`), as the catalog tells it. A list in which a resource is
+ * changing, such as a unit that is starting or ending, is read again until none is.
  */
 export function resourceListQuery<K extends ListedKind>({
   kind,
@@ -243,7 +269,11 @@ export function resourceListQuery<K extends ListedKind>({
   const search = { keywords, orderBy };
   return infiniteQueryOptions({
     queryKey: scope === "public" ? [...publicKey, "hub", kind, search] : [...resourceListKey(kind), search],
-    queryFn: async ({ pageParam: start, client }) => {
+    queryFn: async ({ pageParam: start, client, signal }) => {
+      if (kind === "external-resource") {
+        // The catalog says itself what reached the user through a chat.
+        return (await listExternal(search, signal)) as ListedResources<ResourceOf<K>>;
+      }
       const listed = await (kind === "computing-unit"
         ? listComputingUnits(search)
         : searchResources(kind, scope, search, start));
@@ -308,14 +338,33 @@ export function resourceLookupQuery(
         ? [...publicKey, "hub", kind, "named", owner, name]
         : [...resourceListKey(kind), "named", owner, name],
     // A dataset, or a model, which says what it was made with and how it is saved.
-    queryFn: async ({ signal }): Promise<(Resource & Partial<Pick<Model, "framework" | "format">>) | null> => {
+    queryFn: async ({ signal }): Promise<VersionedResource | null> => {
       const search: Search = { keywords: "", orderBy: "NameAsc", owner, includePublic: scope === "yours" };
       for (let start = 0; ; start += pageSize) {
         const { resources, more } = await searchResources(kind, scope, search, start, signal);
         const found = resources.find(resource => resource.name === name && resource.owner === owner);
-        if (found) return found;
+        if (found) return { ...found, kind };
         if (!more || resources.length === 0) return null;
       }
+    },
+  });
+}
+
+/**
+ * A dataset or a model, as the signed-in user sees it, with the chat it was made in, if the catalog says it was made in
+ * one. A model says what it was made with and how it is saved, where its owner said. Its versions and their files nest
+ * under it in the cache, so refreshing or forgetting it covers them.
+ */
+export function versionedResourceQuery(resource: { kind: VersionedKind; id: number }) {
+  const { kind, id } = resource;
+  return queryOptions({
+    queryKey: resourceKey(resource),
+    queryFn: async (): Promise<VersionedResource> => {
+      const [answer, provenance] = await Promise.all([
+        api<DatasetAnswer | ModelAnswer>(`/${kind}/${id}`),
+        provenanceOf(resource),
+      ]);
+      return { ...("model" in answer ? fromModelAnswer(answer) : fromDatasetAnswer(answer)), ...provenance };
     },
   });
 }
@@ -353,6 +402,40 @@ const orderings: Record<ResourceOrder, (a: Resource, b: Resource) => number> = {
   NameAsc: (a, b) => a.name.localeCompare(b.name),
   NameDesc: (a, b) => b.name.localeCompare(a.name),
 };
+
+/** An external resource of a catalog's answer, as the app's own. */
+export function fromExternalResource(answer: CatalogExternalResource): ExternalResource {
+  const { provider, url, revision, ref, fileCount } = answer;
+  return {
+    ...fromCatalogResource({ ...answer, kind: "external-resource" }),
+    kind: "external-resource",
+    provider,
+    url,
+    revision,
+    ...(ref && { ref }),
+    fileCount,
+  };
+}
+
+/** The external resources the user reaches, with the words asked for, all at once, in the order asked for. */
+async function listExternal(
+  { keywords, orderBy }: { keywords: string; orderBy: ResourceOrder },
+  signal?: AbortSignal
+): Promise<ListedResources<ExternalResource>> {
+  const resources: ExternalResource[] = [];
+  let cursor: string | undefined;
+  do {
+    const { data } = await listExternalResources({
+      query: { ...(keywords && { q: keywords }), limit: catalogPageSize, cursor },
+      signal,
+      throwOnError: true,
+    });
+    resources.push(...data.items.map(fromExternalResource));
+    // It reads no further than a page that brings nothing, whatever the catalog says of more.
+    cursor = data.items.length > 0 ? data.nextCursor : undefined;
+  } while (cursor !== undefined);
+  return { resources: resources.toSorted(orderings[orderBy]), more: false };
+}
 
 async function listComputingUnits({
   keywords,

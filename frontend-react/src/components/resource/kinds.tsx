@@ -18,7 +18,15 @@
  */
 
 import { linkOptions } from "@tanstack/react-router";
-import { BoxIcon, DatabaseIcon, type LucideIcon, MessagesSquareIcon, ServerIcon, WorkflowIcon } from "lucide-react";
+import {
+  BoxIcon,
+  DatabaseIcon,
+  FolderGit2Icon,
+  type LucideIcon,
+  MessagesSquareIcon,
+  ServerIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import type { PageTarget } from "@/components/layout/page-link";
 import type { ResourceKind } from "@/lib/resource";
 
@@ -50,9 +58,17 @@ export interface ResourceKindInfo {
    * version, for a kind whose pages show a version.
    */
   versionPage?: (id: number, version: number, file?: string) => PageTarget;
+  /**
+   * The page of one resource of the kind showing one of its files, by its path from the resource's root, for a kind
+   * that has files and no versions of them.
+   */
+  filePage?: (id: number, file: string) => PageTarget;
   /** Whether a resource of the kind can be public, for anyone to find in the hub and open. */
   canBePublic: boolean;
-  /** The kind's own color, for a kind whose resources operators read, which the canvas draws as chips. */
+  /**
+   * The kind's own color, for a kind whose resources the canvas draws as chips around an operator's card: what it
+   * reads, and what it was made from.
+   */
   tone?: KindTone;
 }
 
@@ -85,7 +101,9 @@ export const resourceKinds = {
     plural: "Models",
     icon: BoxIcon,
     listPage: linkOptions({ to: "/models" }),
-    page: id => ({ angularPath: `/user/model/${id}` }),
+    page: id => linkOptions({ to: "/models/$modelId", params: { modelId: id } }),
+    versionPage: (id, version, file) =>
+      linkOptions({ to: "/models/$modelId", params: { modelId: id }, search: { version, file } }),
     canBePublic: true,
     tone: { text: "text-kind-model", border: "border-kind-model" },
   },
@@ -108,6 +126,19 @@ export const resourceKinds = {
     page: id => linkOptions({ to: "/", search: { chat: id } }),
     // There is no hub of chats: a chat is for the people it is shared with.
     canBePublic: false,
+  },
+  // A repository on GitHub, or anything else kept outside Texera, that Texera refers to at one revision.
+  "external-resource": {
+    singular: "External resource",
+    plural: "External resources",
+    icon: FolderGit2Icon,
+    listPage: linkOptions({ to: "/external-resources" }),
+    page: id => linkOptions({ to: "/external-resources/$resourceId", params: { resourceId: id } }),
+    filePage: (id, file) =>
+      linkOptions({ to: "/external-resources/$resourceId", params: { resourceId: id }, search: { file } }),
+    // The hub lists what the Dashboard Service's search finds, which knows nothing of what the catalog alone keeps.
+    canBePublic: false,
+    tone: { text: "text-kind-external-resource", border: "border-kind-external-resource" },
   },
 } satisfies Record<ResourceKind, ResourceKindInfo>;
 

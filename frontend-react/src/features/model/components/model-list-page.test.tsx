@@ -27,14 +27,14 @@ import { sessionFor } from "@/testing/session";
 
 // What the list does for every kind of resource is tested in components/resource/resource-list-page.test.tsx.
 describe("the models page", () => {
-  it("lists the user's models, each opening on its page in the Angular app", async () => {
+  it("lists the user's models, each opening on its page", async () => {
     const { mid } = addModel(db, { name: "iris-tree", description: "A decision tree", isPublic: true });
 
     renderApp("/models", { session: sessionFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Models" })).toBeInTheDocument();
     const row = within(await screen.findByRole("list", { name: "Models" })).getByRole("listitem");
-    expect(within(row).getByRole("link", { name: "iris-tree" })).toHaveAttribute("href", `/user/model/${mid}`);
+    expect(within(row).getByRole("link", { name: "iris-tree" })).toHaveAttribute("href", `/models/${mid}`);
     expect(row).toHaveTextContent("Public");
     expect(row).toHaveTextContent("texera · Nov 12, 2026");
   });

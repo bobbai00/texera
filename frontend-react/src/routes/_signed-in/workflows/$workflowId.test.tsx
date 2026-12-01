@@ -34,6 +34,7 @@ import { dragOnCanvas } from "@/testing/canvas";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
+import { addExternalResource } from "@/testing/mock-api/external-resource";
 import {
   addComputingUnit,
   addExecutionRecord,
@@ -45,6 +46,7 @@ import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
 import { sessionFor, signInAs } from "@/testing/session";
+import type { Reference } from "@/features/agent/protocol";
 import { link, operator, workflowContent } from "@/testing/workflow";
 
 const penguins = {
@@ -2198,7 +2200,7 @@ describe("the chips around the cards", () => {
     expect(resourceChips()).toEqual(["penguins v1"]);
 
     await user.click(screen.getByRole("button", { name: "More" }));
-    const choice = screen.getByRole("menuitemcheckbox", { name: "Show datasets, models and results" });
+    const choice = screen.getByRole("menuitemcheckbox", { name: "Show datasets, models, repositories and results" });
     expect(choice).toBeChecked();
     await user.click(choice);
 
@@ -2207,6 +2209,100 @@ describe("the chips around the cards", () => {
     const { user: again } = await openEditor(workflow.wid);
     expect(resourceChips()).toEqual([]);
     await again.click(screen.getByRole("button", { name: "More" }));
-    expect(screen.getByRole("menuitemcheckbox", { name: "Show datasets, models and results" })).not.toBeChecked();
+    expect(
+      screen.getByRole("menuitemcheckbox", { name: "Show datasets, models, repositories and results" })
+    ).not.toBeChecked();
+  });
+});
+
+describe("asking the agent about an operator", () => {
+  /** Whether an operator's card is drawn as selected. */
+  const isSelected = (name: string) => cardOf(name).querySelector("[data-selected]")?.getAttribute("data-selected");
+
+  it("puts the operator in the chat's box from the canvas's menu, sends it with the message, and shows it again from there", async () => {
+    const asked: Reference[][] = [];
+    db.agent.answer = ({ references }) => {
+      asked.push(references);
+      return [{ content: "The filter keeps the penguins heavier than 3600 g." }];
+    };
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+
+    await user.click(within(await openMenu("Filter")).getByRole("menuitem", { name: "Ask the agent about this" }));
+
+    const chat = screen.getByRole("region", { name: "Agent" });
+    const picked = await within(chat).findByRole("list", { name: "Picked to go with your message" });
+    expect(within(picked).getByText("About: Filter")).toBeVisible();
+    const box = within(chat).getByRole("textbox", { name: "Message the agent" });
+    await waitFor(() => expect(box).toHaveFocus());
+    await user.keyboard("Why does it keep so few?{Enter}");
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toEqual([
+      { kind: "operator", workflowId: wid, operatorId: "filter", name: "Filter", operatorType: "Filter" },
+    ]);
+
+    // Something else is selected meanwhile; the message's operator is selected again from it.
+    cardOf("Limit").focus();
+    await user.keyboard("{Enter}{Escape}");
+    await waitFor(() => expect(isSelected("Filter")).toBe("false"));
+    const sent = await within(chat).findByRole("region", { name: "You said" });
+    await user.click(within(sent).getByRole("button", { name: "About: Filter" }));
+    await waitFor(() => expect(isSelected("Filter")).toBe("true"));
+  });
+
+  it("offers to ask the agent about one operator at a time", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+
+    cardOf("Limit").focus();
+    await user.keyboard("{Control>}a{/Control}");
+    const menu = await openMenu("Limit");
+
+    expect(within(menu).queryByRole("menuitem", { name: "Ask the agent about this" })).not.toBeInTheDocument();
+  });
+});
+
+describe("what an operator was made from", () => {
+  it("is a chip above its card, which a duplicate keeps, and which opens the repository's page on its file", async () => {
+    const utils = addExternalResource(db, {
+      name: "brainglobe-utils",
+      files: { "brainglobe_utils/brainmapper/analysis.py": "def calculate_densities():\n    pass\n" },
+    });
+    const madeFrom = [
+      {
+        rid: utils.rid,
+        name: "brainglobe-utils",
+        revision: utils.revision,
+        path: "brainglobe_utils/brainmapper/analysis.py",
+        symbol: "calculate_densities",
+      },
+    ];
+    addComputingUnit(db, { name: "Small unit" });
+    const { wid } = addWorkflow(db, {
+      name: "Heavy penguins",
+      content: workflowContent([
+        { ...operator("PythonUDFV2", "densities", { [codeProperty]: "yield tuple_\n" }), derivedFrom: madeFrom },
+      ]),
+    });
+    const { user, router } = await openEditor(wid);
+    const canvas = screen.getByLabelText("Workflow canvas");
+    const chips = () =>
+      within(canvas).queryAllByRole("link", { name: "brainglobe-utils analysis.py · calculate_densities" });
+    expect(chips()).toHaveLength(1);
+
+    await user.click(within(await openMenu("Python UDF")).getByRole("menuitem", { name: /Duplicate/ }));
+
+    await waitFor(() => expect(chips()).toHaveLength(2));
+    await waitFor(() => expect(savedContent(wid).operators).toHaveLength(2));
+    expect(savedContent(wid).operators.map(each => each.derivedFrom)).toEqual([madeFrom, madeFrom]);
+
+    await user.click(chips()[0]);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/external-resources/${utils.rid}`));
+    expect(router.state.location.search).toEqual({ file: "brainglobe_utils/brainmapper/analysis.py" });
+    const shown = await screen.findByRole("region", { name: "Preview of analysis.py" });
+    expect(await within(shown).findByRole("textbox", { name: "Text of analysis.py" })).toHaveTextContent(
+      "def calculate_densities():"
+    );
   });
 });

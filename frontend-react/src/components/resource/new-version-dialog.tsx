@@ -35,19 +35,20 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { formText } from "@/lib/form";
 import { formatBytes } from "@/lib/format";
-import type { Resource } from "@/lib/resource";
 import { publicSettingsQuery } from "@/components/settings/api";
-import { createVersion, datasetQuery, maxFileSize, uploadFile } from "../api";
+import { resourceKey, type VersionedResource } from "./api";
+import { kindWord } from "./kinds";
+import { createVersion, maxFileSize, uploadFile } from "./version-files";
 
 export interface NewVersionDialogProps {
-  /** The dataset the files go to. */
-  dataset: Resource;
+  /** The dataset or the model the files go to. */
+  resource: VersionedResource;
   /** Called with the id of the version made of the uploaded files. */
   onVersionCreated: (versionId: number) => void;
 }
 
 /** The "New version" button and its dialog, which closes once the version is made. */
-export function NewVersionDialog({ dataset, onVersionCreated }: NewVersionDialogProps) {
+export function NewVersionDialog({ resource, onVersionCreated }: NewVersionDialogProps) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -62,15 +63,15 @@ export function NewVersionDialog({ dataset, onVersionCreated }: NewVersionDialog
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>New version of {dataset.name}</DialogTitle>
+          <DialogTitle>New version of {resource.name}</DialogTitle>
           <DialogDescription>
-            Each file is uploaded as soon as it is added. The version holds the files that arrived, with the
-            dataset&apos;s other files.
+            Each file is uploaded as soon as it is added. The version holds the files that arrived, with the{" "}
+            {kindWord(resource.kind)}&apos;s other files.
           </DialogDescription>
         </DialogHeader>
         {/* The dialog renders the form only while it is open, so the form starts empty every time. */}
         <NewVersionForm
-          dataset={dataset}
+          resource={resource}
           onVersionCreated={versionId => {
             setOpen(false);
             onVersionCreated(versionId);
@@ -84,15 +85,15 @@ export function NewVersionDialog({ dataset, onVersionCreated }: NewVersionDialog
 /** A file being added, and how its upload went. */
 type Upload = { file: File } & ({ status: "uploading" | "uploaded" } | { status: "failed"; message: string });
 
-function NewVersionForm({ dataset, onVersionCreated }: NewVersionDialogProps) {
+function NewVersionForm({ resource, onVersionCreated }: NewVersionDialogProps) {
   const descriptionId = useId();
   const queryClient = useQueryClient();
   const [uploads, setUploads] = useState<Upload[]>([]);
   const create = useMutation({
-    mutationFn: (description: string) => createVersion(dataset.id, description),
+    mutationFn: (description: string) => createVersion(resource, description),
     onSuccess: async ({ id }) => {
-      // The dataset's key covers its versions and their files.
-      await queryClient.invalidateQueries({ queryKey: datasetQuery(dataset.id).queryKey });
+      // The resource's key covers its versions and their files.
+      await queryClient.invalidateQueries({ queryKey: resourceKey(resource) });
       onVersionCreated(id);
     },
   });
@@ -126,9 +127,9 @@ function NewVersionForm({ dataset, onVersionCreated }: NewVersionDialogProps) {
   /** Uploads a file, after refusing in plain words what the server would refuse in its own terms. */
   async function addFile(file: File) {
     if (file.size === 0) throw new Error("This file is empty.");
-    const largest = maxFileSize(await queryClient.fetchQuery(publicSettingsQuery()));
+    const largest = maxFileSize(resource.kind, await queryClient.fetchQuery(publicSettingsQuery()));
     if (file.size > largest) throw new Error(`Files can be at most ${formatBytes(largest)}.`);
-    await uploadFile(dataset, file, uploadsSignal.current);
+    await uploadFile(resource, file, uploadsSignal.current);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {

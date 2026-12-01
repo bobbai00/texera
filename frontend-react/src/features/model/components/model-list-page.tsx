@@ -21,8 +21,8 @@ import { ResourceListPage } from "@/components/resource/resource-list-page";
 import { modelDeletion } from "../api";
 
 /**
- * The models page: the models the user owns or that are shared with them. A model's own page is still in the
- * Angular app, and so is creating one.
+ * The models page: the models the user owns or that are shared with them, each opening on its page. A model is not
+ * created here yet.
  */
 export function ModelListPage() {
   return (

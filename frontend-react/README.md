@@ -25,12 +25,16 @@ served at `/alpha/` on the same site, so it shares the sign-in and runs beside t
 
 Here so far:
 
-- **Datasets** (list, files, versions, and what is in each file: a table of a CSV or Excel file's rows, text and code
-  highlighted, JSON laid out, Markdown formatted, a page, an image, a PDF, a video or a sound; of a big file, its
-  start), the lists of **workflows** and **models**, and sharing any of them, with people or with everyone through
-  the hub.
+- **Datasets** and **models** (lists, and one page for both: files, versions, and what is in each file: a table of a
+  CSV or Excel file's rows, text and code highlighted, JSON laid out, Markdown formatted, a page, an image, a PDF, a
+  video or a sound; of a big file, its start; and of a model, what it was made with and how it is saved), the list of
+  **workflows**, and sharing any of them, with people or with everyone through the hub.
+- **External resources**: a repository on GitHub that Texera refers to at one commit, which the agent adds when it is
+  named to it: their list, and a page of each, with where it is kept, its files, the text of the one chosen as code or
+  formatted, and its README.
 - **The workflow editor**: the canvas, where each operator is a card whose settings are edited in the card itself,
-  with chips around it of the datasets and models it reads and of the result it kept (see [The Canvas](#the-canvas));
+  with chips around it of the datasets and models it reads, of the code it was made from, and of the result it kept
+  (see [The Canvas](#the-canvas));
   its menu, copying and pasting (through the system clipboard, so pieces move between workflows, tabs and apps),
   comments, an operator's code with the parameters it declares, editing together with other people, a workflow's
   settings, and the workflow as JSON or as Python. Panels float over the canvas, as in the Angular app: the workspace
@@ -50,8 +54,7 @@ Here so far:
   models, a public workflow to look inside, like and copy), and the administration's **users**, **executions**,
   **computing units** and **settings**. The navigation leaves out what the settings switch off.
 
-A page that is not here yet (a model's own page, the administration's Gmail and curated images) opens in the
-Angular app. The gateway
+A page that is not here yet (the administration's Gmail and curated images) opens in the Angular app. The gateway
 of the test backend serves the app from the output of `yarn build`, at http://127.0.0.1:18080/alpha/. The dev
 server serves this app alone, so there its links to the Angular app lead nowhere.
 
@@ -71,8 +74,10 @@ frontend-react/
     │   ├── ui/         #   base components from shadcn/ui, kept as generated
     │   ├── layout/     #   the frame of the app and of a page: shell, page header, section
     │   ├── feedback/   #   how the app says what is going on: errors, empty states
-    │   ├── resource/   #   what every kind of resource shares: list, page header, sharing, deleting, versions
+    │   ├── resource/   #   what every kind of resource shares: list, page header, sharing, deleting, versions,
+    │   │   │           #     and the page of a dataset or a model
     │   │   └── gen/    #     the client of the Texera API, generated from its contract (api/): never edited
+    │   ├── files/      #   the files of a resource: their tree, what kind each is, and what is in one
     │   └── settings/   #   the deployment's public settings, which the navigation and the uploads follow
     ├── features/       # one folder per feature: its backend calls and its components
     │   ├── workflow/   #   the editor: canvas, cards, chips, menu, comments, code, history, who else is there
@@ -81,7 +86,7 @@ frontend-react/
     │   ├── computing-unit/  # the user's computing units, and making one
     │   ├── hub/        #   what is public: the lists, a public workflow, likes and copies
     │   ├── admin/      #   users, executions, computing units and settings of the deployment
-    │   └── auth/ dataset/ environment/ model/ quota/
+    │   └── auth/ dataset/ environment/ external-resource/ model/ quota/
     ├── lib/            # shared code without React: the API client, the session, the theme, the resource model
     │   ├── workflow/   #   a workflow as it is saved, its document and room for editing together, what compiles
     │   │               #   and what its cards say, and where the canvas draws them
@@ -155,9 +160,13 @@ Angular app's tiles, which stand closer, may need "Arrange the operators" for it
 Above a card stand chips of the versions of the datasets and models its operator reads, which its settings name by
 their paths (`src/lib/resource-path.ts`, which reads them as the backend does, and `src/lib/workflow/resources.ts`).
 A chip is drawn from its path alone, so everyone sees it; clicked, it says what the backend says of the resource, if
-the viewer may read it, with a link to its page. Under a card stands the chip of the result its operator kept in the
-execution shown, which shows the result in the execution's panel when it is clicked. "Show datasets, models and
-results" in the menu hides the chips. The browser keeps both choices, for every canvas.
+the viewer may read it, with a link to its page. Above those stand chips of what the operator was made from, which the
+agent says when it makes an operator of a repository's code (`derivedFrom`, read by `src/lib/workflow/derivations.ts`):
+the external resource's name, the file's and the function's, with the file's whole path and the commit on hover. A
+click opens the resource's page on that file. The engine is never sent them. Under a card stands the chip of the
+result its operator kept in the execution shown, which shows the result in the execution's panel when it is clicked.
+"Show datasets, models, repositories and results" in the menu hides the chips. The browser keeps both choices, for
+every canvas.
 
 The execution shown is the one the workflow's computing unit holds, which the page follows over the unit's socket
 (`src/lib/execution/client.ts`). A unit holds a workflow's execution only while someone watches it, and for half a
@@ -270,21 +279,27 @@ that was written in last, of those the user may read, and lists the others to ch
 
 1. **Cards.** The datasets and models the agent found are drawn as cards under its answer: those the answer names, or
    all it found. A card's **+** picks it to go with the next message, so that "this model" is that one. What is
-   picked stands above the message box, and a message that was sent says what went with it.
-2. **A file.** The paperclip brings a file: it becomes a private dataset of the user's, named after the file
+   picked stands above the message box, and a message that was sent says what went with it. An external resource the
+   agent added, as a repository named to it, is a card too, whose name opens its page.
+2. **An operator.** "Ask the agent about this" in the canvas's menu on one operator puts it above the message box,
+   "About: Calculate densities", with the keyboard in the box, until the message goes with it or it is taken out. The
+   agent is told the operator (`{ kind: "operator", workflowId, operatorId, name, operatorType }`), and the message
+   says what it was about, which selects the operator on the canvas when it is clicked.
+3. **A file.** The paperclip brings a file: it becomes a private dataset of the user's, named after the file
    (`src/features/dataset/file-dataset.ts`), and is picked. The agent gives it a name and a description when the user
    asks to keep it, and the workflow goes on reading it by its new name.
-3. **Questions.** Where a choice is the person's, such as which of several computing units to execute on, the agent's
+4. **Questions.** Where a choice is the person's, such as which of several computing units to execute on, the agent's
    answer ends on a question with its choices. Picking one says it in the chat, as their next message.
-4. **What it did** is told a line a step while it works, and folds into one line once it has answered.
-5. **The canvas follows it.** While the agent works it is in the room, and the editor follows it as it would a person
+5. **What it did** is told a line a step while it works, and folds into one line once it has answered.
+6. **The canvas follows it.** While the agent works it is in the room, and the editor follows it as it would a person
    (`guide` in `workflow-editor.tsx`): each operator is brought into view as it is added. Doing anything on the canvas
    stops following, until the agent comes anew.
-6. **The execution on the page** is the agent's, since the page executes on the unit the chat chose when that unit is
+7. **The execution on the page** is the agent's, since the page executes on the unit the chat chose when that unit is
    one of the user's own.
 
 The page wires the three features together (`src/routes/_signed-in/workflows/$workflowId.tsx`): the chat is told the
-warehouse the page chose, tells the page the unit the agent chose, and is given the way to make a dataset of a file.
+warehouse the page chose and the operator asked about from the canvas, tells the page the unit the agent chose and the
+operator a message is about, for the canvas to select, and is given the way to make a dataset of a file.
 
 **Where a resource came from** is the catalog's to say too: a workflow that reached the user through a chat is marked
 with that chat in the list of workflows, and the editor of a workflow, like the page of a dataset, says the chat it
@@ -312,8 +327,9 @@ everyone, changing only what differs, and undone in one step.
 
 The story and end-to-end tests use the installed Google Chrome. The end-to-end tests run each user task on this app
 (the Playwright project `react`) and on the Angular app (`angular`), so the two are held to the same behavior;
-`yarn test:e2e --project=react` runs one of them. Two more projects, `demo` and `brain-imaging-demo`, are each one
-long scenario on this app, which run once the other two are over, one after the other. `E2E_GATEWAY` points the tests
+`yarn test:e2e --project=react` runs one of them. Three more projects, `demo`, `brain-imaging-demo` and
+`external-resource-demo`, are each one long scenario on this app, which wait until the other two are over, and then
+each other. `E2E_GATEWAY` points the tests
 at another gateway, and `E2E_REACT_URL` at this app on a dev server, such as `http://localhost:5173/alpha/`.
 
 The stories of the workflow canvas and of the editor draw them from literal data, the editor on a workflow of its own
@@ -360,6 +376,15 @@ set too, or they are skipped.
    workflows, opens it with the chat as he left it, asks the agent for a bar chart, executes the workflow and opens
    the chart, and adds an operator. It needs that folder's demo, which its `load.py` loads, and skips itself without it.
    It is the project `brain-imaging-demo`, which waits for `demo`.
+4. `external-resource-demo.spec.ts` turns a repository into a workflow on that demo's data. Bob, in a new chat, asks the
+   agent to use brainglobe-utils' summary of cells by brain region on Mouse-brain-spots, with the regions' volumes in
+   Brain-regions. The agent adds the repository, whose card shows, starts the workflow, and the page moves to it: chips
+   of brainglobe-utils stand above the operators made of its functions, and one opens the repository's page on its
+   file, at the commit Texera refers to. Back in the editor, Bob asks the agent about the operator made of
+   `calculate_densities`, from the canvas's menu, for the density of both sides together: that operator's code changes,
+   no other operator does, and its chip stays. It needs the demo with Brain-regions, and GitHub, and skips itself
+   without the demo. It deletes the chat, the workflow and the external resource it made. It is the project
+   `external-resource-demo`, which waits for `brain-imaging-demo`.
 
 ```bash
 ANTHROPIC_API_KEY=<key> yarn stack:up
@@ -374,6 +399,10 @@ ANTHROPIC_API_KEY=<key> yarn playwright test --project=demo --no-deps
 
 ```bash
 ANTHROPIC_API_KEY=<key> yarn playwright test --project=brain-imaging-demo --no-deps
+```
+
+```bash
+ANTHROPIC_API_KEY=<key> yarn playwright test --project=external-resource-demo --no-deps
 ```
 
 The Angular app under test is the build inside the Dashboard Service image, not the code in `frontend/`, and
@@ -393,14 +422,14 @@ To test the backend of a branch, build its images and point `IMAGE_REGISTRY` and
   fits the space it is given, so it also works in a narrow place, such as a side panel or a chat message.
   `src/components/ui/` holds the shadcn/ui components; add one with `yarn shadcn add <name>`, then pin the versions it
   adds to `package.json`, and add any color it uses to `tokens.css` and `globals.css`.
-- **A kind of resource** (workflow, dataset, model, computing unit, chat) is a `Resource` (`src/lib/resource.ts`), and
-  `src/components/resource/api.ts` turns the backend's answers into that shape. Every list page of resources, the
-  user's or the hub's, is a `ResourceListPage`: one search box, one order, a list or cards (the user's choice, kept in
-  their browser), and the same menu on each, read through `resourceListQuery`, whatever the kind. What one kind adds,
-  such as where a computing unit stands, comes in through `itemDetails`. A resource's own page starts with a
-  `ResourcePageHeader` and `ResourceActions`, and `kinds.tsx` says which of a kind's pages are in React. A button
-  that acts on a resource asks `can(resource, action)` first. A person is drawn as a `UserAvatar`: their picture, or
-  their initials.
+- **A kind of resource** (workflow, dataset, model, computing unit, chat, external resource) is a `Resource`
+  (`src/lib/resource.ts`), and `src/components/resource/api.ts` turns the backend's answers into that shape. Every
+  list page of resources, the user's or the hub's, is a `ResourceListPage`: one search box, one order, a list or cards
+  (the user's choice, kept in their browser), and the same menu on each, read through `resourceListQuery`, whatever
+  the kind. What one kind adds, such as where a computing unit stands, comes in through `itemDetails`. A resource's
+  own page starts with a `ResourcePageHeader` and `ResourceActions`, and `kinds.tsx` says which of a kind's pages are
+  in React. A button that acts on a resource asks `can(resource, action)` first. A person is drawn as a `UserAvatar`:
+  their picture, or their initials.
 - **What the Texera API answers** (`api/`, the Resource Catalog Service, under `/api/v1`) is called through
   `src/components/resource/catalog.ts`, which sets up the client generated from the contract
   (`src/components/resource/gen/`) and hands on its calls: it sends the session's token, and a call that fails throws

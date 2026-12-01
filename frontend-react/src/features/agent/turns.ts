@@ -19,10 +19,11 @@
 
 // A chat as it is read: turn by turn, each a person's message with the agent's answer to it. An answer is told as
 // steps, each with what the agent said and the tools it called; here they become what the chat draws: what the agent
-// did, in a line each, the datasets and models it found, as cards, the question it asked, with its choices, and its
-// answer in words.
+// did, in a line each, the datasets and models it found and the external resources it added, as cards, the question
+// it asked, with its choices, and its answer in words.
 
 import {
+  addExternalTool,
   askTool,
   type ChatStep,
   keepTool,
@@ -45,6 +46,17 @@ export interface Activity {
   problem?: string;
 }
 
+/** An external resource the agent added, as its card says it, with the page it links to by its id. */
+export interface AddedResource {
+  id: number;
+  name: string;
+  description?: string;
+  /** Its address, as a person opens it: https://github.com/<owner>/<repository>. */
+  url: string;
+  /** The commit Texera refers to it at. */
+  revision: string;
+}
+
 /** What the agent asks the person to choose between. */
 export interface Question {
   question: string;
@@ -60,6 +72,8 @@ export interface Turn {
   activities: Activity[];
   /** The datasets and models to show as cards: those the agent found and names in its answer, or all it found. */
   cards: ResourceReference[];
+  /** The external resources the agent added, each once, as cards that open their pages. */
+  added: AddedResource[];
   /** The question the answer ends on, if it ends on one. */
   question?: Question;
   /** What the agent said along the way, before its last step. */
@@ -108,6 +122,7 @@ function turnOf(id: string, steps: ChatStep[]): Turn {
       .filter(({ call }) => call.toolName !== askTool)
       .map(({ call, result }) => activityOf(call, result, done)),
     cards: cardsOf(calls, answer),
+    added: addedOf(calls),
     ...(asked && isQuestion(asked.call.input) && { question: asked.call.input }),
     thoughts: done && answer ? said.slice(0, -1) : said,
     answer,
@@ -146,6 +161,49 @@ function cardsOf(calls: { call: ToolCall; result?: ToolResult }[], answer: strin
 
 type ReferenceList = ResourceReference[];
 
+/** The external resources the agent added in an answer, each once, in the order it added them. */
+function addedOf(calls: { call: ToolCall; result?: ToolResult }[]): AddedResource[] {
+  const added = new Map<number, AddedResource>();
+  for (const { call, result } of calls) {
+    if (call.toolName !== addExternalTool || !result || result.isError) continue;
+    const resource = addedIn(result.output);
+    if (resource && !added.has(resource.id)) added.set(resource.id, resource);
+  }
+  return [...added.values()];
+}
+
+/**
+ * The external resource a result of add_external_resource gives: the catalog's answer, which the Texera MCP Server
+ * gives as its text, as JSON, or the same with what the app draws from, as the agent's own tools give it. Nothing, of
+ * a result that holds no whole resource.
+ */
+function addedIn(output: unknown): AddedResource | undefined {
+  const given = typeof output === "string" ? jsonOf(output) : output;
+  if (typeof given !== "object" || given === null) return undefined;
+  const { resource, text } = given as { resource?: unknown; text?: unknown };
+  const answer = (typeof resource === "object" && resource) || (typeof text === "string" ? jsonOf(text) : given);
+  const { rid, name, description, url, revision } = (answer ?? {}) as Record<string, unknown>;
+  if (!Number.isInteger(rid) || typeof name !== "string" || typeof url !== "string" || typeof revision !== "string") {
+    return undefined;
+  }
+  return {
+    id: rid as number,
+    name,
+    ...(typeof description === "string" && description && { description }),
+    url,
+    revision,
+  };
+}
+
+/** What text says as JSON, or nothing for text that is not JSON. */
+function jsonOf(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a tool was given, as a word: a name or an id. Nothing for what is neither text nor a number. */
 const word = (value: unknown) => (typeof value === "string" || typeof value === "number" ? String(value) : "");
 
@@ -178,6 +236,13 @@ const labels: Record<string, (input: Record<string, unknown>) => { label: string
   create_computing_unit: input => ({ label: "Made a computing unit", detail: word(input.name) }),
   // How to do a kind of task, which the agent reads before it does one.
   load_skill: input => ({ label: "Read how to do it", detail: word(input.name) }),
+  // A repository on GitHub, which the agent adds at the commit it is at, and reads the code of.
+  add_external_resource: input => ({ label: "Added an external resource", detail: word(input.url) }),
+  list_external_resource_files: input => ({
+    label: "Listed the files of an external resource",
+    ...(word(input.prefix) && { detail: word(input.prefix) }),
+  }),
+  read_external_resource_file: input => ({ label: "Read a file of an external resource", detail: fileOf(input.path) }),
   // What the agent looks up outside Texera, on a server the deployment gives it.
   search_pubmed: input => ({ label: "Searched PubMed", detail: word(input.query) }),
   get_publication_details: input => ({ label: "Read a publication", detail: word(input.pmid) }),

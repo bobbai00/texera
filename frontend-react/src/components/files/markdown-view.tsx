@@ -17,18 +17,27 @@
  * under the License.
  */
 
+import { cn } from "cn";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+
+export interface MarkdownViewProps {
+  /** What assistive technology calls the text. */
+  label: string;
+  text: string;
+  /** Whether it keeps room around itself, as where nothing around it does, such as a file's preview. */
+  padded?: boolean;
+}
 
 /**
  * Markdown formatted as it is meant to be read, with GitHub's tables, task lists and struck-out text, in the app's
  * colors (`.prose` in globals.css). HTML written in the text is shown as text, never run. A link opens in a new tab.
  */
-export function MarkdownView({ label, text }: { label: string; text: string }) {
+export function MarkdownView({ label, text, padded = true }: MarkdownViewProps) {
   return (
     <article
       aria-label={label}
-      className="prose max-w-none px-6 py-5">
+      className={cn("prose max-w-none", padded && "px-6 py-5")}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{

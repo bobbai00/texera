@@ -33,6 +33,7 @@ import { agentHandlers, type MockAgent, newAgent } from "./agent";
 import { hubHandlers, type MockLike } from "./hub";
 import { type MockEnvironment, quotaHandlers } from "./quota";
 import { executionHandlers, type MockComputingUnit, type MockExecution, type MockExecutionRecord } from "./execution";
+import type { MockExternalResource } from "./external-resource";
 import { type MockModel, modelHandlers } from "./model";
 import { searchHandlers } from "./search";
 import { languageServerHandlers, sharedEditingHandlers } from "./shared-editing";
@@ -51,6 +52,8 @@ export interface MockDb {
   workflows: MockWorkflow[];
   /** A test adds one with addModel() from ./model. */
   models: MockModel[];
+  /** What the catalog keeps of an external resource. A test adds one with addExternalResource() from ./external-resource. */
+  externalResources: MockExternalResource[];
   /** The tables that a scan operator reads, by the file name it is given. */
   files: Record<string, MockTable>;
   /** A test adds one with addComputingUnit() from ./execution. */
@@ -91,6 +94,7 @@ export const db: MockDb = {
   datasets: [],
   workflows: [],
   models: [],
+  externalResources: [],
   files: {},
   computingUnits: [],
   executions: {},
@@ -115,6 +119,7 @@ export function resetMockApi(): void {
   db.datasets = [];
   db.workflows = [];
   db.models = [];
+  db.externalResources = [];
   db.files = {};
   db.computingUnits = [];
   db.executions = {};

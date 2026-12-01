@@ -18,16 +18,8 @@
  */
 
 import { createFileRoute } from "@tanstack/react-router";
-import { versionListQuery } from "@/components/resource/api";
-import { datasetQuery, fileTreeQuery } from "@/features/dataset/api";
+import { loadVersionedPage, versionedSearch } from "@/components/resource/version-files";
 import { DatasetPage } from "@/features/dataset/components/dataset-page";
-
-interface DatasetSearch {
-  /** The id of the version to show. Without it, the page shows the newest. */
-  version?: number;
-  /** The path in the version of the file whose content to show. Without it, the page shows the README, or the first. */
-  file?: string;
-}
 
 export const Route = createFileRoute("/_signed-in/_dashboard/datasets/$datasetId")({
   params: {
@@ -35,21 +27,11 @@ export const Route = createFileRoute("/_signed-in/_dashboard/datasets/$datasetId
     parse: ({ datasetId }) => (/^\d+$/.test(datasetId) ? { datasetId: Number(datasetId) } : false),
     stringify: ({ datasetId }) => ({ datasetId: String(datasetId) }),
   },
-  validateSearch: ({ version, file }: Record<string, unknown>): DatasetSearch => ({
-    version: typeof version === "number" ? version : undefined,
-    file: typeof file === "string" && file !== "" ? file : undefined,
-  }),
+  // The version to show, by its id, and the file of it whose content to show, by its path in it: ?version=3&file=a.csv
+  validateSearch: versionedSearch,
   loaderDeps: ({ search: { version } }) => ({ version }),
-  loader: async ({ context: { queryClient }, params: { datasetId }, deps: { version } }) => {
-    const [, versions] = await Promise.all([
-      queryClient.ensureQueryData(datasetQuery(datasetId)),
-      queryClient.ensureQueryData(versionListQuery({ kind: "dataset", id: datasetId })),
-    ]);
-    // The newest, which the list starts with, also when the address names a version this dataset does not have.
-    const versionId = versions.find(({ id }) => id === version)?.id ?? versions.at(0)?.id;
-    if (versionId !== undefined) await queryClient.ensureQueryData(fileTreeQuery(datasetId, versionId));
-    return { versionId };
-  },
+  loader: ({ context: { queryClient }, params: { datasetId }, deps: { version } }) =>
+    loadVersionedPage(queryClient, { kind: "dataset", id: datasetId }, version),
   // Another dataset is another page, so files picked for one never show on the next.
   remountDeps: ({ params }) => params,
   component: DatasetRoute,
@@ -59,11 +41,14 @@ function DatasetRoute() {
   const { datasetId } = Route.useParams();
   const { versionId } = Route.useLoaderData();
   const { file } = Route.useSearch();
+  const navigate = Route.useNavigate();
   return (
     <DatasetPage
-      datasetId={datasetId}
+      id={datasetId}
       versionId={versionId}
       file={file}
+      onShow={search => void navigate({ search: previous => ({ ...previous, ...search }) })}
+      onDeleted={() => navigate({ to: "/datasets" })}
     />
   );
 }

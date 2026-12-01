@@ -53,6 +53,18 @@ describe("logicalPlan", () => {
     });
   });
 
+  it("sends the engine nothing of what an operator was made from, which only the app and the agent read", () => {
+    const madeFrom = {
+      ...operator("Limit", "limit", { limit: 10 }),
+      derivedFrom: [{ rid: 21, name: "brainglobe-utils", revision: "9f3b2c1", path: "analysis.py" }],
+    };
+
+    const [limit] = logicalPlan(workflowContent([madeFrom])).operators;
+
+    expect(limit).not.toHaveProperty("derivedFrom");
+    expect(Object.keys(limit).sort()).toEqual(["inputPorts", "limit", "operatorID", "operatorType", "outputPorts"]);
+  });
+
   it("names the ports of a link by their place on the operator", () => {
     expect(logicalPlan(content).links).toContainEqual({
       fromOpId: "filter",

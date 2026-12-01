@@ -22,7 +22,7 @@ import * as Y from "yjs";
 import { link, operator, piece, workflowContent } from "@/testing/workflow";
 import { codeProperty } from "./code";
 import { applyChanges, isAt, lineageOf, progressOf, readContent, WorkflowDocument, writeContent } from "./document";
-import type { Comment, CommentBox, WorkflowContent } from "./model";
+import type { Comment, CommentBox, Derivation, Operator, WorkflowContent } from "./model";
 
 /** A document holding scan -> filter -> limit. */
 function pipeline() {
@@ -46,7 +46,24 @@ const grace: Comment = {
 };
 const box: CommentBox = { commentBoxID: "commentBox-1", commentBoxPosition: { x: 9, y: 9 }, comments: [ada] };
 
+/** Where the agent made a UDF's code from: a function of a repository's file, at a commit. */
+const counting: Derivation = {
+  rid: 21,
+  name: "brainglobe-utils",
+  revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+  path: "brainglobe_utils/brainmapper/analysis.py",
+  symbol: "count_points_per_brain_region",
+};
+
+/** A Python UDF that the agent made of a function of brainglobe-utils, with its code. */
+const derived = (operatorID: string, code = "def count():\n    pass\n"): Operator => ({
+  ...operator("PythonUDFV2", operatorID, { [codeProperty]: code }),
+  derivedFrom: [counting],
+});
+
 const ids = (document: WorkflowDocument) => document.content().operators.map(({ operatorID }) => operatorID);
+const operatorOf = (document: WorkflowDocument, id: string) =>
+  document.content().operators.find(({ operatorID }) => operatorID === id);
 const linkIds = (document: WorkflowDocument) => document.content().links.map(({ linkID }) => linkID);
 
 /** A document filled with a workflow, as the shared editing service fills one. */
@@ -82,6 +99,37 @@ describe("WorkflowDocument", () => {
 
     expect(document.content()).toEqual(content);
     expect(readContent(document.doc)).toEqual(content);
+  });
+
+  it("keeps what an operator was made from, as it was written, alongside its settings", () => {
+    const document = new WorkflowDocument(writtenAs(workflowContent([derived("count")])));
+
+    expect(operatorOf(document, "count")?.derivedFrom).toEqual([counting]);
+    expect(readContent(document.doc).operators[0]).toEqual(derived("count"));
+  });
+
+  it("keeps what an operator was made from through a paste, and changes of its settings, its name and its code", () => {
+    const document = pipeline();
+    document.add(piece([derived("count")]));
+
+    document.setOperatorProperty("count", "retainInputColumns", true);
+    document.patchOperator("count", { customDisplayName: "Count by region" });
+    document.code("count")?.insert(0, "# by region\n");
+
+    expect(operatorOf(document, "count")).toMatchObject({
+      customDisplayName: "Count by region",
+      derivedFrom: [counting],
+    });
+  });
+
+  it("restores what an operator was made from with the rest of an earlier workflow", () => {
+    const document = new WorkflowDocument(writtenAs(workflowContent([derived("count")])));
+    const earlier = structuredClone(document.content());
+    document.remove({ operators: ["count"] });
+
+    document.restore(earlier);
+
+    expect(operatorOf(document, "count")?.derivedFrom).toEqual([counting]);
   });
 
   it("holds an empty workflow before one is written into it", () => {
@@ -512,6 +560,41 @@ describe("applyChanges", () => {
     expect(ids(mine)).toEqual(["filter"]);
     expect(linkIds(mine)).toEqual([]);
     expect(Object.keys(mine.content().operatorPositions)).toEqual(["filter"]);
+  });
+
+  it("changes an operator's code and leaves what it was made from, which the agent sends back as it read it", () => {
+    const mine = new WorkflowDocument(writtenAs(workflowContent([derived("count")])));
+    const { base, next } = agentEdit(mine, copy => ({
+      ...copy,
+      operators: copy.operators.map(each => ({
+        ...each,
+        operatorProperties: { ...each.operatorProperties, [codeProperty]: "def count():\n    return 2\n" },
+      })),
+    }));
+
+    applyChanges(mine.doc, base, next);
+
+    expect(mine.code("count")?.toJSON()).toBe("def count():\n    return 2\n");
+    expect(operatorOf(mine, "count")?.derivedFrom).toEqual([counting]);
+  });
+
+  it("adds what an operator was made from where the agent says it, and takes it away where it no longer does", () => {
+    const mine = pipeline();
+    const said = agentEdit(mine, copy => ({
+      ...copy,
+      operators: copy.operators.map(each =>
+        each.operatorID === "filter" ? { ...each, derivedFrom: [counting] } : each
+      ),
+    }));
+    applyChanges(mine.doc, said.base, said.next);
+    expect(operatorOf(mine, "filter")?.derivedFrom).toEqual([counting]);
+
+    const unsaid = agentEdit(mine, copy => {
+      for (const each of copy.operators) delete each.derivedFrom;
+      return copy;
+    });
+    applyChanges(mine.doc, unsaid.base, unsaid.next);
+    expect(operatorOf(mine, "filter")).not.toHaveProperty("derivedFrom");
   });
 
   it("retypes code where it differs, so that someone typing elsewhere in it keeps their typing", () => {

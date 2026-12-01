@@ -17,7 +17,6 @@
  * under the License.
  */
 
-import { useQuery } from "@tanstack/react-query";
 import { DownloadIcon, FileIcon, FileQuestionIcon } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useCallback, useState } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
@@ -27,27 +26,35 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBytes } from "@/lib/format";
-import { type DatasetFile, filePreviewQuery } from "../api";
-import { previewLimits } from "../file-kinds";
-import type { FilePreview as Preview } from "../preview";
+import { previewLimits } from "./file-kinds";
+import type { FilePreview as Preview } from "./preview";
 
-// What text and Markdown are drawn with is loaded when the first is shown: most files are tables.
+// What text and Markdown are drawn with is loaded when the first is shown: most files of a dataset are tables.
 const CodeView = lazy(() => import("@/components/code/code-view").then(module => ({ default: module.CodeView })));
 const MarkdownView = lazy(() => import("./markdown-view").then(module => ({ default: module.MarkdownView })));
 
+/** A file, as what is in it is shown: by its name and its size, in bytes. */
+export interface PreviewedFile {
+  name: string;
+  size: number;
+}
+
 export interface FilePreviewProps {
-  datasetId: number;
-  file: DatasetFile;
-  onDownload: (file: DatasetFile) => void;
+  file: PreviewedFile;
+  /** What is shown of the file, once it is read (preview.ts). */
+  preview: Preview | undefined;
+  /** Why the file could not be read. */
+  error?: Error | null;
+  /** With it, the file has a button that downloads it, which a file that cannot be shown is offered by. */
+  onDownload?: () => void;
 }
 
 /**
- * What is in a file of a dataset, shown as its kind is best read: a table of its rows, its text highlighted, its
- * Markdown formatted, its page, image, video, sound or PDF. Of a big text, only its start is read and shown, which
- * the preview says. A file that cannot be shown is downloaded instead.
+ * What is in a file, shown as its kind is best read: a table of its rows, its text highlighted, its Markdown
+ * formatted, its page, image, video, sound or PDF. Of a big text, only its start is read and shown, which the
+ * preview says. A file that cannot be shown is downloaded instead, where it can be.
  */
-export function FilePreview({ datasetId, file, onDownload }: FilePreviewProps) {
-  const { data: preview, error } = useQuery(filePreviewQuery(datasetId, file));
+export function FilePreview({ file, preview, error, onDownload }: FilePreviewProps) {
   const part = preview && partShown(preview, file);
   return (
     <Card
@@ -61,14 +68,16 @@ export function FilePreview({ datasetId, file, onDownload }: FilePreviewProps) {
         />
         <h3 className="min-w-0 truncate font-medium">{file.name}</h3>
         <span className="shrink-0 text-muted-foreground tabular-nums">{formatBytes(file.size)}</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-auto"
-          onClick={() => onDownload(file)}>
-          <DownloadIcon />
-          Download
-        </Button>
+        {onDownload && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            onClick={onDownload}>
+            <DownloadIcon />
+            Download
+          </Button>
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {error ? (
@@ -80,6 +89,7 @@ export function FilePreview({ datasetId, file, onDownload }: FilePreviewProps) {
             <PreviewOf
               file={file}
               preview={preview}
+              downloadable={onDownload !== undefined}
             />
           </Suspense>
         ) : (
@@ -92,13 +102,21 @@ export function FilePreview({ datasetId, file, onDownload }: FilePreviewProps) {
 }
 
 /** What part of a file is shown, when it is not all of it. */
-function partShown(preview: Preview, file: DatasetFile): string | undefined {
+function partShown(preview: Preview, file: PreviewedFile): string | undefined {
   if (!("whole" in preview) || preview.whole) return undefined;
   if (preview.kind === "table") return `The first ${preview.rows.length.toLocaleString("en-US")} rows.`;
   return `The first ${formatBytes(previewLimits.text)} of ${formatBytes(file.size)}.`;
 }
 
-function PreviewOf({ file, preview }: { file: DatasetFile; preview: Preview }): ReactNode {
+function PreviewOf({
+  file,
+  preview,
+  downloadable,
+}: {
+  file: PreviewedFile;
+  preview: Preview;
+  downloadable: boolean;
+}): ReactNode {
   switch (preview.kind) {
     case "table":
       return (
@@ -156,7 +174,15 @@ function PreviewOf({ file, preview }: { file: DatasetFile; preview: Preview }): 
         <EmptyState
           icon={FileQuestionIcon}
           title={preview.reason === "binary" ? "No preview of this kind of file" : "Too big to preview"}
-          description="Download it to open it with an app that reads it."
+          description={downloadable ? "Download it to open it with an app that reads it." : undefined}
+        />
+      );
+    case "withheld":
+      return (
+        <EmptyState
+          icon={FileQuestionIcon}
+          title="Its text is not shown"
+          description={preview.reason}
         />
       );
   }

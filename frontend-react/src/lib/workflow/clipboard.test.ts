@@ -20,7 +20,7 @@
 import { describe, expect, it } from "vitest";
 import { link, operator, workflowContent } from "@/testing/workflow";
 import { freshPiece, pieceOf, pieceText, readPiece } from "./clipboard";
-import type { CommentBox } from "./model";
+import type { CommentBox, Derivation } from "./model";
 
 const note: CommentBox = {
   commentBoxID: "note",
@@ -29,9 +29,23 @@ const note: CommentBox = {
     { content: "Check the units", creationTime: "2026-11-18T10:00:00.000Z", creatorName: "Ada", creatorID: 1 },
   ],
 };
+/** What the agent made the Filter of: a function of a repository's file, at a commit. */
+const madeFrom: Derivation[] = [
+  {
+    rid: 21,
+    name: "brainglobe-utils",
+    revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+    path: "brainglobe_utils/brainmapper/analysis.py",
+    symbol: "calculate_densities",
+  },
+];
 const content = {
   ...workflowContent(
-    [operator("CSVFileScan", "scan"), operator("Filter", "filter"), operator("Limit", "limit")],
+    [
+      operator("CSVFileScan", "scan"),
+      { ...operator("Filter", "filter"), derivedFrom: madeFrom },
+      operator("Limit", "limit"),
+    ],
     [link("scan", "filter"), link("filter", "limit")]
   ),
   commentBoxes: [note],
@@ -54,10 +68,11 @@ describe("pieceOf", () => {
 });
 
 describe("readPiece", () => {
-  it("reads back what pieceText wrote", () => {
+  it("reads back what pieceText wrote, what an operator was made from too", () => {
     const piece = pieceOf(content, { operators: ["scan", "filter"] });
 
     expect(readPiece(pieceText(piece))).toEqual(piece);
+    expect(readPiece(pieceText(piece))?.operators[1].derivedFrom).toEqual(madeFrom);
   });
 
   it("reads a piece the Angular app copied, which may leave out the parts it has none of", () => {
@@ -122,6 +137,12 @@ describe("freshPiece", () => {
     const withOnce = { ...content, operatorPositions: { ...content.operatorPositions, ...once.operatorPositions } };
     const twice = freshPiece(piece, withOnce);
     expect(twice.operatorPositions[twice.operators[0].operatorID]).toEqual({ x: 80, y: 80 });
+  });
+
+  it("keeps what each operator was made from, as a duplicate and a paste are made of the same code", () => {
+    const fresh = freshPiece(piece, content);
+
+    expect(fresh.operators.map(each => each.derivedFrom)).toEqual([undefined, madeFrom]);
   });
 
   it("leaves out a link one of whose ends is not in the piece", () => {

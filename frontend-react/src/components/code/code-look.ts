@@ -34,8 +34,8 @@ import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
 /**
- * The languages the app highlights, each parsed in the browser: an operator's code, and the files of a dataset. Plain
- * text has no grammar.
+ * The languages the app highlights, each parsed in the browser: an operator's code, and the files of a dataset, a
+ * model or a repository. Plain text has no grammar.
  */
 export const grammars = {
   python,

@@ -260,6 +260,97 @@ describe("turnsOf", () => {
   });
 });
 
+describe("the external resources an answer added", () => {
+  const utils = {
+    rid: 21,
+    kind: "external-resource",
+    name: "brainglobe-utils",
+    description: "Shared general purpose tools for the BrainGlobe project",
+    url: "https://github.com/brainglobe/brainglobe-utils",
+    revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+    ref: "main",
+    fileCount: 87,
+  };
+  /** A step that adds a repository, and what the tool answered of it. */
+  const adds = (toolCallId: string, output: unknown, isError = false) =>
+    step("m1", {
+      toolCalls: [
+        {
+          toolName: "add_external_resource",
+          toolCallId,
+          input: { url: "https://github.com/brainglobe/brainglobe-utils" },
+        },
+      ],
+      toolResults: [{ toolCallId, output, ...(isError && { isError }) }],
+    });
+  const card = {
+    id: 21,
+    name: "brainglobe-utils",
+    description: "Shared general purpose tools for the BrainGlobe project",
+    url: "https://github.com/brainglobe/brainglobe-utils",
+    revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+  };
+
+  it.each([
+    ["the catalog's answer as text, as the Texera MCP Server gives it", JSON.stringify(utils)],
+    ["the catalog's answer as the text of a result", { text: JSON.stringify(utils) }],
+    ["the resource beside the words for the model", { text: "Added brainglobe-utils.", resource: utils }],
+    ["the catalog's answer itself", utils],
+  ])("shows as a card the resource of %s", (_, output) => {
+    const [turn] = turnsOf([said("m1", "Use brainglobe-utils"), adds("c1", output)]);
+
+    expect(turn.added).toEqual([card]);
+    expect(turn.cards).toEqual([]);
+  });
+
+  it("shows each once, however often the agent added it, and none that it failed to add", () => {
+    const [turn] = turnsOf([
+      said("m1", "Use brainglobe-utils"),
+      adds("c1", "[ERROR] GitHub could not be reached.", true),
+      adds("c2", JSON.stringify(utils)),
+      adds("c3", JSON.stringify(utils)),
+    ]);
+
+    expect(turn.added).toEqual([card]);
+  });
+
+  it.each([
+    ["text that is not JSON", "Added it."],
+    ["an answer without the resource's id", JSON.stringify({ ...utils, rid: "21" })],
+    ["an answer without its address", JSON.stringify({ ...utils, url: undefined })],
+    ["nothing", undefined],
+  ])("shows no card of %s", (_, output) => {
+    expect(turnsOf([said("m1", "Use brainglobe-utils"), adds("c1", output)])[0].added).toEqual([]);
+  });
+
+  it("says in a line each what the agent did with external resources", () => {
+    const [turn] = turnsOf([
+      said("m1", "Use brainglobe-utils"),
+      adds("c1", JSON.stringify(utils)),
+      step("m1", {
+        toolCalls: [
+          {
+            toolName: "list_external_resource_files",
+            toolCallId: "c2",
+            input: { rid: 21, prefix: "brainglobe_utils/" },
+          },
+          {
+            toolName: "read_external_resource_file",
+            toolCallId: "c3",
+            input: { rid: 21, path: "brainglobe_utils/brainmapper/analysis.py" },
+          },
+        ],
+      }),
+    ]);
+
+    expect(turn.activities.map(({ label, detail }) => [label, detail])).toEqual([
+      ["Added an external resource", "https://github.com/brainglobe/brainglobe-utils"],
+      ["Listed the files of an external resource", "brainglobe_utils/"],
+      ["Read a file of an external resource", "analysis.py"],
+    ]);
+  });
+});
+
 describe("chosenOf", () => {
   const question = { question: "Where?", options: [{ label: "Local unit" }, { label: "A new Small unit" }] };
 

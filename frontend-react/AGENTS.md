@@ -35,10 +35,12 @@ for the layout and the commands.
   - **`layout/`**: every page is a `Page` with a `PageHeader`, and its parts are `Section`s. A link to a page that
     may still be in the Angular app is a `PageLink`.
   - **`feedback/`**: an error is shown with `ErrorAlert`, and a list or section with nothing in it with `EmptyState`.
-  - **`resource/`**: a workflow, a dataset, a model, a computing unit and a chat with the agent are each a `Resource`
-    (`lib/resource.ts`). Use `ResourceListPage`, `ResourcePageHeader`, `ResourceActions`, `ShareDialog` and
-    `VersionSelect` for them rather than writing one per kind, key their queries under `resourceKey` and
-    `resourceListKey`, and say where a kind's pages are in `kinds.tsx`. Who a resource is shared with, whether it is
+  - **`resource/`**: a workflow, a dataset, a model, a computing unit, a chat with the agent and an external resource
+    are each a `Resource` (`lib/resource.ts`). Use `ResourceListPage`, `ResourcePageHeader`, `ResourceActions`,
+    `ShareDialog` and `VersionSelect` for them rather than writing one per kind, key their queries under `resourceKey`
+    and `resourceListKey`, and say where a kind's pages are in `kinds.tsx`. A dataset and a model have one page,
+    `VersionedResourcePage`, whose calls to the File Service, the same routes for both kinds, are `version-files.ts`:
+    a kind's feature gives it only how a resource of the kind is deleted. Who a resource is shared with, whether it is
     public and the chat it came from are the catalog's to say for every kind (`accessQuery`, `shareResource`,
     `provenanceOf` in `api.ts`): never call a kind's own access endpoints.
   - **`resource/gen/`** is the client of the Texera API (`api/`), generated from its contract: never edit it, and
@@ -49,9 +51,11 @@ for the layout and the commands.
     its search, order and list or card view; a kind adds to its items through `itemDetails` and `itemPage`, never with
     a list of its own.
   - A version of a dataset or a model that something reads, such as an operator, is a `ResourceChip`, drawn from its
-    path alone, which looks the resource up only once it is opened (`resourceLookupQuery`). A kind's color, its name
-    and its page at a version are fields of `kinds.tsx` (`tone`, `singular`, `versionPage`), and the versions of any
-    kind are read through `versionListQuery`.
+    path alone, which looks the resource up only once it is opened (`resourceLookupQuery`). A file of an external
+    resource that something was made from, such as an operator's code, is a `DerivationChip`, a link to the
+    resource's page on that file. A kind's color, its name and its page at a version or on a file are fields of
+    `kinds.tsx` (`tone`, `singular`, `versionPage`, `filePage`), and the versions of any kind are read through
+    `versionListQuery`.
   - A person anywhere (an owner, a collaborator, the user in the header) is a `UserAvatar` from `components/`.
   - **`floating/`**: a panel over a canvas is a `FloatingPanel` in a `FloatingArea`, never a panel positioned by hand;
     what lies under the panels makes room for the docked ones through `useFloatingInsets()`. A user's choice kept in
@@ -66,7 +70,9 @@ for the layout and the commands.
 - **Forms** use `Field`, `FieldLabel` and `FieldError` from `components/ui/field`, and read their values with
   `formText` from `lib/form.ts`.
 - **Workflows** (`lib/workflow/`, `features/workflow/`):
-  - The saved shape of a workflow (`model.ts`) keeps the engine's own names and every key it does not know.
+  - The saved shape of a workflow (`model.ts`) keeps the engine's own names and every key it does not know. What the
+    agent says an operator was made from (`derivedFrom`) is kept as it is too, read only through `derivations.ts`,
+    and never sent to the engine: the logical plan takes an operator's settings alone (`plan.ts`).
   - Everything on the canvas is read and changed through `document.ts`; nothing else touches the Yjs types. Each
     method of `WorkflowDocument` is one step to undo and one change to everyone else in the room. The one
     exception is an operator's code, which is shared text that the code editor types into (`document.code()`).
@@ -126,18 +132,23 @@ for the layout and the commands.
   - A Texera keyword of an operator's JSON schema (`autofill`, `hideTarget`, `toggleHidden`, `widget`) is read in
     `property-schema.ts` and nowhere else; the form draws what that file says.
   - The canvas library is React Flow, used only in `workflow-canvas.tsx` and the nodes it draws
-    (`operator-node.tsx`, `comment-node.tsx`, `resource-chip-node.tsx`, `result-chip-node.tsx`). The canvas reports
+    (`operator-node.tsx`, `comment-node.tsx`, `resource-chip-node.tsx`, `derivation-chip-node.tsx`,
+    `result-chip-node.tsx`). The canvas reports
     what is selected and where it was right-clicked; what can be done there is the editor's (`use-canvas-commands.ts`,
     `canvas-menu.tsx`). A menu item that cannot be chosen for a reason stays where the keyboard goes, and says why
     under its name.
-- **A dataset's files** (`features/dataset/`): what kind a file is, and so how it is shown, is the table in
+- **The files of a resource** (`components/files/`), a dataset's or a model's version or an external resource's
+  repository, are a tree (`files.ts`, `FileTree`). What kind a file is, and so how it is shown, is the table in
   `file-kinds.ts`, by its extension, since the storage server types every file the same. `preview.ts` reads what is
-  shown: of text, only its start, with a range request, so a file of any size is shown at once; images, videos and
-  sound stream from the file's link. A kind is added there and drawn in `file-preview.tsx`.
+  shown: of a version's file, only the start of its text, with a range request, so a file of any size is shown at
+  once, and images, videos and sound stream from the file's link; of a repository's file, the text the catalog gives,
+  as code or as Markdown. A kind is added there and drawn in `file-preview.tsx`.
 - **Chats** (`features/agent/`): a chat is a conversation of the catalog, which starts, lists, renames, shares and
   deletes it; the Agent Service has only its socket (`chat-client.ts`). Its id is its rid, a number. What a person may
   do in a chat is `can(chatResource(chat), action)`, as for any resource: reading lets them watch, editing lets them
-  write. The lists of chats are `chatListQuery`, kept under `resourceListKey("conversation")`.
+  write. The lists of chats are `chatListQuery`, kept under `resourceListKey("conversation")`. What goes with a
+  message is a `Reference` (`protocol.ts`): a dataset or a model picked from a card, or the operator it is about, which
+  the editor's route keeps, from the canvas's menu to the chat's box, and which the message then shows.
 - **Executions** (`lib/execution/`, `features/execution/`): say "execution", "execute", never "run". An execution
   is created by the Dashboard service (`POST /api/executions`), which has the unit start it; the unit's socket
   follows it, and a pause, a resume or a kill names it. While the unit does not show the execution it follows, the

@@ -17,36 +17,32 @@
  * under the License.
  */
 
-// The model endpoints of the File Service that the app calls (ModelResource.scala), with the fields the app
-// reads, in the server's shapes. A model is stored and shared like a dataset.
+// The model endpoints of the File Service (ModelResource.scala) that the app calls, with the fields the app reads, in
+// the server's shapes. A model is stored and shared like a dataset, and its versions, files and uploads have the same
+// routes (./versioned).
 
-import { http, HttpResponse } from "msw/http";
 import { admin } from "../fixtures";
-import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf } from "./access";
-import { signedInUser } from "./auth";
+import { type MockPrivilege, type MockResource, nextRid } from "./access";
 import type { MockDb } from "./index";
+import { bytesOf, type MockVersionedRecord, type MockVersionFiles, versionedHandlers } from "./versioned";
 
 /** A model. Its owner, its visibility, and who it is shared with are in db.resources. */
-export interface MockModel {
+export interface MockModel extends MockVersionedRecord {
   mid: number;
-  name: string;
   description: string;
   /** In epoch milliseconds. */
   creationTime: number;
   /** What it was made with, such as "PyTorch", and how it is saved, as its owner said, if they did. */
   framework?: string;
   format?: string;
-  /** In the order they were made. */
   versions: MockModelVersion[];
 }
 
-export interface MockModelVersion {
+export interface MockModelVersion extends MockVersionFiles {
   mvid: number;
-  name: string;
-  creationTime: number;
 }
 
-/** A model as a test describes it. Only the name is needed; the owner is the admin. */
+/** A model as a test describes it. Only the name is needed; the owner is the admin, and file contents are text. */
 export interface ModelSeed {
   name: string;
   description?: string;
@@ -57,18 +53,16 @@ export interface ModelSeed {
   framework?: string;
   format?: string;
   /** Oldest first. Each is made a day after the one before it. */
-  versions?: { name: string }[];
+  versions?: { name: string; files?: Record<string, string> }[];
 }
 
-const noAccess = "User has no access to this model";
 const day = 24 * 60 * 60 * 1000;
 
 /** Adds a model, as if its owner had made it and its versions, and returns it. */
 export function addModel(db: MockDb, seed: ModelSeed): MockModel {
   const { name, description = "", ownerUid = admin.uid, isPublic = false, grants = [], versions = [] } = seed;
   const creationTime = seed.creationTime ?? Date.UTC(2026, 10, 12, 12);
-  // Version ids are unique across models, like the server's serial mvid.
-  const firstMvid = Math.max(0, ...db.models.flatMap(model => model.versions.map(version => version.mvid))) + 1;
+  const firstMvid = nextMvid(db);
   const model: MockModel = {
     mid: nextRid(db),
     name,
@@ -80,7 +74,10 @@ export function addModel(db: MockDb, seed: ModelSeed): MockModel {
       mvid: firstMvid + index,
       name: version.name,
       creationTime: creationTime + (index + 1) * day,
+      files: Object.fromEntries(Object.entries(version.files ?? {}).map(([path, text]) => [path, bytesOf(text)])),
     })),
+    staged: {},
+    uploads: {},
   };
   db.models.push(model);
   db.resources.push({ type: "model", id: model.mid, ownerUid, isPublic, grants });
@@ -100,46 +97,26 @@ export function dashboardModel(db: MockDb, model: MockModel, uid: number, access
 }
 
 export function modelHandlers(db: MockDb) {
-  const resourceOf = (mid: number) =>
-    db.resources.find(candidate => candidate.type === "model" && candidate.id === mid);
-
-  return [
-    // DELETE /model/{mid}: only its owner may delete a model.
-    http.delete<{ mid: string }>("/api/model/:mid", ({ request, params }) => {
-      const user = signedInUser(db, request);
-      if (user instanceof Response) return user;
-      const mid = Number(params.mid);
-      const resource = resourceOf(mid);
-      if (!resource) return errorResponse(404, `Model ${mid} not found`);
-      if (resource.ownerUid !== user.uid) return errorResponse(403, noAccess);
-      db.models = db.models.filter(model => model.mid !== mid);
-      db.resources = db.resources.filter(other => other !== resource);
-      return new HttpResponse();
-    }),
-
-    // GET /model/{mid}/version/list: newest first, to whoever may read the model, as its owner, as one it is shared
-    // with, or because it is public.
-    http.get<{ mid: string }>("/api/model/:mid/version/list", ({ request, params }) => {
-      const user = signedInUser(db, request);
-      if (user instanceof Response) return user;
-      const model = db.models.find(candidate => candidate.mid === Number(params.mid));
-      if (!model) return errorResponse(404, `Model ${params.mid} not found`);
-      const resource = resourceOf(model.mid)!;
-      if (!resource.isPublic && privilegeOf(db, resource, user.uid) === "NONE") return errorResponse(403, noAccess);
-      return HttpResponse.json(model.versions.toReversed().map(modelVersion));
-    }),
-
-    // GET /model/{mid}/publicVersion/list: the versions of a public model, to anyone, signed in or not.
-    http.get<{ mid: string }>("/api/model/:mid/publicVersion/list", ({ params }) => {
-      const model = db.models.find(candidate => candidate.mid === Number(params.mid));
-      if (!model) return errorResponse(404, `Model ${params.mid} not found`);
-      if (!resourceOf(model.mid)!.isPublic) return errorResponse(403, noAccess);
-      return HttpResponse.json(model.versions.toReversed().map(modelVersion));
-    }),
-  ];
+  return versionedHandlers<MockModel, MockModelVersion>(db, {
+    kind: "model",
+    word: "Model",
+    records: () => db.models,
+    remove: (_, model) => {
+      db.models = db.models.filter(other => other !== model);
+    },
+    idOf: model => model.mid,
+    versionsOf: model => model.versions,
+    versionIdOf: version => version.mvid,
+    nextVersionId: nextMvid,
+    newVersion: (mvid, name, files) => ({ mvid, name, creationTime: Date.now(), files }),
+    answer: dashboardModel,
+    versionAnswer: ({ mvid, name, creationTime }) => ({ mvid, name, creationTime }),
+    nameParam: "modelName",
+    versionKey: "modelVersion",
+  });
 }
 
-/** A version as the server sends it (ModelVersion), with the fields the app reads. */
-function modelVersion({ mvid, name, creationTime }: MockModelVersion) {
-  return { mvid, name, creationTime };
+/** Version ids are unique across models, like the server's serial mvid. */
+function nextMvid(db: MockDb): number {
+  return Math.max(0, ...db.models.flatMap(model => model.versions.map(version => version.mvid))) + 1;
 }

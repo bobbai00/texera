@@ -88,9 +88,17 @@ export class AgentChat {
     return this.answers.last().getByRole("list", { name: "What the agent did" });
   }
 
-  /** The card of a dataset or a model the agent found, in its last answer that shows one. */
-  card(kind: "Dataset" | "Model", name: string): Locator {
+  /**
+   * The card of a dataset or a model the agent found, or of an external resource it added, in its last answer that
+   * shows one.
+   */
+  card(kind: "Dataset" | "Model" | "External resource", name: string): Locator {
     return this.panel.getByRole("article", { name: `${kind} ${name}`, exact: true }).last();
+  }
+
+  /** The operator the next message is about, among what is picked to go with it, by the name the canvas gives it. */
+  about(name: string): Locator {
+    return this.picked.filter({ hasText: `About: ${name}` });
   }
 
   /** Picks a dataset or a model from its card, to go with the next message. */

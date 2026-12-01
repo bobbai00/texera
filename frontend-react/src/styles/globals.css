@@ -61,6 +61,7 @@
   --color-warning: var(--warning);
   --color-kind-dataset: var(--kind-dataset);
   --color-kind-model: var(--kind-model);
+  --color-kind-external-resource: var(--kind-external-resource);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);

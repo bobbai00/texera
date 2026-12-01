@@ -23,7 +23,7 @@
 // back after the connection was away starts again from what the chat holds.
 
 import { getSession, subscribe } from "@/lib/session";
-import type { ChatCommand, ChatEvent, ChatInfo, ChatStep, ResourceReference } from "./protocol";
+import type { ChatCommand, ChatEvent, ChatInfo, ChatStep, Reference } from "./protocol";
 
 /** Everything the app knows of a chat. */
 export interface ChatSnapshot {
@@ -128,11 +128,11 @@ export class ChatClient {
   }
 
   /**
-   * Says something in the chat, with the datasets and models picked to go with it, for the agent to answer. Said
-   * before the service has told this socket the chat, as right after the chat was started, it is sent once it has:
-   * the service hears nothing from a socket before that.
+   * Says something in the chat, with the datasets and models picked to go with it and the operator it is about, for
+   * the agent to answer. Said before the service has told this socket the chat, as right after the chat was started,
+   * it is sent once it has: the service hears nothing from a socket before that.
    */
-  say(content: string, references: ResourceReference[] = [], warehouseId?: number): void {
+  say(content: string, references: Reference[] = [], warehouseId?: number): void {
     const prompt: ChatCommand = {
       type: "prompt",
       content,

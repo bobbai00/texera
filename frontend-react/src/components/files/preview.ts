@@ -30,7 +30,9 @@ export type FilePreview =
   /** Shown by the browser from the file's link, which it streams. */
   | { kind: "image" | "video" | "audio"; url: string }
   | { kind: "pdf"; pdf: Blob }
-  | { kind: "none"; reason: "binary" | "too big" };
+  | { kind: "none"; reason: "binary" | "too big" }
+  /** A file whose text whoever keeps it did not give, as a repository's file that is not text, and why. */
+  | { kind: "withheld"; reason: string };
 
 /** The file as the preview needs it: its name and size from the file tree, and its link on the storage server. */
 export interface PreviewSource {
@@ -92,6 +94,19 @@ export async function readPreview(source: PreviewSource): Promise<FilePreview> {
     case "unknown":
       return { kind: "text", text, language: "text", wrap: true, whole: start.whole };
   }
+}
+
+/**
+ * What is shown of a file of a repository, whose whole text is there: its Markdown formatted, and any other text as
+ * it is written, as code, highlighted as its language where its name says one. A page is its code too, and a file
+ * whose name says nothing of it, such as LICENSE, wraps its lines, as prose does.
+ */
+export function sourcePreview(name: string, text: string): FilePreview {
+  const kind = fileKindOf(name);
+  if (kind.kind === "markdown") return { kind: "markdown", text, whole: true };
+  if (kind.kind === "text") return { kind: "text", text, language: kind.language, wrap: kind.wrap, whole: true };
+  if (kind.kind === "html") return { kind: "text", text, language: "xml", wrap: false, whole: true };
+  return { kind: "text", text, language: "text", wrap: kind.kind === "unknown", whole: true };
 }
 
 /** A table from its rows, the first of which names the columns. Rows past `tableRows` are left out. */

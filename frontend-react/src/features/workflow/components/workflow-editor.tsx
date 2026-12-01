@@ -110,6 +110,16 @@ export interface WorkflowEditorProps {
   onCopied?: (workflowId: number) => void;
   /** The operators that are selected changed. */
   onSelect?: (operatorIds: string[]) => void;
+  /**
+   * Asks the agent about an operator, in the chat of another feature, as the canvas's menu offers on one operator:
+   * the operator goes with the next message. Without it, the menu does not offer it.
+   */
+  onAskAgent?: (operator: { operatorId: string; name: string; operatorType: string }) => void;
+  /**
+   * An operator to select and bring into view, as one that a message of the chat is about when it is clicked there.
+   * Each new value shows its operator, if the workflow has it, and follows no one meanwhile.
+   */
+  show?: { operatorId: string };
 }
 
 // The code editor is loaded when someone first opens an operator's code: most workflows are edited without it.
@@ -152,6 +162,8 @@ export function WorkflowEditor({
   onVersion,
   onCopied,
   onSelect,
+  onAskAgent,
+  show,
 }: WorkflowEditorProps) {
   const { entry, offline, save, saveProblem, collaborators, me } = editing;
   const { document, room, content, history, schemas, inputSchemas, problems } = editing;
@@ -187,6 +199,8 @@ export function WorkflowEditor({
   }
   /** What the canvas is to select and bring into view: what this user added or pasted, or a change they asked for. */
   const [revealed, setRevealed] = useState<string[]>();
+  /** The operator the page last asked to show, which is shown when another is asked for. */
+  const [shownLast, setShownLast] = useState(show);
 
   const workspace = useFloatingPanel({ id: "workflow-workspace", dock: "left", size: { width: 280, height: 480 } });
   const details = useFloatingPanel({ id: "workflow-details", dock: "right", size: { width: 320 } });
@@ -263,6 +277,14 @@ export function WorkflowEditor({
   // only to read tells them nothing.
   const claimed = cardToRead ? undefined : opened?.operatorID;
   useEffect(() => room.edit(claimed), [room, claimed]);
+  // An operator the page asks to show is this user's own doing, as a click in the chat: no one is followed meanwhile.
+  if (show !== shownLast) {
+    setShownLast(show);
+    if (show && !viewing && content.operators.some(each => each.operatorID === show.operatorId)) {
+      goOwnWay();
+      setRevealed([show.operatorId]);
+    }
+  }
   // While this user follows someone, which code is open is theirs to say.
   const codeOf = followed ? followed.code : openedCode;
   const coded = codeOf === undefined ? undefined : shownContent.operators.find(each => each.operatorID === codeOf);
@@ -320,6 +342,8 @@ export function WorkflowEditor({
   function handleSelect(next: Selection) {
     const ids = next.operators;
     setSelection(next);
+    // What was shown is shown again when it is asked for again, once something else was selected.
+    if (revealed && !sameIds([...ids, ...next.commentBoxes], revealed)) setRevealed(undefined);
     if (viewing) return;
     room.select(ids);
     onSelect?.(ids);
@@ -802,6 +826,16 @@ export function WorkflowEditor({
                       onComment={() => setDraftComment(target.at)}
                       onArrange={() => document.move(layout(content))}
                       upTo={selected && executeUpTo?.(selected.operatorID)}
+                      onAsk={
+                        selected &&
+                        onAskAgent &&
+                        (() =>
+                          onAskAgent({
+                            operatorId: selected.operatorID,
+                            name: operatorName(selected, schemas),
+                            operatorType: selected.operatorType,
+                          }))
+                      }
                     />
                   )
             }

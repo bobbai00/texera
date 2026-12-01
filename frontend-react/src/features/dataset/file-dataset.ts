@@ -21,8 +21,9 @@
 // as one attached to a chat with the agent. A workflow reads files from datasets, so such a file becomes a dataset of
 // the user's own at once, private, with the file as its first version.
 
+import { createVersion, uploadFile } from "@/components/resource/version-files";
 import type { Resource, ResourceVersion } from "@/lib/resource";
-import { createDataset, createVersion, datasetDeletion, uploadFile } from "./api";
+import { createDataset, datasetDeletion } from "./api";
 
 /**
  * A dataset's name for a file: the file's own name without its extension, in the characters a dataset's name may
@@ -49,7 +50,7 @@ export async function createDatasetOfFile(
   const dataset = await createDataset({ name: datasetNameOf(file.name), description, isPublic: false });
   try {
     await uploadFile(dataset, file);
-    return { dataset, version: await createVersion(dataset.id, "Attached") };
+    return { dataset, version: await createVersion(dataset, "Attached") };
   } catch (error) {
     await datasetDeletion.run(dataset.id).catch(() => {});
     throw error;

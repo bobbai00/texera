@@ -122,6 +122,22 @@ export class WorkflowEditor {
     return this.canvas.getByRole("button", { name: `${name} ${version}`, exact: true });
   }
 
+  /**
+   * The chips above the cards of what their operators were made from, the code of an external resource, by the
+   * resource's name: each says it, then the file's name and the function's, and its title the whole path and the
+   * commit. A click opens the resource's page on the file.
+   */
+  madeFrom(resource: string): Locator {
+    return this.canvas.getByRole("link", { name: new RegExp(`^${resource.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `) });
+  }
+
+  /** Asks the agent about an operator from the canvas's menu on it: the operator goes with the next message. */
+  async askAgentAbout(name: string): Promise<void> {
+    await this.showAll();
+    const menu = await this.openMenu(name);
+    await menu.getByRole("menuitem", { name: "Ask the agent about this" }).click();
+  }
+
   /** The chip of the result an operator kept in the execution shown, under its card: "2 rows", or "Visualization". */
   resultChip(name: string, kept: string): Locator {
     return this.canvas.getByRole("button", { name: `Result of ${name}: ${kept}`, exact: true });

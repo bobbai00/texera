@@ -21,7 +21,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { useMemo, useState } from "react";
 import type { Resource } from "@/lib/resource";
 import { type Chat, chatListQuery, chatListsKey, chatModelsQuery, chatResource, chatsIn, createChat } from "./api";
-import type { ChatInfo, ResourceReference } from "./protocol";
+import type { ChatInfo, Reference } from "./protocol";
 import { type Turn, turnsOf } from "./turns";
 import { useLiveChat } from "./use-live-chat";
 
@@ -47,7 +47,7 @@ export interface OwnChat {
   /** Whether the service refused the chat's socket, as for a chat that is not there for this person. */
   refused: boolean;
   /** Says something in the chat, with what was picked to go with it. The first message starts the chat. */
-  say: (content: string, references: ResourceReference[]) => void;
+  say: (content: string, references: Reference[]) => void;
   stop: () => void;
   /** Why what was asked last was not done. */
   problem: string | undefined;
@@ -66,7 +66,7 @@ export function useOwnChat(chatId: number | undefined, onStarted: (chatId: numbe
   const model = chosenModel ?? models.at(0);
   const { snapshot, client, sayFirst } = useLiveChat(chatId);
 
-  const start = useMutation<Chat, Error, { content: string; references: ResourceReference[] }>({
+  const start = useMutation<Chat, Error, { content: string; references: Reference[] }>({
     mutationFn: async () => {
       const thinksWith = chosenModel ?? (await queryClient.fetchQuery(chatModelsQuery())).at(0);
       if (thinksWith === undefined) throw new Error("This deployment offers the agent no model.");

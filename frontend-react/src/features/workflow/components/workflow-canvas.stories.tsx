@@ -435,7 +435,7 @@ const resnet = {
   format: "TorchScript",
 } satisfies Model;
 
-/** A dataset or a model as the backend says it is, and the versions it has, which are asked of a dataset alone. */
+/** A dataset or a model as the backend says it is, and the versions it has, which its chip asks for once opened. */
 interface Known {
   resource: Resource & { kind: VersionedKind };
   versions?: ResourceVersion[];
@@ -470,7 +470,7 @@ export const ReadingDatasetsAndModels: Story = {
   decorators: [
     withResources(
       { resource: penguinsDataset, versions: [{ id: 12, name: "v1", createdAt: created }] },
-      { resource: resnet }
+      { resource: resnet, versions: [{ id: 31, name: "v3", createdAt: created }] }
     ),
   ],
   play: async ({ canvasElement }) => {
@@ -501,7 +501,10 @@ export const ReadingDatasetsAndModels: Story = {
       ["Framework", "PyTorch"],
       ["Format", "TorchScript"],
     ]);
-    await expect(within(aboutModel).getByRole("link", { name: "Open" })).toHaveAttribute("href", "/user/model/3");
+    // At the version the path names.
+    await expect(within(aboutModel).getByRole("link", { name: "Open" }).getAttribute("href")).toMatch(
+      /\/models\/3\?version=31$/
+    );
     await userEvent.keyboard("{Escape}");
 
     await userEvent.click(dataset);
@@ -516,6 +519,76 @@ export const ReadingDatasetsAndModels: Story = {
     await expect(within(aboutDataset).getByRole("link", { name: "Open" }).getAttribute("href")).toMatch(
       /\/datasets\/7\?version=12&file=penguins\.csv$/
     );
+  },
+};
+
+/** The heavier penguins counted by island, as the agent made it of two functions of a repository's file. */
+const derived = inColumns(
+  workflowContent(
+    [
+      operator("CSVFileScan", "scan", { fileName: penguinsFile }),
+      {
+        ...operator("PythonUDFV2", "count"),
+        customDisplayName: "Count by island",
+        derivedFrom: [
+          {
+            rid: 21,
+            name: "brainglobe-utils",
+            revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+            path: "brainglobe_utils/brainmapper/analysis.py",
+            symbol: "count_points_per_brain_region",
+          },
+          {
+            rid: 21,
+            name: "brainglobe-utils",
+            revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+            path: "brainglobe_utils/brainmapper/analysis.py",
+            symbol: "calculate_densities",
+          },
+        ],
+      },
+    ],
+    [link("scan", "count")]
+  ),
+  { scan: [0, 0], count: [1, 0] }
+);
+
+/**
+ * Above a card whose operator the agent made of someone's code, a chip of each function it was made from, in the
+ * external resources' color, with the resource's name over the file's and the function's, and the whole path and the
+ * commit on hover. Each is a link to the resource's page on that file, which asks nothing until it is followed.
+ */
+export const MadeFromExternalCode: Story = {
+  args: { content: derived },
+  decorators: [withResources({ resource: penguinsDataset, versions: [{ id: 12, name: "v1", createdAt: created }] })],
+  play: async ({ canvasElement }) => {
+    const flow = await drawnCanvas(canvasElement);
+    const dataset = within(flow).getByRole("button", { name: "penguins v1" });
+    const [counting, densities] = within(flow).getAllByRole("link", { name: /^brainglobe-utils analysis\.py · / });
+
+    await expect(counting).toHaveAccessibleName("brainglobe-utils analysis.py · count_points_per_brain_region");
+    await expect(densities).toHaveAccessibleName("brainglobe-utils analysis.py · calculate_densities");
+    await expect(counting.getAttribute("title")).toMatch(/^brainglobe_utils\/brainmapper\/analysis\.py, /);
+    await expect(counting.getAttribute("href")).toMatch(
+      /\/external-resources\/21\?file=brainglobe_utils%2Fbrainmapper%2Fanalysis\.py$/
+    );
+    // One over the other above the card, as far apart as the chips of what a card reads, and centered on it.
+    const card = cardOf(flow, "Count by island").getBoundingClientRect();
+    const [first, second] = [counting.getBoundingClientRect(), densities.getBoundingClientRect()];
+    await expect(card.top - first.bottom).toBe(resourceChip.gap);
+    await expect(first.top - second.bottom).toBe(resourceChip.gap);
+    await expect(first.left + first.width / 2).toBe(card.left + card.width / 2);
+    await expect([first.width, first.height]).toEqual([resourceChip.width, resourceChip.height]);
+    // Its own color, not a dataset's.
+    await expect(getComputedStyle(counting).borderTopStyle).toBe("dashed");
+    await expect(getComputedStyle(counting).borderTopColor).not.toBe(getComputedStyle(dataset).borderTopColor);
+    // The name and what it was made of, each on a line of its own, whole or cut short, inside the chip.
+    for (const line of within(counting).getAllByText(/./)) {
+      const box = line.getBoundingClientRect();
+      await expect(box.right).toBeLessThanOrEqual(first.right);
+      await expect(box.bottom).toBeLessThanOrEqual(first.bottom);
+    }
+    await chipLines(flow, "scan->count:0", ["count:derivation:0:line", "count:derivation:1:line"]);
   },
 };
 

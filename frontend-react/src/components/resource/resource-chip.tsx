@@ -32,10 +32,14 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { UserAvatar } from "@/components/user-avatar";
-import type { Resource } from "@/lib/resource";
 import { type ResourcePath, resourcePath } from "@/lib/resource-path";
-import { type Model, resourceLookupQuery, type ResourceScope, versionListQuery } from "./api";
+import type { Derivation } from "@/lib/workflow/model";
+import { resourceLookupQuery, type ResourceScope, type VersionedResource, versionListQuery } from "./api";
 import { type ResourceKindInfo, resourceKinds, resourcePage } from "./kinds";
+
+/** How a chip that stands above what reads or comes from a resource looks, whatever the resource. */
+const chipLook =
+  "flex h-9 w-50 items-center gap-1.5 rounded-lg border border-dashed bg-card px-2 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring";
 
 export interface ResourceChipProps {
   /** The version that is read, and the file in it, where the path names one. */
@@ -65,11 +69,7 @@ export function ResourceChip({ path, scope = "yours", className }: ResourceChipP
         <button
           type="button"
           title={resourcePath(path)}
-          className={cn(
-            "flex h-9 w-50 items-center gap-1.5 rounded-lg border border-dashed bg-card px-2 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-            tone?.border,
-            className
-          )}>
+          className={cn(chipLook, tone?.border, className)}>
           <Icon
             aria-hidden
             className={cn("size-3.5 shrink-0", tone?.text)}
@@ -86,6 +86,40 @@ export function ResourceChip({ path, scope = "yours", className }: ResourceChipP
         />
       </PopoverContent>
     </Popover>
+  );
+}
+
+export interface DerivationChipProps {
+  /** The file of an external resource that something was made from, and the function in it, where it names one. */
+  derivation: Derivation;
+  /** More classes for the chip, as the place it is drawn in needs. */
+  className?: string;
+}
+
+/**
+ * The code of an external resource that something was made from, such as an operator of a workflow: in the kind's
+ * color, the resource's name over the file's name and the function's, with the file's whole path and the commit it
+ * was read at as its title. A click opens the resource's page on that file. It is drawn from what it is given alone,
+ * so it shows for everyone, whatever they may read.
+ */
+export function DerivationChip({ derivation, className }: DerivationChipProps) {
+  const { icon: Icon, tone, filePage } = resourceKinds["external-resource"];
+  const { rid, name, revision, path, symbol } = derivation;
+  const file = path.split("/").findLast(segment => segment !== "") ?? path;
+  return (
+    <PageLink
+      page={filePage(rid, path)}
+      title={`${path}${symbol ? `, ${symbol}` : ""}, at commit ${revision}`}
+      className={cn(chipLook, tone.border, className)}>
+      <Icon
+        aria-hidden
+        className={cn("size-3.5 shrink-0", tone.text)}
+      />
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate font-medium">{name}</span>{" "}
+        <span className="truncate text-muted-foreground">{symbol ? `${file} · ${symbol}` : file}</span>
+      </span>
+    </PageLink>
   );
 }
 
@@ -155,7 +189,7 @@ interface Lookup {
   /** Whether it is still being asked. */
   looking: boolean;
   /** The resource, once it is found. */
-  found?: Resource & Partial<Pick<Model, "framework" | "format">>;
+  found?: VersionedResource;
   /** Why it could not be asked. */
   error?: Error | null;
   /**
@@ -169,28 +203,26 @@ interface Lookup {
 
 /**
  * What the backend says of the resource that a path names, asked once its chip is opened: the resource, if the user
- * may read it, with its versions where its kind's page shows one, so that its page opens at the version the path names.
- * While either is asked, it is looking; once both have answered, it says what it found, or why there is nothing to
- * open, or that the resource has no version of that name, whose page then opens at its newest; or what went wrong.
+ * may read it, with its versions, so that its page opens at the version the path names. While either is asked, it is
+ * looking; once both have answered, it says what it found, or why there is nothing to open, or that the resource has
+ * no version of that name, whose page then opens at its newest; or what went wrong.
  */
 function useLookup(path: ResourcePath, scope: ResourceScope): Lookup {
-  const { versionPage }: ResourceKindInfo = resourceKinds[path.kind];
+  const { versionPage } = resourceKinds[path.kind];
   const lookup = useQuery(resourceLookupQuery(path, scope));
   const found = lookup.data ?? undefined;
-  const asksVersions = found !== undefined && versionPage !== undefined;
   // Asked once the resource is found; until then nothing is asked, and 0 stands in for its id.
   const versions = useQuery({
     ...versionListQuery({ kind: path.kind, id: found?.id ?? 0 }, scope),
-    enabled: asksVersions,
+    enabled: found !== undefined,
   });
-  const looking = lookup.isPending || (asksVersions && versions.isPending);
+  const looking = lookup.isPending || (found !== undefined && versions.isPending);
   const error = lookup.error ?? versions.error;
   if (looking || error) return { looking, found, error };
   if (!found) return { looking, found, line: "Not found, or you cannot read it." };
   const version = versions.data?.find(each => each.name === path.version);
-  const page = versionPage && version ? versionPage(found.id, version.id, path.file) : resourcePage(found);
-  const line = versionPage && !version ? `It has no version named ${path.version}.` : undefined;
-  return { looking, found, line, page };
+  if (!version) return { looking, found, line: `It has no version named ${path.version}.`, page: resourcePage(found) };
+  return { looking, found, page: versionPage(found.id, version.id, path.file) };
 }
 
 /** One thing an opened chip says, by its name, whole: what is long takes more lines. */

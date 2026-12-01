@@ -18,16 +18,16 @@
  */
 
 import { ArrowUpIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type Ref, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import type { ResourceReference } from "../protocol";
-import { ResourceChip } from "./resource-card";
+import { type Reference, referenceKey } from "../protocol";
+import { OperatorChip, ResourceChip } from "./resource-card";
 
 export interface ChatComposerProps {
-  /** The datasets and models picked to go with the message, which it says it is about. */
-  picked: ResourceReference[];
-  onUnpick: (resource: ResourceReference) => void;
+  /** What goes with the message: the operator it is about, and the datasets and models picked for it. */
+  picked: Reference[];
+  onUnpick: (reference: Reference) => void;
   /** Says the message in the chat. */
   onSay: (content: string) => void;
   /** Whether the agent is answering: a message waits, and the answer can be stopped. */
@@ -46,12 +46,14 @@ export interface ChatComposerProps {
   onAttach?: (file: File) => void;
   /** The name of the file that is being brought, while it is. */
   attaching?: string;
+  /** The box the message is written in, for what puts the keyboard there. */
+  boxRef?: Ref<HTMLTextAreaElement>;
 }
 
 /**
  * Where a message to the agent is written: sent with Enter, a new line with Shift and Enter. What is picked from the
- * agent's cards, and a file that is brought, stands above the words and goes with them. While the agent answers, the
- * button stops it. For someone who may only read the chat, the box is closed, and says so.
+ * agent's cards, a file that is brought, and the operator the message is about stand above the words and go with them.
+ * While the agent answers, the button stops it. For someone who may only read the chat, the box is closed, and says so.
  */
 export function ChatComposer({
   picked,
@@ -64,6 +66,7 @@ export function ChatComposer({
   closed,
   onAttach,
   attaching,
+  boxRef,
 }: ChatComposerProps) {
   const [text, setText] = useState("");
   const file = useRef<HTMLInputElement>(null);
@@ -93,14 +96,21 @@ export function ChatComposer({
         <ul
           aria-label="Picked to go with your message"
           className="flex flex-wrap gap-1">
-          {picked.map(resource => (
+          {picked.map(reference => (
             <li
-              key={`${resource.kind}/${resource.id}`}
+              key={referenceKey(reference)}
               className="max-w-full">
-              <ResourceChip
-                resource={resource}
-                onRemove={() => onUnpick(resource)}
-              />
+              {reference.kind === "operator" ? (
+                <OperatorChip
+                  operator={reference}
+                  onRemove={() => onUnpick(reference)}
+                />
+              ) : (
+                <ResourceChip
+                  resource={reference}
+                  onRemove={() => onUnpick(reference)}
+                />
+              )}
             </li>
           ))}
         </ul>
@@ -145,6 +155,7 @@ export function ChatComposer({
           </>
         )}
         <Textarea
+          ref={boxRef}
           aria-label="Message the agent"
           placeholder={working ? "The agent is working…" : "Ask the agent, or tell it what to build…"}
           rows={2}

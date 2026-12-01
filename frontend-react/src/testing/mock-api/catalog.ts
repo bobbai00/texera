@@ -19,15 +19,17 @@
 
 // The Resource Catalog Service (resource-catalog-service/, whose contract is api/): what every kind of resource
 // shares, under /api/v1. It lists the resources a user reaches, says and changes who each is shared with, and keeps
-// the chats with the agent, which are resources of the kind "conversation". Its answers and refusals are written from
-// the service's code (ResourcesResource, AccessResource, ConversationsResource, UsersResource, ErrorMapper), and who
-// may do what is the one rule of ./access.
+// the chats with the agent, which are resources of the kind "conversation", and the external resources, with their
+// files (./external-resource). Its answers and refusals are written from the service's code (ResourcesResource,
+// AccessResource, ConversationsResource, UsersResource, ErrorMapper) and contract, and who may do what is the one rule
+// of ./access.
 
 import { http, HttpResponse } from "msw/http";
 import { KINDS } from "@/components/resource/gen/kinds.gen";
 import type { TestUser } from "../fixtures";
 import { atLeast, type MockLevel, type MockResource, nextRid, reaches, standingOf } from "./access";
 import { signedInUser } from "./auth";
+import { sizeOf } from "./external-resource";
 import type { MockDb } from "./index";
 
 /** What a chat with the agent adds to its resource (the conversation table). Who owns it and who it is shared with are in db.resources. */
@@ -140,7 +142,9 @@ export function catalogHandlers(db: MockDb) {
             ? db.models.find(each => each.mid === id)
             : type === "computing-unit"
               ? db.computingUnits.find(each => each.cuid === id)
-              : db.conversations.find(each => each.cid === id);
+              : type === "external-resource"
+                ? db.externalResources.find(each => each.rid === id)
+                : db.conversations.find(each => each.cid === id);
     // A test may put a resource among the records with nothing of its kind behind it.
     return record ?? { name: `${kindWord(type)} ${id}`, creationTime: 0 };
   }
@@ -190,6 +194,19 @@ export function catalogHandlers(db: MockDb) {
       ...(workflow && { workflow: resourceRef(workflow) }),
       ...(conversation.lastMessageTime !== undefined && { lastMessageTime: iso(conversation.lastMessageTime) }),
       messageCount: conversation.messageCount,
+    };
+  }
+
+  /** An external resource as the contract answers it: a resource, with where it is kept and at what. */
+  function externalView(resource: MockResource, uid: number) {
+    const { provider, url, revision, ref, files } = db.externalResources.find(each => each.rid === resource.id)!;
+    return {
+      ...view(resource, uid),
+      provider,
+      url,
+      revision,
+      ...(ref !== undefined && { ref }),
+      fileCount: Object.keys(files).length,
     };
   }
 
@@ -414,6 +431,67 @@ export function catalogHandlers(db: MockDb) {
       for (const resource of db.resources) if (resource.createdIn === id) delete resource.createdIn;
       db.agent.chats = db.agent.chats.filter(chat => chat.id !== id);
       return new HttpResponse(null, { status: 204 });
+    }),
+
+    // GET /v1/external-resources?q=&shared=&createdIn=&limit=&cursor= -> the external resources the user reaches.
+    http.get("/api/v1/external-resources", ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const query = new URL(request.url).searchParams;
+      return HttpResponse.json(
+        page(
+          search(user, query, "external-resource").map(resource => externalView(resource, user.uid)),
+          query
+        )
+      );
+    }),
+
+    // GET /v1/external-resources/{rid} -> one, with where it is kept and at what.
+    http.get<{ rid: string }>("/api/v1/external-resources/:rid", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "external-resources" }, "READ");
+      if (found instanceof Response) return found;
+      return HttpResponse.json(externalView(found.resource, found.user.uid));
+    }),
+
+    // DELETE /v1/external-resources/{rid}: its owner's to do. What it refers to stays where it is kept.
+    http.delete<{ rid: string }>("/api/v1/external-resources/:rid", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "external-resources" }, "OWN");
+      if (found instanceof Response) return found;
+      db.resources = db.resources.filter(resource => resource !== found.resource);
+      db.externalResources = db.externalResources.filter(each => each.rid !== found.resource.id);
+      return new HttpResponse(null, { status: 204 });
+    }),
+
+    // GET /v1/external-resources/{rid}/files?prefix= -> {items, truncated}: its files at its revision, in the order
+    // of their paths, or those under a folder.
+    http.get<{ rid: string }>("/api/v1/external-resources/:rid/files", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "external-resources" }, "READ");
+      if (found instanceof Response) return found;
+      const { files, truncated } = db.externalResources.find(each => each.rid === found.resource.id)!;
+      const prefix = new URL(request.url).searchParams.get("prefix") ?? "";
+      const items = Object.entries(files)
+        .filter(([path]) => path.startsWith(prefix))
+        .map(([path, file]) => ({ path, size: sizeOf(file) }))
+        .sort((a, b) => (a.path < b.path ? -1 : 1));
+      return HttpResponse.json({ items, truncated });
+    }),
+
+    // GET /v1/external-resources/{rid}/file?path= -> {path, revision, size, text?, withheld?}: one file at its
+    // revision.
+    http.get<{ rid: string }>("/api/v1/external-resources/:rid/file", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "external-resources" }, "READ");
+      if (found instanceof Response) return found;
+      const { name, revision, files } = db.externalResources.find(each => each.rid === found.resource.id)!;
+      const path = new URL(request.url).searchParams.get("path");
+      if (!path) return refusal(400, "Give the path of the file to read.");
+      const file = files[path];
+      if (file === undefined) return refusal(404, `${name} has no file ${path} at ${revision.slice(0, 7)}.`);
+      return HttpResponse.json({
+        path,
+        revision,
+        size: sizeOf(file),
+        ...(typeof file === "string" ? { text: file } : { withheld: file.withheld }),
+      });
     }),
 
     // GET /v1/{kind}/{rid}/access -> {owner, isPublic, entries, follows?, through?}, to whoever may read it.

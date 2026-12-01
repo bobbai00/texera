@@ -116,7 +116,7 @@ export function WorkflowMenu({
           <DropdownMenuCheckboxItem
             checked={chips}
             onCheckedChange={onChipsChange}>
-            Show datasets, models and results
+            Show datasets, models, repositories and results
           </DropdownMenuCheckboxItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => saveText(JSON.stringify(content, null, 2), `${name}.json`)}>
