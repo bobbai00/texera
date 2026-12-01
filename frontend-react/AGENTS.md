@@ -35,10 +35,15 @@ for the layout and the commands.
   - **`layout/`**: every page is a `Page` with a `PageHeader`, and its parts are `Section`s. A link to a page that
     may still be in the Angular app is a `PageLink`.
   - **`feedback/`**: an error is shown with `ErrorAlert`, and a list or section with nothing in it with `EmptyState`.
-  - **`resource/`**: a workflow, a dataset, a model and a computing unit are each a `Resource` (`lib/resource.ts`).
-    Use `ResourceListPage`, `ResourcePageHeader`, `ResourceActions`, `ShareDialog` and `VersionSelect` for them
-    rather than writing one per kind, key their queries under `resourceKey` and `resourceListKey`, and say where a
-    kind's pages are in `kinds.tsx`. A shared component never tests a kind's name: what differs between kinds is a
+  - **`resource/`**: a workflow, a dataset, a model, a computing unit and a chat with the agent are each a `Resource`
+    (`lib/resource.ts`). Use `ResourceListPage`, `ResourcePageHeader`, `ResourceActions`, `ShareDialog` and
+    `VersionSelect` for them rather than writing one per kind, key their queries under `resourceKey` and
+    `resourceListKey`, and say where a kind's pages are in `kinds.tsx`. Who a resource is shared with, whether it is
+    public and the chat it came from are the catalog's to say for every kind (`accessQuery`, `shareResource`,
+    `provenanceOf` in `api.ts`): never call a kind's own access endpoints.
+  - **`resource/gen/`** is the client of the Texera API (`api/`), generated from its contract: never edit it, and
+    import it only in `resource/catalog.ts`, which sets it up (the token, an `ApiError` for a refusal) and hands on
+    the calls the app makes. Everything else imports those calls from `catalog.ts`. A shared component never tests a kind's name: what differs between kinds is a
     field of `kinds.tsx`, such as whether a kind's resources can be public, or comes in through props. Every list of
     resources, of any kind, the user's or the hub's, is a `ResourceListPage` read through `resourceListQuery`, with
     its search, order and list or card view; a kind adds to its items through `itemDetails` and `itemPage`, never with
@@ -129,6 +134,10 @@ for the layout and the commands.
   `file-kinds.ts`, by its extension, since the storage server types every file the same. `preview.ts` reads what is
   shown: of text, only its start, with a range request, so a file of any size is shown at once; images, videos and
   sound stream from the file's link. A kind is added there and drawn in `file-preview.tsx`.
+- **Chats** (`features/agent/`): a chat is a conversation of the catalog, which starts, lists, renames, shares and
+  deletes it; the Agent Service has only its socket (`chat-client.ts`). Its id is its rid, a number. What a person may
+  do in a chat is `can(chatResource(chat), action)`, as for any resource: reading lets them watch, editing lets them
+  write. The lists of chats are `chatListQuery`, kept under `resourceListKey("conversation")`.
 - **Executions** (`lib/execution/`, `features/execution/`): say "execution", "execute", never "run". An execution
   is created by the Dashboard service (`POST /api/executions`), which has the unit start it; the unit's socket
   follows it, and a pause, a resume or a kill names it. While the unit does not show the execution it follows, the
@@ -139,7 +148,8 @@ for the layout and the commands.
   exactly those fields.
 - **A page of two features** is put together in its route, which gives each what it needs of the other through
   props, as `routes/_signed-in/workflows/$workflowId.tsx` does for editing and executing.
-- **`lib/`** never imports React. Every backend call goes through `api()` in `lib/api-client.ts`.
+- **`lib/`** never imports React. Every backend call goes through `api()` in `lib/api-client.ts`, or, for the Texera
+  API under `/api/v1`, through `components/resource/catalog.ts`.
 - **Who may read what**: a query of what anyone may read, signed in or not (the hub, how people sign in, the
   public settings), has a key that starts with `publicKey` (`lib/session.ts`); everything else is the signed-in
   user's, and goes when the session changes. An area of the navigation that the settings switch off is left out of
@@ -163,7 +173,9 @@ cases, including bad server answers (4xx, 5xx, malformed bodies).
 - A test sits beside its code. In `src/testing/render.tsx`, `renderApp(url, { session })` opens the whole app and
   `renderWithProviders(ui, { session })` renders one component, signed in when given a session (`sessionFor(user)`).
   A test that renders nothing signs in with `signInAs(user)` from `src/testing/session.ts`.
-- The fake backend in `src/testing/mock-api/` follows the real API and resets before each test. A test changes an
+- The fake backend in `src/testing/mock-api/` follows the real API and resets before each test. Who may do what with
+  a resource of any kind is one rule there too (`access.ts`), which every fake endpoint asks, and one sequence numbers
+  the resources of every kind (`nextRid`). A test changes an
   answer with `server.use(...)`, and a request with no handler fails the test. It has a stand-in engine
   (`engine.ts`) that computes a few operator types from tables in `db.files`, and the engine's socket. The shared
   editing service is not faked: its own code runs in the test (`shared-editing.ts`) and works with the fake

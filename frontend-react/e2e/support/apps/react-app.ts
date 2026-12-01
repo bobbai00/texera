@@ -28,6 +28,8 @@ export class ReactApp implements DatasetApp {
   readonly landed: Locator;
   readonly signInError: Locator;
   readonly datasetsHeading: Locator;
+  /** The navigation's list of the user's chats with the agent: their own, and those others shared with them. */
+  readonly chats: Locator;
   private readonly page: Page;
 
   constructor(page: Page) {
@@ -36,6 +38,17 @@ export class ReactApp implements DatasetApp {
     this.landed = page.getByRole("region", { name: "Agent", exact: true });
     this.signInError = page.getByRole("alert");
     this.datasetsHeading = page.getByRole("heading", { name: "Datasets", exact: true });
+    this.chats = page.getByRole("navigation", { name: "Main" }).getByRole("list", { name: "Chats" });
+  }
+
+  /** The row of a chat in the navigation's list, by the chat's name. A chat of someone else's says "by" whom. */
+  chat(name: string): Locator {
+    return this.chats.getByRole("listitem").filter({ hasText: name });
+  }
+
+  /** The row of a workflow in the user's list of workflows, on the Workflows page. */
+  workflow(name: string): Locator {
+    return this.page.getByRole("list", { name: "Workflows" }).getByRole("listitem").filter({ hasText: name });
   }
 
   async signIn({ username, password }: Credentials): Promise<void> {

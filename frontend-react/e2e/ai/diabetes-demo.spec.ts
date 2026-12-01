@@ -30,9 +30,9 @@ import { expect, signedIn, test } from "../support/fixtures.ts";
 // A research team keeps its data and its models in Texera. Alice opens a workflow and asks the agent what models
 // there are for screening people for diabetes, and what data she could use one on. She picks one of each from the
 // agent's cards and has it build the workflow that applies the model to the data: each operator arrives on her canvas
-// as the agent adds it, with the dataset and the model it reads above it, and the execution's results under it. Then
-// Bob opens the same workflow: he finds the chat as she left it, asks the agent about the result, and adds an operator
-// that she sees arrive.
+// as the agent adds it, with the dataset and the model it reads above it, and the execution's results under it. Bob,
+// who is on the workflow, has it open too, and sees nothing of her chat until she shares the chat with him from its
+// panel: then he finds it as she left it, asks the agent about the result, and adds an operator that she sees arrive.
 //
 // It needs the team's data, which examples/diabetes/load.py loads as alice with bob on the team, and a model to ask:
 // ANTHROPIC_API_KEY, where the stack starts and where the tests run.
@@ -176,9 +176,20 @@ test("the demo: the agent finds the team's models and data, builds and executes 
     // It answers from what the execution found: people counted.
     await expect(hers.chat.answers.last()).toContainText(/\d{2,}/);
 
-    // Bob opens the same workflow: the whole chat is there, hers as hers, and each sees the other.
+    // Bob opens the same workflow, which is shared with him, and each sees the other. Her chat is not: a chat is its
+    // starter's own, whoever else is on the workflow it is about.
     await his.editor.open(workflow);
-    await expect(his.chat.messages.first()).toHaveAccessibleName(`${alice.name} said`);
+    await expect(his.chat.panel).toContainText("Ask the agent about this workflow");
+    await expect(his.chat.messages).toHaveCount(0);
+
+    // She shares the chat with him from its panel, to write in as well as to read. The workflow was not made in the
+    // chat, so nothing goes with it: he has the workflow because it is shared with him itself.
+    const sharing = await hers.chat.share(bob.email, "Can edit");
+    await expect(sharing).not.toContainText("Also shared");
+    await hers.page.keyboard.press("Escape");
+
+    // His panel finds the chat within a moment, the whole of it, hers as hers.
+    await expect(his.chat.messages.first()).toHaveAccessibleName(`${alice.name} said`, { timeout: 30_000 });
     await expect(his.chat.messages.filter({ hasText: BUILD })).toBeVisible();
     await expect(his.chat.card("Model", model)).toBeVisible();
     for (const name of names) await expect(his.editor.operator(name).first()).toBeVisible();

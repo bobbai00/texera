@@ -27,6 +27,7 @@ import {
   type DatasetAnswer,
   fromDatasetAnswer,
   fromVersionAnswer,
+  provenanceOf,
   resourceKey,
   resourceListKey,
   type VersionAnswer,
@@ -73,11 +74,17 @@ export function readableDatasetsQuery() {
   });
 }
 
-/** One dataset, as the signed-in user sees it. */
+/** One dataset, as the signed-in user sees it, with the chat it was made in, if the catalog says it was made in one. */
 export function datasetQuery(id: number) {
   return queryOptions({
     queryKey: datasetKey(id),
-    queryFn: async () => fromDatasetAnswer(await api<DatasetAnswer>(`/dataset/${id}`)),
+    queryFn: async (): Promise<Resource> => {
+      const [dataset, provenance] = await Promise.all([
+        api<DatasetAnswer>(`/dataset/${id}`),
+        provenanceOf({ kind: "dataset", id }),
+      ]);
+      return { ...fromDatasetAnswer(dataset), ...provenance };
+    },
   });
 }
 

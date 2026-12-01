@@ -76,6 +76,27 @@ export interface Workflow {
   name: string;
 }
 
+/** A chat with the agent, as the catalog lists it: a conversation, by its rid. */
+export interface Chat {
+  rid: number;
+  name: string;
+  /** What this user may do with it: OWN for their own, READ or WRITE for one shared with them. */
+  accessLevel: "READ" | "WRITE" | "OWN";
+  /** The workflow it is about, once it has one. */
+  workflow?: { rid: number; name: string };
+}
+
+/** Who a resource is shared with, as the catalog says it for every kind (GET /api/v1/{kind}/{rid}/access). */
+export interface ResourceAccess {
+  owner: { uid: number; name: string; email?: string };
+  /** The people it is shared with itself. Its owner is not one, nor is whoever has it through a chat. */
+  entries: { user: { uid: number; name: string; email?: string }; privilege: Privilege }[];
+  /** For a chat: what it made, which whoever the chat is shared with has too. */
+  follows?: { rid: number; kind: string; name: string }[];
+  /** For something a chat made: that chat. */
+  through?: { rid: number; name: string };
+}
+
 /** The parts of a saved workflow that the tests check. */
 export interface WorkflowContent {
   operators: {
@@ -206,9 +227,20 @@ export class Backend {
     return (await response.json()) as { exists: boolean; notebook?: unknown; mapping?: unknown };
   }
 
-  /** Lets someone else open a workflow: to look at it ("READ"), or to change it too ("WRITE"). */
+  /**
+   * Lets someone else open a workflow: to look at it ("READ"), or to change it too ("WRITE"). It is shared as every
+   * kind of resource is, through the catalog, which knows a person by their id: the account is found by its email.
+   */
   async shareWorkflow({ wid }: Workflow, email: string, privilege: Privilege): Promise<void> {
-    await this.api.put(`/api/access/workflow/grant/${wid}/${encodeURIComponent(email)}/${privilege}`);
+    const found = await this.api.get("/api/v1/users", { params: { email } });
+    const { uid } = (await found.json()) as { uid: number };
+    await this.api.put(`/api/v1/workflows/${wid}/access/${uid}`, { data: { privilege } });
+  }
+
+  /** Who a workflow or a chat is shared with, as the catalog says it, to whoever may read it. */
+  async access(kind: "workflows" | "conversations", rid: number): Promise<ResourceAccess> {
+    const response = await this.api.get(`/api/v1/${kind}/${rid}/access`);
+    return (await response.json()) as ResourceAccess;
   }
 
   /** Deletes one workflow of this user's: what a test does when others of the user's tests may be going on. */
@@ -339,17 +371,31 @@ export class Backend {
   }
 
   /**
-   * Ends every chat with the agent about a workflow, or, with none, every chat of the user's own, which only whoever
-   * started each may.
+   * The chats with the agent that this user may read, their own and those shared with them, the one written in last
+   * first: all of them, or those about a workflow. The catalog keeps them (GET /api/v1/conversations).
    */
-  async deleteChats(workflow?: Workflow): Promise<void> {
-    const response = await this.api.get("/api/agents/chats", {
-      ...(workflow && { params: { workflowId: workflow.wid } }),
+  async chats(workflow?: Workflow): Promise<Chat[]> {
+    const response = await this.api.get("/api/v1/conversations", {
+      params: { limit: 200, ...(workflow && { workflow: workflow.wid }) },
       failOnStatusCode: false,
     });
-    if (!response.ok()) return;
-    const { chats } = (await response.json()) as { chats: { id: string }[] };
-    for (const { id } of chats) await this.api.delete(`/api/agents/chats/${id}`, { failOnStatusCode: false });
+    if (!response.ok()) return [];
+    return ((await response.json()) as { items: Chat[] }).items;
+  }
+
+  /** Deletes one chat of this user's own, with its messages. What it made stays. */
+  async deleteChat(rid: number): Promise<void> {
+    await this.api.delete(`/api/v1/conversations/${rid}`, { failOnStatusCode: false });
+  }
+
+  /**
+   * Deletes every chat about a workflow that is this user's own, which only its owner may. A test deletes the chats
+   * it made and no others: the chats are kept, and whoever uses the deployment has theirs.
+   */
+  async deleteChats(workflow: Workflow): Promise<void> {
+    for (const { rid, accessLevel } of await this.chats(workflow)) {
+      if (accessLevel === "OWN") await this.deleteChat(rid);
+    }
   }
 
   /**

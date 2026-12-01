@@ -20,8 +20,9 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
- * The React app's chat with the agent, in the workflow editor's Agent panel, used as a person would: found by roles,
- * labels and text alone. A real model answers, so an answer takes as long as it takes: every wait for one is long.
+ * The React app's chat with the agent, on the page the app opens on and in the workflow editor's Agent panel, used as
+ * a person would: found by roles, labels and text alone. A real model answers, so an answer takes as long as it
+ * takes: every wait for one is long.
  */
 export class AgentChat {
   readonly page: Page;
@@ -97,6 +98,22 @@ export class AgentChat {
     const add = this.card(kind, name).getByRole("button", { name: `Add ${name} to your message` });
     await add.click();
     await expect(this.card(kind, name).getByRole("button", { pressed: true })).toBeVisible();
+  }
+
+  /**
+   * Shares the chat from the chat itself, with its Share button, with the account that has this email, and waits until
+   * the dialog lists them. Whoever the chat is shared with has what the chat made too. It returns the dialog, open.
+   */
+  async share(email: string, access: "Can view" | "Can edit"): Promise<Locator> {
+    await this.panel.getByRole("button", { name: "Share this chat" }).click();
+    const dialog = this.page.getByRole("dialog", { name: /^Share / });
+    await dialog.getByLabel("Email").fill(email);
+    await dialog.getByRole("combobox", { name: "Access" }).click();
+    await this.page.getByRole("option", { name: access }).click();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
+    const people = dialog.getByRole("list", { name: "People with access" }).getByRole("listitem");
+    await expect(people.filter({ hasText: email })).toContainText(access);
+    return dialog;
   }
 
   /** The question the last answer ended on, with its choices as buttons. */

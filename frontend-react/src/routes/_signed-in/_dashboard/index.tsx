@@ -23,11 +23,14 @@ import { attachToChat } from "@/app/attach-to-chat";
 import { useSession } from "@/app/use-session";
 import { StartChat } from "@/features/agent/components/start-chat";
 
-// Where the app opens: a chat with the agent. A chat that was started is named in the address, ?chat=chat-3-1f2e, so
-// that it is there again after a reload, and from the start page's recent chats.
+// Where the app opens: a chat with the agent. A chat that was started is named in the address by its id, ?chat=57, so
+// that it is there again after a reload, and from the list of chats in the navigation.
 export const Route = createFileRoute("/_signed-in/_dashboard/")({
-  validateSearch: (search: Record<string, unknown>): { chat?: string } =>
-    typeof search.chat === "string" && search.chat !== "" ? { chat: search.chat } : {},
+  validateSearch: (search: Record<string, unknown>): { chat?: number } => {
+    const chat = Number(search.chat);
+    // Anything else an address says of a chat names none: said outright, since what is left unsaid stays as it came.
+    return { chat: Number.isInteger(chat) && chat > 0 ? chat : undefined };
+  },
   component: StartPage,
 });
 
@@ -35,11 +38,11 @@ function StartPage() {
   const { chat } = Route.useSearch();
   const navigate = Route.useNavigate();
   const session = useSession();
-  const started = useCallback((chatId: string) => void navigate({ search: { chat: chatId } }), [navigate]);
+  const started = useCallback((chatId: number) => void navigate({ search: { chat: chatId } }), [navigate]);
   // Once the agent starts the workflow the chat builds, the page becomes that workflow's editor, and the chat moves
   // into its Agent panel: the browser moves it from here to there.
   const moved = useCallback(
-    (chatId: string, workflowId: number) =>
+    (chatId: number, workflowId: number) =>
       void navigate({
         to: "/workflows/$workflowId",
         params: { workflowId },

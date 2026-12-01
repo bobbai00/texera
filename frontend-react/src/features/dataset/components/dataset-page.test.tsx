@@ -24,6 +24,7 @@ import { describe, expect, it } from "vitest";
 import { recordDownloads } from "@/testing/download";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
+import { addChat } from "@/testing/mock-api/agent";
 import { addDataset, type DatasetSeed, type MockDataset } from "@/testing/mock-api/dataset";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
@@ -78,6 +79,49 @@ async function openNewVersion(user: UserEvent) {
 }
 
 describe("DatasetPage", () => {
+  it("says the chat a dataset was made in, with the way to the chat, and nothing of a chat for any other", async () => {
+    const chat = addChat(db, { by: admin, title: "Keep this file" });
+    const { did } = addIris();
+    db.resources.find(each => each.id === did)!.createdIn = chat.id;
+    const made = renderApp(`/datasets/${did}`, { session: sessionFor(admin) });
+
+    expect(await screen.findByText(/Made in the chat/)).toHaveTextContent(
+      "Owner: texera · Created Nov 12, 2026 · Made in the chat Keep this file"
+    );
+    expect(screen.getByRole("link", { name: "Keep this file" })).toHaveAttribute("href", `/?chat=${chat.id}`);
+    made.unmount();
+
+    const byHand = addDataset(db, { name: "by-hand" });
+    renderApp(`/datasets/${byHand.did}`, { session: sessionFor(admin) });
+    expect(await screen.findByRole("heading", { level: 1, name: "by-hand" })).toBeInTheDocument();
+    expect(screen.queryByText(/chat Keep this file/)).not.toBeInTheDocument();
+  });
+
+  it("tells someone who has a dataset through a chat that it is shared with them through that chat", async () => {
+    const chat = addChat(db, { by: admin, title: "Keep this file", grants: [{ uid: reader.uid, privilege: "READ" }] });
+    const { did } = addIris();
+    db.resources.find(each => each.id === did)!.createdIn = chat.id;
+
+    renderApp(`/datasets/${did}`, { session: sessionFor(reader) });
+
+    expect(await screen.findByText(/Shared with you through the chat/)).toHaveTextContent(
+      "Shared with you through the chat Keep this file"
+    );
+    // With the chat's level they read it, and change nothing of it.
+    expect(screen.getByText("Can view")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New version" })).not.toBeInTheDocument();
+  });
+
+  it("opens a dataset's page all the same when the catalog cannot say where it came from", async () => {
+    const { did } = addIris();
+    server.use(http.get("/api/v1/datasets/:rid", () => HttpResponse.error()));
+
+    renderApp(`/datasets/${did}`, { session: sessionFor(admin) });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "iris" })).toBeInTheDocument();
+    expect(screen.getByText(/^Owner: texera · Created Nov 12, 2026$/)).toBeVisible();
+  });
+
   it("shows the dataset's name, description, visibility, owner and date, and what the user may do with it", async () => {
     const iris = addIris();
 

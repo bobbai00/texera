@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { type AccessLevel, can, type ResourceAction, toAccessLevel } from "./resource";
+import { type AccessLevel, accessLevelOf, can, isOwn, type ResourceAction, toAccessLevel } from "./resource";
 
 describe("toAccessLevel", () => {
   it.each([
@@ -34,20 +34,43 @@ describe("toAccessLevel", () => {
   });
 });
 
+describe("accessLevelOf", () => {
+  it.each([
+    ["NONE", "none"],
+    ["READ", "view"],
+    ["WRITE", "edit"],
+    ["OWN", "owner"],
+  ] as const)("reads the Texera API's %s as %j", (level, access) => {
+    expect(accessLevelOf(level)).toBe(access);
+  });
+});
+
 describe("can", () => {
   const allowed: Record<AccessLevel, ResourceAction[]> = {
     none: [],
     view: ["view"],
     edit: ["view", "edit", "share"],
-    owner: ["view", "edit", "share", "delete"],
+    // Whether a resource is public, like deleting it, is its owner's alone.
+    owner: ["view", "edit", "share", "publish", "delete"],
   };
 
   it.each(Object.entries(allowed) as [AccessLevel, ResourceAction[]][])(
     "lets a user with the access %j do exactly %j",
     (access, actions) => {
-      const all: ResourceAction[] = ["view", "edit", "share", "delete"];
+      const all: ResourceAction[] = ["view", "edit", "share", "publish", "delete"];
 
       expect(all.filter(action => can({ access }, action))).toEqual(actions);
     }
   );
+});
+
+describe("isOwn", () => {
+  it.each([
+    ["owner", true],
+    ["edit", false],
+    ["view", false],
+    ["none", false],
+  ] as const)("says of a resource the user has %j access to: %j", (access, own) => {
+    expect(isOwn({ access })).toBe(own);
+  });
 });

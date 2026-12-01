@@ -22,7 +22,7 @@
 
 import { http, HttpResponse } from "msw/http";
 import { admin } from "../fixtures";
-import { errorResponse, type MockPrivilege, type MockResource, privilegeOf } from "./access";
+import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf } from "./access";
 import { signedInUser } from "./auth";
 import type { MockDb } from "./index";
 
@@ -70,7 +70,7 @@ export function addModel(db: MockDb, seed: ModelSeed): MockModel {
   // Version ids are unique across models, like the server's serial mvid.
   const firstMvid = Math.max(0, ...db.models.flatMap(model => model.versions.map(version => version.mvid))) + 1;
   const model: MockModel = {
-    mid: Math.max(0, ...db.models.map(other => other.mid)) + 1,
+    mid: nextRid(db),
     name,
     description,
     creationTime,
@@ -125,7 +125,7 @@ export function modelHandlers(db: MockDb) {
       const model = db.models.find(candidate => candidate.mid === Number(params.mid));
       if (!model) return errorResponse(404, `Model ${params.mid} not found`);
       const resource = resourceOf(model.mid)!;
-      if (!resource.isPublic && privilegeOf(resource, user.uid) === "NONE") return errorResponse(403, noAccess);
+      if (!resource.isPublic && privilegeOf(db, resource, user.uid) === "NONE") return errorResponse(403, noAccess);
       return HttpResponse.json(model.versions.toReversed().map(modelVersion));
     }),
 

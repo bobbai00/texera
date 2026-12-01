@@ -131,7 +131,7 @@ export function quotaHandlers(db: MockDb) {
       if (user instanceof Response) return user;
       return HttpResponse.json(
         db.resources
-          .filter(resource => resource.type === "workflow" && privilegeOf(resource, user.uid) !== "NONE")
+          .filter(resource => resource.type === "workflow" && privilegeOf(db, resource, user.uid) !== "NONE")
           .map(resource => resource.id)
       );
     }),

@@ -17,10 +17,12 @@
  * under the License.
  */
 
-// What the app and the Agent Service say to each other about the chats with the agent, as the service defines it
-// (agent-service/src/types/chat.ts). A chat started on the start page has no workflow and is its creator's alone,
-// until the agent starts a workflow for it. A chat of a workflow is for everyone who may open the workflow. The agent
-// answers each message in the name of the person who wrote it.
+// What the app and the Agent Service say to each other over a chat's socket, as the service defines it
+// (agent-service/src/types/chat.ts). A chat is a conversation of the catalog, a resource like any other
+// (components/resource/): the catalog keeps its name, its owner and who it is shared with, and is where chats are
+// started, listed, renamed, shared and deleted (api.ts). The service keeps the live part: whoever may read a chat
+// watches it, whoever may write in it sends messages and stops the agent, and the agent answers each message in the
+// name of the person who wrote it.
 
 /** A dataset or a model, as the agent and the people in a chat name one to each other. */
 export interface ResourceReference {
@@ -77,13 +79,22 @@ export interface ChatStep {
   toolResults?: ToolResult[];
 }
 
-/** A chat, as a list of chats shows it. */
+/** What a person may do with a chat: read it, also write in it, or, as its owner, also end it. */
+export type ChatAccess = "READ" | "WRITE" | "OWN";
+
+/**
+ * A chat, as its socket tells it to one of the people who have it open. Its name, its owner and what the person may
+ * do with it are the catalog's to say: the service tells them as the catalog had them when it last asked.
+ */
 export interface ChatInfo {
-  id: string;
+  /** The rid of the chat's conversation in the catalog. */
+  id: number;
   /** The workflow the chat builds: none for a chat started on the start page, until its agent starts one. */
   workflowId?: number;
+  /** The conversation's name: "New chat" until the first message, then its first words, until someone renames it. */
   title: string;
   modelType: string;
+  /** The conversation's owner. */
   createdBy: ChatAuthor;
   createdAt: number;
   /** "GENERATING" while the agent answers; "AVAILABLE" when it takes a message. */
@@ -92,16 +103,43 @@ export interface ChatInfo {
   turnOf?: ChatAuthor;
   /** The computing unit the agent executes on, once one is chosen. */
   computingUnitId?: number;
+  /**
+   * What the person who is told this may do with the chat, as the catalog said when the service last asked in their
+   * name: with READ they watch; they may not send a message, nor stop the agent. It comes with every telling of the
+   * chat, and may change from one to the next.
+   */
+  accessLevel: ChatAccess;
 }
 
-/** What the service tells everyone who has a chat open. */
+/**
+ * What the service tells someone who has a chat open.
+ *
+ *   snapshot  the whole chat: when the socket opens, and again whenever the chat holds what the page was not told
+ *             step by step, as after an answer that stopped without an end. Its steps take the place of what the page
+ *             has. Where the chat stops in the middle of an answer that is not under way, the steps end with one
+ *             whose id ends in "-cut-off", which says that the answer was cut off, as the answer's end.
+ *   step      one step, as it is kept: a step that was told before is told again, by its id, once it is known to be
+ *             the answer's last.
+ *   chat      the chat again, when something of it changed: the answer under way, its name (after the first step of
+ *             the first answer), its workflow, the unit it executes on, or what the person told may do with it, which
+ *             they are told alone.
+ *   error     what was refused or failed, in words. One that ends the socket is followed by its close: with code
+ *             1008 when the person was refused, as one who may not read the chat or whose token is no longer taken,
+ *             and with 1011 when the chat could not be opened for another reason, as while the service cannot reach
+ *             the catalog. After 1008 the same token is refused again; after 1011 asking again later is right.
+ */
 export type ChatEvent =
   | { type: "snapshot"; chat: ChatInfo; steps: ChatStep[] }
   | { type: "step"; step: ChatStep }
   | { type: "chat"; chat: ChatInfo }
   | { type: "error"; message: string };
 
-/** What someone who has a chat open asks of it. */
+/**
+ * What someone who has a chat open asks of it: to answer a message of theirs, or to stop the answer under way. Both
+ * are for those who may write in the chat, which the service asks the catalog each time, in their name: someone who
+ * may only read is told so in an `error`, and stays. A dataset or a model that goes with a message is named by its
+ * id, a number.
+ */
 export type ChatCommand =
   { type: "prompt"; content: string; references?: ResourceReference[]; warehouseId?: number } | { type: "stop" };
 

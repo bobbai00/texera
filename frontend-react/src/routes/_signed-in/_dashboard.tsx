@@ -23,6 +23,7 @@ import { navigationFor } from "@/app/navigation";
 import { useSession } from "@/app/use-session";
 import { Shell } from "@/components/layout/shell";
 import { publicSettingsQuery } from "@/components/settings/api";
+import { ChatList } from "@/features/agent/components/chat-list";
 
 // The pages of the dashboard: each is shown in the shell, with the header and the navigation, which shows the
 // areas that the settings leave on.
@@ -38,7 +39,7 @@ function Dashboard() {
   return (
     <Shell
       user={session}
-      navigation={navigationFor(session, settings)}>
+      navigation={navigationFor(session, settings, <ChatList />)}>
       <Outlet />
     </Shell>
   );

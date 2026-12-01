@@ -28,14 +28,21 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDelayed } from "@/components/use-delayed";
-import type { ResourceDeletion, ResourceKind } from "@/lib/resource";
-import { type ResourceOf, type ResourceOrder, type ResourceScope, resourceListQuery, resourceOrders } from "./api";
+import type { ResourceDeletion } from "@/lib/resource";
+import {
+  type ListedKind,
+  type ResourceOf,
+  type ResourceOrder,
+  type ResourceScope,
+  resourceListQuery,
+  resourceOrders,
+} from "./api";
 import { ResourceActions } from "./resource-actions";
 import { ResourceList } from "./resource-list";
 import { ResourceViewSwitch } from "./resource-view";
 import { useResourceView } from "./use-resource-view";
 
-export interface ResourceBrowserProps<K extends ResourceKind> {
+export interface ResourceBrowserProps<K extends ListedKind> {
   kind: K;
   /** By default the user's own and those shared with them. */
   scope?: ResourceScope;
@@ -58,7 +65,7 @@ const searchDelayMs = 300;
  * Resources of one kind: a search box, an order, a list or cards, and more of them on request. It is the same for
  * every kind and every list of one, and asks again for each change.
  */
-export function ResourceBrowser<K extends ResourceKind>({
+export function ResourceBrowser<K extends ListedKind>({
   kind,
   scope = "yours",
   label,

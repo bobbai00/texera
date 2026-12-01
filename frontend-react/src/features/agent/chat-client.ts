@@ -18,16 +18,22 @@
  */
 
 // One chat with the agent, live: its socket on the Agent Service, which tells everyone who has the chat open each
-// message and each step of the agent's answer as it comes. The service tells a new socket the whole chat first, so
-// a socket that comes back after the connection was away starts again from what the chat holds.
+// message and each step of the agent's answer as it comes. The chat is named by the id of its conversation in the
+// catalog, which says who may open it. The service tells a new socket the whole chat first, so a socket that comes
+// back after the connection was away starts again from what the chat holds.
 
-import { getSession } from "@/lib/session";
+import { getSession, subscribe } from "@/lib/session";
 import type { ChatCommand, ChatEvent, ChatInfo, ChatStep, ResourceReference } from "./protocol";
 
 /** Everything the app knows of a chat. */
 export interface ChatSnapshot {
   /** Whether the socket is open: nothing can be said while it is not. */
   connected: boolean;
+  /**
+   * Whether the service refused the socket: there is no such chat for this person, as for one who may not read it,
+   * or it no longer takes their token. It is not asked again until the session has another token.
+   */
+  refused: boolean;
   /** The chat as the service last told it. None until the socket was told the chat. */
   chat?: ChatInfo;
   /** Every message and every step of every answer, first to last. */
@@ -38,10 +44,14 @@ export interface ChatSnapshot {
 
 const reconnectMs = 3_000;
 const closedByUs = 1000;
-/** The service closes with this code a socket it refuses: asking again would be refused again. */
+/**
+ * The service closes with this code a socket it refuses: asking again with the same token would be refused again.
+ * With any other code the socket is gone for a reason that may pass, as when the service could not reach the catalog
+ * (1011) or the connection dropped, and is opened again a little later.
+ */
 const refused = 1008;
 
-const away: ChatSnapshot = { connected: false, steps: [] };
+const away: ChatSnapshot = { connected: false, refused: false, steps: [] };
 
 export class ChatClient {
   private socket: WebSocket | undefined;
@@ -52,10 +62,12 @@ export class ChatClient {
   /** What was said before then, to say once it has. */
   private unsaid: ChatCommand | undefined;
   private reconnect: ReturnType<typeof setTimeout> | undefined;
+  /** Stops waiting for another token, while a refused socket waits for one. */
+  private stopWaiting: (() => void) | undefined;
   private readonly listeners = new Set<() => void>();
-  private readonly chatId: string;
+  private readonly chatId: number;
 
-  constructor(chatId: string) {
+  constructor(chatId: number) {
     this.chatId = chatId;
   }
 
@@ -67,17 +79,23 @@ export class ChatClient {
   /** The same object is returned until something changes. */
   snapshot = (): ChatSnapshot => this.current;
 
-  /** Opens the socket, and opens it again whenever it closes, until close() is called or the service refuses it. */
+  /**
+   * Opens the socket, and opens it again whenever it closes, until close() is called. A socket the service refuses
+   * is opened again only once the session has another token than the one that was refused.
+   */
   connect(): void {
     this.closed = false;
+    this.stopWaiting?.();
+    this.stopWaiting = undefined;
+    const token = getSession()?.token ?? "";
     const url = new URL(`/api/agents/chats/${this.chatId}/socket`, window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     // A browser opens a socket without headers: the token goes in the address, as for a computing unit's socket.
-    url.search = new URLSearchParams({ "access-token": getSession()?.token ?? "" }).toString();
+    url.search = new URLSearchParams({ "access-token": token }).toString();
     const socket = new WebSocket(url);
     this.socket = socket;
     socket.onopen = () => {
-      if (this.socket === socket) this.update({ connected: true });
+      if (this.socket === socket) this.update({ connected: true, refused: false });
     };
     socket.onmessage = event => {
       if (this.socket === socket) this.receive(JSON.parse(String(event.data)) as ChatEvent);
@@ -86,17 +104,26 @@ export class ChatClient {
       // A socket that another has replaced says nothing of the connection.
       if (this.socket !== socket) return;
       this.told = false;
-      // A refused socket says why, if the service's word came before the socket closed.
-      const why = event.code === refused ? (this.current.problem ?? "This chat cannot be opened.") : undefined;
-      this.update({ connected: false, ...(why !== undefined && { problem: why }) });
-      if (this.closed || event.code === refused) return;
-      this.reconnect = setTimeout(() => this.connect(), reconnectMs);
+      if (event.code === refused) {
+        // A refused socket says why, if the service's word came before the socket closed.
+        this.update({
+          connected: false,
+          refused: true,
+          problem: this.current.problem ?? "This chat cannot be opened.",
+        });
+        if (!this.closed) this.waitForAnotherToken(token);
+        return;
+      }
+      this.update({ connected: false });
+      if (!this.closed) this.reconnect = setTimeout(() => this.connect(), reconnectMs);
     };
   }
 
   close(): void {
     this.closed = true;
     clearTimeout(this.reconnect);
+    this.stopWaiting?.();
+    this.stopWaiting = undefined;
     this.socket?.close(closedByUs);
   }
 
@@ -121,6 +148,15 @@ export class ChatClient {
     this.send({ type: "stop" });
   }
 
+  /** Opens the socket again once the session's token is another than the one the service refused. */
+  private waitForAnotherToken(refusedToken: string): void {
+    this.stopWaiting = subscribe(() => {
+      const token = getSession()?.token;
+      if (token === undefined || token === refusedToken || this.closed) return;
+      this.connect();
+    });
+  }
+
   private send(command: ChatCommand): void {
     if (this.socket?.readyState !== WebSocket.OPEN) return;
     if (this.current.problem !== undefined) this.update({ problem: undefined });
@@ -130,8 +166,13 @@ export class ChatClient {
   private receive(event: ChatEvent): void {
     switch (event.type) {
       case "snapshot": {
+        // The whole chat, which takes the place of what the page holds: when the socket opens, and again whenever
+        // the chat holds what the page was not told step by step, as after an answer that stopped without an end.
+        // Only the first of a socket is a new start, at which what was refused or failed before is over: one that
+        // comes again leaves what the service has just said of why.
+        const first = !this.told;
         this.told = true;
-        this.update({ chat: event.chat, steps: event.steps, problem: undefined });
+        this.update({ chat: event.chat, steps: event.steps, ...(first && { problem: undefined }) });
         const unsaid = this.unsaid;
         this.unsaid = undefined;
         if (unsaid) this.send(unsaid);
@@ -145,6 +186,8 @@ export class ChatClient {
         return;
       }
       case "chat":
+        // The chat again, whatever of it changed: its name, its workflow, the answer under way, or what this person
+        // may do with it, which the service tells them alone.
         this.update({ chat: event.chat });
         return;
       case "error":

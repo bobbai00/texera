@@ -23,17 +23,18 @@ import { describe, expect, it, vi } from "vitest";
 import { FloatingArea } from "@/components/floating/floating-area";
 import { admin, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
-import { addChat, type AnswerStep } from "@/testing/mock-api/agent";
+import { addChat, type AnswerStep, cutOff, readOnly } from "@/testing/mock-api/agent";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
 import { sessionFor } from "@/testing/session";
 import { workflowContent } from "@/testing/workflow";
-import type { ResourceReference } from "../protocol";
+import { chatListsKey } from "../api";
+import type { ChatStep, ResourceReference } from "../protocol";
 import { AgentPanel } from "./agent-panel";
 
-// The panel is tested against the fake Agent Service, which tells a chat's steps as the real one does: what the
-// agent answers is scripted by each test.
+// The panel is tested against the fake catalog, which keeps the chats and who each is shared with, and the fake Agent
+// Service, which tells a chat's steps as the real one does: what the agent answers is scripted by each test.
 
 const onset: ResourceReference = {
   kind: "model",
@@ -69,7 +70,7 @@ function open(
   user: TestUser = admin,
   onUnit?: (unit: number) => void,
   attach?: (file: File) => Promise<ResourceReference>,
-  chatOf?: (workflowId: number) => string
+  chatOf?: (workflowId: number) => number | undefined
 ) {
   const { wid } = addWorkflow(db, {
     name: "Screening",
@@ -98,6 +99,46 @@ function open(
 
 const box = () => screen.getByRole("textbox", { name: "Message the agent" });
 
+/** Shows the panel of a workflow that is there already, to one of its people. */
+function openPanel(workflowId: number, user: TestUser) {
+  return renderWithProviders(
+    <FloatingArea
+      className="h-200 w-300"
+      panels={
+        <AgentPanel
+          workflowId={workflowId}
+          userId={user.uid}
+        />
+      }>
+      <div />
+    </FloatingArea>,
+    { session: sessionFor(user) }
+  );
+}
+
+/** Says something in a chat as someone would from a browser of their own, over a socket of theirs, which it returns. */
+async function sayAs(user: TestUser, chatId: number, content: string): Promise<WebSocket> {
+  const url = new URL(`/api/agents/chats/${chatId}/socket`, window.location.href);
+  url.protocol = "ws:";
+  url.searchParams.set("access-token", sessionFor(user).token);
+  const socket = new WebSocket(url);
+  // The service hears a socket once it has told it the chat.
+  await new Promise(resolve => socket.addEventListener("message", resolve, { once: true }));
+  socket.send(JSON.stringify({ type: "prompt", content }));
+  return socket;
+}
+
+/** A message someone said, as a chat that is there already holds it. */
+const said = (by: TestUser, content: string, id = "s1"): ChatStep => ({
+  id,
+  messageId: `m-${id}`,
+  role: "user",
+  content,
+  timestamp: Date.now(),
+  isEnd: true,
+  author: { uid: by.uid, name: by.name },
+});
+
 describe("AgentPanel", () => {
   it("starts a chat with the first message, in the model that is chosen, and shows the agent's answer", async () => {
     const { user, wid } = open();
@@ -112,8 +153,15 @@ describe("AgentPanel", () => {
       within(screen.getByRole("region", { name: "You said" })).getByText("What is in this workflow?")
     ).toBeVisible();
     expect(box()).toHaveValue("");
-    expect(db.agent.chats).toHaveLength(1);
-    expect(db.agent.chats[0].info).toMatchObject({ workflowId: wid, modelType: "claude-sonnet-5.5" });
+    // The chat is a conversation of the catalog's, about the workflow, its starter's own, named by its first message.
+    expect(db.conversations).toHaveLength(1);
+    expect(db.conversations[0]).toMatchObject({
+      wid,
+      modelType: "claude-sonnet-5.5",
+      name: "What is in this workflow?",
+      messageCount: 1,
+    });
+    expect(db.resources.find(each => each.type === "conversation")).toMatchObject({ ownerUid: admin.uid, grants: [] });
   });
 
   it("keeps a message written before the page knows the models or the chats, and says it where it belongs", async () => {
@@ -128,36 +176,47 @@ describe("AgentPanel", () => {
     await first.user.type(box(), "Quick question{Enter}");
 
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Quick question");
-    expect(db.agent.chats.map(chat => chat.info.modelType)).toEqual(["slow-model"]);
+    expect(db.conversations.map(chat => chat.modelType)).toEqual(["slow-model"]);
     first.unmount();
 
-    // A teammate started a chat that the page has not heard of yet: the message goes there, and no new chat is made.
+    // A teammate shared a chat to write in that the page has not heard of yet: the message goes there, and no new
+    // chat is made.
     const { wid } = addWorkflow(db, { name: "Theirs", content: workflowContent([]) });
-    const theirs = addChat(db, { workflowId: wid, by: admin, title: "Earlier" });
-    server.use(
-      http.get("/api/agents/chats", async () => {
-        await delay(150);
-        return HttpResponse.json({ chats: [theirs.info] });
-      })
-    );
-    const second = renderWithProviders(
-      <FloatingArea
-        className="h-200 w-300"
-        panels={
-          <AgentPanel
-            workflowId={wid}
-            userId={admin.uid}
-          />
-        }>
-        <div />
-      </FloatingArea>,
-      { session: sessionFor(admin) }
-    );
+    const theirs = addChat(db, {
+      workflowId: wid,
+      by: reader,
+      title: "Earlier",
+      grants: [{ uid: admin.uid, privilege: "WRITE" }],
+    });
+    // The catalog takes its time, and then answers as it does.
+    server.use(http.get("/api/v1/conversations", () => delay(150).then(() => undefined)));
+    const second = openPanel(wid, admin);
     await second.user.type(box(), "Following up{Enter}");
 
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Following up");
-    expect(db.agent.chats.filter(chat => chat.info.workflowId === wid)).toHaveLength(1);
+    expect(db.conversations.filter(chat => chat.wid === wid)).toHaveLength(1);
     expect(theirs.steps.at(0)).toMatchObject({ content: "Following up" });
+  });
+
+  it("starts a chat of the user's own for a message written before the page knows of a chat they may only read", async () => {
+    const { wid } = addWorkflow(db, { name: "Theirs", content: workflowContent([]) });
+    const theirs = addChat(db, {
+      workflowId: wid,
+      by: reader,
+      title: "Earlier",
+      grants: [{ uid: admin.uid, privilege: "READ" }],
+    });
+    server.use(http.get("/api/v1/conversations", () => delay(150).then(() => undefined)));
+    const { user } = openPanel(wid, admin);
+
+    await user.type(box(), "My own question{Enter}");
+
+    expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("My own question");
+    expect(theirs.steps).toEqual([]);
+    expect(db.conversations.filter(chat => chat.wid === wid).map(chat => chat.name)).toEqual([
+      "Earlier",
+      "My own question",
+    ]);
   });
 
   it("shows what the agent found as cards, and sends what is picked from them with the next message", async () => {
@@ -303,16 +362,19 @@ describe("AgentPanel", () => {
     expect(within(answered).getByRole("button", { name: /Local unit/ })).toBeDisabled();
   });
 
-  it("opens the workflow's newest chat, with what others said in it, and names who said what", async () => {
+  it("opens the chat about the workflow that is shared with the user, with what others said in it, and names who said what", async () => {
     const { wid } = addWorkflow(db, {
       name: "Shared",
       content: workflowContent([]),
       grants: [{ uid: reader.uid, privilege: "WRITE" }],
     });
+    // Another chat about the workflow is its starter's alone: being on the workflow shows it to no one.
+    addChat(db, { workflowId: wid, by: admin, title: "Private notes", steps: [said(admin, "Only for me", "s0")] });
     addChat(db, {
       workflowId: wid,
       by: admin,
       title: "Which model fits?",
+      grants: [{ uid: reader.uid, privilege: "WRITE" }],
       steps: [
         {
           id: "s1",
@@ -326,80 +388,239 @@ describe("AgentPanel", () => {
         { id: "s2", messageId: "m1", role: "agent", content: "The onset-risk model.", timestamp: 2, isEnd: true },
       ],
     });
-    const { user } = renderWithProviders(
-      <FloatingArea
-        className="h-200 w-300"
-        panels={
-          <AgentPanel
-            workflowId={wid}
-            userId={reader.uid}
-          />
-        }>
-        <div />
-      </FloatingArea>,
-      { session: sessionFor(reader) }
-    );
+    const { user } = openPanel(wid, reader);
 
     expect(await screen.findByRole("region", { name: `${admin.name} said` })).toHaveTextContent("Which model fits?");
     expect(screen.getByText("The onset-risk model.")).toBeVisible();
+    expect(screen.queryByText("Only for me")).not.toBeInTheDocument();
+    // One chat is theirs to open, so there is none to choose between.
+    expect(screen.queryByRole("combobox", { name: "Chat" })).not.toBeInTheDocument();
 
     await user.type(box(), "Thanks{Enter}");
 
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Thanks");
-    expect(db.agent.chats).toHaveLength(1);
-    expect(db.agent.chats[0].steps.at(-2)).toMatchObject({ content: "Thanks", author: { uid: reader.uid } });
+    expect(db.conversations).toHaveLength(2);
+    expect(db.agent.chats.at(-1)?.steps.at(-2)).toMatchObject({ content: "Thanks", author: { uid: reader.uid } });
+  });
+
+  it("shows no chat about a workflow to someone the chat is not shared with, though they may open the workflow", async () => {
+    const { wid } = addWorkflow(db, {
+      name: "Shared",
+      content: workflowContent([]),
+      grants: [{ uid: reader.uid, privilege: "WRITE" }],
+    });
+    const theirs = addChat(db, { workflowId: wid, by: admin, title: "Mine", steps: [said(admin, "Only for me")] });
+    const { user } = openPanel(wid, reader);
+
+    expect(await screen.findByText("Ask the agent about this workflow")).toBeVisible();
+    expect(screen.queryByText("Only for me")).not.toBeInTheDocument();
+
+    // What they write starts a chat of their own.
+    await user.type(box(), "My own question{Enter}");
+
+    expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("My own question");
+    expect(theirs.steps).toHaveLength(1);
+    expect(db.resources.filter(each => each.type === "conversation").map(each => each.ownerUid)).toEqual([
+      admin.uid,
+      reader.uid,
+    ]);
+  });
+
+  it("lets someone the chat is shared with only to read watch it, with the box closed and nothing to pick", async () => {
+    db.agent.stepMs = 150;
+    const { wid } = addWorkflow(db, {
+      name: "Shared",
+      content: workflowContent([]),
+      grants: [{ uid: reader.uid, privilege: "READ" }],
+    });
+    const chat = addChat(db, {
+      workflowId: wid,
+      by: admin,
+      title: "Which model fits?",
+      grants: [{ uid: reader.uid, privilege: "READ" }],
+      steps: [
+        said(admin, "Which model fits?"),
+        {
+          id: "s2",
+          messageId: "m-s1",
+          role: "agent",
+          content: "This one.",
+          timestamp: 2,
+          isEnd: true,
+          toolCalls: [{ toolName: "list_resources", toolCallId: "c1", input: { kind: "model" } }],
+          toolResults: [{ toolCallId: "c1", output: { text: "1 found", resources: [onset] } }],
+        },
+      ],
+    });
+    openPanel(wid, reader);
+
+    expect(await screen.findByRole("region", { name: `${admin.name} said` })).toHaveTextContent("Which model fits?");
+    expect(box()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("You can read this chat but not write in it.");
+    // The agent's cards show what it found, with nothing to pick them by, and the chat is not theirs to share.
+    const card = screen.getByRole("article", { name: "Model Onset-risk" });
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Share this chat" })).not.toBeInTheDocument();
+
+    // What the owner goes on to say reaches them as it is said. The answer under way is not theirs to stop.
+    const owner = await sayAs(admin, chat.id, "And for the other cohort?");
+    expect(await screen.findByText("And for the other cohort?")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Stop the agent" })).toBeDisabled();
+    expect(screen.getByRole("region", { name: "Agent" })).toHaveTextContent("Working");
+    expect(await screen.findByRole("button", { name: "Send" })).toBeDisabled();
+    owner.close();
+  });
+
+  it("opens the box once the catalog says that someone who only read may write, and closes it when it says no more", async () => {
+    const { wid } = addWorkflow(db, {
+      name: "Shared",
+      content: workflowContent([]),
+      grants: [{ uid: reader.uid, privilege: "READ" }],
+    });
+    const chat = addChat(db, {
+      workflowId: wid,
+      by: admin,
+      title: "Which model fits?",
+      grants: [{ uid: reader.uid, privilege: "READ" }],
+      steps: [said(admin, "Which model fits?")],
+    });
+    const shares = db.resources.find(each => each.id === chat.id)!;
+    const { user, queryClient } = openPanel(wid, reader);
+    await screen.findByRole("region", { name: `${admin.name} said` });
+    expect(box()).toBeDisabled();
+
+    // The owner lets them write. The chat's socket says nothing of it: the workflow's chats, listed again, do.
+    shares.grants = [{ uid: reader.uid, privilege: "WRITE" }];
+    await queryClient.invalidateQueries({ queryKey: chatListsKey });
+
+    await waitFor(() => expect(box()).toBeEnabled());
+    expect(screen.queryByText(readOnly)).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Share this chat" })).toBeVisible();
+    await user.type(box(), "Thanks{Enter}");
+    expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Thanks");
+    expect(await screen.findByText("Done.")).toBeVisible();
+    await screen.findByRole("button", { name: "Send" });
+
+    // The owner takes it back to reading. The service finds out at their next message, refuses it, and tells them.
+    shares.grants = [{ uid: reader.uid, privilege: "READ" }];
+    await user.type(box(), "And this?{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(readOnly);
+    await waitFor(() => expect(box()).toBeDisabled());
+    expect(screen.queryByText("And this?")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Share this chat" })).not.toBeInTheDocument();
+  });
+
+  it("shows an answer that stopped without an end as cut off, with why, and takes the next message", async () => {
+    db.agent.answer = () => finds([onset], "One model.");
+    db.agent.stopsWith = "Someone else wrote in this chat while the agent was answering, so the answer stops here.";
+    const { user } = open();
+
+    await user.type(box(), "What models are there?{Enter}");
+
+    const answer = await screen.findByRole("region", { name: "Texera Agent answered" });
+    expect(await within(answer).findByText(cutOff)).toBeVisible();
+    await waitFor(() => expect(answer).toHaveAttribute("aria-busy", "false"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Someone else wrote in this chat");
+    // The chat was told anew: what was shown step by step is there once, and the message with it.
+    expect(screen.getAllByRole("region", { name: "You said" })).toHaveLength(1);
+    expect(screen.getAllByRole("article", { name: "Model Onset-risk" })).toHaveLength(1);
+
+    db.agent.stopsWith = undefined;
+    db.agent.answer = () => [{ content: "Here I am again." }];
+    await user.type(box(), "Go on{Enter}");
+
+    expect(await screen.findByText("Here I am again.")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says that the service cannot open the chat while it cannot, and opens it once it can", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    db.agent.catalogDown = true;
+    open(admin, undefined, undefined, wid => {
+      return addChat(db, { workflowId: wid, by: admin, title: "Earlier", steps: [said(admin, "From before")] }).id;
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The catalog could not be reached.");
+    expect(screen.getByText("Connecting to the agent…")).toBeVisible();
+    expect(box()).toBeEnabled();
+
+    db.agent.catalogDown = false;
+    await vi.advanceTimersByTimeAsync(3_000);
+
+    expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("From before");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Connecting to the agent…")).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("shares the chat from the panel, by the dialog every resource is shared with", async () => {
+    const { user } = open();
+    await user.type(box(), "What is in this workflow?{Enter}");
+    await screen.findByRole("region", { name: "Texera Agent answered" });
+
+    await user.click(await screen.findByRole("button", { name: "Share this chat" }));
+    const dialog = await screen.findByRole("dialog", { name: "Share What is in this workflow?" });
+    await user.type(within(dialog).getByLabelText("Email"), reader.email);
+    await user.click(within(dialog).getByRole("button", { name: "Share" }));
+
+    await waitFor(() =>
+      expect(db.resources.find(each => each.type === "conversation")?.grants).toEqual([
+        { uid: reader.uid, privilege: "READ" },
+      ])
+    );
+    expect(await within(dialog).findByText(reader.email)).toBeVisible();
   });
 
   it("opens the chat the page was opened with, as one that moved here from the start page, before the newest", async () => {
-    let moved = "";
+    let moved = 0;
     open(admin, undefined, undefined, wid => {
-      addChat(db, { workflowId: wid, by: admin, title: "Newer", steps: [] });
       moved = addChat(db, {
         workflowId: wid,
         by: admin,
         title: "From the start page",
-        steps: [
-          {
-            id: "s1",
-            messageId: "m1",
-            role: "user",
-            content: "Use this model on these patients",
-            timestamp: Date.now(),
-            isEnd: true,
-            author: { uid: admin.uid, name: admin.name },
-          },
-        ],
-      }).info.id;
-      db.agent.chats.reverse();
+        startedAt: Date.now() - 60_000,
+        steps: [said(admin, "Use this model on these patients")],
+      }).id;
+      addChat(db, { workflowId: wid, by: admin, title: "Newer", steps: [] });
       return moved;
     });
 
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent(
       "Use this model on these patients"
     );
-    expect(moved).not.toBe("");
+    // The others are there to choose, the one written in last first.
+    const choice = await screen.findByRole("combobox", { name: "Chat" });
+    expect(choice).toHaveTextContent("From the start page");
+    expect(moved).not.toBe(0);
+  });
+
+  it("opens the chat written in last where the page was opened with none, and another when it is chosen", async () => {
+    const { user } = open(admin, undefined, undefined, wid => {
+      addChat(db, {
+        workflowId: wid,
+        by: admin,
+        title: "Older",
+        startedAt: Date.now() - 60_000,
+        steps: [said(admin, "The older one")],
+      });
+      addChat(db, { workflowId: wid, by: admin, title: "Newer", steps: [said(admin, "The newer one", "s2")] });
+      return undefined;
+    });
+
+    expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("The newer one");
+    await user.click(screen.getByRole("combobox", { name: "Chat" }));
+    await user.click(await screen.findByRole("option", { name: "Older" }));
+
+    expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("The older one");
   });
 
   it("opens the workflow's own chat in place of another workflow's that the page was opened with", async () => {
     const { wid: elsewhere } = addWorkflow(db, { name: "Elsewhere", content: workflowContent([]) });
     open(admin, undefined, undefined, wid => {
-      addChat(db, {
-        workflowId: wid,
-        by: admin,
-        title: "This one's",
-        steps: [
-          {
-            id: "s2",
-            messageId: "m2",
-            role: "user",
-            content: "Hello here",
-            timestamp: Date.now(),
-            isEnd: true,
-            author: { uid: admin.uid, name: admin.name },
-          },
-        ],
-      });
-      return addChat(db, { workflowId: elsewhere, by: admin, title: "Elsewhere's" }).info.id;
+      addChat(db, { workflowId: wid, by: admin, title: "This one's", steps: [said(admin, "Hello here", "s2")] });
+      return addChat(db, { workflowId: elsewhere, by: admin, title: "Elsewhere's" }).id;
     });
 
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Hello here");
@@ -430,7 +651,7 @@ describe("AgentPanel", () => {
     await user.click(screen.getByRole("button", { name: "New chat" }));
     expect(screen.getByText("Ask the agent about this workflow")).toBeVisible();
     await user.type(box(), "Another question{Enter}");
-    await waitFor(() => expect(db.agent.chats).toHaveLength(2));
+    await waitFor(() => expect(db.conversations).toHaveLength(2));
     // With more than one chat, the panel offers them by what each began with.
     expect(await screen.findByRole("combobox", { name: "Chat" })).toHaveTextContent("Another question");
   });

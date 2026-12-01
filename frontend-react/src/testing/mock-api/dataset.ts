@@ -24,7 +24,7 @@
 
 import { http, HttpResponse } from "msw/http";
 import { admin } from "../fixtures";
-import { errorResponse, type MockPrivilege, type MockResource, privilegeOf } from "./access";
+import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf } from "./access";
 import { signedInUser } from "./auth";
 import type { MockDb } from "./index";
 
@@ -87,7 +87,7 @@ export function addDataset(db: MockDb, seed: DatasetSeed): MockDataset {
   const creationTime = seed.creationTime ?? Date.UTC(2026, 10, 12, 12);
   const firstDvid = nextDvid(db);
   const dataset: MockDataset = {
-    did: Math.max(0, ...db.datasets.map(other => other.did)) + 1,
+    did: nextRid(db),
     name,
     description,
     creationTime,
@@ -141,7 +141,7 @@ export function datasetHandlers(db: MockDb) {
     const dataset = db.datasets.find(candidate => candidate.did === did);
     if (!dataset) return errorResponse(404, `Dataset ${did} not found`);
     const resource = resourceOf(dataset);
-    const privilege = privilegeOf(resource, user.uid);
+    const privilege = privilegeOf(db, resource, user.uid);
     const allowed = {
       READ: resource.isPublic || privilege !== "NONE",
       WRITE: privilege === "WRITE",
@@ -160,7 +160,7 @@ export function datasetHandlers(db: MockDb) {
         candidate.name === url.searchParams.get("datasetName") && resourceOf(candidate).ownerUid === owner?.uid
     );
     if (!dataset) return errorResponse(400, "Dataset not found");
-    return privilegeOf(resourceOf(dataset), user.uid) === "WRITE" ? dataset : errorResponse(403, noAccess);
+    return privilegeOf(db, resourceOf(dataset), user.uid) === "WRITE" ? dataset : errorResponse(403, noAccess);
   }
 
   return [
@@ -170,11 +170,11 @@ export function datasetHandlers(db: MockDb) {
       if (user instanceof Response) return user;
       const readable = db.datasets.filter(dataset => {
         const resource = resourceOf(dataset);
-        return resource.isPublic || privilegeOf(resource, user.uid) !== "NONE";
+        return resource.isPublic || privilegeOf(db, resource, user.uid) !== "NONE";
       });
       return HttpResponse.json(
         readable.map(dataset => {
-          const privilege = privilegeOf(resourceOf(dataset), user.uid);
+          const privilege = privilegeOf(db, resourceOf(dataset), user.uid);
           // The server says a public dataset that is not shared with the user may be read.
           return dashboardDataset(db, dataset, user.uid, privilege === "NONE" ? "READ" : privilege);
         })
@@ -198,7 +198,7 @@ export function datasetHandlers(db: MockDb) {
         );
       }
       const resource = resourceOf(dataset);
-      if (!resource.isPublic && privilegeOf(resource, user.uid) === "NONE") return errorResponse(403, noAccess);
+      if (!resource.isPublic && privilegeOf(db, resource, user.uid) === "NONE") return errorResponse(403, noAccess);
       return HttpResponse.json({ presignedUrl: `${storage}/${version.dvid}?path=${encodeURIComponent(filePath)}` });
     }),
 

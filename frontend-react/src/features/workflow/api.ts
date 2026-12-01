@@ -22,17 +22,20 @@
 // (WorkflowResource.scala), its list of operator types, and the compiling service.
 
 import { queryOptions } from "@tanstack/react-query";
-import { resourceKey } from "@/components/resource/api";
+import { provenanceOf, resourceKey } from "@/components/resource/api";
 import { api } from "@/lib/api-client";
-import type { ResourceDeletion } from "@/lib/resource";
+import type { Resource, ResourceDeletion } from "@/lib/resource";
 import { type CompilationAnswer, type Compilation, readCompilation } from "@/lib/workflow/compilation";
 import { emptyContent, parseContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 import type { LogicalPlan } from "@/lib/workflow/plan";
 import { historyOf, type VersionRecord, type WorkflowHistory } from "@/lib/workflow/versions";
 
-/** A workflow as its editor opens it. */
-export interface Workflow {
+/**
+ * A workflow as its editor opens it, with the chat that made it, if one did, and the chat through which it reached
+ * the user, if that is how it did.
+ */
+export interface Workflow extends Pick<Resource, "createdIn" | "sharedThrough"> {
   id: number;
   name: string;
   description: string;
@@ -50,19 +53,27 @@ interface WorkflowAnswer {
   readonly: boolean;
 }
 
-/** One workflow, with everything on its canvas. */
+/** One workflow, with everything on its canvas, and where the catalog says it came from. */
 export function workflowQuery(id: number) {
   return queryOptions({
     queryKey: resourceKey({ kind: "workflow", id }),
     queryFn: async (): Promise<Workflow> => {
-      const { wid, name, description, content, readonly } = await api<WorkflowAnswer>(`/workflow/${id}`);
-      return { id: wid, name, description: description ?? "", content: parseContent(content), readonly };
+      const [{ wid, name, description, content, readonly }, provenance] = await Promise.all([
+        api<WorkflowAnswer>(`/workflow/${id}`),
+        provenanceOf({ kind: "workflow", id }),
+      ]);
+      return { id: wid, name, description: description ?? "", content: parseContent(content), readonly, ...provenance };
     },
   });
 }
 
 /** Saves a workflow's name, description and content. Each save that changes the content makes a version. */
-export function saveWorkflow({ id, name, description, content }: Omit<Workflow, "readonly">): Promise<void> {
+export function saveWorkflow({
+  id,
+  name,
+  description,
+  content,
+}: Pick<Workflow, "id" | "name" | "description" | "content">): Promise<void> {
   return api("/workflow/persist", {
     method: "POST",
     json: { wid: id, name, description, content: JSON.stringify(content) },

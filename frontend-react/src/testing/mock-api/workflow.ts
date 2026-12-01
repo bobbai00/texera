@@ -28,7 +28,7 @@ import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { VersionRecord } from "@/lib/workflow/versions";
 import { admin } from "../fixtures";
 import { operatorMetadata } from "../workflow";
-import { errorResponse, type MockPrivilege, type MockResource, privilegeOf } from "./access";
+import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf } from "./access";
 import { signedInUser } from "./auth";
 import { evaluate } from "./engine";
 import type { MockDb } from "./index";
@@ -54,6 +54,8 @@ export interface WorkflowSeed {
   content?: WorkflowContent;
   ownerUid?: number;
   grants?: MockResource["grants"];
+  /** The chat that made it, by its id, for a workflow that an agent started. */
+  createdIn?: number;
   creationTime?: number;
   /** What each save saved, and when, oldest first. The last is the workflow's content, in place of `content`. */
   saves?: [time: number, content: WorkflowContent][];
@@ -65,7 +67,7 @@ export function addWorkflow(db: MockDb, seed: WorkflowSeed): MockWorkflow {
   const creationTime = seed.creationTime ?? Date.UTC(2026, 10, 12, 12);
   const saves = seed.saves ?? [[creationTime, content]];
   const workflow: MockWorkflow = {
-    wid: Math.max(0, ...db.workflows.map(other => other.wid)) + 1,
+    wid: nextRid(db),
     name,
     description,
     content: JSON.stringify(saves.at(-1)![1]),
@@ -74,7 +76,14 @@ export function addWorkflow(db: MockDb, seed: WorkflowSeed): MockWorkflow {
     saves,
   };
   db.workflows.push(workflow);
-  db.resources.push({ type: "workflow", id: workflow.wid, ownerUid, isPublic: false, grants });
+  db.resources.push({
+    type: "workflow",
+    id: workflow.wid,
+    ownerUid,
+    isPublic: false,
+    grants,
+    ...(seed.createdIn !== undefined && { createdIn: seed.createdIn }),
+  });
   return workflow;
 }
 
@@ -128,7 +137,7 @@ export function workflowHandlers(db: MockDb) {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const workflow = db.workflows.find(candidate => candidate.wid === Number(params.wid));
-      const privilege = workflow ? privilegeOf(resourceOf(workflow.wid)!, user.uid) : "NONE";
+      const privilege = workflow ? privilegeOf(db, resourceOf(workflow.wid)!, user.uid) : "NONE";
       if (!workflow || privilege === "NONE") return errorResponse(403, "No sufficient access privilege.");
       const { wid, name, description, content, creationTime, lastModifiedTime } = workflow;
       return HttpResponse.json({
@@ -150,7 +159,7 @@ export function workflowHandlers(db: MockDb) {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const workflow = db.workflows.find(candidate => candidate.wid === Number(params.wid));
-      if (!workflow || privilegeOf(resourceOf(workflow.wid)!, user.uid) === "NONE") return HttpResponse.json([]);
+      if (!workflow || privilegeOf(db, resourceOf(workflow.wid)!, user.uid) === "NONE") return HttpResponse.json([]);
       return HttpResponse.json(recordsOf(workflow.saves).map(record => ({ ...record, importance: true })));
     }),
 
@@ -161,7 +170,7 @@ export function workflowHandlers(db: MockDb) {
       if (user instanceof Response) return user;
       const saved = (await request.json()) as Pick<MockWorkflow, "wid" | "name" | "description" | "content">;
       const workflow = db.workflows.find(candidate => candidate.wid === saved.wid);
-      if (!workflow || privilegeOf(resourceOf(workflow.wid)!, user.uid) !== "WRITE") {
+      if (!workflow || privilegeOf(db, resourceOf(workflow.wid)!, user.uid) !== "WRITE") {
         return errorResponse(403, "No sufficient access privilege.");
       }
       if (workflow.content !== saved.content)

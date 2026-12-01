@@ -43,6 +43,9 @@ Here so far:
   and its executions, with their statistics and the version each executed.
 - **Executing**: the controls, executing up to one operator (from its card or the canvas's menu), results, console
   and errors.
+- **Chats with the agent**, which the catalog keeps as resources: started on the page the app opens on or beside a
+  workflow, listed in the navigation, and renamed, shared and deleted as any resource is. Sharing a chat shares the
+  workflow the chat made (see [The Agent](#the-agent)).
 - **Computing units**, **environments**, **quota**, **sign-up**, the **hub** (public workflows, datasets and
   models, a public workflow to look inside, like and copy), and the administration's **users**, **executions**,
   **computing units** and **settings**. The navigation leaves out what the settings switch off.
@@ -69,11 +72,12 @@ frontend-react/
     │   ├── layout/     #   the frame of the app and of a page: shell, page header, section
     │   ├── feedback/   #   how the app says what is going on: errors, empty states
     │   ├── resource/   #   what every kind of resource shares: list, page header, sharing, deleting, versions
+    │   │   └── gen/    #     the client of the Texera API, generated from its contract (api/): never edited
     │   └── settings/   #   the deployment's public settings, which the navigation and the uploads follow
     ├── features/       # one folder per feature: its backend calls and its components
     │   ├── workflow/   #   the editor: canvas, cards, chips, menu, comments, code, history, who else is there
     │   ├── execution/  #   executing a workflow: unit, controls, results, console, errors, past executions
-    │   ├── agent/      #   the workflow's chat with the agent: its socket, turns, cards, questions, what is picked
+    │   ├── agent/      #   the chats with the agent: their list, a chat's socket, turns, cards, questions
     │   ├── computing-unit/  # the user's computing units, and making one
     │   ├── hub/        #   what is public: the lists, a public workflow, likes and copies
     │   ├── admin/      #   users, executions, computing units and settings of the deployment
@@ -110,6 +114,8 @@ The dev server forwards `/api` and the engine's socket `/wsapi` to the gateway, 
 headers; `/shared-editing` to the shared editing service (`TEXERA_SHARED_EDITING` names another one); and
 `/python-language-server` to the Pyright language service of `pyright-language-service/`, where one is running
 (`TEXERA_LANGUAGE_SERVER`, by default port 3000). Without the language service, code is written without its help.
+With `TEXERA_LOCAL_DEV=1`, `/api/v1` goes to the Resource Catalog Service on port 9097 and `/api/mcp` to the Texera MCP
+Server on port 9099, as `/mcp`, before the Dashboard Service takes the rest of `/api`.
 
 The test backend is `bin/single-node` as a Compose project of its own (`e2e/stack/`), with every service it runs by
 default, from the computing unit to the agent and Jupyter. A
@@ -216,17 +222,51 @@ Someone who may only view the workflow, or who looks at a version, holds nothing
 ## The Agent
 
 The app opens on a chat with the agent (`src/routes/_signed-in/_dashboard/index.tsx`): four cards roll through the
-user's datasets, models, workflows and recent chats over the message box, and the first message starts a chat that only
-its creator sees, named in the address (`?chat=`). The agent finds the user's data and models there. Asked to build, it
-starts a workflow (its `start_workflow` tool), and the page moves to that workflow's editor in a view transition: the
-chat becomes the editor's **Agent** panel on the right, and the canvas takes the page.
+user's datasets, models, workflows and recent chats over the message box, and the first message starts a chat, named
+in the address by its id (`?chat=57`). The agent finds the user's data and models there. Asked to build, it starts a
+workflow (its `start_workflow` tool), and the page moves to that workflow's editor in a view transition: the chat
+becomes the editor's **Agent** panel on the right, and the canvas takes the page.
 
-The editor's **Agent** panel is the workflow's chat with the agent (`src/features/agent/`, and `agent-service/src/chat`
-on the other side). A chat of a workflow is for everyone who may open the workflow: they read it and write in it, and
-everyone who has it open sees each message and each step of the answer as it comes, over one socket per chat. The
-agent answers one message at a time, in the name of whoever wrote it: with their token it finds their datasets and
-models, changes the workflow in its room, and executes it on a computing unit of theirs. The Agent Service keeps
-chats in memory, so they are gone when it restarts.
+A chat is a resource (`src/features/agent/`), which the Texera API calls a conversation. Two services have it:
+
+1. **The Resource Catalog Service** keeps it, as it keeps what every kind of resource shares: its name, its owner and
+   who it is shared with. The app starts, lists and deletes chats there (`api.ts`), and renames and shares them as any
+   resource (`src/components/resource/api.ts`). A chat is called "New chat" until its first message, then by the first
+   words of it, until someone renames it. A chat's id is its `rid`, a number.
+2. **The Agent Service** (`agent-service/src/chat`) keeps the chat's socket and nothing else: one socket per chat, at
+   `/api/agents/chats/<rid>/socket` (`chat-client.ts`, `protocol.ts`). Everyone who has the chat open sees each message
+   and each step of the answer as it comes. The agent answers one message at a time, in the name of whoever wrote it:
+   with their token it finds their datasets and models, changes the workflow in its room, and executes it on a
+   computing unit of theirs.
+
+Who may do what is the catalog's one access rule, the same for every kind. A chat is its starter's own until they
+share it. Someone it is shared with to view opens it and watches it, with the message box closed and the answer under
+way not theirs to stop; someone it is shared with to edit writes in it and stops the agent too. Being on a workflow
+shows nobody the chats about it. The service asks the catalog at each message, and says what the person may do each
+time it tells them the chat. The app goes by the catalog's own word, which its lists of chats hold (`resource` in
+`use-own-chat.ts` and `use-agent-chat.ts`): what the socket says of a chat's name or of what the user may do with it is
+told to the lists when it changes (`use-live-chat.ts`), and stands in for them only while no list has the chat.
+
+A socket that the service refuses, as of someone who may not read the chat or whose token it no longer takes (close
+code 1008), is not opened again until the session has another token: the page says why, and its box takes no words.
+One that closes for a reason that may pass, as while the service cannot reach the catalog (1011), is opened again a
+little later. The service may tell the whole chat again on an open socket, as after an answer that stopped without an
+end: it takes the place of what the page held, and ends that answer with a step that says it was cut off.
+
+**Sharing a chat shares what the chat made**, with nothing copied: whoever the chat is shared with has the workflow its
+agent started, at the chat's level, and loses it when the chat is taken back. The share dialog says so on both sides:
+a chat's names what goes with it, and a workflow's names the chat whose people have it too. A chat is shared from the
+chat itself, with **Share** in its header on the start page and in the Agent panel, or from its row in the navigation.
+
+**The navigation lists the user's chats** (`components/chat-list.tsx`) under **New chat**: their own and those shared
+with them, the one written in last first, a chat of someone else's with whose it is, more of them on request. A row
+opens its chat in the editor of the chat's workflow once it has one, and on the start page until then. Its menu is the
+one every resource has: Rename, typed over the name in its row, Share and Delete, as far as the user may. The list is
+read again when a chat is started, named, renamed, shared or deleted, and every half minute, for a chat someone else
+has just shared. The start page's card of recent chats reads the same list (`chatListQuery`).
+
+The editor's **Agent** panel opens the chat the page was opened with (`?chat=`), or else the chat about the workflow
+that was written in last, of those the user may read, and lists the others to choose from.
 
 1. **Cards.** The datasets and models the agent found are drawn as cards under its answer: those the answer names, or
    all it found. A card's **+** picks it to go with the next message, so that "this model" is that one. What is
@@ -245,6 +285,10 @@ chats in memory, so they are gone when it restarts.
 
 The page wires the three features together (`src/routes/_signed-in/workflows/$workflowId.tsx`): the chat is told the
 warehouse the page chose, tells the page the unit the agent chose, and is given the way to make a dataset of a file.
+
+**Where a resource came from** is the catalog's to say too: a workflow that reached the user through a chat is marked
+with that chat in the list of workflows, and the editor of a workflow, like the page of a dataset, says the chat it
+was made in, with the way to the chat (`src/components/resource/resource-origin.tsx`).
 
 ## A Workflow's History
 
@@ -280,7 +324,7 @@ The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/hub/` are of what only thi
 columns each operator is offered, executing, pausing, resuming and stopping an execution, writing a Python UDF and its
 parameters, two people editing one workflow, an execution watched from a second browser, the canvas's menu and
 comments, a workflow's history and
-executions, computing units, and the hub. They run against the backend of `yarn stack:up` too: before the tests,
+executions, sharing a workflow with someone, computing units, and the hub. They run against the backend of `yarn stack:up` too: before the tests,
 `e2e/support/global-setup.ts` makes the test user a computing unit, "End-to-end tests", and where the deployment
 asks for one a warehouse for the results, both of which it keeps. To run them
 against another Texera, with the app on a dev server:
@@ -301,8 +345,8 @@ set too, or they are skipped.
    costs a few cents of the model's use.
 2. `diabetes-demo.spec.ts` is the demo of `bin/texera-2-0/examples/diabetes`, in this app's Agent panel, in two
    stories. In the first, in two browsers, the agent finds the team's models and data, builds and executes the
-   workflow that applies one to the other while the canvas shows it, and a second person finds the chat, asks, and
-   adds an operator. In the second, a file is brought to the chat: the agent applies the model that fits it, says
+   workflow that applies one to the other while the canvas shows it, and a second person, who is on the workflow,
+   finds the chat once it is shared with them from its panel, asks, and adds an operator. In the second, a file is brought to the chat: the agent applies the model that fits it, says
    what is published, from PubMed, and keeps the file as a dataset. It needs the demo's data, which that folder's
    `load.py` loads, and skips itself without it. It takes about eight minutes and the stronger model. It is the
    project `demo`, which waits for the other tests: its agent executes one workflow after another on the one engine,
@@ -311,9 +355,10 @@ set too, or they are skipped.
    chat the app opens on. Bob asks which models and data are related to brain imaging, and the agent searches for
    them. He picks the bright spots a scan found in a mouse brain and the model that finds the neurons among them, and
    asks how many neurons there are and which brain region has the most. The agent starts the workflow, the page moves
-   to it with the chat on the right, and the agent builds and executes it. He shares the workflow from his list of
-   workflows with Alice, who finds the chat, asks the agent for a bar chart, executes the workflow and opens the
-   chart, and adds an operator. It needs that folder's demo, which its `load.py` loads, and skips itself without it.
+   to it with the chat on the right, and the agent builds and executes it. He shares the chat with Alice from the chat
+   itself, and nothing else. She finds the chat among her chats, marked as his, and the workflow it made among her
+   workflows, opens it with the chat as he left it, asks the agent for a bar chart, executes the workflow and opens
+   the chart, and adds an operator. It needs that folder's demo, which its `load.py` loads, and skips itself without it.
    It is the project `brain-imaging-demo`, which waits for `demo`.
 
 ```bash
@@ -348,14 +393,29 @@ To test the backend of a branch, build its images and point `IMAGE_REGISTRY` and
   fits the space it is given, so it also works in a narrow place, such as a side panel or a chat message.
   `src/components/ui/` holds the shadcn/ui components; add one with `yarn shadcn add <name>`, then pin the versions it
   adds to `package.json`, and add any color it uses to `tokens.css` and `globals.css`.
-- **A kind of resource** (workflow, dataset, model, computing unit) is a `Resource` (`src/lib/resource.ts`), and
-  `src/components/resource/api.ts` turns the backend's answers into that shape. Every list of resources, the user's
-  or the hub's, is a `ResourceListPage`: one search box, one order, a list or cards (the user's choice, kept in their
-  browser), and the same menu on each, read through `resourceListQuery`, whatever the kind. What one kind adds, such
-  as where a computing unit stands, comes in through `itemDetails`. A resource's own page starts with a
+- **A kind of resource** (workflow, dataset, model, computing unit, chat) is a `Resource` (`src/lib/resource.ts`), and
+  `src/components/resource/api.ts` turns the backend's answers into that shape. Every list page of resources, the
+  user's or the hub's, is a `ResourceListPage`: one search box, one order, a list or cards (the user's choice, kept in
+  their browser), and the same menu on each, read through `resourceListQuery`, whatever the kind. What one kind adds,
+  such as where a computing unit stands, comes in through `itemDetails`. A resource's own page starts with a
   `ResourcePageHeader` and `ResourceActions`, and `kinds.tsx` says which of a kind's pages are in React. A button
   that acts on a resource asks `can(resource, action)` first. A person is drawn as a `UserAvatar`: their picture, or
   their initials.
+- **What the Texera API answers** (`api/`, the Resource Catalog Service, under `/api/v1`) is called through
+  `src/components/resource/catalog.ts`, which sets up the client generated from the contract
+  (`src/components/resource/gen/`) and hands on its calls: it sends the session's token, and a call that fails throws
+  an `ApiError`, as `api()` does. Nothing imports from `gen/` but that file, and nothing in `gen/` is edited: it is
+  written by `bun run generate` in `api/`. A kind is named in a path by `kindPath(kind)`, and an answer is turned into
+  the app's shape where it is read (`fromCatalogResource`).
+- **Sharing** is the catalog's for every kind, by its one access rule: `accessQuery` reads who a resource is shared
+  with, whether it is public, what follows it and the chat it follows, and `shareResource`, `unshareResource`,
+  `setPublic` and `renameResource` change it (`src/components/resource/api.ts`). `ShareDialog` is the one dialog. A
+  kind's own service still lists its resources and reads one, so the chat a resource came from (`createdIn`,
+  `sharedThrough`) is told from the catalog by its id: `resourceListQuery` does it for a list, and `provenanceOf` for
+  the query of one resource.
+- **A chat** is listed where chats are, by `chatListQuery` in `src/features/agent/api.ts`, whose lists are kept under
+  `resourceListKey("conversation")`, so that whatever changes a chat reads them again. It is opened at `chatPage(chat)`.
+  What only a chat's socket tells, such as where its agent stands, is `ChatInfo` (`protocol.ts`).
 - **A panel that floats over something**, such as the editor's over its canvas, is a `FloatingPanel` in a
   `FloatingArea` (`src/components/floating/`), with its state from `useFloatingPanel`. It is docked to an edge until
   the user moves it, and what is under it reads how much the docked panels cover with `useFloatingInsets()`, as the

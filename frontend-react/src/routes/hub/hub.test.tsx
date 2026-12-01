@@ -206,7 +206,7 @@ describe("making a resource public", () => {
     await waitFor(() => expect(within(dialog).getByRole("checkbox", { name: /Public/ })).toBeChecked());
   });
 
-  it("turns a dataset's publicity over only when it is not as asked", async () => {
+  it("makes a dataset public from its sharing, as a workflow is", async () => {
     addDataset(db, { name: "Iris" });
     const { user } = renderApp("/datasets", { session: sessionFor(admin) });
 

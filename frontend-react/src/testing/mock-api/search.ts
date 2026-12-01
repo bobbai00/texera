@@ -44,7 +44,7 @@ interface Found {
 
 /** A resource as the search finds it for a user: its entry of the answer, and what the search reads of it. */
 export function foundOf(db: MockDb, resource: MockResource, uid: number): Found {
-  const privilege = privilegeOf(resource, uid);
+  const privilege = privilegeOf(db, resource, uid);
   const ownerEmail = db.users.find(user => user.uid === resource.ownerUid)!.email;
   if (resource.type === "workflow") {
     const workflow = db.workflows.find(candidate => candidate.wid === resource.id)!;
@@ -125,7 +125,7 @@ export function searchHandlers(db: MockDb) {
       const visible = db.resources.filter(
         resource =>
           types.includes(resource.type) &&
-          (privilegeOf(resource, user.uid) !== "NONE" || (includePublic && resource.isPublic))
+          (privilegeOf(db, resource, user.uid) !== "NONE" || (includePublic && resource.isPublic))
       );
       return searchAnswer(
         visible.map(resource => foundOf(db, resource, user.uid)),

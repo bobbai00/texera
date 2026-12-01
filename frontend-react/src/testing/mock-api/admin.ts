@@ -85,7 +85,7 @@ export function adminHandlers(db: MockDb) {
         const size = Number(params.pageSize);
         const accessible = (wid: number) => {
           const workflow = db.resources.find(each => each.type === "workflow" && each.id === wid);
-          return workflow !== undefined && privilegeOf(workflow, user.uid) !== "NONE";
+          return workflow !== undefined && privilegeOf(db, workflow, user.uid) !== "NONE";
         };
         return HttpResponse.json(
           [...latest.values()]

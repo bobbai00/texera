@@ -60,13 +60,14 @@ describe("the pages for signed-in users", () => {
       .getAllByRole("link")
       .map(link => [link.textContent, link.getAttribute("href")]);
     expect(links).toEqual([
-      ["Chat", "/"],
       ["Workflows", "/workflows"],
       ["Datasets", "/datasets"],
       ["Models", "/models"],
       ["Computing units", "/computing-units"],
       ["Environments", "/environments"],
       ["Quota", "/quota"],
+      // Under their work, their chats with the agent: the way to a new one, then the ones they have.
+      ["New chat", "/"],
       ["Public workflows", "/hub?kind=workflow"],
       ["Public datasets", "/hub?kind=dataset"],
       ["Public models", "/hub?kind=model"],

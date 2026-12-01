@@ -92,7 +92,7 @@ export function subscribe(listener: () => void): () => void {
 }
 
 /** Whether the account may use Texera: INACTIVE and RESTRICTED accounts get 403 from every dataset call. */
-export function isActive(session: Session): boolean {
+export function isActive(session: Pick<Session, "role">): boolean {
   return session.role === "REGULAR" || session.role === "ADMIN";
 }
 
