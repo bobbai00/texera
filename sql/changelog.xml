@@ -188,6 +188,10 @@
     <changeSet id="55" author="bobbai00">
         <sqlFile path="sql/updates/55.sql"/>
     </changeSet>
+    <!-- Keep what is outside Texera, such as a repository on GitHub, as an external resource -->
+    <changeSet id="56" author="bobbai00">
+        <sqlFile path="sql/updates/56.sql"/>
+    </changeSet>
 
     <!-- example changeSet
     <changeSet id="1" author="author">
