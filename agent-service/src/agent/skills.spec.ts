@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { loadSkills, parseSkill, shippedSkills, shippedSkillsDirectory, skillsFor } from "./skills";
 import { TexeraAgent } from "./texera-agent";
+import { TEXERA_MCP_TOOLS } from "../mcp/texera-mcp";
 
 /** The tools an agent in a chat has of its own, by name. */
 function chatAgentTools(): string[] {
@@ -55,7 +56,7 @@ const notTools = new Set(["publication_date_start"]);
 describe("the skills that ship with the service", () => {
   const skills = shippedSkills();
 
-  test("are the nine that cover what the agent does", () => {
+  test("are the ten that cover what the agent does", () => {
     expect(skills.map(skill => skill.name)).toEqual([
       "computing-units",
       "exploring-resources",
@@ -64,6 +65,7 @@ describe("the skills that ship with the service", () => {
       "python-udf",
       "r-udf",
       "reading-results",
+      "sharing",
       "texera-workflows",
       "using-models",
     ]);
@@ -86,7 +88,8 @@ describe("the skills that ship with the service", () => {
   });
 
   test("name only tools the agent has, by the names it has them under", () => {
-    const tools = new Set([...chatAgentTools(), ...literatureTools]);
+    // Its own, those of the Texera MCP Server that it is offered, and those of a search of the literature.
+    const tools = new Set([...chatAgentTools(), ...TEXERA_MCP_TOOLS, ...literatureTools]);
     for (const skill of skills) {
       for (const required of skill.requires) expect([skill.name, tools.has(required)]).toEqual([skill.name, true]);
       // What is written as code and reads like a tool's name: a word of lower-case parts joined by _.
@@ -127,6 +130,20 @@ describe("the skills that ship with the service", () => {
     expect(of("computing-units")).toContain("With exactly one Running unit, choose it with `use_computing_unit`");
     expect(of("exploring-resources")).toContain("/dataset/<owner email>/<dataset name>/<version name>/<file>");
     expect(of("texera-workflows")).toContain("### Operator `<operator_id>` (<operator_type>)");
+  });
+
+  test("say of sharing what the catalog does: by email through find_user, and a chat with what it made", () => {
+    const sharing = skills.find(skill => skill.name === "sharing")!;
+    expect(sharing.requires).toEqual(["share_resource"]);
+    expect(sharing.instructions).toContain("`list_access` with the `kind` and the `rid` answers the owner");
+    expect(sharing.instructions).toContain("`find_user` with their email address, in full, gives their `uid`");
+    expect(sharing.instructions).toContain("`share_resource` with the `kind`, the `rid`, the `uid`, and `privilege`");
+    expect(sharing.instructions).toContain("Sharing this chat shares what the chat made");
+    expect(sharing.instructions).toContain(
+      "What the chat only read, such as a dataset the person picked, is not shared with the chat."
+    );
+    // The kinds are named as the tools take them, in the plural.
+    expect(sharing.instructions).toContain("`conversations`, `workflows`, `datasets`, `models`, `computing-units`");
   });
 
   test("ship in the service's image: its Dockerfile copies the directory they are in, and nothing leaves them out", () => {
@@ -190,8 +207,11 @@ describe("skillsFor", () => {
       "texera-workflows",
       "using-models",
     ]);
-    // One that a deployment also gave a search of the literature.
-    expect(skillsFor([...chatAgentTools(), "search_pubmed"])).toEqual(skills);
+    // One that a deployment also gave a search of the literature: every skill but the one that needs the tools of
+    // the Texera MCP Server.
+    expect(skillsFor([...chatAgentTools(), "search_pubmed"])).toEqual(skills.filter(skill => skill.name !== "sharing"));
+    // And one in a deployment with that server too: all of them.
+    expect(skillsFor([...chatAgentTools(), "search_pubmed", ...TEXERA_MCP_TOOLS])).toEqual(skills);
   });
 });
 

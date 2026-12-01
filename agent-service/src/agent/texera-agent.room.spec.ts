@@ -27,7 +27,7 @@ import { env } from "../config/env";
 import type { WorkflowContent } from "../types/workflow";
 import { AgentState } from "../types/agent";
 import type { ChatMessage } from "../chat/chat-store";
-import type { Conversation } from "./conversation";
+import { ConversationMovedOn, CUT_OFF, cutOffStep, type Conversation } from "./conversation";
 import { TexeraAgent, type TurnOptions } from "./texera-agent";
 import { WorkflowSystemMetadata } from "./util/workflow-system-metadata";
 
@@ -112,13 +112,35 @@ function requestsTo(model: MockLanguageModelV4): any[][] {
   );
 }
 
-/** A conversation kept outside the agent, as a chat's is in the chat store: what it was given, in order. */
-function keptConversation(): Conversation & { kept: ChatMessage[] } {
+/**
+ * A conversation kept outside the agent, as a chat's is in the chat store: what it was given, in order, each step's
+ * messages together, and what the agent asked of it besides.
+ */
+function keptConversation(rid?: number): Conversation & {
+  kept: ChatMessage[];
+  appends: ChatMessage[][];
+  workflows: number[];
+  reads: number[];
+} {
   const kept: ChatMessage[] = [];
+  const appends: ChatMessage[][] = [];
+  const workflows: number[] = [];
+  const reads: number[] = [];
   return {
+    ...(rid !== undefined && { rid }),
     kept,
+    appends,
+    workflows,
+    reads,
     messages: async () => structuredClone(kept),
-    append: async message => void kept.push(structuredClone(message)),
+    append: async messages => {
+      const added = structuredClone(messages);
+      appends.push(added);
+      kept.push(...added);
+      return structuredClone(added);
+    },
+    setWorkflow: async workflowId => void workflows.push(workflowId),
+    recordRead: async resourceId => void reads.push(resourceId),
   };
 }
 
@@ -126,7 +148,7 @@ function keptConversation(): Conversation & { kept: ChatMessage[] } {
 function services({ refuseChanges = false } = {}) {
   const state = {
     room: contentWith("op1"),
-    asked: [] as { method: string; path: string; token: string; body?: any }[],
+    asked: [] as { method: string; path: string; token: string; body?: any; conversation?: string }[],
     /** The units each person's token lists. */
     units: { [alice.token]: [4], [bob.token]: [9] } as Record<string, number[]>,
     /** What a unit answers whoever waits for an execution. */
@@ -140,7 +162,14 @@ function services({ refuseChanges = false } = {}) {
     const headers = (init.headers ?? {}) as Record<string, string>;
     const token = (headers.Authorization ?? "").replace("Bearer ", "");
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
-    state.asked.push({ method: init.method ?? "GET", path: pathname, token, body });
+    const conversation = headers["Texera-Conversation"];
+    state.asked.push({
+      method: init.method ?? "GET",
+      path: pathname,
+      token,
+      body,
+      ...(conversation && { conversation }),
+    });
     if (pathname === `/rooms/${WORKFLOW}`) return json({ content: state.room, readonly: false });
     if (pathname === `/rooms/${WORKFLOW}/changes`) {
       if (refuseChanges) return json({ error: "This user may only look at the workflow." }, 403);
@@ -394,16 +423,22 @@ describe("an agent that several people talk to", () => {
         user:
           "Bob: Apply this model\n\n" +
           "Picked to go with this message:\n" +
-          "- model Onset-risk (owner: alice@example.com), newest version: /model/alice@example.com/Onset-risk/v1 - fitted\n" +
-          "- dataset Cohort (owner: bob@example.com)",
+          "- model Onset-risk (id 1, owner: alice@example.com), newest version: /model/alice@example.com/Onset-risk/v1 - fitted\n" +
+          "- dataset Cohort (id 2, owner: bob@example.com)",
       },
     ]);
-    // Who sent it is kept with the message, and so is the message as he wrote it, which is what the chat shows.
-    expect(conversation.kept[0]).toMatchObject({
-      message: { role: "user" },
+    // What is kept is the message as he wrote it, which is what the chat shows, with who sent it and what he picked:
+    // the model's reading of it is made from these.
+    expect(conversation.kept[0]).toEqual({
+      message: { role: "user", content: "Apply this model" },
       sender: { uid: 4, name: "Bob" },
-      shown: { text: "Apply this model", references: picked },
+      shown: { references: picked },
+      sentAt: expect.any(Number),
+      step: expect.any(String),
+      turn: expect.any(String),
     });
+    // What he picked is what the conversation read, as far as the conversation keeps that.
+    expect(conversation.reads).toEqual([1, 2]);
     expect(conversation.kept[1]).toMatchObject({ message: { role: "assistant" } });
     expect(conversation.kept[1].sender).toBeUndefined();
   });
@@ -443,9 +478,23 @@ describe("an agent that several people talk to", () => {
     const listings = requests[4]
       .flatMap(each => ("tool" in each ? each.tool : []))
       .filter(each => each.result === "get_workflow");
-    expect(listings.map(each => each.output.value.split("\n")[2])).toEqual([
-      "### Operator `op1` (CSVFileScan)",
-      "### Operator `op9` (CSVFileScan)",
+    expect(listings.map(each => each.output.value.split("\n").find((line: string) => line.startsWith("### ")))).toEqual(
+      ["### Operator `op1` (CSVFileScan)", "### Operator `op9` (CSVFileScan)"]
+    );
+    // Each listing starts with which workflow it is, by the id it is shared by.
+    expect(listings.map(each => each.output.value.split("\n")[0])).toEqual([
+      `Workflow (id ${WORKFLOW}), which this chat builds.`,
+      `Workflow (id ${WORKFLOW}), which this chat builds.`,
+    ]);
+    // A step's messages are kept together: the person's message, then each step of the answer.
+    expect(conversation.appends.map(step => step.map(each => each.message.role))).toEqual([
+      ["user"],
+      ["assistant", "tool"],
+      ["assistant", "tool"],
+      ["assistant"],
+      ["user"],
+      ["assistant", "tool"],
+      ["assistant"],
     ]);
 
     // What is kept is the list the model reads, and who sent each message is kept with it.
@@ -806,7 +855,7 @@ describe("what an agent in a chat reads of the tools it calls", () => {
 
     await agent.sendMessage("Which models are there?", "chat", alice);
 
-    const words = "1 model:\n- Onset-risk (owner: alice@example.com)\n  Who develops diabetes\n  no version yet";
+    const words = "1 model:\n- Onset-risk (id 26, owner: alice@example.com)\n  Who develops diabetes\n  no version yet";
     const card = {
       kind: "model",
       id: 26,
@@ -825,6 +874,8 @@ describe("what an agent in a chat reads of the tools it calls", () => {
     const results = conversation.kept.find(each => each.message.role === "tool")!;
     expect(results.shown).toEqual({ outputs: { "call-1": { text: words, resources: [card] } } });
     expect(JSON.stringify(results.message)).not.toContain('"id":26');
+    // Listing what there is opens none of it.
+    expect(conversation.reads).toEqual([]);
   });
 
   test("loads a skill that ships with the service, and reads its instructions from then on", async () => {
@@ -893,7 +944,7 @@ describe("an agent that takes up a conversation another agent left", () => {
     expect(agent.getDelegateConfig()?.computingUnitId).toBe(4);
   });
 
-  test("ends an answer that was cut off, and gives the calls it left without a result one", async () => {
+  test("adds nothing by taking it up, so that someone who may only read the chat can open it", async () => {
     services();
     const conversation = keptConversation();
     const cut = scripted({ tool: "delete_operator", input: { operatorId: "ghost" } }, "never said");
@@ -902,13 +953,34 @@ describe("an agent that takes up a conversation another agent left", () => {
     before.destroy();
     // As the store holds it when the service stops between a step's message and its results.
     conversation.kept.splice(2);
+    const appends = conversation.appends.length;
+
+    const { agent } = chatAgent(scripted("Shall I try again?"), { conversation });
+    await agent.resume();
+    await agent.resume();
+
+    expect(conversation.appends).toHaveLength(appends);
     expect(conversation.kept.map(each => each.message.role)).toEqual(["user", "assistant"]);
+  });
+
+  test("ends an answer that was cut off before the next message, and gives the calls it left without a result one", async () => {
+    services();
+    const conversation = keptConversation();
+    const cut = scripted({ tool: "delete_operator", input: { operatorId: "ghost" } }, "never said");
+    const before = chatAgent(cut, { conversation }).agent;
+    await before.sendMessage("Remove it", "chat", alice);
+    before.destroy();
+    conversation.kept.splice(2);
+    expect(conversation.kept.map(each => each.message.role)).toEqual(["user", "assistant"]);
+    const appends = conversation.appends.length;
 
     const model = scripted("Shall I try again?");
     const { agent } = chatAgent(model, { conversation });
     await agent.resume();
+    expect((await agent.sendMessage("Go on", "chat", alice)).response).toBe("Shall I try again?");
 
-    expect(conversation.kept.slice(2)).toMatchObject([
+    const cutOffTurn = conversation.kept[0].turn;
+    expect(conversation.kept.slice(2, 4)).toMatchObject([
       {
         message: {
           role: "tool",
@@ -923,22 +995,21 @@ describe("an agent that takes up a conversation another agent left", () => {
             },
           ],
         },
+        // The call's result is part of the step that made the call, and only the model reads it.
         step: conversation.kept[1].step,
-        turn: conversation.kept[0].turn,
+        turn: cutOffTurn,
         modelOnly: true,
       },
-      {
-        message: {
-          role: "assistant",
-          content: "This answer was cut off before it ended. Send another message to continue.",
-        },
-        turn: conversation.kept[0].turn,
-      },
+      // How the answer ended is a step of its own, the one the chat showed before anything wrote it.
+      { message: { role: "assistant", content: CUT_OFF }, step: cutOffStep(cutOffTurn), turn: cutOffTurn },
     ]);
-    // Taking it up again adds nothing more, and the next turn is answered.
-    await agent.resume();
-    expect(conversation.kept).toHaveLength(4);
-    expect((await agent.sendMessage("Go on", "chat", alice)).response).toBe("Shall I try again?");
+    // The two are added together, before the person's message, which starts a turn of its own.
+    expect(conversation.appends.slice(appends).map(step => step.map(each => each.message.role))).toEqual([
+      ["tool", "assistant"],
+      ["user"],
+      ["assistant"],
+    ]);
+    expect(conversation.kept[4].turn).not.toBe(cutOffTurn);
     expect(requestsTo(model)[0].map(each => Object.keys(each)[0])).toEqual([
       "system",
       "user",
@@ -947,9 +1018,12 @@ describe("an agent that takes up a conversation another agent left", () => {
       "assistant",
       "user",
     ]);
+    // An answer that ended is not ended again by the turn after it.
+    await agent.sendMessage("And again", "chat", alice);
+    expect(conversation.kept.filter(each => each.message.content === CUT_OFF)).toHaveLength(1);
   });
 
-  test("ends an answer that never began, so that the person is not left waiting for it", async () => {
+  test("ends an answer that never began before the next message, so that it does not read as answered by it", async () => {
     services();
     const conversation = keptConversation();
     const before = chatAgent(scripted("Hello."), { conversation }).agent;
@@ -959,28 +1033,47 @@ describe("an agent that takes up a conversation another agent left", () => {
 
     const { agent } = chatAgent(scripted("Hello again."), { conversation });
     await agent.resume();
+    expect(conversation.kept).toHaveLength(1);
+    await agent.sendMessage("Are you there?", "chat", bob);
 
     expect(conversation.kept.map(each => [each.message.role, each.turn === conversation.kept[0].turn])).toEqual([
       ["user", true],
       ["assistant", true],
+      ["user", false],
+      ["assistant", false],
     ]);
-    expect(conversation.kept[1].message.content).toBe(
-      "This answer was cut off before it ended. Send another message to continue."
-    );
+    expect(conversation.kept[1].message.content).toBe(CUT_OFF);
+    expect(conversation.kept[1].step).toBe(cutOffStep(conversation.kept[0].turn));
+  });
+
+  test("ends nothing of a conversation it keeps itself: it was there for all of it", async () => {
+    services();
+    const model = scripted("Hello.", "Hello again.");
+    const { agent } = chatAgent(model);
+
+    await agent.sendMessage("Hello", "chat", alice);
+    await agent.sendMessage("Again", "chat", alice);
+
+    expect(requestsTo(model)[1]).toEqual([
+      { system: "SYS" },
+      { user: "Alice: Hello" },
+      { assistant: ["Hello."] },
+      { user: "Alice: Again" },
+    ]);
   });
 });
 
 describe("an agent whose conversation cannot be kept for a moment", () => {
-  test("says nothing after a call whose result was not kept before the call has one, so the next turn is answered", async () => {
+  test("keeps none of a step whose messages could not be kept, says how the turn ended, and answers the next", async () => {
     services();
     const conversation = keptConversation();
-    // Where the conversation is kept fails once: as the results of the first step's call are added.
+    // Where the conversation is kept fails once: as the first step of the answer, its call and the result, is added.
     let appends = 0;
     const flaky: Conversation = {
       messages: conversation.messages,
-      append: async message => {
-        if (++appends === 3) throw new Error("the store is away");
-        await conversation.append(message);
+      append: async messages => {
+        if (++appends === 2) throw new Error("the store is away");
+        return conversation.append(messages);
       },
     };
     const model = scripted({ tool: "delete_operator", input: { operatorId: "ghost" } }, "Done.", "Here again.");
@@ -990,34 +1083,62 @@ describe("an agent whose conversation cannot be kept for a moment", () => {
 
     expect(failed.error).toBe("the store is away");
     expect(agent.getState()).toBe(AgentState.AVAILABLE);
-    // The call is given a result before the turn's end is said after it.
-    expect(conversation.kept.map(each => [each.message.role, each.modelOnly ?? false])).toEqual([
-      ["user", false],
-      ["assistant", false],
-      ["tool", true],
-      ["assistant", false],
+    // The model was asked once: the step that could not be kept ended the answer.
+    expect(requestsTo(model)).toHaveLength(1);
+    // A step's messages are kept together or not at all, so no call is left without its result: what is kept is
+    // the person's message, and how the turn ended.
+    expect(conversation.kept.map(each => [each.message.role, each.message.content])).toEqual([
+      ["user", "Remove it"],
+      ["assistant", "Error: the store is away"],
     ]);
-    expect(conversation.kept[3].message.content).toBe("Error: the store is away");
 
     expect((await agent.sendMessage("Again", "chat", alice)).response).toBe("Done.");
     expect(requestsTo(model)[1]).toEqual([
       { system: "SYS" },
       { user: "Alice: Remove it" },
-      { assistant: [{ call: "delete_operator", input: { operatorId: "ghost" } }] },
-      {
-        tool: [
-          {
-            result: "delete_operator",
-            output: {
-              type: "error-text",
-              value: "This call was not executed: the answer it was part of was cut off before it had a result.",
-            },
-          },
-        ],
-      },
       { assistant: ["Error: the store is away"] },
       { user: "Alice: Again" },
     ]);
+  });
+
+  test("stops where it is when someone else added to the conversation meanwhile, and adds nothing after theirs", async () => {
+    services();
+    const conversation = keptConversation();
+    // The second step of the answer finds that the conversation holds more than the agent knew of.
+    let appends = 0;
+    const movedOn: Conversation = {
+      messages: conversation.messages,
+      append: async messages => {
+        if (++appends === 3) throw new ConversationMovedOn();
+        return conversation.append(messages);
+      },
+    };
+    const model = scripted({ tool: "delete_operator", input: { operatorId: "ghost" } }, "Done.", "Here again.");
+    const { agent } = chatAgent(model, { conversation: movedOn });
+    const told: string[] = [];
+    agent.setStepCallback(step => told.push(step.role));
+
+    const failed = agent.sendMessage("Remove it", "chat", alice);
+
+    await expect(failed).rejects.toBeInstanceOf(ConversationMovedOn);
+    await expect(failed).rejects.toThrow("Someone else wrote in this chat while the agent was answering");
+    // What it had added stays, and nothing is added after: neither the step that came too late, nor how the turn
+    // ended. No one is told a step that is not kept.
+    expect(conversation.kept.map(each => each.message.role)).toEqual(["user", "assistant", "tool"]);
+    expect(appends).toBe(3);
+    expect(told).toEqual(["user", "agent"]);
+    // The agent is there for the next message, which first ends the answer that stopped.
+    expect(agent.getState()).toBe(AgentState.AVAILABLE);
+    expect((await agent.sendMessage("Again", "chat", alice)).response).toBe("Here again.");
+    expect(conversation.kept.map(each => each.message.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+    expect(conversation.kept[3].message.content).toBe(CUT_OFF);
   });
 
   test("adds nothing to a conversation it cannot read, and is there for the next message", async () => {
@@ -1033,13 +1154,118 @@ describe("an agent whose conversation cannot be kept for a moment", () => {
     };
     const { agent } = chatAgent(scripted("Hello."), { conversation: unread });
 
-    expect(agent.sendMessage("Hello", "chat", alice)).rejects.toThrow("the store is away");
+    await expect(agent.sendMessage("Hello", "chat", alice)).rejects.toThrow("the store is away");
     await settled();
 
     expect(conversation.kept).toEqual([]);
     expect(agent.getState()).toBe(AgentState.AVAILABLE);
     away = false;
     expect((await agent.sendMessage("Hello", "chat", alice)).response).toBe("Hello.");
+  });
+});
+
+describe("an agent whose chat is a conversation of the catalog", () => {
+  const onsetRisk = {
+    model: { mid: 26, name: "Onset-risk", description: "Who develops diabetes", repositoryName: "model-26" },
+    ownerEmail: "alice@example.com",
+  };
+
+  test("makes the workflow it starts for the conversation, which is the workflow's before the agent builds on it", async () => {
+    const state = services();
+    const conversation = keptConversation(41);
+    const model = scripted(
+      { tool: "start_workflow", input: { name: "Screening" } },
+      { tool: "get_workflow", input: {} },
+      "Started."
+    );
+    const { agent } = chatAgent(model, { workflow: false, conversation });
+
+    await agent.sendMessage("Build it", "chat", alice);
+
+    // The request that makes the workflow names the conversation it is made for, and is made as the person.
+    const made = state.asked.filter(each => each.path === "/api/workflow/create");
+    expect(made).toMatchObject([
+      { method: "POST", token: alice.token, conversation: "41", body: { name: "Screening" } },
+    ]);
+    expect(conversation.workflows).toEqual([WORKFLOW]);
+    expect(agent.getDelegateConfig()).toMatchObject({ workflowId: WORKFLOW, workflowName: "Screening" });
+    // From then on the workflow's listing starts with which workflow it is, by the id it is shared by.
+    const listing = requestsTo(model)[2].at(-1).tool[0].output.value as string;
+    expect(listing.split("\n")[0]).toBe(`Workflow Screening (id ${WORKFLOW}), which this chat builds.`);
+  });
+
+  test("names no conversation when it makes a workflow for a chat that is none of the catalog's", async () => {
+    const state = services();
+    const { agent } = chatAgent(scripted({ tool: "start_workflow", input: { name: "Screening" } }, "Started."), {
+      workflow: false,
+    });
+
+    await agent.sendMessage("Build it", "chat", alice);
+
+    const [made] = state.asked.filter(each => each.path === "/api/workflow/create");
+    expect(made.token).toBe(alice.token);
+    expect("conversation" in made).toBe(false);
+  });
+
+  test("does not build on a workflow the conversation could not be given", async () => {
+    services();
+    const conversation = keptConversation(41);
+    conversation.setWorkflow = async () => {
+      throw new Error("You need write access to the conversation Screening.");
+    };
+    const model = scripted({ tool: "start_workflow", input: { name: "Screening" } }, "I could not.");
+    const { agent } = chatAgent(model, { workflow: false, conversation });
+
+    await agent.sendMessage("Build it", "chat", alice);
+
+    expect(agent.getAllSteps()[1].toolResults?.[0]).toMatchObject({
+      output: expect.stringContaining("You need write access to the conversation Screening."),
+      isError: true,
+    });
+    expect(agent.getDelegateConfig()?.workflowId).toBeUndefined();
+  });
+
+  test("records what it opens as read by the conversation: a model it describes, each time it does", async () => {
+    const state = services();
+    state.models = [onsetRisk];
+    const conversation = keptConversation(41);
+    const model = scripted(
+      { tool: "list_resources", input: { kind: "model" } },
+      { tool: "describe_resource", input: { kind: "model", name: "Onset-risk" } },
+      { tool: "describe_resource", input: { kind: "model", name: "No-such-model" } },
+      "It reads Glucose."
+    );
+    const { agent } = chatAgent(model, { conversation });
+
+    await agent.sendMessage("What does the model read?", "chat", alice);
+
+    // Listing opens nothing, and neither does asking for one that is not there.
+    expect(conversation.reads).toEqual([26]);
+  });
+
+  test("goes on when what it read could not be recorded: the turn is answered all the same", async () => {
+    const state = services();
+    state.models = [onsetRisk];
+    const conversation = keptConversation(41);
+    let tried = 0;
+    conversation.recordRead = async () => {
+      tried++;
+      throw new Error("the catalog is away");
+    };
+    const model = scripted({ tool: "describe_resource", input: { kind: "model", name: "Onset-risk" } }, "Described.");
+    const { agent } = chatAgent(model, { conversation });
+    const picked = [{ kind: "dataset" as const, id: 2, name: "Cohort", ownerEmail: "bob@example.com" }];
+
+    const result = await agent.sendMessage("Describe it", "chat", { ...alice, references: picked });
+
+    // Once for what she picked, and once for what the agent opened.
+    expect(tried).toBe(2);
+    expect(result).toMatchObject({ response: "Described.", stopped: false });
+    expect(result.error).toBeUndefined();
+    expect(agent.getAllSteps()[1].toolResults?.[0]).toMatchObject({
+      isError: false,
+      output: { text: expect.stringContaining("- Onset-risk (id 26, owner: alice@example.com)") },
+    });
   });
 });
 

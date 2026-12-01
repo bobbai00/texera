@@ -17,8 +17,10 @@
  * under the License.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { loadOutsideTools, mcpServersOf, mostAnswerChars, type McpConnection, type McpServerConfig } from "./mcp-tools";
+import { TEXERA_MCP_TOOLS, texeraMcpServer } from "./texera-mcp";
+import { StubMcpServer, stubTool } from "../testing/stub-mcp-server";
 
 const search = {
   name: "search_pubmed",
@@ -134,5 +136,156 @@ describe("loadOutsideTools", () => {
 
     expect(Object.keys(outside.tools)).toEqual(["search_pubmed"]);
     expect(outside.serverOf).toEqual({ search_pubmed: "biomcp" });
+  });
+});
+
+describe("loadOutsideTools, of a server that offers only some of its tools", () => {
+  test("gives the agent the tools the server's setting names, and no other the server lists", async () => {
+    const all = server([search, { ...search, name: "lookup_variant" }, { ...search, name: "search_genes" }], call => ({
+      content: [{ type: "text", text: call.name }],
+    }));
+
+    const outside = await loadOutsideTools(
+      { biomcp: { url: "http://bio/mcp", only: ["search_genes", "search_pubmed", "not_listed"] } },
+      [],
+      async () => all
+    );
+
+    expect(Object.keys(outside.tools)).toEqual(["search_pubmed", "search_genes"]);
+    expect(outside.serverOf).toEqual({ search_pubmed: "biomcp", search_genes: "biomcp" });
+    // A name the setting leaves out is not taken: another server's tool of that name is offered.
+    const two = await loadOutsideTools(
+      { first: { url: "http://first/mcp", only: ["search_pubmed"] }, second: { url: "http://second/mcp" } },
+      [],
+      async () => all
+    );
+    expect(two.serverOf).toEqual({ search_pubmed: "first", lookup_variant: "second", search_genes: "second" });
+  });
+
+  test("ends its connections when it is closed, once", async () => {
+    let closed = 0;
+    const connection: McpConnection = {
+      ...server([search], () => ({ content: "x" })),
+      close: async () => {
+        closed++;
+      },
+    };
+
+    const outside = await loadOutsideTools({ biomcp: { url: "http://bio/mcp" } }, [], async () => connection);
+    await outside.close();
+    await outside.close();
+
+    expect(closed).toBe(1);
+  });
+});
+
+describe("the Texera MCP Server, as an agent connects to it", () => {
+  /** What the server lists: every tool its contract marks as one. */
+  const listed = [
+    "find_user",
+    "get_conversation_resources",
+    "get_resource",
+    "list_access",
+    "list_versions",
+    "search_resources",
+    "share_resource",
+    "unshare_resource",
+  ];
+  const stubs: StubMcpServer[] = [];
+  const stub = (...more: ConstructorParameters<typeof StubMcpServer>) => {
+    const made = new StubMcpServer(...more);
+    stubs.push(made);
+    return made;
+  };
+  afterEach(() => {
+    for (const each of stubs.splice(0)) each.stop();
+  });
+
+  test("offers its six tools, and neither search_resources nor get_resource, which the agent's own tools cover", async () => {
+    const texera = stub(listed.map(name => stubTool(name)));
+
+    const outside = await loadOutsideTools({
+      texera: texeraMcpServer(texera.url, () => ({ Authorization: "Bearer alice" })),
+    });
+
+    expect(Object.keys(outside.tools).sort()).toEqual([...TEXERA_MCP_TOOLS].sort());
+    expect(Object.keys(outside.tools)).not.toContain("search_resources");
+    expect(Object.keys(outside.tools)).not.toContain("get_resource");
+    expect(TEXERA_MCP_TOOLS).toEqual([
+      "list_versions",
+      "list_access",
+      "share_resource",
+      "unshare_resource",
+      "find_user",
+      "get_conversation_resources",
+    ]);
+    expect(outside.tools.find_user.description).toBe("What find_user does.");
+    await outside.close();
+  });
+
+  test("sends each request with what it is to carry at that moment: the token changes from one call to the next", async () => {
+    const texera = stub(
+      listed.map(name => stubTool(name)),
+      call => ({ text: `shared by ${call.authorization}` })
+    );
+    let carried: Record<string, string> = { Authorization: "Bearer alice", "Texera-Conversation": "41" };
+
+    const outside = await loadOutsideTools({ texera: texeraMcpServer(texera.url, () => carried) });
+    // The tools were listed with what a request carried then: the server lists nothing for a request without a token.
+    expect(texera.listedBy).toEqual(["Bearer alice"]);
+
+    const shared = { kind: "conversations", rid: 41, uid: 4, privilege: "READ" };
+    expect(await run(outside.tools.share_resource, shared)).toBe("shared by Bearer alice");
+    carried = { Authorization: "Bearer bob", "Texera-Conversation": "41" };
+    expect(await run(outside.tools.list_access, { kind: "conversations", rid: 41 })).toBe("shared by Bearer bob");
+    carried = { Authorization: "Bearer bob" };
+    await run(outside.tools.find_user, { email: "carol@example.com" });
+
+    expect(texera.calls).toEqual([
+      { name: "share_resource", arguments: shared, authorization: "Bearer alice", conversation: "41" },
+      {
+        name: "list_access",
+        arguments: { kind: "conversations", rid: 41 },
+        authorization: "Bearer bob",
+        conversation: "41",
+      },
+      { name: "find_user", arguments: { email: "carol@example.com" }, authorization: "Bearer bob" },
+    ]);
+    await outside.close();
+  });
+
+  test("tells a call the server refuses as the tool's error, in the server's words", async () => {
+    const texera = stub([stubTool("share_resource")], () => ({
+      text: "You need write access to the conversation Screening. (403, forbidden)",
+      isError: true,
+    }));
+
+    const outside = await loadOutsideTools({
+      texera: texeraMcpServer(texera.url, () => ({ Authorization: "Bearer bob" })),
+    });
+
+    expect(
+      await run(outside.tools.share_resource, { kind: "conversations", rid: 41, uid: 9, privilege: "WRITE" })
+    ).toBe("[ERROR] You need write access to the conversation Screening. (403, forbidden)");
+    await outside.close();
+  });
+
+  test("is left out, as a server that cannot be reached is, when a request carries no token", async () => {
+    const texera = stub(listed.map(name => stubTool(name)));
+
+    const outside = await loadOutsideTools({ texera: texeraMcpServer(texera.url, () => ({})) });
+
+    expect(outside.tools).toEqual({});
+    expect(outside.unreachable).toEqual(["texera"]);
+    expect(texera.refused).toContain(401);
+  });
+
+  test("is reached with fixed headers too, as a server from outside is", async () => {
+    const other = stub([stubTool("search_pubmed")], call => ({ text: `asked with ${call.authorization}` }));
+
+    const outside = await loadOutsideTools({ biomcp: { url: other.url, headers: { Authorization: "Bearer key" } } });
+
+    expect(await run(outside.tools.search_pubmed, { query: "x" })).toBe("asked with Bearer key");
+    await outside.close();
   });
 });

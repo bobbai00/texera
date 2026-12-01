@@ -65,15 +65,20 @@ export function endedWith(finishReason: string): string {
  * that it reads as one name and not as the start of someone else's message.
  */
 export function messageFrom(name: string, content: string, references: ResourceReference[] = []): string {
-  const lines = [`${name.replace(/\s+/g, " ").trim()}: ${content}`];
-  if (references.length > 0) {
-    lines.push("", "Picked to go with this message:");
-    for (const reference of references) {
-      lines.push(
-        `- ${reference.kind} ${reference.name} (owner: ${reference.ownerEmail})` +
-          (reference.path ? `, newest version: ${reference.path}` : "")
-      );
-    }
-  }
-  return lines.join("\n");
+  const said = `${name.replace(/\s+/g, " ").trim()}: ${content}`;
+  const withIt = picked(references);
+  return withIt ? `${said}\n\n${withIt}` : said;
+}
+
+/** What a person picked to go with a message, as the model reads it. Nothing when they picked nothing. */
+export function picked(references: ResourceReference[] = []): string | undefined {
+  if (references.length === 0) return undefined;
+  return [
+    "Picked to go with this message:",
+    ...references.map(
+      reference =>
+        `- ${reference.kind} ${reference.name} (id ${reference.id}, owner: ${reference.ownerEmail})` +
+        (reference.path ? `, newest version: ${reference.path}` : "")
+    ),
+  ].join("\n");
 }

@@ -17,10 +17,10 @@
  * under the License.
  */
 
-// The chats with the agent: what the agent service and the app say to each other about them. A chat without a
-// workflow is its creator's alone; a chat of a workflow is for everyone who may open the workflow. The agent answers
-// each message in the name of the person who wrote it. The app's copy of these shapes is
-// frontend-react/src/features/agent/protocol.ts.
+// The chats with the agent: what the agent service and the app say to each other about them, over a chat's socket.
+// A chat is a conversation of the Resource Catalog Service: the app starts, lists, names, shares and ends chats there,
+// and who may read a chat or write in it is the catalog's to say. The agent answers each message in the name of the
+// person who wrote it. The app's copy of these shapes is frontend-react/src/features/agent/protocol.ts.
 
 import type { AgentState } from "./agent";
 
@@ -63,13 +63,19 @@ export interface ChatStep {
   toolResults?: { toolCallId: string; output: unknown; isError?: boolean }[];
 }
 
-/** A chat, as a list of chats shows it. */
+/** What a person may do with a chat: read it, also write in it, or, as its owner, also end it. */
+export type ChatAccess = "READ" | "WRITE" | "OWN";
+
+/** A chat, as whoever has it open is told it. */
 export interface ChatInfo {
-  id: string;
+  /** The chat's id: the rid of its conversation in the catalog. */
+  id: number;
   /** The workflow the chat builds: none for a chat started on the start page, until its agent starts one. */
   workflowId?: number;
+  /** The conversation's name. */
   title: string;
   modelType: string;
+  /** The conversation's owner. */
   createdBy: ChatAuthor;
   createdAt: number;
   state: AgentState;
@@ -77,16 +83,36 @@ export interface ChatInfo {
   turnOf?: ChatAuthor;
   /** The computing unit the agent executes on, once one is chosen. */
   computingUnitId?: number;
+  /** What the person who is told this may do with the chat. With READ they watch; they may not send a message. */
+  accessLevel: ChatAccess;
 }
 
-/** What the service tells everyone who has a chat open. */
+/**
+ * What the service tells someone who has a chat open.
+ *
+ *   snapshot  the whole chat: when the socket opens, and again whenever the chat holds what the page was not told
+ *             step by step, as after someone else wrote in it while the agent was answering. Its steps replace what
+ *             the page has. Where the chat stops in the middle of an answer that is not under way, the steps end
+ *             with one that says the answer was cut off.
+ *   step      one step, as it is kept: a step that was told before is told again, by its id, once it is known to be
+ *             the answer's last.
+ *   chat      the chat again, when something of it changed: the answer under way, its name, its workflow, the unit
+ *             it executes on, or what the person told may do with it.
+ *   error     what was refused or failed, in words. One that ends the socket is followed by its close: with code
+ *             1008 when the person was refused, as one who may not read the chat, and with 1011 when the chat could
+ *             not be opened for another reason, as while the catalog cannot be reached.
+ */
 export type ChatEvent =
   | { type: "snapshot"; chat: ChatInfo; steps: ChatStep[] }
   | { type: "step"; step: ChatStep }
   | { type: "chat"; chat: ChatInfo }
   | { type: "error"; message: string };
 
-/** What someone who has a chat open asks of it. */
+/**
+ * What someone who has a chat open asks of it: to answer a message of theirs, or to stop the answer under way. Both
+ * are for those who may write in the chat, which the catalog is asked each time, in their name: someone who may only
+ * read is told so in an `error`, and stays.
+ */
 export type ChatCommand =
   | {
       type: "prompt";

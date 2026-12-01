@@ -52,6 +52,11 @@ export interface ResourceToolContext {
    * when the change is refused there, having undone it in the copy.
    */
   commitChange?: () => Promise<void>;
+  /**
+   * Told when the agent opens a dataset or a model, by its id, for whoever keeps what a chat read. It is to fail
+   * nothing: what it cannot record, it leaves unrecorded.
+   */
+  onRead?: (resourceId: number) => Promise<void>;
 }
 
 const defaultBytes = 4000;
@@ -71,7 +76,7 @@ function referenceOf({ repositoryName: _repositoryName, ...reference }: ListedRe
 function line(resource: ListedResource): string {
   const made = [resource.framework, resource.format].filter(Boolean).join(", ");
   return (
-    `- ${resource.name}${made ? ` [${made}]` : ""} (owner: ${resource.ownerEmail})` +
+    `- ${resource.name}${made ? ` [${made}]` : ""} (id ${resource.id}, owner: ${resource.ownerEmail})` +
     (resource.description ? `\n  ${resource.description}` : "") +
     (resource.path ? `\n  newest version: ${resource.path}` : "\n  no version yet")
   );
@@ -171,6 +176,7 @@ export function createResourceTools(context: ResourceToolContext) {
           const token = tokenOr();
           const resource = await find(token, kind, name, ownerEmail);
           if (typeof resource === "string") return createErrorResult(resource);
+          await context.onRead?.(resource.id);
           const versions = await listVersions(token, kind, resource.id);
           const newest = versions.at(0);
           const lines = [line(resource)];
@@ -218,6 +224,7 @@ export function createResourceTools(context: ResourceToolContext) {
           }
           const resource = await find(token, prefix, name, ownerEmail);
           if (typeof resource === "string") return createErrorResult(resource);
+          await context.onRead?.(resource.id);
           const versions = await listVersions(token, prefix, resource.id);
           const named = versions.find(each => each.name === version);
           if (!named) {

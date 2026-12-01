@@ -75,14 +75,27 @@ export async function persistWorkflow(
   return data;
 }
 
-/** Makes a new workflow of the user's, with this name and content, as the apps do: through the Dashboard Service. */
-export async function createWorkflow(token: string, name: string, content: WorkflowContent): Promise<Workflow> {
+/**
+ * Makes a new workflow of the user's, with this name and content, as the apps do: through the Dashboard Service.
+ *
+ * @param conversation the rid of the conversation the workflow is made for, when it is made for one: the request
+ *                     then says so, and the workflow is recorded as made in that conversation
+ */
+export async function createWorkflow(
+  token: string,
+  name: string,
+  content: WorkflowContent,
+  conversation?: number
+): Promise<Workflow> {
   const config = getBackendConfig();
   const url = `${config.apiEndpoint}/api/${WORKFLOW_BASE_URL}/create`;
 
   const response = await fetch(url, {
     method: "POST",
-    headers: createAuthHeaders(token),
+    headers: {
+      ...createAuthHeaders(token),
+      ...(conversation !== undefined && { "Texera-Conversation": String(conversation) }),
+    },
     body: JSON.stringify({ name, description: "", content: JSON.stringify(content) }),
   });
 

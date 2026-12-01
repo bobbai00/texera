@@ -18,7 +18,7 @@
  */
 
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { persistWorkflow, retrieveWorkflow, type Workflow } from "./workflow-api";
+import { createWorkflow, persistWorkflow, retrieveWorkflow, type Workflow } from "./workflow-api";
 import type { WorkflowContent } from "../types/workflow";
 
 const TOKEN = "tok-123";
@@ -145,6 +145,54 @@ describe("retrieveWorkflow", () => {
 
     await expect(retrieveWorkflow(TOKEN, 5)).rejects.toThrow(
       /Failed to retrieve workflow: 404 Not Found - no such workflow/
+    );
+  });
+});
+
+describe("createWorkflow", () => {
+  afterEach(() => {
+    mock.restore();
+  });
+
+  /** The Dashboard Service answers a new workflow as a dashboard lists it, with the workflow itself inside. */
+  const created = () => new Response(JSON.stringify({ workflow: storedWorkflow({ wid: 9, name: "Screening" }) }));
+
+  test("POSTs a new workflow of the caller's, and gives it back with its content parsed", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(created());
+
+    const workflow = await createWorkflow(TOKEN, "Screening", content);
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/api\/workflow\/create$/);
+    expect(init.method).toBe("POST");
+    // Made for no conversation, the request names none.
+    expect(init.headers).toEqual({ Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" });
+    expect(JSON.parse(init.body as string)).toEqual({
+      name: "Screening",
+      description: "",
+      content: JSON.stringify(content),
+    });
+    expect(workflow).toMatchObject({ wid: 9, name: "Screening", content });
+  });
+
+  test("names the conversation the workflow is made for, so that it is recorded as made in that chat", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(created());
+
+    await createWorkflow(TOKEN, "Screening", content, 41);
+
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).toEqual({
+      Authorization: `Bearer ${TOKEN}`,
+      "Content-Type": "application/json",
+      "Texera-Conversation": "41",
+    });
+  });
+
+  test("reports the status and the server's message when the workflow is refused", async () => {
+    spyOn(globalThis, "fetch").mockResolvedValue(new Response("no", { status: 403, statusText: "Forbidden" }));
+
+    await expect(createWorkflow(TOKEN, "Screening", content, 41)).rejects.toThrow(
+      /Failed to create workflow: 403 Forbidden - no/
     );
   });
 });

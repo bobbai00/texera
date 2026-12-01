@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { endedWith, messageFrom, unexecutedToolCallsMessage } from "./context-utils";
+import { endedWith, messageFrom, picked, unexecutedToolCallsMessage } from "./context-utils";
 
 describe("unexecutedToolCallsMessage", () => {
   const calls = [
@@ -85,7 +85,7 @@ describe("messageFrom", () => {
     expect(messageFrom(" Alice\nBob:  hello ", "Hi")).toBe("Alice Bob: hello: Hi");
   });
 
-  test("says what they picked to go with it, each with its owner and, where it has one, its newest version", () => {
+  test("says what they picked to go with it, each with its id, its owner and, where it has one, its newest version", () => {
     expect(
       messageFrom("Alice Liddell", "Apply this model to this dataset", [
         {
@@ -100,8 +100,18 @@ describe("messageFrom", () => {
     ).toBe(
       "Alice Liddell: Apply this model to this dataset\n\n" +
         "Picked to go with this message:\n" +
-        "- model Onset-risk (owner: alice@example.com), newest version: /model/alice@example.com/Onset-risk/v1 - fitted\n" +
-        "- dataset Cohort (owner: bob@example.com)"
+        "- model Onset-risk (id 1, owner: alice@example.com), newest version: /model/alice@example.com/Onset-risk/v1 - fitted\n" +
+        "- dataset Cohort (id 2, owner: bob@example.com)"
     );
+  });
+});
+
+describe("picked", () => {
+  test("is what a person picked, as the model reads it, and nothing when they picked nothing", () => {
+    expect(picked([{ kind: "dataset", id: 2, name: "Cohort", ownerEmail: "bob@example.com" }])).toBe(
+      "Picked to go with this message:\n- dataset Cohort (id 2, owner: bob@example.com)"
+    );
+    expect(picked([])).toBeUndefined();
+    expect(picked()).toBeUndefined();
   });
 });

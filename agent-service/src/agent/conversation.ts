@@ -25,16 +25,71 @@
 // (chat/chat-store.ts): an agent made anew for the chat, as after a restart, goes on from the same list. An agent
 // that is given none keeps one in memory for as long as it lives.
 
+import type { ModelMessage } from "ai";
 import type { ChatMessage } from "../chat/chat-store";
 import { TOOL_NAME_CREATE_COMPUTING_UNIT, TOOL_NAME_USE_COMPUTING_UNIT } from "./tools/conversation-tools";
+import { messageFrom, picked } from "./util/context-utils";
 
 export interface Conversation {
-  /** The messages so far, first to last: what the model reads. */
+  /**
+   * The rid of the conversation, where it is one of the catalog's, as a chat is: what a request that is made for
+   * the conversation names, so that what it makes is recorded as made in the chat.
+   */
+  readonly rid?: number;
+  /** The messages so far, first to last. */
   messages(): Promise<ChatMessage[]>;
-  /** Adds a message after the last. */
-  append(message: ChatMessage): Promise<void>;
+  /**
+   * Adds messages after the last, all of them or none: a step's messages are added together. It fails with
+   * ConversationMovedOn when someone else added to the conversation meanwhile.
+   *
+   * @returns the messages as they are kept: where they are kept says who sent a person's
+   */
+  append(messages: ChatMessage[]): Promise<ChatMessage[]>;
   /** The conversation builds this workflow from here on: one of a chat that started without a workflow. */
   setWorkflow?(workflowId: number): Promise<void>;
+  /** Records that the conversation read a dataset or a model, by its id. */
+  recordRead?(resourceId: number): Promise<void>;
+}
+
+/**
+ * Someone else added to the conversation while the agent was answering. Nothing more of the answer is added, so
+ * that two writers never interleave: the answer fails with this, and what it had added so far stays where it is.
+ */
+export class ConversationMovedOn extends Error {
+  constructor() {
+    super(
+      "Someone else wrote in this chat while the agent was answering, so the answer stops here. " +
+        "Read what was added, and send your message again."
+    );
+  }
+}
+
+/** What ends an answer that was cut off, as when the service stopped under it. */
+export const CUT_OFF = "This answer was cut off before it ended. Send another message to continue.";
+
+/** The step that ends a turn that was cut off: the same wherever it is said, shown or kept. */
+export const cutOffStep = (turn: string): string => `${turn}-cut-off`;
+
+/**
+ * A kept message as the model reads it. A person's message is read under the name of whoever sent it, with what
+ * they picked to go with it, so that the model can tell who is speaking in a chat several people write in. Every
+ * other message is read as it is kept.
+ */
+export function asRead({ message, sender, shown }: ChatMessage): ModelMessage {
+  if (message.role !== "user" || !sender) return message;
+  if (typeof message.content === "string") {
+    return { ...message, content: messageFrom(sender.name, message.content, shown?.references) };
+  }
+  // A message in parts keeps its parts, between its sender's name and what they picked.
+  const references = picked(shown?.references);
+  return {
+    ...message,
+    content: [
+      { type: "text", text: `${messageFrom(sender.name, "").trimEnd()}` },
+      ...message.content,
+      ...(references ? [{ type: "text" as const, text: references }] : []),
+    ],
+  };
 }
 
 /**
@@ -53,8 +108,9 @@ export class OwnConversation implements Conversation {
     return this.kept.filter(message => on.has(message.step));
   }
 
-  async append(message: ChatMessage): Promise<void> {
-    this.kept.push(message);
+  async append(messages: ChatMessage[]): Promise<ChatMessage[]> {
+    this.kept.push(...messages);
+    return messages;
   }
 
   clear(): void {
