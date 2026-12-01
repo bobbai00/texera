@@ -146,6 +146,19 @@ lazy val ConfigService = (project in file("config-service"))
       "com.fasterxml.jackson.module" %% "jackson-module-scala" % jacksonVersion
     )
   )
+// Answers the unified resource API (api/): the shared fields, versions and access list of every
+// kind, the access check, and conversations with their messages. Its JAX-RS interfaces and
+// models are generated from the contract into resource-catalog-service/src/gen.
+lazy val ResourceCatalogService = (project in file("resource-catalog-service"))
+  .dependsOn(Auth, Config, DAO, Resource, Observability)
+  .dependsOn(DAO % "test->test") // reuse MockTexeraDB embedded Postgres in tests
+  .settings(commonModuleSettings)
+  .settings(
+    dependencyOverrides ++= Seq(
+      // override it as io.dropwizard 4 require 2.16.1 or higher
+      "com.fasterxml.jackson.module" %% "jackson-module-scala" % jacksonVersion
+    )
+  )
 lazy val AccessControlService = (project in file("access-control-service"))
   .dependsOn(Auth, Config, DAO, Resource, Observability)
   .settings(commonModuleSettings)
@@ -356,6 +369,7 @@ lazy val TexeraProject = (project in file("."))
     AccessControlService,
     ComputingUnitManagingService,
     ConfigService,
+    ResourceCatalogService,
     FileService,
     WorkflowCompilingService,
     WorkflowExecutionService,
