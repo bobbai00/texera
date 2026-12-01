@@ -108,7 +108,7 @@ export type ChatCommand =
 /** The name the agent goes by, in a chat as among the people in the workflow's room while it works there. */
 export const agentName = "Texera Agent";
 
-/** The tools of the agent whose calls the chat shows as more than a line. */
-export const askTool = "askUser";
-export const listTool = "listResources";
-export const keepTool = "keepAsDataset";
+/** The tools of the agent whose calls the chat shows as more than a line, by the names the service gives them. */
+export const askTool = "ask_user";
+export const listTool = "list_resources";
+export const keepTool = "keep_as_dataset";

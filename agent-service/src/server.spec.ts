@@ -252,6 +252,43 @@ describe(`PATCH ${API}/agents/:id/settings`, () => {
   });
 });
 
+describe("what the service no longer has: a list of allowed operator types", () => {
+  // The agent finds every operator type with its own tools, so no list of allowed types is kept, and none is
+  // served. A client that still sends one, or asks for the types, is answered so.
+  test("takes a setting that names allowed types without keeping it, and applies the settings it has", async () => {
+    const created = await readJson<{ id: string }>(
+      await createAgent({ settings: { maxSteps: 9, allowedOperatorTypes: ["CSVFileScan"] } })
+    );
+
+    const res = await patchJson(`${API}/agents/${created.id}/settings`, {
+      maxSteps: 7,
+      allowedOperatorTypes: ["CSVFileScan"],
+    });
+
+    expect(res.status).toBe(200);
+    const settings = await readJson<Record<string, unknown>>(res);
+    expect(settings.maxSteps).toBe(7);
+    expect("allowedOperatorTypes" in settings).toBe(false);
+    const info = await readJson<{ settings: Record<string, unknown> }>(await getJson(`${API}/agents/${created.id}`));
+    expect("allowedOperatorTypes" in info.settings).toBe(false);
+  });
+
+  test("has no route that lists the operator types: that is the agent's list_operator_types tool", async () => {
+    const created = await readJson<{ id: string }>(await createAgent());
+
+    expect((await getJson(`${API}/agents/${created.id}/operator-types`)).ok).toBe(false);
+    const { tools } = await readJson<{ tools: { name: string; enabled: boolean }[] }>(
+      await getJson(`${API}/agents/${created.id}/system-info`)
+    );
+    expect(tools.map(tool => [tool.name, tool.enabled])).toEqual(
+      expect.arrayContaining([
+        ["list_operator_types", true],
+        ["get_operator_schema", true],
+      ])
+    );
+  });
+});
+
 describe("agent creation edge cases", () => {
   test("rejects an empty modelType", async () => {
     // The body schema accepts any string, so the handler's own guard runs.
@@ -308,12 +345,6 @@ describe("agent read routes", () => {
   test("GET /:id/system-info responds", async () => {
     const res = await getJson(`${API}/agents/${id}/system-info`);
     expect(res.status).toBe(200);
-  });
-
-  test("GET /:id/operator-types returns a list", async () => {
-    const res = await getJson(`${API}/agents/${id}/operator-types`);
-    expect(res.status).toBe(200);
-    expect(Array.isArray(await readJson(res))).toBe(true);
   });
 
   test("POST /:id/steps-by-operators returns steps", async () => {

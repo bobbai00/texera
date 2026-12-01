@@ -34,6 +34,18 @@ const log = createLogger("McpTools");
 /** How long a call to a server may take: a search of the literature is not quick. */
 const callTimeoutMs = 120_000;
 
+/**
+ * How much of what a server's tool answers the agent reads. An answer stays in the conversation as it is from then
+ * on, and is sent again with every later request to the model, so one of any length is cut where it is made.
+ */
+export const mostAnswerChars = 8000;
+
+function upToTheMost(text: string): string {
+  return text.length > mostAnswerChars
+    ? `${text.slice(0, mostAnswerChars)}\n… (cut here: the answer was longer. Ask for less at a time.)`
+    : text;
+}
+
 export interface McpServerConfig {
   /** Where the server takes MCP over streamable HTTP. */
   url: string;
@@ -130,7 +142,7 @@ export async function loadOutsideTools(
                 name: listed.name,
                 arguments: (input ?? {}) as Record<string, unknown>,
               });
-              const text = textOf(answer.content);
+              const text = upToTheMost(textOf(answer.content));
               return answer.isError ? createErrorResult(text) : text;
             } catch (error) {
               return createErrorResult(error instanceof Error ? error.message : String(error));

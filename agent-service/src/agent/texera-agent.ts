@@ -17,14 +17,14 @@
  * under the License.
  */
 
-import { generateText, type ModelMessage, type LanguageModel, stepCountIs } from "ai";
+import { ToolLoopAgent, type ModelMessage, type LanguageModel } from "ai";
 import { Subscription } from "rxjs";
 import { debounceTime } from "rxjs/operators";
 import { WorkflowState } from "./workflow-state";
 import { WorkflowSystemMetadata } from "./util/workflow-system-metadata";
 import { WorkflowResultState } from "./workflow-result-state";
-import { formatOperatorResult } from "./tools/result-formatting";
 import type { AgentSettings, ReActStep, TokenUsage, UserInfo } from "../types/agent";
+import type { OperatorExecutionSummary } from "../types/execution";
 import {
   AgentState as AgentStateEnum,
   DEFAULT_AGENT_SETTINGS,
@@ -32,6 +32,7 @@ import {
   INITIAL_STEP_ID,
 } from "../types/agent";
 import { buildSystemPrompt } from "./prompts";
+import { skillsFor, type Skill } from "./skills";
 import {
   createAddOperatorTool,
   createModifyOperatorTool,
@@ -47,10 +48,33 @@ import {
   TOOL_NAME_EXECUTE_OPERATOR,
   type ExecutionConfig,
 } from "./tools/workflow-execution-tools";
-import { assembleContext, informingTools } from "./util/context-utils";
+import {
+  createGetOperatorResultTool,
+  createGetWorkflowTool,
+  TOOL_NAME_GET_OPERATOR_RESULT,
+  TOOL_NAME_GET_WORKFLOW,
+  type WorkflowReadContext,
+} from "./tools/workflow-read-tools";
+import {
+  createGetOperatorSchemaTool,
+  createListOperatorTypesTool,
+  TOOL_NAME_GET_OPERATOR_SCHEMA,
+  TOOL_NAME_LIST_OPERATOR_TYPES,
+} from "./tools/operator-tools";
+import { createAskUserTool, createLoadSkillTool, TOOL_NAME_ASK_USER, TOOL_NAME_LOAD_SKILL } from "./tools/loop-tools";
+import {
+  createConversationTools,
+  TOOL_NAME_CREATE_COMPUTING_UNIT,
+  TOOL_NAME_LIST_COMPUTING_UNITS,
+  TOOL_NAME_START_WORKFLOW,
+  TOOL_NAME_USE_COMPUTING_UNIT,
+} from "./tools/conversation-tools";
+import { createResourceTools } from "./tools/resource-tools";
+import { endedWith, messageFrom, unexecutedToolCallsMessage } from "./util/context-utils";
+import { callsWithoutResult, OwnConversation, turnCutOffIn, unitsChosenIn, type Conversation } from "./conversation";
 import { outsideTools } from "../mcp/mcp-tools";
 import { env } from "../config/env";
-import { compileWorkflowAsync, type WorkflowCompilationResponse } from "../api/compile-api";
+import { compileWorkflowAsync } from "../api/compile-api";
 import { createLogger } from "../logger";
 import type { Logger } from "pino";
 import { createErrorResult, isErrorResult } from "./tools/tools-utility";
@@ -58,20 +82,38 @@ import { changeRoom, readRoom, roomsInUse, tellPresence } from "../api/room-api"
 import { listComputingUnits, warehouseFor } from "../api/resource-api";
 import { createWorkflow } from "../api/workflow-api";
 import type { WorkflowContent } from "../types/workflow";
-import { createConversationTools } from "./tools/conversation-tools";
-import { createResourceTools } from "./tools/resource-tools";
 import type { ResourceReference } from "../types/chat";
+import type { ChatMessage } from "../chat/chat-store";
 
 const PERSIST_DEBOUNCE_MS = 500;
 
+/**
+ * The tools `settings.disabledTools` cannot switch off: nothing else shows the model the workflow, a result, an
+ * operator type, or how to do a task.
+ */
+const ALWAYS_ENABLED_TOOLS: ReadonlySet<string> = new Set([
+  TOOL_NAME_LOAD_SKILL,
+  TOOL_NAME_GET_WORKFLOW,
+  TOOL_NAME_GET_OPERATOR_RESULT,
+  TOOL_NAME_LIST_OPERATOR_TYPES,
+  TOOL_NAME_GET_OPERATOR_SCHEMA,
+]);
+
 /** What an agent that chooses its computing unit is told when it executes before it has chosen one. */
 const NO_COMPUTING_UNIT =
-  "No computing unit is chosen for this chat's executions. Call listComputingUnits, then choose one with " +
-  "useComputingUnit, or make one with createComputingUnit.";
+  `No computing unit is chosen for this chat's executions. Call ${TOOL_NAME_LIST_COMPUTING_UNITS}, then choose one ` +
+  `with ${TOOL_NAME_USE_COMPUTING_UNIT}, or make one with ${TOOL_NAME_CREATE_COMPUTING_UNIT}.`;
 
 /** What an agent in a chat is told when it changes or executes a workflow before the chat has one. */
-const NO_WORKFLOW =
-  "This chat has no workflow yet. Call start_workflow with a short name for it first, then add its operators.";
+const NO_WORKFLOW = `This chat has no workflow yet. Call ${TOOL_NAME_START_WORKFLOW} with a short name for it first, then add its operators.`;
+
+/** What it is told when it reads the workflow before the chat has one: reading fails nothing. */
+const NO_WORKFLOW_TO_READ =
+  "This chat has no workflow yet, so there is nothing to read. Start one with " +
+  `${TOOL_NAME_START_WORKFLOW} when the person asks you to build something.`;
+
+/** What ends an answer that the agent before this one did not end, as when the service stopped under it. */
+const CUT_OFF = "This answer was cut off before it ended. Send another message to continue.";
 
 /** The tools that change the workflow, whose changes are made in its room where a deployment edits in rooms. */
 const WORKFLOW_CHANGING_TOOLS = new Set([TOOL_NAME_ADD_OPERATOR, TOOL_NAME_MODIFY_OPERATOR, TOOL_NAME_DELETE_OPERATOR]);
@@ -105,6 +147,12 @@ export interface TexeraAgentConfig {
    * it may then ask the user to choose, and choose the computing unit it executes on.
    */
   conversational?: boolean;
+  /**
+   * Where the agent's conversation is kept, as a chat's is in the chat store: the agent then keeps none of it, and
+   * one made anew for the same conversation goes on from where the last one stopped. Without it the conversation
+   * is kept in memory for as long as the agent lives.
+   */
+  conversation?: Conversation;
 }
 
 /** Who a turn is for, when several people talk to one agent: the person whose message it answers. */
@@ -124,16 +172,35 @@ export interface AgentMessageResult {
   error?: string;
 }
 
-type ReActStepCallback = (step: ReActStep) => void;
+/** A message a step adds to the conversation, before it is given the step it is part of. */
+type StepMessage = Pick<ChatMessage, "message" | "sender" | "shown" | "modelOnly">;
+
+/** What is told of a step once it is recorded: the step, and the messages it added to the conversation. */
+type ReActStepCallback = (step: ReActStep, messages: ChatMessage[]) => void;
+
+/**
+ * What the agent says when the step limit ends a turn. Such a turn stops on a tool call, with no
+ * closing answer from the model, so without this the chat would only go quiet.
+ */
+function stepLimitNotice(maxSteps: number): string {
+  const limit = maxSteps === 1 ? "1 step" : `${maxSteps} steps`;
+  return (
+    `I stopped because I reached the limit of ${limit} for one message, so the task may be unfinished. ` +
+    "Send another message to continue, or raise the limit in the agent's settings."
+  );
+}
 
 /**
  * A single Texera agent instance.
  *
- * Owns the conversation (ReAct step tree with HEAD tracking), the
- * workflow being edited (`WorkflowState`), cached operator execution results
- * (`WorkflowResultState`), and the tool surface exposed to the LLM. Each call
- * to `sendMessage` drives one multi-step generation via the Vercel AI SDK,
- * streaming step updates to subscribed clients.
+ * Owns the workflow being edited (`WorkflowState`), cached operator execution results
+ * (`WorkflowResultState`), the ReAct step tree with HEAD tracking, and the tool surface exposed to
+ * the LLM. Each call to `sendMessage` drives one multi-step turn of the AI SDK's `ToolLoopAgent`
+ * over the conversation, streaming step updates to subscribed clients.
+ *
+ * The conversation is what the model reads, after the system prompt and nothing else: the AI SDK's
+ * own messages, in the order they were sent, never rewritten (`Conversation`). The agent adds to it
+ * and holds none of it.
  */
 export class TexeraAgent {
   readonly agentId: string;
@@ -162,12 +229,27 @@ export class TexeraAgent {
   private roomBase: WorkflowContent | undefined;
   /** The computing unit each person's turns execute on, by their id, in a chat several people write in. */
   private readonly unitOf = new Map<number, number>();
+  /** The computing unit chosen last in the chat, by anyone. */
+  private lastUnit: number | undefined;
   /** The tools the agent has from outside Texera, by name: those of the MCP servers the deployment names. */
   private outside: Record<string, any> = {};
+  /** The skills the agent has: those of use with the tools it has. */
+  private skills: Skill[] = [];
   private systemPrompt: string;
   private settings: AgentSettings;
 
   private reActStepsByMessageId: Map<string, ReActStep[]> = new Map();
+
+  /** The conversation: the list of messages the model reads. */
+  private readonly conversation: Conversation;
+  /** The conversation the agent keeps itself, when it is given none to keep it in. */
+  private readonly ownConversation?: OwnConversation;
+
+  /**
+   * The id the agent step now being generated will take. A step is recorded when it ends, but an
+   * add or modify call executes its operator before that, and the result is filed under this step.
+   */
+  private stepInProgress: string | undefined = undefined;
 
   private currentMessageId: string | undefined = undefined;
 
@@ -177,7 +259,7 @@ export class TexeraAgent {
 
   private messageCounter = 0;
 
-  private tools: Record<string, any>;
+  private tools: Record<string, any> = {};
 
   private abortController: AbortController | null = null;
 
@@ -200,6 +282,8 @@ export class TexeraAgent {
     this.workflowState = new WorkflowState();
     this.metadataStore = WorkflowSystemMetadata.getInstance();
     this.workflowResultState = new WorkflowResultState(() => this.getAncestorPath());
+    this.conversation =
+      config.conversation ?? (this.ownConversation = new OwnConversation(() => this.getAncestorPath()));
 
     const initialStep: ReActStep = {
       id: INITIAL_STEP_ID,
@@ -219,7 +303,7 @@ export class TexeraAgent {
       systemPrompt: this.systemPrompt,
     };
 
-    this.tools = this.createTools();
+    this.resetTools();
   }
 
   async initialize(): Promise<void> {
@@ -227,46 +311,31 @@ export class TexeraAgent {
       if (!this.metadataStore.isInitialized()) {
         await this.metadataStore.initializeFromBackend();
       }
-
-      // An agent in a chat also has the tools of the servers the deployment names, such as a search of the
-      // literature: what they answer is what the agent learned, so it is kept whole in what it reads at each step.
-      if (this.conversational) {
-        this.outside = (await outsideTools(env.AGENT_MCP_SERVERS, Object.keys(this.createTools()))).tools;
-        for (const name of Object.keys(this.outside)) informingTools.add(name);
-      }
-
-      this.rebuildSystemPrompt();
-
-      this.tools = this.createTools();
-      this.log.info({ operatorCount: this.metadataStore.getOperatorCount() }, "agent initialized");
     } catch (error) {
       this.log.error({ err: error }, "failed to initialize metadata");
     }
-  }
 
-  private rebuildSystemPrompt(): void {
-    this.systemPrompt = buildSystemPrompt(this.metadataStore, this.settings.allowedOperatorTypes, {
+    // An agent in a chat also has the tools of the servers the deployment names, such as a search of the
+    // literature.
+    if (this.conversational) {
+      try {
+        this.outside = (await outsideTools(env.AGENT_MCP_SERVERS, Object.keys(this.createTools()))).tools;
+      } catch (error) {
+        this.log.error({ err: error }, "failed to load the tools from outside");
+      }
+    }
+
+    // The prompt names no operator type, so it is the same whether or not the operator types could be read: an
+    // agent that could not read them still has its rules and its skills.
+    this.resetTools();
+    this.systemPrompt = buildSystemPrompt({
+      skills: this.skills,
       conversational: this.conversational,
       outsideTools: Object.keys(this.outside),
     });
     this.settings.systemPrompt = this.systemPrompt;
-  }
 
-  /**
-   * What holds now besides the dataflow, for an agent in a chat: whether the chat has a workflow yet, and whether it
-   * has chosen where it executes.
-   */
-  private situation(): string[] {
-    if (!this.conversational) return [];
-    const { workflowId, workflowName, computingUnitId } = this.delegateConfig ?? {};
-    return [
-      workflowId === undefined
-        ? "This chat has no workflow yet. When the person asks you to build one, call start_workflow first."
-        : `This chat builds the workflow with id ${workflowId}${workflowName ? `, ${workflowName}` : ""}.`,
-      computingUnitId === undefined
-        ? "No computing unit is chosen for this chat's executions yet."
-        : `This chat's executions run on the computing unit with id ${computingUnitId}.`,
-    ];
+    this.log.info({ operatorCount: this.metadataStore.getOperatorCount() }, "agent initialized");
   }
 
   /**
@@ -302,6 +371,24 @@ export class TexeraAgent {
     const { token, workflowId } = this.room!;
     this.workflowState.setWorkflowContent(await changeRoom(token, workflowId, this.roomBase, changed));
     this.roomBase = this.workflowState.getWorkflowContent();
+  }
+
+  /**
+   * Makes in the workflow's room what a tool call just changed, before the call answers, and shows the people there
+   * where the agent is at work. A change the room refuses, as one by a user who may only look at the workflow, is
+   * undone here and thrown, for the tool to tell the model in place of its own word that the change was made.
+   * Nothing to do where the workflow is not edited in a room: it is then saved as it changes.
+   */
+  private async commitChange(operatorIds: string[] = []): Promise<void> {
+    if (!this.inRoom) return;
+    try {
+      await this.writeToRoom();
+    } catch (error) {
+      this.log.warn({ err: error }, "failed to change the workflow in its room");
+      if (this.roomBase) this.workflowState.setWorkflowContent(this.roomBase);
+      throw error;
+    }
+    if (operatorIds.length > 0) void this.showInRoom(operatorIds);
   }
 
   /** Shows the people in the room where the agent is at work: on the operators it just added or changed. */
@@ -351,6 +438,9 @@ export class TexeraAgent {
     }
 
     const getExecutionConfig = this.delegateConfig ? () => this.buildExecutionConfig()! : undefined;
+    // An agent that chooses its computing unit executes nothing before it has chosen one.
+    const noUnit = () =>
+      this.conversational && this.delegateConfig?.computingUnitId === undefined ? NO_COMPUTING_UNIT : undefined;
 
     const context: ToolContext = {
       metadataStore: this.metadataStore,
@@ -360,9 +450,49 @@ export class TexeraAgent {
         toolTimeoutMs: this.settings.toolTimeoutMs,
         executionTimeoutMs: this.settings.executionTimeoutMs,
       },
+      // An add or modify call changes the workflow, so the result of executing the changed operator
+      // holds from the step that made the call on, not from the head that step started at.
+      executeOperator: getExecutionConfig
+        ? async (operatorId, options) => {
+            // The change stands, and its result says why no execution follows it, and what to do first.
+            const why = noUnit();
+            if (why !== undefined) return `Not executed. ${why}`;
+            return await executeOperatorAndFormat(this.workflowState, getExecutionConfig(), operatorId, {
+              ...options,
+              onResult: (opId, operatorInfo) => {
+                this.recordResult(opId, this.stepInProgress ?? this.head, operatorInfo);
+              },
+            });
+          }
+        : undefined,
+      commitChange: operatorIds => this.commitChange(operatorIds),
+    };
+
+    // Nothing writes the workflow into the conversation: the model sees it whole only through
+    // get_workflow, and reads a kept result again through get_operator_result.
+    const readContext: WorkflowReadContext = {
+      workflowState: this.workflowState,
+      compileWorkflow: async () =>
+        await compileWorkflowAsync(
+          this.workflowState.toLogicalPlan(),
+          this.delegateConfig?.userToken ?? this.userToken
+        ),
+      getResult: operatorId => {
+        const entry = this.workflowResultState.get(operatorId);
+        if (!entry) return undefined;
+        const outdated =
+          entry.fingerprint !== undefined && entry.fingerprint !== this.workflowState.executionFingerprint(operatorId);
+        return { summary: entry.operatorInfo, outdated };
+      },
+      getResultCharLimit: () => this.settings.maxOperatorResultCharLimit,
     };
 
     const tools: Record<string, any> = {
+      [TOOL_NAME_LOAD_SKILL]: createLoadSkillTool(() => this.skills),
+      [TOOL_NAME_GET_WORKFLOW]: createGetWorkflowTool(readContext),
+      [TOOL_NAME_GET_OPERATOR_RESULT]: createGetOperatorResultTool(readContext),
+      [TOOL_NAME_LIST_OPERATOR_TYPES]: createListOperatorTypesTool(this.metadataStore),
+      [TOOL_NAME_GET_OPERATOR_SCHEMA]: createGetOperatorSchemaTool(this.metadataStore),
       [TOOL_NAME_DELETE_OPERATOR]: createDeleteOperatorTool(this.workflowState, context),
       [TOOL_NAME_ADD_OPERATOR]: createAddOperatorTool(this.workflowState, operatorSchemas, context),
       [TOOL_NAME_MODIFY_OPERATOR]: createModifyOperatorTool(this.workflowState, context),
@@ -373,7 +503,7 @@ export class TexeraAgent {
         this.workflowState,
         getExecutionConfig,
         (opId, operatorInfo) => {
-          this.workflowResultState.set(opId, this.head, operatorInfo);
+          this.recordResult(opId, this.head, operatorInfo);
         }
       );
     }
@@ -381,30 +511,37 @@ export class TexeraAgent {
     // What the agent finds and asks beyond the workflow, in a chat that shows it: the user's datasets and models,
     // the computing units, the workflow it starts, and a question with its choices.
     if (this.conversational) {
-      // A tool that cannot be used yet is refused with what to do about it: one that changes or executes the
-      // workflow while the chat has none, and an execution before the agent has chosen where it runs. The tools stay
-      // the same from the first step on, as what the model is given is kept for its next request.
-      const refusedWhile = (name: string, problem: () => string | undefined) => {
+      // A tool that cannot be used yet answers with what to do about it: one that needs the workflow while the chat
+      // has none, and an execution before the agent has chosen where it executes. The model learns what holds from
+      // these answers, as nothing else tells it. The tools stay the same from the first step on, as what the model
+      // is given is kept for its next request.
+      const answeredWhile = (name: string, problem: () => string | undefined, say: (why: string) => string) => {
         const original = tools[name];
         if (!original) return;
         tools[name] = {
           ...original,
           execute: (args: unknown, options: unknown) => {
             const why = problem();
-            return why === undefined ? original.execute(args, options) : createErrorResult(why);
+            return why === undefined ? original.execute(args, options) : say(why);
           },
         };
       };
-      const noWorkflow = () => (this.delegateConfig?.workflowId === undefined ? NO_WORKFLOW : undefined);
-      for (const name of WORKFLOW_CHANGING_TOOLS) refusedWhile(name, noWorkflow);
-      refusedWhile(
-        TOOL_NAME_EXECUTE_OPERATOR,
-        () => noWorkflow() ?? (this.delegateConfig?.computingUnitId === undefined ? NO_COMPUTING_UNIT : undefined)
-      );
+      const hasNoWorkflow = () => this.delegateConfig?.workflowId === undefined;
+      const noWorkflow = () => (hasNoWorkflow() ? NO_WORKFLOW : undefined);
+      for (const name of WORKFLOW_CHANGING_TOOLS) answeredWhile(name, noWorkflow, createErrorResult);
+      answeredWhile(TOOL_NAME_EXECUTE_OPERATOR, () => noWorkflow() ?? noUnit(), createErrorResult);
+      // Reading a workflow that is not there fails nothing: the answer says there is none yet.
+      for (const name of [TOOL_NAME_GET_WORKFLOW, TOOL_NAME_GET_OPERATOR_RESULT]) {
+        answeredWhile(
+          name,
+          () => (hasNoWorkflow() ? NO_WORKFLOW_TO_READ : undefined),
+          why => why
+        );
+      }
       const token = () => this.delegateConfig?.userToken ?? this.userToken;
       Object.assign(
         tools,
-        createResourceTools({ token, workflowState: this.workflowState }),
+        createResourceTools({ token, workflowState: this.workflowState, commitChange: () => this.commitChange() }),
         createConversationTools({
           token,
           computingUnitId: () => this.delegateConfig?.computingUnitId,
@@ -415,6 +552,7 @@ export class TexeraAgent {
           },
           startWorkflow: name => this.startWorkflow(name),
         }),
+        { [TOOL_NAME_ASK_USER]: createAskUserTool() },
         this.outside
       );
     }
@@ -422,9 +560,24 @@ export class TexeraAgent {
     return tools;
   }
 
-  /** The tools the model may call: every tool except those in `settings.disabledTools`. */
+  /** Makes the agent's tools anew, as after its settings changed, and takes the skills that are of use with them. */
+  private resetTools(): void {
+    this.tools = this.createTools();
+    this.skills = skillsFor(Object.keys(this.tools));
+  }
+
+  /** Files an execution's result with what it depended on, so a later change marks it outdated. */
+  private recordResult(operatorId: string, stepId: string, operatorInfo: OperatorExecutionSummary): void {
+    this.workflowResultState.set(operatorId, stepId, operatorInfo, this.workflowState.executionFingerprint(operatorId));
+  }
+
+  /** Whether the model may call a tool: every tool except those in `settings.disabledTools`. */
+  private isToolEnabled(name: string): boolean {
+    return ALWAYS_ENABLED_TOOLS.has(name) || !this.settings.disabledTools.has(name);
+  }
+
   private getEnabledTools(): Record<string, any> {
-    return Object.fromEntries(Object.entries(this.tools).filter(([name]) => !this.settings.disabledTools.has(name)));
+    return Object.fromEntries(Object.entries(this.tools).filter(([name]) => this.isToolEnabled(name)));
   }
 
   getState(): AgentStateEnum {
@@ -435,12 +588,13 @@ export class TexeraAgent {
     return this.workflowState;
   }
 
-  getMetadataStore(): WorkflowSystemMetadata {
-    return this.metadataStore;
-  }
-
   getHead(): string {
     return this.head;
+  }
+
+  /** The turn the agent is answering, by its id: the one every step of the answer names. None while it answers none. */
+  getTurnInProgress(): string | undefined {
+    return this.currentMessageId;
   }
 
   getAncestorPath(stepId?: string): string[] {
@@ -498,7 +652,8 @@ export class TexeraAgent {
     return `step-${this.agentId}-${++this.stepCounter}-${Date.now()}`;
   }
 
-  private addStep(step: ReActStep): void {
+  /** Takes a step among the agent's steps, and tells of it. */
+  private addStep(step: ReActStep, messages: ChatMessage[] = []): void {
     let steps = this.reActStepsByMessageId.get(step.messageId);
     if (!steps) {
       steps = [];
@@ -507,8 +662,49 @@ export class TexeraAgent {
     steps.push(step);
     this.stepsById.set(step.id, step);
     if (this.stepCallback) {
-      this.stepCallback(step);
+      this.stepCallback(step, messages);
     }
+  }
+
+  /**
+   * Records a step: the messages it adds to the conversation are kept first, each as part of the step and of its
+   * turn, and then the step is told. So what anyone is told of a step is in the conversation already.
+   */
+  private async record(step: ReActStep, messages: StepMessage[]): Promise<void> {
+    const kept: ChatMessage[] = messages.map(each => ({
+      ...each,
+      sentAt: step.timestamp,
+      step: step.id,
+      turn: step.messageId,
+    }));
+    for (const message of kept) await this.conversation.append(message);
+    this.addStep(step, kept);
+  }
+
+  /** What the model reads: the conversation's messages, as they are kept. */
+  private async readConversation(): Promise<ModelMessage[]> {
+    return (await this.conversation.messages()).map(each => each.message);
+  }
+
+  /**
+   * Gives a result to the calls of a step that was cut off between its message and its results, as when the service
+   * stopped there: the model is asked nothing while a call has none.
+   */
+  private async settleCutOffCalls(): Promise<void> {
+    const cutOff = callsWithoutResult(await this.conversation.messages());
+    if (!cutOff) return;
+    const message = unexecutedToolCallsMessage(
+      cutOff.calls,
+      new Set<string>(),
+      "the answer it was part of was cut off before it had a result."
+    )!;
+    await this.conversation.append({
+      message,
+      sentAt: Date.now(),
+      step: cutOff.step,
+      turn: cutOff.turn,
+      modelOnly: true,
+    });
   }
 
   getSystemInfo(): {
@@ -518,7 +714,7 @@ export class TexeraAgent {
     const toolsInfo = Object.entries(this.tools).map(([name, toolDef]) => {
       const description = toolDef.description || "";
       const inputSchema = toolDef.parameters || {};
-      const enabled = !this.settings.disabledTools.has(name);
+      const enabled = this.isToolEnabled(name);
 
       return {
         name,
@@ -546,10 +742,7 @@ export class TexeraAgent {
     executionTimeoutMs?: number;
     disabledTools?: Set<string>;
     maxSteps?: number;
-    allowedOperatorTypes?: string[];
   }): void {
-    let promptNeedsRebuild = false;
-
     if (updates.maxOperatorResultCharLimit !== undefined) {
       this.settings.maxOperatorResultCharLimit = updates.maxOperatorResultCharLimit;
     }
@@ -571,16 +764,8 @@ export class TexeraAgent {
     if (updates.maxSteps !== undefined) {
       this.settings.maxSteps = Math.max(1, Math.trunc(updates.maxSteps));
     }
-    if (updates.allowedOperatorTypes !== undefined) {
-      this.settings.allowedOperatorTypes = updates.allowedOperatorTypes;
-      promptNeedsRebuild = true;
-    }
 
-    if (promptNeedsRebuild) {
-      this.rebuildSystemPrompt();
-    }
-
-    this.tools = this.createTools();
+    this.resetTools();
     this.log.info(
       {
         maxOperatorResultCharLimit: this.settings.maxOperatorResultCharLimit,
@@ -615,6 +800,11 @@ export class TexeraAgent {
       const { retrieveWorkflow } = await import("../api/workflow-api");
       const workflow = await retrieveWorkflow(this.delegateConfig.userToken, this.delegateConfig.workflowId);
       this.workflowState.setWorkflowContent(workflow.content);
+      // The workflow's own name is the one the agent saves it under, where the agent was not told it: an agent
+      // made anew for a chat is told only which workflow the chat builds.
+      if (this.delegateConfig.workflowName === undefined && workflow.name) {
+        this.delegateConfig = { ...this.delegateConfig, workflowName: workflow.name };
+      }
       this.log.debug({ workflowId: this.delegateConfig.workflowId }, "refreshed workflow from backend");
     } catch (error) {
       this.log.warn({ err: error }, "failed to refresh workflow from backend");
@@ -623,8 +813,9 @@ export class TexeraAgent {
 
   setDelegateConfig(config: DelegateConfig): void {
     this.delegateConfig = config;
+    if (config.computingUnitId !== undefined) this.lastUnit = config.computingUnitId;
 
-    this.tools = this.createTools();
+    this.resetTools();
 
     this.setupWorkflowChangeHandlers();
   }
@@ -640,6 +831,8 @@ export class TexeraAgent {
     if (config.workflowId !== undefined)
       throw new Error(`This agent builds the workflow ${config.workflowId} already.`);
     const workflow = await createWorkflow(config.userToken, name, this.workflowState.getWorkflowContent());
+    // The conversation is the workflow's from here on, wherever it is kept, before the agent builds on it.
+    await this.conversation.setWorkflow?.(workflow.wid);
     this.delegateConfig = { ...config, workflowId: workflow.wid, workflowName: workflow.name };
     this.setupWorkflowChangeHandlers();
     // The room holds the new workflow as the Dashboard Service saved it: the agent's next change is made from it.
@@ -666,18 +859,45 @@ export class TexeraAgent {
       return;
     }
     this.delegateConfig = { ...this.delegateConfig, computingUnitId };
+    if (computingUnitId === undefined) return;
+    this.lastUnit = computingUnitId;
     // It is the choice of whoever the agent works for now: their next turns execute there too.
     const uid = this.delegateConfig.userInfo?.uid;
-    if (uid !== undefined && computingUnitId !== undefined) this.unitOf.set(uid, computingUnitId);
+    if (uid !== undefined) this.unitOf.set(uid, computingUnitId);
   }
 
   /**
-   * The unit a person's turn executes on: the one chosen in a turn of theirs, or else the one the chat executed on
-   * last, if they may execute on it too, as on a unit that is shared with them. None when they have yet to choose:
+   * Takes up the conversation that an agent before this one had, as after a restart. Where each person's turns
+   * execute is what the conversation's messages say was chosen. An answer the earlier agent did not end, as when
+   * the service stopped under it, ends here, with a step that says so: the person is not left waiting for it.
+   */
+  async resume(): Promise<void> {
+    const messages = await this.conversation.messages();
+    const { byUser, last } = unitsChosenIn(messages);
+    for (const [uid, computingUnitId] of byUser) this.unitOf.set(uid, computingUnitId);
+    if (last !== undefined) {
+      this.lastUnit = last;
+      if (this.delegateConfig) this.delegateConfig = { ...this.delegateConfig, computingUnitId: last };
+    }
+
+    const turn = turnCutOffIn(messages);
+    if (turn === undefined) return;
+    await this.settleCutOffCalls();
+    await this.conversation.append({
+      message: { role: "assistant", content: CUT_OFF },
+      sentAt: Date.now(),
+      step: this.generateStepId(),
+      turn,
+    });
+  }
+
+  /**
+   * The unit a person's turn executes on: the one chosen in a turn of theirs, or else the one chosen last in the
+   * chat, if they may execute on it too, as on a unit that is shared with them. None when they have yet to choose:
    * a unit is its owner's, so one person's choice is not another's.
    */
   private async unitFor({ token, author }: TurnOptions): Promise<number | undefined> {
-    const candidate = this.unitOf.get(author.uid) ?? this.delegateConfig?.computingUnitId;
+    const candidate = this.unitOf.get(author.uid) ?? this.lastUnit;
     if (candidate === undefined) return undefined;
     try {
       const units = await listComputingUnits(token);
@@ -737,36 +957,36 @@ export class TexeraAgent {
   ): Promise<AgentMessageResult> {
     const messageId = `msg-${this.agentId}-${++this.messageCounter}-${Date.now()}`;
     let stepIndex = 0;
+    // Ends the turn with a step that says how it ended: at the step limit, stopped, or failed.
+    const addClosingStep = async (content: string): Promise<void> => {
+      stepIndex++;
+      const step: ReActStep = {
+        id: this.generateStepId(),
+        parentId: this.head,
+        messageId,
+        stepId: stepIndex,
+        timestamp: Date.now(),
+        role: "agent",
+        content,
+        isBegin: false,
+        isEnd: true,
+      };
+      // Nothing is said after a call that has no result, as of a step whose results could not be kept.
+      await this.settleCutOffCalls();
+      // The next turn reads how this one ended, as the chat shows it.
+      await this.record(step, [{ message: { role: "assistant", content } }]);
+      this.head = step.id;
+    };
 
-    // The agent is busy from here on: whoever asks its state meanwhile is told so. Whatever fails after this, the
-    // end of the turn makes it available again.
-    this.state = AgentStateEnum.GENERATING;
-    this.abortController = new AbortController();
-    this.currentMessageId = messageId;
-
-    try {
-      // The turn is for whoever wrote the message: everything it does, it does in their name.
-      if (turn && this.delegateConfig) {
-        const computingUnitId = this.conversational ? await this.unitFor(turn) : this.delegateConfig.computingUnitId;
-        this.delegateConfig = { ...this.delegateConfig, userToken: turn.token, userInfo: turn.author, computingUnitId };
-        if (this.modelFor) this.model = this.modelFor(turn.token);
-      }
-      // Where each user's executions keep their results in a warehouse of theirs and their page named none, the
-      // agent executes into their first one.
-      if (this.conversational && this.delegateConfig && this.delegateConfig.warehouseId === undefined) {
-        const warehouseId = await warehouseFor(this.delegateConfig.userToken).catch(() => undefined);
-        this.delegateConfig = { ...this.delegateConfig, warehouseId };
-      }
-
-      await this.refreshWorkflowFromBackend();
-      void this.showInRoom();
-
-      let beforeStepContent = this.workflowState.getWorkflowContent();
-
+    // The person's message, as the first step of the turn. In a chat that several people write in, the model reads
+    // each message under its writer's name, with what they picked to go with it. Who sent it is kept with the
+    // message, and so is the message as they wrote it, which is what the chat shows under their name.
+    let userStepId: string | undefined;
+    const addUserStep = async (): Promise<void> => {
+      const workflowContent = this.workflowState.getWorkflowContent();
       const estimatedInputTokens = Math.ceil(userMessage.length / 4);
-      const userStepId = this.generateStepId();
-      const userStep: ReActStep = {
-        id: userStepId,
+      const step: ReActStep = {
+        id: this.generateStepId(),
         parentId: this.head,
         messageId,
         stepId: 0,
@@ -778,270 +998,261 @@ export class TexeraAgent {
         messageSource,
         ...(turn && { author: turn.author }),
         ...(turn?.references?.length && { references: turn.references }),
-        beforeWorkflowContent: beforeStepContent,
-        afterWorkflowContent: beforeStepContent,
+        beforeWorkflowContent: workflowContent,
+        afterWorkflowContent: workflowContent,
         usage: {
           inputTokens: estimatedInputTokens,
           outputTokens: 0,
           totalTokens: estimatedInputTokens,
         },
       };
-      this.addStep(userStep);
-      this.head = userStepId;
-
-      let isFirstStep = true;
-      let lastPreparedMessages: ModelMessage[] | undefined;
-
-      // Pass only the current user turn; prepareStep rebuilds full context each step
-      // (historical interactions + DAG + this message).
-      const currentUserMessage: ModelMessage[] = [{ role: "user", content: userMessage }];
-      const result = await generateText({
-        model: this.model,
-        system: this.systemPrompt,
-        messages: currentUserMessage,
-        tools: this.getEnabledTools(),
-        temperature: 0.2,
-        stopWhen: stepCountIs(this.settings.maxSteps),
-        prepareStep: async () => {
-          // Each step starts from what the room holds: someone may have changed the workflow since the last one.
-          if (this.inRoom) {
-            try {
-              await this.readFromRoom();
-            } catch (error) {
-              this.log.warn({ err: error }, "failed to read the workflow from its room");
+      await this.record(step, [
+        turn
+          ? {
+              message: { role: "user", content: messageFrom(turn.author.name, userMessage, turn.references) },
+              sender: { uid: turn.author.uid, name: turn.author.name },
+              shown: { text: userMessage, ...(turn.references?.length && { references: turn.references }) },
             }
-          }
-          let compilationResult: WorkflowCompilationResponse | null = null;
-          if (this.workflowState.getAllOperators().length > 0) {
-            try {
-              const logicalPlan = this.workflowState.toLogicalPlan();
-              compilationResult = await compileWorkflowAsync(
-                logicalPlan,
-                this.delegateConfig?.userToken ?? this.userToken
-              );
-            } catch (e: any) {
-              this.log.warn({ err: e?.message || e }, "compilation failed; proceeding without schemas");
-            }
-          }
+          : { message: { role: "user", content: userMessage } },
+      ]);
+      this.head = userStepId = step.id;
+    };
 
-          const visibleSteps = this.getVisibleReActSteps();
-          const processed = assembleContext(
-            visibleSteps,
-            this.workflowState,
-            this.getFormattedResultsForDAG(),
-            false,
-            compilationResult,
-            this.situation()
-          );
-          lastPreparedMessages = processed;
-          return { messages: processed };
-        },
-        abortSignal: this.abortController?.signal,
-        // reasoning_effort is configured per-model in litellm-config.yaml via extra_body
-        // to bypass LiteLLM's param validation — do not pass it here.
-        providerOptions: {
-          openai: { parallelToolCalls: false },
-          anthropic: { disableParallelToolUse: true },
-          mistral: { parallelToolCalls: false },
-        },
-        onStepFinish: async ({ text, toolCalls, content, usage }) => {
-          stepIndex++;
+    // The agent is busy from here on: whoever asks its state meanwhile is told so. Whatever fails after this, the
+    // end of the turn makes it available again.
+    this.state = AgentStateEnum.GENERATING;
+    this.abortController = new AbortController();
+    this.currentMessageId = messageId;
 
-          const formattedToolCalls = toolCalls?.map(tc => ({
-            toolName: tc.toolName,
-            toolCallId: tc.toolCallId,
-            input: tc.input,
-          }));
+    try {
+      // Before anything is added to the conversation. A turn that cannot do this adds nothing, and fails.
+      await this.settleCutOffCalls();
 
-          const formattedToolResults = content
-            .filter(part => part.type === "tool-result" || part.type === "tool-error")
-            .map(part => ({
-              toolCallId: part.toolCallId,
-              output:
-                part.type === "tool-error"
-                  ? part.error instanceof Error
-                    ? part.error.message
-                    : String(part.error)
-                  : part.output,
-              isError: part.type === "tool-error" || isErrorResult(part.output),
-            }));
-          const toolResultsByCallId = new Map(formattedToolResults.map(result => [result.toolCallId, result]));
-
-          // What the step changed is made in the room before anyone is told of the step. A change the room refuses,
-          // as one by a user who may only look at the workflow, is undone here, and the model is told so in place
-          // of the tool's own word that it was made.
-          let roomProblem: string | undefined;
-          if (this.inRoom) {
-            try {
-              await this.writeToRoom();
-            } catch (error) {
-              roomProblem = error instanceof Error ? error.message : String(error);
-              this.log.warn({ err: error }, "failed to change the workflow in its room");
-              if (this.roomBase) this.workflowState.setWorkflowContent(this.roomBase);
-              for (const call of toolCalls ?? []) {
-                const result = toolResultsByCallId.get(call.toolCallId);
-                if (result && !result.isError && WORKFLOW_CHANGING_TOOLS.has(call.toolName)) {
-                  result.output = createErrorResult(`The workflow was not changed: ${roomProblem}`);
-                  result.isError = true;
-                }
-              }
-            }
-          }
-
-          const afterStepContent = this.workflowState.getWorkflowContent();
-
-          const agentStepId = this.generateStepId();
-          const agentStep: ReActStep = {
-            id: agentStepId,
-            parentId: this.head,
-            messageId,
-            stepId: stepIndex,
-            timestamp: Date.now(),
-            role: "agent",
-            content: text || "",
-            isBegin: isFirstStep,
-            isEnd: false,
-            toolCalls: formattedToolCalls,
-            toolResults: formattedToolResults,
-            usage: usage
-              ? {
-                  inputTokens: usage.inputTokens,
-                  outputTokens: usage.outputTokens,
-                  totalTokens: usage.totalTokens,
-                }
-              : undefined,
-            inputMessages: lastPreparedMessages,
-            beforeWorkflowContent: beforeStepContent,
-            afterWorkflowContent: afterStepContent,
+      try {
+        // The turn is for whoever wrote the message: everything it does, it does in their name.
+        if (turn && this.delegateConfig) {
+          const computingUnitId = this.conversational ? await this.unitFor(turn) : this.delegateConfig.computingUnitId;
+          this.delegateConfig = {
+            ...this.delegateConfig,
+            userToken: turn.token,
+            userInfo: turn.author,
+            computingUnitId,
           };
-          lastPreparedMessages = undefined;
-          this.addStep(agentStep);
-          this.head = agentStepId;
+          if (this.modelFor) this.model = this.modelFor(turn.token);
+        }
+        // Where each user's executions keep their results in a warehouse of theirs and their page named none, the
+        // agent executes into their first one.
+        if (this.conversational && this.delegateConfig && this.delegateConfig.warehouseId === undefined) {
+          const warehouseId = await warehouseFor(this.delegateConfig.userToken).catch(() => undefined);
+          this.delegateConfig = { ...this.delegateConfig, warehouseId };
+        }
 
-          const touched = this.getOperatorIdsFromStep(agentStep);
-          const touchedIds = [...touched.added, ...touched.modified];
-          if (touchedIds.length > 0) void this.showInRoom(touchedIds);
+        await this.refreshWorkflowFromBackend();
+        void this.showInRoom();
 
-          const execConfig = this.buildExecutionConfig();
-          // An agent that chooses its computing unit executes nothing before it has chosen one.
-          const unitChosen = !this.conversational || execConfig?.computingUnitId !== undefined;
-          if (execConfig && toolCalls && !roomProblem && unitChosen) {
-            const EXECUTE_AFTER_TOOLS = new Set([TOOL_NAME_ADD_OPERATOR, TOOL_NAME_MODIFY_OPERATOR]);
+        let beforeStepContent = this.workflowState.getWorkflowContent();
+        await addUserStep();
 
-            for (const tc of toolCalls) {
-              const tr = toolResultsByCallId.get(tc.toolCallId);
-              if (!EXECUTE_AFTER_TOOLS.has(tc.toolName)) continue;
-              if (!tr || tr.isError) continue;
+        // The limit for this turn: one saved while the turn is in flight applies from the next
+        // message on.
+        const maxSteps = this.settings.maxSteps;
+        // Whether the limit is what ended the turn. The AI SDK asks `stopWhen` only after a step
+        // whose tool calls were executed, when the loop would otherwise go on, so its answer says
+        // so exactly. The last step's finish reason does not: it is the provider's word, and the
+        // SDK goes on after a tool call that a provider reported as a plain "stop".
+        let stoppedAtStepLimit = false;
+        // What failed at the end of a step, as keeping its messages. The SDK does not let what it calls at a step's
+        // end fail the turn, and would go on with a step that was not kept: so the failure is taken out of there,
+        // ends the loop, and fails the turn.
+        let stepFailure: { error: unknown } | undefined;
 
-              const operatorId = (tc.input as any)?.operatorId;
-              if (!operatorId) continue;
+        let isFirstStep = true;
+        let lastPreparedMessages: ModelMessage[] | undefined;
 
+        const loop = new ToolLoopAgent({
+          model: this.model,
+          instructions: this.systemPrompt,
+          tools: this.getEnabledTools(),
+          temperature: 0.2,
+          // The tools change one workflow, the agent's copy of it and its room: one call at a time.
+          toolCallConcurrency: 1,
+          stopWhen: ({ steps }) => {
+            if (stepFailure) return true;
+            stoppedAtStepLimit = steps.length >= maxSteps;
+            return stoppedAtStepLimit;
+          },
+          // Each step reads the SDK's own messages unchanged: the previous step's input and response.
+          // So every model call begins with the previous call's input, and a provider's prompt cache
+          // can reuse it. The model reads the workflow and its results through the read tools.
+          prepareStep: async ({ messages }) => {
+            // Each step starts from what the room holds: someone may have changed the workflow since the last one.
+            if (this.inRoom) {
               try {
-                await executeOperatorAndFormat(this.workflowState, execConfig, operatorId, {
-                  abortSignal: this.abortController?.signal,
-                  onResult: (opId, operatorInfo) => {
-                    this.workflowResultState.set(opId, this.head, operatorInfo);
-                  },
-                });
-              } catch (e: any) {
-                this.log.warn({ operatorId, err: e?.message || e }, "post-step execution failed");
+                await this.readFromRoom();
+              } catch (error) {
+                this.log.warn({ err: error }, "failed to read the workflow from its room");
               }
             }
+            this.stepInProgress = this.generateStepId();
+            lastPreparedMessages = messages;
+            return undefined;
+          },
+          // reasoning_effort is configured per-model in litellm-config.yaml via extra_body
+          // to bypass LiteLLM's param validation — do not pass it here.
+          providerOptions: {
+            openai: { parallelToolCalls: false },
+            anthropic: { disableParallelToolUse: true },
+            mistral: { parallelToolCalls: false },
+          },
+        });
+
+        const result = await loop.generate({
+          // The conversation as it is kept, with the message just added to it.
+          messages: await this.readConversation(),
+          abortSignal: this.abortController?.signal,
+          onStepEnd: async ({ text, toolCalls, content, usage, response, finishReason }) => {
+            try {
+              stepIndex++;
+
+              const formattedToolCalls = toolCalls?.map(tc => ({
+                toolName: tc.toolName,
+                toolCallId: tc.toolCallId,
+                input: tc.input,
+              }));
+
+              const formattedToolResults = content
+                .filter(part => part.type === "tool-result" || part.type === "tool-error")
+                .map(part => ({
+                  toolCallId: part.toolCallId,
+                  output:
+                    part.type === "tool-error"
+                      ? part.error instanceof Error
+                        ? part.error.message
+                        : String(part.error)
+                      : part.output,
+                  isError: part.type === "tool-error" || isErrorResult(part.output),
+                }));
+              const toolResultsByCallId = new Map(formattedToolResults.map(result => [result.toolCallId, result]));
+
+              const afterStepContent = this.workflowState.getWorkflowContent();
+
+              const agentStepId = this.stepInProgress ?? this.generateStepId();
+              this.stepInProgress = undefined;
+              const agentStep: ReActStep = {
+                id: agentStepId,
+                parentId: this.head,
+                messageId,
+                stepId: stepIndex,
+                timestamp: Date.now(),
+                role: "agent",
+                content: text || "",
+                isBegin: isFirstStep,
+                isEnd: false,
+                toolCalls: formattedToolCalls,
+                toolResults: formattedToolResults,
+                usage: usage
+                  ? {
+                      inputTokens: usage.inputTokens,
+                      outputTokens: usage.outputTokens,
+                      totalTokens: usage.totalTokens,
+                    }
+                  : undefined,
+                inputMessages: lastPreparedMessages,
+                beforeWorkflowContent: beforeStepContent,
+                afterWorkflowContent: afterStepContent,
+              };
+              lastPreparedMessages = undefined;
+
+              // What a tool answered besides its words, such as the datasets a search found, is what the chat draws
+              // from. The model reads the words alone, so the rest is kept beside the message of the results.
+              const drawnFrom = Object.fromEntries(
+                formattedToolResults
+                  .filter(result => typeof result.output === "object" && result.output !== null)
+                  .map(result => [result.toolCallId, result.output])
+              );
+              const messages: StepMessage[] = response.messages.map(message => ({
+                message,
+                ...(message.role === "tool" && Object.keys(drawnFrom).length > 0 && { shown: { outputs: drawnFrom } }),
+              }));
+              const unexecuted = unexecutedToolCallsMessage(toolCalls, toolResultsByCallId, endedWith(finishReason));
+              if (unexecuted) messages.push({ message: unexecuted, modelOnly: true });
+              await this.record(agentStep, messages);
+              this.head = agentStepId;
+
+              beforeStepContent = afterStepContent;
+              isFirstStep = false;
+            } catch (error) {
+              stepFailure ??= { error };
+            }
+          },
+        });
+
+        // A step that could not be kept ended the loop, and fails the turn with what failed it.
+        if (stepFailure) throw stepFailure.error;
+
+        // A stop that lands on the last allowed step lets `loop.generate` return normally, since the
+        // stop condition ends the loop before another model call can see the abort. Such a turn ends
+        // like a stop on an earlier step, in the catch below.
+        this.abortController?.signal.throwIfAborted();
+
+        // A turn the limit cut short has no closing answer, so the agent says why it stopped.
+        if (stoppedAtStepLimit) await addClosingStep(stepLimitNotice(maxSteps));
+
+        const msgSteps = this.reActStepsByMessageId.get(messageId);
+        if (msgSteps && msgSteps.length > 0) {
+          const lastStep = msgSteps[msgSteps.length - 1];
+          if (lastStep.role === "agent") {
+            lastStep.isEnd = true;
           }
-
-          beforeStepContent = afterStepContent;
-          isFirstStep = false;
-        },
-      });
-
-      const msgSteps = this.reActStepsByMessageId.get(messageId);
-      if (msgSteps && msgSteps.length > 0) {
-        const lastStep = msgSteps[msgSteps.length - 1];
-        if (lastStep.role === "agent") {
-          lastStep.isEnd = true;
         }
-      }
 
-      const finalUsage = (result as any).totalUsage || result.usage;
-      const usage: TokenUsage = {
-        inputTokens: finalUsage?.inputTokens ?? finalUsage?.promptTokens ?? 0,
-        outputTokens: finalUsage?.outputTokens ?? finalUsage?.completionTokens ?? 0,
-        totalTokens: finalUsage?.totalTokens ?? 0,
-      };
-
-      return {
-        response: result.text,
-        messages: result.response.messages,
-        usage,
-        stopped: false,
-      };
-    } catch (error: any) {
-      const errorMessage = error?.message || String(error);
-      const isAborted = error?.name === "AbortError" || this.abortController?.signal.aborted;
-
-      if (isAborted) {
-        stepIndex++;
-        const stoppedStepId = this.generateStepId();
-        const stoppedStep: ReActStep = {
-          id: stoppedStepId,
-          parentId: this.head,
-          messageId,
-          stepId: stepIndex,
-          timestamp: Date.now(),
-          role: "agent",
-          content: "Generation stopped by user.",
-          isBegin: false,
-          isEnd: true,
+        const finalUsage = (result as any).totalUsage || result.usage;
+        const usage: TokenUsage = {
+          inputTokens: finalUsage?.inputTokens ?? finalUsage?.promptTokens ?? 0,
+          outputTokens: finalUsage?.outputTokens ?? finalUsage?.completionTokens ?? 0,
+          totalTokens: finalUsage?.totalTokens ?? 0,
         };
-        this.addStep(stoppedStep);
-        this.head = stoppedStepId;
 
+        return {
+          response: result.text,
+          messages: result.response.messages,
+          usage,
+          stopped: false,
+        };
+      } catch (error: any) {
+        const errorMessage = error?.message || String(error);
+        const isAborted = error?.name === "AbortError" || this.abortController?.signal.aborted;
+
+        // A turn that failed before the model was asked still holds the message it was to answer: how the turn
+        // ended is said after it, in the conversation as in the chat.
+        if (userStepId === undefined) await addUserStep();
+
+        if (isAborted) {
+          await addClosingStep("Generation stopped by user.");
+          return {
+            response: "",
+            messages: [],
+            usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+            stopped: true,
+          };
+        }
+
+        await addClosingStep(`Error: ${errorMessage}`);
         return {
           response: "",
           messages: [],
           usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
-          stopped: true,
+          stopped: false,
+          error: errorMessage,
         };
       }
-
-      stepIndex++;
-      const errorStepId = this.generateStepId();
-      const errorStep: ReActStep = {
-        id: errorStepId,
-        parentId: this.head,
-        messageId,
-        stepId: stepIndex,
-        timestamp: Date.now(),
-        role: "agent",
-        content: `Error: ${errorMessage}`,
-        isBegin: false,
-        isEnd: true,
-      };
-      this.addStep(errorStep);
-      this.head = errorStepId;
-
-      return {
-        response: "",
-        messages: [],
-        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
-        stopped: false,
-        error: errorMessage,
-      };
     } finally {
       this.abortController = null;
+      this.stepInProgress = undefined;
       this.currentMessageId = undefined;
       this.state = AgentStateEnum.AVAILABLE;
       void this.leaveRoom();
     }
-  }
-
-  private getFormattedResultsForDAG(): Map<string, string> {
-    const result = new Map<string, string>();
-    const visible = this.workflowResultState.getAllVisible();
-    for (const [operatorId, entry] of visible) {
-      result.set(operatorId, formatOperatorResult(operatorId, entry.operatorInfo));
-    }
-    return result;
   }
 
   stop(): void {
@@ -1054,6 +1265,7 @@ export class TexeraAgent {
   clearHistory(): void {
     this.reActStepsByMessageId.clear();
     this.stepsById.clear();
+    this.ownConversation?.clear();
     this.currentMessageId = undefined;
     this.head = INITIAL_STEP_ID;
     const initialStep: ReActStep = {
@@ -1086,13 +1298,13 @@ export class TexeraAgent {
       const outputStr = typeof result.output === "string" ? result.output : JSON.stringify(result.output);
 
       const addedMatch = outputStr.match(/Added operator ([a-zA-Z0-9_-]+)/);
-      if (addedMatch && (toolName === "addOperator" || toolName.toLowerCase().includes("add"))) {
+      if (addedMatch && (toolName === TOOL_NAME_ADD_OPERATOR || toolName.toLowerCase().includes("add"))) {
         added.push(addedMatch[1]);
         continue;
       }
 
       const modifiedMatch = outputStr.match(/Operator ([a-zA-Z0-9_-]+) modified/);
-      if (modifiedMatch && (toolName === "modifyOperator" || toolName.toLowerCase().includes("modify"))) {
+      if (modifiedMatch && (toolName === TOOL_NAME_MODIFY_OPERATOR || toolName.toLowerCase().includes("modify"))) {
         modified.push(modifiedMatch[1]);
         continue;
       }
@@ -1100,9 +1312,9 @@ export class TexeraAgent {
       try {
         const output = JSON.parse(outputStr);
         if (output.operatorId) {
-          if (toolName === "addOperator" || toolName === "addCodeOperator") {
+          if (toolName === TOOL_NAME_ADD_OPERATOR) {
             added.push(output.operatorId);
-          } else if (toolName === "modifyOperator" || toolName === "modifyCodeOperator") {
+          } else if (toolName === TOOL_NAME_MODIFY_OPERATOR) {
             modified.push(output.operatorId);
           }
         }
@@ -1146,6 +1358,7 @@ export class TexeraAgent {
 
     this.reActStepsByMessageId.clear();
     this.stepsById.clear();
+    this.ownConversation?.clear();
     this.currentMessageId = undefined;
   }
 }

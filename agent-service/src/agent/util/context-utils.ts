@@ -17,363 +17,63 @@
  * under the License.
  */
 
-// Output uses plain markdown rather than XML-like tags to reduce format
-// mimicry, where the model echoes the context shape into its output instead
-// of calling tools via the native protocol.
+// The few messages of a conversation that the agent writes itself. Everything else the model reads is the AI SDK's
+// own: the system prompt, what people said, what the model answered, and what its tools returned.
 
 import type { ModelMessage } from "ai";
-import type { WorkflowState } from "../workflow-state";
-import type { OperatorPredicate, OperatorPortSchemaMap, PortSchema } from "../../types/workflow";
-import type { ReActStep } from "../../types/agent";
-import type { WorkflowCompilationResponse, WorkflowFatalError } from "../../api/compile-api";
-import { extractOperatorInputPortSchemaMap } from "./workflow-utils";
-import { createLogger } from "../../logger";
-import { RESOURCE_TOOL_NAMES } from "../tools/resource-tools";
-import { CONVERSATION_TOOL_NAMES, TOOL_NAME_ASK_USER } from "../tools/conversation-tools";
-import { toolResultText } from "../tools/tools-utility";
-
-const log = createLogger("ContextAssembler");
+import type { ResourceReference } from "../../types/chat";
+import { ASKED, TOOL_NAME_ASK_USER } from "../tools/loop-tools";
 
 /**
- * The tools whose results are what the agent learned: it reads them whole again, not only their first line. The
- * tools an agent has from outside, such as a search of the literature, are added as they are found.
+ * A result for each of a step's tool calls that has none, or nothing when every call has one. The SDK executes a
+ * step's calls only when the response ended normally, not when it was cut off at the output limit or by a content
+ * filter, and it refuses a conversation in which a call has no result. Kept as it is, such a step would fail every
+ * later turn. A question is the one call that is never executed: its result says that the person was asked, and any
+ * other call's that it was not executed, and why.
+ *
+ * @param why why the calls were not executed, as a sentence
  */
-export const informingTools = new Set<string>([...RESOURCE_TOOL_NAMES, ...CONVERSATION_TOOL_NAMES]);
-/** How much of such a result is kept: of the task under way, and of a task that is done. */
-const INFORMING_OUTPUT_LIMIT = { ongoing: 8000, completed: 1500 };
+export function unexecutedToolCallsMessage(
+  toolCalls: Array<{ toolCallId: string; toolName: string }>,
+  resultsByCallId: { has(toolCallId: string): boolean },
+  why: string
+): ModelMessage | null {
+  const unexecuted = toolCalls.filter(call => !resultsByCallId.has(call.toolCallId));
+  if (unexecuted.length === 0) return null;
+  return {
+    role: "tool",
+    content: unexecuted.map(call => ({
+      type: "tool-result",
+      toolCallId: call.toolCallId,
+      toolName: call.toolName,
+      output:
+        call.toolName === TOOL_NAME_ASK_USER
+          ? { type: "text", value: ASKED }
+          : { type: "error-text", value: `This call was not executed: ${why}` },
+    })),
+  };
+}
+
+/** Why a call was not executed, when the response that made it did not end normally. */
+export function endedWith(finishReason: string): string {
+  return `the response that made it ended with finish reason "${finishReason}".`;
+}
 
 /**
- * @param situation what holds now besides the dataflow, each in a sentence, such as the computing unit that
- *                  executions run on: told last, under its own heading
+ * A person's message as the model reads it in a chat that several people write in: under the name of whoever wrote
+ * it, and with the datasets and models they picked to go with it. The name is on one line, whatever it holds, so
+ * that it reads as one name and not as the start of someone else's message.
  */
-export function assembleContext(
-  visibleSteps: ReActStep[],
-  workflowState: WorkflowState,
-  operatorExecutionResults: Map<string, string>,
-  useRedact: boolean = false,
-  compilationResult?: WorkflowCompilationResponse | null,
-  situation: string[] = []
-): ModelMessage[] {
-  const messageIds: string[] = [];
-  const stepsByMessage = new Map<string, ReActStep[]>();
-  for (const step of visibleSteps) {
-    let group = stepsByMessage.get(step.messageId);
-    if (!group) {
-      group = [];
-      stepsByMessage.set(step.messageId, group);
-      messageIds.push(step.messageId);
-    }
-    group.push(step);
-  }
-
-  const sections: string[] = [];
-  let completedCount = 0;
-  let hasOngoing = false;
-
-  for (const msgId of messageIds) {
-    const steps = stepsByMessage.get(msgId)!;
-    // A task is completed only when an *agent* step has isEnd=true; user steps
-    // always have isEnd=true because they are single-step messages.
-    const isCompleted = steps.some(s => s.role === "agent" && s.isEnd);
-
-    if (isCompleted) {
-      if (completedCount === 0) {
-        sections.push("# Completed Tasks");
-      }
-      sections.push("");
-      sections.push(serializeTask(steps, "completed"));
-      completedCount++;
-    } else {
-      hasOngoing = true;
-      sections.push("");
-      sections.push("# Ongoing Task");
-      sections.push(serializeTask(steps, "ongoing"));
-      sections.push("");
-      sections.push(
-        "Above is user's request and the steps you already took. You as an assistant please keep working on solving user's request based on the progress of current workflow."
+export function messageFrom(name: string, content: string, references: ResourceReference[] = []): string {
+  const lines = [`${name.replace(/\s+/g, " ").trim()}: ${content}`];
+  if (references.length > 0) {
+    lines.push("", "Picked to go with this message:");
+    for (const reference of references) {
+      lines.push(
+        `- ${reference.kind} ${reference.name} (owner: ${reference.ownerEmail})` +
+          (reference.path ? `, newest version: ${reference.path}` : "")
       );
     }
   }
-
-  const dagSection = serializeDag(workflowState, operatorExecutionResults, useRedact, compilationResult);
-  if (dagSection) {
-    sections.push("");
-    sections.push("# Current Dataflow");
-    sections.push(dagSection);
-  }
-
-  if (situation.length > 0) {
-    sections.push("");
-    sections.push("# Now");
-    sections.push(...situation.map(each => `- ${each}`));
-  }
-
-  const content = sections.join("\n");
-
-  log.debug(
-    {
-      completed: completedCount,
-      ongoing: hasOngoing ? 1 : 0,
-      operatorResults: operatorExecutionResults.size,
-      useRedact,
-    },
-    "built context"
-  );
-
-  return [{ role: "user", content }];
-}
-
-function serializeTask(steps: ReActStep[], status: "completed" | "ongoing"): string {
-  const lines: string[] = [];
-  lines.push(`## Task (${status})`);
-  lines.push("");
-
-  const userStep = steps.find(s => s.role === "user");
-  const assistantSteps = steps.filter(s => s.role === "agent");
-
-  if (userStep) {
-    // In a chat several people write in, each request says whose it is.
-    lines.push(userStep.author ? `### User request (from ${userStep.author.name})` : "### User request");
-    lines.push("");
-    lines.push(userStep.content);
-    if (userStep.references && userStep.references.length > 0) {
-      lines.push("");
-      lines.push("Picked to go with this message:");
-      for (const reference of userStep.references) {
-        lines.push(
-          `- ${reference.kind} ${reference.name} (owner: ${reference.ownerEmail})` +
-            (reference.path ? `, newest version: ${reference.path}` : "")
-        );
-      }
-    }
-    lines.push("");
-  }
-
-  for (const step of assistantSteps) {
-    lines.push(`### Turn ${step.stepId}`);
-    if (step.content) {
-      lines.push(`Thought: ${step.content}`);
-    }
-    if (step.toolCalls && step.toolCalls.length > 0) {
-      const toolResultsByCallId = new Map(step.toolResults?.map(result => [result.toolCallId, result]));
-      for (const tc of step.toolCalls) {
-        const tr = toolResultsByCallId.get(tc.toolCallId);
-        if (tc.toolName === TOOL_NAME_ASK_USER) {
-          // A question is not run: it ended the answer, and what the person picked is the next request.
-          lines.push(`- ${tc.toolName} (asked; the person's answer is the next request)`);
-          lines.push(...serializeQuestion(tc.input));
-          continue;
-        }
-        const statusAttr = !tr || tr.isError ? "failed" : "succeeded";
-        lines.push(`- ${tc.toolName} (${statusAttr})`);
-        lines.push(
-          ...serializeToolCallDetails(
-            tc.input,
-            tr,
-            informingTools.has(tc.toolName) ? INFORMING_OUTPUT_LIMIT[status] : undefined
-          )
-        );
-      }
-    }
-    lines.push("");
-  }
-
-  return lines.join("\n").trimEnd();
-}
-
-/** The question the agent asked a person, with the choices it gave. */
-function serializeQuestion(input: any): string[] {
-  const lines: string[] = [];
-  if (typeof input?.question === "string") lines.push(`  - Question: ${input.question}`);
-  const labels = Array.isArray(input?.options) ? input.options.map((option: any) => option?.label).filter(Boolean) : [];
-  if (labels.length > 0) lines.push(`  - Choices: ${labels.join(" | ")}`);
-  return lines;
-}
-
-/**
- * The `Summary` / `Output` / `Error` lines under a past tool call, in the layout the system prompt
- * describes. Output keeps only its first line: an operator's data is already in the dataflow
- * section, and the first line is the tool's one-line result. An error is kept whole, since it is
- * what the model needs to avoid repeating the call.
- */
-function serializeToolCallDetails(
-  input: any,
-  result: { output: any; isError?: boolean } | undefined,
-  wholeUpTo?: number
-): string[] {
-  const lines: string[] = [];
-  if (typeof input?.summary === "string" && input.summary) {
-    lines.push(`  - Summary: ${input.summary}`);
-  }
-  // What a tool that finds or reads something was asked is how its result is read: which kind, which file.
-  if (wholeUpTo !== undefined && input && Object.keys(input).length > 0) {
-    lines.push(`  - Input: ${JSON.stringify(input)}`);
-  }
-  if (!result) return lines;
-  const text = toolResultText(result.output);
-  if (text === "") return lines;
-  if (result.isError) {
-    lines.push("  - Error:");
-    lines.push(...text.split("\n").map(line => `    ${line}`));
-  } else if (wholeUpTo !== undefined) {
-    // The result of a tool that finds or reads something is what the agent learned: it is kept, up to a length.
-    const kept = text.length > wholeUpTo ? `${text.slice(0, wholeUpTo)}\n… (cut here: ask again for more)` : text;
-    lines.push("  - Output:");
-    lines.push(...kept.split("\n").map(line => `    ${line}`));
-  } else {
-    lines.push(`  - Output: ${text.split("\n")[0]}`);
-  }
-  return lines;
-}
-
-function serializeDag(
-  workflowState: WorkflowState,
-  operatorExecutionResults: Map<string, string>,
-  useRedact: boolean,
-  compilationResult?: WorkflowCompilationResponse | null
-): string | null {
-  const allOperators = workflowState.getAllOperators();
-  if (allOperators.length === 0) return null;
-
-  const lines: string[] = [];
-
-  const allLinks = workflowState.getAllLinks();
-  const opIds = new Set(allOperators.map(op => op.operatorID));
-  const inDegree = new Map<string, number>();
-  const children = new Map<string, string[]>();
-  for (const id of opIds) {
-    inDegree.set(id, 0);
-    children.set(id, []);
-  }
-  for (const link of allLinks) {
-    children.get(link.source.operatorID)?.push(link.target.operatorID);
-    inDegree.set(link.target.operatorID, (inDegree.get(link.target.operatorID) ?? 0) + 1);
-  }
-  const queue: string[] = [...opIds].filter(id => (inDegree.get(id) ?? 0) === 0);
-  const topoOrder = new Map<string, number>();
-  let rank = 0;
-  while (queue.length > 0) {
-    const node = queue.shift()!;
-    topoOrder.set(node, rank++);
-    for (const child of children.get(node) ?? []) {
-      const newDeg = (inDegree.get(child) ?? 1) - 1;
-      inDegree.set(child, newDeg);
-      if (newDeg === 0) queue.push(child);
-    }
-  }
-
-  const sortedOps = [...allOperators].sort(
-    (a, b) => (topoOrder.get(a.operatorID) ?? 0) - (topoOrder.get(b.operatorID) ?? 0)
-  );
-
-  const outputSchemas = compilationResult?.operatorOutputSchemas ?? {};
-  const compilationErrors = compilationResult?.operatorErrors ?? {};
-
-  lines.push("## Operators");
-  lines.push("");
-
-  for (const op of sortedOps) {
-    const inputSchemaMap = extractOperatorInputPortSchemaMap(op.operatorID, op, outputSchemas, allLinks);
-    const outputSchemaMap = outputSchemas[op.operatorID];
-    const compilationError = compilationErrors[op.operatorID];
-    lines.push(
-      serializeOperator(
-        op,
-        operatorExecutionResults.get(op.operatorID),
-        useRedact,
-        inputSchemaMap,
-        outputSchemaMap,
-        compilationError
-      )
-    );
-    lines.push("");
-  }
-
-  if (allLinks.length > 0) {
-    const sortedLinks = [...allLinks].sort((a, b) => {
-      const srcA = topoOrder.get(a.source.operatorID) ?? 0;
-      const srcB = topoOrder.get(b.source.operatorID) ?? 0;
-      if (srcA !== srcB) return srcA - srcB;
-      return (topoOrder.get(a.target.operatorID) ?? 0) - (topoOrder.get(b.target.operatorID) ?? 0);
-    });
-
-    lines.push("## Links");
-    for (const link of sortedLinks) {
-      lines.push(`- ${link.source.operatorID} → ${link.target.operatorID}`);
-    }
-  }
-
-  return lines.join("\n").trimEnd();
-}
-
-function serializeOperator(
-  op: OperatorPredicate,
-  execResult: string | undefined,
-  useRedact: boolean,
-  inputSchemaMap?: OperatorPortSchemaMap,
-  outputSchemaMap?: OperatorPortSchemaMap,
-  compilationError?: WorkflowFatalError
-): string {
-  const hasError = execResult !== undefined && execResult.includes("[ERROR]");
-  const status = execResult ? (hasError ? "failed" : "executed") : "not-executed";
-
-  const summary = op.customDisplayName || op.operatorID;
-  const showProperties = !useRedact || hasError;
-
-  const lines: string[] = [];
-  lines.push(`### Operator \`${op.operatorID}\` (${op.operatorType}, ${status})`);
-  lines.push(`Summary: ${summary}`);
-
-  if (inputSchemaMap) {
-    for (const [portId, schema] of Object.entries(inputSchemaMap)) {
-      if (schema) {
-        lines.push(`Input Schema (port ${parsePortIndex(portId)}): ${formatSchema(schema)}`);
-      }
-    }
-  }
-
-  if (showProperties) {
-    const props = op.operatorProperties;
-    if (props && Object.keys(props).length > 0) {
-      lines.push("Properties:");
-      for (const [key, value] of Object.entries(props)) {
-        if (value !== undefined && value !== null && value !== "") {
-          const valueStr = typeof value === "string" ? value : JSON.stringify(value);
-          lines.push(`  ${key}: ${valueStr}`);
-        }
-      }
-    }
-  }
-
-  if (outputSchemaMap) {
-    const firstSchema = Object.values(outputSchemaMap).find(s => s !== undefined);
-    if (firstSchema) {
-      lines.push(`Output Schema: ${formatSchema(firstSchema)}`);
-    }
-  }
-
-  if (compilationError) {
-    lines.push(`Compilation Error: ${compilationError.message}`);
-  }
-
-  if (execResult) {
-    lines.push("Result:");
-    const indented = execResult
-      .split("\n")
-      .map(l => "  " + l)
-      .join("\n");
-    lines.push(indented);
-  }
-
   return lines.join("\n");
-}
-
-function formatSchema(schema: PortSchema): string {
-  const attrs = schema.map(a => `${a.attributeName}: ${a.attributeType}`);
-  return `[${attrs.join(", ")}]`;
-}
-
-function parsePortIndex(portId: string): string {
-  const idx = portId.indexOf("_");
-  return idx >= 0 ? portId.substring(0, idx) : portId;
 }

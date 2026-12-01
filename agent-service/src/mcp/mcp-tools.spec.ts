@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { loadOutsideTools, mcpServersOf, type McpConnection, type McpServerConfig } from "./mcp-tools";
+import { loadOutsideTools, mcpServersOf, mostAnswerChars, type McpConnection, type McpServerConfig } from "./mcp-tools";
 
 const search = {
   name: "search_pubmed",
@@ -100,6 +100,21 @@ describe("loadOutsideTools", () => {
     expect(await run(outside.tools.lookup_variant, {})).toBe("[ERROR] the connection closed");
   });
 
+  test("cuts an answer of any length where it is made: it stays in the conversation as it is from then on", async () => {
+    const long = server([search], () => ({ content: [{ type: "text", text: `papers\n${"x".repeat(9000)}` }] }));
+    const short = server([search], () => ({ content: [{ type: "text", text: "x".repeat(mostAnswerChars) }] }));
+
+    const cut = await run((await loadOutsideTools(servers, [], async () => long)).tools.search_pubmed, { query: "x" });
+    const whole = await run((await loadOutsideTools(servers, [], async () => short)).tools.search_pubmed, {
+      query: "x",
+    });
+
+    expect(cut).toBe(
+      `papers\n${"x".repeat(mostAnswerChars - 7)}\n… (cut here: the answer was longer. Ask for less at a time.)`
+    );
+    expect(whole).toBe("x".repeat(mostAnswerChars));
+  });
+
   test("leaves out a server that cannot be reached, and says which, so that the agent works without it", async () => {
     const bio = server([search], () => ({ content: "found" }));
 
@@ -113,9 +128,9 @@ describe("loadOutsideTools", () => {
   });
 
   test("leaves out a tool whose name is taken, by the agent's own or by an earlier server's", async () => {
-    const both = server([search, { ...search, name: "readFile" }], () => ({ content: "x" }));
+    const both = server([search, { ...search, name: "read_file" }], () => ({ content: "x" }));
 
-    const outside = await loadOutsideTools(servers, ["readFile"], async () => both);
+    const outside = await loadOutsideTools(servers, ["read_file"], async () => both);
 
     expect(Object.keys(outside.tools)).toEqual(["search_pubmed"]);
     expect(outside.serverOf).toEqual({ search_pubmed: "biomcp" });

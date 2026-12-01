@@ -47,7 +47,7 @@ import { createLogger } from "../../logger";
 
 const log = createLogger("ExecutionTools");
 
-export const TOOL_NAME_EXECUTE_OPERATOR = "executeOperator";
+export const TOOL_NAME_EXECUTE_OPERATOR = "execute_operator";
 
 export interface ExecutionConfig {
   userToken: string;

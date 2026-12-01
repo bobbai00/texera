@@ -1,0 +1,241 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
+import { loadSkills, parseSkill, shippedSkills, shippedSkillsDirectory, skillsFor } from "./skills";
+import { TexeraAgent } from "./texera-agent";
+
+/** The tools an agent in a chat has of its own, by name. */
+function chatAgentTools(): string[] {
+  const agent = new TexeraAgent({
+    model: {} as any,
+    modelType: "test-model",
+    agentId: "skills",
+    userToken: "token",
+    conversational: true,
+  });
+  agent.setDelegateConfig({ userToken: "token", workflowId: 1 });
+  const tools = agent.getSystemInfo().tools.map(tool => tool.name);
+  agent.destroy();
+  return tools;
+}
+
+/** The tools of the server that searches the literature (bio-mcp-service), which a deployment may give the agent. */
+const literatureTools = [
+  "search_pubmed",
+  "get_citation_network",
+  "lookup_variant",
+  "search_genes",
+  "search_proteins",
+  "interpret_clinical_variant",
+];
+
+/** What a skill writes like a tool's name and is none: a property of a tool's input. */
+const notTools = new Set(["publication_date_start"]);
+
+describe("the skills that ship with the service", () => {
+  const skills = shippedSkills();
+
+  test("are the nine that cover what the agent does", () => {
+    expect(skills.map(skill => skill.name)).toEqual([
+      "computing-units",
+      "exploring-resources",
+      "importing-data",
+      "literature-review",
+      "python-udf",
+      "r-udf",
+      "reading-results",
+      "texera-workflows",
+      "using-models",
+    ]);
+  });
+
+  test("each say what they cover in one line, and hold instructions without the file's header", () => {
+    for (const skill of skills) {
+      expect(skill.description).not.toContain("\n");
+      expect(skill.description.length).toBeGreaterThan(40);
+      expect(skill.description.length).toBeLessThan(300);
+      expect(skill.instructions).toStartWith("# ");
+      expect(skill.instructions).not.toContain("Licensed to the Apache Software Foundation");
+      expect(skill.instructions).not.toContain(`name: ${skill.name}`);
+      expect(skill.instructions.length).toBeGreaterThan(800);
+    }
+  });
+
+  test("are one Markdown file each, named after the skill, and nothing else is in their directory", () => {
+    expect(readdirSync(shippedSkillsDirectory).sort()).toEqual(skills.map(skill => `${skill.name}.md`));
+  });
+
+  test("name only tools the agent has, by the names it has them under", () => {
+    const tools = new Set([...chatAgentTools(), ...literatureTools]);
+    for (const skill of skills) {
+      for (const required of skill.requires) expect([skill.name, tools.has(required)]).toEqual([skill.name, true]);
+      // What is written as code and reads like a tool's name: a word of lower-case parts joined by _.
+      const named = [...skill.instructions.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map(match => match[1]);
+      const unknown = named.filter(name => !tools.has(name) && !notTools.has(name));
+      expect([skill.name, unknown]).toEqual([skill.name, []]);
+    }
+    // The names the tools had before, and those of the prototype the skills were first written for.
+    const text = skills.map(skill => skill.instructions).join("\n");
+    for (const old of [
+      "addOperator",
+      "listResources",
+      "askUser",
+      "run_workflow",
+      "edit_workflow",
+      "search_resources",
+    ]) {
+      expect(text).not.toContain(old);
+    }
+  });
+
+  test("say execution, and never run", () => {
+    for (const skill of skills) {
+      const text = `${skill.description}\n${skill.instructions}`;
+      // "Running" is what a computing unit's status is called.
+      expect([skill.name, text.match(/\b(run|runs|running|ran|rerun)\b/g)]).toEqual([skill.name, null]);
+    }
+  });
+
+  test("hold the guides that were in the system prompt: the code of a Python UDF and of an R UDF", () => {
+    const of = (name: string) => skills.find(skill => skill.name === name)!.instructions;
+    expect(of("python-udf")).toContain("class ProcessTupleOperator(UDFOperatorV2):");
+    expect(of("python-udf")).toContain("class ProcessTableOperator(UDFTableOperator):");
+    expect(of("python-udf")).toContain('A tuple is read by field name only: `tuple_["field"]`');
+    expect(of("r-udf")).toContain("coro::generator(function(tuple, port) {");
+    expect(of("r-udf")).toContain("function(table, port) {");
+    expect(of("using-models")).toContain('joblib.load(io.BytesIO(table["model"].iloc[0]))');
+    expect(of("computing-units")).toContain("With exactly one Running unit, choose it with `use_computing_unit`");
+    expect(of("exploring-resources")).toContain("/dataset/<owner email>/<dataset name>/<version name>/<file>");
+    expect(of("texera-workflows")).toContain("### Operator `<operator_id>` (<operator_type>)");
+  });
+
+  test("ship in the service's image: its Dockerfile copies the directory they are in, and nothing leaves them out", () => {
+    const service = resolve(import.meta.dir, "../..");
+    const repository = resolve(service, "..");
+    const dockerfile = join(repository, "bin/dockerfiles/agent-service.dockerfile");
+    // The image is built from the repository, with this Dockerfile.
+    expect(existsSync(dockerfile)).toBe(true);
+    const copied = [...readFileSync(dockerfile, "utf-8").matchAll(/^COPY agent-service\/(\S+) \.\/(\S+)$/gm)].map(
+      ([, from, to]) => ({ from, to })
+    );
+    expect(relative(service, shippedSkillsDirectory)).toBe("src/skills");
+    // The whole of src goes to ./src, and the service is started from src/server.ts beside it: the skills are found
+    // where the code looks for them, beside the code.
+    expect(copied).toContainEqual({ from: "src", to: "src" });
+
+    // What a build leaves out of what it copies is said by the repository's .dockerignore, unless the Dockerfile has
+    // one of its own: neither leaves out a skill's file.
+    const ignoreFiles = [`${dockerfile}.dockerignore`, join(repository, ".dockerignore")].filter(file =>
+      existsSync(file)
+    );
+    expect(ignoreFiles).toEqual([join(repository, ".dockerignore")]);
+    const patterns = readFileSync(ignoreFiles[0], "utf-8")
+      .split("\n")
+      .map(line => line.trim().replace(/\/$/, ""))
+      .filter(line => line && !line.startsWith("#") && !line.startsWith("!"));
+    expect(patterns.length).toBeGreaterThan(10);
+    for (const skill of skills) {
+      const file = `agent-service/src/skills/${skill.name}.md`;
+      const leftOutBy = patterns.filter(
+        pattern => new Bun.Glob(pattern).match(file) || new Bun.Glob(`${pattern}/**`).match(file)
+      );
+      expect([file, leftOutBy]).toEqual([file, []]);
+    }
+    // The check does find a file that is left out.
+    expect(
+      patterns.some(pattern => new Bun.Glob(`${pattern}/**`).match("agent-service/node_modules/ai/index.js"))
+    ).toBe(true);
+  });
+});
+
+describe("skillsFor", () => {
+  const skills = shippedSkills();
+
+  test("offers an agent the skills it has the tools for", () => {
+    // An agent that only builds a workflow.
+    expect(skillsFor([]).map(skill => skill.name)).toEqual([
+      "python-udf",
+      "r-udf",
+      "reading-results",
+      "texera-workflows",
+    ]);
+    // An agent in a chat: it finds data and models, and chooses where to execute.
+    expect(skillsFor(chatAgentTools()).map(skill => skill.name)).toEqual([
+      "computing-units",
+      "exploring-resources",
+      "importing-data",
+      "python-udf",
+      "r-udf",
+      "reading-results",
+      "texera-workflows",
+      "using-models",
+    ]);
+    // One that a deployment also gave a search of the literature.
+    expect(skillsFor([...chatAgentTools(), "search_pubmed"])).toEqual(skills);
+  });
+});
+
+describe("parseSkill", () => {
+  const header = "<!--\n  ~ Licensed to someone\n-->\n";
+
+  test("reads the name, the description and what the skill requires, after the file's license header", () => {
+    const text = `${header}---\nname: sample\ndescription: What it covers: in one line.\nrequires: one_tool, another_tool\n---\n\n# Sample\n\nDo this.\n`;
+
+    expect(parseSkill(text, "sample.md")).toEqual({
+      name: "sample",
+      description: "What it covers: in one line.",
+      requires: ["one_tool", "another_tool"],
+      instructions: "# Sample\n\nDo this.",
+    });
+    expect(parseSkill("---\nname: sample\ndescription: d\n---\nBody", "sample.md").requires).toEqual([]);
+  });
+
+  test("refuses a file that is not written as a skill, and names it", () => {
+    const skill = (front: string, body = "Body") => `---\n${front}\n---\n${body}`;
+
+    expect(() => parseSkill("# Just a page", "page.md")).toThrow("page.md is not a skill: it does not start with");
+    expect(() => parseSkill(skill("name: other\ndescription: d"), "sample.md")).toThrow("is not its file's name");
+    expect(() => parseSkill(skill("name: Sample Skill\ndescription: d"), "sample.md")).toThrow("lower-case words");
+    expect(() => parseSkill(skill("name: sample"), "sample.md")).toThrow("it has no description");
+    expect(() => parseSkill(skill("name: sample\ndescription: d", "  "), "sample.md")).toThrow("no instructions");
+    expect(() => parseSkill(skill("name: sample\nno colon here"), "sample.md")).toThrow("key: value");
+  });
+});
+
+describe("loadSkills", () => {
+  test("reads every Markdown file of a directory as a skill, by name", () => {
+    const directory = mkdtempSync(join(tmpdir(), "skills-"));
+    try {
+      writeFileSync(join(directory, "second.md"), "---\nname: second\ndescription: The second.\n---\nTwo");
+      writeFileSync(join(directory, "first.md"), "---\nname: first\ndescription: The first.\n---\nOne");
+      writeFileSync(join(directory, "notes.txt"), "not a skill");
+
+      expect(loadSkills(directory).map(skill => [skill.name, skill.instructions])).toEqual([
+        ["first", "One"],
+        ["second", "Two"],
+      ]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});

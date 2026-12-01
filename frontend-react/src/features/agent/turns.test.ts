@@ -47,7 +47,7 @@ const model = (id: number, name: string): ResourceReference => ({
   ownerEmail: "alice@example.com",
 });
 const found = (toolCallId: string, resources: ResourceReference[]) => ({
-  toolCalls: [{ toolName: "listResources", toolCallId, input: { kind: "model", query: "diabetes" } }],
+  toolCalls: [{ toolName: "list_resources", toolCallId, input: { kind: "model", query: "diabetes" } }],
   toolResults: [{ toolCallId, output: { text: `${resources.length} models`, resources } }],
 });
 
@@ -70,20 +70,20 @@ describe("turnsOf", () => {
       said("m1", "Build it"),
       step("m1", {
         content: "I'll read the file first.",
-        toolCalls: [{ toolName: "readFile", toolCallId: "c1", input: { path: "/dataset/a@b/Pima/v1/pima.csv" } }],
+        toolCalls: [{ toolName: "read_file", toolCallId: "c1", input: { path: "/dataset/a@b/Pima/v1/pima.csv" } }],
         toolResults: [{ toolCallId: "c1", output: "pima.csv (2 KB):\na,b" }],
       }),
       step("m1", {
         toolCalls: [
           {
-            toolName: "addOperator",
+            toolName: "add_operator",
             toolCallId: "c2",
             input: { operatorId: "op1", operatorType: "CSVFileScan", summary: "Load the cohort" },
           },
         ],
         toolResults: [{ toolCallId: "c2", output: "[ERROR] Unknown operator type", isError: true }],
       }),
-      step("m1", { toolCalls: [{ toolName: "executeOperator", toolCallId: "c3", input: { operatorId: "op1" } }] }),
+      step("m1", { toolCalls: [{ toolName: "execute_operator", toolCallId: "c3", input: { operatorId: "op1" } }] }),
     ]);
 
     expect(turn.activities).toEqual([
@@ -101,6 +101,61 @@ describe("turnsOf", () => {
     expect(turn.thoughts).toEqual(["I'll read the file first."]);
     expect(turn.answer).toBe("");
     expect(turn.done).toBe(false);
+  });
+
+  it("has words for every tool the agent has of its own, by the names the service gives them", () => {
+    const call = (toolName: string, toolCallId: string, input: Record<string, unknown> = {}) => ({
+      toolName,
+      toolCallId,
+      input,
+    });
+    const calls = [
+      call("load_skill", "c1", { name: "python-udf" }),
+      call("start_workflow", "c2", { name: "High-risk new patients" }),
+      call("get_workflow", "c3"),
+      call("list_operator_types", "c4"),
+      call("get_operator_schema", "c5", { operatorTypes: ["CSVFileScan", "Filter"] }),
+      call("add_operator", "c6", { operatorId: "op1", operatorType: "CSVFileScan", summary: "Load the cohort" }),
+      call("modify_operator", "c7", { operatorId: "op1", summary: "Load the new cohort" }),
+      call("delete_operator", "c8", { operatorId: "op2" }),
+      call("execute_operator", "c9", { operatorId: "op1" }),
+      call("get_operator_result", "c10", { operatorId: "op1" }),
+      call("list_resources", "c11", { kind: "dataset", query: "cohort" }),
+      call("describe_resource", "c12", { kind: "model", name: "Onset-risk" }),
+      call("read_file", "c13", { path: "/dataset/a@b/Pima/v1/pima.csv" }),
+      call("keep_as_dataset", "c14", { name: "pima-ab12", newName: "Pima" }),
+      call("list_computing_units", "c15"),
+      call("use_computing_unit", "c16", { computingUnitId: 4 }),
+      call("create_computing_unit", "c17", { name: "Small unit", size: "Small" }),
+    ];
+    const [turn] = turnsOf([
+      said("m1", "Build it"),
+      step("m1", {
+        toolCalls: calls,
+        toolResults: calls.map(({ toolCallId }) => ({ toolCallId, output: "done" })),
+      }),
+    ]);
+
+    expect(turn.activities.map(activity => [activity.label, activity.detail])).toEqual([
+      ["Read how to do it", "python-udf"],
+      ["Started a workflow", "High-risk new patients"],
+      ["Read the workflow", undefined],
+      ["Looked up the operator types", undefined],
+      ["Read about operator types", "CSVFileScan, Filter"],
+      ["Added an operator", "Load the cohort (op1)"],
+      ["Changed an operator", "Load the new cohort (op1)"],
+      ["Removed an operator", "op2"],
+      ["Executed the workflow", "up to op1"],
+      ["Read a result", "of op1"],
+      ["Looked for datasets", "cohort"],
+      ["Read about the model", "Onset-risk"],
+      ["Read a file", "pima.csv"],
+      ["Kept a dataset", "Pima"],
+      ["Looked for computing units", undefined],
+      ["Chose a computing unit", undefined],
+      ["Made a computing unit", "Small unit"],
+    ]);
+    expect(turn.activities.every(activity => activity.state === "done")).toBe(true);
   });
 
   it("calls a tool the chat has no words for by its own name, made readable, and one never answered by the end failed", () => {
@@ -141,12 +196,35 @@ describe("turnsOf", () => {
     };
     const [turn] = turnsOf([
       said("m1", "Build it"),
-      step("m1", { toolCalls: [{ toolName: "askUser", toolCallId: "c1", input: question }], isEnd: true }),
+      step("m1", { toolCalls: [{ toolName: "ask_user", toolCallId: "c1", input: question }], isEnd: true }),
     ]);
 
     expect(turn.question).toEqual(question);
     expect(turn.activities).toEqual([]);
     expect(turn.done).toBe(true);
+  });
+
+  it("shows as cards what a dataset that was kept is now, as it shows what a search found", () => {
+    const kept: ResourceReference = {
+      kind: "dataset",
+      id: 9,
+      name: "Screening-cohort",
+      ownerEmail: "alice@example.com",
+    };
+    const [turn] = turnsOf([
+      said("m1", "Keep it as Screening-cohort"),
+      step("m1", {
+        toolCalls: [
+          { toolName: "keep_as_dataset", toolCallId: "c1", input: { name: "x", newName: "Screening-cohort" } },
+        ],
+        toolResults: [
+          { toolCallId: "c1", output: { text: "Kept as the dataset Screening-cohort.", resources: [kept] } },
+        ],
+      }),
+      step("m1", { content: "Kept.", isEnd: true }),
+    ]);
+
+    expect(turn.cards).toEqual([kept]);
   });
 });
 

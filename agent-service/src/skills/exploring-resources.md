@@ -1,0 +1,51 @@
+<!--
+  ~ Licensed to the Apache Software Foundation (ASF) under one
+  ~ or more contributor license agreements.  See the NOTICE file
+  ~ distributed with this work for additional information
+  ~ regarding copyright ownership.  The ASF licenses this file
+  ~ to you under the Apache License, Version 2.0 (the
+  ~ "License"); you may not use this file except in compliance
+  ~ with the License.  You may obtain a copy of the License at
+  ~
+  ~   http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing,
+  ~ software distributed under the License is distributed on an
+  ~ "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+  ~ KIND, either express or implied.  See the License for the
+  ~ specific language governing permissions and limitations
+  ~ under the License.
+-->
+---
+name: exploring-resources
+description: Find the person's datasets and models and read what is in them - listing and searching them, a resource's versions and files, a file's path and first rows, what the person picked, and how to answer what data or which models there are.
+requires: list_resources
+---
+
+# The person's datasets and models
+
+The person keeps data in datasets and trained models in models. Each has versions, and each version holds files. You find what the person may read, their own and what is shared with them, and nothing else.
+
+## Finding and reading
+
+1. `list_resources` with `kind` `dataset` or `model` lists them, each with its description and the path of its newest version. Add `query` with words from the question, such as `diabetes risk`, to narrow a long list. A search that finds nothing lists all there are.
+2. `describe_resource` describes one: its versions, the files of its newest version with their sizes, and what its `README.md` and, for a model, its `contract.json` say.
+3. `read_file` reads the start of a file, by its path. A file that is not text, such as a saved model, is only said to be so.
+
+Never guess a name, a version or a path: take each from what these tools return. A version's name is often long and holds spaces and commas, such as `v1 - The cohort as the repository has it`: use it exactly as given.
+
+## Paths
+
+A file's path is `/dataset/<owner email>/<dataset name>/<version name>/<file>`, or `/model/...` for a model's file. It is the path `read_file` takes, and the path an operator reads the file by.
+
+To read a dataset's CSV file in a workflow, add a `CSVFileScan` whose `fileName` is the file's path. Look at the file's first rows with `read_file` before you build on its columns: they settle the header, the delimiter, and how numbers and missing values are written.
+
+## What the person picked
+
+A message may come with datasets or models the person picked, listed under it with their paths. Those are the ones to work with, and what the person means by "this dataset" or "this model".
+
+## Answering what there is
+
+When the person asks what data or which models there are, answer from `list_resources`. The chat shows each resource you name as a card with its description, so do not repeat descriptions: give one list, with a line of at most twenty words for each one that fits, saying why it fits. No headings, no section on the ones that do not fit, and no closing offer.
+
+When they ask what could be done with what they have, read what matters first, a file's columns and a model's contract, and propose two or three analyses, each naming the resources it would use and the question it would settle. Point out a gap plainly, such as two datasets without a shared key. Then stop: the person picks what to do next.

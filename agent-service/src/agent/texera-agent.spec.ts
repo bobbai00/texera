@@ -177,32 +177,32 @@ describe("TexeraAgent", () => {
     test("returns every step when no operator is named", () => {
       // An empty filter means "no filter", not "match nothing" — the opposite reading would make
       // the UI show an empty history whenever no operator is selected.
-      addStep(agent, toolStep("s1", "addOperator", "Added operator op-7"));
+      addStep(agent, toolStep("s1", "add_operator", "Added operator op-7"));
 
       expect(agent.getReActStepsByOperatorIds([]).map(s => s.id)).toEqual(["s1"]);
     });
 
     test("matches an operator added through the tool's text output", () => {
-      addStep(agent, toolStep("s1", "addOperator", "Added operator op-7"));
-      addStep(agent, toolStep("s2", "addOperator", "Added operator op-8"));
+      addStep(agent, toolStep("s1", "add_operator", "Added operator op-7"));
+      addStep(agent, toolStep("s2", "add_operator", "Added operator op-8"));
 
       expect(agent.getReActStepsByOperatorIds(["op-7"]).map(s => s.id)).toEqual(["s1"]);
     });
 
     test("matches an operator modified through the tool's text output", () => {
-      addStep(agent, toolStep("s1", "modifyOperator", "Operator op-8 modified"));
+      addStep(agent, toolStep("s1", "modify_operator", "Operator op-8 modified"));
 
       expect(agent.getReActStepsByOperatorIds(["op-8"]).map(s => s.id)).toEqual(["s1"]);
     });
 
     test("matches an operator reported as structured JSON", () => {
-      addStep(agent, toolStep("s1", "addCodeOperator", JSON.stringify({ operatorId: "op-9" })));
+      addStep(agent, toolStep("s1", "add_operator", JSON.stringify({ operatorId: "op-9" })));
 
       expect(agent.getReActStepsByOperatorIds(["op-9"]).map(s => s.id)).toEqual(["s1"]);
     });
 
     test("ignores a tool result that failed", () => {
-      addStep(agent, toolStep("s1", "addOperator", "Added operator op-7", true));
+      addStep(agent, toolStep("s1", "add_operator", "Added operator op-7", true));
 
       expect(agent.getReActStepsByOperatorIds(["op-7"])).toEqual([]);
     });
@@ -210,13 +210,13 @@ describe("TexeraAgent", () => {
     test("ignores an add message produced by a tool that does not add", () => {
       // The operator id is only trusted when the tool name agrees with the message, so a delete
       // tool echoing "Added operator" in its output cannot claim that operator.
-      addStep(agent, toolStep("s1", "deleteOperator", "Added operator op-7"));
+      addStep(agent, toolStep("s1", "delete_operator", "Added operator op-7"));
 
       expect(agent.getReActStepsByOperatorIds(["op-7"])).toEqual([]);
     });
 
     test("ignores a modify message produced by a tool that does not modify", () => {
-      addStep(agent, toolStep("s1", "deleteOperator", "Operator op-8 modified"));
+      addStep(agent, toolStep("s1", "delete_operator", "Operator op-8 modified"));
 
       expect(agent.getReActStepsByOperatorIds(["op-8"])).toEqual([]);
     });
@@ -266,21 +266,24 @@ describe("TexeraAgent", () => {
     });
 
     test("a disabled tool is reported as disabled in the system info", () => {
-      const toolName = agent.getSystemInfo().tools[0].name;
+      agent.updateSettings({ disabledTools: new Set(["delete_operator"]) });
 
-      agent.updateSettings({ disabledTools: new Set([toolName]) });
-
-      const info = agent.getSystemInfo().tools.find(t => t.name === toolName);
+      const info = agent.getSystemInfo().tools.find(t => t.name === "delete_operator");
       expect(info?.enabled).toBe(false);
     });
 
-    test("restricting the allowed operator types rewrites the system prompt", () => {
-      const before = agent.getSystemInfo().systemPrompt;
+    test("the two read tools cannot be disabled, since nothing else shows the workflow", () => {
+      agent.updateSettings({ disabledTools: new Set(["get_workflow", "get_operator_result"]) });
 
-      agent.updateSettings({ allowedOperatorTypes: ["CSVFileScan"] });
+      const enabled = Object.fromEntries(agent.getSystemInfo().tools.map(t => [t.name, t.enabled]));
+      expect(enabled.get_workflow).toBe(true);
+      expect(enabled.get_operator_result).toBe(true);
+    });
 
-      expect(agent.getSystemInfo().systemPrompt).not.toBe(before);
-      expect(agent.getSettings().allowedOperatorTypes).toEqual(["CSVFileScan"]);
+    test("the tool that loads a skill cannot be disabled, since nothing else says how to do a task", () => {
+      agent.updateSettings({ disabledTools: new Set(["load_skill"]) });
+
+      expect(agent.getSystemInfo().tools.find(t => t.name === "load_skill")?.enabled).toBe(true);
     });
   });
 
@@ -336,30 +339,56 @@ describe("TexeraAgent", () => {
   });
 });
 
-/** `getFormattedResultsForDAG` is private; it is what feeds cached operator results into the prompt. */
-function getFormattedResultsForDAG(agent: TexeraAgent): Map<string, string> {
-  return (agent as unknown as { getFormattedResultsForDAG(): Map<string, string> }).getFormattedResultsForDAG();
+/** What the agent's get_operator_result tool returns for an operator. */
+async function operatorResultOf(agent: TexeraAgent, operatorId: string): Promise<string> {
+  return await (agent as any).tools.get_operator_result.execute({ operatorId }, {});
 }
 
-describe("TexeraAgent DAG result formatting", () => {
-  test("formats results visible from the current step", () => {
+describe("TexeraAgent result lookup", () => {
+  test("get_operator_result reads the result visible from the current step", async () => {
     const agent = makeAgent();
-    agent.getWorkflowResultState().set("op-1", INITIAL_STEP_ID, {
-      state: OperatorState.COMPLETED,
-      errorMessages: [],
-    });
+    agent.getWorkflowState().addOperator(srcOp("op-1") as any);
+    agent.getWorkflowResultState().set("op-1", INITIAL_STEP_ID, completedSummary([{ a: 1 }, { a: 2 }]));
 
-    expect(getFormattedResultsForDAG(agent)).toEqual(new Map([["op-1", "(no result data)"]]));
+    expect(await operatorResultOf(agent, "op-1")).toBe(
+      "Latest result of operator op-1:\nOutput table shape: (2, 1)\n\ta\n0\t1\n1\t2"
+    );
   });
 
-  test("omits results outside the current step ancestry", () => {
+  test("get_operator_result ignores a result outside the current step's ancestry", async () => {
     const agent = makeAgent();
-    agent.getWorkflowResultState().set("op-1", "unrelated-step", {
-      state: OperatorState.COMPLETED,
-      errorMessages: [],
-    });
+    agent.getWorkflowState().addOperator(srcOp("op-1") as any);
+    agent.getWorkflowResultState().set("op-1", "unrelated-step", completedSummary([{ a: 1 }]));
 
-    expect(getFormattedResultsForDAG(agent)).toEqual(new Map());
+    expect(await operatorResultOf(agent, "op-1")).toBe("No result of operator op-1 is kept: execute it for one.");
+  });
+
+  test("a result goes out of date when its operator or one it reads from changes, not one after it", async () => {
+    const agent = makeAgent();
+    const ws = agent.getWorkflowState();
+    ws.addOperator(srcOp("src", { fileName: "a.csv" }) as any);
+    ws.addOperator({ ...srcOp("mid"), inputPorts: [{ portID: "input-0" }] } as any);
+    ws.addOperator({ ...srcOp("out"), inputPorts: [{ portID: "input-0" }] } as any);
+    const link = (from: string, to: string) =>
+      ({
+        linkID: `${from}->${to}`,
+        source: { operatorID: from, portID: "output-0" },
+        target: { operatorID: to, portID: "input-0" },
+      }) as any;
+    ws.addLink(link("src", "mid"));
+    ws.addLink(link("mid", "out"));
+    // Filed the way an execution files it: with what the result depended on.
+    (agent as any).recordResult("mid", INITIAL_STEP_ID, completedSummary([{ a: 1 }]));
+
+    ws.updateOperatorProperties("out", { anything: 1 });
+    ws.updateOperatorDisplayName("mid", "renamed");
+    expect(await operatorResultOf(agent, "mid")).toStartWith("Latest result of operator mid:");
+
+    ws.updateOperatorProperties("src", { fileName: "b.csv" });
+    expect(await operatorResultOf(agent, "mid")).toBe(
+      "Operator mid's latest result is outdated: it or an operator it reads from changed after that execution. " +
+        "Execute it again for a current result."
+    );
   });
 });
 
@@ -390,6 +419,72 @@ const textModel = (text: string, i = 11, o = 7) =>
       warnings: [],
     }),
   });
+
+/**
+ * The prompt one model call received, reduced to what these tests compare: the system text, each
+ * user message's text, the assistant's text and tool calls, and each tool result with its tool.
+ */
+function promptOf(call: any): any[] {
+  return call.prompt.map((m: any) => {
+    switch (m.role) {
+      case "system":
+        return { system: m.content };
+      case "user":
+        return { user: m.content.map((p: any) => p.text).join("") };
+      case "assistant":
+        return {
+          assistant: m.content.map((p: any) => (p.type === "text" ? p.text : { call: p.toolName, input: p.input })),
+        };
+      case "tool":
+        return { tool: m.content.map((p: any) => ({ result: p.toolName, output: p.output })) };
+      default:
+        return m;
+    }
+  });
+}
+
+/** The last of a list of model messages. */
+function lastOf(messages: any[] | undefined): any {
+  return messages?.[messages.length - 1];
+}
+
+/** The tool results in a list of model messages, each as its tool's name and what the model reads. */
+function toolOutputsOf(messages: any[] | undefined): any[] {
+  return (messages ?? [])
+    .filter(m => m.role === "tool")
+    .flatMap(m => m.content.map((p: any) => [p.toolName, p.output]));
+}
+
+/** A model that answers each call in turn from the given list: a tool call, or a final text. */
+function scriptedModel(replies: Array<{ call: string; input: Record<string, unknown> } | string>) {
+  let n = 0;
+  return new MockLanguageModelV4({
+    doGenerate: async () => {
+      const reply = replies[Math.min(n++, replies.length - 1)];
+      if (typeof reply === "string")
+        return {
+          content: [{ type: "text", text: reply }],
+          finishReason: finish("stop"),
+          usage: usage(1, 1),
+          warnings: [],
+        } as any;
+      return {
+        content: [{ type: "tool-call", toolCallId: "c" + n, toolName: reply.call, input: JSON.stringify(reply.input) }],
+        finishReason: finish("tool-calls"),
+        usage: usage(1, 1),
+        warnings: [],
+      } as any;
+    },
+  });
+}
+
+/** Lets the compile request succeed with no schemas, so a workflow with operators compiles. */
+function compileOk() {
+  fetchSpy.mockImplementation((async (u: any) => {
+    urls.push(String(u));
+    return { ok: true, json: async () => ({ operatorOutputSchemas: {}, operatorErrors: {} }) } as any;
+  }) as any);
+}
 
 /** Sibling of makeAgent() that takes a stand-in model, so sendMessage runs with no network.
  *  Every agent built here is tracked and destroyed from `afterEach` rather than per test: a
@@ -447,7 +542,7 @@ afterEach(() => {
  * accounting, its branch bookkeeping and its failure paths can all be driven directly.
  *
  * One shape to know when adding tests here: a tool call's `input` must be a JSON *string*, e.g.
- * `{ type: "tool-call", toolCallId: "c1", toolName: "modifyOperator", input: JSON.stringify(...) }`.
+ * `{ type: "tool-call", toolCallId: "c1", toolName: "modify_operator", input: JSON.stringify(...) }`.
  */
 describe("sendMessage", () => {
   test("records the turn as a linear two-step branch", async () => {
@@ -478,7 +573,7 @@ describe("sendMessage", () => {
     expect(urls).toEqual([]);
   });
 
-  test("pinned call options + assembled context replaces the raw message", async () => {
+  test("pins the call options and sends the user's message as it is", async () => {
     const model = textModel("ok");
     const agent = makeAgentWith(model);
     await agent.sendMessage("raw-user-text");
@@ -491,12 +586,108 @@ describe("sendMessage", () => {
     });
     expect(call.abortSignal).toBeInstanceOf(AbortSignal);
     expect(call.abortSignal.aborted).toBe(false);
-    expect(call.tools.map((t: any) => t.name)).toEqual(["deleteOperator", "addOperator", "modifyOperator"]);
-    expect(call.prompt[0]).toEqual({ role: "system", content: "SYS-XYZ" });
-    const txt = call.prompt[1].content[0].text;
-    expect(txt).toContain("# Ongoing Task");
-    expect(txt).toContain("raw-user-text");
-    expect(agent.getAllSteps()[1].inputMessages).toEqual([{ role: "user", content: txt }]);
+    expect(call.tools.map((t: any) => t.name)).toEqual([
+      "load_skill",
+      "get_workflow",
+      "get_operator_result",
+      "list_operator_types",
+      "get_operator_schema",
+      "delete_operator",
+      "add_operator",
+      "modify_operator",
+    ]);
+    expect(promptOf(call)).toEqual([{ system: "SYS-XYZ" }, { user: "raw-user-text" }]);
+    expect(agent.getAllSteps()[1].inputMessages).toEqual([{ role: "user", content: "raw-user-text" }]);
+  });
+
+  test("keeps a tool call and its whole result as native messages for the next step", async () => {
+    const model = scriptedModel([{ call: "delete_operator", input: { operatorId: "ghost" } }, "done"]);
+    const agent = makeAgentWith(model);
+    await agent.sendMessage("delete it");
+    expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
+      { system: "SYS-XYZ" },
+      { user: "delete it" },
+      { assistant: [{ call: "delete_operator", input: { operatorId: "ghost" } }] },
+      {
+        tool: [{ result: "delete_operator", output: { type: "text", value: "[ERROR] Operator ghost not found" } }],
+      },
+    ]);
+    // What the step detail shows is what the model received.
+    expect(agent.getAllSteps()[2].inputMessages).toEqual([
+      { role: "user", content: "delete it" },
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: "c1", toolName: "delete_operator", input: { operatorId: "ghost" } }],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "c1",
+            toolName: "delete_operator",
+            output: { type: "text", value: "[ERROR] Operator ghost not found" },
+          },
+        ],
+      },
+    ]);
+  });
+
+  test("sends only the conversation's own messages, each call beginning with the previous call's input", async () => {
+    const vSpy = spyOn(WorkflowSystemMetadata.getInstance(), "validateOperatorProperties").mockReturnValue({
+      isValid: true,
+    } as any);
+    try {
+      const model = scriptedModel([
+        { call: "get_workflow", input: {} },
+        { call: "modify_operator", input: { operatorId: "op1", summary: "renamed" } },
+        "done",
+        "again",
+      ]);
+      const agent = makeAgentWith(model);
+      agent.getWorkflowState().addOperator(srcOp("op1") as any);
+      compileOk();
+      await agent.sendMessage("first");
+      await agent.sendMessage("second");
+      const calls = (model as any).doGenerateCalls.map(promptOf);
+      expect(calls).toHaveLength(4);
+      // The workflow has an operator, yet nothing but the user's words starts the conversation.
+      expect(calls[0]).toEqual([{ system: "SYS-XYZ" }, { user: "first" }]);
+      // The model sees the workflow because it asked for it.
+      const listing = calls[1][3].tool[0].output.value;
+      expect(calls[1]).toEqual([
+        { system: "SYS-XYZ" },
+        { user: "first" },
+        { assistant: [{ call: "get_workflow", input: {} }] },
+        { tool: [{ result: "get_workflow", output: { type: "text", value: listing } }] },
+      ]);
+      expect(listing).toStartWith("## Operators\n\n### Operator `op1` (CSVFileScan)\nSummary: op1\n");
+      expect(listing).toContain("Result: none kept");
+      // Nothing already sent changes, so a provider's prompt cache can reuse each call's input as the
+      // start of the next one, across steps and across turns.
+      for (let i = 1; i < calls.length; i++) expect(calls[i].slice(0, calls[i - 1].length)).toEqual(calls[i - 1]);
+      // The same holds of the requests as the provider is given them, with everything each message carries.
+      const sent = (model as any).doGenerateCalls.map((call: any) => call.prompt);
+      for (let i = 1; i < sent.length; i++) expect(sent[i].slice(0, sent[i - 1].length)).toEqual(sent[i - 1]);
+      expect(calls[3].slice(calls[2].length)).toEqual([{ assistant: ["done"] }, { user: "second" }]);
+      // Every user message is one the user sent.
+      const userMessages = calls[3].filter((m: any) => "user" in m).map((m: any) => m.user);
+      expect(userMessages).toEqual(["first", "second"]);
+      // What the step detail shows is what the model received.
+      expect(lastOf(agent.getAllSteps()[2].inputMessages)).toEqual({
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "c1",
+            toolName: "get_workflow",
+            output: { type: "text", value: listing },
+          },
+        ],
+      });
+    } finally {
+      vSpy.mockRestore();
+    }
   });
 
   test("two-step tool run: per-step + summed usage, tool projection, rolling snapshots", async () => {
@@ -510,7 +701,7 @@ describe("sendMessage", () => {
               {
                 type: "tool-call",
                 toolCallId: "c1",
-                toolName: "deleteOperator",
+                toolName: "delete_operator",
                 input: JSON.stringify({ operatorId: "ghost" }),
               },
             ],
@@ -534,7 +725,7 @@ describe("sendMessage", () => {
     expect(steps[1].usage).toEqual({ inputTokens: 100, outputTokens: 10, totalTokens: 110 });
     expect(steps[2].usage).toEqual({ inputTokens: 200, outputTokens: 20, totalTokens: 220 });
     expect(steps[1].toolCalls).toEqual([
-      { toolName: "deleteOperator", toolCallId: "c1", input: { operatorId: "ghost" } },
+      { toolName: "delete_operator", toolCallId: "c1", input: { operatorId: "ghost" } },
     ]);
     expect(steps[1].toolResults).toEqual([
       { toolCallId: "c1", output: "[ERROR] Operator ghost not found", isError: true },
@@ -546,7 +737,9 @@ describe("sendMessage", () => {
       [2, false, true],
     ]);
     expect(steps[2].parentId).toBe(steps[1].id);
-    expect(steps[2].inputMessages?.[0]?.content).toContain("- deleteOperator (failed)");
+    expect(toolOutputsOf(steps[2].inputMessages)).toEqual([
+      ["delete_operator", { type: "text", value: "[ERROR] Operator ghost not found" }],
+    ]);
     expect(urls).toEqual([]);
   });
 
@@ -561,7 +754,7 @@ describe("sendMessage", () => {
               {
                 type: "tool-call",
                 toolCallId: "c1",
-                toolName: "deleteOperator",
+                toolName: "delete_operator",
                 input: JSON.stringify({ operatorId: "op1" }),
               },
             ],
@@ -596,50 +789,56 @@ describe("sendMessage", () => {
       ["agent", 0, 0],
     ]);
     expect(steps[1].toolResults).toEqual([{ toolCallId: "c1", output: "Deleted operator: op1", isError: false }]);
-    expect(steps[2].inputMessages?.[0]?.content).toContain("- deleteOperator (succeeded)");
+    expect(toolOutputsOf(steps[2].inputMessages)).toEqual([
+      ["delete_operator", { type: "text", value: "Deleted operator: op1" }],
+    ]);
   });
 
-  test.each([new Error("The operation was aborted."), "tool failed", null])(
-    "preserves a thrown tool error in stored JSON and subsequent context: %p",
-    async thrown => {
-      let n = 0;
-      const model = new MockLanguageModelV4({
-        doGenerate: async () => {
-          n++;
-          return {
-            content:
-              n === 1
-                ? [
-                    {
-                      type: "tool-call",
-                      toolCallId: "c1",
-                      toolName: "deleteOperator",
-                      input: JSON.stringify({ operatorId: "ghost" }),
-                    },
-                  ]
-                : [{ type: "text", text: "done" }],
-            finishReason: finish(n === 1 ? "tool-calls" : "stop"),
-            usage: usage(1, 1),
-            warnings: [],
-          } as any;
-        },
-      });
-      const agent = makeAgentWith(model);
-      const throwingTool = spyOn((agent as any).tools.deleteOperator, "execute").mockImplementation(async () => {
-        throw thrown;
-      });
-      try {
-        await agent.sendMessage("delete it");
-        const steps = agent.getAllSteps();
-        const expected = thrown instanceof Error ? thrown.message : String(thrown);
-        expect(steps[1].toolResults).toEqual([{ toolCallId: "c1", output: expected, isError: true }]);
-        expect(JSON.parse(JSON.stringify(steps))[1].toolResults[0].output).toBe(expected);
-        expect(steps[2].inputMessages?.[0]?.content).toContain(`  - Error:\n    ${expected}`);
-      } finally {
-        throwingTool.mockRestore();
-      }
+  // Each thrown value, with the SDK's own wording of it, which is what the model reads.
+  test.each([
+    [new Error("The operation was aborted."), "Error: The operation was aborted."],
+    ["tool failed", "tool failed"],
+    [null, "unknown error"],
+  ])("preserves a thrown tool error in stored JSON and subsequent context: %p", async (thrown, readByModel) => {
+    let n = 0;
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        n++;
+        return {
+          content:
+            n === 1
+              ? [
+                  {
+                    type: "tool-call",
+                    toolCallId: "c1",
+                    toolName: "delete_operator",
+                    input: JSON.stringify({ operatorId: "ghost" }),
+                  },
+                ]
+              : [{ type: "text", text: "done" }],
+          finishReason: finish(n === 1 ? "tool-calls" : "stop"),
+          usage: usage(1, 1),
+          warnings: [],
+        } as any;
+      },
+    });
+    const agent = makeAgentWith(model);
+    const throwingTool = spyOn((agent as any).tools.delete_operator, "execute").mockImplementation(async () => {
+      throw thrown;
+    });
+    try {
+      await agent.sendMessage("delete it");
+      const steps = agent.getAllSteps();
+      const expected = thrown instanceof Error ? thrown.message : String(thrown);
+      expect(steps[1].toolResults).toEqual([{ toolCallId: "c1", output: expected, isError: true }]);
+      expect(JSON.parse(JSON.stringify(steps))[1].toolResults[0].output).toBe(expected);
+      expect(toolOutputsOf(steps[2].inputMessages)).toEqual([
+        ["delete_operator", { type: "error-text", value: readByModel }],
+      ]);
+    } finally {
+      throwingTool.mockRestore();
     }
-  );
+  });
 
   test("a length-limited tool call is not executed and appears as failed on the next turn", async () => {
     let n = 0;
@@ -653,7 +852,7 @@ describe("sendMessage", () => {
                   {
                     type: "tool-call",
                     toolCallId: "c1",
-                    toolName: "deleteOperator",
+                    toolName: "delete_operator",
                     input: JSON.stringify({ operatorId: "ghost" }),
                   },
                 ]
@@ -665,13 +864,32 @@ describe("sendMessage", () => {
       },
     });
     const agent = makeAgentWith(model);
-    const execute = spyOn((agent as any).tools.deleteOperator, "execute");
+    const execute = spyOn((agent as any).tools.delete_operator, "execute");
     try {
       await agent.sendMessage("delete it");
       expect(execute).not.toHaveBeenCalled();
       expect(agent.getAllSteps()[1].toolResults).toEqual([]);
-      await agent.sendMessage("continue");
-      expect(agent.getAllSteps().at(-1)?.inputMessages?.[0]?.content).toContain("- deleteOperator (failed)");
+      // The SDK refuses a conversation in which a call has no result, so the step is kept with a
+      // failed one, and the next turn is answered.
+      const res = await agent.sendMessage("continue");
+      expect(res.error).toBeUndefined();
+      expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
+        { system: "SYS-XYZ" },
+        { user: "delete it" },
+        { assistant: [{ call: "delete_operator", input: { operatorId: "ghost" } }] },
+        {
+          tool: [
+            {
+              result: "delete_operator",
+              output: {
+                type: "error-text",
+                value: 'This call was not executed: the response that made it ended with finish reason "length".',
+              },
+            },
+          ],
+        },
+        { user: "continue" },
+      ]);
     } finally {
       execute.mockRestore();
     }
@@ -680,14 +898,27 @@ describe("sendMessage", () => {
   test("leaves disabled tools out of the model call but still lists them", async () => {
     const model = textModel("ok");
     const agent = makeAgentWith(model);
-    agent.updateSettings({ disabledTools: new Set(["modifyOperator"]) });
+    agent.updateSettings({ disabledTools: new Set(["modify_operator", "get_workflow", "get_operator_result"]) });
     await agent.sendMessage("go");
     const call = (model as any).doGenerateCalls[0];
-    expect(call.tools.map((t: any) => t.name)).toEqual(["deleteOperator", "addOperator"]);
+    expect(call.tools.map((t: any) => t.name)).toEqual([
+      "load_skill",
+      "get_workflow",
+      "get_operator_result",
+      "list_operator_types",
+      "get_operator_schema",
+      "delete_operator",
+      "add_operator",
+    ]);
     expect(agent.getSystemInfo().tools.map(t => [t.name, t.enabled])).toEqual([
-      ["deleteOperator", true],
-      ["addOperator", true],
-      ["modifyOperator", false],
+      ["load_skill", true],
+      ["get_workflow", true],
+      ["get_operator_result", true],
+      ["list_operator_types", true],
+      ["get_operator_schema", true],
+      ["delete_operator", true],
+      ["add_operator", true],
+      ["modify_operator", false],
     ]);
   });
 
@@ -702,7 +933,7 @@ describe("sendMessage", () => {
               {
                 type: "tool-call",
                 toolCallId: "c1",
-                toolName: "deleteOperator",
+                toolName: "delete_operator",
                 input: JSON.stringify({ operatorId: "op1" }),
               },
             ],
@@ -719,7 +950,7 @@ describe("sendMessage", () => {
       },
     });
     const agent = makeAgentWith(model);
-    agent.updateSettings({ disabledTools: new Set(["deleteOperator"]) });
+    agent.updateSettings({ disabledTools: new Set(["delete_operator"]) });
     agent.getWorkflowState().addOperator(srcOp("op1") as any);
     fetchSpy.mockImplementation((async (u: any) => {
       urls.push(String(u));
@@ -727,6 +958,339 @@ describe("sendMessage", () => {
     }) as any);
     await agent.sendMessage("del");
     expect(agent.getWorkflowState().getOperator("op1")).toBeDefined();
+  });
+
+  /**
+   * A turn the step limit cuts short ends on a tool call, with no answer from the model. The agent
+   * then closes the turn itself, with a step that says why it stopped and what the user can do.
+   */
+  describe("step limit notice", () => {
+    const notice = (limit: string) =>
+      `I stopped because I reached the limit of ${limit} for one message, so the task may be unfinished. ` +
+      "Send another message to continue, or raise the limit in the agent's settings.";
+
+    /**
+     * A model that calls a tool on each of its first `toolCalls` calls and then answers "done".
+     * `reason` is the finish reason it reports along with a tool call, and `onCall` is called at
+     * the start of every call with the call's number.
+     */
+    const toolCallingModel = (
+      toolCalls: number,
+      options: { reason?: "tool-calls" | "stop" | "length"; onCall?: (n: number) => void } = {}
+    ) => {
+      let n = 0;
+      return new MockLanguageModelV4({
+        doGenerate: async () => {
+          n++;
+          if (n > 20) throw new Error("runaway");
+          options.onCall?.(n);
+          const callsTool = n <= toolCalls;
+          return {
+            content: callsTool
+              ? [
+                  {
+                    type: "tool-call",
+                    toolCallId: "c" + n,
+                    toolName: "delete_operator",
+                    input: JSON.stringify({ operatorId: "ghost" }),
+                  },
+                ]
+              : [{ type: "text", text: "done" }],
+            finishReason: finish(callsTool ? (options.reason ?? "tool-calls") : "stop"),
+            usage: usage(1, 1),
+            warnings: [],
+          } as any;
+        },
+      });
+    };
+
+    test("closes a turn the limit cut short with a step that says so", async () => {
+      const agent = makeAgentWith(toolCallingModel(Infinity));
+      agent.updateSettings({ maxSteps: 3 });
+      // The server streams a step to the chat as it is announced, so what is announced is what
+      // the user sees.
+      const announced: ReActStep[] = [];
+      agent.setStepCallback(step => announced.push({ ...step }));
+      const res = await agent.sendMessage("go");
+      const steps = agent.getAllSteps();
+      expect(steps.map(s => [s.role, s.stepId, s.content, s.isBegin, s.isEnd])).toEqual([
+        ["user", 0, "go", true, true],
+        ["agent", 1, "", true, false],
+        ["agent", 2, "", false, false],
+        ["agent", 3, "", false, false],
+        ["agent", 4, notice("3 steps"), false, true],
+      ]);
+      expect(steps[4].toolCalls).toBeUndefined();
+      expect(steps[4].parentId).toBe(steps[3].id);
+      expect(steps[4].messageId).toBe(steps[0].messageId);
+      expect(agent.getHead()).toBe(steps[4].id);
+      expect(announced.at(-1)).toEqual(steps[4]);
+      expect(res.stopped).toBe(false);
+      expect(res.error).toBeUndefined();
+      expect(agent.getState()).toBe(AgentState.AVAILABLE);
+    });
+
+    test("adds nothing when the model answers on the last allowed step", async () => {
+      const agent = makeAgentWith(toolCallingModel(2));
+      agent.updateSettings({ maxSteps: 3 });
+      await agent.sendMessage("go");
+      expect(agent.getAllSteps().map(s => [s.stepId, s.content, s.isEnd])).toEqual([
+        [0, "go", true],
+        [1, "", false],
+        [2, "", false],
+        [3, "done", true],
+      ]);
+    });
+
+    test("names the limit the turn started with, in the singular for one step", async () => {
+      let agent!: TexeraAgent;
+      // A limit saved while the turn is in flight applies from the next message on.
+      const model = toolCallingModel(Infinity, { onCall: () => agent.updateSettings({ maxSteps: 7 }) });
+      agent = makeAgentWith(model);
+      agent.updateSettings({ maxSteps: 1 });
+      await agent.sendMessage("go");
+      expect(agent.getAllSteps().map(s => s.content)).toEqual(["go", "", notice("1 step")]);
+      await agent.sendMessage("go on");
+      expect(agent.getAllSteps().at(-1)?.content).toBe(notice("7 steps"));
+    });
+
+    test("still appears when the provider reports a tool call as a plain stop", async () => {
+      // The AI SDK goes on whenever a step's tool calls were executed, whatever finish reason the
+      // provider gave, so the limit is what ends this turn too.
+      const agent = makeAgentWith(toolCallingModel(Infinity, { reason: "stop" }));
+      agent.updateSettings({ maxSteps: 2 });
+      await agent.sendMessage("go");
+      expect(agent.getAllSteps().at(-1)?.content).toBe(notice("2 steps"));
+    });
+
+    test("adds nothing when a cut-off tool call ends the turn on the last allowed step", async () => {
+      // The call was never executed, so the turn would have ended here under any limit.
+      const agent = makeAgentWith(toolCallingModel(Infinity, { reason: "length" }));
+      agent.updateSettings({ maxSteps: 1 });
+      await agent.sendMessage("go");
+      expect(agent.getAllSteps().map(s => [s.stepId, s.content, s.isEnd])).toEqual([
+        [0, "go", true],
+        [1, "", true],
+      ]);
+    });
+
+    test.each([
+      ["before the limit", 1, ["go", "", "Generation stopped by user."]],
+      ["on the last allowed step", 2, ["go", "", "", "Generation stopped by user."]],
+    ])("ends a turn the user stops %s as stopped, without the notice", async (_when, stopAtCall, contents) => {
+      // On the last allowed step the AI SDK returns normally rather than throwing, since no further
+      // model call sees the abort. The turn still has to end as stopped.
+      let agent!: TexeraAgent;
+      const model = toolCallingModel(Infinity, {
+        onCall: n => {
+          if (n === stopAtCall) agent.stop();
+        },
+      });
+      agent = makeAgentWith(model);
+      agent.updateSettings({ maxSteps: 2 });
+      const res = await agent.sendMessage("go");
+      expect(agent.getAllSteps().map(s => s.content)).toEqual(contents);
+      expect(res.stopped).toBe(true);
+      expect(agent.getHead()).toBe(agent.getAllSteps().at(-1)!.id);
+    });
+
+    test("the next turn reads the notice as the last assistant message of the turn it closed", async () => {
+      const model = toolCallingModel(Infinity);
+      const agent = makeAgentWith(model);
+      agent.updateSettings({ maxSteps: 2 });
+      await agent.sendMessage("go");
+      await agent.sendMessage("continue");
+      const prompt = promptOf((model as any).doGenerateCalls[2]);
+      expect(prompt.slice(-2)).toEqual([{ assistant: [notice("2 steps")] }, { user: "continue" }]);
+      expect(JSON.stringify(prompt).split(notice("2 steps")).length).toBe(2);
+    });
+  });
+
+  test("the two operator tools cannot be switched off", async () => {
+    // The prompt sends the model to them, and nothing else describes an operator type.
+    const model = textModel("ok");
+    const agent = makeAgentWith(model);
+    agent.updateSettings({ disabledTools: new Set(["list_operator_types", "get_operator_schema", "add_operator"]) });
+    await agent.sendMessage("go");
+    const call = (model as any).doGenerateCalls[0];
+    expect(call.tools.map((t: any) => t.name)).toEqual([
+      "load_skill",
+      "get_workflow",
+      "get_operator_result",
+      "list_operator_types",
+      "get_operator_schema",
+      "delete_operator",
+      "modify_operator",
+    ]);
+    expect(
+      agent
+        .getSystemInfo()
+        .tools.filter(t => !t.enabled)
+        .map(t => t.name)
+    ).toEqual(["add_operator"]);
+  });
+
+  describe("operator types", () => {
+    const op = (operatorType: string, description: string) => ({
+      operatorType,
+      jsonSchema: { type: "object", properties: {} },
+      additionalMetadata: {
+        userFriendlyName: operatorType,
+        operatorDescription: description,
+        inputPorts: [],
+        outputPorts: [{}],
+      },
+    });
+    let saved: unknown;
+
+    beforeEach(() => {
+      saved = (WorkflowSystemMetadata as any).instance;
+      (WorkflowSystemMetadata as any).instance = undefined;
+      WorkflowSystemMetadata.getInstance().loadFromMetadata({
+        operators: [op("Split", "Split data to two different ports"), op("CSVFileScan", "Read a CSV file")],
+      } as any);
+    });
+
+    afterEach(() => {
+      (WorkflowSystemMetadata as any).instance = saved;
+    });
+
+    test("an agent with default settings lists the types, then looks up and adds any of them", async () => {
+      // No list of allowed types stands between the agent and the metadata.
+      const agent = makeAgentWith(
+        scriptedModel([
+          { call: "list_operator_types", input: {} },
+          { call: "get_operator_schema", input: { operatorTypes: ["Split"] } },
+          { call: "add_operator", input: { operatorId: "op1", operatorType: "Split", properties: {}, summary: "s" } },
+          "done",
+        ])
+      );
+      compileOk();
+      await agent.sendMessage("split the data");
+      const [listed, lookedUp, added] = agent.getAllSteps().slice(1, 4);
+      expect(listed.toolResults?.[0]?.output).toBe(
+        "CSVFileScan: Read a CSV file\nSplit: Split data to two different ports"
+      );
+      expect(JSON.parse(String(lookedUp.toolResults?.[0]?.output))).toEqual({
+        Split: { description: "Split data to two different ports", properties: {}, required: [] },
+      });
+      expect(added.toolResults?.[0]?.isError).toBeFalsy();
+      expect(
+        agent
+          .getWorkflowState()
+          .getAllOperators()
+          .map(o => o.operatorType)
+      ).toEqual(["Split"]);
+    });
+
+    test("the lookup and the add tool refuse a type that does not exist", async () => {
+      const agent = makeAgentWith(
+        scriptedModel([
+          { call: "get_operator_schema", input: { operatorTypes: ["Pivot"] } },
+          { call: "add_operator", input: { operatorId: "op1", operatorType: "Pivot", properties: {}, summary: "s" } },
+          "done",
+        ])
+      );
+      await agent.sendMessage("pivot the data");
+      const [lookedUp, added] = agent.getAllSteps().slice(1, 3);
+      expect(lookedUp.toolResults?.[0]).toMatchObject({ isError: true });
+      expect(String(lookedUp.toolResults?.[0]?.output)).toContain(
+        "No such operator types: Pivot. list_operator_types names the types that exist."
+      );
+      expect(String(added.toolResults?.[0]?.output)).toStartWith(
+        '[ERROR] Unknown operator type: "Pivot". list_operator_types names the types that exist.'
+      );
+      expect(agent.getWorkflowState().getAllOperators()).toEqual([]);
+    });
+  });
+
+  describe("the system prompt and the skills", () => {
+    const pythonUdf = {
+      operatorType: "PythonUDFV2",
+      jsonSchema: {
+        type: "object",
+        properties: { code: { type: "string" }, retainInputColumns: { type: "boolean" } },
+        required: ["code"],
+      },
+      additionalMetadata: {
+        userFriendlyName: "Python UDF",
+        operatorDescription: "User-defined function operator in Python script",
+        inputPorts: [{}],
+        outputPorts: [{}],
+      },
+    };
+    let saved: unknown;
+
+    beforeEach(() => {
+      saved = (WorkflowSystemMetadata as any).instance;
+      (WorkflowSystemMetadata as any).instance = undefined;
+    });
+    afterEach(() => {
+      (WorkflowSystemMetadata as any).instance = saved;
+    });
+
+    /** An agent made as the service makes one: with the prompt it builds itself. */
+    function initializedAgent(model: any): TexeraAgent {
+      const made = new TexeraAgent({ model, modelType: "test-model", agentId: "agent-1", userToken: "user-token" });
+      liveAgents.push(made);
+      return made;
+    }
+
+    test("the prompt an agent builds holds no operator schema and no UDF guide, and names its skills", async () => {
+      fetchSpy.mockImplementation((async (u: any) => {
+        urls.push(String(u));
+        return { ok: true, json: async () => ({ operators: [pythonUdf], groups: [] }) } as any;
+      }) as any);
+      const model = textModel("ok");
+      const agent = initializedAgent(model);
+      await agent.initialize();
+      await agent.sendMessage("hello");
+
+      const prompt = agent.getSystemInfo().systemPrompt;
+      // The operator types were read, and none of what was read is in the prompt.
+      expect(urls.filter(u => u.endsWith("/api/resources/operator-metadata"))).toHaveLength(1);
+      expect(prompt).not.toContain("PythonUDFV2");
+      expect(prompt).not.toContain("retainInputColumns");
+      expect(prompt).not.toContain("User-defined function operator");
+      // Nor is how to write a UDF: that is a skill, named with what it covers.
+      expect(prompt).not.toContain("ProcessTupleOperator");
+      expect(prompt).not.toContain("coro::generator");
+      expect(prompt).toContain("- python-udf: Write the code of a Python UDF operator");
+      expect(prompt).toContain("- r-udf: Write the code of an R UDF operator");
+      // An agent that only builds a workflow is offered no skill for tools it has not got.
+      expect(prompt).not.toContain("- computing-units:");
+      expect(prompt).not.toContain("- exploring-resources:");
+      expect(new TextEncoder().encode(prompt).length).toBeLessThan(3_500);
+      // It is what the model is given as its system prompt, whole.
+      expect(promptOf((model as any).doGenerateCalls[0])).toEqual([{ system: prompt }, { user: "hello" }]);
+    });
+
+    test("the prompt is built all the same when the operator types cannot be read", async () => {
+      const agent = initializedAgent(textModel("ok"));
+      await agent.initialize();
+
+      expect(urls.some(u => u.endsWith("/api/resources/operator-metadata"))).toBe(true);
+      expect(agent.getSystemInfo().systemPrompt).toStartWith("You are the Texera Agent.");
+      expect(agent.getSystemInfo().systemPrompt).toContain("## Skills");
+    });
+
+    test("load_skill gives the model a guide that ships with the service, as the result of its call", async () => {
+      const model = scriptedModel([{ call: "load_skill", input: { name: "python-udf" } }, "done"]);
+      const agent = makeAgentWith(model);
+      await agent.sendMessage("write a UDF");
+
+      const guide = String(agent.getAllSteps()[1].toolResults?.[0]?.output);
+      expect(agent.getAllSteps()[1].toolResults?.[0]?.isError).toBe(false);
+      expect(guide).toStartWith("# Python UDF operators\n");
+      expect(guide).toContain("class ProcessTupleOperator(UDFOperatorV2):");
+      expect(guide).toContain("class ProcessTableOperator(UDFTableOperator):");
+      expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
+        { system: "SYS-XYZ" },
+        { user: "write a UDF" },
+        { assistant: [{ call: "load_skill", input: { name: "python-udf" } }] },
+        { tool: [{ result: "load_skill", output: { type: "text", value: guide } }] },
+      ]);
+    });
   });
 
   test("caps the loop at maxSteps", async () => {
@@ -741,7 +1305,7 @@ describe("sendMessage", () => {
             {
               type: "tool-call",
               toolCallId: "c" + n,
-              toolName: "deleteOperator",
+              toolName: "delete_operator",
               input: JSON.stringify({ operatorId: "ghost" }),
             },
           ],
@@ -755,10 +1319,11 @@ describe("sendMessage", () => {
     agent.updateSettings({ maxSteps: 2 });
     await agent.sendMessage("go");
     expect(n).toBe(2);
-    expect(agent.getAllSteps().map(s => s.stepId)).toEqual([0, 1, 2]);
+    // The user's message, the two model steps the limit allows, and the notice that it was reached.
+    expect(agent.getAllSteps().map(s => s.stepId)).toEqual([0, 1, 2, 3]);
   });
 
-  test("second turn chains on and reads turn 1 as completed", async () => {
+  test("second turn chains on and reads turn 1 as native messages", async () => {
     const model = textModel("a", 1, 1);
     const agent = makeAgentWith(model);
     await agent.sendMessage("one");
@@ -770,10 +1335,12 @@ describe("sendMessage", () => {
     expect(steps[0].messageId).not.toBe(steps[2].messageId);
     expect(steps[2].messageId).toMatch(/^msg-agent-1-2-\d+$/);
     expect(steps[3].id).toMatch(/^step-agent-1-4-\d+$/);
-    const txt = (model as any).doGenerateCalls[1].prompt[1].content[0].text;
-    expect(txt).toContain("# Completed Tasks");
-    expect(txt).toContain("## Task (completed)");
-    expect(txt).toContain("# Ongoing Task");
+    expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
+      { system: "SYS-XYZ" },
+      { user: "one" },
+      { assistant: ["a"] },
+      { user: "two" },
+    ]);
   });
 
   test("abandoned branch is invisible to the model", async () => {
@@ -784,14 +1351,95 @@ describe("sendMessage", () => {
     await agent.sendMessage("first");
     (agent as any).head = agent.getAllSteps()[0].id;
     await agent.sendMessage("second");
-    const txt = (model as any).doGenerateCalls[1].prompt[1].content[0].text;
-    expect(txt).not.toContain("### Turn 1");
+    expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
+      { system: "SYS-XYZ" },
+      { user: "first" },
+      { user: "second" },
+    ]);
     expect(agent.getAllSteps().length).toBe(4);
     expect(agent.getVisibleReActSteps().length).toBe(3);
   });
 
-  test("compiles the DAG and feeds schemas + cached results into the prompt", async () => {
-    const model = textModel("ok", 1, 1);
+  test("a stopped turn keeps its finished steps and tells the next turn it was stopped", async () => {
+    let agent!: TexeraAgent;
+    let n = 0;
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        n++;
+        if (n === 1) {
+          agent.stop();
+          return {
+            content: [
+              {
+                type: "tool-call",
+                toolCallId: "c1",
+                toolName: "delete_operator",
+                input: JSON.stringify({ operatorId: "ghost" }),
+              },
+            ],
+            finishReason: finish("tool-calls"),
+            usage: usage(1, 1),
+            warnings: [],
+          } as any;
+        }
+        return {
+          content: [{ type: "text", text: "ok" }],
+          finishReason: finish("stop"),
+          usage: usage(1, 1),
+          warnings: [],
+        } as any;
+      },
+    });
+    agent = makeAgentWith(model);
+    await agent.sendMessage("go");
+    await agent.sendMessage("next");
+    expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
+      { system: "SYS-XYZ" },
+      { user: "go" },
+      { assistant: [{ call: "delete_operator", input: { operatorId: "ghost" } }] },
+      {
+        tool: [{ result: "delete_operator", output: { type: "text", value: "[ERROR] Operator ghost not found" } }],
+      },
+      { assistant: ["Generation stopped by user."] },
+      { user: "next" },
+    ]);
+  });
+
+  test("a failed turn's error is part of the next turn's history", async () => {
+    let n = 0;
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        if (n++ === 0) throw new Error("nope");
+        return {
+          content: [{ type: "text", text: "ok" }],
+          finishReason: finish("stop"),
+          usage: usage(1, 1),
+          warnings: [],
+        } as any;
+      },
+    });
+    const agent = makeAgentWith(model);
+    await agent.sendMessage("one");
+    await agent.sendMessage("two");
+    expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
+      { system: "SYS-XYZ" },
+      { user: "one" },
+      { assistant: ["Error: nope"] },
+      { user: "two" },
+    ]);
+  });
+
+  test("clearHistory leaves nothing of the earlier turns for the model", async () => {
+    const model = textModel("a", 1, 1);
+    const agent = makeAgentWith(model);
+    await agent.sendMessage("one");
+    agent.clearHistory();
+    await agent.sendMessage("two");
+    expect(promptOf((model as any).doGenerateCalls[1])).toEqual([{ system: "SYS-XYZ" }, { user: "two" }]);
+  });
+
+  test("compiles nothing until the model asks; get_workflow then compiles with the user's token", async () => {
+    const model = scriptedModel([{ call: "get_workflow", input: {} }, "ok"]);
     const agent = makeAgentWith(model);
     agent.getWorkflowState().addOperator(srcOp("op-1", { fileName: "f.csv" }) as any);
     agent.getWorkflowResultState().set("op-1", INITIAL_STEP_ID, completedSummary([{ a: 1 }, { a: 2 }]));
@@ -808,18 +1456,20 @@ describe("sendMessage", () => {
       } as any;
     }) as any);
     const res = await agent.sendMessage("look");
-    const txt = (model as any).doGenerateCalls[0].prompt[1].content[0].text;
     expect(res.error).toBeUndefined();
+    // One compile, made by the one get_workflow call, not one per model call.
     expect(urls).toEqual(["http://localhost:9090/api/compile"]);
     expect(compileHeaders.Authorization).toBe("Bearer user-token");
-    expect(txt).toContain("Output Schema: [a: integer]");
-    expect(txt).toContain("(CSVFileScan, executed)");
-    expect(txt).toContain("Result:\n  Executed operator op-1\n  Output table shape: (2, 1)\n  \ta\n  0\t1\n  1\t2");
-    expect(txt).toContain("Properties:\n  fileName: f.csv");
+    const listing = agent.getAllSteps()[1].toolResults?.[0].output as string;
+    expect(listing).toContain("Output Schema: [a: integer]");
+    expect(listing).toContain("Properties:\n  fileName: f.csv");
+    // The listing says the operator has a result and its size; the records are left to get_operator_result.
+    expect(listing).toContain("Result: 2 rows, 1 column");
+    expect(listing).not.toContain("Output table shape");
   });
 
-  test("swallows a plan-build failure and still answers", async () => {
-    const model = textModel("still-here", 1, 1);
+  test("a plan that cannot be built still gets listed, without schemas, and the turn answers", async () => {
+    const model = scriptedModel([{ call: "get_workflow", input: {} }, "still-here"]);
     const agent = makeAgentWith(model);
     const ws = agent.getWorkflowState();
     ws.addOperator({ ...srcOp("src"), outputPorts: undefined } as any);
@@ -832,6 +1482,10 @@ describe("sendMessage", () => {
     const res = await agent.sendMessage("hi");
     expect(res.response).toBe("still-here");
     expect(res.error).toBeUndefined();
+    const listing = agent.getAllSteps()[1].toolResults?.[0].output as string;
+    expect(listing).toContain("### Operator `src` (CSVFileScan)");
+    expect(listing).toContain("No schemas: compiling the workflow failed (");
+    expect(urls).toEqual([]);
   });
 
   test("reports a model failure as an error step", async () => {
@@ -960,7 +1614,7 @@ describe("sendMessage", () => {
             {
               type: "tool-call",
               toolCallId: "c" + n,
-              toolName: "deleteOperator",
+              toolName: "delete_operator",
               input: JSON.stringify({ operatorId: "ghost" }),
             },
           ],
@@ -1081,12 +1735,10 @@ describe("delegate mode", () => {
       if (String(u).includes("/api/compile")) compileHeaders.push(init?.headers);
       return routed(u, init);
     }) as any);
-    const agent = makeAgentWith(textModel("ok", 1, 1));
+    const agent = makeAgentWith(scriptedModel([{ call: "get_workflow", input: {} }, "ok"]));
     agent.setDelegateConfig({ userToken: "tok", workflowId: 7 });
     await agent.sendMessage("go");
-    expect(compileHeaders.length).toBeGreaterThan(0);
-    for (const h of compileHeaders)
-      expect(h).toEqual({ Authorization: "Bearer tok", "Content-Type": "application/json" });
+    expect(compileHeaders).toEqual([{ Authorization: "Bearer tok", "Content-Type": "application/json" }]);
   });
 
   test("refreshes the workflow once, on the first turn only", async () => {
@@ -1127,49 +1779,36 @@ describe("delegate mode", () => {
     ).toEqual(["local-op"]);
   });
 
-  test("auto-executes after modifyOperator and keys the result at the agent step", async () => {
+  test("modify_operator executes the operator inside the call, so a later turn still reads the result", async () => {
     dispatch(okExec);
     const vSpy = spyOn(WorkflowSystemMetadata.getInstance(), "validateOperatorProperties").mockReturnValue({
       isValid: true,
     } as any);
     try {
-      let n = 0;
-      const model = new MockLanguageModelV4({
-        doGenerate: async () => {
-          n++;
-          if (n === 1)
-            return {
-              content: [
-                {
-                  type: "tool-call",
-                  toolCallId: "c1",
-                  toolName: "modifyOperator",
-                  input: JSON.stringify({ operatorId: "op-1", summary: "renamed" }),
-                },
-              ],
-              finishReason: finish("tool-calls"),
-              usage: usage(1, 1),
-              warnings: [],
-            } as any;
-          return {
-            content: [{ type: "text", text: "d" }],
-            finishReason: finish("stop"),
-            usage: usage(1, 1),
-            warnings: [],
-          } as any;
-        },
-      });
+      const model = scriptedModel([
+        { call: "modify_operator", input: { operatorId: "op-1", summary: "renamed" } },
+        "d",
+      ]);
       const agent = makeAgentWith(model);
       agent.setDelegateConfig({ userToken, workflowId: 7, workflowName: "w" });
       await agent.sendMessage("modify it");
       const steps = agent.getAllSteps();
-      const txt2 = (model as any).doGenerateCalls[1].prompt[1].content[0].text;
-      // Created and started at the Dashboard, then waited for at the unit by the created execution's id.
+      // The tool call is the only thing that executes the operator, and nothing executes it again after the step:
+      // one execution, created and started at the Dashboard, then waited for at the unit by its id.
       expect(executionPaths()).toEqual(["/api/executions", "/api/execution/21/wait"]);
+      // The call changed the workflow, so its result is filed under the step that made the call.
       const entry = agent.getWorkflowResultState().get("op-1");
       expect(entry?.stepId).toBe(steps[1].id);
       expect(entry?.operatorInfo.state).toBe(OperatorState.COMPLETED);
       expect(entry?.operatorInfo.resultSummary?.totalTuplesCount).toBe(1);
+      // The execution's result is part of the tool result, and a later turn finds it there;
+      // get_workflow only says that the operator has a result and how big it is.
+      const result = "Operator op-1 modified\nExecuted operator op-1\nOutput table shape: (1, 1)\n\tz\n0\t9";
+      expect(steps[1].toolResults).toEqual([{ toolCallId: "c1", output: result, isError: false }]);
+      await agent.sendMessage("and now?");
+      expect(toolOutputsOf(agent.getAllSteps().at(-1)?.inputMessages)).toEqual([
+        ["modify_operator", { type: "text", value: result }],
+      ]);
     } finally {
       // A leaked always-valid stub would let the rejected-modification test below pass validation
       // and execute, so the restore has to survive a failed assertion.
@@ -1177,9 +1816,86 @@ describe("delegate mode", () => {
     }
   });
 
-  test("executeOperator tool keys its result at the current head (the user step)", async () => {
-    // The contrast with the previous test is the point: an explicit executeOperator call has no agent
-    // step of its own yet, so its result belongs at the head rather than at a step that follows it.
+  test("sends only native messages in delegate mode too, and get_workflow reports the filed result", async () => {
+    dispatch(okExec);
+    const vSpy = spyOn(WorkflowSystemMetadata.getInstance(), "validateOperatorProperties").mockReturnValue({
+      isValid: true,
+    } as any);
+    try {
+      const model = scriptedModel([
+        { call: "modify_operator", input: { operatorId: "op-1", summary: "renamed" } },
+        { call: "get_workflow", input: {} },
+        "done",
+        "again",
+      ]);
+      const agent = makeAgentWith(model);
+      agent.setDelegateConfig({ userToken, workflowId: 7, workflowName: "w" });
+      await agent.sendMessage("modify it");
+      await agent.sendMessage("and now?");
+      const calls = (model as any).doGenerateCalls.map(promptOf);
+      expect(calls).toHaveLength(4);
+      for (let i = 1; i < calls.length; i++) expect(calls[i].slice(0, calls[i - 1].length)).toEqual(calls[i - 1]);
+      expect(calls[3].filter((m: any) => "user" in m).map((m: any) => m.user)).toEqual(["modify it", "and now?"]);
+      // The modify executed op-1, and renaming it does not make that result outdated.
+      const listing = lastOf(calls[2]).tool[0].output.value;
+      expect(listing).toContain("### Operator `op-1` (CSVFileScan)\nSummary: renamed");
+      expect(listing).toContain("Result: 1 row, 1 column");
+    } finally {
+      vSpy.mockRestore();
+    }
+  });
+
+  test("get_operator_result returns a filed result without executing anything", async () => {
+    dispatch(okExec);
+    const model = scriptedModel([{ call: "get_operator_result", input: { operatorId: "op-1" } }, "ok"]);
+    const agent = makeAgentWith(model);
+    agent.setDelegateConfig({ userToken: "tok", workflowId: 7, workflowName: "w" });
+    agent.getWorkflowResultState().set("op-1", INITIAL_STEP_ID, completedSummary([{ z: 9 }]));
+    await agent.sendMessage("what was the result?");
+    expect(urls.filter(u => u.includes("/api/execution/"))).toEqual([]);
+    expect(agent.getAllSteps()[1].toolResults?.[0].output).toBe(
+      "Latest result of operator op-1:\nOutput table shape: (1, 1)\n\tz\n0\t9"
+    );
+  });
+
+  test("a turn stopped while the changed operator executes keeps the change and ends as stopped", async () => {
+    let agent!: TexeraAgent;
+    dispatch(okExec);
+    const routed = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation((async (u: any, init?: RequestInit) => {
+      if (!String(u).includes("/api/execution/")) return routed(u, init);
+      agent.stop();
+      throw Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+    }) as any);
+    const vSpy = spyOn(WorkflowSystemMetadata.getInstance(), "validateOperatorProperties").mockReturnValue({
+      isValid: true,
+    } as any);
+    try {
+      agent = makeAgentWith(
+        scriptedModel([{ call: "modify_operator", input: { operatorId: "op-1", summary: "renamed" } }, "d"])
+      );
+      agent.setDelegateConfig({ userToken, workflowId: 7, workflowName: "w" });
+      const res = await agent.sendMessage("modify it");
+      const steps = agent.getAllSteps();
+      expect(res.stopped).toBe(true);
+      expect(steps.map(step => step.content)).toEqual(["modify it", "", "Generation stopped by user."]);
+      expect(steps[1].toolResults).toEqual([
+        {
+          toolCallId: "c1",
+          output: "Operator op-1 modified\n[ERROR] Execution did not finish: The operation was aborted.",
+          isError: false,
+        },
+      ]);
+      expect(agent.getWorkflowState().getOperator("op-1")?.customDisplayName).toBe("renamed");
+      expect(agent.getWorkflowResultState().get("op-1")).toBeUndefined();
+    } finally {
+      vSpy.mockRestore();
+    }
+  });
+
+  test("execute_operator tool keys its result at the current head (the user step)", async () => {
+    // The contrast with the modify_operator test above is the point: an explicit execute_operator call
+    // changes nothing, so its result already holds at the head the step started from.
     dispatch(okExec);
     const vSpy = spyOn(WorkflowSystemMetadata.getInstance(), "validateOperatorProperties").mockReturnValue({
       isValid: true,
@@ -1195,7 +1911,7 @@ describe("delegate mode", () => {
                 {
                   type: "tool-call",
                   toolCallId: "c1",
-                  toolName: "executeOperator",
+                  toolName: "execute_operator",
                   input: JSON.stringify({ operatorId: "op-1" }),
                 },
               ],
@@ -1222,7 +1938,7 @@ describe("delegate mode", () => {
     }
   });
 
-  test("an SDK-rejected modifyOperator is recorded as failed and does not run", async () => {
+  test("an SDK-rejected modify_operator is recorded as failed and is not executed", async () => {
     dispatch(okExec);
     let n = 0;
     const model = new MockLanguageModelV4({
@@ -1230,7 +1946,7 @@ describe("delegate mode", () => {
         n++;
         if (n === 1)
           return {
-            content: [{ type: "tool-call", toolCallId: "c1", toolName: "modifyOperator", input: JSON.stringify({}) }],
+            content: [{ type: "tool-call", toolCallId: "c1", toolName: "modify_operator", input: JSON.stringify({}) }],
             finishReason: finish("tool-calls"),
             usage: usage(1, 1),
             warnings: [],
@@ -1249,8 +1965,13 @@ describe("delegate mode", () => {
     const step = agent.getAllSteps()[1];
     expect(step.toolResults).toHaveLength(1);
     expect(step.toolResults?.[0]).toMatchObject({ toolCallId: "c1", isError: true });
-    expect(agent.getAllSteps()[2].inputMessages?.[0]?.content).toContain("- modifyOperator (failed)");
-    // Neither created nor run.
+    expect(toolOutputsOf(agent.getAllSteps()[2].inputMessages)).toEqual([
+      [
+        "modify_operator",
+        { type: "error-text", value: expect.stringContaining("Invalid input for tool modify_operator") },
+      ],
+    ]);
+    // Neither created nor executed.
     expect(executionPaths()).toEqual([]);
   });
 
@@ -1280,7 +2001,7 @@ describe("delegate mode", () => {
                 {
                   type: "tool-call",
                   toolCallId: "c1",
-                  toolName: "modifyOperator",
+                  toolName: "modify_operator",
                   input: JSON.stringify({ operatorId: "op-1", properties: { fileName: 123 }, summary: "s" }),
                 },
               ],

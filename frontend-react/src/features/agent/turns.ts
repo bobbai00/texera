@@ -152,22 +152,32 @@ const word = (value: unknown) => (typeof value === "string" || typeof value === 
 /** The last part of a path, which is a file's name. */
 const fileOf = (path: unknown) => (typeof path === "string" ? (path.split("/").filter(Boolean).at(-1) ?? path) : "");
 
+/** The names a tool was given, in a list: the operator types it asked about. */
+const namesOf = (value: unknown) => (Array.isArray(value) ? value.map(word).filter(Boolean).join(", ") : word(value));
+
 /** What each tool's call is called in the chat, and what it was done to. */
 const labels: Record<string, (input: Record<string, unknown>) => { label: string; detail?: string }> = {
-  listResources: input => ({
+  list_resources: input => ({
     label: `Looked for ${input.kind === "model" ? "models" : "datasets"}`,
     ...(typeof input.query === "string" && input.query && { detail: input.query }),
   }),
-  describeResource: input => ({ label: `Read about the ${word(input.kind)}`, detail: word(input.name) }),
-  readFile: input => ({ label: "Read a file", detail: fileOf(input.path) }),
-  addOperator: input => ({ label: "Added an operator", detail: summaryOf(input) }),
-  modifyOperator: input => ({ label: "Changed an operator", detail: summaryOf(input) }),
-  deleteOperator: input => ({ label: "Removed an operator", detail: word(input.operatorId) }),
-  executeOperator: input => ({ label: "Executed the workflow", detail: `up to ${word(input.operatorId)}` }),
-  keepAsDataset: input => ({ label: "Kept a dataset", detail: word(input.newName) }),
-  listComputingUnits: () => ({ label: "Looked for computing units" }),
-  useComputingUnit: () => ({ label: "Chose a computing unit" }),
-  createComputingUnit: input => ({ label: "Made a computing unit", detail: word(input.name) }),
+  describe_resource: input => ({ label: `Read about the ${word(input.kind)}`, detail: word(input.name) }),
+  read_file: input => ({ label: "Read a file", detail: fileOf(input.path) }),
+  keep_as_dataset: input => ({ label: "Kept a dataset", detail: word(input.newName) }),
+  start_workflow: input => ({ label: "Started a workflow", detail: word(input.name) }),
+  get_workflow: () => ({ label: "Read the workflow" }),
+  list_operator_types: () => ({ label: "Looked up the operator types" }),
+  get_operator_schema: input => ({ label: "Read about operator types", detail: namesOf(input.operatorTypes) }),
+  add_operator: input => ({ label: "Added an operator", detail: summaryOf(input) }),
+  modify_operator: input => ({ label: "Changed an operator", detail: summaryOf(input) }),
+  delete_operator: input => ({ label: "Removed an operator", detail: word(input.operatorId) }),
+  execute_operator: input => ({ label: "Executed the workflow", detail: `up to ${word(input.operatorId)}` }),
+  get_operator_result: input => ({ label: "Read a result", detail: `of ${word(input.operatorId)}` }),
+  list_computing_units: () => ({ label: "Looked for computing units" }),
+  use_computing_unit: () => ({ label: "Chose a computing unit" }),
+  create_computing_unit: input => ({ label: "Made a computing unit", detail: word(input.name) }),
+  // How to do a kind of task, which the agent reads before it does one.
+  load_skill: input => ({ label: "Read how to do it", detail: word(input.name) }),
   // What the agent looks up outside Texera, on a server the deployment gives it.
   search_pubmed: input => ({ label: "Searched PubMed", detail: word(input.query) }),
   get_publication_details: input => ({ label: "Read a publication", detail: word(input.pmid) }),

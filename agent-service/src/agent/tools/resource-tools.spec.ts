@@ -95,7 +95,31 @@ afterEach(() => {
   mock.restore();
 });
 
-describe("listResources", () => {
+describe("the tools that find datasets and models", () => {
+  test("are named in snake_case", () => {
+    expect(Object.keys(tools)).toEqual(["list_resources", "describe_resource", "read_file", "keep_as_dataset"]);
+  });
+
+  test("give the model the words of a result, without the cards' data the chat draws from", async () => {
+    fileService();
+    const list = tools[TOOL_NAME_LIST_RESOURCES] as unknown as {
+      toModelOutput: (options: { toolCallId: string; input: unknown; output: unknown }) => unknown;
+    };
+    const output = (await run(TOOL_NAME_LIST_RESOURCES, { kind: "model", query: "diabetes" })) as RichToolResult;
+
+    expect(output.resources).toHaveLength(1);
+    expect(list.toModelOutput({ toolCallId: "c1", input: { kind: "model" }, output })).toEqual({
+      type: "text",
+      value: output.text,
+    });
+    // Every tool whose result holds more than words does so; one that answers in words needs nothing.
+    expect((tools[TOOL_NAME_DESCRIBE_RESOURCE] as { toModelOutput?: unknown }).toModelOutput).toBeDefined();
+    expect((tools[TOOL_NAME_KEEP_DATASET] as { toModelOutput?: unknown }).toModelOutput).toBeDefined();
+    expect((tools[TOOL_NAME_READ_FILE] as { toModelOutput?: unknown }).toModelOutput).toBeUndefined();
+  });
+});
+
+describe("list_resources", () => {
   test("lists every model with its description and its newest version's path, as text and as what a chat draws", async () => {
     const { versionName } = fileService();
 
@@ -153,7 +177,7 @@ describe("listResources", () => {
   });
 });
 
-describe("describeResource", () => {
+describe("describe_resource", () => {
   test("gives a model's versions, the files of its newest version, and what its README and contract say", async () => {
     const { versionName } = fileService();
 
@@ -187,7 +211,7 @@ describe("describeResource", () => {
   });
 });
 
-describe("readFile", () => {
+describe("read_file", () => {
   test("reads the start of a file by its path, through the commit of the version the path names", async () => {
     const { asked, versionName } = fileService();
 
@@ -222,7 +246,7 @@ describe("readFile", () => {
   });
 });
 
-describe("keepAsDataset", () => {
+describe("keep_as_dataset", () => {
   const attached = "screening_cohort-ab12cd";
   const version = "v1 - Attached";
 
@@ -274,7 +298,7 @@ describe("keepAsDataset", () => {
     return state;
   }
 
-  test("gives the dataset the name and the description, and has the dataflow read it by its new name", async () => {
+  test("gives the dataset the name and the description, and has the workflow read it by its new name", async () => {
     const changes = attachedFile();
     const workflowState = readingIt();
     const keep = createResourceTools({ token: () => "tok-123", workflowState })[TOOL_NAME_KEEP_DATASET] as unknown as {
@@ -301,6 +325,32 @@ describe("keepAsDataset", () => {
     expect(workflowState.getOperator("op2")?.operatorProperties.fileName).toBe(
       "/dataset/alice@example.com/Other/v1/other.csv"
     );
+  });
+
+  test("makes the workflow's change where the workflow is kept, and says so when it is refused there", async () => {
+    attachedFile();
+    const keepWith = (commitChange: () => Promise<void>) =>
+      (
+        createResourceTools({ token: () => "tok-123", workflowState: readingIt(), commitChange })[
+          TOOL_NAME_KEEP_DATASET
+        ] as unknown as { execute: (input: unknown, options: unknown) => Promise<RichToolResult> }
+      ).execute({ name: attached, newName: "Screening-cohort", description: "x" }, {});
+    let committed = 0;
+
+    const made = await keepWith(async () => void committed++);
+    const refused = await keepWith(async () => {
+      throw new Error("This user may only look at the workflow.");
+    });
+
+    expect(committed).toBe(1);
+    expect(made.text).toEndWith("1 operator reads it by its new name.");
+    // The dataset has its new name whatever becomes of the workflow, and the result says what did not follow.
+    expect(refused.text).toBe(
+      `Kept as the dataset Screening-cohort, newest version: /dataset/alice@example.com/Screening-cohort/${version}. ` +
+        "The workflow was not changed: This user may only look at the workflow. 1 operator of it still reads the " +
+        "dataset by its old name."
+    );
+    expect(refused.resources).toHaveLength(1);
   });
 
   test("refuses a name a dataset cannot have, and changes nothing", async () => {

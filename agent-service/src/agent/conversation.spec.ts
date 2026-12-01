@@ -1,0 +1,174 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { describe, expect, test } from "bun:test";
+import type { ModelMessage } from "ai";
+import type { ChatMessage } from "../chat/chat-store";
+import { callsWithoutResult, OwnConversation, turnCutOffIn, unitsChosenIn } from "./conversation";
+
+/** A kept message of a step and a turn, with what else a test gives it. */
+const kept = (message: ModelMessage, step: string, turn: string, more: Partial<ChatMessage> = {}): ChatMessage => ({
+  message,
+  sentAt: 0,
+  step,
+  turn,
+  ...more,
+});
+const said = (name: string, uid: number, content: string, step: string, turn: string) =>
+  kept({ role: "user", content: `${name}: ${content}` }, step, turn, { sender: { uid, name } });
+const calling = (step: string, turn: string, ...calls: [id: string, toolName: string][]) =>
+  kept(
+    {
+      role: "assistant",
+      content: calls.map(([toolCallId, toolName]) => ({ type: "tool-call", toolCallId, toolName, input: {} })),
+    },
+    step,
+    turn
+  );
+const answering = (step: string, turn: string, toolCallId: string, toolName: string, more: Partial<ChatMessage> = {}) =>
+  kept(
+    {
+      role: "tool",
+      content: [{ type: "tool-result", toolCallId, toolName, output: { type: "text", value: "done" } }],
+    },
+    step,
+    turn,
+    more
+  );
+const answer = (content: string, step: string, turn: string) => kept({ role: "assistant", content }, step, turn);
+
+describe("OwnConversation", () => {
+  test("is the messages of the steps on the way to the step the agent is at, in the order they were added", async () => {
+    let path = ["s1", "s2"];
+    const conversation = new OwnConversation(() => path);
+    await conversation.append(said("Alice", 3, "one", "s1", "t1"));
+    await conversation.append(answer("first answer", "s2", "t1"));
+    // An answer that was abandoned for another: its step is not on the way to where the agent is now.
+    await conversation.append(answer("second answer", "s3", "t1"));
+
+    expect((await conversation.messages()).map(each => each.step)).toEqual(["s1", "s2"]);
+    path = ["s1", "s3"];
+    expect((await conversation.messages()).map(each => each.step)).toEqual(["s1", "s3"]);
+
+    conversation.clear();
+    expect(await conversation.messages()).toEqual([]);
+  });
+});
+
+describe("callsWithoutResult", () => {
+  test("finds the calls of the last step that have no result", () => {
+    const messages = [
+      said("Alice", 3, "go", "s1", "t1"),
+      calling("s2", "t1", ["c1", "get_workflow"]),
+      answering("s2", "t1", "c1", "get_workflow"),
+      calling("s3", "t1", ["c2", "delete_operator"], ["c3", "execute_operator"]),
+      answering("s3", "t1", "c2", "delete_operator"),
+    ];
+
+    expect(callsWithoutResult(messages)).toEqual({
+      step: "s3",
+      turn: "t1",
+      calls: [{ toolCallId: "c3", toolName: "execute_operator" }],
+    });
+    expect(callsWithoutResult(messages.slice(0, 4))?.calls.map(call => call.toolCallId)).toEqual(["c2", "c3"]);
+  });
+
+  test("finds none where every call has a result, or the conversation ends on words", () => {
+    const whole = [
+      said("Alice", 3, "go", "s1", "t1"),
+      calling("s2", "t1", ["c1", "get_workflow"]),
+      answering("s2", "t1", "c1", "get_workflow"),
+    ];
+
+    expect(callsWithoutResult([])).toBeUndefined();
+    expect(callsWithoutResult(whole)).toBeUndefined();
+    expect(callsWithoutResult([...whole, answer("done", "s3", "t1")])).toBeUndefined();
+    expect(callsWithoutResult(whole.slice(0, 1))).toBeUndefined();
+  });
+});
+
+describe("turnCutOffIn", () => {
+  const asked = said("Alice", 3, "go", "s1", "t1");
+  const called = calling("s2", "t1", ["c1", "get_workflow"]);
+  const read = answering("s2", "t1", "c1", "get_workflow");
+
+  test("is the turn of a conversation that stops in the middle of an answer", () => {
+    // On a message nothing answers, on a call without its result, and on a result the model was to read next.
+    expect(turnCutOffIn([asked])).toBe("t1");
+    expect(turnCutOffIn([asked, called])).toBe("t1");
+    expect(turnCutOffIn([asked, called, read])).toBe("t1");
+  });
+
+  test("is none for a conversation whose last answer ended, or that has no message", () => {
+    expect(turnCutOffIn([])).toBeUndefined();
+    // On the agent's words, and on what the agent wrote itself for a call that was not executed, as a question.
+    expect(turnCutOffIn([asked, called, read, answer("done", "s3", "t1")])).toBeUndefined();
+    expect(
+      turnCutOffIn([
+        asked,
+        calling("s2", "t1", ["q1", "ask_user"]),
+        answering("s2", "t1", "q1", "ask_user", { modelOnly: true }),
+      ])
+    ).toBeUndefined();
+  });
+});
+
+describe("unitsChosenIn", () => {
+  const unit = (id: number, status = "Running") => ({ text: "chosen", unit: { id, name: `Unit ${id}`, status } });
+
+  test("is the unit each person's turns execute on, and the one chosen last, as the kept results tell", () => {
+    const chosen = unitsChosenIn([
+      said("Alice", 3, "use mine", "s1", "t1"),
+      calling("s2", "t1", ["c1", "use_computing_unit"]),
+      answering("s2", "t1", "c1", "use_computing_unit", { shown: { outputs: { c1: unit(4) } } }),
+      said("Bob", 4, "make me one", "s3", "t2"),
+      calling("s4", "t2", ["c2", "create_computing_unit"]),
+      answering("s4", "t2", "c2", "create_computing_unit", { shown: { outputs: { c2: unit(9) } } }),
+      said("Alice", 3, "the other one", "s5", "t3"),
+      calling("s6", "t3", ["c3", "use_computing_unit"]),
+      answering("s6", "t3", "c3", "use_computing_unit", { shown: { outputs: { c3: unit(5) } } }),
+    ]);
+
+    expect([...chosen.byUser]).toEqual([
+      [3, 5],
+      [4, 9],
+    ]);
+    expect(chosen.last).toBe(5);
+  });
+
+  test("takes no unit as chosen that was refused, that is not Running yet, or that another tool names", () => {
+    const chosen = unitsChosenIn([
+      said("Alice", 3, "use it", "s1", "t1"),
+      // Refused: the result is words alone.
+      calling("s2", "t1", ["c1", "use_computing_unit"]),
+      answering("s2", "t1", "c1", "use_computing_unit"),
+      // Made, and still starting.
+      calling("s3", "t1", ["c2", "create_computing_unit"]),
+      answering("s3", "t1", "c2", "create_computing_unit", { shown: { outputs: { c2: unit(12, "Pending") } } }),
+      // Listed, not chosen.
+      calling("s4", "t1", ["c3", "list_computing_units"]),
+      answering("s4", "t1", "c3", "list_computing_units", {
+        shown: { outputs: { c3: { text: "1", unit: unit(4).unit } } },
+      }),
+    ]);
+
+    expect([...chosen.byUser]).toEqual([]);
+    expect(chosen.last).toBeUndefined();
+  });
+});

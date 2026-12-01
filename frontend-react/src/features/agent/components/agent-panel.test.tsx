@@ -59,7 +59,7 @@ const cohort: ResourceReference = {
 /** An answer that found resources, then says something about them. */
 const finds = (resources: ResourceReference[], words: string): AnswerStep[] => [
   {
-    toolCalls: [{ toolName: "listResources", toolCallId: "c1", input: { kind: resources[0].kind } }],
+    toolCalls: [{ toolName: "list_resources", toolCallId: "c1", input: { kind: resources[0].kind } }],
     toolResults: [{ toolCallId: "c1", output: { text: `${resources.length} found`, resources } }],
   },
   { content: words },
@@ -268,7 +268,7 @@ describe("AgentPanel", () => {
             {
               toolCalls: [
                 {
-                  toolName: "askUser",
+                  toolName: "ask_user",
                   toolCallId: "c1",
                   input: {
                     question: "Where should this run?",

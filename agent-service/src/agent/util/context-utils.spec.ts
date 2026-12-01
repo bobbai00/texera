@@ -18,304 +18,76 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { ModelMessage } from "ai";
-import { assembleContext } from "./context-utils";
-import { WorkflowState } from "../workflow-state";
-import type { ReActStep } from "../../types/agent";
-import type { OperatorLink, OperatorPredicate } from "../../types/workflow";
-import type { WorkflowCompilationResponse } from "../../api/compile-api";
-import { WorkflowFatalErrorType } from "../../types/execution";
+import { endedWith, messageFrom, unexecutedToolCallsMessage } from "./context-utils";
 
-function step(messageId: string, role: "user" | "agent", stepId: number, content: string, isEnd: boolean): ReActStep {
-  return {
-    id: `${messageId}-${stepId}`,
-    messageId,
-    stepId,
-    timestamp: 0,
-    role,
-    content,
-    isBegin: true,
-    isEnd,
-  };
-}
+describe("unexecutedToolCallsMessage", () => {
+  const calls = [
+    { toolCallId: "c1", toolName: "delete_operator" },
+    { toolCallId: "c2", toolName: "execute_operator" },
+  ];
 
-function makeOperator(id: string, overrides: Partial<OperatorPredicate> = {}): OperatorPredicate {
-  return {
-    operatorID: id,
-    operatorType: "TestOp",
-    operatorVersion: "1.0",
-    operatorProperties: {},
-    inputPorts: [],
-    outputPorts: [],
-    showAdvanced: false,
-    ...overrides,
-  };
-}
-
-function makeLink(source: string, sourcePort: string, target: string, targetPort: string): OperatorLink {
-  return {
-    linkID: `${source}.${sourcePort}->${target}.${targetPort}`,
-    source: { operatorID: source, portID: sourcePort },
-    target: { operatorID: target, portID: targetPort },
-  };
-}
-
-// assembleContext always returns a single user message whose content is a joined string.
-function contentOf(result: ModelMessage[]): string {
-  expect(result).toHaveLength(1);
-  expect(result[0].role).toBe("user");
-  expect(typeof result[0].content).toBe("string");
-  return result[0].content as string;
-}
-
-describe("assembleContext", () => {
-  test("returns a single user message with no task sections for empty steps", () => {
-    const result = assembleContext([], new WorkflowState(), new Map());
-    expect(result).toHaveLength(1);
-    expect(result[0].role).toBe("user");
-    expect(contentOf(result)).toBe("");
-  });
-
-  test("renders a completed task under a Completed Tasks heading", () => {
-    const steps = [step("m1", "user", 0, "do X", true), step("m1", "agent", 1, "thinking", true)];
-    const content = contentOf(assembleContext(steps, new WorkflowState(), new Map()));
-    expect(content).toContain("# Completed Tasks");
-    expect(content).toContain("## Task (completed)");
-    expect(content).toContain("do X"); // the user request
-    expect(content).toContain("### Turn 1"); // the agent step
-  });
-
-  test("renders an unfinished task under an Ongoing Task heading", () => {
-    const steps = [step("m1", "user", 0, "do Y", true), step("m1", "agent", 1, "working", false)];
-    const content = contentOf(assembleContext(steps, new WorkflowState(), new Map()));
-    expect(content).toContain("# Ongoing Task");
-    expect(content).toContain("## Task (ongoing)");
-  });
-
-  test("appends a Current Dataflow section when the workflow has operators", () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("op1"));
-    const content = contentOf(assembleContext([], workflowState, new Map()));
-    expect(content).toContain("# Current Dataflow");
-    expect(content).toContain("## Operators");
-  });
-
-  test("groups steps sharing a messageId into a single task", () => {
-    const steps = [
-      step("m1", "user", 0, "req", true),
-      step("m1", "agent", 1, "turn one", false),
-      step("m1", "agent", 2, "turn two", true),
-    ];
-    const content = contentOf(assembleContext(steps, new WorkflowState(), new Map()));
-    expect((content.match(/## Task/g) ?? []).length).toBe(1);
-    expect(content).toContain("### Turn 1");
-    expect(content).toContain("### Turn 2");
-  });
-
-  test("labels each tool call with the status of its result by toolCallId", () => {
-    const agentStep: ReActStep = {
-      ...step("m1", "agent", 1, "acting", true),
-      toolCalls: [
-        { toolName: "addOperator", toolCallId: "c1", input: {} },
-        { toolName: "executeOperator", toolCallId: "c2", input: {} },
-        { toolName: "deleteOperator", toolCallId: "c3", input: {} },
+  test("gives a failed result to each call that has none, and says why", () => {
+    expect(unexecutedToolCallsMessage(calls, new Map([["c1", {}]]), endedWith("length"))).toEqual({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "c2",
+          toolName: "execute_operator",
+          output: {
+            type: "error-text",
+            value: 'This call was not executed: the response that made it ended with finish reason "length".',
+          },
+        },
       ],
-      // Results are deliberately out of call order, and the third call was never executed.
-      toolResults: [
-        { toolCallId: "c2", output: "bad", isError: true },
-        { toolCallId: "c1", output: "ok" },
-      ],
-    };
-    const content = contentOf(
-      assembleContext([step("m1", "user", 0, "req", true), agentStep], new WorkflowState(), new Map())
-    );
-    expect(content).toContain("- addOperator (succeeded)");
-    expect(content).toContain("- executeOperator (failed)");
-    expect(content).toContain("- deleteOperator (failed)");
+    });
   });
 
-  test("writes each past call's summary and result under it, so a failed call is not repeated blindly", () => {
-    const agentStep: ReActStep = {
-      ...step("m1", "agent", 1, "acting", true),
-      toolCalls: [
-        { toolName: "addOperator", toolCallId: "c1", input: { operatorId: "op1", summary: "Load CSV data" } },
-        { toolName: "executeOperator", toolCallId: "c2", input: { operatorId: "op1" } },
-        { toolName: "modifyOperator", toolCallId: "c3", input: { operatorId: "op1", summary: "Link op7" } },
-        { toolName: "deleteOperator", toolCallId: "c4", input: { operatorId: "op1" } },
-      ],
-      toolResults: [
-        { toolCallId: "c1", output: "Added operator op1, input ports: 0, output ports: 1" },
-        { toolCallId: "c2", output: "Executed operator op1\nOutput(table shape): (3, 2)\n| a | b |" },
-        { toolCallId: "c3", output: '[ERROR] Source operator "op7" not found\n  at resolveInputLinks', isError: true },
-      ],
-    };
-    const content = contentOf(
-      assembleContext([step("m1", "user", 0, "req", true), agentStep], new WorkflowState(), new Map())
-    );
-    expect(content).toContain(
-      [
-        "- addOperator (succeeded)",
-        "  - Summary: Load CSV data",
-        "  - Output: Added operator op1, input ports: 0, output ports: 1",
-        "- executeOperator (succeeded)",
-        "  - Output: Executed operator op1",
-        "- modifyOperator (failed)",
-        "  - Summary: Link op7",
-        "  - Error:",
-        '    [ERROR] Source operator "op7" not found',
-        "      at resolveInputLinks",
-        // A call the SDK never executed has no result.
-        "- deleteOperator (failed)",
-      ].join("\n")
-    );
-    // The operator's data stays in the dataflow section, not in the history.
-    expect(content).not.toContain("| a | b |");
+  test("is nothing when every call has a result", () => {
+    expect(unexecutedToolCallsMessage(calls, new Set(["c1", "c2"]), endedWith("tool-calls"))).toBeNull();
+    expect(unexecutedToolCallsMessage([], new Set(), endedWith("stop"))).toBeNull();
   });
 
-  test("matches results to calls by toolCallId, not by position", () => {
-    // A call the SDK never executed has no result, so positions can shift.
-    const agentStep: ReActStep = {
-      ...step("m1", "agent", 1, "acting", true),
-      toolCalls: [
-        { toolName: "addOperator", toolCallId: "c1", input: { operatorId: "op1" } },
-        { toolName: "deleteOperator", toolCallId: "c2", input: { operatorId: "op0" } },
+  test("tells a question as asked, not as a call that failed", () => {
+    const asked = [{ toolCallId: "q1", toolName: "ask_user" }, calls[0]];
+
+    expect(unexecutedToolCallsMessage(asked, new Set(), endedWith("tool-calls"))).toEqual({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "q1",
+          toolName: "ask_user",
+          output: { type: "text", value: "The person was asked. Their answer is their next message." },
+        },
+        {
+          type: "tool-result",
+          toolCallId: "c1",
+          toolName: "delete_operator",
+          output: {
+            type: "error-text",
+            value: 'This call was not executed: the response that made it ended with finish reason "tool-calls".',
+          },
+        },
       ],
-      toolResults: [{ toolCallId: "c2", output: "Deleted operator op0" }],
-    };
-    const content = contentOf(
-      assembleContext([step("m1", "user", 0, "req", true), agentStep], new WorkflowState(), new Map())
-    );
-    expect(content).toContain(
-      ["- addOperator (failed)", "- deleteOperator (succeeded)", "  - Output: Deleted operator op0"].join("\n")
-    );
+    });
   });
 });
 
-describe("assembleContext — dataflow serialization", () => {
-  test("orders operators and links topologically rather than by insertion order", () => {
-    const workflowState = new WorkflowState();
-    // Inserted leaf-first, so insertion order is the reverse of the dataflow order.
-    workflowState.addOperator(makeOperator("c"));
-    workflowState.addOperator(makeOperator("b"));
-    workflowState.addOperator(makeOperator("a"));
-    workflowState.addLink(makeLink("b", "output-0", "c", "input-0"));
-    workflowState.addLink(makeLink("a", "output-0", "c", "input-1"));
-    workflowState.addLink(makeLink("a", "output-0", "b", "input-0"));
-
-    const content = contentOf(assembleContext([], workflowState, new Map()));
-
-    expect(content.indexOf("### Operator `a`")).toBeLessThan(content.indexOf("### Operator `b`"));
-    expect(content.indexOf("### Operator `b`")).toBeLessThan(content.indexOf("### Operator `c`"));
-    // Links are sorted by source rank, then by target rank — a → b precedes a → c.
-    const linkLines = content.slice(content.indexOf("## Links")).split("\n").slice(1);
-    expect(linkLines).toEqual(["- a → b", "- a → c", "- b → c"]);
-  });
-
-  test("renders input schemas by port ordinal and falls through to the first defined output schema", () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("src", { outputPorts: [{ portID: "output-0" }] }));
-    workflowState.addOperator(makeOperator("dst", { inputPorts: [{ portID: "input-0" }] }));
-    workflowState.addLink(makeLink("src", "output-0", "dst", "input-0"));
-
-    const compilationResult: WorkflowCompilationResponse = {
-      operatorOutputSchemas: {
-        src: {
-          "0_false": [
-            { attributeName: "a", attributeType: "string" },
-            { attributeName: "n", attributeType: "integer" },
-          ],
-        },
-        // Port 0 carries no schema, so the output line must come from port 1.
-        dst: { "0_false": undefined, "1_false": [{ attributeName: "flag", attributeType: "boolean" }] },
-      },
-      operatorErrors: {},
-    };
-
-    const content = contentOf(assembleContext([], workflowState, new Map(), false, compilationResult));
-
-    expect(content).toContain("Input Schema (port 0): [a: string, n: integer]");
-    expect(content).toContain("Output Schema: [a: string, n: integer]");
-    expect(content).toContain("Output Schema: [flag: boolean]");
-    // The wire port id "0_false" is trimmed down to the bare ordinal.
-    expect(content).not.toContain("port 0_false");
-  });
-
-  test("renders non-empty properties and JSON-encodes non-string values", () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(
-      makeOperator("op1", {
-        operatorProperties: { name: "alice", limit: 5, tags: ["x", "y"], blank: "", missing: null, absent: undefined },
-      })
+describe("messageFrom", () => {
+  test("puts a person's message under their name", () => {
+    expect(messageFrom("Alice Liddell", "Apply this model\nto this dataset")).toBe(
+      "Alice Liddell: Apply this model\nto this dataset"
     );
-
-    const content = contentOf(assembleContext([], workflowState, new Map()));
-
-    expect(content).toContain("Summary: op1"); // no display name -> falls back to the id
-    expect(content).toContain("  name: alice");
-    expect(content).toContain("  limit: 5");
-    expect(content).toContain('  tags: ["x","y"]');
-    expect(content).not.toContain("blank");
-    expect(content).not.toContain("missing");
-    expect(content).not.toContain("absent");
   });
 
-  test("omits properties under redaction unless the operator's result reports an error", () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("op1", { operatorProperties: { secret: "s3cr3t" } }));
-
-    const redacted = contentOf(assembleContext([], workflowState, new Map(), true));
-    expect(redacted).toContain("(TestOp, not-executed)");
-    expect(redacted).not.toContain("Properties:");
-
-    // A failing operator keeps its properties even when redacting, so the model
-    // can see what caused the failure.
-    const failed = contentOf(assembleContext([], workflowState, new Map([["op1", "[ERROR] boom"]]), true));
-    expect(failed).toContain("(TestOp, failed)");
-    expect(failed).toContain("  secret: s3cr3t");
+  test("keeps the name on one line, so that it reads as one name", () => {
+    expect(messageFrom(" Alice\nBob:  hello ", "Hi")).toBe("Alice Bob: hello: Hi");
   });
 
-  test("marks an operator executed and indents every line of its result", () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("op1", { customDisplayName: "My Filter" }));
-
-    const content = contentOf(assembleContext([], workflowState, new Map([["op1", "header\nrow1"]])));
-
-    expect(content).toContain("### Operator `op1` (TestOp, executed)");
-    expect(content).toContain("Summary: My Filter");
-    expect(content).toContain("Result:\n  header\n  row1");
-  });
-
-  test("surfaces a per-operator compilation error", () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("op1"));
-    const compilationResult: WorkflowCompilationResponse = {
-      operatorOutputSchemas: {},
-      operatorErrors: {
-        op1: {
-          type: { name: WorkflowFatalErrorType.COMPILATION_ERROR },
-          timestamp: { seconds: 0, nanos: 0 },
-          message: "attribute x not found",
-          details: "",
-          operatorId: "op1",
-          workerId: "",
-        },
-      },
-    };
-
-    const content = contentOf(assembleContext([], workflowState, new Map(), false, compilationResult));
-
-    expect(content).toContain("Compilation Error: attribute x not found");
-  });
-});
-
-describe("assembleContext — a chat that people write in", () => {
-  const alice = { uid: 3, name: "Alice Liddell", email: "alice@example.com", role: "REGULAR" };
-
-  test("says whose each request is, and what they picked to go with it", () => {
-    const request: ReActStep = {
-      ...step("m1", "user", 0, "Apply this model to this dataset", true),
-      author: alice,
-      references: [
+  test("says what they picked to go with it, each with its owner and, where it has one, its newest version", () => {
+    expect(
+      messageFrom("Alice Liddell", "Apply this model to this dataset", [
         {
           kind: "model",
           id: 1,
@@ -324,102 +96,12 @@ describe("assembleContext — a chat that people write in", () => {
           path: "/model/alice@example.com/Onset-risk/v1 - fitted",
         },
         { kind: "dataset", id: 2, name: "Cohort", ownerEmail: "bob@example.com" },
-      ],
-    };
-
-    const content = contentOf(assembleContext([request], new WorkflowState(), new Map()));
-
-    expect(content).toContain("### User request (from Alice Liddell)\n\nApply this model to this dataset");
-    expect(content).toContain(
-      "Picked to go with this message:\n" +
+      ])
+    ).toBe(
+      "Alice Liddell: Apply this model to this dataset\n\n" +
+        "Picked to go with this message:\n" +
         "- model Onset-risk (owner: alice@example.com), newest version: /model/alice@example.com/Onset-risk/v1 - fitted\n" +
         "- dataset Cohort (owner: bob@example.com)"
     );
-  });
-
-  test("keeps the whole of what a tool that finds or reads something said, with what it was asked, up to a length", () => {
-    const listing = "2 models:\n- Onset-risk\n  Who develops diabetes\n- Readmission-risk";
-    const long = `header\n${"x".repeat(9000)}`;
-    const found: ReActStep = {
-      ...step("m1", "agent", 1, "", false),
-      toolCalls: [
-        { toolName: "listResources", toolCallId: "c1", input: { kind: "model" } },
-        { toolName: "readFile", toolCallId: "c2", input: { path: "/dataset/a/b/v1/big.csv" } },
-      ],
-      toolResults: [
-        { toolCallId: "c1", output: { text: listing, resources: [{ name: "Onset-risk" }] } },
-        { toolCallId: "c2", output: long },
-      ],
-    };
-
-    const content = contentOf(
-      assembleContext([step("m1", "user", 0, "What is there?", true), found], new WorkflowState(), new Map())
-    );
-
-    expect(content).toContain(
-      '- listResources (succeeded)\n  - Input: {"kind":"model"}\n  - Output:\n    2 models:\n    - Onset-risk\n      Who develops diabetes'
-    );
-    // What the chat draws from, such as the cards' data, is not the model's to read.
-    expect(content).not.toContain("resources");
-    expect(content).toContain("… (cut here: ask again for more)");
-    expect(content).not.toContain("x".repeat(8100));
-  });
-
-  test("keeps less of it once the task is done", () => {
-    const found: ReActStep = {
-      ...step("m1", "agent", 1, "There are many.", true),
-      toolCalls: [{ toolName: "readFile", toolCallId: "c1", input: { path: "/dataset/a/b/v1/big.csv" } }],
-      toolResults: [{ toolCallId: "c1", output: "y".repeat(5000) }],
-    };
-
-    const content = contentOf(
-      assembleContext([step("m1", "user", 0, "What is in it?", true), found], new WorkflowState(), new Map())
-    );
-
-    expect(content).toContain("y".repeat(1500));
-    expect(content).not.toContain("y".repeat(1501));
-  });
-
-  test("tells a question the agent asked as asked, with its choices, not as a call that failed", () => {
-    const asked: ReActStep = {
-      ...step("m1", "agent", 1, "", true),
-      toolCalls: [
-        {
-          toolName: "askUser",
-          toolCallId: "c1",
-          input: {
-            question: "Where should this run?",
-            options: [{ label: "Local unit" }, { label: "A new Small unit" }],
-          },
-        },
-      ],
-      toolResults: [],
-    };
-
-    const content = contentOf(
-      assembleContext(
-        [step("m1", "user", 0, "Build it", true), asked, step("m2", "user", 0, "Local unit", true)],
-        new WorkflowState(),
-        new Map()
-      )
-    );
-
-    expect(content).toContain(
-      "- askUser (asked; the person's answer is the next request)\n" +
-        "  - Question: Where should this run?\n" +
-        "  - Choices: Local unit | A new Small unit"
-    );
-    expect(content).not.toContain("askUser (failed)");
-    expect(content).toContain("# Ongoing Task\n## Task (ongoing)\n\n### User request\n\nLocal unit");
-  });
-
-  test("says last what holds now besides the dataflow", () => {
-    const content = contentOf(
-      assembleContext([step("m1", "user", 0, "Run it", true)], new WorkflowState(), new Map(), false, null, [
-        "No computing unit is chosen for this chat's executions yet.",
-      ])
-    );
-
-    expect(content.trimEnd()).toEndWith("# Now\n- No computing unit is chosen for this chat's executions yet.");
   });
 });
