@@ -35,7 +35,7 @@
 // say. The store that is the catalog is catalog-chat-store.ts.
 
 import type { ModelMessage } from "ai";
-import type { ChatAccess, ChatAuthor, ResourceReference } from "../types/chat";
+import type { ChatAccess, ChatAuthor, Reference } from "../types/chat";
 
 /** One message of a chat, as it is kept: the message, with who sent it and when. */
 export interface ChatMessage {
@@ -60,8 +60,8 @@ export interface ChatMessage {
   turn: string;
   /** What the chat shows with the message. */
   shown?: {
-    /** The datasets and models a person picked to go with their message. */
-    references?: ResourceReference[];
+    /** The datasets and models a person picked to go with their message, and the operators it is about. */
+    references?: Reference[];
     /** What tools answered besides their words, by the id of the call: the datasets a search found, drawn as cards. */
     outputs?: Record<string, unknown>;
   };

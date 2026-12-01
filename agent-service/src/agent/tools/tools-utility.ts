@@ -18,6 +18,7 @@
  */
 
 import type { IndexedTuple, OperatorExecutionSummary, Tuple, WebOutputMode } from "../../types/execution";
+import type { DerivedFrom } from "../../types/workflow";
 
 // The single definition of "this operator failed": some fatal error carries
 // message text. Fatal errors can arrive with empty message text, which do
@@ -264,6 +265,19 @@ export function formatModifyOperatorResult(
     summary += `, created links: [${createdLinks.map(l => formatLinkDescription(l.source, l.target)).join(", ")}]`;
   }
   return summary;
+}
+
+/**
+ * One place an operator was derived from, as the agent reads it: by what `derivedFrom` takes, the resource's rid, the
+ * file's path and the symbol, with the resource's name and the revision the file is read at.
+ */
+export function formatDerivedFrom({ rid, name, revision, path, symbol }: DerivedFrom): string {
+  return `resource ${rid} (${name}, revision ${revision}), path ${path}${symbol ? `, symbol ${symbol}` : ""}`;
+}
+
+/** What a change says of the places it recorded an operator as derived from: none, when it cleared them. */
+export function formatDerivedFromNote(derivedFrom: readonly DerivedFrom[]): string {
+  return `Derived from: ${derivedFrom.length > 0 ? derivedFrom.map(formatDerivedFrom).join("; ") : "nothing"}`;
 }
 
 export function formatExecuteOperatorResult(operatorId: string): string {

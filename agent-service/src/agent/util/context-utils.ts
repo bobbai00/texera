@@ -21,7 +21,7 @@
 // own: the system prompt, what people said, what the model answered, and what its tools returned.
 
 import type { ModelMessage } from "ai";
-import type { ResourceReference } from "../../types/chat";
+import type { OperatorReference, Reference, ResourceReference } from "../../types/chat";
 import { ASKED, TOOL_NAME_ASK_USER } from "../tools/loop-tools";
 
 /**
@@ -59,26 +59,51 @@ export function endedWith(finishReason: string): string {
   return `the response that made it ended with finish reason "${finishReason}".`;
 }
 
+/** A name on one line, whatever it holds, so that it reads as one name. */
+const oneLine = (name: string): string => name.replace(/\s+/g, " ").trim();
+
 /**
  * A person's message as the model reads it in a chat that several people write in: under the name of whoever wrote
- * it, and with the datasets and models they picked to go with it. The name is on one line, whatever it holds, so
- * that it reads as one name and not as the start of someone else's message.
+ * it, and with what they picked to go with it. The name is on one line, so that it reads as one name and not as the
+ * start of someone else's message.
  */
-export function messageFrom(name: string, content: string, references: ResourceReference[] = []): string {
-  const said = `${name.replace(/\s+/g, " ").trim()}: ${content}`;
+export function messageFrom(name: string, content: string, references: Reference[] = []): string {
+  const said = `${oneLine(name)}: ${content}`;
   const withIt = picked(references);
   return withIt ? `${said}\n\n${withIt}` : said;
 }
 
-/** What a person picked to go with a message, as the model reads it. Nothing when they picked nothing. */
-export function picked(references: ResourceReference[] = []): string | undefined {
-  if (references.length === 0) return undefined;
-  return [
-    "Picked to go with this message:",
-    ...references.map(
-      reference =>
-        `- ${reference.kind} ${reference.name} (id ${reference.id}, owner: ${reference.ownerEmail})` +
-        (reference.path ? `, newest version: ${reference.path}` : "")
-    ),
-  ].join("\n");
+/**
+ * What a person picked to go with a message, as the model reads it: the operators of the chat's workflow that the
+ * message is about, each by its name and id, then the datasets and models. Nothing when they picked nothing.
+ */
+export function picked(references: Reference[] = []): string | undefined {
+  const operators = references.filter((reference): reference is OperatorReference => reference.kind === "operator");
+  const resources = references.filter((reference): reference is ResourceReference => reference.kind !== "operator");
+  const operator = ({ name, operatorId, operatorType }: OperatorReference) =>
+    `"${oneLine(name)}" (id ${operatorId}, type ${operatorType})`;
+  const parts: string[] = [];
+  if (operators.length === 1) {
+    parts.push(`This message is about the operator ${operator(operators[0])} of this chat's workflow.`);
+  } else if (operators.length > 1) {
+    parts.push(
+      [
+        "This message is about these operators of this chat's workflow:",
+        ...operators.map(each => `- ${operator(each)}`),
+      ].join("\n")
+    );
+  }
+  if (resources.length > 0) {
+    parts.push(
+      [
+        "Picked to go with this message:",
+        ...resources.map(
+          reference =>
+            `- ${reference.kind} ${reference.name} (id ${reference.id}, owner: ${reference.ownerEmail})` +
+            (reference.path ? `, newest version: ${reference.path}` : "")
+        ),
+      ].join("\n")
+    );
+  }
+  return parts.length > 0 ? parts.join("\n\n") : undefined;
 }

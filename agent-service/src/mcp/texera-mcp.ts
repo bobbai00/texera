@@ -27,7 +27,8 @@ import type { McpServerConfig } from "./mcp-tools";
 
 /**
  * The tools of the Texera MCP Server that a chat's agent is offered: a resource's versions, who a chat or a resource
- * is shared with, sharing one and ending that, finding the user to share with, and what a chat made and read.
+ * is shared with, sharing one and ending that, finding the user to share with, what a chat made and read, and the
+ * external resources: adding a repository on GitHub as one, listing its files and reading one, at its commit.
  *
  * The server also lists `search_resources` and `get_resource`. Those two are not offered, for one reason: the agent's
  * own `list_resources` and `describe_resource` answer more (a dataset's or a model's files, its README and its
@@ -40,6 +41,9 @@ export const TEXERA_MCP_TOOLS = [
   "unshare_resource",
   "find_user",
   "get_conversation_resources",
+  "add_external_resource",
+  "list_external_resource_files",
+  "read_external_resource_file",
 ] as const;
 
 /**

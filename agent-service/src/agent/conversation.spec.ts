@@ -102,6 +102,32 @@ describe("asRead", () => {
     ]);
   });
 
+  test("has the model read a message about an operator as about that operator of the chat's workflow", () => {
+    const densities = {
+      kind: "operator" as const,
+      workflowId: 8,
+      operatorId: "op6",
+      name: "Calculate densities",
+      operatorType: "PythonUDFV2",
+    };
+    const about =
+      'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.';
+    const message = said("Bob", 4, "Also give the density of both sides together.", "s1", "t1");
+
+    expect(asRead({ ...message, shown: { references: [densities] } }).content).toBe(
+      `Bob: Also give the density of both sides together.\n\n${about}`
+    );
+    const inParts = kept({ role: "user", content: [{ type: "text", text: "And both sides?" }] }, "s1", "t1", {
+      sender: { uid: 4, name: "Bob" },
+      shown: { references: [densities] },
+    });
+    expect(asRead(inParts).content).toEqual([
+      { type: "text", text: "Bob:" },
+      { type: "text", text: "And both sides?" },
+      { type: "text", text: about },
+    ]);
+  });
+
   test("has every other message read as it is kept", () => {
     const called = calling("s2", "t1", ["c1", "get_workflow"]);
     const result = answering("s2", "t1", "c1", "get_workflow", { shown: { outputs: { c1: { text: "done" } } } });

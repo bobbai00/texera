@@ -24,6 +24,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { MockLanguageModelV4 } from "ai/test";
 import { env } from "../config/env";
+import { StubCatalog } from "../testing/stub-catalog";
 import type { WorkflowContent } from "../types/workflow";
 import { AgentState } from "../types/agent";
 import type { ChatMessage } from "../chat/chat-store";
@@ -32,6 +33,8 @@ import { TexeraAgent, type TurnOptions } from "./texera-agent";
 import { WorkflowSystemMetadata } from "./util/workflow-system-metadata";
 
 const WORKFLOW = 7;
+/** The fetch that reaches the network, kept from before any test stands in for it. */
+const reach = globalThis.fetch;
 /** A token that names its user, as a unit is told who asks it to wait for an execution: only the payload is read. */
 const tokenOf = (uid: number, name: string) =>
   `header.${Buffer.from(JSON.stringify({ userId: uid, sub: name })).toString("base64")}.signature`;
@@ -155,9 +158,13 @@ function services({ refuseChanges = false } = {}) {
     execution: { success: true, state: "Completed", operators: {} } as Record<string, unknown>,
     /** The models the File Service lists for anyone. */
     models: [] as unknown[],
+    /** The workflow as the Dashboard Service was last asked to save it, which it then answers when it is read. */
+    saved: undefined as WorkflowContent | undefined,
   };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-  spy = spyOn(globalThis, "fetch").mockImplementation((async (url: URL | string, init: RequestInit = {}) => {
+  spy = spyOn(globalThis, "fetch").mockImplementation((async (url: URL | string | Request, init: RequestInit = {}) => {
+    // The generated client of the Texera API asks with a request of its own: the catalog a test stands up answers it.
+    if (url instanceof Request) return reach(url);
     const { pathname } = new URL(String(url));
     const headers = (init.headers ?? {}) as Record<string, string>;
     const token = (headers.Authorization ?? "").replace("Bearer ", "");
@@ -196,6 +203,14 @@ function services({ refuseChanges = false } = {}) {
     // A workflow the agent starts, which the room then holds.
     if (pathname === "/api/workflow/create") {
       return json({ workflow: { wid: WORKFLOW, name: body.name, content: JSON.stringify(state.room) } });
+    }
+    // Where workflows are not edited in rooms, the agent saves the workflow and reads it from the Dashboard Service.
+    if (pathname === "/api/workflow/persist") {
+      state.saved = JSON.parse(body.content);
+      return json({ wid: WORKFLOW, name: body.name, content: body.content });
+    }
+    if (pathname === `/api/workflow/${WORKFLOW}` && state.saved) {
+      return json({ wid: WORKFLOW, name: "Screening", content: JSON.stringify(state.saved) });
     }
     // Compiling, and anything else: the agent goes on without.
     return new Response("not here", { status: 404 });
@@ -441,6 +456,43 @@ describe("an agent that several people talk to", () => {
     expect(conversation.reads).toEqual([1, 2]);
     expect(conversation.kept[1]).toMatchObject({ message: { role: "assistant" } });
     expect(conversation.kept[1].sender).toBeUndefined();
+  });
+
+  test("reads a message about an operator as about that operator of the chat's workflow, and records no read of it", async () => {
+    services();
+    const model = scripted("I will change it.");
+    const conversation = keptConversation();
+    const { agent } = chatAgent(model, { conversation });
+    const densities = {
+      kind: "operator" as const,
+      workflowId: WORKFLOW,
+      operatorId: "op6",
+      name: "Calculate densities",
+      operatorType: "PythonUDFV2",
+    };
+    const cohort = { kind: "dataset" as const, id: 2, name: "Cohort", ownerEmail: "bob@example.com" };
+    const picked = [densities, cohort];
+
+    await agent.sendMessage("Also give the density of both sides together.", "chat", { ...bob, references: picked });
+
+    // By its name and its id, as an operator of the workflow the chat builds, before what else he picked.
+    expect(requestsTo(model)[0]).toEqual([
+      { system: "SYS" },
+      {
+        user:
+          "Bob: Also give the density of both sides together.\n\n" +
+          'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.' +
+          "\n\nPicked to go with this message:\n- dataset Cohort (id 2, owner: bob@example.com)",
+      },
+    ]);
+    // Kept with his words, as what he picked is, so that the chat shows it again.
+    expect(agent.getAllSteps()[0]).toMatchObject({ role: "user", references: picked });
+    expect(conversation.kept[0]).toMatchObject({
+      message: { role: "user", content: "Also give the density of both sides together." },
+      shown: { references: picked },
+    });
+    // The dataset is what the conversation read. The operator is part of the chat's own workflow.
+    expect(conversation.reads).toEqual([2]);
   });
 
   test("has each request begin with the one before it, across steps and turns, whoever writes and whatever the room holds", async () => {
@@ -909,7 +961,7 @@ describe("what an agent in a chat reads of the tools it calls", () => {
       toolCallId: "call-1",
       output:
         '[ERROR] There is no skill named "cooking". Your skills are: charts, computing-units, exploring-resources, ' +
-        "importing-data, python-udf, r-udf, reading-results, texera-workflows, using-models.",
+        "importing-data, operator-feedback, python-udf, r-udf, reading-results, texera-workflows, using-models.",
       isError: true,
     });
   });
@@ -1279,5 +1331,187 @@ describe("an agent where workflows are not edited in rooms", () => {
     await settled();
 
     expect(state.asked.some(each => each.path.startsWith("/rooms/"))).toBe(false);
+  });
+});
+
+// An operator derived from the code of an external resource, such as a repository on GitHub, says which file and
+// which function of it, as the person the agent answers may read the resource at the catalog. A stand-in for the
+// catalog answers over HTTP, by the catalog's rules; the other services are faked as above.
+describe("an agent that records what an operator was derived from", () => {
+  const commit = "4bd7d1c2e5a0b1f3c6d9e8a7b6c5d4e3f2a1b0c9";
+  const analysis = "brainglobe_utils/brainmapper/analysis.py";
+  const code = "from pytexera import *\n\nclass ProcessTableOperator(UDFTableOperator):\n    pass\n";
+  const operatorType = (type: string, inputs: number, required: string[]) => ({
+    operatorType: type,
+    operatorVersion: "1.0",
+    jsonSchema: {
+      type: "object",
+      properties: Object.fromEntries(required.map(name => [name, { type: "string" }])),
+      required,
+    },
+    additionalMetadata: {
+      userFriendlyName: type,
+      operatorGroupName: "Test",
+      operatorDescription: type,
+      inputPorts: Array.from({ length: inputs }, () => ({})),
+      outputPorts: [{}],
+    },
+  });
+  const gateway = env.TEXERA_GATEWAY_ENDPOINT;
+  let catalog: StubCatalog;
+  /** brainglobe-utils, which Alice added. */
+  let utils: number;
+  let saved: unknown;
+
+  beforeEach(() => {
+    saved = (WorkflowSystemMetadata as any).instance;
+    (WorkflowSystemMetadata as any).instance = undefined;
+    WorkflowSystemMetadata.getInstance().loadFromMetadata({
+      operators: [operatorType("CSVFileScan", 0, ["fileName"]), operatorType("PythonUDFV2", 1, ["code"])],
+    } as any);
+    catalog = new StubCatalog();
+    env.TEXERA_GATEWAY_ENDPOINT = catalog.url;
+    utils = catalog.addExternalResource(alice.token, {
+      name: "brainglobe-utils",
+      url: "https://github.com/brainglobe/brainglobe-utils",
+      revision: commit,
+      fileCount: 120,
+    });
+  });
+  afterEach(() => {
+    (WorkflowSystemMetadata as any).instance = saved;
+    env.TEXERA_GATEWAY_ENDPOINT = gateway;
+    catalog.stop();
+  });
+
+  /** Adding the operator that counts the spots by region, derived from the repository's function that does. */
+  const counting = (derivedFrom: unknown) => ({
+    tool: "add_operator",
+    input: {
+      operatorId: "op2",
+      operatorType: "PythonUDFV2",
+      properties: { code },
+      inputOperatorIds: { "0": ["op1"] },
+      summary: "Count points per region",
+      derivedFrom,
+    },
+  });
+  const operatorIn = (content: WorkflowContent, id = "op2") =>
+    content.operators.find(each => each.operatorID === id) as Record<string, any> | undefined;
+
+  test("writes the places on the operator in its room, beside its properties, and reads them back from there", async () => {
+    const state = services();
+    const model = scripted(
+      counting([{ resource: utils, path: analysis, symbol: "count_points_per_brain_region" }]),
+      { tool: "get_workflow", input: {} },
+      { tool: "modify_operator", input: { operatorId: "op2", summary: "Count cells per region" } },
+      { tool: "modify_operator", input: { operatorId: "op2", summary: "Count cells", derivedFrom: [] } },
+      "Done."
+    );
+    const { agent } = chatAgent(model);
+
+    await agent.sendMessage("Count the spots by region", "chat", alice);
+
+    const place = {
+      rid: utils,
+      name: "brainglobe-utils",
+      revision: commit,
+      path: analysis,
+      symbol: "count_points_per_brain_region",
+    };
+    // The resource was read at the catalog once, in the name of the person the agent answered.
+    expect(catalog.requests).toEqual([
+      { method: "GET", path: `/external-resources/${utils}`, by: "Alice", body: undefined },
+    ]);
+    const changes = state.asked.filter(each => each.path.endsWith("/changes")).map(each => each.body);
+    expect(changes).toHaveLength(3);
+    // Added: on the operator, beside its properties, in the shape the canvas reads.
+    expect(operatorIn(changes[0].base)).toBeUndefined();
+    expect(operatorIn(changes[0].content)).toMatchObject({ operatorProperties: { code }, derivedFrom: [place] });
+    expect(operatorIn(changes[0].content)!.operatorProperties).not.toHaveProperty("derivedFrom");
+    // Renamed: the places stay, in what the room gave back and in what it is given.
+    expect(operatorIn(changes[1].base)!.derivedFrom).toEqual([place]);
+    expect(operatorIn(changes[1].content)).toMatchObject({
+      customDisplayName: "Count cells per region",
+      derivedFrom: [place],
+    });
+    // Cleared with an empty list: the operator has none any more, in the room as in the agent's copy.
+    expect(operatorIn(changes[2].base)!.derivedFrom).toEqual([place]);
+    expect(operatorIn(changes[2].content)).not.toHaveProperty("derivedFrom");
+    expect(operatorIn(agent.getWorkflowState().getWorkflowContent())).not.toHaveProperty("derivedFrom");
+    // The model read what was recorded when it added the operator, and again in the workflow as the room held it.
+    const [, added, listed] = agent.getAllSteps();
+    expect(String(added.toolResults?.[0]?.output)).toContain(
+      `\nDerived from: resource ${utils} (brainglobe-utils, revision ${commit}), path ${analysis}, ` +
+        "symbol count_points_per_brain_region\n"
+    );
+    expect(String(listed.toolResults?.[0]?.output)).toContain(
+      "### Operator `op2` (PythonUDFV2)\nSummary: Count points per region\nDerived from:\n" +
+        `  resource ${utils} (brainglobe-utils, revision ${commit}), path ${analysis}, ` +
+        "symbol count_points_per_brain_region\n"
+    );
+  });
+
+  test("refuses a place of a resource the person may not read, and the room is not changed", async () => {
+    const state = services();
+    const bobs = catalog.addExternalResource(bob.token, {
+      name: "private-tools",
+      url: "https://github.com/bob/private-tools",
+      revision: commit,
+    });
+    const model = scripted(counting([{ resource: bobs, path: "tools.py" }]), "I could not.");
+    const { agent } = chatAgent(model);
+
+    await agent.sendMessage("Count the spots with Bob's tools", "chat", alice);
+
+    expect(state.asked.some(each => each.path.endsWith("/changes"))).toBe(false);
+    expect(agent.getWorkflowState().getOperator("op2")).toBeUndefined();
+    expect(requestsTo(model)[1].at(-1).tool[0].output.value).toStartWith(
+      `[ERROR] The operator was not added: derivedFrom names the resource ${bobs}, which could not be read as an ` +
+        `external resource: No resource ${bobs}.`
+    );
+  });
+
+  test("keeps the places in its own copy where there are no rooms: saved with the workflow, and read back with it", async () => {
+    settings.SHARED_EDITING_ENDPOINT = undefined;
+    const state = services();
+    const scan = {
+      tool: "add_operator",
+      input: {
+        operatorId: "op1",
+        operatorType: "CSVFileScan",
+        properties: { fileName: "/spots.csv" },
+        summary: "Spots",
+      },
+    };
+    const { agent } = chatAgent(
+      scripted(scan, counting([{ resource: utils, path: analysis, symbol: "count_points_per_brain_region" }]), "Added.")
+    );
+
+    await agent.sendMessage("Count the spots by region", "chat", alice);
+    // The agent saves what it changed once the changes stop coming.
+    await new Promise(resolve => setTimeout(resolve, 700));
+
+    const place = {
+      rid: utils,
+      name: "brainglobe-utils",
+      revision: commit,
+      path: analysis,
+      symbol: "count_points_per_brain_region",
+    };
+    expect(operatorIn(agent.getWorkflowState().getWorkflowContent())!.derivedFrom).toEqual([place]);
+    expect(operatorIn(state.saved!)).toMatchObject({ operatorProperties: { code }, derivedFrom: [place] });
+    expect(state.asked.some(each => each.path.startsWith("/rooms/"))).toBe(false);
+
+    // Another agent for the workflow, as after a restart, reads it from where it was saved, places and all.
+    const model = scripted({ tool: "get_workflow", input: {} }, "Read it.");
+    const { agent: another } = chatAgent(model);
+    await another.sendMessage("What is there?", "chat", bob);
+
+    expect(String(another.getAllSteps()[1].toolResults?.[0]?.output)).toContain(
+      "Summary: Count points per region\nDerived from:\n" +
+        `  resource ${utils} (brainglobe-utils, revision ${commit}), path ${analysis}, ` +
+        "symbol count_points_per_brain_region\n"
+    );
   });
 });

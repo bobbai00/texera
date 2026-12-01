@@ -1367,23 +1367,107 @@ describe("what a chat read", () => {
   });
 });
 
+describe("an operator a person picks to go with their message", () => {
+  const densities = {
+    kind: "operator" as const,
+    workflowId: WORKFLOW,
+    operatorId: "op6",
+    name: "Calculate densities",
+    operatorType: "PythonUDFV2",
+  };
+  const cohort = { kind: "dataset" as const, id: 5, name: "Cohort", ownerEmail: "alice@example.com" };
+  const feedback = "Also give the density of both sides together.";
+
+  test("goes with the message when it is of the chat's workflow: the model reads it, the chat keeps it, and no read is recorded", async () => {
+    const model = scriptedModel("I will add it.");
+    _useChatModelForTests(() => model);
+    const id = startChat(undefined, { workflow: WORKFLOW });
+    const his = open(id, bob);
+    await his.next("snapshot");
+
+    his.say({
+      type: "prompt",
+      content: feedback,
+      references: [
+        // What else came with it is left out.
+        { ...densities, x: 1 },
+        // Not of this chat's workflow, not by the workflow's number, or not saying its type: none of them.
+        { ...densities, operatorId: "op1", workflowId: 8 },
+        { ...densities, operatorId: "op2", workflowId: String(WORKFLOW) },
+        { kind: "operator", workflowId: WORKFLOW, operatorId: "op3", name: "No type" },
+        cohort,
+      ],
+    });
+    await his.next("step", event => event.step.content === "I will add it." && event.step.isEnd);
+
+    // It is shown with his message, as what he picked is.
+    expect(stepsTold(his.told)[0]).toMatchObject({ role: "user", content: feedback, references: [densities, cohort] });
+    // The model reads it with his words: the operator, by its name and its id, then the dataset.
+    expect(requestsTo(model)[0]).toEqual([
+      {
+        user:
+          `Bob: ${feedback}\n\n` +
+          'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.' +
+          "\n\nPicked to go with this message:\n- dataset Cohort (id 5, owner: alice@example.com)",
+      },
+    ]);
+    // The catalog keeps it beside his words. What the chat read is the dataset alone.
+    expect(catalog.conversations.get(id)!.messages[0]).toMatchObject({
+      content: feedback,
+      meta: { references: [densities, cohort] },
+    });
+    expect(catalog.conversations.get(id)!.reads).toEqual([{ rid: 5, by: 4 }]);
+
+    // Whoever opens the chat after a restart is shown it again, and the model reads it again as before.
+    _closeChatsForTests();
+    const hers = open(id, alice);
+    expect((await hers.next("snapshot")).steps[0]).toMatchObject({
+      content: feedback,
+      references: [densities, cohort],
+    });
+    hers.say({ type: "prompt", content: "Thanks" });
+    await hers.next("step", event => event.step.content === "I will add it." && event.step.isEnd, 1);
+    expect(requestsTo(model)[1][0]).toEqual(requestsTo(model)[0][0]);
+  });
+
+  test("is left out of a message in a chat that has no workflow", async () => {
+    const id = startChat();
+    const his = open(id, bob);
+    await his.next("snapshot");
+    const { asked, finish } = scriptAnswer(id);
+
+    his.say({ type: "prompt", content: feedback, references: [densities, cohort] });
+    await his.next("chat", event => event.chat.state === "GENERATING");
+
+    expect(asked[0].turn?.references).toEqual([cohort]);
+    finish();
+    await his.next("chat", event => event.chat.state === "AVAILABLE" && event.chat.turnOf === undefined);
+  });
+});
+
 describe("a chat's agent and the Texera MCP Server", () => {
   /** What the server lists: every tool the contract of the Texera API marks as one. */
   const listed = [
+    "add_external_resource",
     "find_user",
     "get_conversation_resources",
     "get_resource",
     "list_access",
+    "list_external_resource_files",
     "list_versions",
+    "read_external_resource_file",
     "search_resources",
     "share_resource",
     "unshare_resource",
   ];
   const offered = [
+    "add_external_resource",
     "find_user",
     "get_conversation_resources",
     "list_access",
+    "list_external_resource_files",
     "list_versions",
+    "read_external_resource_file",
     "share_resource",
     "unshare_resource",
   ];
@@ -1412,17 +1496,19 @@ describe("a chat's agent and the Texera MCP Server", () => {
     await hers.next("step", event => event.step.content === "Hello." && event.step.isEnd);
 
     const [given] = toolsTo(model);
-    // The six it is offered, after its own.
+    // The nine it is offered, after its own.
     expect(given.filter(name => listed.includes(name)).sort()).toEqual(offered);
     expect(given.slice(-offered.length).sort()).toEqual(offered);
     // Not the two its own tools cover: finding a resource and describing one are done one way.
     expect(given).not.toContain("search_resources");
     expect(given).not.toContain("get_resource");
     expect(given).toEqual(expect.arrayContaining(["list_resources", "describe_resource"]));
-    // It is told which conversation its own chat is, and has the skill that says how to share.
+    // It is told which conversation its own chat is, and has the skills that say how to share and how to turn a
+    // repository into a workflow.
     const [prompt] = promptsTo(model);
     expect(prompt).toContain(`This chat is a resource of its own: the conversation with rid ${id}.`);
     expect(prompt).toContain("- sharing: Who a chat, a workflow, a dataset or a model is shared with");
+    expect(prompt).toContain("- repositories: Turn a repository on GitHub into a workflow");
     // The server's tools are Texera's own: they are not said to look things up outside it.
     expect(prompt).not.toContain("Outside Texera");
     // The tools were asked of the server in the name of whoever opened the chat.
@@ -1530,6 +1616,7 @@ describe("a chat's agent and the Texera MCP Server", () => {
     expect(toolsTo(model)[0].filter(name => listed.includes(name))).toEqual([]);
     expect(toolsTo(model)[0]).toEqual(expect.arrayContaining(["list_resources", "start_workflow", "ask_user"]));
     expect(promptsTo(model)[0]).not.toContain("- sharing:");
+    expect(promptsTo(model)[0]).not.toContain("- repositories:");
     expect(promptsTo(model)[0]).not.toContain("conversation with rid");
   });
 });

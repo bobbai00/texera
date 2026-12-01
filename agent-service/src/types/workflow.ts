@@ -48,6 +48,23 @@ export interface PortDescription {
   readonly dependencies?: { id: number; internal: boolean }[];
 }
 
+/**
+ * One place in the code of an external resource, such as a repository on GitHub, that an operator was derived from:
+ * a file at the resource's revision, and the function or class in it whose work the operator does.
+ */
+export interface DerivedFrom {
+  /** The rid of the external resource. */
+  readonly rid: number;
+  /** The resource's name, as the catalog said it when the place was recorded. */
+  readonly name: string;
+  /** The revision the resource is pinned at, a commit for a repository: the file is read at it. */
+  readonly revision: string;
+  /** The file's path from the resource's root. */
+  readonly path: string;
+  /** The function or class in the file. */
+  readonly symbol?: string;
+}
+
 export interface OperatorPredicate {
   readonly operatorID: string;
   readonly operatorType: string;
@@ -62,6 +79,11 @@ export interface OperatorPredicate {
   readonly viewResult?: boolean;
   readonly markedForReuse?: boolean;
   readonly customDisplayName?: string;
+  /**
+   * The places of external resources' code the operator was derived from, which the canvas shows as its lineage.
+   * Kept beside its properties, so that the engine never reads it. None on an operator derived from no such code.
+   */
+  readonly derivedFrom?: readonly DerivedFrom[];
 }
 
 export interface LogicalOperator {

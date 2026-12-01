@@ -86,6 +86,44 @@ describe("WorkflowState - operators", () => {
     const state = new WorkflowState();
     expect(state.updateOperatorProperties("missing", { a: 1 })).toBe(false);
     expect(state.updateOperatorDisplayName("missing", "x")).toBe(false);
+    expect(state.updateOperatorDerivedFrom("missing", [])).toBe(false);
+  });
+
+  test("updateOperatorDerivedFrom sets the places beside the properties, and with none takes the key away", () => {
+    const state = new WorkflowState();
+    state.addOperator(makeOperator("op1", { operatorProperties: { code: "x" }, customDisplayName: "Densities" }));
+    const changes: unknown[] = [];
+    const subscription = state.getWorkflowChangedStream().subscribe(change => changes.push(change));
+    const densities = {
+      rid: 21,
+      name: "brainglobe-utils",
+      revision: "4bd7d1c",
+      path: "brainglobe_utils/brainmapper/analysis.py",
+      symbol: "calculate_densities",
+    };
+    const fingerprint = state.executionFingerprint("op1");
+
+    expect(state.updateOperatorDerivedFrom("op1", [densities])).toBe(true);
+    expect(state.getOperator("op1")).toMatchObject({
+      operatorProperties: { code: "x" },
+      customDisplayName: "Densities",
+      derivedFrom: [densities],
+    });
+    // Kept with the workflow as it is saved, and read back with it, as the display name is.
+    const saved = structuredClone(state.getWorkflowContent());
+    const again = new WorkflowState();
+    again.setWorkflowContent(saved);
+    expect(again.getOperator("op1")?.derivedFrom).toEqual([densities]);
+    // The engine is never given it, and what an execution depends on does not change with it.
+    expect(state.toLogicalPlan().operators[0]).not.toHaveProperty("derivedFrom");
+    expect(state.executionFingerprint("op1")).toBe(fingerprint);
+
+    expect(state.updateOperatorDerivedFrom("op1", [])).toBe(true);
+    expect(state.getOperator("op1")).not.toHaveProperty("derivedFrom");
+    expect(state.getOperator("op1")?.customDisplayName).toBe("Densities");
+    // Each is a change of the workflow, which is saved as other changes are.
+    expect(changes).toHaveLength(2);
+    subscription.unsubscribe();
   });
 });
 

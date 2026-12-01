@@ -182,11 +182,14 @@ describe("loadOutsideTools, of a server that offers only some of its tools", () 
 describe("the Texera MCP Server, as an agent connects to it", () => {
   /** What the server lists: every tool its contract marks as one. */
   const listed = [
+    "add_external_resource",
     "find_user",
     "get_conversation_resources",
     "get_resource",
     "list_access",
+    "list_external_resource_files",
     "list_versions",
+    "read_external_resource_file",
     "search_resources",
     "share_resource",
     "unshare_resource",
@@ -201,7 +204,7 @@ describe("the Texera MCP Server, as an agent connects to it", () => {
     for (const each of stubs.splice(0)) each.stop();
   });
 
-  test("offers its six tools, and neither search_resources nor get_resource, which the agent's own tools cover", async () => {
+  test("offers its nine tools, and neither search_resources nor get_resource, which the agent's own tools cover", async () => {
     const texera = stub(listed.map(name => stubTool(name)));
 
     const outside = await loadOutsideTools({
@@ -218,8 +221,38 @@ describe("the Texera MCP Server, as an agent connects to it", () => {
       "unshare_resource",
       "find_user",
       "get_conversation_resources",
+      "add_external_resource",
+      "list_external_resource_files",
+      "read_external_resource_file",
     ]);
     expect(outside.tools.find_user.description).toBe("What find_user does.");
+    await outside.close();
+  });
+
+  test("offers the external resources' three tools, each called as the person for the chat, with its arguments", async () => {
+    const texera = stub(
+      listed.map(name => stubTool(name)),
+      call => ({ text: `${call.name} ${JSON.stringify(call.arguments)}` })
+    );
+
+    const outside = await loadOutsideTools({
+      texera: texeraMcpServer(texera.url, () => ({ Authorization: "Bearer bob", "Texera-Conversation": "41" })),
+    });
+    const repository = { url: "https://github.com/brainglobe/brainglobe-utils" };
+    const folder = { rid: 21, prefix: "brainglobe_utils/brainmapper/" };
+    const file = { rid: 21, path: "brainglobe_utils/brainmapper/analysis.py" };
+
+    expect(await run(outside.tools.add_external_resource, repository)).toBe(
+      `add_external_resource ${JSON.stringify(repository)}`
+    );
+    await run(outside.tools.list_external_resource_files, folder);
+    await run(outside.tools.read_external_resource_file, file);
+
+    expect(texera.calls).toEqual([
+      { name: "add_external_resource", arguments: repository, authorization: "Bearer bob", conversation: "41" },
+      { name: "list_external_resource_files", arguments: folder, authorization: "Bearer bob", conversation: "41" },
+      { name: "read_external_resource_file", arguments: file, authorization: "Bearer bob", conversation: "41" },
+    ]);
     await outside.close();
   });
 

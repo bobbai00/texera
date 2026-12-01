@@ -27,7 +27,13 @@ import type { OperatorPredicate, OperatorPortSchemaMap, PortSchema } from "../..
 import type { OperatorExecutionSummary } from "../../types/execution";
 import type { WorkflowCompilationResponse, WorkflowFatalError } from "../../api/compile-api";
 import { extractOperatorInputPortSchemaMap } from "../util/workflow-utils";
-import { createErrorResult, formatOperatorOutput, getOperatorErrorText, tupleColumns } from "./tools-utility";
+import {
+  createErrorResult,
+  formatDerivedFrom,
+  formatOperatorOutput,
+  getOperatorErrorText,
+  tupleColumns,
+} from "./tools-utility";
 
 export const TOOL_NAME_GET_WORKFLOW = "get_workflow";
 export const TOOL_NAME_GET_OPERATOR_RESULT = "get_operator_result";
@@ -52,9 +58,9 @@ export interface WorkflowReadContext {
 export function createGetWorkflowTool(context: WorkflowReadContext) {
   return tool({
     description:
-      "Get the workflow as it is now: each operator with its type, summary, properties, input and output schemas, " +
-      "compilation error and whether it has a result, then the links. The result's records are not listed; " +
-      `${TOOL_NAME_GET_OPERATOR_RESULT} returns them.`,
+      "Get the workflow as it is now: each operator with its type, summary, the code it was derived from, " +
+      "properties, input and output schemas, compilation error and whether it has a result, then the links. The " +
+      `result's records are not listed; ${TOOL_NAME_GET_OPERATOR_RESULT} returns them.`,
     inputSchema: z.object({}),
     execute: async () => await describeWorkflow(context),
   });
@@ -193,6 +199,13 @@ function serializeOperator(
   const lines: string[] = [];
   lines.push(`### Operator \`${op.operatorID}\` (${op.operatorType})`);
   lines.push(`Summary: ${op.customDisplayName || op.operatorID}`);
+
+  // What a room holds of an operator is whatever the apps of the people in it wrote there.
+  const derivedFrom = Array.isArray(op.derivedFrom) ? op.derivedFrom : [];
+  if (derivedFrom.length > 0) {
+    lines.push("Derived from:");
+    for (const place of derivedFrom) lines.push(`  ${formatDerivedFrom(place)}`);
+  }
 
   if (inputSchemaMap) {
     for (const [portId, schema] of Object.entries(inputSchemaMap)) {

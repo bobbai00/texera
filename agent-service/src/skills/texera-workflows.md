@@ -50,6 +50,8 @@ Where the agent has a computing unit, `add_operator` and `modify_operator` execu
 
 ### Operator `<operator_id>` (<operator_type>)
 Summary: <what the operator does>
+Derived from: <only for an operator derived from an external resource's code>
+  resource <rid> (<name>, revision <commit>), path <file>, symbol <function>
 Input Schema (port 0): [<attr>: <type>, ...]
 Properties:
   <key>: <value>
@@ -67,6 +69,8 @@ The `Result` line is one of:
 - `<N> rows, <M> columns`, or `executed, no output table`.
 - `failed: <the error's last line>`.
 - `outdated, ...`: the operator, or one it reads from, changed after its last execution. Execute it again before you use its result.
+
+The `Derived from` lines name each place of an external resource's code, such as a repository's, that the operator does the work of, by what `derivedFrom` takes: the resource's rid, the file's path and the symbol.
 
 The listing holds no records. The result of the call that executed an operator has them, and `get_operator_result` returns the result that is kept again, without executing anything.
 

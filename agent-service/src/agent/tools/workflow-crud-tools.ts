@@ -22,12 +22,14 @@ import { tool } from "ai";
 import { WorkflowState } from "../workflow-state";
 import { autoLayoutWorkflow, placeOperator } from "../util/auto-layout";
 import { WorkflowUtilService } from "../util/workflow-utils";
-import type { OperatorLink, PortDescription } from "../../types/workflow";
+import type { ExternalResource } from "../../api/v1/gen";
+import type { DerivedFrom, OperatorLink, PortDescription } from "../../types/workflow";
 import { TOOL_NAME_GET_OPERATOR_SCHEMA, TOOL_NAME_LIST_OPERATOR_TYPES } from "./operator-tools";
 import {
   createToolResult,
   createErrorResult,
   formatAddOperatorResult,
+  formatDerivedFromNote,
   formatModifyOperatorResult,
   formatOperatorError,
 } from "./tools-utility";
@@ -60,11 +62,61 @@ export interface ToolContext {
    * the change added or modified, and it throws when the change is refused there, having undone it in the copy.
    */
   commitChange?: (operatorIds: string[]) => Promise<void>;
+  /**
+   * The external resource `rid`, as the person the agent works for may read it: what the places an operator was
+   * derived from name. It throws, in words, when there is none they may read. Without it the tools take no
+   * `derivedFrom`.
+   */
+  externalResource?: (rid: number) => Promise<ExternalResource>;
 }
 
 export const TOOL_NAME_ADD_OPERATOR = "add_operator";
 export const TOOL_NAME_MODIFY_OPERATOR = "modify_operator";
 export const TOOL_NAME_DELETE_OPERATOR = "delete_operator";
+
+/** A place an operator was derived from, as the model names it. */
+interface DerivedFromArgument {
+  resource: number;
+  path: string;
+  symbol?: string;
+}
+
+const derivedFromArgument = z.object({
+  resource: z.number().int().describe("The rid of the external resource."),
+  path: z.string().trim().min(1).describe("The file's path from the resource's root, such as `src/analysis.py`."),
+  symbol: z.string().optional().describe("The function or class in that file whose work the operator does."),
+});
+
+/**
+ * What is written on an operator for the places it was derived from: each with the name and the revision of its
+ * external resource, as the person the agent works for may read it. Each resource is asked for once.
+ *
+ * @returns the places as they are written, or why they cannot be, in words
+ */
+async function derivedFromOf(
+  places: DerivedFromArgument[],
+  externalResource: (rid: number) => Promise<ExternalResource>
+): Promise<{ derivedFrom: DerivedFrom[] } | { refused: string }> {
+  const resources = new Map<number, ExternalResource>();
+  for (const rid of new Set(places.map(place => place.resource))) {
+    try {
+      resources.set(rid, await externalResource(rid));
+    } catch (error: any) {
+      return {
+        refused:
+          `derivedFrom names the resource ${rid}, which could not be read as an external resource: ` +
+          `${error?.message || String(error)} Each resource is the rid of an external resource, as adding it gave back.`,
+      };
+    }
+  }
+  return {
+    derivedFrom: places.map(({ resource, path, symbol }) => {
+      const { name, revision } = resources.get(resource)!;
+      const named = symbol?.trim();
+      return { rid: resource, name, revision, path, ...(named && { symbol: named }) };
+    }),
+  };
+}
 
 function formatInputArgs(args: Record<string, any>): string {
   const compact: Record<string, any> = {};
@@ -166,6 +218,26 @@ export function createAddOperatorTool(
   context?: ToolContext
 ) {
   const workflowUtil = context?.metadataStore ? new WorkflowUtilService(context.metadataStore, workflowState) : null;
+  const input = z.object({
+    operatorId: z
+      .string()
+      .describe(
+        "Name of Operator. Use the format 'op' followed by an incrementing number starting from 1 (e.g., op1, op2, op3)."
+      ),
+    operatorType: z
+      .string()
+      .describe(`The operator type, as ${TOOL_NAME_LIST_OPERATOR_TYPES} names it (e.g., 'CSVFileScan', 'Aggregate')`),
+    properties: z.record(z.any()).describe("Properties to set on the operator"),
+    inputOperatorIds: z
+      .record(z.array(z.string()))
+      .optional()
+      .describe(
+        "Mapping from input port index to an ordered list of source operator IDs that connect to that port. " +
+          'E.g. {"0": ["opA", "opB"], "1": ["opC"]} connects opA and opB to input port 0, opC to input port 1. ' +
+          "Source operators that load files (e.g. CSVFileScan) should NOT have any input operators."
+      ),
+    summary: z.string().describe("Very brief summary of operator behavior. Within 5 words"),
+  });
 
   return tool({
     description: `Add a new operator to the workflow. Use ${TOOL_NAME_GET_OPERATOR_SCHEMA} first to understand required properties.
@@ -176,26 +248,18 @@ Examples:
 
 2. Add an operator with input connections:
    { "operatorId": "op2", "operatorType": "Filter", "properties": { "predicates": [...] }, "inputOperatorIds": { "0": ["op1"] }, "summary": "Filter rows by condition" }${executionNote(context)}`,
-    inputSchema: z.object({
-      operatorId: z
-        .string()
-        .describe(
-          "Name of Operator. Use the format 'op' followed by an incrementing number starting from 1 (e.g., op1, op2, op3)."
-        ),
-      operatorType: z
-        .string()
-        .describe(`The operator type, as ${TOOL_NAME_LIST_OPERATOR_TYPES} names it (e.g., 'CSVFileScan', 'Aggregate')`),
-      properties: z.record(z.any()).describe("Properties to set on the operator"),
-      inputOperatorIds: z
-        .record(z.array(z.string()))
-        .optional()
-        .describe(
-          "Mapping from input port index to an ordered list of source operator IDs that connect to that port. " +
-            'E.g. {"0": ["opA", "opB"], "1": ["opC"]} connects opA and opB to input port 0, opC to input port 1. ' +
-            "Source operators that load files (e.g. CSVFileScan) should NOT have any input operators."
-        ),
-      summary: z.string().describe("Very brief summary of operator behavior. Within 5 words"),
-    }),
+    inputSchema: context?.externalResource
+      ? input.extend({
+          derivedFrom: z
+            .array(derivedFromArgument)
+            .optional()
+            .describe(
+              "The places of an external resource's code, such as a repository's, whose work this operator does: " +
+                "each by the resource's rid, the file's path in it, and the function or class. Leave it out for an " +
+                "operator derived from no such code."
+            ),
+        })
+      : input,
     execute: async (
       args: {
         operatorId: string;
@@ -203,6 +267,7 @@ Examples:
         properties?: Record<string, any>;
         inputOperatorIds?: Record<string, string[]>;
         summary: string;
+        derivedFrom?: DerivedFromArgument[];
       },
       options?: { abortSignal?: AbortSignal }
     ) => {
@@ -260,6 +325,16 @@ Examples:
         );
         if ("error" in resolved) return createErrorResult(resolved.error);
 
+        // Looked up before anything changes: a place that cannot be recorded leaves the workflow as it was.
+        const lineage =
+          args.derivedFrom?.length && context?.externalResource
+            ? await derivedFromOf(args.derivedFrom, context.externalResource)
+            : undefined;
+        if (lineage && "refused" in lineage) {
+          return createErrorResult(`The operator was not added: ${lineage.refused} ${inputInfo}`);
+        }
+        if (lineage) operator = { ...operator, derivedFrom: lineage.derivedFrom };
+
         workflowState.addOperator(operator);
 
         const createdLinkPairs: { source: string; target: string }[] = [];
@@ -282,6 +357,7 @@ Examples:
           numOutputPorts,
           createdLinkPairs.length > 0 ? createdLinkPairs : undefined
         );
+        if (lineage) resultMsg += `\n${formatDerivedFromNote(lineage.derivedFrom)}`;
 
         return (
           (await refusalOf(context, [operator.operatorID])) ??
@@ -295,6 +371,20 @@ Examples:
 }
 
 export function createModifyOperatorTool(workflowState: WorkflowState, context?: ToolContext) {
+  const input = z.object({
+    operatorId: z.string().describe("ID of the operator to modify"),
+    properties: z.record(z.any()).optional().describe("Properties to update (merged with existing)"),
+    inputOperatorIds: z
+      .record(z.array(z.string()))
+      .optional()
+      .describe(
+        "Mapping from input port index to an ordered list of source operator IDs. " +
+          "If provided, all existing incoming links are deleted and replaced with these. " +
+          'E.g. {"0": ["opA", "opB"], "1": ["opC"]} connects opA and opB to input port 0, opC to input port 1.'
+      ),
+    summary: z.string().describe("Very brief summary of operator behavior after your modification. Within 5 words"),
+  });
+
   return tool({
     description: `Modify an existing operator's properties, input links, or both.
 
@@ -307,25 +397,25 @@ Examples:
 
 3. Modify both properties and links:
    { "operatorId": "filter", "properties": { "predicates": [...] }, "inputOperatorIds": { "0": ["cleaned"] }, "summary": "Update filter and re-link" }${executionNote(context)}`,
-    inputSchema: z.object({
-      operatorId: z.string().describe("ID of the operator to modify"),
-      properties: z.record(z.any()).optional().describe("Properties to update (merged with existing)"),
-      inputOperatorIds: z
-        .record(z.array(z.string()))
-        .optional()
-        .describe(
-          "Mapping from input port index to an ordered list of source operator IDs. " +
-            "If provided, all existing incoming links are deleted and replaced with these. " +
-            'E.g. {"0": ["opA", "opB"], "1": ["opC"]} connects opA and opB to input port 0, opC to input port 1.'
-        ),
-      summary: z.string().describe("Very brief summary of operator behavior after your modification. Within 5 words"),
-    }),
+    inputSchema: context?.externalResource
+      ? input.extend({
+          derivedFrom: z
+            .array(derivedFromArgument)
+            .optional()
+            .describe(
+              "The places of an external resource's code whose work the operator does, as add_operator takes them. " +
+                "Given, it replaces the operator's places, and an empty list clears them. Left out, the operator " +
+                "keeps the places it has."
+            ),
+        })
+      : input,
     execute: async (
       args: {
         operatorId: string;
         properties?: Record<string, any>;
         inputOperatorIds?: Record<string, string[]>;
         summary?: string;
+        derivedFrom?: DerivedFromArgument[];
       },
       options?: { abortSignal?: AbortSignal }
     ) => {
@@ -356,6 +446,15 @@ Examples:
         );
         if ("error" in resolved) return createErrorResult(resolved.error);
 
+        // Looked up before anything changes: a place that cannot be recorded leaves the operator as it was.
+        const lineage =
+          args.derivedFrom && context?.externalResource
+            ? await derivedFromOf(args.derivedFrom, context.externalResource)
+            : undefined;
+        if (lineage && "refused" in lineage) {
+          return createErrorResult(`The operator was not changed: ${lineage.refused} ${inputInfo}`);
+        }
+
         const createdLinkPairs: { source: string; target: string }[] = [];
         const deletedLinkPairs: { source: string; target: string }[] = [];
 
@@ -365,6 +464,10 @@ Examples:
 
         if (args.summary) {
           workflowState.updateOperatorDisplayName(args.operatorId, args.summary);
+        }
+
+        if (lineage) {
+          workflowState.updateOperatorDerivedFrom(args.operatorId, lineage.derivedFrom);
         }
 
         if (args.inputOperatorIds) {
@@ -389,6 +492,7 @@ Examples:
           createdLinkPairs.length > 0 ? createdLinkPairs : undefined,
           deletedLinkPairs.length > 0 ? deletedLinkPairs : undefined
         );
+        if (lineage) resultMsg += `\n${formatDerivedFromNote(lineage.derivedFrom)}`;
 
         return (
           (await refusalOf(context, [args.operatorId])) ??
