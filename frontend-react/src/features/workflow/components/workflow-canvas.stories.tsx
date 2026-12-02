@@ -569,8 +569,9 @@ export const MadeFromExternalCode: Story = {
     await expect(counting).toHaveAccessibleName("brainglobe-utils analysis.py · count_points_per_brain_region");
     await expect(densities).toHaveAccessibleName("brainglobe-utils analysis.py · calculate_densities");
     await expect(counting.getAttribute("title")).toMatch(/^brainglobe_utils\/brainmapper\/analysis\.py, /);
+    // It opens the file at the function the operator was made from.
     await expect(counting.getAttribute("href")).toMatch(
-      /\/external-resources\/21\?file=brainglobe_utils%2Fbrainmapper%2Fanalysis\.py$/
+      /\/external-resources\/21\?file=brainglobe_utils%2Fbrainmapper%2Fanalysis\.py&symbol=count_points_per_brain_region$/
     );
     // One over the other above the card, as far apart as the chips of what a card reads, and centered on it.
     const card = cardOf(flow, "Count by island").getBoundingClientRect();

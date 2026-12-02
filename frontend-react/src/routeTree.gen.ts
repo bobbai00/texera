@@ -52,6 +52,10 @@ import { Route as SignedInDashboardModelsIndexRouteImport } from './routes/_sign
 import { Route as SignedInDashboardModelsModelIdRouteImport } from './routes/_signed-in/_dashboard/models/$modelId'
 import { Route as SignedInDashboardQuotaIndexRouteImport } from './routes/_signed-in/_dashboard/quota/index'
 import { Route as SignedInDashboardWorkflowsIndexRouteImport } from './routes/_signed-in/_dashboard/workflows/index'
+import { Route as SignedInDashboardDatasetsDatasetIdLineageRouteImport } from './routes/_signed-in/_dashboard/datasets/$datasetId_.lineage'
+import { Route as SignedInDashboardExternalResourcesResourceIdLineageRouteImport } from './routes/_signed-in/_dashboard/external-resources/$resourceId_.lineage'
+import { Route as SignedInDashboardModelsModelIdLineageRouteImport } from './routes/_signed-in/_dashboard/models/$modelId_.lineage'
+import { Route as SignedInDashboardWorkflowsWorkflowIdLineageRouteImport } from './routes/_signed-in/_dashboard/workflows/$workflowId.lineage'
 
 const SignedInRoute = SignedInRouteImport.update({
   id: '/_signed-in',
@@ -186,6 +190,30 @@ const SignedInDashboardWorkflowsIndexRoute =
     path: '/workflows/',
     getParentRoute: () => SignedInDashboardRoute,
   } as any)
+const SignedInDashboardDatasetsDatasetIdLineageRoute =
+  SignedInDashboardDatasetsDatasetIdLineageRouteImport.update({
+    id: '/datasets/$datasetId_/lineage',
+    path: '/datasets/$datasetId/lineage',
+    getParentRoute: () => SignedInDashboardRoute,
+  } as any)
+const SignedInDashboardExternalResourcesResourceIdLineageRoute =
+  SignedInDashboardExternalResourcesResourceIdLineageRouteImport.update({
+    id: '/external-resources/$resourceId_/lineage',
+    path: '/external-resources/$resourceId/lineage',
+    getParentRoute: () => SignedInDashboardRoute,
+  } as any)
+const SignedInDashboardModelsModelIdLineageRoute =
+  SignedInDashboardModelsModelIdLineageRouteImport.update({
+    id: '/models/$modelId_/lineage',
+    path: '/models/$modelId/lineage',
+    getParentRoute: () => SignedInDashboardRoute,
+  } as any)
+const SignedInDashboardWorkflowsWorkflowIdLineageRoute =
+  SignedInDashboardWorkflowsWorkflowIdLineageRouteImport.update({
+    id: '/workflows/$workflowId/lineage',
+    path: '/workflows/$workflowId/lineage',
+    getParentRoute: () => SignedInDashboardRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof SignedInDashboardIndexRoute
@@ -210,6 +238,10 @@ export interface FileRoutesByFullPath {
   '/models/': typeof SignedInDashboardModelsIndexRoute
   '/quota/': typeof SignedInDashboardQuotaIndexRoute
   '/workflows/': typeof SignedInDashboardWorkflowsIndexRoute
+  '/datasets/$datasetId/lineage': typeof SignedInDashboardDatasetsDatasetIdLineageRoute
+  '/external-resources/$resourceId/lineage': typeof SignedInDashboardExternalResourcesResourceIdLineageRoute
+  '/models/$modelId/lineage': typeof SignedInDashboardModelsModelIdLineageRoute
+  '/workflows/$workflowId/lineage': typeof SignedInDashboardWorkflowsWorkflowIdLineageRoute
 }
 export interface FileRoutesByTo {
   '/': typeof SignedInDashboardIndexRoute
@@ -233,6 +265,10 @@ export interface FileRoutesByTo {
   '/models': typeof SignedInDashboardModelsIndexRoute
   '/quota': typeof SignedInDashboardQuotaIndexRoute
   '/workflows': typeof SignedInDashboardWorkflowsIndexRoute
+  '/datasets/$datasetId/lineage': typeof SignedInDashboardDatasetsDatasetIdLineageRoute
+  '/external-resources/$resourceId/lineage': typeof SignedInDashboardExternalResourcesResourceIdLineageRoute
+  '/models/$modelId/lineage': typeof SignedInDashboardModelsModelIdLineageRoute
+  '/workflows/$workflowId/lineage': typeof SignedInDashboardWorkflowsWorkflowIdLineageRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -260,6 +296,10 @@ export interface FileRoutesById {
   '/_signed-in/_dashboard/models/': typeof SignedInDashboardModelsIndexRoute
   '/_signed-in/_dashboard/quota/': typeof SignedInDashboardQuotaIndexRoute
   '/_signed-in/_dashboard/workflows/': typeof SignedInDashboardWorkflowsIndexRoute
+  '/_signed-in/_dashboard/datasets/$datasetId_/lineage': typeof SignedInDashboardDatasetsDatasetIdLineageRoute
+  '/_signed-in/_dashboard/external-resources/$resourceId_/lineage': typeof SignedInDashboardExternalResourcesResourceIdLineageRoute
+  '/_signed-in/_dashboard/models/$modelId_/lineage': typeof SignedInDashboardModelsModelIdLineageRoute
+  '/_signed-in/_dashboard/workflows/$workflowId/lineage': typeof SignedInDashboardWorkflowsWorkflowIdLineageRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -286,6 +326,10 @@ export interface FileRouteTypes {
     | '/models/'
     | '/quota/'
     | '/workflows/'
+    | '/datasets/$datasetId/lineage'
+    | '/external-resources/$resourceId/lineage'
+    | '/models/$modelId/lineage'
+    | '/workflows/$workflowId/lineage'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -309,6 +353,10 @@ export interface FileRouteTypes {
     | '/models'
     | '/quota'
     | '/workflows'
+    | '/datasets/$datasetId/lineage'
+    | '/external-resources/$resourceId/lineage'
+    | '/models/$modelId/lineage'
+    | '/workflows/$workflowId/lineage'
   id:
     | '__root__'
     | '/_signed-in'
@@ -335,6 +383,10 @@ export interface FileRouteTypes {
     | '/_signed-in/_dashboard/models/'
     | '/_signed-in/_dashboard/quota/'
     | '/_signed-in/_dashboard/workflows/'
+    | '/_signed-in/_dashboard/datasets/$datasetId_/lineage'
+    | '/_signed-in/_dashboard/external-resources/$resourceId_/lineage'
+    | '/_signed-in/_dashboard/models/$modelId_/lineage'
+    | '/_signed-in/_dashboard/workflows/$workflowId/lineage'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -514,6 +566,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignedInDashboardWorkflowsIndexRouteImport
       parentRoute: typeof SignedInDashboardRoute
     }
+    '/_signed-in/_dashboard/datasets/$datasetId_/lineage': {
+      id: '/_signed-in/_dashboard/datasets/$datasetId_/lineage'
+      path: '/datasets/$datasetId/lineage'
+      fullPath: '/datasets/$datasetId/lineage'
+      preLoaderRoute: typeof SignedInDashboardDatasetsDatasetIdLineageRouteImport
+      parentRoute: typeof SignedInDashboardRoute
+    }
+    '/_signed-in/_dashboard/external-resources/$resourceId_/lineage': {
+      id: '/_signed-in/_dashboard/external-resources/$resourceId_/lineage'
+      path: '/external-resources/$resourceId/lineage'
+      fullPath: '/external-resources/$resourceId/lineage'
+      preLoaderRoute: typeof SignedInDashboardExternalResourcesResourceIdLineageRouteImport
+      parentRoute: typeof SignedInDashboardRoute
+    }
+    '/_signed-in/_dashboard/models/$modelId_/lineage': {
+      id: '/_signed-in/_dashboard/models/$modelId_/lineage'
+      path: '/models/$modelId/lineage'
+      fullPath: '/models/$modelId/lineage'
+      preLoaderRoute: typeof SignedInDashboardModelsModelIdLineageRouteImport
+      parentRoute: typeof SignedInDashboardRoute
+    }
+    '/_signed-in/_dashboard/workflows/$workflowId/lineage': {
+      id: '/_signed-in/_dashboard/workflows/$workflowId/lineage'
+      path: '/workflows/$workflowId/lineage'
+      fullPath: '/workflows/$workflowId/lineage'
+      preLoaderRoute: typeof SignedInDashboardWorkflowsWorkflowIdLineageRouteImport
+      parentRoute: typeof SignedInDashboardRoute
+    }
   }
 }
 
@@ -552,6 +632,10 @@ interface SignedInDashboardRouteChildren {
   SignedInDashboardModelsIndexRoute: typeof SignedInDashboardModelsIndexRoute
   SignedInDashboardQuotaIndexRoute: typeof SignedInDashboardQuotaIndexRoute
   SignedInDashboardWorkflowsIndexRoute: typeof SignedInDashboardWorkflowsIndexRoute
+  SignedInDashboardDatasetsDatasetIdLineageRoute: typeof SignedInDashboardDatasetsDatasetIdLineageRoute
+  SignedInDashboardExternalResourcesResourceIdLineageRoute: typeof SignedInDashboardExternalResourcesResourceIdLineageRoute
+  SignedInDashboardModelsModelIdLineageRoute: typeof SignedInDashboardModelsModelIdLineageRoute
+  SignedInDashboardWorkflowsWorkflowIdLineageRoute: typeof SignedInDashboardWorkflowsWorkflowIdLineageRoute
 }
 
 const SignedInDashboardRouteChildren: SignedInDashboardRouteChildren = {
@@ -572,6 +656,14 @@ const SignedInDashboardRouteChildren: SignedInDashboardRouteChildren = {
   SignedInDashboardModelsIndexRoute: SignedInDashboardModelsIndexRoute,
   SignedInDashboardQuotaIndexRoute: SignedInDashboardQuotaIndexRoute,
   SignedInDashboardWorkflowsIndexRoute: SignedInDashboardWorkflowsIndexRoute,
+  SignedInDashboardDatasetsDatasetIdLineageRoute:
+    SignedInDashboardDatasetsDatasetIdLineageRoute,
+  SignedInDashboardExternalResourcesResourceIdLineageRoute:
+    SignedInDashboardExternalResourcesResourceIdLineageRoute,
+  SignedInDashboardModelsModelIdLineageRoute:
+    SignedInDashboardModelsModelIdLineageRoute,
+  SignedInDashboardWorkflowsWorkflowIdLineageRoute:
+    SignedInDashboardWorkflowsWorkflowIdLineageRoute,
 }
 
 const SignedInDashboardRouteWithChildren =

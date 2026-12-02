@@ -62,6 +62,10 @@
   --kind-dataset: oklch(0.46 0.11 155);
   --kind-model: oklch(0.48 0.15 282);
   --kind-external-resource: oklch(0.5 0.12 55);
+  /* An amber for executions and a slate for the computing units they execute on, as a lineage graph draws them: a
+     workflow is in the primary color there. */
+  --kind-execution: oklch(0.66 0.14 70);
+  --kind-computing-unit: oklch(0.5 0.05 250);
   /* The colors that the other people editing a workflow are shown in, with white text on them in both themes. */
   --presence-1: oklch(0.55 0.17 300);
   --presence-2: oklch(0.56 0.15 35);
@@ -106,6 +110,8 @@
   --kind-dataset: oklch(0.79 0.12 155);
   --kind-model: oklch(0.7 0.15 282);
   --kind-external-resource: oklch(0.75 0.12 50);
+  --kind-execution: oklch(0.8 0.13 75);
+  --kind-computing-unit: oklch(0.74 0.05 250);
   --syntax-keyword: oklch(0.78 0.13 300);
   --syntax-string: oklch(0.8 0.12 150);
   --syntax-number: oklch(0.8 0.12 60);

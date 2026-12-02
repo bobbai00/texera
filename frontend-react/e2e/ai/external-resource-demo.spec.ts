@@ -106,7 +106,7 @@ function lastOf(operators: Operator[], content: WorkflowContent): Operator | und
   return operators.find(operator => ![...after(operator.operatorID)].some(id => ids.has(id)));
 }
 
-test("a repository turned into a workflow: the agent adds it, operators made of its functions say so on the canvas, and feedback on one changes that one and what feeds it", async ({
+test("a repository turned into a workflow: the agent adds it, operators made of its functions say so on the canvas, feedback on one changes that one and what feeds it, and the lineage page draws it all", async ({
   browser,
   playwright,
   baseURL,
@@ -228,6 +228,28 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     await expect(editor.madeFrom(repository).filter({ hasText: "calculate_densities" })).toHaveCount(
       madeOfDensities.length
     );
+
+    // The workflow's lineage, from the editor's toolbar: the repository it was made from, with the functions, the data
+    // it read, and its executions, each with what it kept.
+    await page.getByRole("toolbar", { name: "Workflow" }).getByRole("link", { name: "Lineage" }).click();
+    await expect(page).toHaveURL(new RegExp(`/workflows/${workflow.wid}/lineage$`));
+    const graph = page.getByRole("figure", { name: "Lineage graph" });
+    const code = graph.getByLabel(`Repository ${repository}`, { exact: true });
+    await expect(code).toBeVisible({ timeout: 30_000 });
+    await expect(code.getByRole("link", { name: /calculate_densities$/ })).toBeVisible();
+    await expect(graph.getByLabel(`Dataset ${spots}`, { exact: true })).toBeVisible();
+    await expect(graph.getByLabel(/^Execution .*: Completed, version \d+$/).first()).toBeVisible();
+    await expect(graph.locator("[data-lineage-arrow=madeFrom]").first()).toBeAttached();
+    // From the dataset's side, the same workflow read it: its box, by the link to its page, as another workflow may have
+    // its name.
+    await graph.getByLabel(`Dataset ${spots}`, { exact: true }).getByRole("link", { name: spots }).click();
+    await page.getByRole("link", { name: "Lineage" }).click();
+    await expect(
+      page
+        .getByRole("figure", { name: "Lineage graph" })
+        .locator(`[data-lineage-box] a[href$="/workflows/${workflow.wid}"]`)
+        .first()
+    ).toBeVisible({ timeout: 30_000 });
   } finally {
     await context.close();
     // The chat he started, the workflow it made, and the external resource it added, and nothing else of his.

@@ -29,6 +29,7 @@ import { type FilePreview as Preview, sourcePreview } from "@/components/files/p
 import { Page, PagePending } from "@/components/layout/page";
 import { Section } from "@/components/layout/section";
 import type { ExternalResource } from "@/components/resource/api";
+import { LineageButton } from "@/components/resource/lineage-button";
 import { ResourceActions } from "@/components/resource/resource-actions";
 import { ResourcePageHeader } from "@/components/resource/resource-page-header";
 import { externalFileQuery, externalFilesQuery, externalResourceDeletion, externalResourceQuery } from "../api";
@@ -71,11 +72,17 @@ export function ExternalResourcePage({ resourceId, file, symbol, onFile, onDelet
       <ResourcePageHeader
         resource={resource}
         actions={
-          <ResourceActions
-            resource={resource}
-            deletion={externalResourceDeletion}
-            onDeleted={onDeleted}
-          />
+          <>
+            <LineageButton
+              kind="external-resource"
+              id={resource.id}
+            />
+            <ResourceActions
+              resource={resource}
+              deletion={externalResourceDeletion}
+              onDeleted={onDeleted}
+            />
+          </>
         }
       />
       <Section title="Where it is from">

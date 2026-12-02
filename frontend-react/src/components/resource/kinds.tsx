@@ -63,6 +63,8 @@ export interface ResourceKindInfo {
    * name it defines where one is given, for a kind that has files and no versions of them.
    */
   filePage?: (id: number, file: string, symbol?: string) => PageTarget;
+  /** The page of the lineage of one resource of the kind, for a kind that has one: what it came from and what came of it. */
+  lineagePage?: (id: number) => PageTarget;
   /** Whether a resource of the kind can be public, for anyone to find in the hub and open. */
   canBePublic: boolean;
   /**
@@ -83,6 +85,7 @@ export const resourceKinds = {
     icon: WorkflowIcon,
     listPage: linkOptions({ to: "/workflows" }),
     page: id => linkOptions({ to: "/workflows/$workflowId", params: { workflowId: id } }),
+    lineagePage: id => linkOptions({ to: "/workflows/$workflowId/lineage", params: { workflowId: id } }),
     canBePublic: true,
   },
   dataset: {
@@ -93,6 +96,7 @@ export const resourceKinds = {
     page: id => linkOptions({ to: "/datasets/$datasetId", params: { datasetId: id } }),
     versionPage: (id, version, file) =>
       linkOptions({ to: "/datasets/$datasetId", params: { datasetId: id }, search: { version, file } }),
+    lineagePage: id => linkOptions({ to: "/datasets/$datasetId/lineage", params: { datasetId: id } }),
     canBePublic: true,
     tone: { text: "text-kind-dataset", border: "border-kind-dataset" },
   },
@@ -104,6 +108,7 @@ export const resourceKinds = {
     page: id => linkOptions({ to: "/models/$modelId", params: { modelId: id } }),
     versionPage: (id, version, file) =>
       linkOptions({ to: "/models/$modelId", params: { modelId: id }, search: { version, file } }),
+    lineagePage: id => linkOptions({ to: "/models/$modelId/lineage", params: { modelId: id } }),
     canBePublic: true,
     tone: { text: "text-kind-model", border: "border-kind-model" },
   },
@@ -140,11 +145,18 @@ export const resourceKinds = {
         params: { resourceId: id },
         search: { file, ...(symbol && { symbol }) },
       }),
+    lineagePage: id => linkOptions({ to: "/external-resources/$resourceId/lineage", params: { resourceId: id } }),
     // The hub lists what the Dashboard Service's search finds, which knows nothing of what the catalog alone keeps.
     canBePublic: false,
     tone: { text: "text-kind-external-resource", border: "border-kind-external-resource" },
   },
 } satisfies Record<ResourceKind, ResourceKindInfo>;
+
+/**
+ * The kinds whose resources have a lineage page, each with a `lineagePage` above. Written out, not read off the table:
+ * the table's pages are typed by the routes, and the lineage routes are typed by this.
+ */
+export type LineageKind = Extract<ResourceKind, "workflow" | "dataset" | "model" | "external-resource">;
 
 /** What the app knows of a kind by the name the Texera API gives it: nothing, of a kind the API has and the app does not. */
 function kindInfo(kind: string): ResourceKindInfo | undefined {

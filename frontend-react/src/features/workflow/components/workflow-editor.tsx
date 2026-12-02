@@ -18,7 +18,14 @@
  */
 
 import { cn } from "cn";
-import { FileCodeIcon, GitCompareArrowsIcon, MessageSquareTextIcon, Redo2Icon, Undo2Icon } from "lucide-react";
+import {
+  FileCodeIcon,
+  GitCompareArrowsIcon,
+  GitForkIcon,
+  MessageSquareTextIcon,
+  Redo2Icon,
+  Undo2Icon,
+} from "lucide-react";
 import { type KeyboardEvent, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { FloatingArea } from "@/components/floating/floating-area";
@@ -685,6 +692,19 @@ export function WorkflowEditor({
                 <Redo2Icon />
               </Button>
             </>
+          )}
+          {!viewing && (
+            // What the workflow read and was made from, version by version, its executions and what they kept.
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Lineage"
+              title="Lineage: what each version read, its executions and what they kept"
+              asChild>
+              <PageLink page={resourceKinds.workflow.lineagePage(workflow.id)}>
+                <GitForkIcon />
+              </PageLink>
+            </Button>
           )}
           {!viewing && (
             <WorkflowMenu

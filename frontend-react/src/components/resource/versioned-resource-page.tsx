@@ -28,6 +28,7 @@ import { Page } from "@/components/layout/page";
 import { Section } from "@/components/layout/section";
 import { can, type ResourceDeletion } from "@/lib/resource";
 import { type VersionedResource, versionedResourceQuery, versionListQuery } from "./api";
+import { LineageButton } from "./lineage-button";
 import { NewVersionDialog } from "./new-version-dialog";
 import { ResourceActions } from "./resource-actions";
 import { ResourcePageHeader } from "./resource-page-header";
@@ -83,11 +84,17 @@ export function VersionedResourcePage({
         resource={resource}
         details={madeWith(resource)}
         actions={
-          <ResourceActions
-            resource={resource}
-            deletion={deletion}
-            onDeleted={onDeleted}
-          />
+          <>
+            <LineageButton
+              kind={kind}
+              id={id}
+            />
+            <ResourceActions
+              resource={resource}
+              deletion={deletion}
+              onDeleted={onDeleted}
+            />
+          </>
         }
       />
       <Section
