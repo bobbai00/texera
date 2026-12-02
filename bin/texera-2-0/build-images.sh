@@ -430,7 +430,7 @@ thin_context() {
   local name=$1 context=$BUILD/$TAG/$1 zip dist unzipped top folder pair number=0
   zip=$(newest_dist "$name")
   [ -n "$zip" ] || die "no dist of $name in $(module_of "$name")/target/universal"
-  # Unzipped once: the dashboard and the computing unit share a dist.
+  # Unzipped once a build: the dashboard and the computing unit share a dist.
   dist=$BUILD/$TAG/dist/$(basename "$zip" .zip)
   if [ ! -d "$dist" ]; then
     unzipped=$(mktemp -d "$BUILD/$TAG/unzip.XXXXXX")
@@ -505,7 +505,12 @@ check
 missing="$problems thing(s) a build needs are missing: see MISSING above"
 if [ "$problems" -gt 0 ] && ! $dry; then die "$missing"; fi
 
-if ! $dry; then mkdir -p "$BUILD/$TAG"; fi
+if ! $dry; then
+  mkdir -p "$BUILD/$TAG"
+  # The dists are unzipped afresh on each build: one unzipped on an earlier build of the same tag holds the code of
+  # then, and would go into the images in place of the dist built now.
+  rm -rf "$BUILD/$TAG/dist"
+fi
 if [ -n "$scala" ]; then
   if $skip_sbt; then say "the dists that are in */target/universal already (--skip-sbt)"; else build_dists; fi
   if $angular; then build_angular; fi
