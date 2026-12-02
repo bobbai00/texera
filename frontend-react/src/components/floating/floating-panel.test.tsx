@@ -17,9 +17,9 @@
  * under the License.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HistoryIcon, ShapesIcon } from "lucide-react";
+import { HistoryIcon, ShapesIcon, SparklesIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -108,6 +108,47 @@ function OpenedFromHeader() {
   );
 }
 
+/**
+ * An area like the editor's, on a page that takes keys of its own: a panel docked to its left edge, and the agent's
+ * chat docked to its right, which can be maximized, with a menu of its header that opens elsewhere on the page and a
+ * field that takes Escape for itself. What the docked panels cover is shown under them.
+ */
+function WithAgent({ onPageKey }: { onPageKey?: (key: string) => void }) {
+  const operators = useFloatingPanel({ id: "operators", dock: "left", size: { width: 280, height: 400 } });
+  const agent = useFloatingPanel({ id: "agent", dock: "right", size: { width: 320, height: 400 }, maximizable: true });
+  return (
+    <div onKeyDown={event => onPageKey?.(event.key)}>
+      <FloatingArea
+        panels={
+          <>
+            <FloatingPanel
+              panel={operators}
+              title="Operators"
+              icon={ShapesIcon}>
+              <p>Every operator</p>
+            </FloatingPanel>
+            <FloatingPanel
+              panel={agent}
+              title="Agent"
+              icon={SparklesIcon}
+              actions={createPortal(<button type="button">Can edit</button>, document.body)}>
+              <textarea aria-label="Message the agent" />
+              <input
+                aria-label="Find in the chat"
+                onKeyDown={event => {
+                  if (event.key === "Escape") event.preventDefault();
+                }}
+              />
+            </FloatingPanel>
+          </>
+        }>
+        <Covered />
+        <button type="button">On the canvas</button>
+      </FloatingArea>
+    </div>
+  );
+}
+
 const zIndexOf = (name: string) => Number(screen.getByRole("region", { name }).style.zIndex);
 
 describe("a floating panel", () => {
@@ -147,7 +188,7 @@ describe("a floating panel", () => {
     await user.click(screen.getByRole("button", { name: "Dock Operators" }));
 
     expect(screen.queryByRole("button", { name: "Dock Operators" })).not.toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem("texera.panel.operators")!)).toEqual({ minimized: false });
+    expect(JSON.parse(localStorage.getItem("texera.panel.operators")!)).toEqual({ minimized: false, maximized: false });
   });
 
   it("closes what it shows, where that is more than minimizing it", async () => {
@@ -197,20 +238,138 @@ describe("a floating panel", () => {
   });
 });
 
+describe("a panel that can be maximized", () => {
+  it("covers its whole area in front of the others, where it is neither moved nor resized, and no edge of it", async () => {
+    const user = userEvent.setup();
+    render(<WithAgent />);
+    const agent = screen.getByRole("region", { name: "Agent" });
+    const covered = screen.getByRole("status", { name: "Covered" });
+    expect(covered).toHaveTextContent("left 280, right 320, bottom 0");
+    // Only a panel that says it can be maximized has the button.
+    expect(screen.queryByRole("button", { name: "Maximize Operators" })).not.toBeInTheDocument();
+
+    await user.click(within(agent).getByRole("button", { name: "Maximize Agent" }));
+
+    expect(within(agent).queryByRole("button", { name: "Maximize Agent" })).not.toBeInTheDocument();
+    expect(within(agent).getByRole("button", { name: "Restore Agent" })).toBeVisible();
+    // What is under it makes no room for it, and keeps the room it makes for the others.
+    expect(covered).toHaveTextContent("left 280, right 0, bottom 0");
+    // It stays in front of a panel that is used after it.
+    await user.click(screen.getByText("Every operator"));
+    expect(zIndexOf("Agent")).toBeGreaterThan(zIndexOf("Operators"));
+    // A press on its header is left to the page, and it has no edges to drag.
+    expect(fireEvent.pointerDown(within(agent).getByRole("heading", { name: "Agent" }), { button: 0 })).toBe(true);
+    fireEvent.pointerUp(window);
+    expect(agent.querySelector("[data-handle]")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("texera.panel.agent")!)).toEqual({ minimized: false, maximized: true });
+  });
+
+  it("is restored to where it was by the same button, or by Escape while the keyboard is in it", async () => {
+    localStorage.setItem("texera.panel.agent", JSON.stringify({ minimized: false, at: { x: 300, y: 200 } }));
+    const user = userEvent.setup();
+    const onPageKey = vi.fn();
+    render(<WithAgent onPageKey={onPageKey} />);
+    const agent = screen.getByRole("region", { name: "Agent" });
+
+    await user.click(within(agent).getByRole("button", { name: "Maximize Agent" }));
+    // A panel that covers the whole area is docked nowhere to go back to.
+    expect(within(agent).queryByRole("button", { name: "Dock Agent" })).not.toBeInTheDocument();
+    await user.click(within(agent).getByRole("button", { name: "Restore Agent" }));
+    expect(within(agent).getByRole("button", { name: "Dock Agent" })).toBeVisible();
+
+    await user.click(within(agent).getByRole("button", { name: "Maximize Agent" }));
+    // Escape elsewhere on the page leaves the panel as it is.
+    await user.click(screen.getByRole("button", { name: "On the canvas" }));
+    await user.keyboard("{Escape}");
+    expect(within(agent).getByRole("button", { name: "Restore Agent" })).toBeVisible();
+    expect(onPageKey).toHaveBeenLastCalledWith("Escape");
+    onPageKey.mockClear();
+
+    await user.type(within(agent).getByRole("textbox", { name: "Message the agent" }), "Half a thought{Escape}");
+
+    expect(within(agent).getByRole("button", { name: "Maximize Agent" })).toBeVisible();
+    expect(within(agent).getByRole("button", { name: "Dock Agent" })).toBeVisible();
+    // What was in it stays, and the Escape is the panel's alone: the page under it does nothing with it.
+    expect(within(agent).getByRole("textbox", { name: "Message the agent" })).toHaveValue("Half a thought");
+    expect(within(agent).getByRole("textbox", { name: "Message the agent" })).toHaveFocus();
+    expect(onPageKey).not.toHaveBeenCalledWith("Escape");
+    expect(JSON.parse(localStorage.getItem("texera.panel.agent")!)).toEqual({
+      minimized: false,
+      maximized: false,
+      at: { x: 300, y: 200 },
+    });
+  });
+
+  it("leaves Escape to what takes it first, in the panel or in what it opened elsewhere on the page", async () => {
+    const user = userEvent.setup();
+    render(<WithAgent />);
+    const agent = screen.getByRole("region", { name: "Agent" });
+    await user.click(within(agent).getByRole("button", { name: "Maximize Agent" }));
+
+    await user.click(within(agent).getByRole("textbox", { name: "Find in the chat" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Can edit" }));
+    await user.keyboard("{Escape}");
+
+    expect(within(agent).getByRole("button", { name: "Restore Agent" })).toBeVisible();
+  });
+
+  it("comes back maximized when it is shown after it was minimized, and when the page is opened again", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<WithAgent />);
+    await user.click(screen.getByRole("button", { name: "Maximize Agent" }));
+
+    await user.click(screen.getByRole("button", { name: "Minimize Agent" }));
+    expect(screen.queryByRole("region", { name: "Agent" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Covered" })).toHaveTextContent("left 280, right 0, bottom 0");
+    await user.click(screen.getByRole("button", { name: "Agent" }));
+    expect(
+      within(screen.getByRole("region", { name: "Agent" })).getByRole("button", { name: "Restore Agent" })
+    ).toBeVisible();
+
+    unmount();
+    render(<WithAgent />);
+    expect(screen.getByRole("button", { name: "Restore Agent" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "Covered" })).toHaveTextContent("left 280, right 0, bottom 0");
+  });
+
+  it("is never maximized where it cannot be, whatever the browser kept", () => {
+    localStorage.setItem("texera.panel.operators", JSON.stringify({ minimized: false, maximized: true }));
+    render(<Docked />);
+
+    expect(screen.queryByRole("button", { name: "Restore Operators" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Covered" })).toHaveTextContent("left 280, right 0, bottom 0");
+  });
+});
+
 describe("how the browser kept a panel", () => {
   it("is read back as it was kept", () => {
-    expect(placementOf({ minimized: true, at: { x: 10, y: 20 }, size: { width: 300 } })).toEqual({
+    expect(placementOf({ minimized: true, maximized: true, at: { x: 10, y: 20 }, size: { width: 300 } })).toEqual({
       minimized: true,
+      maximized: true,
       at: { x: 10, y: 20 },
       size: { width: 300, height: undefined },
     });
   });
 
-  it("leaves out anything it cannot use", () => {
-    expect(placementOf(undefined)).toEqual({ minimized: false });
-    expect(placementOf("docked")).toEqual({ minimized: false });
-    expect(placementOf({ minimized: "yes", at: { x: "10", y: 20 }, size: { width: -5, height: Infinity } })).toEqual({
-      minimized: false,
+  it("reads what was kept before panels could be maximized as a panel that is not", () => {
+    expect(placementOf({ minimized: true, at: { x: 10, y: 20 } })).toEqual({
+      minimized: true,
+      maximized: false,
+      at: { x: 10, y: 20 },
     });
+  });
+
+  it("leaves out anything it cannot use", () => {
+    expect(placementOf(undefined)).toEqual({ minimized: false, maximized: false });
+    expect(placementOf("docked")).toEqual({ minimized: false, maximized: false });
+    expect(
+      placementOf({
+        minimized: "yes",
+        maximized: 1,
+        at: { x: "10", y: 20 },
+        size: { width: -5, height: Infinity },
+      })
+    ).toEqual({ minimized: false, maximized: false });
   });
 });

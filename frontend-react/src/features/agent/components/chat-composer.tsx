@@ -17,11 +17,13 @@
  * under the License.
  */
 
+import { cn } from "cn";
 import { ArrowUpIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, type Ref, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { type Reference, referenceKey } from "../protocol";
+import type { ChatSize } from "./chat-size";
 import { OperatorChip, ResourceChip } from "./resource-card";
 
 export interface ChatComposerProps {
@@ -48,7 +50,16 @@ export interface ChatComposerProps {
   attaching?: string;
   /** The box the message is written in, for what puts the keyboard there. */
   boxRef?: Ref<HTMLTextAreaElement>;
+  /** Where the chat is drawn, which says how roomy the box is: in a panel beside the canvas unless it says otherwise. */
+  size?: ChatSize;
 }
+
+/** How the box is drawn where the chat is: the room around it, its size of text, and that of what it says of itself. */
+const looks: Record<ChatSize, { form: string; box: string; small: string }> = {
+  // On a page of its own, what is written is in the page's size of text, as the chat is.
+  page: { form: "space-y-2.5 px-3 py-4", box: "md:text-base", small: "text-sm" },
+  panel: { form: "space-y-2 p-3", box: "", small: "text-xs" },
+};
 
 /**
  * Where a message to the agent is written: sent with Enter, a new line with Shift and Enter. What is picked from the
@@ -67,7 +78,9 @@ export function ChatComposer({
   onAttach,
   attaching,
   boxRef,
+  size = "panel",
 }: ChatComposerProps) {
+  const look = looks[size];
   const [text, setText] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const content = text.trim();
@@ -90,7 +103,7 @@ export function ChatComposer({
 
   return (
     <form
-      className="shrink-0 space-y-2 border-t p-3"
+      className={cn("shrink-0 border-t", look.form)}
       onSubmit={submit}>
       {picked.length > 0 && (
         <ul
@@ -118,7 +131,7 @@ export function ChatComposer({
       {attaching !== undefined && (
         <p
           role="status"
-          className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          className={cn("flex items-center gap-1.5 text-muted-foreground", look.small)}>
           <LoaderCircleIcon
             aria-hidden
             className="size-3 animate-spin"
@@ -161,7 +174,7 @@ export function ChatComposer({
           rows={2}
           value={text}
           disabled={closed !== undefined}
-          className="max-h-40 min-h-0 resize-none"
+          className={cn("max-h-40 min-h-0 resize-none", look.box)}
           onChange={event => setText(event.target.value)}
           onKeyDown={handleKeyDown}
         />
@@ -190,7 +203,7 @@ export function ChatComposer({
       {(closed ?? blocked ?? (working && answering)) && (
         <p
           role="status"
-          className="text-xs text-muted-foreground">
+          className={cn("text-muted-foreground", look.small)}>
           {closed ?? blocked ?? `The agent is answering ${answering}.`}
         </p>
       )}

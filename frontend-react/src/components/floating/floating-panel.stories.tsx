@@ -26,10 +26,10 @@ import { FloatingArea } from "./floating-area";
 import { FloatingPanel } from "./floating-panel";
 import { useFloatingPanel } from "./use-floating-panel";
 
-/** An area like the workflow editor's: a panel docked to each of its edges. */
-function Workspace() {
+/** An area like the workflow editor's: a panel docked to each of its edges, the one on the right maximizable if asked. */
+function Workspace({ maximizable = false }: { maximizable?: boolean }) {
   const operators = useFloatingPanel({ id: "story-operators", dock: "left", size: { width: 280, height: 320 } });
-  const properties = useFloatingPanel({ id: "story-properties", dock: "right", size: { width: 300 } });
+  const properties = useFloatingPanel({ id: "story-properties", dock: "right", size: { width: 300 }, maximizable });
   const execution = useFloatingPanel({ id: "story-execution", dock: "bottom", size: { width: 520, height: 200 } });
   return (
     <FloatingArea
@@ -170,5 +170,78 @@ export const Minimized: Story = {
 
     await userEvent.click(canvas.getByRole("button", { name: "Operators" }));
     await expect(canvas.getByRole("region", { name: "Operators" })).toBeVisible();
+  },
+};
+
+/**
+ * A panel that can be maximized, covering the room the panels stand in, in front of the others, minimized or not. It
+ * is all that shows of the area: what it covers is hidden, and the keyboard does not reach it. What is under it makes
+ * no room for it, and keeps the room it makes for the others.
+ */
+export const Maximized: Story = {
+  render: () => <Workspace maximizable />,
+  play: async ({ canvas, userEvent }) => {
+    const panel = canvas.getByRole("region", { name: "Properties" });
+    const covered = canvas.getByRole("status", { name: "Covered" });
+    await waitFor(() => expect(covered).toHaveTextContent("left 292, right 312, bottom 212"));
+    await userEvent.click(canvas.getByRole("button", { name: "Minimize Execution" }));
+    await expect(canvas.queryByRole("button", { name: "Maximize Operators" })).not.toBeInTheDocument();
+    const others = [
+      canvas.getByRole("region", { name: "Operators" }),
+      canvas.getByRole("button", { name: /^Execution/ }),
+    ];
+
+    await userEvent.click(within(panel).getByRole("button", { name: "Maximize Properties" }));
+
+    const room = panel.parentElement!.getBoundingClientRect();
+    await waitFor(() => expect(panel.getBoundingClientRect().toJSON()).toEqual(room.toJSON()));
+    await waitFor(() => expect(covered).toHaveTextContent("left 292, right 0, bottom 0"));
+    // In front of every other panel, and of the button the execution's is minimized to, which are hidden under it.
+    for (const other of others) {
+      const { left, top, width, height } = other.getBoundingClientRect();
+      await expect(panel.contains(document.elementFromPoint(left + width / 2, top + height / 2))).toBe(true);
+      await expect(other).not.toBeVisible();
+    }
+    await expect(covered).not.toBeVisible();
+    await expect(panel).toBeVisible();
+    await expect(panel.querySelector("[data-handle]")).toBeNull();
+    // The keyboard goes from the panel to nothing it covers.
+    await userEvent.tab({ shift: true });
+    await expect(others.some(other => other.contains(document.activeElement))).toBe(false);
+  },
+};
+
+/** A panel the user moved, maximized, and restored by Escape to where they moved it, as big as it was. */
+export const MaximizedAndRestored: Story = {
+  render: () => <Workspace maximizable />,
+  play: async ({ canvas, userEvent }) => {
+    const panel = canvas.getByRole("region", { name: "Properties" });
+    const header = within(panel).getByRole("heading", { name: "Properties" });
+    const docked = panel.getBoundingClientRect();
+    await userEvent.pointer([
+      { keys: "[MouseLeft>]", target: header, coords: { clientX: docked.left + 60, clientY: docked.top + 20 } },
+      { coords: { clientX: docked.left - 100, clientY: docked.top + 70 } },
+      { coords: { clientX: docked.left - 200, clientY: docked.top + 120 } },
+      { keys: "[/MouseLeft]" },
+    ]);
+    await waitFor(() => expect(within(panel).getByRole("button", { name: "Dock Properties" })).toBeVisible());
+    const moved = panel.getBoundingClientRect();
+
+    await userEvent.click(within(panel).getByRole("button", { name: "Maximize Properties" }));
+    await waitFor(() => expect(panel.getBoundingClientRect().width).toBe(panel.parentElement!.clientWidth));
+    // Dragging its header moves nothing while it covers the area.
+    const maximized = panel.getBoundingClientRect();
+    await userEvent.pointer([
+      { keys: "[MouseLeft>]", target: header, coords: { clientX: maximized.left + 60, clientY: maximized.top + 20 } },
+      { coords: { clientX: maximized.left + 160, clientY: maximized.top + 120 } },
+      { keys: "[/MouseLeft]" },
+    ]);
+    await expect(panel.getBoundingClientRect().toJSON()).toEqual(maximized.toJSON());
+    // Escape restores it while the keyboard is in it.
+    within(panel).getByRole("button", { name: "Restore Properties" }).focus();
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() => expect(panel.getBoundingClientRect().toJSON()).toEqual(moved.toJSON()));
+    await expect(within(panel).getByRole("button", { name: "Maximize Properties" })).toBeVisible();
   },
 };

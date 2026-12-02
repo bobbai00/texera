@@ -18,9 +18,10 @@
  */
 
 import { cn } from "cn";
-import { CornerDownLeftIcon, type LucideIcon, MinusIcon, XIcon } from "lucide-react";
+import { CornerDownLeftIcon, type LucideIcon, Maximize2Icon, Minimize2Icon, MinusIcon, XIcon } from "lucide-react";
 import {
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useEffect,
@@ -87,7 +88,9 @@ const handleClassNames: Record<Handle, string> = {
  * A panel that floats over the canvas, or whatever else its `FloatingArea` holds. It is docked to an edge of the area
  * until the user drags it by its header elsewhere, and goes back with "Dock". It is resized by the edges and the
  * corner away from the edge it is docked to, and minimized to a button, or to its rail of views if it has one, in
- * the place it is docked. The one the user touched last is in front. The browser keeps all of it for next time.
+ * the place it is docked. The one the user touched last is in front. A panel that can be maximized is also made to
+ * cover the whole area, in front of the others, where it is neither moved nor resized, until the same button, or
+ * Escape in it, restores it to where it was. The browser keeps all of it for next time.
  */
 export function FloatingPanel({
   panel,
@@ -104,33 +107,41 @@ export function FloatingPanel({
 }: FloatingPanelProps) {
   const area = useFloatingArea();
   const { room, order, raise, cover } = area;
-  const { id, dock, placement, place, minimized, setMinimized } = panel;
+  const { id, dock, placement, place, minimized, setMinimized, maximizable, maximized, setMaximized } = panel;
   const [frame, setFrame] = useState<HTMLElement | null>(null);
-  const frameSize = useSize(frame);
+  // A maximized panel is as big as its area: the size it had before is the one it is restored to, and is placed by.
+  const frameSize = useSize(maximized ? null : frame);
   /** Where the panel is, and how big, while the user drags it or one of its edges. */
   const [live, setLive] = useState<Rect>();
   const { width, height } = sizeOf(panel);
   const docked = placement.at === undefined;
 
-  // A docked panel says how much of its edge it covers, so that what is under it can make room.
+  // A docked panel says how much of its edge it covers, so that what is under it can make room. A maximized one
+  // covers the whole area for a while, no edge of it, and says so: nothing under it makes room for it.
   const coveredWidth = Math.min(width, area.size?.width ?? width);
   const coveredHeight = Math.min(height ?? 0, area.size?.height ?? 0);
   useLayoutEffect(() => {
-    cover(id, docked && !minimized ? { dock, size: { width: coveredWidth, height: coveredHeight } } : undefined);
+    cover(
+      id,
+      docked && !minimized && !maximized ? { dock, size: { width: coveredWidth, height: coveredHeight } } : undefined
+    );
     return () => cover(id, undefined);
-  }, [cover, id, dock, docked, minimized, coveredWidth, coveredHeight]);
+  }, [cover, id, dock, docked, minimized, maximized, coveredWidth, coveredHeight]);
 
   // A panel that is shown again comes in front of the others.
   useEffect(() => {
     if (!minimized) raise(id);
   }, [raise, id, minimized]);
 
-  const zIndex = 10 + order.indexOf(id);
+  // A maximized panel is in front of every panel that is not, whichever was touched last, and the area hides those it
+  // covers while it is: each panel is hidden while another one is maximized (`FloatingArea`).
+  const zIndex = 10 + order.indexOf(id) + (maximized ? order.length : 0);
+  const covered = "group-has-data-maximized/area:not-data-maximized:invisible";
 
   if (minimized) {
     return (
       <div
-        className={cn("pointer-events-auto absolute", dockClassNames[dock])}
+        className={cn("pointer-events-auto absolute", covered, dockClassNames[dock])}
         style={{ zIndex }}>
         {rail ? (
           <Card className="gap-0 p-1 shadow-md">{rail}</Card>
@@ -233,16 +244,30 @@ export function FloatingPanel({
     );
   }
 
-  // A panel that was moved stays inside its area as the area changes, as when the window is made smaller.
-  const at =
-    live ??
-    (placement.at && frameSize && area.size
-      ? keptInside({ ...placement.at, ...frameSize }, area.size)
-      : placement.at && { ...placement.at, width, height: height ?? 0 });
+  /**
+   * Escape restores a maximized panel while the keyboard is in it, unless what it was pressed in took it first, as a
+   * menu that closes on it does. It is the panel's alone: nothing else on the page, under the panel, acts on it too.
+   */
+  function restoreOnEscape(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    // What the panel opens elsewhere on the page, such as a dialog, is still inside the panel for React.
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setMaximized(false);
+  }
+
+  // A panel that was moved stays inside its area as the area changes, as when the window is made smaller. A maximized
+  // one fills the area, wherever it was.
+  const at = maximized
+    ? undefined
+    : (live ??
+      (placement.at && frameSize && area.size
+        ? keptInside({ ...placement.at, ...frameSize }, area.size)
+        : placement.at && { ...placement.at, width, height: height ?? 0 }));
   const style: CSSProperties = {
     zIndex,
-    width: live?.width ?? width,
-    height: live?.height ?? height,
+    ...(!maximized && { width: live?.width ?? width, height: live?.height ?? height }),
     ...(at && { left: at.x, top: at.y }),
     ...(transitionName && { viewTransitionName: transitionName }),
   };
@@ -253,17 +278,23 @@ export function FloatingPanel({
       role="region"
       aria-label={label}
       style={style}
+      data-maximized={maximized || undefined}
       className={cn(
         "pointer-events-auto absolute max-h-full max-w-full flex-row gap-0 py-0 shadow-lg",
-        !at && dockClassNames[dock]
+        covered,
+        maximized ? "inset-0" : !at && dockClassNames[dock]
       )}
       onPointerDownCapture={() => raise(id)}
-      onFocusCapture={() => raise(id)}>
+      onFocusCapture={() => raise(id)}
+      onKeyDown={maximized ? restoreOnEscape : undefined}>
       {rail && <div className="flex shrink-0 flex-col border-r p-1">{rail}</div>}
       <div className="flex min-w-0 flex-1 flex-col">
         <header
-          className="flex h-11 shrink-0 cursor-grab touch-none items-center gap-2 border-b pr-1.5 pl-3 select-none active:cursor-grabbing"
-          onPointerDown={startMove}>
+          className={cn(
+            "flex h-11 shrink-0 items-center gap-2 border-b pr-1.5 pl-3 select-none",
+            !maximized && "cursor-grab touch-none active:cursor-grabbing"
+          )}
+          onPointerDown={maximized ? undefined : startMove}>
           <Icon
             aria-hidden
             className="size-4 shrink-0 text-muted-foreground"
@@ -272,7 +303,7 @@ export function FloatingPanel({
           {status && <span className="shrink-0 text-muted-foreground">{status}</span>}
           <div className="ml-auto flex shrink-0 items-center">
             {actions}
-            {!docked && (
+            {!docked && !maximized && (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -280,6 +311,16 @@ export function FloatingPanel({
                 title="Dock the panel where it was"
                 onClick={() => place({ at: undefined })}>
                 <CornerDownLeftIcon />
+              </Button>
+            )}
+            {maximizable && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={maximized ? `Restore ${title}` : `Maximize ${title}`}
+                title={maximized ? "Restore the panel where it was" : "Maximize"}
+                onClick={() => setMaximized(!maximized)}>
+                {maximized ? <Minimize2Icon /> : <Maximize2Icon />}
               </Button>
             )}
             <Button
@@ -304,15 +345,16 @@ export function FloatingPanel({
         </header>
         <div className="min-h-0 flex-auto overflow-y-auto">{children}</div>
       </div>
-      {handlesOf[dock].map(handle => (
-        <div
-          key={handle}
-          aria-hidden
-          data-handle={handle}
-          className={cn("absolute z-10 touch-none", handleClassNames[handle])}
-          onPointerDown={event => startResize(event, handle)}
-        />
-      ))}
+      {!maximized &&
+        handlesOf[dock].map(handle => (
+          <div
+            key={handle}
+            aria-hidden
+            data-handle={handle}
+            className={cn("absolute z-10 touch-none", handleClassNames[handle])}
+            onPointerDown={event => startResize(event, handle)}
+          />
+        ))}
     </Card>
   );
 }

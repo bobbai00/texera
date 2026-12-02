@@ -28,11 +28,21 @@ export interface FloatingPanelOptions {
   dock: Dock;
   /** Its size until the user resizes it. Without a height, it is as tall as what it holds, up to its area's height. */
   size: { width: number; height?: number };
+  /**
+   * Whether the user can also make the panel cover its whole area, in front of everything else in it, until they
+   * restore it, as a chat that is read at length. No panel can unless it says so.
+   */
+  maximizable?: boolean;
 }
 
 /** How the user left a panel. */
 export interface Placement {
   minimized: boolean;
+  /**
+   * Whether they made it cover its whole area. Where it is and its size stay as they were, for when it is restored,
+   * and it is maximized again when it is shown after it was minimized.
+   */
+  maximized: boolean;
   /** Where they moved it to, from the top left corner of its area's room. A panel without one is docked. */
   at?: { x: number; y: number };
   /** The width and the height they gave it, each once they resized it that way. */
@@ -46,12 +56,15 @@ export interface FloatingPanelState extends FloatingPanelOptions {
   place: (change: Partial<Placement>) => void;
   minimized: boolean;
   setMinimized: (minimized: boolean) => void;
+  /** Whether the panel covers its whole area: never one that cannot be maximized. */
+  maximized: boolean;
+  setMaximized: (maximized: boolean) => void;
 }
 
 /**
- * A floating panel, as the user leaves it: minimized or not, docked or moved, and the size they gave it. Their
- * browser keeps it for the next time the panel is shown. What uses the panel can minimize it or show it again, as
- * when what it shows changes.
+ * A floating panel, as the user leaves it: minimized or not, maximized or not where it can be, docked or moved, and
+ * the size they gave it. Their browser keeps it for the next time the panel is shown. What uses the panel can
+ * minimize it or show it again, as when what it shows changes.
  */
 export function useFloatingPanel(options: FloatingPanelOptions): FloatingPanelState {
   const [placement, setPlacement] = useStoredState(`texera.panel.${options.id}`, placementOf);
@@ -60,17 +73,30 @@ export function useFloatingPanel(options: FloatingPanelOptions): FloatingPanelSt
     [setPlacement]
   );
   const setMinimized = useCallback((minimized: boolean) => place({ minimized }), [place]);
-  return { ...options, placement, place, minimized: placement.minimized, setMinimized };
+  const setMaximized = useCallback((maximized: boolean) => place({ maximized }), [place]);
+  return {
+    ...options,
+    placement,
+    place,
+    minimized: placement.minimized,
+    setMinimized,
+    maximized: options.maximizable === true && placement.maximized,
+    setMaximized,
+  };
 }
 
-/** How the user left a panel, from what the browser kept: anything it cannot use is left out. */
+/**
+ * How the user left a panel, from what the browser kept: anything it cannot use is left out. What was kept before
+ * panels could be maximized reads as a panel that is not.
+ */
 export function placementOf(kept: unknown): Placement {
-  const { minimized, at, size } = isObject(kept) ? kept : {};
+  const { minimized, maximized, at, size } = isObject(kept) ? kept : {};
   const point = isObject(at) && isLength(at.x) && isLength(at.y) ? { x: at.x, y: at.y } : undefined;
   const width = isObject(size) && isLength(size.width) && size.width > 0 ? size.width : undefined;
   const height = isObject(size) && isLength(size.height) && size.height > 0 ? size.height : undefined;
   return {
     minimized: minimized === true,
+    maximized: maximized === true,
     ...(point && { at: point }),
     ...((width ?? height) !== undefined && { size: { width, height } }),
   };

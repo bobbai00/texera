@@ -77,8 +77,11 @@ export function FloatingArea({ panels, className, children }: FloatingAreaProps)
 
   return (
     <AreaContext.Provider value={context}>
-      <div className={cn("relative isolate", className)}>
-        {children}
+      <div className={cn("group/area relative isolate", className)}>
+        {/* While a panel is maximized, it is all that shows of the area: what it covers, the other panels and what
+            they float over, is hidden from the eye, the keyboard and assistive technology alike, and not laid out
+            anew. */}
+        <div className="contents group-has-data-maximized/area:invisible">{children}</div>
         {/* The panels' room lets the pointer through to what is under it; each panel takes it back. */}
         <div
           ref={setRoom}

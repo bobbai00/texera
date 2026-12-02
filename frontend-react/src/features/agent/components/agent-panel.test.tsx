@@ -793,6 +793,52 @@ describe("AgentPanel", () => {
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Hello here");
   });
 
+  it("says under the answer what the agent is at while it works, beside the button that stops it, until it answers", async () => {
+    // Each step takes long enough to be seen before the next.
+    db.agent.stepMs = 300;
+    db.agent.answer = () => finds([onset], "One model.");
+    const { user } = open();
+
+    await user.type(box(), "What models are there?{Enter}");
+
+    const answer = await screen.findByRole("region", { name: "Texera Agent answered" });
+    expect(within(answer).getByRole("status")).toHaveTextContent(/^Thinking$/);
+    expect(within(answer).getByText(/^\d+ s$/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Stop the agent" })).toBeEnabled();
+    // A step it finished is said among what it did, and the line under the answer says it is at work on the next.
+    await waitFor(() =>
+      expect(within(answer).getByRole("list", { name: "What the agent did" })).toHaveTextContent("Looked for models")
+    );
+    expect(within(answer).getByRole("status")).toHaveTextContent(/^Thinking$/);
+    expect(screen.getByRole("button", { name: "Stop the agent" })).toBeEnabled();
+
+    expect(await within(answer).findByText("One model.")).toBeVisible();
+    expect(within(answer).queryByRole("status")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
+  it("is maximized over the canvas to read the chat at length, and restored beside it as it was left", async () => {
+    const { user } = open();
+    await user.type(box(), "Half a thought");
+
+    await user.click(screen.getByRole("button", { name: "Maximize Agent" }));
+
+    expect(screen.getByRole("button", { name: "Restore Agent" })).toBeVisible();
+    // It is the same chat, maximized: what was written in it stays.
+    expect(box()).toHaveValue("Half a thought");
+    expect(JSON.parse(localStorage.getItem("texera.panel.workflow-agent")!)).toMatchObject({ maximized: true });
+    await user.click(box());
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Maximize Agent" })).toBeVisible();
+    expect(box()).toHaveValue("Half a thought");
+
+    // Minimized while it is maximized, it is maximized again when it is shown.
+    await user.click(screen.getByRole("button", { name: "Maximize Agent" }));
+    await user.click(screen.getByRole("button", { name: "Minimize Agent" }));
+    await user.click(screen.getByRole("button", { name: "Agent" }));
+    expect(await screen.findByRole("button", { name: "Restore Agent" })).toBeVisible();
+  });
+
   it("lets the answer be stopped while the agent works, and says whose message it is answering", async () => {
     db.agent.stepMs = 150;
     db.agent.answer = () => [{ content: "One" }, { content: "Two" }, { content: "Three" }];

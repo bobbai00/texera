@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { cn } from "cn";
 import { MessageSquarePlusIcon, SparklesIcon } from "lucide-react";
 import { useEffect } from "react";
 import { FloatingPanel } from "@/components/floating/floating-panel";
@@ -66,7 +67,8 @@ export interface AgentPanelProps {
  * the workflow on the canvas, where everyone who has it open watches each operator arrive, executes it, and answers.
  * A chat is its starter's own until they share it, from here or from the list of chats: the people it is shared with
  * read it, or write in it too, and the agent answers each message in the name of whoever wrote it. The panel opens
- * the chat about the workflow that was written in last, of those the user may read.
+ * the chat about the workflow that was written in last, of those the user may read. It is maximized over the canvas,
+ * to read the chat at length, and restored beside it.
  */
 export function AgentPanel({
   workflowId,
@@ -79,7 +81,12 @@ export function AgentPanel({
   onAbout,
   onShowOperator,
 }: AgentPanelProps) {
-  const panel = useFloatingPanel({ id: "workflow-agent", dock: "right", size: { width: 400, height: 640 } });
+  const panel = useFloatingPanel({
+    id: "workflow-agent",
+    dock: "right",
+    size: { width: 400, height: 640 },
+    maximizable: true,
+  });
   const chat = useAgentChat(workflowId, warehouseId, onUnit, chatId);
   const starting = chat.chatId === undefined;
 
@@ -124,37 +131,44 @@ export function AgentPanel({
           )}
         </>
       }>
-      <ChatBody
-        key={chat.chatId ?? "new"}
-        chat={chat}
-        userId={userId}
-        attach={attach}
-        about={about}
-        onAbout={onAbout}
-        // Only an operator of this workflow is on this canvas.
-        onShowOperator={
-          onShowOperator &&
-          (operator => {
-            if (operator.workflowId === workflowId) onShowOperator(operator.operatorId);
-          })
-        }
-        empty={
-          <div className="flex min-h-72 flex-col justify-center gap-3 p-4 text-sm">
-            <p className="font-medium">Ask the agent about this workflow</p>
-            <p className="text-muted-foreground">
-              It finds your datasets and models, builds the workflow here on the canvas, executes it, and tells you what
-              it found. The chat is yours alone until you share it.
-            </p>
-            {starting && (
-              <ModelChoice
-                models={chat.models}
-                model={chat.model}
-                onChoose={chat.chooseModel}
-              />
-            )}
-          </div>
-        }
-      />
+      {/* Maximized, the chat reads as on its own page: in a column of the page's width, at the page's size. */}
+      <div className={cn("flex h-full min-h-0 w-full flex-col", panel.maximized && "mx-auto max-w-5xl")}>
+        <ChatBody
+          key={chat.chatId ?? "new"}
+          chat={chat}
+          userId={userId}
+          attach={attach}
+          about={about}
+          onAbout={onAbout}
+          size={panel.maximized ? "page" : "panel"}
+          // Only an operator of this workflow is on this canvas, which a maximized chat covers: it is restored first,
+          // for the operator to be seen.
+          onShowOperator={
+            onShowOperator &&
+            (operator => {
+              if (operator.workflowId !== workflowId) return;
+              panel.setMaximized(false);
+              onShowOperator(operator.operatorId);
+            })
+          }
+          empty={
+            <div className="flex min-h-72 flex-col justify-center gap-3 p-4 text-sm">
+              <p className="font-medium">Ask the agent about this workflow</p>
+              <p className="text-muted-foreground">
+                It finds your datasets and models, builds the workflow here on the canvas, executes it, and tells you
+                what it found. The chat is yours alone until you share it.
+              </p>
+              {starting && (
+                <ModelChoice
+                  models={chat.models}
+                  model={chat.model}
+                  onChoose={chat.chooseModel}
+                />
+              )}
+            </div>
+          }
+        />
+      </div>
     </FloatingPanel>
   );
 }

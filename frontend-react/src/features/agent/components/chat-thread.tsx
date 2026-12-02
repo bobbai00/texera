@@ -24,7 +24,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/user-avatar";
-import { formatTimeOfDay } from "@/lib/format";
+import { formatDuration, formatTimeOfDay } from "@/lib/format";
 import {
   type OperatorReference,
   type Reference,
@@ -33,6 +33,7 @@ import {
   sameResource,
 } from "../protocol";
 import { type Activity, chosenOf, type Question, type Turn } from "../turns";
+import type { ChatSize } from "./chat-size";
 import { AddedResourceCard, OperatorChip, ResourceCard, ResourceChip } from "./resource-card";
 
 export interface ChatThreadProps {
@@ -49,15 +50,83 @@ export interface ChatThreadProps {
   onAnswer?: (choice: string) => void;
   /** Selects an operator a message is about on the canvas. Without it, as where there is no canvas, none is. */
   onShowOperator?: (operator: OperatorReference) => void;
+  /** Where the chat is drawn, which says how roomy it is: in a panel beside the canvas unless it says otherwise. */
+  size?: ChatSize;
 }
+
+/** How the parts of a chat are drawn where it is: their size of text, and the room around and between them. */
+interface ThreadLook {
+  /** The list of turns: the room around it, and from one turn to the next. */
+  turns: string;
+  /** The room between a message and the answer to it. */
+  turn: string;
+  /** A person's message: its size of text, and the room between who said it and what they said. */
+  message: string;
+  /** The room between what a person said and what went with it. */
+  said: string;
+  /** The agent's answer: its size of text, and the room under the agent's name. */
+  answer: string;
+  /** The room between the parts of an answer: what the agent did, what it found, what it said, and what it is at. */
+  answered: string;
+  /** What is said about what is said, a step smaller than it: a time, what the agent did. Never under 12px. */
+  small: string;
+  /** The mark of each thing the agent did, as tall as a letter of its line, and set level with it. */
+  mark: string;
+  /** The agent's words, formatted. */
+  prose: string;
+  /** A question the agent asks, and each of its choices. */
+  question: string;
+  choice: string;
+}
+
+const looks: Record<ChatSize, ThreadLook> = {
+  // On a page of its own, the chat is read as the page is: in the page's size of text, with room to match.
+  page: {
+    turns: "space-y-6 px-3 py-5",
+    turn: "space-y-4",
+    message: "space-y-1.5 text-base",
+    said: "space-y-2",
+    answer: "space-y-2.5 text-base",
+    answered: "space-y-3",
+    small: "text-sm",
+    mark: "mt-0.75 size-3.5",
+    prose: "prose-base",
+    question: "space-y-3 p-4",
+    choice: "text-sm",
+  },
+  // Beside the canvas there is less room, and everything is a step smaller.
+  panel: {
+    turns: "space-y-5 p-3",
+    turn: "space-y-3",
+    message: "space-y-1 text-sm",
+    said: "space-y-1.5",
+    answer: "space-y-2 text-sm",
+    answered: "space-y-2.5",
+    small: "text-xs",
+    mark: "mt-0.5 size-3",
+    prose: "prose-sm",
+    question: "space-y-2 p-3",
+    choice: "",
+  },
+};
 
 /**
  * A chat, turn by turn: each person's message, with the operator it is about, then what the agent did, the datasets
  * and models it found, as cards to pick from, the external resources it added, its answer, and the question it ended
- * on, if it ended on one. It follows the newest turn as it grows, unless the reader has scrolled up to read something
- * earlier.
+ * on, if it ended on one. While the agent works on an answer, a line under it says what it is at. The chat follows the
+ * newest turn as it grows, unless the reader has scrolled up to read something earlier.
  */
-export function ChatThread({ turns, agentName, userId, picked, onPick, onAnswer, onShowOperator }: ChatThreadProps) {
+export function ChatThread({
+  turns,
+  agentName,
+  userId,
+  picked,
+  onPick,
+  onAnswer,
+  onShowOperator,
+  size = "panel",
+}: ChatThreadProps) {
+  const look = looks[size];
   const end = useRef<HTMLDivElement>(null);
   /** Whether the reader is at the end of the chat, where what comes next is brought into view. */
   const following = useRef(true);
@@ -89,20 +158,21 @@ export function ChatThread({ turns, agentName, userId, picked, onPick, onAnswer,
       onScroll={({ currentTarget: log }) => {
         following.current = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
       }}>
-      <ol className="space-y-5 p-3">
+      <ol className={look.turns}>
         {turns.map((turn, index) => {
           const last = index === turns.length - 1;
           return (
             <li
               key={turn.id}
-              className="space-y-3">
+              className={look.turn}>
               {turn.message && (
                 <Message
                   name={turn.message.author?.uid === userId ? "You" : (turn.message.author?.name ?? "Someone")}
                   avatar={turn.message.author?.name ?? "?"}
                   time={turn.message.timestamp}
                   references={turn.message.references}
-                  onShowOperator={onShowOperator}>
+                  onShowOperator={onShowOperator}
+                  look={look}>
                   <p className="whitespace-pre-wrap">{turn.message.content}</p>
                 </Message>
               )}
@@ -113,6 +183,7 @@ export function ChatThread({ turns, agentName, userId, picked, onPick, onAnswer,
                 onPick={onPick}
                 chosen={turn.question && chosenOf(turn.question, turns[index + 1])}
                 onAnswer={last ? onAnswer : undefined}
+                look={look}
               />
             </li>
           );
@@ -129,6 +200,7 @@ function Message({
   time,
   references,
   onShowOperator,
+  look,
   children,
 }: {
   name: string;
@@ -136,18 +208,19 @@ function Message({
   time: number;
   references?: Reference[];
   onShowOperator?: (operator: OperatorReference) => void;
+  look: ThreadLook;
   children: ReactNode;
 }) {
   return (
     <section
       aria-label={`${name} said`}
-      className="space-y-1 text-sm">
+      className={look.message}>
       <header className="flex items-center gap-2">
         <UserAvatar name={avatar} />
         <span className="truncate font-medium">{name}</span>
-        <time className="text-xs text-muted-foreground">{formatTimeOfDay(time)}</time>
+        <time className={cn(look.small, "text-muted-foreground")}>{formatTimeOfDay(time)}</time>
       </header>
-      <div className="space-y-1.5 pl-8">
+      <div className={cn("pl-8", look.said)}>
         {children}
         {references && references.length > 0 && (
           <ul
@@ -181,6 +254,7 @@ function Answer({
   onPick,
   chosen,
   onAnswer,
+  look,
 }: {
   turn: Turn;
   agentName: string;
@@ -188,6 +262,7 @@ function Answer({
   onPick?: (resource: ResourceReference, picked: boolean) => void;
   chosen?: string;
   onAnswer?: (choice: string) => void;
+  look: ThreadLook;
 }) {
   const working = !turn.done;
   // Nothing of the answer is here yet for a message the agent has only just been given.
@@ -196,26 +271,24 @@ function Answer({
     <section
       aria-label={`${agentName} answered`}
       aria-busy={working}
-      className="space-y-2 text-sm">
+      className={look.answer}>
       <header className="flex items-center gap-2">
+        {/* The agent's mark pulses while it works, unless the reader asked for less motion. */}
         <span
           aria-hidden
-          className="flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground">
+          className={cn(
+            "flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground",
+            working && "motion-safe:animate-pulse"
+          )}>
           <SparklesIcon className="size-3.5" />
         </span>
         <span className="font-medium">{agentName}</span>
-        {working && (
-          <span
-            role="status"
-            className="text-xs text-muted-foreground">
-            working…
-          </span>
-        )}
       </header>
-      <div className="space-y-2.5 pl-8">
+      <div className={cn("pl-8", look.answered)}>
         <Activities
           activities={turn.activities}
           working={working}
+          look={look}
         />
         {working && turn.thoughts.at(-1) && <p className="text-muted-foreground">{turn.thoughts.at(-1)}</p>}
         {turn.cards.length > 0 && (
@@ -244,12 +317,24 @@ function Answer({
             ))}
           </ul>
         )}
-        {turn.answer && <AnswerText text={turn.answer} />}
+        {turn.answer && (
+          <AnswerText
+            text={turn.answer}
+            look={look}
+          />
+        )}
         {turn.question && (
           <QuestionCard
             question={turn.question}
             chosen={chosen}
             onAnswer={turn.done ? onAnswer : undefined}
+            look={look}
+          />
+        )}
+        {working && (
+          <WorkingLine
+            activity={turn.activities.findLast(activity => activity.state === "running")}
+            since={turn.message?.timestamp}
           />
         )}
       </div>
@@ -258,9 +343,14 @@ function Answer({
 }
 
 /** The agent's words, formatted as they are meant to be read. A table wider than the chat scrolls on its own. */
-function AnswerText({ text }: { text: string }) {
+function AnswerText({ text, look }: { text: string; look: ThreadLook }) {
   return (
-    <div className="prose prose-sm max-w-none wrap-break-word">
+    // Code in the words reads as code, without the backticks the typography puts around it.
+    <div
+      className={cn(
+        "prose max-w-none wrap-break-word prose-code:before:content-none prose-code:after:content-none",
+        look.prose
+      )}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -288,7 +378,7 @@ function AnswerText({ text }: { text: string }) {
  * What the agent did, a line each. While it works, every line shows, the one under way turning. Once the answer is
  * over they fold into one line that says how many there were, and open again when it is pressed.
  */
-function Activities({ activities, working }: { activities: Activity[]; working: boolean }) {
+function Activities({ activities, working, look }: { activities: Activity[]; working: boolean; look: ThreadLook }) {
   const [open, setOpen] = useState(false);
   if (activities.length === 0) return null;
   const failed = activities.filter(activity => activity.state === "failed").length;
@@ -299,7 +389,7 @@ function Activities({ activities, working }: { activities: Activity[]; working: 
         <button
           type="button"
           aria-expanded={open}
-          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          className={cn("flex items-center gap-1 text-muted-foreground hover:text-foreground", look.small)}
           onClick={() => setOpen(!open)}>
           <ChevronRightIcon
             aria-hidden
@@ -312,13 +402,16 @@ function Activities({ activities, working }: { activities: Activity[]; working: 
       {shown.length > 0 && (
         <ol
           aria-label="What the agent did"
-          className="space-y-0.5 text-xs text-muted-foreground">
+          className={cn("space-y-0.5 text-muted-foreground", look.small)}>
           {shown.map(activity => (
             <li
               key={activity.id}
               title={activity.problem}
               className="flex items-start gap-1.5">
-              <ActivityMark state={activity.state} />
+              <ActivityMark
+                state={activity.state}
+                className={look.mark}
+              />
               <span className="min-w-0">
                 <span className={cn(activity.state === "failed" && "text-destructive")}>{activity.label}</span>
                 {activity.detail && <span className="text-muted-foreground/80">: {activity.detail}</span>}
@@ -331,13 +424,13 @@ function Activities({ activities, working }: { activities: Activity[]; working: 
   );
 }
 
-function ActivityMark({ state }: { state: Activity["state"] }) {
-  const className = "mt-0.5 size-3 shrink-0";
+function ActivityMark({ state, className }: { state: Activity["state"]; className: string }) {
+  const mark = cn("shrink-0", className);
   if (state === "running") {
     return (
       <LoaderCircleIcon
         aria-label="Under way"
-        className={cn(className, "animate-spin")}
+        className={cn(mark, "motion-safe:animate-spin")}
       />
     );
   }
@@ -345,16 +438,76 @@ function ActivityMark({ state }: { state: Activity["state"] }) {
     return (
       <CircleAlertIcon
         aria-label="Failed"
-        className={cn(className, "text-destructive")}
+        className={cn(mark, "text-destructive")}
       />
     );
   }
   return (
     <CheckIcon
       aria-label="Done"
-      className={className}
+      className={mark}
     />
   );
+}
+
+/**
+ * What the agent is at while it works on an answer, under the rest of it: a turning mark, the step under way, or
+ * "Thinking" while no step is, as between two of them, with a light running across the words, and how long ago the
+ * message it answers was sent, which goes on by the second. Assistive technology is told the step each time it
+ * changes, and not the time: that is there to be read, not called out every second.
+ */
+function WorkingLine({ activity, since }: { activity?: Activity; since?: number }) {
+  const step = activity ? `${activity.label}${activity.detail ? `: ${activity.detail}` : ""}` : "Thinking";
+  return (
+    <div className="flex items-center gap-2">
+      <LoaderCircleIcon
+        aria-hidden
+        className="size-4 shrink-0 text-primary motion-safe:animate-spin"
+      />
+      <p
+        role="status"
+        title={step}
+        className="min-w-0 truncate text-shimmer font-medium motion-safe:animate-shimmer">
+        {step}
+      </p>
+      {since !== undefined && <Elapsed since={since} />}
+    </div>
+  );
+}
+
+/** How long it has been since a moment, in whole seconds, as "8 s" or "1 min 5 s", going on by the second. */
+function Elapsed({ since }: { since: number }) {
+  const seconds = useSecondsSince(since);
+  return (
+    <span className="shrink-0 text-muted-foreground tabular-nums">
+      <span aria-hidden>· </span>
+      <time dateTime={`PT${seconds}S`}>{seconds === 0 ? "0 s" : formatDuration(seconds * 1000)}</time>
+    </span>
+  );
+}
+
+/**
+ * The whole seconds since a moment, in epoch milliseconds, counted again as each one is up. A moment that the clock
+ * here has not reached yet, as one told by a server whose clock is ahead, is no time ago.
+ */
+function useSecondsSince(since: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      // The count is taken again as the next second since the moment is up, so it turns over when it should.
+      timer = setTimeout(
+        () => {
+          setNow(Date.now());
+          next();
+        },
+        1000 - (Math.max(Date.now() - since, 0) % 1000)
+      );
+    };
+    next();
+    return () => clearTimeout(timer);
+  }, [since]);
+  return Math.floor(Math.max(now - since, 0) / 1000);
 }
 
 /**
@@ -365,16 +518,18 @@ function QuestionCard({
   question,
   chosen,
   onAnswer,
+  look,
 }: {
   question: Question;
   chosen?: string;
   onAnswer?: (choice: string) => void;
+  look: ThreadLook;
 }) {
   return (
     <div
       role="group"
       aria-label="The agent asks"
-      className="space-y-2 rounded-lg border bg-muted/40 p-3">
+      className={cn("rounded-lg border bg-muted/40", look.question)}>
       <p className="font-medium">{question.question}</p>
       <ul className="space-y-1.5">
         {question.options.map(option => (
@@ -384,10 +539,12 @@ function QuestionCard({
               size="sm"
               aria-pressed={chosen === option.label}
               disabled={!onAnswer}
-              className="h-auto w-full flex-col items-start gap-0 py-1.5 text-left whitespace-normal"
+              className={cn("h-auto w-full flex-col items-start gap-0 py-1.5 text-left whitespace-normal", look.choice)}
               onClick={() => onAnswer?.(option.label)}>
               <span>{option.label}</span>
-              {option.description && <span className="text-xs font-normal opacity-80">{option.description}</span>}
+              {option.description && (
+                <span className={cn("font-normal opacity-80", look.small)}>{option.description}</span>
+              )}
             </Button>
           </li>
         ))}

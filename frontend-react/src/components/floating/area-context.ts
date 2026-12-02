@@ -32,7 +32,10 @@ export interface FloatingAreaContext {
   order: string[];
   /** Brings a panel in front of the others, as when it is used. */
   raise: (id: string) => void;
-  /** A docked panel says which edge it covers, and how much of it; one that is not docked, or not open, says so. */
+  /**
+   * A docked panel says which edge it covers, and how much of it; one that is not docked, not open, or maximized over
+   * the whole area, says so.
+   */
   cover: (id: string, docked: { dock: Dock; size: Size } | undefined) => void;
 }
 

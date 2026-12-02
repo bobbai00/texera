@@ -32,6 +32,7 @@ import {
 } from "../protocol";
 import type { Turn } from "../turns";
 import { ChatComposer } from "./chat-composer";
+import type { ChatSize } from "./chat-size";
 import { ChatThread } from "./chat-thread";
 
 /** What a chat body shows and does, from the hook that keeps the chat open. */
@@ -61,6 +62,11 @@ export interface ChatBodyProps {
    */
   gathered?: boolean;
   /**
+   * Where the chat is drawn, which says how roomy it is: on a page of its own, as the start page's chat, or in a panel
+   * beside the canvas, as it is unless it says otherwise.
+   */
+  size?: ChatSize;
+  /**
    * Makes of a file something the agent and a workflow can read, from the feature that keeps data: a dataset of the
    * user's. With it the chat takes a file, which then goes with the next message. Without it, it takes none.
    */
@@ -87,6 +93,7 @@ export function ChatBody({
   userId,
   empty,
   gathered = false,
+  size = "panel",
   attach,
   about,
   onAbout,
@@ -141,6 +148,7 @@ export function ChatBody({
           onPick={reading ? undefined : pick}
           onAnswer={working || !chat.connected || reading ? undefined : say}
           onShowOperator={onShowOperator}
+          size={size}
         />
       )}
       {problem && (
@@ -160,6 +168,7 @@ export function ChatBody({
         closed={closed}
         onAttach={attach && (file => attaching.mutate(file))}
         attaching={attaching.isPending ? attaching.variables.name : undefined}
+        size={size}
       />
     </div>
   );
