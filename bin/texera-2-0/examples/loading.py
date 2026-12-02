@@ -197,6 +197,38 @@ def model(person: Person, project: str, folder: pathlib.Path, name: str | None =
     return made["metadata"]["uri"]
 
 
+def workflow(person: Person, project: str, name: str, description: str, file: str, steps: list[dict]) -> str:
+    """A workflow the team already made: a scan of a file, and steps in a line; the last keeps its result."""
+    found = named(person, "workflows", project, name)
+    if found:
+        print(f"   {name}: there")
+        return found["metadata"]["uri"]
+    scan = {"operatorID": "readings", "operatorType": "scan", "operatorProperties": {"file": file}}
+    line = [scan, *steps[:-1], {**steps[-1], "viewResult": True}]
+    spec = {
+        "operators": line,
+        "links": [
+            {
+                "linkID": f"{source['operatorID']}-{target['operatorID']}",
+                "source": {"operatorID": source["operatorID"], "portID": "output-0"},
+                "target": {"operatorID": target["operatorID"], "portID": "input-0"},
+            }
+            for source, target in zip(line, line[1:])
+        ],
+    }
+    made = person.must(
+        "POST",
+        "/workflows",
+        {"name": name, "description": description, "parent": project, "spec": spec},
+    )
+    print(f"   {name}")
+    return made["metadata"]["uri"]
+
+
+def summary(by: list[str], outputs: list[str]) -> dict:
+    return {"operatorID": "summary", "operatorType": "aggregate", "operatorProperties": {"by": by, "outputs": outputs}}
+
+
 def mark(person: Person, uris: list[str]) -> None:
     """Labels what a loader put in a project, keeping any other labels."""
     for uri in uris:

@@ -231,6 +231,36 @@ a month in `us-east-2`. `deploy.sh down` keeps the cluster and stops nothing of 
 `deploy.sh destroy` removes everything, the buckets with what they hold (the KMS key is
 scheduled for deletion in seven days; the log group goes at once).
 
+## Stopping and bringing back
+
+A deployment not in use can stop costing most of what it does while keeping its address, data and
+the way in: only its nodes go. A gitignored `cluster/stopped.auto.tfvars.json` holds the node group
+at zero, so Terraform's state stays true (`deploy.sh plan` says "No changes" with the file there):
+
+```
+{"node_count": {"min": 0, "desired": 0, "max": 4}}
+```
+
+To stop, empty the nodes first, so that Postgres and OpenBao shut down cleanly:
+
+```
+deploy/aws/deploy.sh kubectl cordon <node>     # every node, before the first drain
+deploy/aws/deploy.sh kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
+```
+
+Then write the file and run `deploy.sh cluster`. The last node stays while the cluster's own coredns
+and EBS controller are on it, since their disruption budgets want one of each running: delete those
+two pods by name (`deploy.sh kubectl -n kube-system delete pod <name>`) and it goes. The stack's pods
+wait, unscheduled, for nodes. What stays and still costs, roughly $150 to $160 a month at list
+prices: the EKS control plane and its logs, the NAT gateway, the load balancer, the volumes, the
+buckets and the registry. The certificate and the name stay too.
+
+To bring it back, remove the file and run `deploy.sh cluster`. Nothing of the stack was removed, so
+its pods should start by themselves once there are nodes, the secret store unsealed by its KMS key;
+this has not been tried yet. The volumes are zonal (`deploy.sh kubectl get pv -o yaml` names the
+zone): if no new node stands in it, the pods that mount them stay pending until one does, so raise
+`desired` by one for the while.
+
 ## State and access
 
 Terraform's state is local, in `cluster/` and `texera/` (gitignored), on the machine that

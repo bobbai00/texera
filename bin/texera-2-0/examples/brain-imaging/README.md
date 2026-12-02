@@ -47,8 +47,18 @@ on its team:
 | --- | --- | --- |
 | Dataset | `Mouse-brain-spots` | The 21,715 bright spots of the brain to study: its brain region, where it is, and its size, shape and colour |
 | Dataset | `Checked-spots` | 10,000 spots of two other brains, each checked by eye: a neuron, or which kind of junk. The model learned from them |
+| Dataset | `Brain-regions` | The 318 regions of the Allen Mouse Brain Common Coordinate Framework that neurons are counted in, with their volumes (real) |
+| Dataset | `Published-input-strengths` | How many neurons each part of the brain sends to each starter neuron of CA1, as Sun et al. measured it (Cell Reports 2014, real) |
 | Model | `Neuron-finder` | Whether a spot is a neuron, from its size, shape and colour. On a brain it never saw, it finds 95% of the neurons, and 97% of what it calls a neuron is one |
+| Model | `Neuron-density` | A formula: a region's neurons for each cubic millimetre of its volume, from the counts joined to Brain-regions |
+| Model | `Connection-strength-index` | A formula: a region's neurons for each starter neuron of the traced brain (Sun et al. 2014) |
+| Workflow | `Checked spots by kind` | The team's own: how many checked spots are neurons and how many each kind of junk |
+| Workflow | `Brain regions by part of the brain` | The team's own: how many regions each part of the brain has, and their volume |
 | A file to bring | `uploads/another_brain_spots.csv` | The spots of one more brain. It is not loaded: someone can bring it to the chat |
+
+The demo uses Mouse-brain-spots and Neuron-finder; the rest makes the lab look like one that works.
+The formulas are Python models (`load` and `predict`, in `equations/`), checked by `prepare.py`
+against examples worked by hand.
 
 ## What is real, and what is simulated
 
@@ -81,15 +91,18 @@ VIRTUAL_ENV=~/texera-brain-prep uv pip install numpy==2.1.0 pandas==2.2.3 scikit
 ```
 
 ```bash
-~/texera-brain-prep/bin/python prepare.py --out ~/texera-brain-imaging
+~/texera-brain-prep/bin/python prepare.py --out ~/texera-prototype-brain-imaging
 ```
+
+The folder is this demo's own. The newer app's version of the demo keeps its files in
+`~/texera-brain-imaging`, and each `prepare.py` empties the folder it writes to.
 
 `prepare.py` downloads three files of the atlas from the Allen Institute (1 MB in all), and takes
 about ten seconds. Then load the lab into a running stack, as Bob, with Alice on its team (the
 standard library is enough, and it is safe to run twice):
 
 ```bash
-python3 load.py --data ~/texera-brain-imaging --gw http://localhost:28088
+python3 load.py --data ~/texera-prototype-brain-imaging --gw http://localhost:28088
 ```
 
 Bob then works in the lab: his first page is its chat. Alice is on the team so that the agent may
@@ -105,10 +118,9 @@ included.
 
 1. Sign in as Bob. The app opens on the lab's chat: four cards over the message box roll through
    its datasets, models, workflows and recent chats.
-2. Ask: *"Which models and data are related to brain imaging?"* In about ten seconds the agent
-   searches the lab and answers with three cards: **Mouse-brain-spots**, **Checked-spots** and
-   **Neuron-finder**.
-3. Press **+** on **Mouse-brain-spots** and on **Neuron-finder**: each card is marked and stands
+2. Ask: *"Which models and data are related to brain imaging?"* In about fifteen seconds the agent
+   searches the lab and answers with a card for each of its models and datasets.
+3. Press **+** on **Neuron-finder** and on **Mouse-brain-spots**: each card is marked and stands
    above the message box. Ask: *"Use this model to find the real neurons among these spots. How
    many are there, and which brain region has the most?"*
 4. The agent asks where the model's first run goes: pick **Public unit**, shared and ready now.
@@ -128,11 +140,24 @@ included.
 9. Alice opens the workflow and clicks the cylinder under the bar chart's operator: the chart
    opens, CA3 far ahead of the rest.
 10. Bob opens the workflow too. Each sees the other at the top right and the other's pointer on
-    the canvas. Alice adds an operator from **Operators**: it appears on Bob's canvas at once.
+    the canvas. Alice presses **Add operator** and picks one: it appears on Bob's canvas at once.
+
+### Between rehearsals
+
+`clean.py` puts the lab back as `load.py` left it. Everything in the lab that `load.py` did not load
+goes, whoever made it: the chats, the workflows and their executions. Read what would go first:
+
+```bash
+python3 clean.py --gw http://localhost:28088
+```
+
+```bash
+python3 clean.py --gw http://localhost:28088 --apply
+```
 
 ### More to try
 
-In the lab's chat, attach `~/texera-brain-imaging/uploads/another_brain_spots.csv`: *"Which of our
+In the lab's chat, attach `~/texera-prototype-brain-imaging/uploads/another_brain_spots.csv`: *"Which of our
 models fits this file? Use it to count the neurons in each brain region."* The agent picks
 `Neuron-finder` and counts 4,624 neurons among the 17,103 spots, CA3 first with 2,757.
 
@@ -140,7 +165,7 @@ models fits this file? Use it to count the neurons in each brain region."* The a
 
 `frontend-next/e2e/brain-imaging.spec.ts` runs both parts through the real model, in two browsers,
 in a lab of its own that it removes afterwards (`TEXERA_BRAIN_DATA` says where the prepared files
-are, `~/texera-brain-imaging` by default):
+are, `~/texera-prototype-brain-imaging` by default):
 
 ```bash
 TEXERA_BASE_URL=http://localhost:28088 bunx playwright test e2e/brain-imaging.spec.ts

@@ -19,7 +19,7 @@ test.afterEach(tidyUp);
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const EXAMPLE = `${REPO}bin/texera-2-0/examples/brain-imaging`;
-const DATA = process.env.TEXERA_BRAIN_DATA ?? join(homedir(), "texera-brain-imaging");
+const DATA = process.env.TEXERA_BRAIN_DATA ?? join(homedir(), "texera-prototype-brain-imaging");
 
 const RELATED = "Which models and data are related to brain imaging?";
 const COUNT = "Use this model to find the real neurons among these spots. How many are there, and which brain region has the most?";

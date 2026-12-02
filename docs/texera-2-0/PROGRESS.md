@@ -2,6 +2,38 @@
 
 Newest first. Each entry: what was done, how it was verified, what is next.
 
+## 2026-11-30 (session 20, part 2): a fuller lab, and the demo's instructions with pictures and a video
+
+The user's asks: more datasets and models, so the platform does not look empty; the instructions as
+a Claude doc with a picture of each step, in the style of their earlier talk's instructions; a video
+of the whole demo.
+
+- **The lab holds more** (`prepare.py`, `load.py`): two real datasets, Brain-regions (the 318
+  regions of the Allen CCFv3 with their volumes, from the atlas `prepare.py` already reads) and
+  Published-input-strengths (Sun et al. 2014, the numbers already typed into it); two formula
+  models in `equations/`, Neuron-density and Connection-strength-index, Python models checked
+  against examples worked by hand; and two workflows of the team's own (summaries of the checked
+  spots and of the regions). All of it comes from the fuller version of this pipeline on the other
+  branch (`51287d67e`), under plain names. The files the demo used before come out byte for byte
+  the same. `workflow` and `summary` moved to `loading.py` from the diabetes loader.
+- **`clean.py`** puts the lab back as `load.py` left it between rehearsals: everything in it that
+  `load.py` did not label goes, whoever made it. On texera-beta it took a chat with one question that
+  was not of the recording, because the preview was not read before `--apply`.
+- **A data folder of its own**, `~/texera-prototype-brain-imaging`. The demo of the newer app
+  (`feat/texera-2-0`) keeps its files in `~/texera-brain-imaging`, and each `prepare.py` empties what
+  it writes to: running this one there put the four new resources into the newer demo as well.
+- **At texera-beta**: the lab's new resources, its two workflows executed once on the Public unit,
+  and the diabetes project (Alice's, Bob on its team), so the platform holds two projects of real
+  work. The instructions are the Claude doc "Brain Imaging Demo: Step By Step" (not linked here: it
+  gives the two people's sign-ins): 17 steps, each with the screenshot of that moment, the spot to
+  click outlined, and the video (2 min 36 s). The screenshots and the video were recorded by a
+  throwaway Playwright walk through the demo on texera-beta (kept outside the repository, with how to
+  run it, in `~/texera-brain-imaging/recording/`); the lab was cleaned after.
+  `brain-imaging.spec.ts` passed there with the fuller lab, in 1.7 minutes.
+- **texera-beta was stopped on Dec 1** at the user's word: its nodes are gone, its network, load
+  balancer, certificate, name, volumes and buckets stay (`deploy/aws/README.md`, "Stopping and
+  bringing back"). It has not been started again, so bringing it back is untried.
+
 ## 2026-11-30 (session 20): the brain-imaging demo on this branch
 
 The user's ask: make the neuroscience demo of the other branch (`feat/texera-2-0`, its
@@ -39,11 +71,12 @@ to end on this prototype, locally first, then at https://texera-beta.dknet-ai.or
 Verified on the OrbStack stack (images rolled from the tree: the engine, rebuilt because its image
 had been removed from Docker, and the catalog; migration 0013 ran on the stack's catalog, dumped
 first): the catalog's `go test -p 1 ./...` whole; frontend typecheck; `brain-imaging.spec.ts` in
-1.2 minutes on Haiku 5.5 (five runs: the first two found the access gap and the second workflow
-above, one met the catalog restarting, two passed); by hand as Bob, the cards, the unit question
+1.2 minutes on Haiku 5.5 (five runs, two of them passing: the first found the access gap, the third
+the second workflow above, and the fourth was refused, 403, seconds after the catalog was restarted,
+which was not looked into); by hand as Bob, the cards, the unit question
 and the answer, 5,909 of 21,715 and CA3 with 3,075 then CA1 with 1,852, in about 40 seconds. The
 diabetes loader re-run on the stack after its helpers moved ("brought level" its agent copy with
-rule 8). Not run: `diabetes.spec.ts` after its helpers moved (typecheck only), `k8s.sh check`.
+rule 8), and the first of `diabetes.spec.ts`'s two stories passed. Not run: its second, `k8s.sh check`.
 
 **At https://texera-beta.dknet-ai.org** (the user's choices: a cluster of this branch's own, which
 takes the name from the deployment of `feat/texera-2-0` there, paused the same evening to come back

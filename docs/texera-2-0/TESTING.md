@@ -216,7 +216,7 @@ finds the workflow and the dataset; they open the workflow together, see each ot
 right and each other's pointers, and what he adds appears on her canvas (`test-results/demo-*.png`).
 
 `brain-imaging.spec.ts`, with the model and the prepared data (`TEXERA_BRAIN_DATA`, default
-`~/texera-brain-imaging`, written by the example's `prepare.py`): the demo in the README of
+`~/texera-prototype-brain-imaging`, written by the example's `prepare.py`): the demo in the README of
 `bin/texera-2-0/examples/brain-imaging`, whole, in two browsers, in a lab of its own with Alice on
 its team. Bob lands on the lab's chat; asked which models and data are related to brain imaging,
 the agent answers with the three cards; he picks the spots and the model and asks how many neurons

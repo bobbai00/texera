@@ -19,7 +19,7 @@
 """Prepares a brain-imaging lab's demo: two datasets and one fitted model, which load.py puts into a
 Texera stack, and a file someone may bring to the chat, uploads/another_brain_spots.csv.
 
-    python prepare.py --out ~/texera-brain-imaging
+    python prepare.py --out ~/texera-prototype-brain-imaging
 
 The lab wants to know which parts of a mouse brain send signals to CA1, a spot in the hippocampus. A
 virus made every neuron that does glow red, and a scan of the brain found bright spots. Most of them are
@@ -56,6 +56,7 @@ under the version that saved it. It needs numpy, pandas, scikit-learn and joblib
 
 import argparse
 import gzip
+import importlib.util
 import json
 import pathlib
 import shutil
@@ -84,7 +85,11 @@ VOXEL_UM = 100
 AP_UM, DV_UM, ML_UM = 13_200, 8_000, 11_400
 MIDLINE_UM = ML_UM / 2
 # What is not grey matter: the fibre tracts and the ventricles.
+# The major divisions of the brain in the atlas, which a region of the table is said to be in.
+DIVISIONS = ["Isocortex", "OLF", "HPF", "CTXsp", "STR", "PAL", "TH", "HY", "MB", "P", "MY", "CB"]
 NOT_GREY = ["fiber tracts", "VS"]
+# The published formulas a lab uses on its counts, each a model version of its own.
+EQUATIONS = pathlib.Path(__file__).resolve().parent / "equations"
 
 # How a brain is imaged, as Ding et al. (2024) describe it: 280 coronal sections 50 um apart, cut from the
 # cerebellum on, each of 11 x 14 tiles in four channels; a tile is 1,125 um wide and the stage steps 1,017 um, so
@@ -219,6 +224,8 @@ class Atlas:
         self.structures[node["id"]] = {
             "acronym": node["acronym"].strip(),
             "name": node["name"].strip(),
+            "parent": node["parent_structure_id"],
+            "color": "#" + node["color_hex_triplet"],
             "path": path + [node["id"]],
         }
         for child in node["children"]:
@@ -228,6 +235,30 @@ class Atlas:
         if sid == 0:
             return 0
         return next(ancestor for ancestor in reversed(self.structures[sid]["path"]) if ancestor in self.counted)
+
+    def table(self) -> pd.DataFrame:
+        """The structures cells are counted in, with the volume the annotation gives each."""
+        ids, counts = np.unique(self.region[self.region > 0], return_counts=True)
+        volume = dict(zip(ids.tolist(), counts.tolist()))
+        divisions = {self.id_of[acronym] for acronym in DIVISIONS + NOT_GREY}
+        rows = []
+        for sid in sorted(self.counted, key=lambda sid: self.structures[sid]["path"]):
+            structure = self.structures[sid]
+            division = next((ancestor for ancestor in structure["path"] if ancestor in divisions), None)
+            parent = structure["parent"]
+            rows.append(
+                {
+                    "region": structure["acronym"],
+                    "name": "Brain, outside the structures counted" if structure["acronym"] == "root" else structure["name"],
+                    "division": self.structures[division]["acronym"] if division else "",
+                    "division_name": self.structures[division]["name"] if division else "",
+                    "parent_region": self.structures[parent]["acronym"] if parent else "",
+                    "depth": len(structure["path"]) - 1,
+                    "volume_mm3": round(volume.get(sid, 0) * (VOXEL_UM / 1000) ** 3, 3),
+                    "color": structure["color"],
+                }
+            )
+        return pd.DataFrame(rows)
 
     def acronym(self, region_id: int) -> str:
         return "outside" if region_id == 0 else self.structures[region_id]["acronym"]
@@ -690,6 +721,178 @@ handful of neurons may hold none.
 # ---- what the demo should find ------------------------------------------------------------
 
 
+# ---- what a lab keeps beside its brains: the atlas's regions, the published inputs, its formulas ----------
+
+
+def brain_regions(atlas: Atlas, out: pathlib.Path) -> pd.DataFrame:
+    table = atlas.table()
+    folder = out / "datasets" / "brain-regions"
+    write(folder, {"brain_regions.csv": table, "README.md": REGIONS_README.format(count=len(table))})
+    card(
+        folder,
+        name="Brain regions",
+        description=f"Real: the {len(table)} regions of the mouse brain that neurons are counted in, from the Allen Mouse Brain Common Coordinate Framework (CCFv3): each one's acronym, name, the part of the brain it belongs to, and its volume. Join it to the spots on region.",
+        message="The regions of the Allen CCFv3, with their volumes",
+    )
+    return table
+
+
+REGIONS_README = """# Brain regions
+
+The {count} regions of the mouse brain that neurons are counted in here: the 316 "summary structures" of the
+Allen Mouse Brain Common Coordinate Framework (CCFv3), fibre tracts among them, and two more so that every
+part of the brain has a place: the ventricles, and `root` for the rest.
+
+This is real data, read from the Allen Institute's API and its annotation of the atlas at 100 um. Allen
+Institute for Brain Science (2011). Allen Reference Atlas - Mouse Brain [brain atlas]. Available from
+atlas.brain-map.org. Wang Q, Ding SL, Li Y, et al. The Allen Mouse Brain Common Coordinate Framework: A 3D
+Reference Atlas. Cell 2020;181(4):936-953.e20. doi:10.1016/j.cell.2020.04.007. The Institute's terms of use
+allow research and other noncommercial use.
+
+| Column | Meaning |
+| --- | --- |
+| region | Its acronym, such as CA1 or ENTl: the `region` of each spot |
+| name | Its name |
+| division, division_name | The part of the brain it belongs to, by acronym and name: Isocortex, OLF (olfactory areas), HPF (hippocampal formation), CTXsp (cortical subplate), STR (striatum), PAL (pallidum), TH (thalamus), HY (hypothalamus), MB (midbrain), P (pons), MY (medulla), CB (cerebellum), or fiber tracts and VS |
+| parent_region | The acronym of the region it is a part of |
+| depth | How many regions are above it in the atlas's tree |
+| volume_mm3 | Its volume in both hemispheres together, counted from the 100 um annotation |
+| color | The colour the atlas draws it in |
+"""
+
+
+def input_strengths(out: pathlib.Path) -> pd.DataFrame:
+    table = pd.DataFrame(
+        [
+            {
+                "source": source,
+                "side": side,
+                "cells": cells,
+                "connection_strength_index": mean,
+                "standard_error": se,
+                "regions": "+".join(counted),
+            }
+            for source, side, cells, mean, se, counted in PUBLISHED_CSI
+        ]
+    )
+    folder = out / "datasets" / "published-input-strengths"
+    write(folder, {"input_strengths.csv": table, "README.md": STRENGTHS_README})
+    card(
+        folder,
+        name="Published input strengths",
+        description="Real, published: how many neurons each part of the brain sends to each starter neuron of CA1 in the hippocampus (the connection strength index), as Sun et al. measured it by rabies tracing in five mice (Cell Reports 2014). To compare a traced brain's counts against.",
+        message="As the paper's text gives them",
+    )
+    return table
+
+
+STRENGTHS_README = """# Published input strengths
+
+How strongly each source of input connects to the excitatory neurons of CA1, in the hippocampus, measured by
+the rabies tracing that makes a brain's inputs glow. This is real, published data, typed in from the text of:
+
+Sun Y, Nguyen AQ, Nguyen JP, et al. Cell-type-specific circuit connectivity of hippocampal CA1 revealed
+through Cre-dependent rabies tracing. Cell Reports 2014;7(1):269-280. doi:10.1016/j.celrep.2014.02.030.
+
+The connection strength index (CSI) is "the ratio of the number of presynaptic neurons versus the number of
+starter neurons": the mean and standard error over five Camk2a-Cre:TVA mice.
+
+| Column | Meaning |
+| --- | --- |
+| source | Where the presynaptic neurons are, as the paper names it: CA3, CA1, CA2, EC (entorhinal cortex), subiculum, MS-DB (medial septum and diagonal band) |
+| side | `ipsilateral` or `contralateral` to the injection, or `not stated` |
+| cells | Which of the source's cells, as the paper describes them |
+| connection_strength_index | The mean CSI |
+| standard_error | Its standard error |
+| regions | The regions of the dataset Brain-regions that the source is counted in, joined by `+` |
+
+The paper also names the amygdala, the reuniens thalamic nucleus and the raphe nucleus as weak sources,
+without a number.
+"""
+
+
+def worked(module, examples: list, name: str) -> None:
+    """Stops if a formula disagrees with an example worked by hand."""
+    for row, expected_values in examples:
+        said = module.predict(None, pd.DataFrame([row])).iloc[0]
+        for column, value in expected_values.items():
+            if said[column] != value:
+                raise SystemExit(f"{name}: {row} gives {column} {said[column]}, not {value}")
+
+
+def formula(out: pathlib.Path, folder: str, file: str, name: str, what: str, reads: list, adds: list, examples: list) -> str:
+    """A published formula as a model version: its file, a card, and what it reads and adds."""
+    source = (EQUATIONS / file).read_bytes()
+    spec = importlib.util.spec_from_file_location(file, EQUATIONS / file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    worked(module, examples, name)
+    target = out / "models" / folder
+    write(
+        target,
+        {
+            "model.py": source,
+            "README.md": FORMULA_README.format(
+                name=name,
+                what=what,
+                doc=module.__doc__.strip(),
+                reads=", ".join(f"`{column}`" for column, _ in reads),
+                adds=", ".join(f"`{column}`" for column, _ in adds),
+            ),
+            "contract.json": json.dumps(contract("python", "model.py", reads, adds), indent=2) + "\n",
+        },
+    )
+    card(
+        target,
+        name=name,
+        description=what,
+        spec={"framework": "python", "format": "python", "task": "formula"},
+        message="The formula, checked against an example worked by hand",
+        metrics={"checked_examples": len(examples)},
+    )
+    return name
+
+
+FORMULA_README = """# {name}
+
+{what}
+
+A formula, computed as written: nothing here was fitted.
+
+{doc}
+
+It reads {reads}, and adds {adds}. A row missing any of what it reads gets no value.
+"""
+
+
+def formulas(out: pathlib.Path) -> list[str]:
+    return [
+        formula(
+            out,
+            "connection-strength-index",
+            "connection_strength_index.py",
+            "Connection strength index",
+            "How strongly a brain region connects to the starter neurons of a traced brain: its glowing neurons for each starter neuron (Sun et al., Cell Reports 2014). Run it on neurons counted by region, with the brain's number of starter neurons in each row.",
+            [("input_neurons", "integer"), ("starter_neurons", "integer")],
+            [("connection_strength_index", "double")],
+            [
+                ({"input_neurons": 2272, "starter_neurons": 320}, {"connection_strength_index": 7.1}),
+                ({"input_neurons": 173, "starter_neurons": 320}, {"connection_strength_index": 0.54}),
+            ],
+        ),
+        formula(
+            out,
+            "neuron-density",
+            "neuron_density.py",
+            "Neuron density",
+            "How densely a brain region is labelled: its neurons for each cubic millimetre of its volume. Run it on neurons counted by region, joined to the regions' volumes in Brain-regions.",
+            [("neurons", "integer"), ("volume_mm3", "double")],
+            [("neurons_per_mm3", "double")],
+            [({"neurons": 1500, "volume_mm3": 6.289}, {"neurons_per_mm3": 238.5})],
+        ),
+    ]
+
+
 def expected(frame: pd.DataFrame, finder: Pipeline) -> dict:
     """What applying the model to a brain's spots gives, and what was truly drawn: for the tests, and for whoever
     checks an answer of the agent's."""
@@ -734,6 +937,8 @@ def main() -> None:
 
     finder, metrics = neuron_finder(checked, out)
     print("neuron finder", metrics)
+    print(f"{len(brain_regions(atlas, out))} brain regions, {len(input_strengths(out))} published input strengths")
+    print("formulas:", ", ".join(formulas(out)))
 
     (out / "truth").mkdir(parents=True, exist_ok=True)
     for brain, name in (("SIM-B0039", "mouse_brain_spots"), ("SIM-B0041", "another_brain_spots")):

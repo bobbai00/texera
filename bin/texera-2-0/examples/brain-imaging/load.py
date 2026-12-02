@@ -17,12 +17,13 @@
 # under the License.
 
 """Puts a brain-imaging lab's demo, as prepare.py wrote it, into a Texera stack: a project of bob's
-with the two datasets and the model, each with all its files in one version, and alice on its
-team, so that the agent may make and change things in it when she asks in a chat bob shares.
+with its four datasets and three models, each with all its files in one version, two workflows the
+team already made, and alice on its team, so that the agent may make and change things in it when
+she asks in a chat bob shares.
 
-    python3 load.py --data ~/texera-brain-imaging --gw http://localhost:28088
-    python3 load.py --data ~/texera-brain-imaging --gw http://localhost:28088 --project "Brain imaging lab 2"
-    python3 load.py --data ~/texera-brain-imaging --gw https://texera.example.edu --look ~/texera-diabetes/brand
+    python3 load.py --data ~/texera-prototype-brain-imaging --gw http://localhost:28088
+    python3 load.py --data ~/texera-prototype-brain-imaging --gw http://localhost:28088 --project "Brain imaging lab 2"
+    python3 load.py --data ~/texera-prototype-brain-imaging --gw https://texera.example.edu --look ~/texera-diabetes/brand
 
 bob then works in the project: his first page is its chat. What is already there by name is left
 as it is, so a second run adds only what is missing. uploads/another_brain_spots.csv stays a file
@@ -36,7 +37,7 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from loading import Person, dataset, folders, look_of, mark, model, project_named, wear_everywhere  # noqa: E402
+from loading import Person, dataset, folders, look_of, mark, model, project_named, summary, wear_everywhere, workflow  # noqa: E402
 
 PROJECT = "Brain imaging lab"
 PROJECT_DESCRIPTION = (
@@ -47,13 +48,39 @@ PROJECT_DESCRIPTION = (
 NAMES = {
     "mouse-brain-spots": "Mouse-brain-spots",
     "checked-spots": "Checked-spots",
+    "brain-regions": "Brain-regions",
+    "published-input-strengths": "Published-input-strengths",
     "neuron-finder": "Neuron-finder",
+    "neuron-density": "Neuron-density",
+    "connection-strength-index": "Connection-strength-index",
 }
+
+
+def team_workflows(person: Person, project: str, datasets: dict[str, str]) -> list[str]:
+    """Two summaries the team already made, so that the lab shows work of its own beside the demo's."""
+    return [
+        workflow(
+            person,
+            project,
+            "Checked spots by kind",
+            "How many of the checked spots are neurons, and how many are each kind of junk, with their mean size.",
+            f"{datasets['checked-spots']}@1/files/checked_spots.csv",
+            [summary(["label"], ["spots = count(*)", "mean_diameter_um = avg(diameter_um)"])],
+        ),
+        workflow(
+            person,
+            project,
+            "Brain regions by part of the brain",
+            "How many of the atlas's regions each part of the brain has, and their volume together.",
+            f"{datasets['brain-regions']}@1/files/brain_regions.csv",
+            [summary(["division_name"], ["regions = count(*)", "volume_mm3 = sum(volume_mm3)"])],
+        ),
+    ]
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", type=pathlib.Path, default=pathlib.Path.home() / "texera-brain-imaging", help="the folder prepare.py wrote")
+    ap.add_argument("--data", type=pathlib.Path, default=pathlib.Path.home() / "texera-prototype-brain-imaging", help="the folder prepare.py wrote")
     ap.add_argument("--gw", default="http://localhost:8088", help="the gateway")
     ap.add_argument("--owner", default="bob", help="whose project it is (passwords: the dev stack's, or TEXERA_PASSWORDS)")
     ap.add_argument("--team", default="alice", help="who else works in the lab, names separated by commas; empty for nobody")
@@ -80,10 +107,12 @@ def main() -> None:
         print(f"   {name} works in it")
 
     print("== datasets")
-    datasets = [dataset(owner, project, folder, NAMES.get(folder.name)) for folder in folders(data / "datasets")]
+    datasets = {folder.name: dataset(owner, project, folder, NAMES.get(folder.name)) for folder in folders(data / "datasets")}
     print("== models")
     models = [model(owner, project, folder, NAMES.get(folder.name)) for folder in folders(data / "models")]
-    mark(owner, [*datasets, *models])
+    print("== workflows")
+    workflows = team_workflows(owner, project, datasets)
+    mark(owner, [*datasets.values(), *models, *workflows])
 
     preferences = owner.must("GET", "/me").get("preferences") or {}
     owner.must("PUT", "/me/preferences", {**preferences, "project": project})
