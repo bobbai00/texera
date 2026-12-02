@@ -152,6 +152,17 @@ The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set.
 
 A model's page, opened from **Models** or from a chip, is the React app's own: its versions, files and README.
 
+### Part 4: lineage (Bob)
+
+14. In the editor's toolbar, **Lineage** (the fork) opens the workflow's lineage. On the left, the datasets it reads
+    and brainglobe-utils, with the functions its operators were made from. In the middle, its newest versions, with
+    the earlier ones folded into one row that opens them. Each execution stands off the version it executed, with the
+    unit it executed on, and on the right are the results each kept. **Resources** shows one box for each resource.
+15. On Mouse-brain-spots' page, **Lineage** shows every workflow that read it, the one Bob just made among them,
+    with what else each read, its executions and their results. A model and a repository have the same button.
+16. Back in the editor, the chat beside the canvas maximizes with the button in its header, to read it at the chat
+    page's width, and the same button or Escape puts it back.
+
 ### More to try
 
 In the start page's chat, press the paperclip and choose `~/texera-brain-imaging/uploads/another_brain_spots.csv`:

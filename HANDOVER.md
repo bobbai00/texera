@@ -423,6 +423,34 @@ Pages And Operator Feedback".
    `external-resource-demo` plays it with a real model. On the local cluster (`bin/texera-2-0/k8s/local/up.sh`),
    with `E2E_GATEWAY=http://127.0.0.1:18280 E2E_UNIT=kubernetes`, it passes in about 2.6 minutes.
 
+## Lineage Pages And The Chat
+
+On branch `t20/catalog`, December 2, 2026. The design is in the same design page, under "Lineage View And Chat
+Changes".
+
+1. A table, `lineage`, has a row for each source a workflow version names, with the operator that names it: a dataset
+   or model version it reads (the canvas's chip rule, by property name: `fileName`, `datasetVersionPath`, a UDF's
+   `uiParameters`), or a repository it was made from (each `derivedFrom` entry, with the file and the function).
+   `WorkflowLineage` in `common/resource` writes them in `WorkflowVersionResource.insertVersion`, in the version's
+   transaction. When the Dashboard Service starts, `WorkflowLineage.backfill` records the newest version of each
+   workflow saved before the table, from `workflow.content`. `sql/updates/57.sql` brings an existing database there;
+   on the local cluster it was applied by hand with `psql` in `texera-postgresql-0`.
+2. The catalog builds a resource's lineage, `GET /api/v1/resources/{rid}/lineage` (`Lineages.scala`): versions,
+   executions (the newest three of each version) with their unit, kept results, and arrows from each source into the
+   version that names it. An arrow is executed when a shown execution of that version kept a result, computed or
+   reused, of the operator or of one after it in `workflow.content`. Names and operator order come from the current
+   content too. A source the caller may not read stands unnamed; a workflow they may not read is left out.
+3. The React app draws it at `/<kind>/<id>/lineage` for workflows, datasets, models and repositories
+   (`features/lineage/`), in the first prototype's look: Data, Model, Code, Workflow, Execution and Result columns,
+   Resources and Versions levels, zoom and fit. A box with more than four versions folds the earlier ones into one
+   row that opens them. The **Lineage** button is on the dataset, model and repository pages and in the editor's
+   toolbar.
+4. The chat on its own page is 1024 px wide with 16 px text; while the agent works, a line under its answer says the
+   step under way, or "Thinking", with a running light and the time since the message. The chat beside the canvas
+   maximizes over it, at the page's size (`maximizable` in `components/floating`).
+5. `bin/texera-2-0/build-images.sh` now unzips the dists afresh on every build. Before, a second build with the same
+   tag put the first build's code into the Scala images.
+
 ## Kubernetes And AWS
 
 Until November 30, 2026, only the Docker Compose test stack ran everything of this branch. It now runs on
