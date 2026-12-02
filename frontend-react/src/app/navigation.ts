@@ -36,9 +36,9 @@ import { isOn, type Settings } from "@/components/settings/api";
 import { isActive, type Session } from "@/lib/session";
 
 /**
- * The main navigation for a user, as the Angular app's sidebar has it: their work, under it their chats with the
- * agent, and for an administrator the administration pages. An area the administrator switched off in the settings is
- * not in it. The pages that have not moved to React yet are named by their path in the Angular app
+ * The main navigation for a user, as the Angular app's sidebar has it: the hub, their work, under it their chats with
+ * the agent, and for an administrator the administration pages. An area the administrator switched off in the settings
+ * is not in it. The pages that have not moved to React yet are named by their path in the Angular app
  * (app-routing.constant.ts).
  *
  * @param recentChats the user's recent chats, as items of a list, from the feature that has them: they stand under
@@ -123,11 +123,11 @@ export function navigationFor(
   };
   const signedInToWork = session !== null && isOn(settings, "your_work_enabled");
   const groups = [
-    // Someone who is not signed in has only the hub; anyone else has their own work first, and then their chats,
+    // Someone who is not signed in has only the hub. Anyone else has their own work under it, and then their chats,
     // once their account is one that may use Texera: the catalog lists nothing for any other.
+    ...(isOn(settings, "hub_enabled") ? [hub] : []),
     ...(signedInToWork ? [yourWork] : []),
     ...(signedInToWork && isActive(session) ? [chats] : []),
-    ...(isOn(settings, "hub_enabled") ? [hub] : []),
   ];
   return session?.role === "ADMIN" ? [...groups, admin] : groups;
 }

@@ -38,15 +38,15 @@ describe("the settings of the deployment", () => {
 
     await screen.findByRole("heading", { name: "Datasets" });
     expect(navigationLinks()).toEqual([
+      "Public workflows",
+      "Public datasets",
+      "Public models",
       "Workflows",
       "Datasets",
       "External resources",
       "Computing units",
       "Environments",
       "New chat",
-      "Public workflows",
-      "Public datasets",
-      "Public models",
     ]);
   });
 
