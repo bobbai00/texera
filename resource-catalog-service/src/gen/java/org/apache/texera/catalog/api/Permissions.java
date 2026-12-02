@@ -66,6 +66,7 @@ public final class Permissions {
     byOperation.put("getConversationResources", Permission.READ);
     byOperation.put("getCurrentUser", Permission.SELF);
     byOperation.put("getExternalResource", Permission.READ);
+    byOperation.put("getLineage", Permission.READ);
     byOperation.put("getResource", Permission.READ);
     byOperation.put("getResourceOfKind", Permission.READ);
     byOperation.put("getVersion", Permission.READ);
@@ -106,6 +107,7 @@ public final class Permissions {
     byRoute.put("GET /v1/external-resources/{rid}/files", Permission.READ);
     byRoute.put("GET /v1/resources", Permission.LIST);
     byRoute.put("GET /v1/resources/{rid}", Permission.READ);
+    byRoute.put("GET /v1/resources/{rid}/lineage", Permission.READ);
     byRoute.put("GET /v1/users", Permission.SELF);
     byRoute.put("GET /v1/users/me", Permission.SELF);
     byRoute.put("GET /v1/{kind}", Permission.LIST);

@@ -265,6 +265,217 @@ export type GrantAccess = {
 export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations' | 'external-resources';
 
 /**
+ * The lineage of a resource: what it came from and what came of it, version by version.
+ */
+export type Lineage = {
+    /**
+     * The resource whose lineage it is.
+     */
+    rid: Rid;
+    resources: Array<LineageResource>;
+    /**
+     * The newest first, at most three of each workflow version.
+     */
+    executions: Array<LineageExecution>;
+    results: Array<LineageResult>;
+    edges: Array<LineageEdge>;
+};
+
+/**
+ * An arrow from a source into a workflow version that reads it or was made from it, with the operators it joins.
+ */
+export type LineageEdge = {
+    from: LineageEnd;
+    to: LineageEnd;
+    relation: LineageRelation;
+    /**
+     * An execution of the workflow version executed one of the operators, or reused its result; false while the version only names the source.
+     */
+    executed: boolean;
+    /**
+     * The operators it joins, each with what it names of the source, in the order the version has them: an operator made from two functions of a file is here twice, once with each.
+     */
+    parts: Array<LineagePart>;
+};
+
+/**
+ * A version of a resource, by its rid and its number; no number for a resource without versions.
+ */
+export type LineageEnd = {
+    rid: Rid;
+    vno?: Vno;
+};
+
+/**
+ * An execution of a workflow version on the graph.
+ */
+export type LineageExecution = {
+    eid: number;
+    /**
+     * The workflow it executed.
+     */
+    workflow: Rid;
+    /**
+     * The version of the workflow it executed.
+     */
+    vno: Vno;
+    name: string;
+    outcome: LineageOutcome;
+    startedAt: string;
+    /**
+     * When it ended; absent while it is running.
+     */
+    endedAt?: string;
+    /**
+     * Who started it, by name.
+     */
+    startedBy?: string;
+    /**
+     * How many results it kept.
+     */
+    kept: number;
+    /**
+     * How many of the results it kept it reused from an earlier execution instead of computing them.
+     */
+    reused: number;
+    /**
+     * The computing unit it executed on, when the caller may see it.
+     */
+    unit?: LineageUnit;
+};
+
+/**
+ * How an execution stands.
+ */
+export type LineageOutcome = 'running' | 'completed' | 'failed' | 'killed';
+
+/**
+ * An operator of a workflow version that an arrow joins: one that reads the source, or was made from it.
+ */
+export type LineagePart = {
+    operatorId: string;
+    /**
+     * The operator's name, as the version has it, or its type.
+     */
+    operatorName: string;
+    /**
+     * The file of the source it names: a file of a dataset or model version, or a file of a repository. Absent where it names a version as a whole.
+     */
+    file?: string;
+    /**
+     * For a repository: the function the operator was made from.
+     */
+    symbol?: string;
+    /**
+     * An execution of the version executed this operator, or reused its result.
+     */
+    executed: boolean;
+};
+
+/**
+ * What an arrow says of the workflow version it goes into.
+ */
+export type LineageRelation = 'reads' | 'madeFrom';
+
+/**
+ * A resource on a lineage graph, with the versions of it that took part, the newest first.
+ */
+export type LineageResource = {
+    rid: Rid;
+    kind: ResourceKind;
+    /**
+     * Its name. Absent for a resource the caller may not read, which stands unnamed where a version the caller may read names it.
+     */
+    name?: string;
+    /**
+     * Whether the caller may read it.
+     */
+    readable: boolean;
+    /**
+     * The versions of it that took part, the newest first. None for a resource without versions, such as a repository, which is pinned at its revision.
+     */
+    versions: Array<LineageVersion>;
+    /**
+     * For a repository: the revision it is pinned at.
+     */
+    revision?: string;
+};
+
+/**
+ * A result an execution kept: what one output port of an operator gave.
+ */
+export type LineageResult = {
+    /**
+     * The execution that kept it.
+     */
+    eid: number;
+    operatorId: string;
+    /**
+     * The operator's name, as the version that was executed has it, or its type.
+     */
+    operatorName: string;
+    /**
+     * The output port it came out of, counting from 0.
+     */
+    port: number;
+    /**
+     * How many rows it has, once it is complete.
+     */
+    rows?: number;
+    /**
+     * The execution it was reused from, when it was not computed in this one.
+     */
+    reusedFrom?: number;
+};
+
+/**
+ * The computing unit an execution executed on, with its size as the unit was made.
+ */
+export type LineageUnit = {
+    cuid: number;
+    name: string;
+    /**
+     * The CPU of its main node, as Kubernetes counts it, such as `2`.
+     */
+    cpu?: string;
+    /**
+     * The memory of its main node, as Kubernetes counts it, such as `2Gi`.
+     */
+    memory?: string;
+    /**
+     * The GPUs of its main node.
+     */
+    gpu?: number;
+};
+
+/**
+ * A version of a resource on a lineage graph.
+ */
+export type LineageVersion = {
+    vno: Vno;
+    /**
+     * The version's own id, by which its resource's page shows it: a dataset's or a model's version id, or a workflow's version id.
+     */
+    id: number;
+    /**
+     * The name the version was given, where it has one, as a dataset's or a model's version has.
+     */
+    name?: string;
+    /**
+     * When the version was made.
+     */
+    creationTime: string;
+    /**
+     * Who made it, by name, where the version records it.
+     */
+    createdBy?: string;
+    /**
+     * For a workflow version: how many executions of it there are. The graph has the newest of them.
+     */
+    executions?: number;
+};
+
+/**
  * One message of a conversation.
  */
 export type Message = {
@@ -513,6 +724,11 @@ export type ExternalResourcePath = Rid;
  * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
  */
 export type KindPath = KindPlural;
+
+/**
+ * The rid of the resource.
+ */
+export type LineagePath = Rid;
 
 /**
  * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
@@ -1214,6 +1430,36 @@ export type GetResourceResponses = {
 };
 
 export type GetResourceResponse = GetResourceResponses[keyof GetResourceResponses];
+
+export type GetLineageData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/resources/{rid}/lineage';
+};
+
+export type GetLineageErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetLineageError = GetLineageErrors[keyof GetLineageErrors];
+
+export type GetLineageResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Lineage;
+};
+
+export type GetLineageResponse = GetLineageResponses[keyof GetLineageResponses];
 
 export type FindUserData = {
     body?: never;

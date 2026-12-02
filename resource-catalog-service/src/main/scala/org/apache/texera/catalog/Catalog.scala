@@ -94,6 +94,30 @@ object Catalog {
   def find(ctx: DSLContext, rid: Integer, uid: Integer): Option[(ResourceRecord, Standing)] =
     ResourceAccess.find(ctx, rid, uid).filterNot { case (resource, _) => withheld(resource, uid) }
 
+  /**
+    * [[find]] of each of `rids`, in one query, by rid: a rid of no resource, or of one the
+    * deployment withholds, is left out. What `uid` may do with each is in its standing, which may
+    * be no access at all.
+    */
+  def findAll(
+      ctx: DSLContext,
+      rids: Iterable[Integer],
+      uid: Integer
+  ): Map[Integer, (ResourceRecord, Standing)] = {
+    val wanted = rids.filter(_ != null).toSet
+    if (wanted.isEmpty) Map.empty
+    else
+      ResourceAccess
+        .standings(ctx, uid)
+        .where(ResourceAccess.R.RID.in(wanted.asJava))
+        .fetch()
+        .asScala
+        .map(row => (ResourceAccess.resourceIn(row), ResourceAccess.standingIn(row)))
+        .filterNot { case (resource, _) => withheld(resource, uid) }
+        .map(found => found._1.getRid -> found)
+        .toMap
+  }
+
   /** [[ResourceAccess.require]], with what the deployment withholds answered as not there. */
   def require(
       ctx: DSLContext,

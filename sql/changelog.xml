@@ -193,6 +193,11 @@
         <sqlFile path="sql/updates/56.sql"/>
     </changeSet>
 
+    <!-- Record what each workflow version reads and was made from, for the lineage of a resource -->
+    <changeSet id="57" author="bobbai00">
+        <sqlFile path="sql/updates/57.sql"/>
+    </changeSet>
+
     <!-- example changeSet
     <changeSet id="1" author="author">
         <sqlFile path="sql/updates/1.sql"/>

@@ -25,9 +25,9 @@ import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.config.UserSystemConfig
 import org.apache.texera.dao.SqlServer
-import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_VERSION
+import org.apache.texera.dao.jooq.generated.Tables.{WORKFLOW, WORKFLOW_VERSION}
 import org.apache.texera.dao.jooq.generated.tables.pojos.WorkflowVersion
-import org.apache.texera.resource.{AccessLevel, Resources, Versions}
+import org.apache.texera.resource.{AccessLevel, Resources, Versions, WorkflowLineage}
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.{
   DashboardWorkflow,
   assignNewOperatorIds,
@@ -73,8 +73,9 @@ object WorkflowVersionResource {
 
   /**
     * Records that the workflow's content is now `content`: a version that holds the patch
-    * leading from it back to `previous`. A new workflow (`previous` is None) gets a version
-    * even when it is empty; a saved one gets a version only when its content changed.
+    * leading from it back to `previous`, with its lineage, what the content names
+    * ([[WorkflowLineage.record]]), in one transaction. A new workflow (`previous` is None) gets a
+    * version even when it is empty; a saved one gets a version only when its content changed.
     */
   def insertVersion(
       ctx: DSLContext,
@@ -82,12 +83,13 @@ object WorkflowVersionResource {
       content: String,
       previous: Option[String]
   ): Unit = {
-    val patch = JsonDiff.asJson(
-      objectMapper.readTree(content),
-      objectMapper.readTree(previous.getOrElse("{}"))
-    )
+    val current = objectMapper.readTree(content)
+    val patch = JsonDiff.asJson(current, objectMapper.readTree(previous.getOrElse("{}")))
     if (previous.isEmpty || !patch.isEmpty) {
-      insertNewVersion(ctx, wid, patch.toString)
+      SqlServer.withTransaction(ctx) { tx =>
+        val version = insertNewVersion(tx, wid, patch.toString)
+        WorkflowLineage.record(tx, version.getVid, current)
+      }
     }
   }
 
@@ -109,7 +111,13 @@ object WorkflowVersionResource {
     // version as an empty delta, so should do the check and create one once
     // TODO should remove the check when all versions in the DB follow latest design
     if (versions.isEmpty) {
-      return insertNewVersion(wid).getVid
+      // The version is the workflow's content as it is, which its lineage is written from.
+      return SqlServer.withTransaction(context) { tx =>
+        val version = insertNewVersion(tx, wid, "[]")
+        Option(tx.select(WORKFLOW.CONTENT).from(WORKFLOW).where(WORKFLOW.WID.eq(wid)).fetchOne())
+          .foreach(row => WorkflowLineage.record(tx, version.getVid, row.value1()))
+        version.getVid
+      }
     }
     versions.max
   }

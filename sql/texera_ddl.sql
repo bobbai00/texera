@@ -80,6 +80,7 @@ DROP TABLE IF EXISTS virtual_environments CASCADE;
 DROP TABLE IF EXISTS conversation_reads CASCADE;
 DROP TABLE IF EXISTS message CASCADE;
 DROP TABLE IF EXISTS conversation CASCADE;
+DROP TABLE IF EXISTS lineage CASCADE;
 DROP TABLE IF EXISTS external_resource CASCADE;
 DROP TABLE IF EXISTS resource_access CASCADE;
 DROP TABLE IF EXISTS resource CASCADE;
@@ -114,6 +115,10 @@ CREATE TYPE resource_kind_enum AS ENUM
 -- Where an external resource is kept.
 DROP TYPE IF EXISTS external_provider_enum CASCADE;
 CREATE TYPE external_provider_enum AS ENUM ('GITHUB');
+-- What a row of the lineage says of its workflow version: an operator of it reads the source, a
+-- dataset or model version, or was made from the source's code, a repository.
+DROP TYPE IF EXISTS lineage_relation_enum CASCADE;
+CREATE TYPE lineage_relation_enum AS ENUM ('READS', 'MADE_FROM');
 
 -- ============================================
 -- 5. Create tables
@@ -355,6 +360,42 @@ CREATE TABLE IF NOT EXISTS external_resource
     truncated BOOLEAN NOT NULL DEFAULT false
 );
 
+-- lineage
+-- What each workflow version names: a row for each source an operator of it names, and for each
+-- file and function of the source it names. A source is a dataset or model version the operator
+-- reads (READS), by the path of a file in it or of the version, or a repository, an external
+-- resource, whose code the operator was made from (MADE_FROM, the operator's derivedFrom). The
+-- rows are written with the version, from its content, in the same transaction
+-- (WorkflowLineage.record); a path that names nothing that is there gives no row. Disabled
+-- operators have rows too.
+--   vid          the workflow version
+--   operator_id  the operator that names the source
+--   relation     whether it reads the source or was made from it
+--   rid          the source
+--   vno          the version of the dataset or model; NULL for a repository
+--   file         the file in that version or repository, when the operator names one
+--   symbol       the function in the file, for a repository
+CREATE TABLE IF NOT EXISTS lineage
+(
+    vid         INT NOT NULL,
+    operator_id VARCHAR(200) NOT NULL,
+    relation    lineage_relation_enum NOT NULL,
+    rid         INT NOT NULL,
+    vno         INT,
+    file        TEXT,
+    symbol      TEXT,
+    FOREIGN KEY (vid) REFERENCES workflow_version(vid) ON DELETE CASCADE,
+    FOREIGN KEY (rid) REFERENCES resource(rid) ON DELETE CASCADE
+);
+
+-- Each row once, which is also how a version's rows are found. A missing version, file or
+-- function counts as one value; a file and a function are hashed, so a long one fits an entry.
+CREATE UNIQUE INDEX uq_lineage_vid_operator_source ON lineage
+    (vid, operator_id, relation, rid, COALESCE(vno, 0), md5(COALESCE(file, '')),
+     md5(COALESCE(symbol, '')));
+-- Which versions name a resource.
+CREATE INDEX idx_lineage_rid ON lineage (rid, vno);
+
 -- workflow_computing_unit
 -- A resource of the kind COMPUTING_UNIT (cuid is its rid): its name, when it was made and its
 -- owner are in its resource row. A unit is used by its owner alone unless the deployment lets
@@ -462,6 +503,8 @@ CREATE TABLE IF NOT EXISTS workflow_executions
 -- Postgres indexes only the referenced side of a foreign key, so cuid needs its own index for the
 -- idle computing unit sweep and every other per-computing-unit lookup on this table.
 CREATE INDEX idx_workflow_executions_cuid ON workflow_executions (cuid);
+-- And vid, for the executions of a workflow version, which a resource's lineage asks for.
+CREATE INDEX idx_workflow_executions_vid ON workflow_executions (vid);
 
 -- What the Dashboard service's closing job reads on every tick: the executions still open, and
 -- the ones closed by a verdict of its own whose log may still show how they really ended. What

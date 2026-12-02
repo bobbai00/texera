@@ -32,6 +32,7 @@ import org.apache.texera.amber.engine.common.Utils
 import org.apache.texera.amber.util.{JSONUtils, ObjectMapperUtils}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.SqlServer
+import org.apache.texera.resource.WorkflowLineage
 import org.apache.texera.web.auth.JwtAuth.setupJwtAuth
 import org.apache.texera.web.resource._
 import org.apache.texera.web.resource.auth.{
@@ -63,6 +64,7 @@ import org.eclipse.jetty.websocket.server.WebSocketUpgradeFilter
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature
 
 import java.time.Duration
+import scala.util.control.NonFatal
 
 object TexeraWebApplication {
 
@@ -186,6 +188,17 @@ class TexeraWebApplication
     environment.lifecycle().manage(new ExecutionClosingJob())
 
     AuthResource.createAdminUser()
+
+    // The newest version of each workflow saved before versions recorded their lineage gets it
+    // now, so a dataset's lineage has the workflows that read it already. Never in the way of
+    // the service starting.
+    try {
+      val filled = WorkflowLineage.backfill(SqlServer.getInstance().createDSLContext())
+      logger.info(s"Recorded the lineage of $filled workflow versions saved without it.")
+    } catch {
+      case NonFatal(failure) =>
+        logger.warn("The lineage of workflow versions saved without it was not recorded.", failure)
+    }
 
     // Set Cache-Control on static frontend asset responses.
     environment.getApplicationContext.addFilter(

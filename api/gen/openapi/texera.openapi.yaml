@@ -9,6 +9,7 @@ tags:
   - name: Users
   - name: Conversations
   - name: External resources
+  - name: Lineage
 paths:
   /v1/access/evaluation:
     post:
@@ -540,6 +541,28 @@ paths:
         description: 'Get one resource by its rid: its kind, name, description and owner, whether it is public, the conversation that made it, and what the caller may do with it.'
         readOnlyHint: true
       x-texera-permission: read
+  /v1/resources/{rid}/lineage:
+    get:
+      operationId: getLineage
+      description: 'The lineage of a resource. For a workflow: its executed versions and its newest, what each reads and was made from, their executions and results. For a dataset, a model or a repository: the workflow versions that read it or were made from it, with their executions, their results and what else they read.'
+      parameters:
+        - $ref: '#/components/parameters/LineagePath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Lineage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Lineage
+      x-texera-permission: read
   /v1/users:
     get:
       operationId: findUser
@@ -869,6 +892,13 @@ components:
       description: 'The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.'
       schema:
         $ref: '#/components/schemas/KindPlural'
+    LineagePath:
+      name: rid
+      in: path
+      required: true
+      description: The rid of the resource.
+      schema:
+        $ref: '#/components/schemas/Rid'
     Paging.cursor:
       name: cursor
       in: query
@@ -1220,6 +1250,264 @@ components:
         - conversations
         - external-resources
       description: 'A kind as a path names it: its plural.'
+    Lineage:
+      type: object
+      required:
+        - rid
+        - resources
+        - executions
+        - results
+        - edges
+      properties:
+        rid:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The resource whose lineage it is.
+        resources:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineageResource'
+        executions:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineageExecution'
+          description: The newest first, at most three of each workflow version.
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineageResult'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineageEdge'
+      description: 'The lineage of a resource: what it came from and what came of it, version by version.'
+    LineageEdge:
+      type: object
+      required:
+        - from
+        - to
+        - relation
+        - executed
+        - parts
+      properties:
+        from:
+          $ref: '#/components/schemas/LineageEnd'
+        to:
+          $ref: '#/components/schemas/LineageEnd'
+        relation:
+          $ref: '#/components/schemas/LineageRelation'
+        executed:
+          type: boolean
+          description: An execution of the workflow version executed one of the operators, or reused its result; false while the version only names the source.
+        parts:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineagePart'
+          description: 'The operators it joins, each with what it names of the source, in the order the version has them: an operator made from two functions of a file is here twice, once with each.'
+      description: An arrow from a source into a workflow version that reads it or was made from it, with the operators it joins.
+    LineageEnd:
+      type: object
+      required:
+        - rid
+      properties:
+        rid:
+          $ref: '#/components/schemas/Rid'
+        vno:
+          $ref: '#/components/schemas/Vno'
+      description: A version of a resource, by its rid and its number; no number for a resource without versions.
+    LineageExecution:
+      type: object
+      required:
+        - eid
+        - workflow
+        - vno
+        - name
+        - outcome
+        - startedAt
+        - kept
+        - reused
+      properties:
+        eid:
+          type: integer
+          format: int32
+        workflow:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The workflow it executed.
+        vno:
+          allOf:
+            - $ref: '#/components/schemas/Vno'
+          description: The version of the workflow it executed.
+        name:
+          type: string
+        outcome:
+          $ref: '#/components/schemas/LineageOutcome'
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          description: When it ended; absent while it is running.
+        startedBy:
+          type: string
+          description: Who started it, by name.
+        kept:
+          type: integer
+          format: int32
+          description: How many results it kept.
+        reused:
+          type: integer
+          format: int32
+          description: How many of the results it kept it reused from an earlier execution instead of computing them.
+        unit:
+          allOf:
+            - $ref: '#/components/schemas/LineageUnit'
+          description: The computing unit it executed on, when the caller may see it.
+      description: An execution of a workflow version on the graph.
+    LineageOutcome:
+      type: string
+      enum:
+        - running
+        - completed
+        - failed
+        - killed
+      description: How an execution stands.
+    LineagePart:
+      type: object
+      required:
+        - operatorId
+        - operatorName
+        - executed
+      properties:
+        operatorId:
+          type: string
+        operatorName:
+          type: string
+          description: The operator's name, as the version has it, or its type.
+        file:
+          type: string
+          description: 'The file of the source it names: a file of a dataset or model version, or a file of a repository. Absent where it names a version as a whole.'
+        symbol:
+          type: string
+          description: 'For a repository: the function the operator was made from.'
+        executed:
+          type: boolean
+          description: An execution of the version executed this operator, or reused its result.
+      description: 'An operator of a workflow version that an arrow joins: one that reads the source, or was made from it.'
+    LineageRelation:
+      type: string
+      enum:
+        - reads
+        - madeFrom
+      description: What an arrow says of the workflow version it goes into.
+    LineageResource:
+      type: object
+      required:
+        - rid
+        - kind
+        - readable
+        - versions
+      properties:
+        rid:
+          $ref: '#/components/schemas/Rid'
+        kind:
+          $ref: '#/components/schemas/ResourceKind'
+        name:
+          type: string
+          description: Its name. Absent for a resource the caller may not read, which stands unnamed where a version the caller may read names it.
+        readable:
+          type: boolean
+          description: Whether the caller may read it.
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineageVersion'
+          description: The versions of it that took part, the newest first. None for a resource without versions, such as a repository, which is pinned at its revision.
+        revision:
+          type: string
+          description: 'For a repository: the revision it is pinned at.'
+      description: A resource on a lineage graph, with the versions of it that took part, the newest first.
+    LineageResult:
+      type: object
+      required:
+        - eid
+        - operatorId
+        - operatorName
+        - port
+      properties:
+        eid:
+          type: integer
+          format: int32
+          description: The execution that kept it.
+        operatorId:
+          type: string
+        operatorName:
+          type: string
+          description: The operator's name, as the version that was executed has it, or its type.
+        port:
+          type: integer
+          format: int32
+          description: The output port it came out of, counting from 0.
+        rows:
+          type: integer
+          format: int64
+          description: How many rows it has, once it is complete.
+        reusedFrom:
+          type: integer
+          format: int32
+          description: The execution it was reused from, when it was not computed in this one.
+      description: 'A result an execution kept: what one output port of an operator gave.'
+    LineageUnit:
+      type: object
+      required:
+        - cuid
+        - name
+      properties:
+        cuid:
+          type: integer
+          format: int32
+        name:
+          type: string
+        cpu:
+          type: string
+          description: The CPU of its main node, as Kubernetes counts it, such as `2`.
+        memory:
+          type: string
+          description: The memory of its main node, as Kubernetes counts it, such as `2Gi`.
+        gpu:
+          type: integer
+          format: int32
+          description: The GPUs of its main node.
+      description: The computing unit an execution executed on, with its size as the unit was made.
+    LineageVersion:
+      type: object
+      required:
+        - vno
+        - id
+        - creationTime
+      properties:
+        vno:
+          $ref: '#/components/schemas/Vno'
+        id:
+          type: integer
+          format: int32
+          description: "The version's own id, by which its resource's page shows it: a dataset's or a model's version id, or a workflow's version id."
+        name:
+          type: string
+          description: The name the version was given, where it has one, as a dataset's or a model's version has.
+        creationTime:
+          type: string
+          format: date-time
+          description: When the version was made.
+        createdBy:
+          type: string
+          description: Who made it, by name, where the version records it.
+        executions:
+          type: integer
+          format: int32
+          description: 'For a workflow version: how many executions of it there are. The graph has the newest of them.'
+      description: A version of a resource on a lineage graph.
     Message:
       type: object
       required:

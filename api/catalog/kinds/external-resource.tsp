@@ -127,21 +127,27 @@ namespace Routes {
     @operationId("listExternalResources")
     @get
     @extension("x-texera-permission", "list")
-    list(...ResourceFilter, ...ConversationContext): Ok<ExternalResourcePage> | Error;
+    list(...ResourceFilter, ...ConversationContext):
+      | Ok<ExternalResourcePage>
+      | Error;
 
     @doc("Read one external resource.")
     @operationId("getExternalResource")
     @get
     @route("/{rid}")
     @extension("x-texera-permission", "read")
-    get(...ExternalResourcePath, ...ConversationContext): ExternalResource | Error;
+    get(...ExternalResourcePath, ...ConversationContext):
+      | ExternalResource
+      | Error;
 
     @doc("Change what every kind has in common: the name, the description, whether it is public.")
     @operationId("updateExternalResource")
     @patch
     @route("/{rid}")
     @extension("x-texera-permission", "write")
-    update(...ExternalResourcePath, @body body: UpdateResource): ExternalResource | Error;
+    update(...ExternalResourcePath, @body body: UpdateResource):
+      | ExternalResource
+      | Error;
 
     @doc("Delete an external resource: what Texera keeps of it. The resource itself stays where it is kept.")
     @operationId("deleteExternalResource")
