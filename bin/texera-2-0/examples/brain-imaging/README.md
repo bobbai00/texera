@@ -158,8 +158,9 @@ A model's page, opened from **Models** or from a chip, is the React app's own: i
     and brainglobe-utils, with the functions its operators were made from. In the middle, its newest versions, with
     the earlier ones folded into one row that opens them. Each execution stands off the version it executed, with the
     unit it executed on, and on the right are the results each kept. **Resources** shows one box for each resource.
-15. On Mouse-brain-spots' page, **Lineage** shows every workflow that read it, the one Bob just made among them,
-    with what else each read, its executions and their results. A model and a repository have the same button.
+15. On Mouse-brain-spots' page, **Lineage** shows only what came of it: the workflows that read it, the one Bob just
+    made among them, their executions, and the results made from it. What else those workflows read is on their own
+    lineage. A model and a repository have the same button.
 16. Back in the editor, the chat beside the canvas maximizes with the button in its header, to read it at the chat
     page's width, and the same button or Escape puts it back.
 

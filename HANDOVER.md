@@ -439,7 +439,10 @@ Changes".
    executions (the newest three of each version) with their unit, kept results, and arrows from each source into the
    version that names it. An arrow is executed when a shown execution of that version kept a result, computed or
    reused, of the operator or of one after it in `workflow.content`. Names and operator order come from the current
-   content too. A source the caller may not read stands unnamed; a workflow they may not read is left out.
+   content too. A dataset, a model or a repository has only what came of it: the arrows out of it, and of each
+   execution's results the ones of an operator that names it or of one after it, which are also the ones the execution
+   counts. What else those workflows read is on their own lineage. A source the caller may not read stands unnamed on a
+   workflow's lineage; a workflow they may not read is left out.
 3. The React app draws it at `/<kind>/<id>/lineage` for workflows, datasets, models and repositories
    (`features/lineage/`), in the first prototype's look: Data, Model, Code, Workflow, Execution and Result columns,
    Resources and Versions levels, zoom and fit. A box with more than four versions folds the earlier ones into one
@@ -450,6 +453,8 @@ Changes".
    maximizes over it, at the page's size (`maximizable` in `components/floating`).
 5. `bin/texera-2-0/build-images.sh` now unzips the dists afresh on every build. Before, a second build with the same
    tag put the first build's code into the Scala images.
+6. The sidebar has the hub on top, then the user's own work, their chats, and for an administrator the administration
+   pages (`app/navigation.ts`), as the Angular app has it.
 
 ## Kubernetes And AWS
 
