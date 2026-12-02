@@ -419,6 +419,8 @@ class LineageSpec
     val w = world()
     // A newer version: the second, saved on the way and never executed, made nothing.
     val third = save(w.wid, newest(w.tools), day = 6)
+    // A version of the penguins that no version of the workflow names is not on it.
+    ResourceFixtures.datasetVersion(ctx, w.penguins, bob.getUid, creationTime = at(7))
 
     val lineage = this.lineage(bob, w.wid)
 
@@ -480,7 +482,7 @@ class LineageSpec
     )
   }
 
-  "The lineage of a dataset" should "have the workflow versions that read it, with all they read, their executions and results, and its newest version" in {
+  "The lineage of a dataset" should "have the workflow versions that read it, their executions and what came of it, and its newest version" in {
     val w = world()
     val v3 = ResourceFixtures.datasetVersion(ctx, w.penguins, bob.getUid, creationTime = at(7))
     // Another workflow read the penguins in a version that was neither executed nor its newest.
@@ -490,10 +492,10 @@ class LineageSpec
 
     val lineage = this.lineage(bob, w.penguins)
 
+    // The repository the workflow was also made from is on the workflow's lineage, not on this.
     resourcesIn(lineage) shouldBe Seq(
       (w.penguins, "dataset", Some("penguins"), true),
-      (w.wid, "workflow", Some("Penguin counts"), true),
-      (w.tools, "external-resource", Some("brainglobe-utils"), true)
+      (w.wid, "workflow", Some("Penguin counts"), true)
     )
     versionsIn(lineage, w.penguins) shouldBe Seq(
       (3, v3.getDvid.intValue, Some("v3"), Some("bob"), None),
@@ -506,7 +508,49 @@ class LineageSpec
     )
     items(lineage, "executions").map(_.get("eid").asInt()) shouldBe Seq(w.run)
     items(lineage, "results").map(_.get("operatorId").asText()) shouldBe Seq("chart")
-    edgesIn(lineage) shouldBe edgesOf(w)
+    edgesIn(lineage) shouldBe edgesOf(w).filter(_.from._1 == w.penguins)
+  }
+
+  it should "have, of what an execution kept, only the results that came of it" in {
+    val w = world()
+    val islands = ResourceFixtures.dataset(ctx, bob.getUid, "islands").intValue
+    ResourceFixtures.datasetVersion(ctx, islands, bob.getUid, creationTime = at(1))
+    val wid = ResourceFixtures.workflow(ctx, bob.getUid, "Penguins per island").intValue
+    val version = save(
+      wid,
+      linked("scan" -> "join", "areas" -> "join", "areas" -> "largest")(
+        scan("penguins", "v1"),
+        scan("islands", "v1", id = "areas"),
+        operator("join", "HashJoin"),
+        operator("largest", "Limit")
+      ),
+      day = 6
+    )
+    // The join came of both, the largest island of the islands alone. What an operator the
+    // workflow has no more came of is not known.
+    val run = execution(version, bob, day = 7)
+    keep(run, "gone", 5)
+    keep(run, "join", 3)
+    keep(run, "largest", 1, reusedFrom = Some(w.run))
+    keep(run, "scan", 344)
+
+    /** The sources of a resource's graph, and the results of the execution with their counts. */
+    def seen(of: Int): (Set[Int], Seq[String], Int, Int) = {
+      val lineage = this.lineage(bob, of)
+      val execution = items(lineage, "executions").find(_.get("eid").asInt() == run).get
+      (
+        edgesIn(lineage).map(_.from._1).toSet,
+        items(lineage, "results")
+          .filter(_.get("eid").asInt() == run)
+          .map(_.get("operatorId").asText()),
+        execution.get("kept").asInt(),
+        execution.get("reused").asInt()
+      )
+    }
+    seen(w.penguins) shouldBe ((Set(w.penguins), Seq("join", "scan"), 2, 0))
+    seen(islands) shouldBe ((Set(islands), Seq("join", "largest"), 2, 1))
+    seen(wid) shouldBe
+      ((Set(w.penguins, islands), Seq("gone", "join", "largest", "scan"), 4, 1))
   }
 
   it should "have only its newest version where no version of a workflow names it" in {
@@ -522,24 +566,23 @@ class LineageSpec
     Seq("executions", "results", "edges").foreach(items(lineage, _) shouldBe empty)
   }
 
-  "The lineage of a repository" should "have the workflow versions made from it, with all they read, pinned at its revision" in {
+  "The lineage of a repository" should "have the workflow versions made from it, their executions and what came of it, pinned at its revision" in {
     val w = world()
-    ResourceFixtures.datasetVersion(ctx, w.penguins, bob.getUid, creationTime = at(7))
+    // The scan feeds the operator made from the repository: its result did not come of it.
+    keep(w.run, "scan", 344)
 
     val lineage = this.lineage(bob, w.tools)
 
     resourcesIn(lineage) shouldBe Seq(
       (w.tools, "external-resource", Some("brainglobe-utils"), true),
-      (w.wid, "workflow", Some("Penguin counts"), true),
-      (w.penguins, "dataset", Some("penguins"), true)
+      (w.wid, "workflow", Some("Penguin counts"), true)
     )
     versionsIn(lineage, w.tools) shouldBe empty
     text(resourceIn(lineage, w.tools), "revision") shouldBe Some("9f3b2c1")
     versionsIn(lineage, w.wid).map(_._1) shouldBe Seq(2, 1)
-    // The penguins' newest version, which no version on it names, is not on it.
-    versionsIn(lineage, w.penguins).map(_._1) shouldBe Seq(2, 1)
     items(lineage, "executions").map(_.get("eid").asInt()) shouldBe Seq(w.run)
-    edgesIn(lineage) shouldBe edgesOf(w)
+    items(lineage, "results").map(_.get("operatorId").asText()) shouldBe Seq("chart")
+    edgesIn(lineage) shouldBe edgesOf(w).filter(_.from._1 == w.tools)
   }
 
   "A source the caller may not read" should "stand unnamed where a workflow they may read names it" in {

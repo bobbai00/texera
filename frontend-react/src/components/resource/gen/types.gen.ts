@@ -331,11 +331,11 @@ export type LineageExecution = {
      */
     startedBy?: string;
     /**
-     * How many results it kept.
+     * How many of the results on the graph it kept.
      */
     kept: number;
     /**
-     * How many of the results it kept it reused from an earlier execution instead of computing them.
+     * How many of those it reused from an earlier execution instead of computing them.
      */
     reused: number;
     /**

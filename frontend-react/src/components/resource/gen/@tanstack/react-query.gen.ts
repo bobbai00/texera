@@ -524,7 +524,7 @@ export const getResourceOptions = (options: Options<GetResourceData>) => queryOp
 export const getLineageQueryKey = (options: Options<GetLineageData>) => createQueryKey('getLineage', options);
 
 /**
- * The lineage of a resource. For a workflow: its executed versions and its newest, what each reads and was made from, their executions and results. For a dataset, a model or a repository: the workflow versions that read it or were made from it, with their executions, their results and what else they read.
+ * The lineage of a resource. For a workflow: its executed versions and its newest, what each reads and was made from, their executions and results. For a dataset, a model or a repository, only what came of it: the workflow versions that read it or were made from it, their executions, and the results of the operators that use it and of those after them.
  */
 export const getLineageOptions = (options: Options<GetLineageData>) => queryOptions<GetLineageResponse, GetLineageError, GetLineageResponse, ReturnType<typeof getLineageQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {

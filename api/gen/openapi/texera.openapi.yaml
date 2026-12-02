@@ -544,7 +544,7 @@ paths:
   /v1/resources/{rid}/lineage:
     get:
       operationId: getLineage
-      description: 'The lineage of a resource. For a workflow: its executed versions and its newest, what each reads and was made from, their executions and results. For a dataset, a model or a repository: the workflow versions that read it or were made from it, with their executions, their results and what else they read.'
+      description: 'The lineage of a resource. For a workflow: its executed versions and its newest, what each reads and was made from, their executions and results. For a dataset, a model or a repository, only what came of it: the workflow versions that read it or were made from it, their executions, and the results of the operators that use it and of those after them.'
       parameters:
         - $ref: '#/components/parameters/LineagePath'
       responses:
@@ -1355,11 +1355,11 @@ components:
         kept:
           type: integer
           format: int32
-          description: How many results it kept.
+          description: How many of the results on the graph it kept.
         reused:
           type: integer
           format: int32
-          description: How many of the results it kept it reused from an earlier execution instead of computing them.
+          description: How many of those it reused from an earlier execution instead of computing them.
         unit:
           allOf:
             - $ref: '#/components/schemas/LineageUnit'

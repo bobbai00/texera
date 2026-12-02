@@ -21,6 +21,7 @@
 // which reads two datasets, with two versions on the graph. Version 1 read the spots and was executed twice; version
 // 2 reads the spots and the regions, was made from the repository's functions, and was executed once, on a unit,
 // keeping two results, one of them reused. A dataset nobody can read stands unnamed where version 2 names it.
+// The lineage of what the workflow reads or was made from has of that only what came of it.
 
 import type { Lineage } from "@/components/resource/catalog";
 
@@ -35,8 +36,41 @@ export const lineageIds = {
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 9, minute)).toISOString();
 
-/** The lineage of one of its resources, as the catalog answers it: the same graph, about `rid`. */
+/** What each operator's result came of: the count of the spots, by the repository's code; the densities of all. */
+const cameOf: Record<string, readonly number[]> = {
+  op2: [lineageIds.spots, lineageIds.repository],
+  op6: [lineageIds.spots, lineageIds.regions, lineageIds.repository],
+};
+
+/** The lineage of one of its resources, as the catalog answers it: the workflow's, or what came of another. */
 export function repositoryLineage(rid: number = lineageIds.workflow): Lineage {
+  const whole = workflowLineage();
+  if (rid === lineageIds.workflow) return whole;
+  const edges = whole.edges.filter(edge => edge.from.rid === rid);
+  const versions = edges.map(edge => edge.to.vno);
+  const executions = whole.executions.filter(execution => versions.includes(execution.vno));
+  const results = whole.results.filter(
+    result => cameOf[result.operatorId]?.includes(rid) && executions.some(execution => execution.eid === result.eid)
+  );
+  return {
+    rid,
+    resources: whole.resources
+      .filter(resource => resource.rid === rid || resource.rid === lineageIds.workflow)
+      .map(resource =>
+        resource.rid === rid
+          ? resource
+          : { ...resource, versions: resource.versions.filter(version => versions.includes(version.vno)) }
+      ),
+    executions: executions.map(execution => {
+      const kept = results.filter(result => result.eid === execution.eid);
+      return { ...execution, kept: kept.length, reused: kept.filter(result => result.reusedFrom).length };
+    }),
+    results,
+    edges,
+  };
+}
+
+function workflowLineage(): Lineage {
   const { workflow, spots, regions, repository, hidden, executions } = lineageIds;
   const executed = (operatorId: string, operatorName: string, file?: string, symbol?: string) => ({
     operatorId,
@@ -46,7 +80,7 @@ export function repositoryLineage(rid: number = lineageIds.workflow): Lineage {
     executed: true,
   });
   return {
-    rid,
+    rid: workflow,
     resources: [
       {
         rid: workflow,

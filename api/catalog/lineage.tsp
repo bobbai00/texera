@@ -111,10 +111,10 @@ model LineageExecution {
   @doc("Who started it, by name.")
   startedBy?: string;
 
-  @doc("How many results it kept.")
+  @doc("How many of the results on the graph it kept.")
   kept: int32;
 
-  @doc("How many of the results it kept it reused from an earlier execution instead of computing them.")
+  @doc("How many of those it reused from an earlier execution instead of computing them.")
   reused: int32;
 
   @doc("The computing unit it executed on, when the caller may see it.")
@@ -211,7 +211,7 @@ namespace Routes {
   @tag("Lineage")
   @route("/resources/{rid}/lineage")
   interface LineageRoutes {
-    @doc("The lineage of a resource. For a workflow: its executed versions and its newest, what each reads and was made from, their executions and results. For a dataset, a model or a repository: the workflow versions that read it or were made from it, with their executions, their results and what else they read.")
+    @doc("The lineage of a resource. For a workflow: its executed versions and its newest, what each reads and was made from, their executions and results. For a dataset, a model or a repository, only what came of it: the workflow versions that read it or were made from it, their executions, and the results of the operators that use it and of those after them.")
     @operationId("getLineage")
     @get
     @extension("x-texera-permission", "read")

@@ -62,24 +62,27 @@ import scala.util.Try
   * its save wrote ([[WorkflowLineage]]); an execution executes a workflow version and keeps
   * results.
   *
-  *  - A workflow: its versions that have executions, and its newest.
-  *  - A dataset, a model or a repository: the versions that name it, of the workflows the caller
-  *    may read, each workflow once with them: of those versions, the ones that have executions,
-  *    and the workflow's newest. A dataset's or a model's newest version is on it as well.
+  *  - A workflow: its versions that have executions, and its newest; all that they name; and the
+  *    results its executions kept.
+  *  - A dataset, a model or a repository: what came of it alone. The versions that name it, of the
+  *    workflows the caller may read: those that have executions, and each workflow's newest; and
+  *    of the results their executions kept, the ones of an operator that names it or of one its
+  *    data flowed into. What else those versions name is on their workflow's lineage. A dataset's
+  *    or a model's newest version is on it as well.
   *  - Another kind: the resource alone.
   *
   * A workflow version on the graph comes with the newest [[MostExecutions]] of its executions,
-  * counting the others, their results, and all it names: so a version that reads a dataset shows
-  * what else it reads. A version saved on the way and never executed made nothing, and is not
+  * counting the others. A version saved on the way and never executed made nothing, and is not
   * there unless it is its workflow's newest.
   *
-  * An operator of a version is executed when an execution of it on the graph kept a result, computed
-  * or reused (a row of `operator_port_executions` with its row count), of the operator or of one its
-  * data flowed into, by the links of the workflow's current content between operators that are
-  * not disabled. An execution keeps the results of the operators nothing follows, of those whose
-  * results are viewed and of those it reuses, and lets go of an older execution's result once a
-  * newer one by the same user keeps the same port: an operator whose data reached none of those is
-  * not marked.
+  * What an operator's data flowed into is told by the links of the workflow's current content
+  * between operators that are not disabled. An operator of a version is executed when an execution
+  * of it on the graph kept a result, computed or reused (a row of `operator_port_executions` with
+  * its row count), of the operator or of one its data flowed into. An execution keeps the results
+  * of the operators nothing follows, of those whose results are viewed and of those it reuses, and
+  * lets go of an older execution's result once a newer one by the same user keeps the same port: an
+  * operator whose data reached none of those is not marked, and an execution may be on the graph
+  * with no result.
   *
   * A source the caller may not read stays where a version they may read names it, without its
   * name, its versions' names or who made them. A unit is shown only to whoever may see it
@@ -186,27 +189,22 @@ object Lineages {
       case _ => Seq.empty
     }).sortBy(version => (-version.creationTime.getTime, -version.vid))
 
-    val (runs, counts) = executionsOf(ctx, shown)
-    val versionOfRun = runs.map(run => run.eid -> run.version).toMap
-    val kept = resultsOf(ctx, runs.map(_.eid))
     val flows = flowsOf(ctx, shown.map(_.wid).distinct)
     def operatorOf(version: FlowVersion, operatorId: String): Option[Operator] =
       flows.get(version.wid).flatMap(_.operators.get(operatorId))
-    // What each version's executions on the graph executed: the operators whose results they
-    // kept, and those whose data flowed into one.
-    val keptOf = kept
-      .flatMap(result => versionOfRun.get(result.eid).map(_.vid -> result.operatorId))
-      .groupMap(_._1)(_._2)
-    val executed: Map[Int, Set[String]] = shown.map { version =>
-      val ofVersion = keptOf.getOrElse(version.vid, Seq.empty).toSet
-      version.vid -> flows.get(version.wid).fold(ofVersion)(_.upstreamOf(ofVersion))
-    }.toMap
     def operatorName(version: FlowVersion, operatorId: String): String =
       operatorOf(version, operatorId).map(_.name).getOrElse(operatorId)
+    def upstreamOf(version: FlowVersion, operatorIds: Set[String]): Set[String] =
+      flows.get(version.wid).fold(operatorIds)(_.upstreamOf(operatorIds))
+
+    // A workflow's graph has all that its versions name and all that its executions kept; another
+    // resource's has, of those, only what names the resource and what came of it.
+    val ofWorkflow = subject.getKind == ResourceKindEnum.WORKFLOW
 
     // What each version names, by the operators in the order its workflow has them now.
     val rows = WorkflowLineage
       .rowsOf(ctx, shown.map(version => Int.box(version.vid)))
+      .filter(row => ofWorkflow || row.rid == rid)
       .groupBy(_.vid)
     def namedBy(version: FlowVersion): Seq[WorkflowLineage.Row] =
       rows
@@ -214,6 +212,23 @@ object Lineages {
         .sortBy(row =>
           (operatorOf(version, row.operatorId).fold(Int.MaxValue)(_.position), row.operatorId)
         )
+
+    val (runs, counts) = executionsOf(ctx, shown)
+    // The results on the graph, by the execution that kept them.
+    val allKept = resultsOf(ctx, runs.map(_.eid)).groupBy(_.eid).withDefaultValue(Seq.empty)
+    val keptBy = runs.map { run =>
+      val naming = namedBy(run.version).map(_.operatorId).toSet
+      def cameOfSubject(result: Kept): Boolean =
+        upstreamOf(run.version, Set(result.operatorId)).exists(naming)
+      run.eid -> allKept(run.eid).filter(result => ofWorkflow || cameOfSubject(result))
+    }.toMap
+    // What each version's executions on the graph executed: the operators whose results they
+    // kept, and those whose data flowed into one.
+    val executed = runs.groupBy(_.version).map {
+      case (version, ofVersion) =>
+        val kept = ofVersion.flatMap(run => keptBy(run.eid)).map(_.operatorId).toSet
+        version.vid -> upstreamOf(version, kept)
+    }
 
     // What else is on the graph, with what the caller may do with each, read at once: the
     // workflows, the sources and the units.
@@ -322,9 +337,8 @@ object Lineages {
       .map(resourceOf)
 
     val units = unitsOf(ctx, runs.flatMap(_.cuid).distinct.filter(cuid => readable(cuid)))
-    val keptBy = kept.groupBy(_.eid)
     val executions = runs.map { run =>
-      val results = keptBy.getOrElse(run.eid, Seq.empty)
+      val results = keptBy(run.eid)
       new LineageExecution()
         .eid(run.eid)
         .workflow(run.version.wid)
@@ -339,7 +353,7 @@ object Lineages {
         .unit(run.cuid.flatMap(units.get).orNull)
     }
     val results = runs.flatMap(run =>
-      keptBy.getOrElse(run.eid, Seq.empty).map { result =>
+      keptBy(run.eid).map { result =>
         new LineageResult()
           .eid(result.eid)
           .operatorId(result.operatorId)

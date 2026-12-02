@@ -14,7 +14,7 @@ import java.util.Map;
 public interface LineageApi {
 
     /**
-     * The lineage of a resource. For a workflow: its executed versions and its newest, what each reads and was made from, their executions and results. For a dataset, a model or a repository: the workflow versions that read it or were made from it, with their executions, their results and what else they read.
+     * The lineage of a resource. For a workflow: its executed versions and its newest, what each reads and was made from, their executions and results. For a dataset, a model or a repository, only what came of it: the workflow versions that read it or were made from it, their executions, and the results of the operators that use it and of those after them.
      *
      * <p>{@code GET /v1/resources/{rid}/lineage}, which asks {@code read} of the caller.
      *

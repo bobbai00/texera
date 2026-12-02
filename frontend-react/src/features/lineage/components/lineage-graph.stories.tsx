@@ -49,9 +49,9 @@ export const OfAWorkflow: Story = {
   args: { className: "flex-1" },
 };
 
-/** The same graph on its dataset's page: the dataset is the one it is about. */
+/** On a dataset's page: what came of the dataset alone, and not what else the workflow reads. */
 export const OfADataset: Story = {
-  args: { lineage: repositoryLineage(lineageIds.spots), className: "flex-1" },
+  args: { lineage: repositoryLineage(lineageIds.regions), className: "flex-1" },
 };
 
 /** Zoomed out: the resources alone, and what the newest execution kept. */

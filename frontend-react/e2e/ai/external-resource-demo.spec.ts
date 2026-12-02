@@ -241,15 +241,14 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     await expect(graph.getByLabel(/^Execution .*: Completed, version \d+$/).first()).toBeVisible();
     await expect(graph.locator("[data-lineage-arrow=madeFrom]").first()).toBeAttached();
     // From the dataset's side, the same workflow read it: its box, by the link to its page, as another workflow may have
-    // its name.
+    // its name. Of what the workflow came from, only the dataset is there.
     await graph.getByLabel(`Dataset ${spots}`, { exact: true }).getByRole("link", { name: spots }).click();
     await page.getByRole("link", { name: "Lineage" }).click();
-    await expect(
-      page
-        .getByRole("figure", { name: "Lineage graph" })
-        .locator(`[data-lineage-box] a[href$="/workflows/${workflow.wid}"]`)
-        .first()
-    ).toBeVisible({ timeout: 30_000 });
+    const ofSpots = page.getByRole("figure", { name: "Lineage graph" });
+    await expect(ofSpots.locator(`[data-lineage-box] a[href$="/workflows/${workflow.wid}"]`).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(ofSpots.getByLabel(/^(Dataset|Model|Repository) /)).toHaveCount(1);
   } finally {
     await context.close();
     // The chat he started, the workflow it made, and the external resource it added, and nothing else of his.
