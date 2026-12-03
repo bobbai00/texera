@@ -56,8 +56,9 @@ test("an execution is shared: whoever has the workflow open watches it, and whoe
   await expect(secondEditor.executionState).toHaveText("Completed");
   await expect(secondEditor.operator("Limit")).toContainText(/Completed[\d,]+ → 2 rows/);
 
-  // An execution started in the second browser is the first one's too.
+  // An execution started in the second browser is the first one's too. Nothing changed, so it may reuse the rows the
+  // first one kept: then the limit takes none and puts out the two it kept.
   await secondEditor.execute();
   await expect(editor.executionState).toHaveText("Completed");
-  await expect(editor.operator("Limit")).toContainText(/Completed[\d,]+ → 2 rows/);
+  await expect(editor.operator("Limit")).toContainText(/Completed(?:[\d,]+ → )?2 rows/);
 });
