@@ -70,6 +70,7 @@ const proxy: Record<string, string | ProxyOptions> =
         "/api/computing-unit": "http://localhost:8888",
         "/api/cu-image": "http://localhost:8888",
         "/api/config": "http://localhost:9094",
+        "/api/results": "http://localhost:9102",
         // The Resource Catalog Service, which serves the unified resource API, and the Texera MCP Server, whose
         // endpoint is /mcp. Each takes whole path segments, as the gateway routes them, so /api/v10 and /api/mcpx stay
         // the Dashboard service's. Both stand before that service's /api, which would otherwise take them.

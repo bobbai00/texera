@@ -178,8 +178,7 @@ an execution, or may use the unit it ran on, reads its results. An execution kee
 deployment keeps them, a day by default, and until its unit executes the workflow again: after that the cards still
 say what each operator did, and the panel says that none of its results is kept. A unit tells a socket that opens
 the state of no execution first, and what it holds a second or more later, ending with its cluster's status: the
-page waits for that before it takes the unit to hold none. With `TEXERA_LOCAL_DEV=1` there is no result service to
-ask, so no recorded execution is shown.
+page waits for that before it takes the unit to hold none.
 
 ## Editing Together
 

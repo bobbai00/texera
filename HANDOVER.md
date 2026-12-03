@@ -656,8 +656,7 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    9. The last execution on reopening ([its section](#the-last-execution-when-a-workflow-is-opened-later)) shows
       the user's own. Someone who opens a workflow that only others have executed sees no execution on its cards,
       though its Executions view lists them all: the result service gives an execution's results to whoever started
-      it or may use its unit. The dev server with `TEXERA_LOCAL_DEV=1` shows none either, as `bin/local-dev.sh`
-      routes no result service. No review of this change has run.
+      it or may use its unit. No review of this change has run.
 6. Left out by design until a later stage: "Read from" for rows reused from an earlier execution, the columns a model
    reads and adds (no such metadata before the catalog), and the size of text when the canvas is zoomed out.
 7. Engine branch: Merge each of its new commits into this branch. While it has work in progress, leave its paths
