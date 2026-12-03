@@ -26,7 +26,9 @@ Branch `t20/catalog` (December 1, 2026, on the fork `bobbai00/texera`) builds on
 one access rule, a Resource Catalog Service and a Texera MCP Server generated from one contract, chats stored and
 shared as resources, the agent on native messages and skills, and a result cache. See
 [Unified Resources, Shared Chats And The Result Cache](#unified-resources-shared-chats-and-the-result-cache); `git log
-e7faefd22..t20/catalog` lists its commits.
+--first-parent e7faefd22..t20/catalog` lists its commits. Unlike `feat/texera-2-0`, it takes apache main directly:
+main at `93d2f1e27` was merged on December 3, 2026 (`9de171877`), whose message says what of main was taken and what
+the branch kept.
 
 ## What This Branch Is
 
