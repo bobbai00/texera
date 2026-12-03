@@ -19,7 +19,7 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { TexeraAgent } from "./texera-agent";
-import { AgentState, INITIAL_STEP_ID, type ReActStep } from "../types/agent";
+import { AgentState, CHAT_MAX_STEPS, INITIAL_STEP_ID, type ReActStep } from "../types/agent";
 import { MockLanguageModelV4 } from "ai/test";
 import { WorkflowSystemMetadata } from "./util/workflow-system-metadata";
 import { OperatorState, type OperatorExecutionSummary, type Tuple } from "../types/execution";
@@ -320,7 +320,15 @@ describe("TexeraAgent", () => {
       expect(agent.getAncestorPath()).toEqual([INITIAL_STEP_ID]);
     });
 
-    test("stop moves the agent into the stopping state", () => {
+    test("stop on an idle agent is a no-op", () => {
+      agent.stop();
+
+      expect(agent.getState()).toBe(AgentState.AVAILABLE);
+    });
+
+    test("stop moves a generating agent into the stopping state", () => {
+      (agent as any).state = AgentState.GENERATING;
+
       agent.stop();
 
       expect(agent.getState()).toBe(AgentState.STOPPING);
@@ -982,7 +990,7 @@ describe("sendMessage", () => {
       return new MockLanguageModelV4({
         doGenerate: async () => {
           n++;
-          if (n > 20) throw new Error("runaway");
+          if (n > 50) throw new Error("runaway");
           options.onCall?.(n);
           const callsTool = n <= toolCalls;
           return {
@@ -1028,6 +1036,28 @@ describe("sendMessage", () => {
       expect(res.stopped).toBe(false);
       expect(res.error).toBeUndefined();
       expect(agent.getState()).toBe(AgentState.AVAILABLE);
+    });
+
+    test("stops a looping model at the default step limit", async () => {
+      // Nothing sets maxSteps here, so the default is all that bounds a model that never stops
+      // calling tools.
+      const model = toolCallingModel(Infinity);
+      const agent = makeAgentWith(model);
+      expect(agent.getSettings().maxSteps).toBe(25);
+      await agent.sendMessage("go");
+      expect(model.doGenerateCalls).toHaveLength(25);
+      expect(agent.getAllSteps().at(-1)?.content).toBe(notice("25 steps"));
+    });
+
+    test("a chat's agent keeps the higher limit a whole task takes", () => {
+      const agent = new TexeraAgent({
+        model: textModel("x"),
+        modelType: "test-model",
+        agentId: "chat-1",
+        conversational: true,
+      });
+      liveAgents.push(agent);
+      expect(agent.getSettings().maxSteps).toBe(CHAT_MAX_STEPS);
     });
 
     test("adds nothing when the model answers on the last allowed step", async () => {
@@ -1193,14 +1223,34 @@ describe("sendMessage", () => {
       );
       await agent.sendMessage("pivot the data");
       const [lookedUp, added] = agent.getAllSteps().slice(1, 3);
-      expect(lookedUp.toolResults?.[0]).toMatchObject({ isError: true });
-      expect(String(lookedUp.toolResults?.[0]?.output)).toContain(
-        "No such operator types: Pivot. list_operator_types names the types that exist."
-      );
+      // Both answer in the same shape, as every tool does.
+      expect(lookedUp.toolResults?.[0]).toMatchObject({
+        isError: true,
+        output: "[ERROR] No such operator types: Pivot. list_operator_types names the types that exist.",
+      });
+      expect(added.toolResults?.[0]?.isError).toBe(true);
       expect(String(added.toolResults?.[0]?.output)).toStartWith(
         '[ERROR] Unknown operator type: "Pivot". list_operator_types names the types that exist.'
       );
       expect(agent.getWorkflowState().getAllOperators()).toEqual([]);
+    });
+
+    test("a lookup of more than 20 types is refused with a hint to ask again", async () => {
+      const model = scriptedModel([
+        { call: "get_operator_schema", input: { operatorTypes: Array.from({ length: 21 }, () => "Split") } },
+        "done",
+      ]);
+      const agent = makeAgentWith(model);
+      await agent.sendMessage("look up everything");
+      const lookedUp = agent.getAllSteps()[1];
+      expect(lookedUp.toolResults?.[0]?.isError).toBe(true);
+      expect(String(lookedUp.toolResults?.[0]?.output)).toContain(
+        "Ask for at most 20 operator types in one call, then call again for the rest."
+      );
+      // The model reads the hint in the next call, and no schema came back.
+      const nextPrompt = JSON.stringify(promptOf((model as any).doGenerateCalls[1]));
+      expect(nextPrompt).toContain("Ask for at most 20 operator types in one call, then call again for the rest.");
+      expect(nextPrompt).not.toContain("Split data to two different ports");
     });
   });
 
@@ -1660,6 +1710,51 @@ describe("sendMessage", () => {
     release();
     await p;
     expect(observed).toEqual([AgentState.GENERATING]);
+    expect(agent.getState()).toBe(AgentState.AVAILABLE);
+  });
+
+  test("a second sendMessage while one is in flight is rejected, not interleaved (#8711)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(r => (release = r));
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        await gate;
+        return {
+          content: [{ type: "text", text: "x" }],
+          finishReason: finish("stop"),
+          usage: usage(1, 1),
+          warnings: [],
+        } as any;
+      },
+    });
+    const agent = makeAgentWith(model);
+    const first = agent.sendMessage("first");
+
+    expect(agent.getState()).toBe(AgentState.GENERATING);
+    await expect(agent.sendMessage("second")).rejects.toThrow("busy");
+
+    release();
+    await first;
+    expect(agent.getState()).toBe(AgentState.AVAILABLE);
+  });
+
+  test("a stop while idle does not wedge the next sendMessage", async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () =>
+        ({
+          content: [{ type: "text", text: "x" }],
+          finishReason: finish("stop"),
+          usage: usage(1, 1),
+          warnings: [],
+        }) as any,
+    });
+    const agent = makeAgentWith(model);
+
+    agent.stop();
+    expect(agent.getState()).toBe(AgentState.AVAILABLE);
+
+    const res = await agent.sendMessage("after idle stop");
+    expect(res.error).toBeUndefined();
     expect(agent.getState()).toBe(AgentState.AVAILABLE);
   });
 });

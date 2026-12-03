@@ -1,4 +1,4 @@
-/**
+/*
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
  * distributed with this work for additional information
@@ -16,3 +16,23 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+
+package org.apache.texera.web.resource.dashboard
+
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
+import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.jooq.DSLContext
+
+import java.util.UUID
+
+/** Creates the accounts used by warehouse endpoint and workflow selection tests. */
+private[web] object WarehouseAccountFixture {
+  def seed(context: DSLContext, name: String, avatar: Option[String] = None): User = {
+    val user = new User
+    user.setName(name)
+    user.setEmail(s"user_${UUID.randomUUID()}@example.com")
+    avatar.foreach(user.setAvatar)
+    new UserDao(context.configuration()).insert(user)
+    user
+  }
+}

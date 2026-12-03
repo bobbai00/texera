@@ -20,7 +20,7 @@
 package org.apache.texera.web.resource.dashboard.hub
 
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
@@ -30,10 +30,6 @@ import org.apache.texera.resource.ResourceAccess.Reached
 import org.apache.texera.web.resource.dashboard.VersionedResourceTables
 import org.apache.texera.web.resource.dashboard.hub.HubResource._
 import org.scalamock.scalatest.MockFactory
-import org.scalatest.BeforeAndAfterAll
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import java.sql.Timestamp
 import java.util.UUID
@@ -41,13 +37,7 @@ import javax.servlet.http.HttpServletRequest
 import javax.ws.rs.BadRequestException
 import scala.jdk.CollectionConverters._
 
-class HubResourceSpec
-    extends AnyFlatSpec
-    with Matchers
-    with MockFactory
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach
-    with MockTexeraDB {
+class HubResourceSpec extends DatabaseFlatSpec() with MockFactory {
 
   // MockTexeraDB gives this suite its own UUID-named database, so fixed ids are
   // safe and keep failures reproducible.
@@ -346,8 +336,7 @@ class HubResourceSpec
       )
       .toSeq
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
+  override protected def onBeforeAll(): Unit = {
     userDao = new UserDao(getDSLContext.configuration())
 
     userDao.insert(makeUser(ownerUid, "hub_owner"))
@@ -372,10 +361,8 @@ class HubResourceSpec
     )
   }
 
-  override protected def afterAll(): Unit = closeConnectionPool()
-
   // Reset the per-entity hub rows so every test starts from a clean slate.
-  override protected def beforeEach(): Unit = {
+  override protected def cleanup(): Unit = {
     val ctx = getDSLContext
     ctx.deleteFrom(WORKFLOW_USER_LIKES).where(WORKFLOW_USER_LIKES.WID.eq(wid)).execute()
     ctx.deleteFrom(WORKFLOW_USER_CLONES).where(WORKFLOW_USER_CLONES.WID.eq(wid)).execute()
@@ -1457,11 +1444,28 @@ class HubResourceSpec
       List("WRITE")
   }
 
-  // Every resolved id hits LakeFS, so an empty list is the only input testable without one.
+  // Every resolved id is sized through LakeFS, and a resource whose repository LakeFS cannot size
+  // is dropped. Connection-refused and 404 both surface as an ApiException, so the second case
+  // behaves the same whether or not a LakeFS answers here.
   "fetchDashboardVersionedResourcesByIds" should "return an empty list for an empty id list" in {
     fetchDashboardVersionedResourcesByIds(
       VersionedResourceTables.DatasetTables,
       Seq.empty,
+      Integer.valueOf(ownerUid)
+    ) shouldBe empty
+  }
+
+  it should "drop a resource whose LakeFS repository cannot be sized" in {
+    val did = seedDataset(820870, "ds_unsized")
+    getDSLContext
+      .update(DATASET)
+      .set(DATASET.REPOSITORY_NAME, "hub-spec-unsized-820870")
+      .where(DATASET.DID.eq(did))
+      .execute()
+
+    fetchDashboardVersionedResourcesByIds(
+      VersionedResourceTables.DatasetTables,
+      Seq(did),
       Integer.valueOf(ownerUid)
     ) shouldBe empty
   }

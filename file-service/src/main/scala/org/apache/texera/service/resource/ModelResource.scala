@@ -473,19 +473,23 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
 
   /**
     * The models the access rule lists for the user: theirs, shared with them, and made in a
-    * conversation shared with them. A public model is not among them for being public: the hub
-    * lists those, and `getPublicModel` reads one.
+    * conversation shared with them; with `includePublic`, every public model too.
+    *
+    * Your Work lists the first ones only: the hub lists the public ones, and `getPublicModel`
+    * reads one. A picker choosing a model to read, such as a UDF's `Resource.MODEL` parameter,
+    * passes `includePublic=true`, as `/dataset/list` does always.
     */
   @GET
   @RolesAllowed(Array("REGULAR", "ADMIN"))
   @Path("/list")
   def listModels(
-      @Auth user: SessionUser
+      @Auth user: SessionUser,
+      @QueryParam("includePublic") @DefaultValue("false") includePublic: Boolean = false
   ): List[DashboardModel] = {
     val uid = user.getUid
     withTransaction(context)(ctx => {
       ResourceSharing
-        .reached(ctx, Models, uid, withPublic = false)
+        .reached(ctx, Models, uid, withPublic = includePublic)
         .map { reached =>
           val model = Models.entryIn(reached.row)
           DashboardModel(

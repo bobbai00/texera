@@ -317,6 +317,7 @@ object ComputingUnitManagingResource {
   // TODO: use AmberConfig here; it is only accessible in workflow-executing-service
   private val optionalComputingUnitEnvNames: Seq[String] = Seq(
     EnvironmentalVariable.ENV_MAX_WORKFLOW_WEBSOCKET_REQUEST_PAYLOAD_SIZE_KB,
+    EnvironmentalVariable.ENV_WEB_SERVER_WORKFLOW_STATE_CLEANUP_IN_SECONDS,
     EnvironmentalVariable.ENV_INPUT_LINKS_ALLOWED_ENDPOINTS,
     EnvironmentalVariable.ENV_PYTHON_ENVIRONMENTS_ROOT,
     EnvironmentalVariable.ENV_PYTHON_ENVIRONMENTS_INSTALL_TIMEOUT_MINUTES,

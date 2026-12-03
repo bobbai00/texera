@@ -18,8 +18,8 @@
 # The gateway's routes to the services this folder adds, as bin/single-node/envoy.yaml and the test
 # stack's front have them. A longer path outranks the chart's /api and / catch-alls, which stay as they
 # are.
-{{- if or .Values.resultService.enabled .Values.resourceCatalogService.enabled .Values.mcpService.enabled
-  .Values.sharedEditingService.enabled .Values.reactFrontend.enabled }}
+{{- if or .Values.resourceCatalogService.enabled .Values.mcpService.enabled .Values.sharedEditingService.enabled
+  .Values.reactFrontend.enabled }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -33,15 +33,6 @@ spec:
     - {{ .Values.gatewayConfig.hostname }}
   {{- end }}
   rules:
-    {{- if .Values.resultService.enabled }}
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /api/results
-      backendRefs:
-        - name: result-service-svc
-          port: 9102
-    {{- end }}
     {{- if .Values.resourceCatalogService.enabled }}
     # The unified resource API, which the chart's /api would otherwise hand to the Dashboard Service.
     - matches:

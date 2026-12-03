@@ -40,7 +40,7 @@ import org.apache.texera.amber.core.virtualidentity.{
 import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity}
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
@@ -50,8 +50,6 @@ import org.apache.texera.web.service.execution.{
   ExecutionExpiry,
   RecordingCatalogAccess
 }
-import org.scalatest.BeforeAndAfterAll
-import org.scalatest.flatspec.AnyFlatSpec
 
 import java.net.URI
 import java.sql.Timestamp
@@ -60,7 +58,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import scala.jdk.CollectionConverters._
 import javax.ws.rs.WebApplicationException
 
-class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexeraDB {
+class UserQuotaResourceSpec extends DatabaseFlatSpec(cleanupBeforeEach = false) {
 
   private val testUid = 4000 + scala.util.Random.nextInt(1000)
   private val testWid = 5000 + scala.util.Random.nextInt(1000)
@@ -92,14 +90,10 @@ class UserQuotaResourceSpec extends AnyFlatSpec with BeforeAndAfterAll with Mock
   )
   private val resource = new UserQuotaResource(expiry)
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
-
+  override protected def onBeforeAll(): Unit = {
     userDao = new UserDao(getDSLContext.configuration())
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
   }
-
-  override protected def afterAll(): Unit = shutdownDB()
 
   // Each test starts from a clean slate for the ids under test, then seeds
   // only what it needs, so tests are order-independent.

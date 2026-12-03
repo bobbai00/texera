@@ -20,14 +20,11 @@
 package org.apache.texera.web.resource.dashboard.user.workflow
 
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.{User, Workflow}
 import org.jooq.exception.DataAccessException
-import org.scalatest.BeforeAndAfterAll
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import java.time.OffsetDateTime
 import javax.ws.rs.BadRequestException
@@ -41,11 +38,7 @@ import javax.ws.rs.BadRequestException
   * the service that writes both leaves no private workflow with one. And the two endpoints that
   * take a whole workflow from the request body cannot seed one.
   */
-class PublishedCopySchemaSpec
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll
-    with MockTexeraDB {
+class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false) {
 
   private var workflowDao: WorkflowDao = _
   private var userDao: UserDao = _
@@ -62,14 +55,11 @@ class PublishedCopySchemaSpec
     user
   }
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
+  override protected def onBeforeAll(): Unit = {
     workflowDao = new WorkflowDao(getDSLContext.configuration())
     userDao = new UserDao(getDSLContext.configuration())
     userDao.insert(owner)
   }
-
-  override protected def afterAll(): Unit = shutdownDB()
 
   /** A workflow as a request describes it to the resource layer, with nothing frozen on it. */
   private def newWorkflow(name: String, isPublic: Boolean): WorkflowEntry =

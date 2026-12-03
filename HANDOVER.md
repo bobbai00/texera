@@ -462,11 +462,12 @@ Until November 30, 2026, only the Docker Compose test stack ran everything of th
 Kubernetes too, and one deployment is up on AWS.
 
 1. The layer: `bin/texera-2-0/k8s` adds to the chart in `bin/k8s` what it lacked: the React app, its shared
-   editing service, the result service, the Resource Catalog Service, the Texera MCP Server, the Bio MCP
-   service, their routes, and the addresses the agent service needs. Its templates are written as the
-   chart's own and laid over it at install time (`install.sh`), since `bin/k8s` is the engine branch's to
-   change (item 7 of What Is Left). The chart has two small changes of its own: `agentService.extraEnv` and
-   `gatewayConfig.infrastructure`. Its README says the rest.
+   editing service, the Resource Catalog Service, the Texera MCP Server, the Bio MCP service, their routes,
+   and the addresses the agent service needs. Its templates are written as the chart's own and laid over it
+   at install time (`install.sh`), since `bin/k8s` is the engine branch's to change (item 7 of What Is
+   Left). The result service is the chart's own. The chart has three small changes of its own:
+   `agentService.extraEnv`, `gatewayConfig.infrastructure`, and the catalog token's audience for the result
+   service. Its README says the rest.
 2. A local cluster: `bin/texera-2-0/k8s/local/up.sh <registry>/<tag>` makes a kind cluster and installs
    there. With `E2E_UNIT=kubernetes` the end-to-end tests execute on units that are pods: 34 passed, and
    both of the demo's tests (`--project=demo --no-deps`), on Haiku 5.5. The notebook migration tool is off

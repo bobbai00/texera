@@ -42,7 +42,7 @@ import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity, 
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.util.ArrowUtils
 import org.apache.texera.auth.{JwtAuth, SessionUser}
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{USER_WAREHOUSE, WORKFLOW_EXECUTIONS}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserWarehouseFlavorEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
@@ -51,9 +51,7 @@ import org.apache.texera.web.model.http.request.result.{OperatorExportInfo, Resu
 import org.apache.texera.web.model.http.response.result.ResultExportResponse
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowExecutionsResource
 import org.apache.texera.web.service.execution.{KeptResults, ResultToKeep}
-import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach, PrivateMethodTester}
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
+import org.scalatest.PrivateMethodTester
 
 import java.io.{
   ByteArrayInputStream,
@@ -105,12 +103,8 @@ import scala.collection.mutable.ArrayBuffer
   * token but the caller's own, which is what the file service authorizes.
   */
 class ResultExportServiceSpec
-    extends AnyFlatSpec
-    with Matchers
-    with PrivateMethodTester
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach
-    with MockTexeraDB {
+    extends DatabaseFlatSpec(cleanupBeforeEach = false, cleanupAfterEach = true)
+    with PrivateMethodTester {
 
   private val service = new ResultExportService(WorkflowIdentity(1L), executionId = 0)
 
@@ -428,8 +422,7 @@ class ResultExportServiceSpec
     )
   }
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
+  override protected def onBeforeAll(): Unit = {
 
     testUser = new User
     testUser.setUid(testUserId)
@@ -461,14 +454,11 @@ class ResultExportServiceSpec
 
   // Executions are per-test state: several cases below distinguish "no such
   // execution" from "an execution that stored no result".
-  override protected def afterEach(): Unit = {
+  override protected def cleanup(): Unit =
     getDSLContext
       .deleteFrom(WORKFLOW_EXECUTIONS)
       .where(WORKFLOW_EXECUTIONS.VID.in(testVersion.getVid, otherVersion.getVid))
       .execute()
-  }
-
-  override protected def afterAll(): Unit = closeConnectionPool()
 
   /** The service under test, built for `execution` as an execution of the seeded workflow. */
   private def exportServiceOf(execution: WorkflowExecutions): ResultExportService =

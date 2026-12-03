@@ -574,11 +574,16 @@ class ComputingUnitManagingResourceSpec
 
   private val payloadSize = EnvironmentalVariable.ENV_MAX_WORKFLOW_WEBSOCKET_REQUEST_PAYLOAD_SIZE_KB
 
-  // Mirrors the private production list too: the payload size, where a unit may read input
-  // files from, its Python environments, how long its calls to the Iceberg REST catalog wait,
-  // and how often it commits an execution's record.
+  // Spelled out rather than taken from EnvironmentalVariable, so changing the name the constant
+  // holds (the one application.conf reads) fails here.
+  private val stateCleanup = "WEB_SERVER_WORKFLOW_STATE_CLEANUP_IN_SECONDS"
+
+  // Mirrors the private production list too: the payload size, how long a unit keeps a
+  // workflow's state, where a unit may read input files from, its Python environments, how long
+  // its calls to the Iceberg REST catalog wait, and how often it commits an execution's record.
   private val optionalEnvNames = Seq(
     payloadSize,
+    stateCleanup,
     EnvironmentalVariable.ENV_INPUT_LINKS_ALLOWED_ENDPOINTS,
     EnvironmentalVariable.ENV_PYTHON_ENVIRONMENTS_ROOT,
     EnvironmentalVariable.ENV_PYTHON_ENVIRONMENTS_INSTALL_TIMEOUT_MINUTES,

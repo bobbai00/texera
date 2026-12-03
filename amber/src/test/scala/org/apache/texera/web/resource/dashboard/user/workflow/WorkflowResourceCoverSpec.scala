@@ -20,24 +20,16 @@
 package org.apache.texera.web.resource.dashboard.user.workflow
 
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, USER}
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.CoverImageRequest
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
-import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
 import javax.ws.rs.{BadRequestException, ForbiddenException, NotFoundException}
 
-class WorkflowResourceCoverSpec
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach
-    with MockTexeraDB {
+class WorkflowResourceCoverSpec extends DatabaseFlatSpec(cleanupAfterEach = true) {
 
   private val ownerUid = 1000 + scala.util.Random.nextInt(1000)
   private val readerUid = 2000 + scala.util.Random.nextInt(1000)
@@ -53,21 +45,13 @@ class WorkflowResourceCoverSpec
   private var userDao: UserDao = _
   private var resource: WorkflowResource = _
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
-  }
-
-  override protected def afterAll(): Unit = shutdownDB()
-
-  override protected def beforeEach(): Unit = {
+  override protected def onBeforeEach(): Unit = {
     userDao = new UserDao(getDSLContext.configuration())
     resource = new WorkflowResource()
 
     owner = makeUser(ownerUid, "cover_owner")
     reader = makeUser(readerUid, "cover_reader")
     stranger = makeUser(strangerUid, "cover_stranger")
-
-    cleanupTestData()
 
     userDao.insert(owner)
     userDao.insert(reader)
@@ -84,8 +68,6 @@ class WorkflowResourceCoverSpec
     ResourceFixtures.share(getDSLContext, testWid, readerUid, PrivilegeEnum.READ)
   }
 
-  override protected def afterEach(): Unit = cleanupTestData()
-
   private def makeUser(uid: Int, name: String): User = {
     val user = new User
     user.setUid(uid)
@@ -96,7 +78,7 @@ class WorkflowResourceCoverSpec
 
   private def session(user: User): SessionUser = new SessionUser(user)
 
-  private def cleanupTestData(): Unit = {
+  override protected def cleanup(): Unit = {
     // The workflow's own row, its cover and its access list go with its resource row.
     getDSLContext
       .deleteFrom(RESOURCE)

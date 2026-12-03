@@ -15,36 +15,32 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# The result service: the results of executions, read without a computing unit. It finds an execution in
-# the database and reads its result tables through the catalog, which signs each read of the store, so it
-# is given no key to the store.
-{{- if .Values.resultService.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .Release.Name }}-result-service
+  name: {{ .Release.Name }}-{{ .Values.resultService.name }}
   namespace: {{ .Release.Namespace }}
   labels:
-    app: {{ .Release.Name }}-result-service
+    app: {{ .Release.Name }}-{{ .Values.resultService.name }}
 spec:
   replicas: {{ .Values.resultService.numOfPods }}
   selector:
     matchLabels:
-      app: {{ .Release.Name }}-result-service
+      app: {{ .Release.Name }}-{{ .Values.resultService.name }}
   template:
     metadata:
       labels:
-        app: {{ .Release.Name }}-result-service
+        app: {{ .Release.Name }}-{{ .Values.resultService.name }}
     spec:
       {{- if .Values.global.texeraMicroServiceRuntimeClass }}
       runtimeClassName: {{ .Values.global.texeraMicroServiceRuntimeClass | quote }}
       {{- end }}
       containers:
-        - name: result-service
+        - name: {{ .Values.resultService.name }}
           image: {{ .Values.texera.imageRegistry }}/{{ .Values.resultService.imageName }}:{{ .Values.texera.imageTag }}
           imagePullPolicy: {{ .Values.texeraImages.pullPolicy }}
           ports:
-            - containerPort: 9102
+            - containerPort: {{ .Values.resultService.service.port }}
           env:
             # TexeraDB Access
             - name: STORAGE_JDBC_URL
@@ -54,26 +50,31 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-postgresql
                   key: postgres-password
-            # Workflow Result (Lakekeeper REST catalog), as the Dashboard Service is told of it.
+            # Workflow Result (Lakekeeper REST catalog). Lakekeeper gives the reader the S3
+            # location and signs its S3 requests, so no S3 settings are needed here.
             - name: STORAGE_ICEBERG_CATALOG_TYPE
               value: rest
             - name: STORAGE_ICEBERG_CATALOG_REST_URI
               value: http://{{ .Release.Name }}-lakekeeper:{{ .Values.lakekeeper.catalog.service.externalPort }}/catalog
             - name: STORAGE_ICEBERG_CATALOG_REST_WAREHOUSE_NAME
               value: {{ .Values.lakekeeperInit.warehouse.name | quote }}
+            # The audience of the tokens it signs for the catalog: the one Lakekeeper accepts.
             - name: STORAGE_ICEBERG_CATALOG_REST_TOKEN_AUDIENCE
               value: {{ .Values.lakekeeper.auth.oauth2.audience | quote }}
-          {{- range .Values.texeraEnvVars }}
+            {{- range .Values.texeraEnvVars }}
             - name: {{ .name }}
               value: "{{ .value }}"
-          {{- end }}
-          {{- include "texera.observability.env" . | nindent 12 }}
+            {{- end }}
+            {{- include "texera.observability.env" . | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /api/healthcheck
+              port: {{ .Values.resultService.service.port }}
+            initialDelaySeconds: 30
+            periodSeconds: 10
           readinessProbe:
             httpGet:
               path: /api/healthcheck
-              port: 9102
-            initialDelaySeconds: 10
+              port: {{ .Values.resultService.service.port }}
+            initialDelaySeconds: 5
             periodSeconds: 5
----
-{{ include "texera.releaseService" (dict "release" .Release "name" "result-service" "serviceType" "ClusterIP" "port" 9102 "portName" "api-port") }}
-{{- end }}

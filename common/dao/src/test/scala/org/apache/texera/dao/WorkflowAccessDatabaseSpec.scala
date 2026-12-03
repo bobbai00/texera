@@ -22,18 +22,13 @@ package org.apache.texera.dao
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
 /**
   * A workflow with its owner, a user it is shared with at WRITE and one at READ, for the specs
   * of who may do what with a workflow.
   */
 abstract class WorkflowAccessDatabaseSpec(withTargetUser: Boolean)
-    extends AnyFlatSpec
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach
-    with MockTexeraDB {
+    extends DatabaseFlatSpec(cleanupAfterEach = true) {
 
   protected val ownerUid = 1000 + scala.util.Random.nextInt(1000)
   protected val userWithWriteUid = 2000 + scala.util.Random.nextInt(1000)
@@ -42,10 +37,6 @@ abstract class WorkflowAccessDatabaseSpec(withTargetUser: Boolean)
   protected val testWorkflowWid = 5000 + scala.util.Random.nextInt(1000)
   protected val newGranteeUid = 6000 + scala.util.Random.nextInt(1000)
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
-  }
-
   protected def newUser(uid: Int, name: String, email: String): User = {
     val user = new User
     user.setUid(uid)
@@ -53,6 +44,13 @@ abstract class WorkflowAccessDatabaseSpec(withTargetUser: Boolean)
     user.setEmail(email)
     user
   }
+
+  protected def newAccessUsers(): (User, User, User) =
+    (
+      newUser(ownerUid, "owner", "owner@test.com"),
+      newUser(userWithWriteUid, "user_with_write", "write@test.com"),
+      newUser(userWithReadUid, "user_with_read", "read@test.com")
+    )
 
   /** The workflow, owned by `ownerUid` and shared with the two grantees. Its users must exist. */
   protected def seedWorkflowWithOwnerAndGrantees(): Unit = {
@@ -67,11 +65,7 @@ abstract class WorkflowAccessDatabaseSpec(withTargetUser: Boolean)
     ResourceFixtures.share(getDSLContext, testWorkflowWid, userWithReadUid, PrivilegeEnum.READ)
   }
 
-  override protected def afterEach(): Unit = {
-    cleanupTestData()
-  }
-
-  protected def cleanupTestData(): Unit = {
+  override protected def cleanup(): Unit = {
     // The workflow's own row and its access list go with its resource row.
     getDSLContext
       .deleteFrom(RESOURCE)
@@ -84,9 +78,5 @@ abstract class WorkflowAccessDatabaseSpec(withTargetUser: Boolean)
       .deleteFrom(USER)
       .where(USER.UID.in(userIds.map(Int.box): _*))
       .execute()
-  }
-
-  override protected def afterAll(): Unit = {
-    closeConnectionPool()
   }
 }

@@ -34,7 +34,6 @@ from pyiceberg.table import Table
 from typing import Optional, Iterable
 from pyiceberg import types as iceberg_types
 
-import core
 import core.models
 from core.models import ArrowTableTupleProvider, Tuple
 from core.models.schema.attribute_type import AttributeType, TO_ARROW_MAPPING
@@ -310,13 +309,11 @@ def create_table(
         # deleted.
         catalog.purge_table(identifier)
 
-    table = catalog.create_table(
+    return catalog.create_table(
         identifier=identifier,
         schema=table_schema,
         partition_spec=UNPARTITIONED_PARTITION_SPEC,
     )
-
-    return table
 
 
 def load_table_metadata(

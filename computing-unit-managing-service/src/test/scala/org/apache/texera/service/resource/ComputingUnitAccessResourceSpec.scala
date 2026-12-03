@@ -22,15 +22,12 @@ package org.apache.texera.service.resource
 import jakarta.ws.rs.{BadRequestException, ForbiddenException, NotFoundException}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.config.ComputingUnitConfig
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.RESOURCE_ACCESS
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.resource.{AccessLevel, ComputingUnits}
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
-import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
 /**
   * Spec for [[ComputingUnitAccessResource]] with sharing ENABLED, backed by an embedded
@@ -44,12 +41,7 @@ import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
   * The sharing-DISABLED branch is covered separately by ComputingUnitAccessSharingDisabledSpec,
   * which forks without that env var (the flag is a load-time val).
   */
-class ComputingUnitAccessResourceSpec
-    extends AnyFlatSpec
-    with Matchers
-    with MockTexeraDB
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach {
+class ComputingUnitAccessResourceSpec extends DatabaseFlatSpec() {
 
   private val ownerUser: User = {
     val user = new User
@@ -101,10 +93,7 @@ class ComputingUnitAccessResourceSpec
 
   private def levelOf(uid: Integer): AccessLevel = ComputingUnits.levelOf(getDSLContext, cuid, uid)
 
-  override protected def beforeAll(): Unit = {
-    super.beforeAll()
-    initializeDBAndReplaceDSLContext()
-
+  override protected def onBeforeAll(): Unit = {
     val userDao = new UserDao(getDSLContext.configuration())
     userDao.insert(ownerUser)
     userDao.insert(granteeUser)
@@ -113,16 +102,9 @@ class ComputingUnitAccessResourceSpec
     cuid = ResourceFixtures.computingUnit(getDSLContext, ownerUser.getUid, "owned-unit")
   }
 
-  override protected def beforeEach(): Unit = {
-    super.beforeEach()
-    // every test starts with no explicit grants on the unit
+  // every test starts with no explicit grants on the unit
+  override protected def cleanup(): Unit =
     getDSLContext.deleteFrom(RESOURCE_ACCESS).execute()
-  }
-
-  override protected def afterAll(): Unit = {
-    try shutdownDB()
-    finally super.afterAll()
-  }
 
   "the test environment" should "have computing-unit sharing enabled" in {
     // guards against a silent misconfiguration that would make every case below

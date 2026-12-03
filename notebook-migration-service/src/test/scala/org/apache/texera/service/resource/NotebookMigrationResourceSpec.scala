@@ -22,7 +22,7 @@ package org.apache.texera.service.resource
 import jakarta.ws.rs.core.Response
 import org.apache.texera.auth.SessionUser
 import io.fabric8.kubernetes.client.KubernetesClientException
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.service.util.{
   JupyterEndpointResolver,
   JupyterEndpoints,
@@ -40,9 +40,6 @@ import org.apache.texera.dao.jooq.generated.tables.WorkflowVersion.WORKFLOW_VERS
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, UserJupyterDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.{User, UserJupyter}
 import org.jooq.JSONB
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
-import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
 import com.sun.net.httpserver.HttpServer
 
@@ -51,12 +48,7 @@ import java.net.InetSocketAddress
 import scala.jdk.CollectionConverters._
 import java.util.UUID
 
-class NotebookMigrationResourceSpec
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach
-    with MockTexeraDB {
+class NotebookMigrationResourceSpec extends DatabaseFlatSpec(cleanupAfterEach = true) {
 
   // Randomise the seeded wid so a parallel run of unrelated specs that happen
   // to seed the same id wouldn't collide on the embedded postgres.
@@ -79,14 +71,10 @@ class NotebookMigrationResourceSpec
   private val sampleMapping =
     """{"operator_to_cell":{},"cell_to_operator":{}}"""
 
-  override protected def beforeAll(): Unit = initializeDBAndReplaceDSLContext()
-  override protected def afterAll(): Unit = closeConnectionPool()
-
-  override protected def beforeEach(): Unit = {
+  override protected def onBeforeEach(): Unit = {
     val cfg = getDSLContext.configuration()
     userDao = new UserDao(cfg)
     lastContentsRequest = None
-    cleanup()
 
     // The workflow is a third user's, so the two under test hold only what it is shared at.
     ResourceFixtures.workflow(
@@ -106,8 +94,6 @@ class NotebookMigrationResourceSpec
     insertAccess(readerUid, PrivilegeEnum.READ)
   }
 
-  override protected def afterEach(): Unit = cleanup()
-
   private def insertUser(name: String, email: String): Integer = {
     val user = new User
     user.setName(name)
@@ -120,7 +106,7 @@ class NotebookMigrationResourceSpec
   private def insertAccess(uid: Integer, privilege: PrivilegeEnum): Unit =
     ResourceFixtures.share(getDSLContext, testWid, uid, privilege)
 
-  private def cleanup(): Unit = {
+  override protected def cleanup(): Unit = {
     // Delete children before parents. The workflow's access list and notebook go with its
     // resource row, but explicit deletes keep state observable across tests and avoid
     // depending on cascade ordering.

@@ -16,10 +16,10 @@
 # under the License.
 
 # What Texera 2.0 adds to the chart in bin/k8s, which install.sh lays over it: the React app, the shared
-# editing service its editor works in, the result service, the Resource Catalog Service, the Texera MCP
-# Server, and the Bio MCP service whose tools the agent has too. The templates beside this file read the
-# chart's own values too (texera.imageRegistry, texera.imageTag, texeraImages.pullPolicy, texeraEnvVars),
-# so one registry and one tag name every image.
+# editing service its editor works in, the Resource Catalog Service, the Texera MCP Server, and the Bio
+# MCP service whose tools the agent has too. The templates beside this file read the chart's own values
+# too (texera.imageRegistry, texera.imageTag, texeraImages.pullPolicy, texeraEnvVars), so one registry
+# and one tag name every image.
 
 # The React app, served at /alpha/ (frontend-react/Dockerfile). With atRoot, the address itself (/) sends people
 # there; the Angular app keeps its own paths. Off, / is the Angular app's, as the chart has it.
@@ -37,12 +37,6 @@ reactFrontend:
 sharedEditingService:
   enabled: true
   imageName: texera-shared-editing-service
-
-# Serves the results of executions without a computing unit (result-service/).
-resultService:
-  enabled: true
-  numOfPods: 1
-  imageName: texera-result-service
 
 # Answers the unified resource API, /api/v1 (resource-catalog-service/): what every kind of resource
 # shares, and conversations. It keeps them in the chart's Postgres.

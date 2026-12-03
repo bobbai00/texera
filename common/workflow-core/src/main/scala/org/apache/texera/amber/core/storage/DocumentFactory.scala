@@ -368,7 +368,7 @@ object DocumentFactory {
         val table = IcebergUtil
           .loadTableMetadata(location.catalog, location.namespace, location.storageKey)
           .getOrElse(
-            throw new DocumentNotFoundException("No storage is found for the given URI")
+            throw new DocumentNotFoundException(s"No storage is found for the given URI: $uri")
           )
 
         val amberSchema = IcebergUtil.fromIcebergSchema(table.schema())

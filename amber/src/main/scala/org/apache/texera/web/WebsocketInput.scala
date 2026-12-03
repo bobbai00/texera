@@ -53,7 +53,7 @@ class WebsocketInput {
           } catch {
             case throwable: Throwable => asked.failures += throwable
           }
-        case other =>
+        case _ =>
         // skip this one because it doesn't match the type we want
       }
     })

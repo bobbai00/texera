@@ -19,15 +19,12 @@
 
 package org.apache.texera.web.resource.dashboard.admin.user
 
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ProviderTypeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions}
 import org.apache.texera.web.service.execution.{ExecutionExpiry, RecordingCatalogAccess}
-import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import java.sql.Timestamp
 import java.util.UUID
@@ -36,11 +33,7 @@ import javax.ws.rs.{BadRequestException, WebApplicationException}
 import scala.jdk.CollectionConverters._
 
 class AdminUserResourceSpec
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach
-    with MockTexeraDB {
+    extends DatabaseFlatSpec(cleanupBeforeEach = false, cleanupAfterEach = true) {
 
   private val primaryUid = 90000 + scala.util.Random.nextInt(5000)
   private val secondaryUid = primaryUid + 1
@@ -61,16 +54,13 @@ class AdminUserResourceSpec
     )
   )
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
+  override protected def onBeforeAll(): Unit = {
     userDao = new UserDao(getDSLContext.configuration())
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
   }
 
-  override protected def afterAll(): Unit = closeConnectionPool()
-
   // Wipe everything this spec seeds, children before parents, after each test.
-  private def cleanup(): Unit = {
+  override protected def cleanup(): Unit = {
     getDSLContext
       .deleteFrom(WORKFLOW_EXECUTIONS)
       .where(WORKFLOW_EXECUTIONS.UID.in(primaryUid, secondaryUid))
@@ -159,8 +149,6 @@ class AdminUserResourceSpec
     workflowExecutionsDao.insert(execution)
     execution
   }
-
-  override protected def afterEach(): Unit = cleanup()
 
   // ─── list ───────────────────────────────────────────────────────────────
 
@@ -285,6 +273,21 @@ class AdminUserResourceSpec
     edit.setRole(UserRoleEnum.REGULAR)
 
     a[WebApplicationException] should be thrownBy resource.updateUser(edit)
+  }
+
+  it should "accept an update to an address no other account uses" in {
+    val user = makeUser(primaryUid, "moving", UserRoleEnum.REGULAR)
+    userDao.insert(user)
+    val freshEmail = s"admin_user_spec_moved_${UUID.randomUUID().toString.take(8)}@example.com"
+
+    val edit = new User
+    edit.setUid(primaryUid)
+    edit.setName("moving")
+    edit.setEmail(freshEmail) // no account has it → no conflict
+    edit.setRole(UserRoleEnum.REGULAR) // unchanged role → no e-mail side effect
+    resource.updateUser(edit)
+
+    userDao.fetchOneByUid(primaryUid).getEmail shouldBe freshEmail
   }
 
   // ─── updateUser: the email safeguard ──────────────────────────────────────

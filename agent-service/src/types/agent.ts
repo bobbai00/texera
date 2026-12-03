@@ -82,6 +82,12 @@ export interface AgentSettings {
   maxSteps: number;
 }
 
+/**
+ * The highest step limit the API accepts, the same as the settings dialog's maximum. A looping
+ * agent stops only at its step limit, so this bounds what one message can cost.
+ */
+export const MAX_STEPS_LIMIT = 50;
+
 export const DEFAULT_AGENT_SETTINGS: Omit<AgentSettings, "systemPrompt"> = {
   disabledTools: new Set(),
   maxOperatorResultCharLimit: 2000,
@@ -89,8 +95,17 @@ export const DEFAULT_AGENT_SETTINGS: Omit<AgentSettings, "systemPrompt"> = {
   operatorResultSerializationMode: OperatorResultSerializationMode.TSV,
   toolTimeoutMs: 240000,
   executionTimeoutMs: 240000,
-  maxSteps: 100,
+  // Model calls allowed per user message. Real turns take about 3 and the largest measured took
+  // 13, while a looping agent stops only at this limit, so it stays close to real use.
+  maxSteps: 25,
 };
+
+/**
+ * The step limit of a chat's agent. One message in a chat is a whole task, such as building a workflow from a
+ * repository and executing it, which took up to 38 model calls in the demos: so a chat keeps the limit it had,
+ * where an agent of the agents API stops at the default.
+ */
+export const CHAT_MAX_STEPS = 100;
 
 export interface UserInfo {
   uid: number;

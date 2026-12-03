@@ -22,16 +22,12 @@ package org.apache.texera.web.resource.dashboard.admin.execution
 import org.apache.texera.amber.core.storage.{ExecutionLabel, ExecutionLogStore}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions, WorkflowVersion}
 import org.apache.texera.web.service.execution.OpenExecutionStatuses
-import org.scalatest.BeforeAndAfterAll
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import java.net.URI
 import java.sql.Timestamp
@@ -40,11 +36,7 @@ import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, TimeUnit}
 import scala.jdk.CollectionConverters._
 
 class AdminExecutionResourceSpec
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach
-    with MockTexeraDB {
+    extends DatabaseFlatSpec(cleanupAfterEach = true) {
 
   // MockTexeraDB's embedded Postgres is a JVM singleton shared by all suites, which
   // run sequentially. Random ids keep this suite's rows from colliding with data other
@@ -85,19 +77,9 @@ class AdminExecutionResourceSpec
     () => now
   )
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
-  }
-
-  override protected def afterAll(): Unit = {
-    shutdownDB()
-  }
-
-  override protected def beforeEach(): Unit = {
+  override protected def onBeforeEach(): Unit = {
     userDao = new UserDao(getDSLContext.configuration())
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
-
-    cleanupTestData()
 
     testUser = new User
     testUser.setUid(testUid)
@@ -126,11 +108,7 @@ class AdminExecutionResourceSpec
     )
   }
 
-  override protected def afterEach(): Unit = {
-    cleanupTestData()
-  }
-
-  private def cleanupTestData(): Unit = {
+  override protected def cleanup(): Unit = {
     val vidSubquery = getDSLContext
       .select(WORKFLOW_VERSION.VID)
       .from(WORKFLOW_VERSION)

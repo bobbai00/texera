@@ -237,6 +237,9 @@ class ComputingUnitMountResourceSpec
     insertDataset(5, "twice-used-data", owner, commit = "c0ffee", repository = "twice-used")
     insertModel(6, "twice-used-model", owner, commit = "c0ffee", repository = "twice-used")
     ResourceFixtures.share(getDSLContext, unitCuid, reader.getUid, PrivilegeEnum.READ)
+    // The reader may read the owned dataset, so only the unit's rule can refuse the reader's
+    // mount.
+    ResourceFixtures.share(getDSLContext, Integer.valueOf(1), reader.getUid, PrivilegeEnum.READ)
   }
 
   override protected def afterAll(): Unit = closeConnectionPool()

@@ -20,17 +20,20 @@
 package org.apache.texera.web.resource.dashboard
 
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.resource.AccessLevel
 import org.apache.texera.web.resource.dashboard.DashboardResource.SearchQueryParams
+import org.apache.texera.web.resource.dashboard.VersionedSearchQuerySupport.{
+  assertProjection,
+  params,
+  renderSearch
+}
 import org.apache.texera.web.resource.dashboard.user.model.ModelResource.DashboardModel
-import org.scalatest.{BeforeAndAfterAll, OptionValues}
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
+import org.scalatest.OptionValues
 
 import scala.jdk.CollectionConverters._
 
@@ -50,11 +53,8 @@ import scala.jdk.CollectionConverters._
   * cannot hold the port (see `DatasetSearchQueryBuilderSpec`).
   */
 class ModelSearchQueryBuilderSpec
-    extends AnyFlatSpec
-    with Matchers
-    with OptionValues
-    with BeforeAndAfterAll
-    with MockTexeraDB {
+    extends DatabaseFlatSpec(cleanupBeforeEach = false)
+    with OptionValues {
 
   // A signed-in caller who owns nothing and with whom nothing is shared.
   private val callerUid: Integer = Integer.valueOf(9201)
@@ -79,8 +79,7 @@ class ModelSearchQueryBuilderSpec
     user
   }
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
+  override protected def onBeforeAll(): Unit = {
     new UserDao(getDSLContext.configuration()).insert(
       user(callerUid, "model_search_caller"),
       user(ownerUid, "model_search_owner"),
@@ -110,23 +109,14 @@ class ModelSearchQueryBuilderSpec
     lakefs.start()
   }
 
-  override protected def afterAll(): Unit = {
-    try lakefs.stop()
-    finally shutdownDB()
-  }
-
-  private def params(keywords: String*): SearchQueryParams =
-    SearchQueryParams(keywords = keywords.toList.asJava)
+  override protected def onAfterAll(): Unit = lakefs.stop()
 
   private def sqlFor(
       uid: Integer,
       includePublic: Boolean,
       p: SearchQueryParams = params()
   ): String =
-    getDSLContext
-      .renderInlined(ModelSearchQueryBuilder.constructQuery(uid, p, includePublic))
-      .toLowerCase
-      .replace("\"", "")
+    renderSearch(getDSLContext, ModelSearchQueryBuilder, uid, p, includePublic)
 
   /** The models a search lists `uid`, each with the level the caller is listed it at. */
   private def listedFor(uid: Integer, includePublic: Boolean): Map[Integer, AccessLevel] =
@@ -164,21 +154,8 @@ class ModelSearchQueryBuilderSpec
 
   "the projection" should "carry every model column under the alias its schema slot names" in {
     val sql = sqlFor(callerUid, includePublic = true)
-
     sql should include("'model' as resourcetype")
-    // What every resource shares comes from the model's resource row.
-    sql should include("texera_db.resource.name as resourcename")
-    sql should include("texera_db.resource.description as resourcedescription")
-    sql should include("texera_db.resource.creation_time as resourcecreationtime")
-    sql should include("texera_db.resource.owner_uid as resourceownerid")
-    sql should include("model.repository_name as repository_name")
-    // Shared with the other versioned resources, hence the resource-neutral aliases.
-    sql should include("model.mid as versioned_resource_id")
-    sql should include("texera_db.resource.is_public as is_versioned_resource_public")
-    sql should include("model.is_downloadable as is_versioned_resource_downloadable")
-    sql should include("model.cover_image as versioned_resource_cover_image")
-    // What the caller may do with it is the level the access rule gives them.
-    sql should include("reached.level as access_level")
+    assertProjection(sql, "model", "mid")
   }
 
   it should "carry framework and format, which no other resource projects" in {

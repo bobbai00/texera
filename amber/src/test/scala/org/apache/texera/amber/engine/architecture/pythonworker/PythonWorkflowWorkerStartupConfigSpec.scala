@@ -118,12 +118,15 @@ class PythonWorkflowWorkerStartupConfigSpec extends AnyFlatSpec {
     val script = Files.createTempFile("python-workflow-worker-process", ".sh")
     try {
       Files.writeString(script, "printf '%s\\n%s' \"$TEXERA_ICEBERG_CATALOG_TOKEN\" \"$1\"\n")
-      PythonWorkflowWorker
+      val process = PythonWorkflowWorker
         .pythonProcess("sh", script.toString, startupConfig, catalogToken)
-        .lazyLines
-        .toList match {
+        .start()
+      val printed = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
+      val errors = new String(process.getErrorStream.readAllBytes(), StandardCharsets.UTF_8)
+      assert(process.waitFor() == 0, errors)
+      printed.linesIterator.toList match {
         case List(token, argument) => (token, argument)
-        case printed               => fail(s"the process printed ${printed.size} lines, not 2")
+        case lines                 => fail(s"the process printed ${lines.size} lines, not 2")
       }
     } finally Files.deleteIfExists(script)
   }

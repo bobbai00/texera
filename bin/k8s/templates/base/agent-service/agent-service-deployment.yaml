@@ -59,6 +59,14 @@ spec:
             # computing unit id at request time.
             - name: EXECUTION_ENDPOINT_TEMPLATE
               value: http://computing-unit-{cuid}.{{ .Values.workflowComputingUnitPool.name }}-svc.{{ .Values.workflowComputingUnitPool.namespace }}.svc.cluster.local:{{ .Values.workflowComputingUnitPool.service.port }}
+            # The secret the dashboard service signs login tokens with: the agent
+            # service verifies every token with it, so it must be the same value.
+            {{- range .Values.texeraEnvVars }}
+            {{- if eq .name "AUTH_JWT_SECRET" }}
+            - name: {{ .name }}
+              value: "{{ .value }}"
+            {{- end }}
+            {{- end }}
             {{- with .Values.agentService.extraEnv }}
             # What a deployment sets besides: agentService.extraEnv, a list of name and value.
             {{- toYaml . | nindent 12 }}

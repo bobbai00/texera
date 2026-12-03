@@ -27,6 +27,7 @@ import type { AgentSettings, ReActStep, TokenUsage, UserInfo } from "../types/ag
 import type { OperatorExecutionSummary } from "../types/execution";
 import {
   AgentState as AgentStateEnum,
+  CHAT_MAX_STEPS,
   DEFAULT_AGENT_SETTINGS,
   OperatorResultSerializationMode,
   INITIAL_STEP_ID,
@@ -147,6 +148,11 @@ export interface TexeraAgentConfig {
   /** JWT of the user the agent acts for, sent on backend calls that are not tied to a workflow. */
   userToken?: string;
   /**
+   * uid of the user who created the agent through the agents API, the only one it is listed for and answers to. A
+   * chat's agent has none: the catalog says who may use its chat.
+   */
+  ownerUid?: number;
+  /**
    * Makes the model in the name of the user a turn is for, when several people talk to one agent: each turn then
    * works with the token of whoever sent its message. Without it every turn works for the user the agent was made for.
    */
@@ -216,6 +222,7 @@ export class TexeraAgent {
   readonly agentName: string;
   readonly modelType: string;
   readonly createdAt: Date;
+  readonly ownerUid?: number;
 
   private state: AgentStateEnum = AgentStateEnum.AVAILABLE;
   private workflowState: WorkflowState;
@@ -286,6 +293,7 @@ export class TexeraAgent {
     this.agentName = config.agentName || `Agent-${config.agentId}`;
     this.modelType = config.modelType;
     this.createdAt = new Date();
+    this.ownerUid = config.ownerUid;
     this.model = config.model;
     this.userToken = config.userToken;
     this.modelFor = config.modelFor;
@@ -314,6 +322,7 @@ export class TexeraAgent {
 
     this.settings = {
       ...DEFAULT_AGENT_SETTINGS,
+      ...(this.conversational && { maxSteps: CHAT_MAX_STEPS }),
       systemPrompt: this.systemPrompt,
     };
 
@@ -1044,6 +1053,13 @@ export class TexeraAgent {
     messageSource?: "chat" | "feedback",
     turn?: TurnOptions
   ): Promise<AgentMessageResult> {
+    // State flips synchronously, before the first await below, so a second
+    // prompt arriving while this one is mid-flight sees GENERATING and is
+    // rejected instead of interleaving with this run's head/abortController/
+    // currentMessageId (#8711).
+    if (this.state !== AgentStateEnum.AVAILABLE) {
+      throw new Error("Agent is busy processing another message");
+    }
     const messageId = `msg-${this.agentId}-${++this.messageCounter}-${Date.now()}`;
     let stepIndex = 0;
     // Ends the turn with a step that says how it ended: at the step limit, stopped, or failed.
@@ -1351,6 +1367,11 @@ export class TexeraAgent {
   }
 
   stop(): void {
+    // Only a run in flight can be stopped. An idle agent has no finally to
+    // reset STOPPING, so setting it here would wedge sendMessage's busy guard.
+    if (this.state !== AgentStateEnum.GENERATING) {
+      return;
+    }
     this.state = AgentStateEnum.STOPPING;
     if (this.abortController) {
       this.abortController.abort();

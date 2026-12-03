@@ -25,14 +25,15 @@ until now only the Docker Compose test stack had (`frontend-react/e2e/stack`):
 1. The React app: Its build, served at `/alpha/` (`frontend-react/Dockerfile`). The address itself sends people
    there (`reactFrontend.atRoot`), and the Angular app keeps its own paths, such as `/login` and `/user/workflow/<id>`.
 2. The shared editing service: The rooms the React app's editor and the agent edit a workflow in.
-3. The result service: The results of executions, read without a computing unit.
-4. The Resource Catalog Service: The unified resource API, `/api/v1`: what every kind of resource shares, and
+3. The Resource Catalog Service: The unified resource API, `/api/v1`: what every kind of resource shares, and
    conversations.
-5. The Texera MCP Server: Texera's API as tools for an MCP client, at `/api/mcp`: the agent's own tools, and
+4. The Texera MCP Server: Texera's API as tools for an MCP client, at `/api/mcp`: the agent's own tools, and
    those of a client a user connects.
-6. The Bio MCP service: The biomedical tools the agent has besides.
+5. The Bio MCP service: The biomedical tools the agent has besides.
 
-It also gives the gateway its routes to the first five, and a Service of a fixed name (`gateway-svc`), and
+The result service, which serves the results of executions without a computing unit, is the chart's own.
+
+It also gives the gateway its routes to the first four, and a Service of a fixed name (`gateway-svc`), and
 tells the agent service where the gateway, the File Service, the Texera MCP Server, the shared editing
 service and the Bio MCP service are. Without the first two of those addresses the agent finds no dataset or
 model on Kubernetes.
@@ -44,9 +45,11 @@ helpers and values. `install.sh` copies the chart, puts these templates beside i
 result as one Helm release. They are kept here because `bin/k8s` is the engine branch's to change for now
 (HANDOVER.md, What Is Left, item 7); moving them into the chart later is a move of files.
 
-The chart itself has two changes, both a setting it now takes: `agentService.extraEnv`, since the agent
+The chart itself has three changes: two settings it now takes, `agentService.extraEnv`, since the agent
 service's settings were a fixed list, and `gatewayConfig.infrastructure`, the Gateway's own field of that
-name, through which `templates/gateway.yaml` says how the gateway's proxy is deployed.
+name, through which `templates/gateway.yaml` says how the gateway's proxy is deployed; and the result
+service is told the audience of the catalog's tokens (`STORAGE_ICEBERG_CATALOG_REST_TOKEN_AUDIENCE`), as the
+Dashboard Service is, since Lakekeeper accepts only tokens for it.
 
 ## How The Gateway Is Reached
 

@@ -102,6 +102,14 @@ import scala.collection.concurrent.TrieMap
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
 import scala.jdk.CollectionConverters._
 import scala.util.Try
+import io.opentelemetry.api.GlobalOpenTelemetry
+import io.opentelemetry.api.trace.StatusCode
+import io.opentelemetry.sdk.OpenTelemetrySdk
+import io.opentelemetry.sdk.common.CompletableResultCode
+import io.opentelemetry.sdk.trace.SdkTracerProvider
+import io.opentelemetry.sdk.trace.`export`.{SimpleSpanProcessor, SpanExporter}
+import io.opentelemetry.sdk.trace.data.SpanData
+import org.apache.texera.observability.SpanAttrs
 
 /**
   * Unit tests for the route the agent service waits on for the results of an execution it had
@@ -160,6 +168,18 @@ class SyncExecutionResourceSpec
 
   private val resource = new SyncExecutionResource()
 
+  // Captures the spans the resource emits so a case can assert their status and attributes.
+  private val exportedSpans =
+    java.util.Collections.synchronizedList(new java.util.ArrayList[SpanData]())
+  private object CollectingSpanExporter extends SpanExporter {
+    override def `export`(spans: java.util.Collection[SpanData]): CompletableResultCode = {
+      exportedSpans.addAll(spans)
+      CompletableResultCode.ofSuccess()
+    }
+    override def flush(): CompletableResultCode = CompletableResultCode.ofSuccess()
+    override def shutdown(): CompletableResultCode = CompletableResultCode.ofSuccess()
+  }
+
   private val stateToString = PrivateMethod[String](Symbol("stateToString"))
   private val isTerminalState = PrivateMethod[Boolean](Symbol("isTerminalState"))
   private val isCausedByTimeout = PrivateMethod[Boolean](Symbol("isCausedByTimeout"))
@@ -193,6 +213,20 @@ class SyncExecutionResourceSpec
   private val resultUris = new ResultUris
 
   override protected def beforeAll(): Unit = {
+    // Install an in-memory span exporter before anything emits a span; TexeraTracer reads the
+    // tracer from GlobalOpenTelemetry, so the resource's spans land in exportedSpans.
+    GlobalOpenTelemetry.resetForTest()
+    GlobalOpenTelemetry.set(
+      OpenTelemetrySdk
+        .builder()
+        .setTracerProvider(
+          SdkTracerProvider
+            .builder()
+            .addSpanProcessor(SimpleSpanProcessor.create(CollectingSpanExporter))
+            .build()
+        )
+        .build()
+    )
     initializeDBAndReplaceDSLContext()
     val cfg = getDSLContext.configuration()
 
@@ -244,7 +278,10 @@ class SyncExecutionResourceSpec
   override protected def afterAll(): Unit =
     try {
       madeConsoles.foreach(uri => Try(ConsoleMessageStore.drop(uri)))
-    } finally closeConnectionPool()
+    } finally {
+      try closeConnectionPool()
+      finally GlobalOpenTelemetry.resetForTest()
+    }
 
   private def insertExecution(name: String): Int = {
     import org.apache.texera.dao.jooq.generated.Tables.{WORKFLOW_EXECUTIONS, WORKFLOW_VERSION}
@@ -1512,6 +1549,43 @@ class SyncExecutionResourceSpec
     // (`WorkflowService.holding`), which hold no run of an execution nobody started here.
     refusalOf(this.resource.awaitExecution(931799L, waitRequest(), syncUser())) shouldBe
       "Execution 931799 is not running here."
+  }
+
+  /** The span of the one wait a case made, as the suite's exporter received it. */
+  private def waitSpan(): SpanData =
+    exportedSpans.asScala
+      .find(_.getName == "SyncExecutionResource.awaitExecution")
+      .getOrElse(fail("expected the awaitExecution span to be exported"))
+
+  it should "mark its span ERROR, with the labels of the run, when the run it waits for failed" in {
+    val execution = createdExecution()
+    val service =
+      new EnginelessService(failure = Some(new IllegalStateException("the engine is gone")))
+    startOn(service, execution)
+    exportedSpans.clear()
+
+    val result = new ResourceOn(service).awaitExecution(execution.eid, waitRequest(), syncUser())
+
+    result.success shouldBe false
+    val span = waitSpan()
+    span.getStatus.getStatusCode shouldBe StatusCode.ERROR
+    span.getAttributes.get(SpanAttrs.ExecutionId) shouldBe execution.eid
+    span.getAttributes.get(SpanAttrs.WorkflowId) shouldBe testWid.toLong
+    span.getAttributes.get(SpanAttrs.ComputingUnitId) shouldBe testCuid.toLong
+  }
+
+  it should "record the exception and mark its span ERROR when finding the run throws" in {
+    val resource = new SyncExecutionResource(_ => throw new IllegalStateException("no runs"))
+    exportedSpans.clear()
+
+    val result = resource.awaitExecution(931801L, waitRequest(), syncUser())
+
+    result.success shouldBe false
+    result.errors shouldBe Some(List("no runs"))
+    val span = waitSpan()
+    span.getStatus.getStatusCode shouldBe StatusCode.ERROR
+    span.getAttributes.get(SpanAttrs.ExecutionId) shouldBe 931801L
+    span.getEvents.asScala.exists(_.getName == "exception") shouldBe true
   }
 
   "expectedExternalInputsOf" should

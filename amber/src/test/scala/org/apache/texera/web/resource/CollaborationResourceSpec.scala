@@ -20,7 +20,7 @@
 package org.apache.texera.web.resource
 
 import org.apache.texera.amber.util.JSONUtils
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, USER}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
@@ -28,9 +28,6 @@ import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.model.collab.request._
 import org.apache.texera.web.resource.CollaborationResource._
 import org.scalamock.scalatest.MockFactory
-import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import java.util.concurrent.{Future => JFuture}
 import javax.websocket.{RemoteEndpoint, Session}
@@ -54,13 +51,7 @@ import scala.collection.mutable.ArrayBuffer
 // throws where TryLockRequest copes. Case (2) predates this spec and is pinned
 // by "AcquireLockRequest should rethrow when the holder slot holds the null
 // sentinel" as current behaviour, not as desired behaviour.
-class CollaborationResourceSpec
-    extends AnyFlatSpec
-    with Matchers
-    with MockFactory
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach
-    with MockTexeraDB {
+class CollaborationResourceSpec extends DatabaseFlatSpec(cleanupAfterEach = true) with MockFactory {
 
   private var resource: CollaborationResource = _
 
@@ -77,29 +68,16 @@ class CollaborationResourceSpec
   // session: with one uid the privilege predicate cannot be observed at all.
   private val readOnlyUid = 8202
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
-  }
-
-  override protected def afterAll(): Unit = {
-    closeConnectionPool()
-  }
-
   // The five maps live on the companion object, i.e. they are JVM-wide mutable
   // state shared by every test in the suite. Clearing them here is what keeps
   // this spec order-independent.
-  override def beforeEach(): Unit = {
+  override protected def onBeforeEach(): Unit = {
     sessionIdSessionMap.clear()
     sessionIdWIdMap.clear()
     sessionIdUIdMap.clear()
     wIdSessionIdsMap.clear()
     wIdLockHolderSessionIdMap.clear()
-    cleanupAccess()
     resource = new CollaborationResource()
-  }
-
-  override def afterEach(): Unit = {
-    cleanupAccess()
   }
 
   private def seedUser(uid: Int, name: String): Unit = {
@@ -139,7 +117,7 @@ class CollaborationResourceSpec
     )
   }
 
-  private def cleanupAccess(): Unit = {
+  override protected def cleanup(): Unit = {
     // The workflow's own row and its access list go with its resource row.
     getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(accessWid)).execute()
     getDSLContext.deleteFrom(USER).where(USER.UID.eq(accessUid)).execute()

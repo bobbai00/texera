@@ -19,50 +19,37 @@
 
 package org.apache.texera.web.resource.dashboard.file
 
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
 import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.resource.dashboard.DashboardResource.SearchQueryParams
 import org.apache.texera.web.resource.dashboard.DatasetSearchQueryBuilder
-import org.scalatest.flatspec.AnyFlatSpec
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
-import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 import java.time.OffsetDateTime
 import org.apache.texera.web.resource.dashboard.SearchQueryBuilder.DATASET_RESOURCE_TYPE
 
 class DatasetResourceSpec
-    extends AnyFlatSpec
-    with BeforeAndAfterAll
-    with BeforeAndAfterEach
-    with MockTexeraDB {
+    extends DatabaseFlatSpec(cleanupBeforeEach = false, cleanupAfterEach = true) {
 
   // An example creation time to test Account Creation Time attribute
   private val exampleCreationTime: OffsetDateTime =
     OffsetDateTime.parse("2025-01-01T00:00:00Z")
 
-  private val ownerUser: User = {
+  private def seededUser(uid: Int, name: String, role: UserRoleEnum, comment: String): User = {
     val user = new User
-    user.setUid(Integer.valueOf(1))
-    user.setName("owner_user")
-    user.setRole(UserRoleEnum.ADMIN)
-    user.setEmail("owner_user@mail.com")
-    user.setComment("test_comment")
+    user.setUid(uid)
+    user.setName(name)
+    user.setRole(role)
+    user.setEmail(s"$name@mail.com")
+    user.setComment(comment)
     user.setAccountCreationTime(exampleCreationTime)
     user
   }
 
-  private val testUser: User = {
-    val user = new User
-    user.setUid(Integer.valueOf(2))
-    user.setName("test_user")
-    user.setEmail("test_user@mail.com")
-    user.setRole(UserRoleEnum.REGULAR)
-    user.setComment("test_comment2")
-    user.setAccountCreationTime(exampleCreationTime)
-    user
-  }
+  private val ownerUser = seededUser(1, "owner_user", UserRoleEnum.ADMIN, "test_comment")
+  private val testUser = seededUser(2, "test_user", UserRoleEnum.REGULAR, "test_comment2")
 
   /** The test dataset: the owner user's, and public. @return its did */
   private def insertTestDataset(): Integer =
@@ -75,37 +62,19 @@ class DatasetResourceSpec
       did = Integer.valueOf(1)
     )
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
-    // `FulltextSearchQueryUtils.usePgroonga` is deliberately left at its production default here:
-    // no test in this suite reaches the read, because both `constructQuery` calls below pass no
-    // keywords and `getFullTextSearchFilter` returns before that read on an empty keyword list.
-    // A keyword test added here would need the `to_tsvector` arm instead — `MockTexeraDB` strips
-    // the full-text index block out of the DDL, so the embedded Postgres has no pgroonga extension
-    // — and would have to set the flag and put it back: amber has no `Test / fork`, so a value
-    // left behind here follows every suite scheduled after this one in the same JVM.
+  private lazy val userDao = new UserDao(getDSLContext.configuration())
 
-    // add test user directly
-    val userDao = new UserDao(getDSLContext.configuration())
+  override protected def onBeforeAll(): Unit = {
     userDao.insert(ownerUser)
     userDao.insert(testUser)
   }
 
-  override protected def beforeEach(): Unit = {
-    // Clean up environment before each test case
-  }
-
-  override protected def afterEach(): Unit = {
+  override protected def cleanup(): Unit = {
     // Every dataset of the owner: its own row and its access list go with its resource row.
     getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.OWNER_UID.eq(ownerUser.getUid())).execute()
   }
 
-  override protected def afterAll(): Unit = {
-    shutdownDB()
-  }
-
   "User.accountCreationTime" should "be persisted and retrievable via UserDao" in {
-    val userDao = new UserDao(getDSLContext.configuration())
     val u1 = userDao.fetchOneByUid(Integer.valueOf(1))
     val u2 = userDao.fetchOneByUid(Integer.valueOf(2))
 
@@ -117,7 +86,6 @@ class DatasetResourceSpec
   }
 
   it should "remain unchanged when updating unrelated fields" in {
-    val userDao = new UserDao(getDSLContext.configuration())
     val u1 = userDao.fetchOneByUid(Integer.valueOf(1))
     val originalTime = u1.getAccountCreationTime
 

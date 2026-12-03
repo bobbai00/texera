@@ -22,15 +22,13 @@ package org.apache.texera.web.resource.dashboard
 import io.dropwizard.jackson.Jackson
 import org.apache.texera.amber.core.storage.{DatasetEntry, Datasets, ModelEntry, Models}
 import org.apache.texera.amber.util.JSONUtils
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{DATASET, MODEL, RESOURCE, RESOURCE_ACCESS, USER}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum}
 import org.apache.texera.resource.AccessLevel
 import org.apache.texera.resource.ResourceAccess.Reached
 import org.apache.texera.web.resource.dashboard.DashboardResource.SearchQueryParams
-import org.scalatest.BeforeAndAfterAll
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
+import org.apache.texera.web.resource.dashboard.VersionedSearchQuerySupport.renderSql
 
 import scala.jdk.CollectionConverters._
 
@@ -40,11 +38,7 @@ import scala.jdk.CollectionConverters._
   * dataset or a model is the access rule's to say: that is asked of the database, and the joins
   * are rendered beside. `repositorySize` is uncovered: live LakeFS call, no mockable seam.
   */
-class VersionedResourceTablesSpec
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll
-    with MockTexeraDB {
+class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = false) {
 
   private val tables = VersionedResourceTables.DatasetTables
   private val modelTables = VersionedResourceTables.ModelTables
@@ -61,8 +55,7 @@ class VersionedResourceTablesSpec
   private var privateMid: Integer = _
   private var publicMid: Integer = _
 
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
+  override protected def onBeforeAll(): Unit = {
     Seq(
       ownerUid -> "owner",
       readerUid -> "reader",
@@ -97,12 +90,6 @@ class VersionedResourceTablesSpec
     // A resource of another kind, of the same owner and public: it is no dataset or model to list.
     ResourceFixtures.workflow(getDSLContext, ownerUid, "a-workflow", isPublic = true)
   }
-
-  override protected def afterAll(): Unit = {
-    shutdownDB()
-  }
-
-  private def rendered(sql: String): String = sql.toLowerCase.replace("\"", "")
 
   private def model(mid: Int, ownerUid: Int, repositoryName: String): ModelEntry =
     ModelEntry(
@@ -265,7 +252,7 @@ class VersionedResourceTablesSpec
     // Rendered in a query, where the access rule's rows are spelled out, and not as a table by
     // itself, which names them only. Rendered names are schema-qualified (texera_db.dataset.did),
     // hence the regex.
-    val sql = rendered(
+    val sql = renderSql(
       getDSLContext.renderInlined(rowsListed(tables, Integer.valueOf(42), withPublic = false))
     )
 
@@ -457,7 +444,7 @@ class VersionedResourceTablesSpec
   }
 
   it should "join a model's row to its resource row, to the access rule's rows and to its owner" in {
-    val sql = rendered(
+    val sql = renderSql(
       getDSLContext.renderInlined(rowsListed(modelTables, Integer.valueOf(42), withPublic = false))
     )
 
@@ -543,5 +530,4 @@ class VersionedResourceTablesSpec
       getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.in(made, chat)).execute()
     }
   }
-
 }

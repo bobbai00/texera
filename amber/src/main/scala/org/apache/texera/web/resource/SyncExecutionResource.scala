@@ -52,6 +52,8 @@ import scala.collection.mutable
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters._
 import com.fasterxml.jackson.databind.ObjectMapper
+import org.apache.texera.observability.{SpanAttrs, TexeraTracer}
+import io.opentelemetry.api.trace.StatusCode
 
 /**
   * The body of `POST /api/execution/{eid}/wait`: wait for the run of an execution this computing
@@ -154,31 +156,62 @@ class SyncExecutionResource(
     if (request == null) return errorResult("The request has no body.")
     logger.info(s"Asked to wait for execution $eid.")
     val targetOperatorIds = Option(request.targetOperatorIds).getOrElse(Nil)
+    val span = TexeraTracer.tracer
+      .spanBuilder("SyncExecutionResource.awaitExecution")
+      .setAttribute(SpanAttrs.ExecutionId, Long.box(eid))
+      .startSpan()
+    val scope = span.makeCurrent()
     try {
-      holding(eid) match {
-        case None => refused(s"Execution $eid is not running here.")
-        case Some((_, execution)) if execution.startedBy.isEmpty || execution.startedBy != uid =>
-          refused(s"Only the user who started execution $eid may wait for it.")
-        case Some((workflow, execution)) =>
-          // A run nobody watches is cleaned up; this request watches it, until it is answered.
-          workflow.watching {
-            awaitResults(
-              execution,
-              targetOperatorIds,
-              // A run that could not be set up has ended already, and waits for no input.
-              execution.services.fold(Map.empty[String, Int])(services =>
-                expectedExternalInputsOf(services.workflow.physicalPlan, targetOperatorIds)
-              ),
-              request.timeoutSeconds,
-              Math.min(request.maxOperatorResultCharLimit, MAX_OPERATOR_RESULT_CHARS),
-              Math.min(request.maxOperatorResultCellCharLimit, MAX_OPERATOR_RESULT_CELL_CHARS)
-            )
+      // A wait that ends unsuccessfully, refused, failed or thrown, marks the span ERROR, or
+      // Jaeger's error filter skips it; set it once from the single result.
+      val result =
+        try {
+          holding(eid) match {
+            case None => refused(s"Execution $eid is not running here.")
+            case Some((_, execution))
+                if execution.startedBy.isEmpty || execution.startedBy != uid =>
+              refused(s"Only the user who started execution $eid may wait for it.")
+            case Some((workflow, execution)) =>
+              span.setAttribute(SpanAttrs.WorkflowId, Long.box(workflow.workflowId.id))
+              span.setAttribute(
+                SpanAttrs.ComputingUnitId,
+                Long.box(workflow.computingUnitId.toLong)
+              )
+              execution.services.foreach { services =>
+                val operators = services.workflow.physicalPlan.operators.map(_.id.logicalOpId)
+                span.setAttribute(SpanAttrs.OperatorCount, Long.box(operators.size.toLong))
+              }
+              // A run nobody watches is cleaned up; this request watches it, until it is answered.
+              workflow.watching {
+                awaitResults(
+                  execution,
+                  targetOperatorIds,
+                  // A run that could not be set up has ended already, and waits for no input.
+                  execution.services.fold(Map.empty[String, Int])(services =>
+                    expectedExternalInputsOf(services.workflow.physicalPlan, targetOperatorIds)
+                  ),
+                  request.timeoutSeconds,
+                  Math.min(request.maxOperatorResultCharLimit, MAX_OPERATOR_RESULT_CHARS),
+                  Math.min(request.maxOperatorResultCellCharLimit, MAX_OPERATOR_RESULT_CELL_CHARS)
+                )
+              }
           }
-      }
+        } catch {
+          case e: Exception =>
+            logger.error(s"Sync execution error: ${e.getMessage}", e)
+            span.recordException(e)
+            errorResult(Option(e.getMessage).getOrElse("Unknown error"))
+        }
+      if (!result.success) span.setStatus(StatusCode.ERROR)
+      result
     } catch {
-      case e: Exception =>
-        logger.error(s"Sync execution error: ${e.getMessage}", e)
-        errorResult(Option(e.getMessage).getOrElse("Unknown error"))
+      case t: Throwable =>
+        span.recordException(t)
+        span.setStatus(StatusCode.ERROR)
+        throw t
+    } finally {
+      scope.close()
+      span.end()
     }
   }
 
