@@ -41,11 +41,21 @@ object Resources {
   final val ConversationHeader = "Texera-Conversation"
 
   /**
+    * The header of a request that makes a resource, naming the project it goes into: the rid to
+    * pass as `project`.
+    */
+  final val ProjectHeader = "Texera-Project"
+
+  /**
     * Makes the shared row of a new resource, owned by `creator`.
     *
     * @param createdIn the conversation the resource is made in, if it is made in one: `creator`
     *                  must be able to write in it, since whoever the conversation is shared with
     *                  reaches what was made in it
+    * @param project   the project the request names for it, if it names one. The resource goes
+    *                  into that project, else into the project of the conversation it is made
+    *                  in, else into none; `creator` must be able to write in the project it goes
+    *                  into, since whoever the project is shared with reaches what is in it
     * @return the new resource's rid, which is also the id of its kind's row
     */
   def create(
@@ -55,9 +65,10 @@ object Resources {
       creator: Integer,
       description: Option[String] = None,
       isPublic: Boolean = false,
-      createdIn: Option[Integer] = None
+      createdIn: Option[Integer] = None,
+      project: Option[Integer] = None
   ): Integer =
-    tryCreate(ctx, kind, name, creator, description, isPublic, createdIn)
+    tryCreate(ctx, kind, name, creator, description, isPublic, createdIn, project)
       .fold(refusal => throw refusal.exception, identity)
 
   /** As [[create]], answering with the refusal where [[create]] raises it. */
@@ -68,10 +79,22 @@ object Resources {
       creator: Integer,
       description: Option[String] = None,
       isPublic: Boolean = false,
-      createdIn: Option[Integer] = None
+      createdIn: Option[Integer] = None,
+      project: Option[Integer] = None
   ): Either[Refusal, Integer] =
     for {
-      _ <- madeIn(ctx, kind, creator, createdIn)
+      conversation <- madeIn(ctx, kind, creator, createdIn)
+      in <- projectFor(
+        ctx,
+        kind,
+        creator,
+        project.orElse(conversation.flatMap(c => Option(c.getProject)))
+      )
+      _ <- Either.cond(
+        !(kind == ResourceKindEnum.PROJECT && isPublic),
+        (),
+        Refusal.BadRequest(ProjectNotPublic)
+      )
       trimmed <- named(name)
     } yield ctx
       .insertInto(RESOURCE)
@@ -82,19 +105,24 @@ object Resources {
       .set(RESOURCE.OWNER_UID, creator)
       .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.valueOf(isPublic))
       .set(RESOURCE.CREATED_IN, createdIn.orNull)
+      .set(RESOURCE.PROJECT, in.orNull)
       .returning(RESOURCE.RID)
       .fetchOne()
       .getRid
 
-  /** Whether `creator` may make a resource of `kind` in the conversation `createdIn`. */
+  /**
+    * Whether `creator` may make a resource of `kind` in the conversation `createdIn`.
+    *
+    * @return the conversation, when there is one
+    */
   private def madeIn(
       ctx: DSLContext,
       kind: ResourceKindEnum,
       creator: Integer,
       createdIn: Option[Integer]
-  ): Either[Refusal, Unit] =
+  ): Either[Refusal, Option[ResourceRecord]] =
     createdIn match {
-      case None => Right(())
+      case None => Right(None)
       case Some(cid) =>
         ResourceAccess.check(ctx, cid, creator, AccessLevel.Write).flatMap {
           case (conversation, _) =>
@@ -102,8 +130,70 @@ object Resources {
               Left(Refusal.BadRequest(s"Resource $cid is not a conversation."))
             else if (kind == ResourceKindEnum.CONVERSATION)
               Left(Refusal.BadRequest("A conversation is not made in a conversation."))
-            else Right(())
+            // Through the conversation, its people would reach the project, but not what is in it.
+            else if (kind == ResourceKindEnum.PROJECT)
+              Left(Refusal.BadRequest("A project is not made in a conversation."))
+            else Right(Some(conversation))
         }
+    }
+
+  /**
+    * Whether `uid` may put a resource of `kind` into the project `project`: it must be a project,
+    * which `uid` may write in, and a project goes into no project.
+    *
+    * @return the project's rid, or None for no project
+    */
+  def projectFor(
+      ctx: DSLContext,
+      kind: ResourceKindEnum,
+      uid: Integer,
+      project: Option[Integer]
+  ): Either[Refusal, Option[Integer]] =
+    project match {
+      case None => Right(None)
+      case Some(_) if kind == ResourceKindEnum.PROJECT =>
+        Left(Refusal.BadRequest("A project is not put in a project."))
+      case Some(pid) =>
+        ResourceAccess.check(ctx, pid, uid, AccessLevel.Write).flatMap {
+          case (found, _) =>
+            if (found.getKind != ResourceKindEnum.PROJECT)
+              Left(Refusal.BadRequest(s"Resource $pid is not a project."))
+            else Right(Some(pid))
+        }
+    }
+
+  private final val ProjectNotPublic =
+    "A project is shared with named people only, never made public."
+
+  /**
+    * Puts `resource` into the project `project`, out of the one it was in, or, with None, takes
+    * it out of its project. Whoever asks must be able to write in the project it goes into; that
+    * they own the resource is the caller's to check, as only its owner moves it.
+    */
+  def move(
+      ctx: DSLContext,
+      resource: ResourceRecord,
+      project: Option[Integer],
+      uid: Integer
+  ): Unit =
+    tryMove(ctx, resource, project, uid).foreach(refusal => throw refusal.exception)
+
+  /** As [[move]], answering with the refusal where [[move]] raises it. */
+  def tryMove(
+      ctx: DSLContext,
+      resource: ResourceRecord,
+      project: Option[Integer],
+      uid: Integer
+  ): Option[Refusal] =
+    projectFor(ctx, resource.getKind, uid, project) match {
+      case Left(refusal) => Some(refusal)
+      case Right(in) =>
+        ctx
+          .update(RESOURCE)
+          .set(RESOURCE.PROJECT, in.orNull)
+          .where(RESOURCE.RID.eq(resource.getRid))
+          .execute()
+        None
     }
 
   def find(ctx: DSLContext, rid: Integer): Option[ResourceRecord] =
@@ -139,6 +229,10 @@ object Resources {
   ): Option[Refusal] =
     name.map(named) match {
       case Some(Left(refusal)) => Some(refusal)
+      case _
+          if isPublic
+            .contains(true) && find(ctx, rid).exists(_.getKind == ResourceKindEnum.PROJECT) =>
+        Some(Refusal.BadRequest(ProjectNotPublic))
       case valid =>
         val changes = new java.util.HashMap[org.jooq.Field[_], Any]()
         valid.foreach(_.foreach(value => changes.put(RESOURCE.NAME, value)))

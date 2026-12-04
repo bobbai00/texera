@@ -35,7 +35,7 @@ import type {
 } from "@/lib/execution/protocol";
 import type { LogicalPlan } from "@/lib/workflow/plan";
 import { admin } from "../fixtures";
-import { errorResponse, type MockResource, nextRid, privilegeOf } from "./access";
+import { errorResponse, type MockResource, nextRid, privilegeOf, projectOfRequest } from "./access";
 import { signedInUser } from "./auth";
 import { evaluate, type MockTable } from "./engine";
 import type { MockDb } from "./index";
@@ -63,6 +63,8 @@ export function addComputingUnit(
     grants?: MockResource["grants"];
     type?: MockComputingUnit["type"];
     resource?: MockComputingUnit["resource"];
+    /** The project it is in, by its rid. */
+    project?: number;
   }
 ): MockComputingUnit {
   const unit: MockComputingUnit = {
@@ -80,6 +82,7 @@ export function addComputingUnit(
     ownerUid: seed.ownerUid ?? admin.uid,
     isPublic: false,
     grants: seed.grants ?? [],
+    ...(seed.project !== undefined && { project: seed.project }),
   });
   return unit;
 }
@@ -426,17 +429,19 @@ export function executionHandlers(db: MockDb) {
   }
 
   return [
-    // GET /computing-unit -> the units the user owns or that are shared with them, each with its status.
+    // GET /computing-unit?project= -> the units the user owns or that are shared with them, each with its status, or
+    // only those in one project.
     http.get("/api/computing-unit", ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
+      const project = new URL(request.url).searchParams.get("project");
       return HttpResponse.json(
         db.computingUnits.flatMap(unit => {
           const resource = db.resources.find(
             candidate => candidate.type === "computing-unit" && candidate.id === unit.cuid
           )!;
           const privilege = privilegeOf(db, resource, user.uid);
-          if (privilege === "NONE") return [];
+          if (privilege === "NONE" || (project !== null && resource.project !== Number(project))) return [];
           const owner = db.users.find(candidate => candidate.uid === resource.ownerUid)!;
           const { cuid, name, creationTime, status, type, resource: limits } = unit;
           return [
@@ -495,7 +500,11 @@ export function executionHandlers(db: MockDb) {
       // that is no quantity, such as the "NaN" it takes for a unit that runs elsewhere.
       if (body.unitType === "kubernetes" && ![body.jvmMemorySize, body.shmSize].every(isQuantity))
         return errorResponse(500, "There was an error processing your request. It has been logged (ID fake).");
+      // It goes into the project the Texera-Project header names, if it names one.
+      const project = projectOfRequest(db, request, user.uid, "computing-unit");
+      if (project instanceof Response) return project;
       const unit = addComputingUnit(db, {
+        project,
         name: body.name,
         ownerUid: user.uid,
         status: body.unitType === "kubernetes" ? "Pending" : "Running",

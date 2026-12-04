@@ -165,9 +165,11 @@ namespace Routes {
     @operationId("createConversation")
     @post
     @extension("x-texera-permission", "self")
-    create(@body body: CreateConversation, ...ConversationContext):
-      | Conversation
-      | Error;
+    create(
+      @body body: CreateConversation,
+      ...ConversationContext,
+      ...ProjectContext,
+    ): Conversation | Error;
 
     @doc("List the conversations the caller may read, the one with the newest activity first.")
     @operationId("listConversations")
@@ -177,6 +179,10 @@ namespace Routes {
       @doc("Only the conversations about one workflow: the rid of that workflow.")
       @query
       workflow?: Rid,
+
+      @doc("Only the conversations in one project: the rid of that project.")
+      @query
+      project?: Rid,
 
       ...Paging,
     ): Ok<ConversationPage> | Error;

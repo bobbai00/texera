@@ -57,6 +57,7 @@ public final class Permissions {
     byOperation.put("addExternalResource", Permission.SELF);
     byOperation.put("appendMessages", Permission.WRITE);
     byOperation.put("createConversation", Permission.SELF);
+    byOperation.put("createProject", Permission.SELF);
     byOperation.put("deleteConversation", Permission.OWN);
     byOperation.put("deleteExternalResource", Permission.OWN);
     byOperation.put("deleteResource", Permission.OWN);
@@ -76,10 +77,13 @@ public final class Permissions {
     byOperation.put("listExternalResourceFiles", Permission.READ);
     byOperation.put("listExternalResources", Permission.LIST);
     byOperation.put("listMessages", Permission.READ);
+    byOperation.put("listProjects", Permission.LIST);
     byOperation.put("listResources", Permission.LIST);
     byOperation.put("listVersions", Permission.READ);
+    byOperation.put("moveToProject", Permission.OWN);
     byOperation.put("readExternalResourceFile", Permission.READ);
     byOperation.put("recordRead", Permission.WRITE);
+    byOperation.put("removeFromProject", Permission.OWN);
     byOperation.put("revokeAccess", Permission.READ);
     byOperation.put("searchResources", Permission.LIST);
     byOperation.put("updateConversation", Permission.WRITE);
@@ -105,6 +109,8 @@ public final class Permissions {
     byRoute.put("DELETE /v1/external-resources/{rid}", Permission.OWN);
     byRoute.put("GET /v1/external-resources/{rid}/file", Permission.READ);
     byRoute.put("GET /v1/external-resources/{rid}/files", Permission.READ);
+    byRoute.put("GET /v1/projects", Permission.LIST);
+    byRoute.put("POST /v1/projects", Permission.SELF);
     byRoute.put("GET /v1/resources", Permission.LIST);
     byRoute.put("GET /v1/resources/{rid}", Permission.READ);
     byRoute.put("GET /v1/resources/{rid}/lineage", Permission.READ);
@@ -117,6 +123,8 @@ public final class Permissions {
     byRoute.put("GET /v1/{kind}/{rid}/access", Permission.READ);
     byRoute.put("PUT /v1/{kind}/{rid}/access/{uid}", Permission.WRITE);
     byRoute.put("DELETE /v1/{kind}/{rid}/access/{uid}", Permission.READ);
+    byRoute.put("PUT /v1/{kind}/{rid}/project", Permission.OWN);
+    byRoute.put("DELETE /v1/{kind}/{rid}/project", Permission.OWN);
     byRoute.put("GET /v1/{kind}/{rid}/versions", Permission.READ);
     byRoute.put("GET /v1/{kind}/{rid}/versions/{vno}", Permission.READ);
     BY_ROUTE = Collections.unmodifiableMap(byRoute);

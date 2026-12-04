@@ -154,6 +154,7 @@ object Datasets
     * dataset is its resource row and its own row together.
     *
     * @param createdIn the conversation it is made in, if any
+    * @param project   the project the request names for it, if any (see [[Resources.create]])
     * @return its did
     */
   def create(
@@ -163,7 +164,8 @@ object Datasets
       description: String,
       isPublic: Boolean,
       isDownloadable: Boolean,
-      createdIn: Option[Integer] = None
+      createdIn: Option[Integer] = None,
+      project: Option[Integer] = None
   ): Integer = {
     val did = Resources.create(
       ctx,
@@ -173,7 +175,8 @@ object Datasets
       // A dataset's description is text, and an empty one where none is given.
       Some(Option(description).getOrElse("")),
       isPublic,
-      createdIn
+      createdIn,
+      project
     )
     ctx
       .insertInto(DATASET)
@@ -240,6 +243,7 @@ object Models
     * model is its resource row and its own row together.
     *
     * @param createdIn the conversation it is made in, if any
+    * @param project   the project the request names for it, if any (see [[Resources.create]])
     * @return its mid
     */
   def create(
@@ -251,7 +255,8 @@ object Models
       isDownloadable: Boolean,
       framework: String = null,
       format: String = null,
-      createdIn: Option[Integer] = None
+      createdIn: Option[Integer] = None,
+      project: Option[Integer] = None
   ): Integer = {
     val mid = Resources.create(
       ctx,
@@ -261,7 +266,8 @@ object Models
       // A model's description is text, and an empty one where none is given.
       Some(Option(description).getOrElse("")),
       isPublic,
-      createdIn
+      createdIn,
+      project
     )
     ctx
       .insertInto(MODEL)

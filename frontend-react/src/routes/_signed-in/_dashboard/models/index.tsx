@@ -19,9 +19,14 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { resourceListQuery } from "@/components/resource/api";
+import { workingProjectQuery } from "@/components/resource/working-project";
 import { ModelListPage } from "@/features/model/components/model-list-page";
 
 export const Route = createFileRoute("/_signed-in/_dashboard/models/")({
-  loader: ({ context: { queryClient } }) => queryClient.fetchInfiniteQuery(resourceListQuery({ kind: "model" })),
+  loader: async ({ context: { queryClient } }) => {
+    // The list opens on what is in the project the user works in.
+    const project = await queryClient.ensureQueryData(workingProjectQuery());
+    return queryClient.fetchInfiniteQuery(resourceListQuery({ kind: "model", project: project?.id }));
+  },
   component: ModelListPage,
 });

@@ -37,7 +37,7 @@ function Dashboard() {
   return (
     <Shell
       user={session}
-      navigation={navigation}>
+      {...navigation}>
       <Outlet />
     </Shell>
   );

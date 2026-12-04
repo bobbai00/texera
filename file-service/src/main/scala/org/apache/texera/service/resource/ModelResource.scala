@@ -233,7 +233,8 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
   def createModel(
       request: CreateModelRequest,
       @Auth user: SessionUser,
-      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null,
+      @HeaderParam(Resources.ProjectHeader) project: Integer = null
   ): DashboardModel = {
 
     withTransaction(context) { ctx =>
@@ -249,7 +250,8 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       val format = normalizeLabel("format", request.format, SUPPORTED_FORMATS)
 
       // The model's resource row and its own row; its owner is not on its access list. A
-      // conversation the caller may not write in is refused here, before anything is made.
+      // conversation or a project the caller may not write in is refused here, before anything
+      // is made.
       val mid = ResourceNaming.failOnDuplicateName(Models.label) {
         Models.create(
           ctx,
@@ -260,7 +262,8 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
           request.isModelDownloadable,
           framework,
           format.orNull,
-          Option(conversation)
+          Option(conversation),
+          Option(project)
         )
       }
 

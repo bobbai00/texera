@@ -20,13 +20,18 @@
 import { computingUnitDeletion } from "@/components/resource/api";
 import { ComputingUnitDetails } from "@/components/resource/computing-unit-details";
 import { ResourceListPage } from "@/components/resource/resource-list-page";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { CreateUnitDialog } from "./create-unit-dialog";
 
-/** The computing units page: the user's units and those shared with them, where each stands, and a new one. */
+/**
+ * The computing units page: the user's units and those shared with them, in the project they work in, where each
+ * stands, and a new one there.
+ */
 export function ComputingUnitListPage() {
   return (
     <ResourceListPage
       kind="computing-unit"
+      project={useWorkingProject()}
       actions={<CreateUnitDialog />}
       deletion={computingUnitDeletion}
       emptyDescription="A workflow is executed on a computing unit: make one to execute yours."

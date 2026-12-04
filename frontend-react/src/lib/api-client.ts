@@ -43,6 +43,8 @@ export interface ApiOptions {
   body?: string | Blob;
   /** How to read a successful response: as JSON (the default), as text, or not at all. */
   responseType?: "json" | "text" | "void";
+  /** Headers to send besides the token and the body's type, such as the project a new resource goes into. */
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -54,7 +56,7 @@ export interface ApiOptions {
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const { method = "GET", query = {}, json, body, responseType = "json", signal } = options;
   const token = getSession()?.token;
-  const headers = new Headers();
+  const headers = new Headers(options.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (json !== undefined) headers.set("Content-Type", "application/json");
   else if (body instanceof Blob) headers.set("Content-Type", "application/octet-stream");

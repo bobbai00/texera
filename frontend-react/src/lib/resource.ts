@@ -26,7 +26,8 @@
  * The kinds of resources, named as the Texera API names them (api/). A chat with the agent is a "conversation", and
  * what Texera refers to that is kept elsewhere, such as a repository on GitHub, an "external-resource".
  */
-export type ResourceKind = "workflow" | "dataset" | "model" | "computing-unit" | "conversation" | "external-resource";
+export type ResourceKind =
+  "workflow" | "dataset" | "model" | "computing-unit" | "conversation" | "external-resource" | "project";
 
 /** A resource by its kind and id: all the backend needs to find it. One sequence numbers the ids of every kind. */
 export interface ResourceRef {
@@ -67,9 +68,12 @@ export interface Resource extends ResourceRef {
   access: AccessLevel;
   /** The chat that made it, for a resource made in one. */
   createdIn?: NamedResourceRef;
+  /** The project it is in, for a resource in one, where the backend says. */
+  project?: NamedResourceRef;
   /**
-   * The chat through which the resource reached the user, when that is how it did: it was made in that chat, and the
-   * chat is shared with them. Whoever takes the chat back takes the resource back with it.
+   * The chat or the project through which the resource reached the user, when that is how it did: it was made in
+   * that chat, or it is in that project, and the chat or the project is shared with them. Whoever takes the chat or
+   * the project back takes the resource back with it.
    */
   sharedThrough?: NamedResourceRef;
 }
@@ -123,6 +127,8 @@ const requiredAccess = {
   share: "edit",
   publish: "owner",
   delete: "owner",
+  // Putting it into a project, or taking it out, which shares it with the project's people or stops sharing it.
+  move: "owner",
 } as const satisfies Record<string, AccessLevel>;
 
 export type ResourceAction = keyof typeof requiredAccess;
@@ -130,6 +136,14 @@ export type ResourceAction = keyof typeof requiredAccess;
 /** Whether the signed-in user may do this with the resource. Every button that acts on a resource asks here. */
 export function can(resource: Pick<Resource, "access">, action: ResourceAction): boolean {
   return accessLevels.indexOf(resource.access) >= accessLevels.indexOf(requiredAccess[action]);
+}
+
+/**
+ * The headers of a request that makes a resource, naming the project it goes into: every service that makes resources
+ * reads the header. Nothing, for a resource that goes into no project.
+ */
+export function inProject(project: number | undefined): Record<string, string> {
+  return project === undefined ? {} : { "Texera-Project": String(project) };
 }
 
 /** Whether the resource is the signed-in user's own, and not one that reached them from someone else. */

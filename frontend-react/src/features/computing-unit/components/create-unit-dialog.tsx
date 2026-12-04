@@ -22,6 +22,7 @@ import { PlusIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { type ComputingUnit, resourceListKey } from "@/components/resource/api";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -67,8 +68,10 @@ function CreateUnitForm({ onCreated }: { onCreated: () => void }) {
   const { data: options, error: optionsError } = useQuery(unitOptionsQuery());
   const [type, setType] = useState<ComputingUnit["type"]>();
   const [limits, setLimits] = useState<{ cpu?: string; memory?: string; gpu?: string }>({});
+  // A unit made here goes into the project the user works in.
+  const working = useWorkingProject();
   const create = useMutation({
-    mutationFn: createComputingUnit,
+    mutationFn: (unit: NewUnit) => createComputingUnit(unit, working?.id),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: resourceListKey("computing-unit") });
       onCreated();

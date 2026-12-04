@@ -69,16 +69,32 @@ export const chatListsKey = resourceListKey("conversation");
 /** A list of chats is read this many at a time. */
 const pageSize = 20;
 
+/** Which chats a list holds: all the user may read, those in one project, or those about one workflow. */
+export interface ChatListFilter {
+  /** The id of the workflow the chats are about. */
+  workflowId?: number;
+  /** The id of the project the chats are in: the user's working project. */
+  project?: number;
+}
+
 /**
  * The chats the user may read, their own and those others shared with them, the one written in last first, a part
- * at a time: all of them, or only those about one workflow.
+ * at a time: all of them, only those in one project, or only those about one workflow.
  */
-export function chatListQuery(workflowId?: number) {
+export function chatListQuery({ workflowId, project }: ChatListFilter = {}) {
   return infiniteQueryOptions({
-    queryKey: [...chatListsKey, workflowId === undefined ? {} : { workflowId }],
+    queryKey: [
+      ...chatListsKey,
+      { ...(workflowId !== undefined && { workflowId }), ...(project !== undefined && { project }) },
+    ],
     queryFn: async ({ pageParam: cursor, signal }): Promise<ListedChats> => {
       const { data } = await listConversations({
-        query: { ...(workflowId !== undefined && { workflow: workflowId }), limit: pageSize, cursor },
+        query: {
+          ...(workflowId !== undefined && { workflow: workflowId }),
+          ...(project !== undefined && { project }),
+          limit: pageSize,
+          cursor,
+        },
         signal,
         throwOnError: true,
       });
@@ -100,11 +116,16 @@ export function chatsIn(listed: InfiniteData<ListedChats> | undefined): Chat[] {
 
 /**
  * Starts a chat with an agent that thinks with this model: a chat about a workflow, or, with none, one whose agent
- * starts a workflow when asked to build one. It is the user's own until they share it.
+ * starts a workflow when asked to build one. It is the user's own until they share it. In a project, the chat is in
+ * it, and so is whatever its agent makes.
  */
-export async function createChat(modelType: string, workflowId?: number): Promise<Chat> {
+export async function createChat(
+  modelType: string,
+  { workflowId, project }: { workflowId?: number; project?: number } = {}
+): Promise<Chat> {
   const { data } = await createConversation({
     body: { modelType, ...(workflowId !== undefined && { workflow: workflowId }) },
+    headers: project === undefined ? {} : { "Texera-Project": project },
     throwOnError: true,
   });
   return fromConversation(data);

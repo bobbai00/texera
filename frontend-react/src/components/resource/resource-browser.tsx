@@ -46,6 +46,8 @@ export interface ResourceBrowserProps<K extends ListedKind> {
   kind: K;
   /** By default the user's own and those shared with them. */
   scope?: ResourceScope;
+  /** The id of the project whose resources alone the user's list holds: the project they work in. */
+  project?: number;
   /** What the list holds, such as "Datasets" or "Public datasets". */
   label: string;
   /** How a resource of this kind is deleted. Without it, a resource's menu has no "Delete". */
@@ -68,6 +70,7 @@ const searchDelayMs = 300;
 export function ResourceBrowser<K extends ListedKind>({
   kind,
   scope = "yours",
+  project,
   label,
   deletion,
   itemDetails,
@@ -79,7 +82,7 @@ export function ResourceBrowser<K extends ListedKind>({
   const [orderBy, setOrderBy] = useState<ResourceOrder>("CreateTimeDesc");
   const [view, setView] = useResourceView();
   const { data, error, isPlaceholderData, hasNextPage, isFetchingNextPage, fetchNextPage } = useInfiniteQuery({
-    ...resourceListQuery({ kind, scope, keywords, orderBy }),
+    ...resourceListQuery({ kind, scope, keywords, orderBy, project }),
     // The last answer stays on screen until the next one is there.
     placeholderData: keepPreviousData,
   });

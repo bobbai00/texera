@@ -22,6 +22,7 @@ import {
   BoxIcon,
   DatabaseIcon,
   FolderGit2Icon,
+  FolderKanbanIcon,
   type LucideIcon,
   MessagesSquareIcon,
   ServerIcon,
@@ -149,6 +150,16 @@ export const resourceKinds = {
     // The hub lists what the Dashboard Service's search finds, which knows nothing of what the catalog alone keeps.
     canBePublic: false,
     tone: { text: "text-kind-external-resource", border: "border-kind-external-resource" },
+  },
+  // A place for one piece of work that several people share: whoever it is shared with reaches everything in it.
+  project: {
+    singular: "Project",
+    plural: "Projects",
+    icon: FolderKanbanIcon,
+    listPage: linkOptions({ to: "/projects" }),
+    page: id => linkOptions({ to: "/projects/$projectId", params: { projectId: id } }),
+    // Making a project public would publish everything in it at once, so it is shared with named people only.
+    canBePublic: false,
   },
 } satisfies Record<ResourceKind, ResourceKindInfo>;
 

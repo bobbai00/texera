@@ -19,6 +19,7 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { useWorkingProject } from "@/components/resource/working-project";
 import type { Resource } from "@/lib/resource";
 import { type Chat, chatListQuery, chatListsKey, chatModelsQuery, chatResource, chatsIn, createChat } from "./api";
 import type { ChatInfo, Reference } from "./protocol";
@@ -61,7 +62,8 @@ export interface OwnChat {
 export function useOwnChat(chatId: number | undefined, onStarted: (chatId: number) => void): OwnChat {
   const queryClient = useQueryClient();
   const { data: models = [] } = useQuery(chatModelsQuery());
-  const { data: lists } = useInfiniteQuery(chatListQuery());
+  const working = useWorkingProject();
+  const { data: lists } = useInfiniteQuery(chatListQuery({ project: working?.id }));
   const [chosenModel, chooseModel] = useState<string>();
   const model = chosenModel ?? models.at(0);
   const { snapshot, client, sayFirst } = useLiveChat(chatId);
@@ -70,7 +72,7 @@ export function useOwnChat(chatId: number | undefined, onStarted: (chatId: numbe
     mutationFn: async () => {
       const thinksWith = chosenModel ?? (await queryClient.fetchQuery(chatModelsQuery())).at(0);
       if (thinksWith === undefined) throw new Error("This deployment offers the agent no model.");
-      return createChat(thinksWith);
+      return createChat(thinksWith, { project: working?.id });
     },
     onSuccess: (chat, { content, references }) => {
       sayFirst(chat.id, content, references);

@@ -23,6 +23,7 @@ export const KINDS: readonly Kind[] = [
   { kind: "execution", plural: "executions", versioned: false },
   { kind: "conversation", plural: "conversations", versioned: false },
   { kind: "external-resource", plural: "external-resources", versioned: false },
+  { kind: "project", plural: "projects", versioned: false },
 ];
 
 /** The kind that a resource says. */

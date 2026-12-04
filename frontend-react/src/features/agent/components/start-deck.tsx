@@ -23,6 +23,7 @@ import { useEffect, useState } from "react";
 import { PageLink, type PageTarget } from "@/components/layout/page-link";
 import { resourceListQuery, type SearchableKind } from "@/components/resource/api";
 import { resourceKinds, resourcePage } from "@/components/resource/kinds";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { formatTime } from "@/lib/format";
 import { isOwn } from "@/lib/resource";
 import { cn } from "cn";
@@ -42,8 +43,8 @@ interface Face {
 }
 
 /**
- * The start page's four cards, over the chat box: the user's datasets, models, workflows and recent chats, each
- * rolling through what it holds. A card stands still while the pointer is on it, or where the user asks for less
+ * The start page's four cards, over the chat box: the user's datasets, models, workflows and recent chats in the
+ * project they work in, each rolling through what it holds. A card stands still while the pointer is on it, or where the user asks for less
  * motion, and its title opens the whole list.
  */
 export function StartDeck() {
@@ -67,7 +68,8 @@ export function StartDeck() {
 }
 
 function ResourceCard({ kind, after }: { kind: SearchableKind; after: number }) {
-  const { data } = useInfiniteQuery(resourceListQuery({ kind }));
+  const working = useWorkingProject();
+  const { data } = useInfiniteQuery(resourceListQuery({ kind, project: working?.id }));
   const first = data?.pages[0];
   const info = resourceKinds[kind];
   const faces = (first?.resources ?? []).map((resource): Face => ({
@@ -90,7 +92,8 @@ function ResourceCard({ kind, after }: { kind: SearchableKind; after: number }) 
 
 /** The chats the navigation lists too: the user's own and those shared with them, the one written in last first. */
 function ChatsCard({ after }: { after: number }) {
-  const { data } = useInfiniteQuery(chatListQuery());
+  const working = useWorkingProject();
+  const { data } = useInfiniteQuery(chatListQuery({ project: working?.id }));
   const first = data?.pages[0];
   const faces = (first?.chats ?? []).map((chat): Face => ({
     key: String(chat.id),

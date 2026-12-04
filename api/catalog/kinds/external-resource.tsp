@@ -119,9 +119,11 @@ namespace Routes {
         idempotentHint: true,
       }
     )
-    add(@body body: AddExternalResource, ...ConversationContext):
-      | ExternalResource
-      | Error;
+    add(
+      @body body: AddExternalResource,
+      ...ConversationContext,
+      ...ProjectContext,
+    ): ExternalResource | Error;
 
     @doc("List the external resources the caller may read.")
     @operationId("listExternalResources")

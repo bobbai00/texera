@@ -70,7 +70,8 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
   /** Starts a conversation, which is the caller's. */
   override def createConversation(
       asked: CreateConversation,
-      conversation: Integer
+      conversation: Integer,
+      project: Integer
   ): Conversation = {
     if (asked == null) throw new BadRequestException("Say which model the conversation talks to.")
     val db = ctx
@@ -80,7 +81,8 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
         user.getUid,
         Option(asked.getName),
         asked.getModelType,
-        Option(asked.getWorkflow)
+        Option(asked.getWorkflow),
+        Option(project)
       )
     view(db, Seq(Conversations.require(db, cid, user.getUid, AccessLevel.Read))).head
   }
@@ -88,13 +90,14 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
   /** The conversations the caller reaches, the one written in last first. */
   override def listConversations(
       workflow: Integer,
+      project: Integer,
       limit: Integer,
       cursor: String
   ): ConversationPage = {
     val db = ctx
     val size = Catalog.pageSize(Option(limit).map(_.intValue).getOrElse(0))
     val offset = Views.offsetOf(cursor)
-    val found = Conversations.list(db, user.getUid, Option(workflow), size, offset)
+    val found = Conversations.list(db, user.getUid, Option(workflow), size, offset, Option(project))
     new ConversationPage()
       .items(view(db, found).asJava)
       .nextCursor(Views.nextCursor(offset, size, found.size))

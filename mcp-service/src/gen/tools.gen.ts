@@ -167,7 +167,8 @@ export const TOOLS: Tool[] = [
             "environments",
             "executions",
             "conversations",
-            "external-resources"
+            "external-resources",
+            "projects"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },
@@ -242,7 +243,8 @@ export const TOOLS: Tool[] = [
             "environments",
             "executions",
             "conversations",
-            "external-resources"
+            "external-resources",
+            "projects"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },
@@ -304,6 +306,7 @@ export const TOOLS: Tool[] = [
       "q",
       "shared",
       "createdIn",
+      "project",
       "limit",
       "cursor"
     ],
@@ -322,7 +325,8 @@ export const TOOLS: Tool[] = [
             "environment",
             "execution",
             "conversation",
-            "external-resource"
+            "external-resource",
+            "project"
           ],
           "description": "Only resources of one kind."
         },
@@ -337,6 +341,10 @@ export const TOOLS: Tool[] = [
         "createdIn": {
           "type": "integer",
           "description": "Only what one conversation made: the rid of that conversation."
+        },
+        "project": {
+          "type": "integer",
+          "description": "Only what is in one project: the rid of that project."
         },
         "limit": {
           "type": "integer",
@@ -383,7 +391,8 @@ export const TOOLS: Tool[] = [
             "environments",
             "executions",
             "conversations",
-            "external-resources"
+            "external-resources",
+            "projects"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },
@@ -443,7 +452,8 @@ export const TOOLS: Tool[] = [
             "environments",
             "executions",
             "conversations",
-            "external-resources"
+            "external-resources",
+            "projects"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },

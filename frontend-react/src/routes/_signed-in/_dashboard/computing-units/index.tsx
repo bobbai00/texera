@@ -19,10 +19,14 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { resourceListQuery } from "@/components/resource/api";
+import { workingProjectQuery } from "@/components/resource/working-project";
 import { ComputingUnitListPage } from "@/features/computing-unit/components/computing-unit-list-page";
 
 export const Route = createFileRoute("/_signed-in/_dashboard/computing-units/")({
-  loader: ({ context: { queryClient } }) =>
-    queryClient.fetchInfiniteQuery(resourceListQuery({ kind: "computing-unit" })),
+  loader: async ({ context: { queryClient } }) => {
+    // The list opens on what is in the project the user works in.
+    const project = await queryClient.ensureQueryData(workingProjectQuery());
+    return queryClient.fetchInfiniteQuery(resourceListQuery({ kind: "computing-unit", project: project?.id }));
+  },
   component: ComputingUnitListPage,
 });

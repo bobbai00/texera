@@ -69,6 +69,7 @@ describe("the pages for signed-in users", () => {
       ["Models", "/models"],
       ["External resources", "/external-resources"],
       ["Computing units", "/computing-units"],
+      ["Projects", "/projects"],
       ["Environments", "/environments"],
       ["Quota", "/quota"],
       // Under their work, their chats with the agent: the way to a new one, then the ones they have.

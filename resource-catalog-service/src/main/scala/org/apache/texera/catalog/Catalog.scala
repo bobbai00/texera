@@ -46,6 +46,7 @@ object Catalog {
     * @param words     what the name or the description must contain, whatever the case
     * @param shared    only what others own and `uid` reaches, when true
     * @param createdIn only what this conversation made
+    * @param project   only what is in this project
     */
   def search(
       ctx: DSLContext,
@@ -54,6 +55,7 @@ object Catalog {
       kind: Option[ResourceKindEnum] = None,
       shared: Boolean = false,
       createdIn: Option[Integer] = None,
+      project: Option[Integer] = None,
       limit: Int = DefaultPage,
       offset: Int = 0
   ): Seq[(ResourceRecord, Standing)] = {
@@ -66,6 +68,7 @@ object Catalog {
       },
       Option.when(shared)(r.OWNER_UID.ne(uid)),
       createdIn.map(r.CREATED_IN.eq(_)),
+      project.map(r.PROJECT.eq(_)),
       Option.when(!ComputingUnits.sharingEnabled)(
         r.KIND.ne(ResourceKindEnum.COMPUTING_UNIT).or(r.OWNER_UID.eq(uid))
       )

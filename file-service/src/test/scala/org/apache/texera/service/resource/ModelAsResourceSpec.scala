@@ -117,7 +117,8 @@ class ModelAsResourceSpec
   private def create(
       name: String,
       user: SessionUser,
-      conversation: Integer = null
+      conversation: Integer = null,
+      project: Integer = null
   ): DashboardModel =
     models.createModel(
       CreateModelRequest(
@@ -129,7 +130,8 @@ class ModelAsResourceSpec
         format = null
       ),
       user,
-      conversation
+      conversation,
+      project
     )
 
   private def listedFor(user: SessionUser): Map[Integer, DashboardModel] =
@@ -276,13 +278,24 @@ class ModelAsResourceSpec
     Models.levelOf(ctx, made.model.mid, bob.getUid) shouldBe AccessLevel.Write
   }
 
-  it should "name the conversation in the Texera-Conversation header" in {
+  it should "name the conversation and the project in their headers" in {
     val headers = classOf[ModelResource].getMethods.toSeq
       .filter(_.getName == "createModel")
       .flatMap(_.getParameterAnnotations.toSeq.flatten)
       .collect { case header: HeaderParam => header.value() }
-    headers shouldBe Seq("Texera-Conversation")
+    headers shouldBe Seq("Texera-Conversation", "Texera-Project")
     Resources.ConversationHeader shouldBe "Texera-Conversation"
+    Resources.ProjectHeader shouldBe "Texera-Project"
+  }
+
+  it should "go into the project the request names, which needs write on it" in {
+    val lab = Resources.create(ctx, ResourceKindEnum.PROJECT, "lab", bob.getUid)
+    val made = create("in-the-lab", asBob, project = lab)
+    Resources.find(ctx, made.model.mid).map(_.getProject) shouldBe Some(lab)
+    // Alice reads the lab, which is not enough to make something in it.
+    ResourceAccess.grant(ctx, lab, alice.getUid, PrivilegeEnum.READ)
+    a[ForbiddenException] should be thrownBy create("not-in-the-lab", asAlice, project = lab)
+    ctx.fetchCount(RESOURCE, RESOURCE.KIND.eq(ResourceKindEnum.MODEL)) shouldBe 1
   }
 
   it should "be refused when what it names is not a conversation" in {

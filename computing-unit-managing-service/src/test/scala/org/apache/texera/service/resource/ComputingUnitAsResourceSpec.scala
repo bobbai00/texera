@@ -97,7 +97,8 @@ class ComputingUnitAsResourceSpec
   private def create(
       name: String,
       user: SessionUser,
-      conversation: Integer = null
+      conversation: Integer = null,
+      project: Integer = null
   ): DashboardWorkflowComputingUnit =
     units.createWorkflowComputingUnit(
       WorkflowComputingUnitCreationParams(
@@ -111,7 +112,8 @@ class ComputingUnitAsResourceSpec
         uri = Some("http://localhost:8085")
       ),
       user,
-      conversation
+      conversation,
+      project
     )
 
   private def listedFor(user: SessionUser): Map[Integer, DashboardWorkflowComputingUnit] =
@@ -203,12 +205,29 @@ class ComputingUnitAsResourceSpec
     ComputingUnits.levelOf(ctx, made.computingUnit.cuid, bob.getUid) shouldBe AccessLevel.Write
   }
 
-  it should "name the conversation in the Texera-Conversation header" in {
+  it should "name the conversation and the project in their headers" in {
     val headers = classOf[ComputingUnitManagingResource].getMethods.toSeq
       .filter(_.getName == "createWorkflowComputingUnit")
       .flatMap(_.getParameterAnnotations.toSeq.flatten)
       .collect { case header: HeaderParam => header.value() }
-    headers shouldBe Seq(Resources.ConversationHeader)
+    headers shouldBe Seq(Resources.ConversationHeader, Resources.ProjectHeader)
+  }
+
+  "A request that makes a unit in a project" should "put it there, which needs write on the project" in {
+    val lab = Resources.create(ctx, ResourceKindEnum.PROJECT, "lab", bob.getUid)
+    val made = create("in-the-lab", asBob, project = lab).computingUnit.cuid
+    Resources.find(ctx, made).map(_.getProject) shouldBe Some(lab)
+    ResourceAccess.grant(ctx, lab, alice.getUid, PrivilegeEnum.READ)
+    a[ForbiddenException] should be thrownBy create("not-in-the-lab", asAlice, project = lab)
+    unitsMade shouldBe 1
+  }
+
+  "The list of units" should "hold only those in a project, when it names one" in {
+    val lab = Resources.create(ctx, ResourceKindEnum.PROJECT, "lab", bob.getUid)
+    val inTheLab = create("in-the-lab", asBob, project = lab).computingUnit.cuid
+    val elsewhere = create("elsewhere", asBob).computingUnit.cuid
+    units.listComputingUnits(asBob, lab).map(_.computingUnit.cuid) shouldBe List(inTheLab)
+    listedFor(asBob).keySet shouldBe Set(inTheLab, elsewhere)
   }
 
   it should "be refused when what it names is not a conversation" in {

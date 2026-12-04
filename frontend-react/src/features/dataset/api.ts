@@ -25,7 +25,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { type DatasetAnswer, fromDatasetAnswer, resourceListKey } from "@/components/resource/api";
 import { api } from "@/lib/api-client";
-import type { Resource, ResourceDeletion } from "@/lib/resource";
+import { inProject, type Resource, type ResourceDeletion } from "@/lib/resource";
 
 /**
  * Every dataset the user may read a file of, all at once: their own, those shared with them, and everyone's
@@ -44,6 +44,8 @@ export async function createDataset(dataset: {
   name: string;
   description: string;
   isPublic: boolean;
+  /** The id of the project it goes into, for one made in a project. */
+  project?: number;
 }): Promise<Resource & { kind: "dataset" }> {
   const created = await api<DatasetAnswer>("/dataset/create", {
     method: "POST",
@@ -53,6 +55,7 @@ export async function createDataset(dataset: {
       isDatasetPublic: dataset.isPublic,
       isDatasetDownloadable: true,
     },
+    headers: inProject(dataset.project),
   });
   return fromDatasetAnswer(created);
 }

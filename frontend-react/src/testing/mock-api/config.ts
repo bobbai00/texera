@@ -87,3 +87,45 @@ export function configHandlers(db: MockDb) {
     }),
   ];
 }
+
+/**
+ * What each user keeps of their own, one value by a key, such as the project they work in (UserConfigResource.scala).
+ * A key that holds nothing is answered with no content.
+ */
+export function userConfigHandlers(db: MockDb) {
+  const keptBy = (uid: number) => (db.userConfig[uid] ??= {});
+  return [
+    // GET /user/config -> {key: value}: all of the user's own.
+    http.get("/api/user/config", ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      return HttpResponse.json(keptBy(user.uid));
+    }),
+
+    // GET /user/config/{key} -> the value, as text.
+    http.get<{ key: string }>("/api/user/config/:key", ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const value = keptBy(user.uid)[params.key];
+      return value === undefined
+        ? new HttpResponse(null, { status: 204 })
+        : new HttpResponse(value, { headers: { "Content-Type": "text/plain" } });
+    }),
+
+    // PUT /user/config/{key} with the value as text: keeps it, in place of what the key held.
+    http.put<{ key: string }>("/api/user/config/:key", async ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      keptBy(user.uid)[params.key] = await request.text();
+      return new HttpResponse(null, { status: 204 });
+    }),
+
+    // DELETE /user/config/{key}: forgets what the key held.
+    http.delete<{ key: string }>("/api/user/config/:key", ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      delete keptBy(user.uid)[params.key];
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ];
+}

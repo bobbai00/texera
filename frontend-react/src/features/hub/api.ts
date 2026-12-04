@@ -23,7 +23,7 @@
 
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
-import type { ResourceRef } from "@/lib/resource";
+import { inProject, type ResourceRef } from "@/lib/resource";
 import { publicKey } from "@/lib/session";
 import { parseContent, type WorkflowContent } from "@/lib/workflow/model";
 
@@ -100,7 +100,10 @@ export function publicWorkflowQuery(id: number) {
   });
 }
 
-/** Copies a public workflow, as the public sees it, into a new workflow of the user's, and returns its id. */
-export function cloneWorkflow(id: number): Promise<number> {
-  return api<number>(`/workflow/clone/${id}`, { method: "POST", json: {} });
+/**
+ * Copies a public workflow, as the public sees it, into a new workflow of the user's, in a project or in none, and
+ * returns its id.
+ */
+export function cloneWorkflow(id: number, project?: number): Promise<number> {
+  return api<number>(`/workflow/clone/${id}`, { method: "POST", json: {}, headers: inProject(project) });
 }

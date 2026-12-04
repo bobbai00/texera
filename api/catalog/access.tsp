@@ -48,6 +48,9 @@ model AccessList {
 
   @doc("For a resource made in a conversation: that conversation, whose people reach the resource too.")
   through?: ResourceRef;
+
+  @doc("For a resource in a project: that project, whose people reach the resource too.")
+  project?: ResourceRef;
 }
 
 @doc("What to give a user on a resource.")

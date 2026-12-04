@@ -32,7 +32,8 @@ import scala.util.Using
 /**
   * Applies `sql/updates/56.sql`, which adds the kind EXTERNAL_RESOURCE with its table, to a
   * database made from `sql/texera_ddl.sql` without them, beside the suite's own database, made
-  * from the DDL as it is. What the update leaves must be what the DDL makes.
+  * from the DDL as it is. What the update leaves must be what the DDL makes, but for the kinds
+  * later updates add.
   */
 class ExternalResourceUpdateSpec
     extends AnyFlatSpec
@@ -45,11 +46,16 @@ class ExternalResourceUpdateSpec
   /** The database as it was before the update. */
   private val before = "texera_db_before_56_" + UUID.randomUUID().toString.replace("-", "")
 
+  /** The kinds that later updates add after this one's (58: PROJECT), which a database before it lacks. */
+  private val laterKinds = Seq("PROJECT")
+
   override protected def beforeAll(): Unit = {
     super.beforeAll()
     initializeDBAndReplaceDSLContext()
     val ddl = MockTexeraDB.getDDLScript
-    val withoutKind = ",\\s*'EXTERNAL_RESOURCE'".r.replaceAllIn(ddl, "")
+    val withoutKind = ("EXTERNAL_RESOURCE" +: laterKinds).foldLeft(ddl) { (sql, kind) =>
+      s",\\s*'$kind'".r.replaceAllIn(sql, "")
+    }
     assert(withoutKind != ddl, "sql/texera_ddl.sql lists EXTERNAL_RESOURCE among the kinds")
     Using.resource(MockTexeraDB.getDBInstance.getPostgresDatabase.getConnection)(
       execute(_, s"CREATE DATABASE $before")
@@ -135,12 +141,19 @@ class ExternalResourceUpdateSpec
   private def kinds(database: String): Seq[AnyRef] =
     schema(database).head.filter(_.head == "resource_kind_enum").map(_(1))
 
+  /** What the DDL makes, as far as this update goes: without the kinds later updates add. */
+  private def ofDdlBeforeLater: Seq[Seq[Seq[AnyRef]]] = {
+    val ofDdl = schema(uniqueDbName)
+    ofDdl.head.filterNot(row => row.head == "resource_kind_enum" && laterKinds.contains(row(1))) +:
+      ofDdl.tail
+  }
+
   private def resources(database: String): Seq[Seq[AnyRef]] =
     rows(database, "select kind::text, name from texera_db.resource order by rid")
 
   "sql/updates/56.sql" should "add the kind, where it is kept, and its table to a database that has none of them, as sql/texera_ddl.sql makes them" in {
-    val ofDdl = schema(uniqueDbName)
-    kinds(uniqueDbName).last shouldBe "EXTERNAL_RESOURCE"
+    val ofDdl = ofDdlBeforeLater
+    kinds(uniqueDbName).filterNot(laterKinds.contains).last shouldBe "EXTERNAL_RESOURCE"
     kinds(before) should not contain "EXTERNAL_RESOURCE"
     schema(before).drop(1).foreach(_ shouldBe empty)
 
@@ -152,11 +165,12 @@ class ExternalResourceUpdateSpec
 
   it should "change nothing applied again, or to a database made from the DDL" in {
     val ofDdl = schema(uniqueDbName)
+    val beforeLater = ofDdlBeforeLater
 
     applyUpdate(before)
     applyUpdate(uniqueDbName)
 
-    schema(before) shouldBe ofDdl
+    schema(before) shouldBe beforeLater
     schema(uniqueDbName) shouldBe ofDdl
   }
 

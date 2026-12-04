@@ -25,12 +25,13 @@ export interface ShellProps extends SidebarProps {
 }
 
 /** A page with the navigation to its left, which scrolls with the window while the navigation stays in place. */
-export function Shell({ user, navigation, children }: ShellProps) {
+export function Shell({ user, navigation, projectPicker, children }: ShellProps) {
   return (
     <div className="flex min-h-svh flex-col md:flex-row">
       <Sidebar
         user={user}
         navigation={navigation}
+        projectPicker={projectPicker}
       />
       <main className="min-w-0 flex-1 p-6">{children}</main>
     </div>
@@ -38,12 +39,13 @@ export function Shell({ user, navigation, children }: ShellProps) {
 }
 
 /** A page that takes the whole window beside the navigation, as a workflow's editor does, and scrolls inside itself. */
-export function FullPageShell({ user, navigation, children }: ShellProps) {
+export function FullPageShell({ user, navigation, projectPicker, children }: ShellProps) {
   return (
     <div className="flex h-svh flex-col md:flex-row">
       <Sidebar
         user={user}
         navigation={navigation}
+        projectPicker={projectPicker}
       />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
     </div>

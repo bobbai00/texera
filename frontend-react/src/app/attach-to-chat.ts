@@ -25,10 +25,15 @@ import { resourcePath } from "@/lib/resource-path";
  * A file brought to a chat with the agent becomes a dataset of the user's, which the agent and a workflow read as any
  * dataset: the chat gets it as what goes with the next message. Its description says where it came from, until the
  * agent gives it one of its own when the user asks to keep it. Two features meet here, the chat and the data, which
- * know nothing of each other: the pages that have a chat give it this.
+ * know nothing of each other: the pages that have a chat give it this. The dataset goes into the project the user
+ * works in, by its id, as whatever they make on a page does.
  */
-export async function attachToChat(file: File): Promise<ResourceReference> {
-  const { dataset, version } = await createDatasetOfFile(file, `Attached to a chat with the agent: ${file.name}`);
+export async function attachToChat(file: File, project?: number): Promise<ResourceReference> {
+  const { dataset, version } = await createDatasetOfFile(
+    file,
+    `Attached to a chat with the agent: ${file.name}`,
+    project
+  );
   const { id, name, owner, description } = dataset;
   return {
     kind: "dataset",

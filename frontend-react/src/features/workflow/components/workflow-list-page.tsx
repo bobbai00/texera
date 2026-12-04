@@ -23,18 +23,23 @@ import { PlusIcon } from "lucide-react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { resourceListKey } from "@/components/resource/api";
 import { ResourceListPage } from "@/components/resource/resource-list-page";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { Button } from "@/components/ui/button";
 import { createWorkflow, workflowDeletion } from "../api";
 
 /** The name a workflow has until its owner gives it one, as in the Angular app. */
 const newWorkflowName = "Untitled workflow";
 
-/** The workflows page: the workflows the user owns or that are shared with them, and the button to start one. */
+/**
+ * The workflows page: the workflows the user owns or that are shared with them, in the project they work in, and the
+ * button to start one there.
+ */
 export function WorkflowListPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const working = useWorkingProject();
   const create = useMutation({
-    mutationFn: () => createWorkflow(newWorkflowName),
+    mutationFn: () => createWorkflow(newWorkflowName, { project: working?.id }),
     // A new workflow opens in the editor at once.
     onSuccess: async workflowId => {
       await queryClient.invalidateQueries({ queryKey: resourceListKey("workflow") });
@@ -45,6 +50,7 @@ export function WorkflowListPage() {
   return (
     <ResourceListPage
       kind="workflow"
+      project={working}
       actions={
         <Button
           disabled={create.isPending}

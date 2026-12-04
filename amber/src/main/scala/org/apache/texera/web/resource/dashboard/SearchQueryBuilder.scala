@@ -21,12 +21,14 @@ package org.apache.texera.web.resource.dashboard
 
 import org.apache.texera.amber.core.storage.ResourceType
 import org.apache.texera.dao.SqlServer
+import org.apache.texera.dao.jooq.generated.Tables.RESOURCE
 import org.apache.texera.web.resource.dashboard.DashboardResource.{
   DashboardClickableFileEntry,
   SearchQueryParams
 }
 import org.apache.texera.web.resource.dashboard.SearchQueryBuilder.context
 import org.jooq._
+import org.jooq.impl.DSL
 
 object SearchQueryBuilder {
 
@@ -72,6 +74,10 @@ trait SearchQueryBuilder {
 
   protected def getGroupByFields: Seq[GroupField] = Seq.empty
 
+  /** Only what is in the project the search names, when it names one: of every kind alike. */
+  private def inProject(params: SearchQueryParams): Condition =
+    Option(params.project).map(RESOURCE.PROJECT.eq(_)).getOrElse(DSL.noCondition())
+
   protected def toEntryImpl(uid: Integer, record: Record): DashboardClickableFileEntry
 
   private def translateRecord(record: Record): Record = mappedResourceSchema.translateRecord(record)
@@ -88,7 +94,7 @@ trait SearchQueryBuilder {
     val query: SelectGroupByStep[Record] = context
       .selectDistinct(mappedResourceSchema.allFields: _*)
       .from(constructFromClause(uid, params, includePublic))
-      .where(constructWhereClause(uid, params, includePublic))
+      .where(constructWhereClause(uid, params, includePublic).and(inProject(params)))
     val groupByFields = getGroupByFields
     if (groupByFields.nonEmpty) {
       query.groupBy(groupByFields: _*)

@@ -63,6 +63,10 @@ export type AccessList = {
      * For a resource made in a conversation: that conversation, whose people reach the resource too.
      */
     through?: ResourceRef;
+    /**
+     * For a resource in a project: that project, whose people reach the resource too.
+     */
+    project?: ResourceRef;
 };
 
 /**
@@ -149,6 +153,14 @@ export type CreateConversation = {
      * The rid of the workflow the conversation is about, when it starts with one.
      */
     workflow?: Rid;
+};
+
+/**
+ * A project to make.
+ */
+export type CreateProject = {
+    name: string;
+    description?: string;
 };
 
 /**
@@ -262,7 +274,7 @@ export type GrantAccess = {
 /**
  * A kind as a path names it: its plural.
  */
-export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations' | 'external-resources';
+export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations' | 'external-resources' | 'projects';
 
 /**
  * The lineage of a resource: what it came from and what came of it, version by version.
@@ -521,6 +533,16 @@ export type MessagePage = {
 export type MessageRole = 'system' | 'user' | 'assistant' | 'tool';
 
 /**
+ * The project to put a resource into.
+ */
+export type MoveToProject = {
+    /**
+     * The rid of the project.
+     */
+    project: Rid;
+};
+
+/**
  * A message to append.
  */
 export type NewMessage = {
@@ -593,11 +615,15 @@ export type Resource = {
      */
     createdIn?: ResourceRef;
     /**
+     * The project the resource is in, for a resource in one.
+     */
+    project?: ResourceRef;
+    /**
      * The caller's own level on the resource.
      */
     accessLevel: AccessLevel;
     /**
-     * The conversation that gives the caller their level, when it comes through one: the resource was made in that conversation, which is shared with the caller.
+     * The conversation or the project that gives the caller their level, when it comes through one: the resource was made in that conversation, or is in that project, which is shared with the caller.
      */
     sharedThrough?: ResourceRef;
 };
@@ -605,7 +631,7 @@ export type Resource = {
 /**
  * The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
  */
-export type ResourceKind = 'workflow' | 'dataset' | 'model' | 'computing-unit' | 'warehouse' | 'environment' | 'execution' | 'conversation' | 'external-resource';
+export type ResourceKind = 'workflow' | 'dataset' | 'model' | 'computing-unit' | 'warehouse' | 'environment' | 'execution' | 'conversation' | 'external-resource' | 'project';
 
 /**
  * One page of a list.
@@ -741,9 +767,19 @@ export type PagingCursor = string;
 export type PagingLimit = number;
 
 /**
+ * The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
+ */
+export type ProjectContext = Rid;
+
+/**
  * Only what one conversation made: the rid of that conversation.
  */
 export type ResourceFilterCreatedIn = Rid;
+
+/**
+ * Only what is in one project: the rid of that project.
+ */
+export type ResourceFilterProject = Rid;
 
 /**
  * Words to look for in the names and the descriptions.
@@ -799,6 +835,10 @@ export type ListConversationsData = {
          */
         workflow?: Rid;
         /**
+         * Only the conversations in one project: the rid of that project.
+         */
+        project?: Rid;
+        /**
          * The most items to answer with.
          */
         limit?: number;
@@ -835,6 +875,10 @@ export type CreateConversationData = {
          * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
+        /**
+         * The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
+         */
+        'Texera-Project'?: Rid;
     };
     path?: never;
     query?: never;
@@ -1101,6 +1145,10 @@ export type ListExternalResourcesData = {
          */
         createdIn?: Rid;
         /**
+         * Only what is in one project: the rid of that project.
+         */
+        project?: Rid;
+        /**
          * The most items to answer with.
          */
         limit?: number;
@@ -1137,6 +1185,10 @@ export type AddExternalResourceData = {
          * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
+        /**
+         * The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
+         */
+        'Texera-Project'?: Rid;
     };
     path?: never;
     query?: never;
@@ -1339,6 +1391,73 @@ export type ListExternalResourceFilesResponses = {
 
 export type ListExternalResourceFilesResponse = ListExternalResourceFilesResponses[keyof ListExternalResourceFilesResponses];
 
+export type ListProjectsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Words to look for in the names and the descriptions.
+         */
+        q?: string;
+        /**
+         * True for only the projects others shared with the caller.
+         */
+        shared?: boolean;
+        /**
+         * The most items to answer with.
+         */
+        limit?: number;
+        /**
+         * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
+         */
+        cursor?: string;
+    };
+    url: '/v1/projects';
+};
+
+export type ListProjectsErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListProjectsError = ListProjectsErrors[keyof ListProjectsErrors];
+
+export type ListProjectsResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ResourcePage;
+};
+
+export type ListProjectsResponse = ListProjectsResponses[keyof ListProjectsResponses];
+
+export type CreateProjectData = {
+    body: CreateProject;
+    path?: never;
+    query?: never;
+    url: '/v1/projects';
+};
+
+export type CreateProjectErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type CreateProjectError = CreateProjectErrors[keyof CreateProjectErrors];
+
+export type CreateProjectResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Resource;
+};
+
+export type CreateProjectResponse = CreateProjectResponses[keyof CreateProjectResponses];
+
 export type SearchResourcesData = {
     body?: never;
     headers?: {
@@ -1365,6 +1484,10 @@ export type SearchResourcesData = {
          * Only what one conversation made: the rid of that conversation.
          */
         createdIn?: Rid;
+        /**
+         * Only what is in one project: the rid of that project.
+         */
+        project?: Rid;
         /**
          * The most items to answer with.
          */
@@ -1543,6 +1666,10 @@ export type ListResourcesData = {
          * Only what one conversation made: the rid of that conversation.
          */
         createdIn?: Rid;
+        /**
+         * Only what is in one project: the rid of that project.
+         */
+        project?: Rid;
         /**
          * The most items to answer with.
          */
@@ -1790,6 +1917,74 @@ export type GrantAccessResponses = {
 };
 
 export type GrantAccessResponse = GrantAccessResponses[keyof GrantAccessResponses];
+
+export type RemoveFromProjectData = {
+    body?: never;
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}/project';
+};
+
+export type RemoveFromProjectErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type RemoveFromProjectError = RemoveFromProjectErrors[keyof RemoveFromProjectErrors];
+
+export type RemoveFromProjectResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Resource;
+};
+
+export type RemoveFromProjectResponse = RemoveFromProjectResponses[keyof RemoveFromProjectResponses];
+
+export type MoveToProjectData = {
+    body: MoveToProject;
+    path: {
+        /**
+         * The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
+         */
+        kind: KindPlural;
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/{kind}/{rid}/project';
+};
+
+export type MoveToProjectErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type MoveToProjectError = MoveToProjectErrors[keyof MoveToProjectErrors];
+
+export type MoveToProjectResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Resource;
+};
+
+export type MoveToProjectResponse = MoveToProjectResponses[keyof MoveToProjectResponses];
 
 export type ListVersionsData = {
     body?: never;

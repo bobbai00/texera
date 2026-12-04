@@ -77,6 +77,7 @@ export function navigationFor(
         page: kinds["computing-unit"].listPage,
         switch: "compute_enabled",
       },
+      { label: kinds.project.plural, icon: kinds.project.icon, page: kinds.project.listPage },
       { label: "Environments", icon: PackageIcon, page: linkOptions({ to: "/environments" }) },
       { label: "Quota", icon: GaugeIcon, page: linkOptions({ to: "/quota" }), switch: "quota_enabled" },
     ]

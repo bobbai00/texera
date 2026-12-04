@@ -67,7 +67,7 @@ import org.apache.texera.service.util.{
   KubernetesClient
 }
 import org.jooq.{Condition, DSLContext, EnumType}
-import org.jooq.impl.DSL.{boolOr, exists, field, max, selectOne}
+import org.jooq.impl.DSL.{boolOr, exists, field, max, noCondition, selectOne}
 import org.slf4j.LoggerFactory
 import play.api.libs.json._
 
@@ -567,7 +567,8 @@ class ComputingUnitManagingResource(
   def createWorkflowComputingUnit(
       param: WorkflowComputingUnitCreationParams,
       @Auth user: SessionUser,
-      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null,
+      @HeaderParam(Resources.ProjectHeader) project: Integer = null
   ): DashboardWorkflowComputingUnit = {
     if (param.name.trim.isEmpty) {
       throw new ForbiddenException("Computing unit name cannot be empty.")
@@ -722,7 +723,8 @@ class ComputingUnitManagingResource(
         // A Kubernetes unit's address is its pod's, known once the unit has its id.
         uri = if (cuType == WorkflowComputingUnitTypeEnum.local) param.uri.get else "",
         resource = resourceJson,
-        createdIn = Option(conversation)
+        createdIn = Option(conversation),
+        project = Option(project)
       )
 
       val userDao = new UserDao(ctx.configuration())
@@ -791,6 +793,7 @@ class ComputingUnitManagingResource(
     * List the computing units the current user may use: their own, and, where units are shared,
     * those shared with them.
     *
+    * @param project only the units in this project, when given
     * @return A list of computing units that are not terminated.
     */
   @GET
@@ -799,7 +802,8 @@ class ComputingUnitManagingResource(
   @Produces(Array(MediaType.APPLICATION_JSON))
   @Path("")
   def listComputingUnits(
-      @Auth user: SessionUser
+      @Auth user: SessionUser,
+      @QueryParam("project") project: Integer = null
   ): List[DashboardWorkflowComputingUnit] = {
     withTransaction(context) { ctx =>
       val uid = user.getUid
@@ -812,6 +816,7 @@ class ComputingUnitManagingResource(
         .join(ComputingUnits.reached(ctx, uid))
         .on(Reached.RID.eq(WORKFLOW_COMPUTING_UNIT.CUID))
         .where(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNull)
+        .and(Option(project).map(RESOURCE.PROJECT.eq(_)).getOrElse(noCondition()))
         .orderBy(field(RESOURCE.OWNER_UID.eq(uid)).desc(), WORKFLOW_COMPUTING_UNIT.CUID.asc())
         .fetch()
         .asScala

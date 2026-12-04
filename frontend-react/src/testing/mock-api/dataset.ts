@@ -25,7 +25,7 @@
 
 import { http, HttpResponse } from "msw/http";
 import { admin } from "../fixtures";
-import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf } from "./access";
+import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf, projectOfRequest } from "./access";
 import { signedInUser } from "./auth";
 import type { MockDb } from "./index";
 import {
@@ -56,6 +56,8 @@ export interface DatasetSeed {
   ownerUid?: number;
   isPublic?: boolean;
   grants?: MockResource["grants"];
+  /** The project it is in, by its rid. */
+  project?: number;
   creationTime?: number;
   /** Oldest first. Each is made a day after the one before it. */
   versions?: { name: string; files: Record<string, string> }[];
@@ -83,7 +85,14 @@ export function addDataset(db: MockDb, seed: DatasetSeed): MockDataset {
     uploads: {},
   };
   db.datasets.push(dataset);
-  db.resources.push({ type: "dataset", id: dataset.did, ownerUid, isPublic, grants });
+  db.resources.push({
+    type: "dataset",
+    id: dataset.did,
+    ownerUid,
+    isPublic,
+    grants,
+    ...(seed.project !== undefined && { project: seed.project }),
+  });
   return dataset;
 }
 
@@ -148,12 +157,16 @@ export function datasetHandlers(db: MockDb) {
       if (db.datasets.some(dataset => dataset.name === datasetName && resourceOf(dataset).ownerUid === user.uid)) {
         return errorResponse(400, "Dataset with the same name already exists");
       }
+      // It goes into the project the Texera-Project header names, if it names one.
+      const project = projectOfRequest(db, request, user.uid, "dataset");
+      if (project instanceof Response) return project;
       const dataset = addDataset(db, {
         name: datasetName,
         description: datasetDescription,
         ownerUid: user.uid,
         isPublic: isDatasetPublic,
         creationTime: Date.now(),
+        project,
       });
       return HttpResponse.json(dashboardDataset(db, dataset, user.uid, "WRITE"));
     }),

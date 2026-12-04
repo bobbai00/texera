@@ -84,7 +84,8 @@ object ExternalResources {
 
   /**
     * Adds `repository` as an external resource that `owner` owns, made in the conversation
-    * `createdIn` if one is given, or finds the one `owner` already has of it.
+    * `createdIn` and put in the project `project` if they are given (see [[Resources.create]]),
+    * or finds the one `owner` already has of it, which stays where it is.
     *
     * @return its rid, and whether it was added now
     */
@@ -93,7 +94,8 @@ object ExternalResources {
       owner: Integer,
       provider: ExternalProviderEnum,
       repository: Repository,
-      createdIn: Option[Integer]
+      createdIn: Option[Integer],
+      project: Option[Integer] = None
   ): (Integer, Boolean) =
     SqlServer.withTransaction(ctx) { tx =>
       // Two adds by one person wait here for each other, so that each repository is added once.
@@ -107,7 +109,8 @@ object ExternalResources {
             repository.name,
             owner,
             description = repository.description,
-            createdIn = createdIn
+            createdIn = createdIn,
+            project = project
           )
           val files = json.createArrayNode()
           repository.files.foreach(file =>

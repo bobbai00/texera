@@ -35,6 +35,7 @@ import { PagePending } from "@/components/layout/page";
 import { PageLink } from "@/components/layout/page-link";
 import { resourceKinds } from "@/components/resource/kinds";
 import { ResourceOrigin } from "@/components/resource/resource-origin";
+import { ResourceProject } from "@/components/resource/resource-project";
 import { Button } from "@/components/ui/button";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import { formatTime } from "@/lib/format";
@@ -115,6 +116,8 @@ export interface WorkflowEditorProps {
   onVersion?: (versionId: number | undefined) => void;
   /** A version was copied into a new workflow, which is the user's to open. */
   onCopied?: (workflowId: number) => void;
+  /** The project the user works in, which a copy of a version goes into. */
+  project?: number;
   /** The operators that are selected changed. */
   onSelect?: (operatorIds: string[]) => void;
   /**
@@ -168,6 +171,7 @@ export function WorkflowEditor({
   version,
   onVersion,
   onCopied,
+  project,
   onSelect,
   onAskAgent,
   show,
@@ -176,6 +180,11 @@ export function WorkflowEditor({
   const { document, room, content, history, schemas, inputSchemas, problems } = editing;
   const { lostOfflineChanges, acknowledgeLostChanges } = editing;
   const { readonly } = workflow;
+  // Where the catalog cannot say what the user may do with it, they are taken for one who may edit it, if they may.
+  const placed = { kind: "workflow" as const, ...workflow, access: workflow.access ?? (readonly ? "view" : "edit") };
+  // That the user has it through the project it is in goes unsaid, as the project is said.
+  const origin: Pick<Workflow, "createdIn" | "sharedThrough"> =
+    workflow.sharedThrough?.kind === "project" ? { createdIn: workflow.createdIn } : workflow;
   const [selection, setSelection] = useState<Selection>(nothing);
   /** Where a comment that this user is starting will go. */
   const [draftComment, setDraftComment] = useState<Point>();
@@ -415,7 +424,7 @@ export function WorkflowEditor({
     setCopyProblem(undefined);
     try {
       const name = `${workflow.name} (${formatTime(viewing.version.savedAt)})`;
-      onCopied?.(await createWorkflow(name, viewing.version.content));
+      onCopied?.(await createWorkflow(name, { content: viewing.version.content, project }));
     } catch (error) {
       setCopyProblem(error instanceof Error ? error : new Error(String(error)));
     } finally {
@@ -640,10 +649,15 @@ export function WorkflowEditor({
             className="ml-2 shrink-0 text-sm text-muted-foreground">
             {readonly ? "View only" : offline ? "Offline" : saveLabels[save]}
           </span>
+          {/* The project it is in, which its owner moves it out of in place, as on the page of any resource. */}
+          <ResourceProject
+            resource={placed}
+            className="ml-2 shrink-0 text-sm text-muted-foreground"
+          />
           {/* A workflow that a chat made says so, and whoever has it through that chat is told that too. */}
-          {(workflow.createdIn ?? workflow.sharedThrough) && (
+          {(origin.createdIn ?? origin.sharedThrough) && (
             <p className="ml-2 min-w-0 truncate text-sm text-muted-foreground">
-              <ResourceOrigin resource={workflow} />
+              <ResourceOrigin resource={origin} />
             </p>
           )}
         </div>

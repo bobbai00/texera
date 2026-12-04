@@ -24,6 +24,7 @@ import type { Resource } from "@/lib/resource";
 import { resourceKinds } from "./kinds";
 import { AccessBadge, VisibilityBadge } from "./resource-badges";
 import { ResourceOrigin } from "./resource-origin";
+import { ResourceProject } from "./resource-project";
 
 export interface ResourcePageHeaderProps {
   resource: Resource;
@@ -35,11 +36,14 @@ export interface ResourcePageHeaderProps {
 
 /**
  * The top of a resource's own page, the same for every kind: the list it belongs to, its name and description,
- * whether it is public, what the signed-in user may do with it, its owner, when it was made, what else the page says
- * of it, and the chat it was made in, if it was made in one.
+ * whether it is public, what the signed-in user may do with it, its owner, the project it is in, when it was made, what
+ * else the page says of it, and the chat it was made in, if it was made in one.
  */
 export function ResourcePageHeader({ resource, details, actions }: ResourcePageHeaderProps) {
   const kind = resourceKinds[resource.kind];
+  // The project a resource is in is said beside its owner, so that the user has it through that project goes unsaid.
+  const origin: Pick<Resource, "createdIn" | "sharedThrough"> =
+    resource.sharedThrough?.kind === "project" ? { createdIn: resource.createdIn } : resource;
   return (
     <PageHeader
       parents={[{ label: kind.plural, page: kind.listPage }]}
@@ -54,10 +58,15 @@ export function ResourcePageHeader({ resource, details, actions }: ResourcePageH
       description={resource.description}
       meta={
         <>
-          Owner: {resource.owner} · Created {formatDate(resource.createdAt)}
+          Owner: {resource.owner}
+          <ResourceProject
+            resource={resource}
+            prefix=" · "
+          />
+          {" · "}Created {formatDate(resource.createdAt)}
           {details && <> · {details}</>}
-          {(resource.createdIn ?? resource.sharedThrough) && " · "}
-          <ResourceOrigin resource={resource} />
+          {(origin.createdIn ?? origin.sharedThrough) && " · "}
+          <ResourceOrigin resource={origin} />
         </>
       }
       actions={actions}

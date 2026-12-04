@@ -222,6 +222,58 @@ class WorkflowAsResourceSpec
     ctx.fetchCount(WORKFLOW) shouldBe 1
   }
 
+  "A request that makes a workflow in a project" should "put it there, which needs write on the project" in {
+    val lab = Resources.create(ctx, ResourceKindEnum.PROJECT, "lab", bob.getUid)
+    val wid = workflows.createWorkflow(named("in the lab"), asBob, project = lab).workflow.wid
+    Resources.find(ctx, wid).map(_.getProject) shouldBe Some(lab)
+
+    ResourceAccess.grant(ctx, lab, alice.getUid, PrivilegeEnum.READ)
+    a[ForbiddenException] should be thrownBy
+      workflows.createWorkflow(named("not in the lab"), asAlice, project = lab)
+    ctx.fetchCount(RESOURCE, RESOURCE.KIND.eq(ResourceKindEnum.WORKFLOW)) shouldBe 1
+  }
+
+  it should "put the copies it makes there too" in {
+    val lab = Resources.create(ctx, ResourceKindEnum.PROJECT, "lab", bob.getUid)
+    // A copy gives every operator a new id, so the original's content lists its operators.
+    val original =
+      workflows.createWorkflow(named("original", """{"operators":[]}"""), asBob).workflow.wid
+    val copies = workflows.duplicateWorkflow(WorkflowIDs(List(original)), asBob, project = lab)
+    copies.map(copy => Resources.find(ctx, copy.workflow.wid).map(_.getProject)) shouldBe List(
+      Some(lab)
+    )
+    Resources.find(ctx, original).map(_.getProject) shouldBe Some(null)
+  }
+
+  "A workflow in a project" should "be listed for, and writable by, whoever the project is shared with at WRITE" in {
+    val lab = Resources.create(ctx, ResourceKindEnum.PROJECT, "lab", bob.getUid)
+    val wid = workflows.createWorkflow(named("in the lab"), asBob, project = lab).workflow.wid
+    listedFor(asAlice) shouldBe empty
+    searchedBy(asAlice) shouldBe empty
+
+    ResourceAccess.grant(ctx, lab, alice.getUid, PrivilegeEnum.WRITE)
+
+    listedFor(asAlice) shouldBe Map(wid -> "WRITE")
+    searchedBy(asAlice) shouldBe Set(wid)
+    Workflows.levelOf(wid, alice.getUid) shouldBe AccessLevel.Write
+  }
+
+  "The search" should "find only what is in a project when it names one, of every kind alike" in {
+    val lab = Resources.create(ctx, ResourceKindEnum.PROJECT, "lab", bob.getUid)
+    val inTheLab = workflows.createWorkflow(named("in the lab"), asBob, project = lab).workflow.wid
+    val elsewhere = workflows.createWorkflow(named("elsewhere"), asBob).workflow.wid
+    def found(params: SearchQueryParams): List[Integer] =
+      DashboardResource
+        .searchAllResources(asBob, params)
+        .results
+        .flatMap(_.workflow)
+        .map(_.workflow.wid)
+
+    searchedBy(asBob) shouldBe Set(inTheLab, elsewhere)
+    found(SearchQueryParams(resourceType = "workflow", project = lab)) shouldBe List(inTheLab)
+    found(SearchQueryParams(project = lab)) shouldBe List(inTheLab)
+  }
+
   "A workflow" should "have no conversation when the request that makes it names none" in {
     val wid = workflows.createWorkflow(named("by hand"), asBob).workflow.wid
     val resource = Resources.find(ctx, wid).get

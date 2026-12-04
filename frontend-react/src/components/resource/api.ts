@@ -18,11 +18,12 @@
  */
 
 // The calls that are the same for every kind of resource: listing them, finding the one a path names, reading a
-// dataset or a model, their versions, who a resource is shared with, and where it came from. The answers are turned
-// into the app's own shapes here, so the backend's words stop at this file: its privilege, READ or WRITE, is the app's
-// access level, "view" or "edit", and its rid, did, mid, wid, cuid, dvid and mvid are an id. Lists and versions are
-// still read from each kind's own service, but for the external resources, which only the catalog keeps; who a
-// resource is shared with, and the chat it came from, are the catalog's to say for every kind (catalog.ts).
+// dataset or a model, their versions, who a resource is shared with, where it came from, and the project it is in. The
+// answers are turned into the app's own shapes here, so the backend's words stop at this file: its privilege, READ or
+// WRITE, is the app's access level, "view" or "edit", and its rid, did, mid, wid, cuid, dvid and mvid are an id. Lists
+// and versions are still read from each kind's own service, but for the external resources and the projects, which
+// only the catalog keeps; who a resource is shared with, the chat it came from and its project are the catalog's to
+// say for every kind (catalog.ts).
 
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
@@ -51,7 +52,10 @@ import {
   kindPath,
   listAccess,
   listExternalResources,
+  listProjects,
   listResources,
+  moveToProject,
+  removeFromProject,
   revokeAccess,
   updateResource,
 } from "./catalog";
@@ -157,9 +161,9 @@ export type ListedKind = Exclude<ResourceKind, "conversation">;
 
 /**
  * The kinds the Dashboard Service's search finds. Computing units are listed by their own service, and external
- * resources by the catalog, which alone keeps them.
+ * resources and projects by the catalog, which alone keeps them.
  */
-export type SearchableKind = Exclude<ListedKind, "computing-unit" | "external-resource">;
+export type SearchableKind = Exclude<ListedKind, "computing-unit" | "external-resource" | "project">;
 
 /** The kinds whose resources have versions, of files, which workflows read by their paths (resource-path.ts). */
 export type VersionedKind = ResourcePath["kind"];
@@ -202,6 +206,7 @@ interface ResourcesOfKinds {
   model: Model;
   "computing-unit": ComputingUnit;
   "external-resource": ExternalResource;
+  project: Resource;
 }
 
 export type ResourceOf<K extends ListedKind> = ResourcesOfKinds[K];
@@ -230,6 +235,11 @@ export interface ResourceListSearch<K extends ListedKind = ListedKind> {
   /** Words to look for in names and descriptions. Without any, every resource is found. */
   keywords?: string;
   orderBy?: ResourceOrder;
+  /**
+   * Only what is in one project, by its id, of the user's own list: their working project. Without one, what is in
+   * any project or in none. A project is in no project, so a list of projects is never narrowed.
+   */
+  project?: number;
 }
 
 /** A part of a list, as every list is read: some of its resources, and whether there are more after them. */
@@ -253,31 +263,34 @@ const pageSize = 20;
 const changingIntervalMs = 3_000;
 
 /**
- * The resources of a kind with the words asked for, in the order asked for, a part at a time: the user's, or the
- * public ones of everyone, which anyone may read, signed in or not. Workflows, datasets and models are found by
- * the one search the Dashboard Service has for them (DashboardResource.scala). Computing units are listed by their
- * own service, and external resources by the catalog, all at once, so they are ordered here. One of the user's list
- * that reached them through a chat says so (`sharedThrough`), as the catalog tells it. A list in which a resource is
- * changing, such as a unit that is starting or ending, is read again until none is.
+ * The resources of a kind with the words asked for, in the order asked for, a part at a time: the user's, in one
+ * project or in all, or the public ones of everyone, which anyone may read, signed in or not. Workflows, datasets and
+ * models are found by the one search the Dashboard Service has for them (DashboardResource.scala). Computing units
+ * are listed by their own service, and external resources and projects by the catalog, all at once, so they are
+ * ordered here. One of the user's list that reached them through a chat or a project says so (`sharedThrough`), as
+ * the catalog tells it. A list in which a resource is changing, such as a unit that is starting or ending, is read
+ * again until none is.
  */
 export function resourceListQuery<K extends ListedKind>({
   kind,
   scope = "yours",
   keywords = "",
   orderBy = "CreateTimeDesc",
+  project,
 }: ResourceListSearch<K>) {
-  const search = { keywords, orderBy };
+  // Only the user's own list is narrowed to a project, and never a list of projects.
+  const inProject = scope === "yours" && kind !== "project" ? project : undefined;
+  const search = { keywords, orderBy, ...(inProject !== undefined && { project: inProject }) };
   return infiniteQueryOptions({
     queryKey: scope === "public" ? [...publicKey, "hub", kind, search] : [...resourceListKey(kind), search],
     queryFn: async ({ pageParam: start, client, signal }) => {
-      if (kind === "external-resource") {
-        // The catalog says itself what reached the user through a chat.
-        return (await listExternal(search, signal)) as ListedResources<ResourceOf<K>>;
-      }
+      // The catalog says itself what reached the user through a chat or a project.
+      if (kind === "external-resource") return (await listExternal(search, signal)) as ListedResources<ResourceOf<K>>;
+      if (kind === "project") return (await listAllProjects(search, signal)) as ListedResources<ResourceOf<K>>;
       const listed = await (kind === "computing-unit"
         ? listComputingUnits(search)
         : searchResources(kind, scope, search, start));
-      const resources = scope === "yours" ? await withTheirChats(client, kind, listed.resources) : listed.resources;
+      const resources = scope === "yours" ? await withSharedThrough(client, kind, listed.resources) : listed.resources;
       return { ...listed, resources } as ListedResources<ResourceOf<K>>;
     },
     initialPageParam: 0,
@@ -287,10 +300,16 @@ export function resourceListQuery<K extends ListedKind>({
   });
 }
 
-/** What the search is asked for, besides the kind and whose resources it searches. */
-interface Search {
+/** What a list is asked for, besides the kind and whose resources it lists. */
+interface ListSearch {
   keywords: string;
   orderBy: ResourceOrder;
+  /** The id of the project whose resources alone are found. */
+  project?: number;
+}
+
+/** What the search is asked for, besides the kind and whose resources it searches. */
+interface Search extends ListSearch {
   /** The email of the one whose resources alone are found. */
   owner?: string;
   /** Whether everyone's public resources are found too, beside the user's own and those shared with them. */
@@ -300,7 +319,7 @@ interface Search {
 async function searchResources(
   kind: SearchableKind,
   scope: ResourceScope,
-  { keywords, orderBy, owner, includePublic }: Search,
+  { keywords, orderBy, owner, includePublic, project }: Search,
   start: number,
   signal?: AbortSignal
 ): Promise<ListedResources<ResourceOf<SearchableKind>>> {
@@ -312,6 +331,7 @@ async function searchResources(
     count: pageSize,
     ...(owner !== undefined && { owner }),
     ...(includePublic && { includePublic }),
+    ...(project !== undefined && { project }),
   };
   const { results, more } = await api<{ results: SearchEntry[]; more: boolean }>(
     scope === "public" ? "/dashboard/publicSearch" : "/dashboard/search",
@@ -419,14 +439,19 @@ export function fromExternalResource(answer: CatalogExternalResource): ExternalR
 
 /** The external resources the user reaches, with the words asked for, all at once, in the order asked for. */
 async function listExternal(
-  { keywords, orderBy }: { keywords: string; orderBy: ResourceOrder },
+  { keywords, orderBy, project }: ListSearch,
   signal?: AbortSignal
 ): Promise<ListedResources<ExternalResource>> {
   const resources: ExternalResource[] = [];
   let cursor: string | undefined;
   do {
     const { data } = await listExternalResources({
-      query: { ...(keywords && { q: keywords }), limit: catalogPageSize, cursor },
+      query: {
+        ...(keywords && { q: keywords }),
+        ...(project !== undefined && { project }),
+        limit: catalogPageSize,
+        cursor,
+      },
       signal,
       throwOnError: true,
     });
@@ -437,15 +462,28 @@ async function listExternal(
   return { resources: resources.toSorted(orderings[orderBy]), more: false };
 }
 
-async function listComputingUnits({
-  keywords,
-  orderBy,
-}: {
-  keywords: string;
-  orderBy: ResourceOrder;
-}): Promise<ListedResources<ComputingUnit>> {
+/** The projects the user may read, with the words asked for, all at once, in the order asked for. */
+async function listAllProjects(
+  { keywords, orderBy }: ListSearch,
+  signal?: AbortSignal
+): Promise<ListedResources<Resource>> {
+  const resources: Resource[] = [];
+  let cursor: string | undefined;
+  do {
+    const { data } = await listProjects({
+      query: { ...(keywords && { q: keywords }), limit: catalogPageSize, cursor },
+      signal,
+      throwOnError: true,
+    });
+    resources.push(...data.items.map(project => fromCatalogResource({ ...project, kind: "project" })));
+    cursor = data.items.length > 0 ? data.nextCursor : undefined;
+  } while (cursor !== undefined);
+  return { resources: resources.toSorted(orderings[orderBy]), more: false };
+}
+
+async function listComputingUnits({ keywords, orderBy, project }: ListSearch): Promise<ListedResources<ComputingUnit>> {
   const words = keywords.toLowerCase().split(/\s+/).filter(Boolean);
-  const units = (await fetchComputingUnits()).filter(unit => {
+  const units = (await fetchComputingUnits(project)).filter(unit => {
     const text = `${unit.name} ${unit.description}`.toLowerCase();
     return words.every(word => text.includes(word));
   });
@@ -462,20 +500,45 @@ function fromSearchEntry({ workflow, dataset, model }: SearchEntry): ResourceOf<
   throw new Error("The server sent a search result of a kind this app does not know.");
 }
 
-// Where a resource came from, which the catalog says of every kind: the chat that made it, and the chat through which
-// it reached the user. The lists and the pages of a kind still come from the kind's own service, which says neither,
-// so what they read is told the rest from the catalog, by its id.
+// Where a resource came from, which the catalog says of every kind: the chat that made it, the project it is in, and
+// the chat or the project through which it reached the user. The lists and the pages of a kind still come from the
+// kind's own service, which says none of them, so what they read is told the rest from the catalog, by its id.
 
-/** The chat a catalog's answer names, as the app names a resource. */
-function chatOf(ref: CatalogResourceRef | undefined): NamedResourceRef | undefined {
-  return ref && { kind: "conversation", id: ref.rid, name: ref.name };
+/** What the catalog says of a resource that the kind's own service does not. */
+export type Provenance = Pick<Resource, "createdIn" | "project" | "sharedThrough">;
+
+/** A chat or a project a catalog's answer names, as the app names a resource: nothing, of a kind the app does not know. */
+function namedRefOf(ref: CatalogResourceRef | undefined): NamedResourceRef | undefined {
+  if (!ref || !Object.hasOwn(kindTable, ref.kind)) return undefined;
+  return { kind: ref.kind as ResourceKind, id: ref.rid, name: ref.name };
 }
 
-/** Where the catalog says a resource came from. */
-function provenanceIn({ createdIn, sharedThrough }: CatalogResource): Pick<Resource, "createdIn" | "sharedThrough"> {
-  const made = chatOf(createdIn);
-  const through = chatOf(sharedThrough);
-  return { ...(made && { createdIn: made }), ...(through && { sharedThrough: through }) };
+/** The kinds the app knows, by the names the catalog gives them. */
+const kindTable: Record<ResourceKind, true> = {
+  workflow: true,
+  dataset: true,
+  model: true,
+  "computing-unit": true,
+  conversation: true,
+  "external-resource": true,
+  project: true,
+};
+
+/** Whether the app knows a kind the catalog names. */
+export function isAppKind(kind: string): kind is ResourceKind {
+  return Object.hasOwn(kindTable, kind);
+}
+
+/** Where the catalog says a resource came from, and the project it is in. */
+function provenanceIn({ createdIn, project, sharedThrough }: CatalogResource): Provenance {
+  const made = namedRefOf(createdIn);
+  const inProject = namedRefOf(project);
+  const through = namedRefOf(sharedThrough);
+  return {
+    ...(made && { createdIn: made }),
+    ...(inProject && { project: inProject }),
+    ...(through && { sharedThrough: through }),
+  };
 }
 
 /** A resource of a catalog's answer, as the app's own: the part every kind shares. */
@@ -498,8 +561,8 @@ export function fromCatalogResource(resource: CatalogResource & { kind: Resource
 const catalogPageSize = 200;
 
 /**
- * The chat through which each resource of a kind reached the user, by the resource's id: those that others own and
- * that the user reaches because they were made in a chat that is shared with them.
+ * The chat or the project through which each resource of a kind reached the user, by the resource's id: those that
+ * others own and that the user reaches because they were made in a chat, or are in a project, that is shared with them.
  */
 function sharedThroughQuery(kind: ListedKind) {
   return queryOptions({
@@ -515,8 +578,8 @@ function sharedThroughQuery(kind: ListedKind) {
           throwOnError: true,
         });
         for (const resource of data.items) {
-          const chat = chatOf(resource.sharedThrough);
-          if (chat) through.set(resource.rid, chat);
+          const way = namedRefOf(resource.sharedThrough);
+          if (way) through.set(resource.rid, way);
         }
         // It reads no further than a page that brings nothing, whatever the catalog says of more.
         cursor = data.items.length > 0 ? data.nextCursor : undefined;
@@ -527,31 +590,37 @@ function sharedThroughQuery(kind: ListedKind) {
 }
 
 /**
- * The resources of a list, each with the chat it reached the user through, where it did. The catalog is asked only
- * about a list that holds something of someone else's, and a list it cannot be asked about is shown as it is: the
- * chat is something more to say, never a reason not to list.
+ * The resources of a list, each with the chat or the project it reached the user through, where it did. The catalog
+ * is asked only about a list that holds something of someone else's, and a list it cannot be asked about is shown as
+ * it is: the way it came is something more to say, never a reason not to list.
  */
-async function withTheirChats<T extends Resource>(client: QueryClient, kind: ListedKind, resources: T[]): Promise<T[]> {
+async function withSharedThrough<T extends Resource>(
+  client: QueryClient,
+  kind: ListedKind,
+  resources: T[]
+): Promise<T[]> {
   if (resources.every(isOwn)) return resources;
   const through = await client.fetchQuery(sharedThroughQuery(kind)).catch(() => undefined);
   if (!through) return resources;
   return resources.map(resource => {
-    const chat = through.get(resource.id);
-    return chat ? { ...resource, sharedThrough: chat } : resource;
+    const way = through.get(resource.id);
+    return way ? { ...resource, sharedThrough: way } : resource;
   });
 }
 
 /**
- * Where a resource came from, as the catalog says it: the chat that made it, and the chat through which it reached
- * the user. A kind's own service, which a page of the kind reads, says neither. Nothing, where the catalog cannot say.
+ * Where a resource came from, as the catalog says it: the chat that made it, the project it is in, and the chat or
+ * the project through which it reached the user, with what the signed-in user may do with it. A kind's own service,
+ * which a page of the kind reads, says none of the first three, and not every one says the last. Nothing, where the
+ * catalog cannot say.
  */
-export async function provenanceOf(resource: ResourceRef): Promise<Pick<Resource, "createdIn" | "sharedThrough">> {
+export async function provenanceOf(resource: ResourceRef): Promise<Provenance & Partial<Pick<Resource, "access">>> {
   try {
     const { data } = await getResourceOfKind({
       path: { kind: kindPath(resource.kind), rid: resource.id },
       throwOnError: true,
     });
-    return provenanceIn(data);
+    return { ...provenanceIn(data), access: accessLevelOf(data.accessLevel) };
   } catch {
     return {};
   }
@@ -590,6 +659,8 @@ export interface FollowedResource {
 export interface ResourceAccess {
   /** Its owner, by their email, or by their name where the catalog says no email of them. */
   owner: string;
+  /** Its owner's name. */
+  ownerName: string;
   /** Whether anyone finds it in the hub and may open it. */
   isPublic: boolean;
   /** Everyone it is shared with, except its owner. */
@@ -601,14 +672,18 @@ export interface ResourceAccess {
   follows?: FollowedResource[];
   /** For a resource made in a chat: that chat, whose people have the resource too. */
   through?: NamedResourceRef;
+  /** For a resource in a project: that project, whose people reach the resource too. */
+  project?: NamedResourceRef;
 }
 
 const sharedPrivileges = { view: "READ", edit: "WRITE" } as const satisfies Record<SharedAccess, Privilege>;
 
-function fromAccessList({ owner, isPublic, entries, follows, through }: AccessList): ResourceAccess {
-  const chat = chatOf(through);
+function fromAccessList({ owner, isPublic, entries, follows, through, project }: AccessList): ResourceAccess {
+  const chat = namedRefOf(through);
+  const inProject = namedRefOf(project);
   return {
     owner: owner.email ?? owner.name,
+    ownerName: owner.name,
     isPublic,
     people: entries.map(({ user, privilege }) => ({
       uid: user.uid,
@@ -618,6 +693,7 @@ function fromAccessList({ owner, isPublic, entries, follows, through }: AccessLi
     })),
     ...(follows && { follows: follows.map(({ rid, kind, name }) => ({ kind, id: rid, name })) }),
     ...(chat && { through: chat }),
+    ...(inProject && { project: inProject }),
   };
 }
 
@@ -625,7 +701,7 @@ function fromAccessList({ owner, isPublic, entries, follows, through }: AccessLi
 
 /**
  * Who may reach a resource: its owner, whether it is public, everyone it is shared with, what follows it if it is a
- * chat, and the chat it follows if it was made in one.
+ * chat, the chat it follows if it was made in one, and the project it is in, if it is in one.
  */
 export function accessQuery(resource: ResourceRef) {
   const { kind, id } = resource;
@@ -656,6 +732,15 @@ export async function shareResource({ kind, id }: ResourceRef, email: string, ac
   });
 }
 
+/** Changes what a person the resource is shared with may do with it. */
+export async function changeAccess({ kind, id }: ResourceRef, person: Pick<SharedWith, "uid">, access: SharedAccess) {
+  await grantAccess({
+    path: { kind: kindPath(kind), rid: id, uid: person.uid },
+    body: { privilege: sharedPrivileges[access] },
+    throwOnError: true,
+  });
+}
+
 /** Stops sharing the resource with a person. */
 export async function unshareResource({ kind, id }: ResourceRef, person: Pick<SharedWith, "uid">): Promise<void> {
   await revokeAccess({ path: { kind: kindPath(kind), rid: id, uid: person.uid }, throwOnError: true });
@@ -664,6 +749,17 @@ export async function unshareResource({ kind, id }: ResourceRef, person: Pick<Sh
 /** Makes a resource public, so that anyone finds it in the hub, or private again. Only its owner may. */
 export async function setPublic({ kind, id }: ResourceRef, makePublic: boolean): Promise<void> {
   await updateResource({ path: { kind: kindPath(kind), rid: id }, body: { isPublic: makePublic }, throwOnError: true });
+}
+
+/**
+ * Puts a resource into a project, by the project's id, out of the one it was in, or with none takes it out of its
+ * project. Only its owner may, and putting it in needs write access to the project: the project's people reach it
+ * from then on, and no longer once it is out.
+ */
+export async function moveResource({ kind, id }: ResourceRef, project: number | null): Promise<void> {
+  const path = { kind: kindPath(kind), rid: id };
+  if (project === null) await removeFromProject({ path, throwOnError: true });
+  else await moveToProject({ path, body: { project }, throwOnError: true });
 }
 
 /** A computing unit: where workflows are executed. */
@@ -693,13 +789,15 @@ export interface ComputingUnitAnswer {
 export function computingUnitListQuery() {
   return queryOptions({
     queryKey: [...resourceListKey("computing-unit"), "all"],
-    queryFn: fetchComputingUnits,
+    queryFn: () => fetchComputingUnits(),
     staleTime: 5_000,
   });
 }
 
-async function fetchComputingUnits(): Promise<ComputingUnit[]> {
-  return (await api<ComputingUnitAnswer[]>("/computing-unit")).map(fromComputingUnitAnswer);
+/** The units the user reaches, or only those in one project, by its id. */
+async function fetchComputingUnits(project?: number): Promise<ComputingUnit[]> {
+  const query = project === undefined ? undefined : { project };
+  return (await api<ComputingUnitAnswer[]>("/computing-unit", { query })).map(fromComputingUnitAnswer);
 }
 
 /** Ending a unit, which only its owner or an administrator may: it is what deleting it is. */

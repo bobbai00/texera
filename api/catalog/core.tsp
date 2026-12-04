@@ -41,7 +41,8 @@ namespace Texera;
       kind: "external-resource",
       plural: "external-resources",
       versioned: false,
-    }
+    },
+    #{ kind: "project", plural: "projects", versioned: false }
   ]
 )
 enum ResourceKind {
@@ -54,6 +55,7 @@ enum ResourceKind {
   execution,
   conversation,
   externalResource: "external-resource",
+  project,
 }
 
 @doc("A kind as a path names it: its plural.")
@@ -67,6 +69,7 @@ enum KindPlural {
   executions,
   conversations,
   externalResources: "external-resources",
+  projects,
 }
 
 @doc("What a resource's access list gives a user: to read it, or to read and change it.")
@@ -122,10 +125,13 @@ model Resource {
   @doc("The conversation that made the resource, for a resource made in one.")
   createdIn?: ResourceRef;
 
+  @doc("The project the resource is in, for a resource in one.")
+  project?: ResourceRef;
+
   @doc("The caller's own level on the resource.")
   accessLevel: AccessLevel;
 
-  @doc("The conversation that gives the caller their level, when it comes through one: the resource was made in that conversation, which is shared with the caller.")
+  @doc("The conversation or the project that gives the caller their level, when it comes through one: the resource was made in that conversation, or is in that project, which is shared with the caller.")
   sharedThrough?: ResourceRef;
 }
 
@@ -146,6 +152,12 @@ model UpdateResource {
 
   @doc("Whether every signed-in user may read the resource.")
   isPublic?: boolean;
+}
+
+@doc("The project to put a resource into.")
+model MoveToProject {
+  @doc("The rid of the project.")
+  project: Rid;
 }
 
 @doc("A version of a resource: a state of it that was kept, read again by its number.")
@@ -206,7 +218,18 @@ model ResourceFilter {
   @query
   createdIn?: Rid;
 
+  @doc("Only what is in one project: the rid of that project.")
+  @query
+  project?: Rid;
+
   ...Paging;
+}
+
+@doc("The project a request makes a resource in.")
+model ProjectContext {
+  @doc("The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.")
+  @header("Texera-Project")
+  project?: Rid;
 }
 
 @doc("The conversation a request is made for.")

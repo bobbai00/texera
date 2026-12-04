@@ -3,8 +3,8 @@
 import { type InfiniteData, infiniteQueryOptions, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { addExternalResource, appendMessages, createConversation, deleteConversation, deleteExternalResource, deleteResource, evaluateAccess, findUser, getConversation, getConversationResources, getCurrentUser, getExternalResource, getLineage, getResource, getResourceOfKind, getVersion, grantAccess, listAccess, listConversations, listExternalResourceFiles, listExternalResources, listMessages, listResources, listVersions, type Options, readExternalResourceFile, recordRead, revokeAccess, searchResources, updateConversation, updateExternalResource, updateResource } from '../sdk.gen';
-import type { AddExternalResourceData, AddExternalResourceError, AddExternalResourceResponse, AppendMessagesData, AppendMessagesError, AppendMessagesResponse, CreateConversationData, CreateConversationError, CreateConversationResponse, DeleteConversationData, DeleteConversationError, DeleteConversationResponse, DeleteExternalResourceData, DeleteExternalResourceError, DeleteExternalResourceResponse, DeleteResourceData, DeleteResourceError, DeleteResourceResponse, EvaluateAccessData, EvaluateAccessError, EvaluateAccessResponse, FindUserData, FindUserError, FindUserResponse, GetConversationData, GetConversationError, GetConversationResourcesData, GetConversationResourcesError, GetConversationResourcesResponse, GetConversationResponse, GetCurrentUserData, GetCurrentUserError, GetCurrentUserResponse, GetExternalResourceData, GetExternalResourceError, GetExternalResourceResponse, GetLineageData, GetLineageError, GetLineageResponse, GetResourceData, GetResourceError, GetResourceOfKindData, GetResourceOfKindError, GetResourceOfKindResponse, GetResourceResponse, GetVersionData, GetVersionError, GetVersionResponse, GrantAccessData, GrantAccessError, GrantAccessResponse, ListAccessData, ListAccessError, ListAccessResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListExternalResourceFilesData, ListExternalResourceFilesError, ListExternalResourceFilesResponse, ListExternalResourcesData, ListExternalResourcesError, ListExternalResourcesResponse, ListMessagesData, ListMessagesError, ListMessagesResponse, ListResourcesData, ListResourcesError, ListResourcesResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, ReadExternalResourceFileData, ReadExternalResourceFileError, ReadExternalResourceFileResponse, RecordReadData, RecordReadError, RecordReadResponse, RevokeAccessData, RevokeAccessError, RevokeAccessResponse, SearchResourcesData, SearchResourcesError, SearchResourcesResponse, UpdateConversationData, UpdateConversationError, UpdateConversationResponse, UpdateExternalResourceData, UpdateExternalResourceError, UpdateExternalResourceResponse, UpdateResourceData, UpdateResourceError, UpdateResourceResponse } from '../types.gen';
+import { addExternalResource, appendMessages, createConversation, createProject, deleteConversation, deleteExternalResource, deleteResource, evaluateAccess, findUser, getConversation, getConversationResources, getCurrentUser, getExternalResource, getLineage, getResource, getResourceOfKind, getVersion, grantAccess, listAccess, listConversations, listExternalResourceFiles, listExternalResources, listMessages, listProjects, listResources, listVersions, moveToProject, type Options, readExternalResourceFile, recordRead, removeFromProject, revokeAccess, searchResources, updateConversation, updateExternalResource, updateResource } from '../sdk.gen';
+import type { AddExternalResourceData, AddExternalResourceError, AddExternalResourceResponse, AppendMessagesData, AppendMessagesError, AppendMessagesResponse, CreateConversationData, CreateConversationError, CreateConversationResponse, CreateProjectData, CreateProjectError, CreateProjectResponse, DeleteConversationData, DeleteConversationError, DeleteConversationResponse, DeleteExternalResourceData, DeleteExternalResourceError, DeleteExternalResourceResponse, DeleteResourceData, DeleteResourceError, DeleteResourceResponse, EvaluateAccessData, EvaluateAccessError, EvaluateAccessResponse, FindUserData, FindUserError, FindUserResponse, GetConversationData, GetConversationError, GetConversationResourcesData, GetConversationResourcesError, GetConversationResourcesResponse, GetConversationResponse, GetCurrentUserData, GetCurrentUserError, GetCurrentUserResponse, GetExternalResourceData, GetExternalResourceError, GetExternalResourceResponse, GetLineageData, GetLineageError, GetLineageResponse, GetResourceData, GetResourceError, GetResourceOfKindData, GetResourceOfKindError, GetResourceOfKindResponse, GetResourceResponse, GetVersionData, GetVersionError, GetVersionResponse, GrantAccessData, GrantAccessError, GrantAccessResponse, ListAccessData, ListAccessError, ListAccessResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListExternalResourceFilesData, ListExternalResourceFilesError, ListExternalResourceFilesResponse, ListExternalResourcesData, ListExternalResourcesError, ListExternalResourcesResponse, ListMessagesData, ListMessagesError, ListMessagesResponse, ListProjectsData, ListProjectsError, ListProjectsResponse, ListResourcesData, ListResourcesError, ListResourcesResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, MoveToProjectData, MoveToProjectError, MoveToProjectResponse, ReadExternalResourceFileData, ReadExternalResourceFileError, ReadExternalResourceFileResponse, RecordReadData, RecordReadError, RecordReadResponse, RemoveFromProjectData, RemoveFromProjectError, RemoveFromProjectResponse, RevokeAccessData, RevokeAccessError, RevokeAccessResponse, SearchResourcesData, SearchResourcesError, SearchResourcesResponse, UpdateConversationData, UpdateConversationError, UpdateConversationResponse, UpdateExternalResourceData, UpdateExternalResourceError, UpdateExternalResourceResponse, UpdateResourceData, UpdateResourceError, UpdateResourceResponse } from '../types.gen';
 
 /**
  * Check the caller's access to one resource, for a service that must decide before it serves them.
@@ -455,6 +455,71 @@ export const listExternalResourceFilesOptions = (options: Options<ListExternalRe
     queryKey: listExternalResourceFilesQueryKey(options)
 });
 
+export const listProjectsQueryKey = (options?: Options<ListProjectsData>) => createQueryKey('listProjects', options);
+
+/**
+ * List the projects the caller may read, newest first.
+ */
+export const listProjectsOptions = (options?: Options<ListProjectsData>) => queryOptions<ListProjectsResponse, ListProjectsError, ListProjectsResponse, ReturnType<typeof listProjectsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listProjects({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listProjectsQueryKey(options)
+});
+
+export const listProjectsInfiniteQueryKey = (options?: Options<ListProjectsData>): QueryKey<Options<ListProjectsData>> => createQueryKey('listProjects', options, true);
+
+/**
+ * List the projects the caller may read, newest first.
+ */
+export const listProjectsInfiniteOptions = (options?: Options<ListProjectsData>) => {
+    const opts = infiniteQueryOptions<ListProjectsResponse, ListProjectsError, InfiniteData<ListProjectsResponse>, QueryKey<Options<ListProjectsData>>, string | Pick<QueryKey<Options<ListProjectsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<ListProjectsData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await listProjects({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: listProjectsInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+/**
+ * Make a project, which the caller owns. A project is shared with named people only, never made public, and goes into no project.
+ */
+export const createProjectMutation = (options?: Partial<Options<CreateProjectData>>): UseMutationOptions<CreateProjectResponse, CreateProjectError, Options<CreateProjectData>> => {
+    const mutationOptions: UseMutationOptions<CreateProjectResponse, CreateProjectError, Options<CreateProjectData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await createProject({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
 export const searchResourcesQueryKey = (options?: Options<SearchResourcesData>) => createQueryKey('searchResources', options);
 
 /**
@@ -717,6 +782,40 @@ export const grantAccessMutation = (options?: Partial<Options<GrantAccessData>>)
     const mutationOptions: UseMutationOptions<GrantAccessResponse, GrantAccessError, Options<GrantAccessData>> = {
         mutationFn: async (fnOptions) => {
             const { data } = await grantAccess({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Take a resource out of the project it is in, so it is in none. Its owner's to do.
+ */
+export const removeFromProjectMutation = (options?: Partial<Options<RemoveFromProjectData>>): UseMutationOptions<RemoveFromProjectResponse, RemoveFromProjectError, Options<RemoveFromProjectData>> => {
+    const mutationOptions: UseMutationOptions<RemoveFromProjectResponse, RemoveFromProjectError, Options<RemoveFromProjectData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await removeFromProject({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Put a resource into a project, out of the one it was in. Its owner's to do, who must be able to write in the project. A project goes into no project.
+ */
+export const moveToProjectMutation = (options?: Partial<Options<MoveToProjectData>>): UseMutationOptions<MoveToProjectResponse, MoveToProjectError, Options<MoveToProjectData>> => {
+    const mutationOptions: UseMutationOptions<MoveToProjectResponse, MoveToProjectError, Options<MoveToProjectData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await moveToProject({
                 ...options,
                 ...fnOptions,
                 throwOnError: true

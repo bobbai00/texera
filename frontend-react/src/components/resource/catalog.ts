@@ -65,8 +65,10 @@ export function kindPath(kind: ResourceKind): KindPlural {
 
 export {
   createConversation,
+  createProject,
   deleteConversation,
   deleteExternalResource,
+  deleteResource,
   findUser,
   getExternalResource,
   getLineage,
@@ -76,9 +78,13 @@ export {
   listConversations,
   listExternalResourceFiles,
   listExternalResources,
+  listProjects,
   listResources,
+  moveToProject,
   readExternalResourceFile,
+  removeFromProject,
   revokeAccess,
+  searchResources as searchCatalog,
   updateResource,
 } from "./gen/sdk.gen";
 export type {

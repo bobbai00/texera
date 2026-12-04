@@ -44,6 +44,7 @@ public interface ConversationsApi {
      *
      * @param createConversation The body of the request.
      * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+     * @param texeraProject The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
      */
     @POST
     @Path("/v1/conversations")
@@ -51,7 +52,8 @@ public interface ConversationsApi {
     @Produces({ "application/json" })
     Conversation createConversation(
         CreateConversation createConversation,
-        @HeaderParam("Texera-Conversation") Integer texeraConversation
+        @HeaderParam("Texera-Conversation") Integer texeraConversation,
+        @HeaderParam("Texera-Project") Integer texeraProject
     );
 
     /**
@@ -103,6 +105,7 @@ public interface ConversationsApi {
      * <p>{@code GET /v1/conversations}, which asks {@code list} of the caller.
      *
      * @param workflow Only the conversations about one workflow: the rid of that workflow.
+     * @param project Only the conversations in one project: the rid of that project.
      * @param limit The most items to answer with.
      * @param cursor Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
      */
@@ -111,6 +114,7 @@ public interface ConversationsApi {
     @Produces({ "application/json" })
     ConversationPage listConversations(
         @QueryParam("workflow") Integer workflow,
+        @QueryParam("project") Integer project,
         @QueryParam("limit") Integer limit,
         @QueryParam("cursor") String cursor
     );

@@ -28,6 +28,7 @@ import { getSession, publicKey } from "@/lib/session";
 import { admin, newcomer, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addChat } from "@/testing/mock-api/agent";
+import { addProject } from "@/testing/mock-api/catalog";
 import { addDataset } from "@/testing/mock-api/dataset";
 import { addExternalResource } from "@/testing/mock-api/external-resource";
 import { addModel } from "@/testing/mock-api/model";
@@ -503,6 +504,7 @@ describe("who a resource is shared with", () => {
 
     expect(await accessOf({ kind: "dataset", id: did })).toEqual({
       owner: "texera",
+      ownerName: "texera",
       isPublic: true,
       people: [
         { uid: newcomer.uid, email: newcomer.email, name: "newcomer", access: "view" },
@@ -766,11 +768,30 @@ describe("where a resource came from", () => {
     const { chat, made, byHand, ref } = chatThatMadeAWorkflow();
     db.resources.find(each => each.id === chat.id)!.grants = [{ uid: reader.uid, privilege: "WRITE" }];
 
-    expect(await provenanceOf({ kind: "workflow", id: made.wid })).toEqual({ createdIn: ref });
-    expect(await provenanceOf({ kind: "workflow", id: byHand.wid })).toEqual({});
+    expect(await provenanceOf({ kind: "workflow", id: made.wid })).toEqual({ createdIn: ref, access: "owner" });
+    expect(await provenanceOf({ kind: "workflow", id: byHand.wid })).toEqual({ access: "owner" });
 
     signInAs(reader);
-    expect(await provenanceOf({ kind: "workflow", id: made.wid })).toEqual({ createdIn: ref, sharedThrough: ref });
+    expect(await provenanceOf({ kind: "workflow", id: made.wid })).toEqual({
+      createdIn: ref,
+      sharedThrough: ref,
+      access: "edit",
+    });
+  });
+
+  it("says the project a resource is in, and the project it reached the user through", async () => {
+    const lab = addProject(db, { name: "Lab", grants: [{ uid: reader.uid, privilege: "READ" }] });
+    const { wid } = addWorkflow(db, { name: "Screening", project: lab.rid });
+    const project = { kind: "project", id: lab.rid, name: "Lab" };
+
+    expect(await provenanceOf({ kind: "workflow", id: wid })).toEqual({ project, access: "owner" });
+
+    signInAs(reader);
+    expect(await provenanceOf({ kind: "workflow", id: wid })).toEqual({
+      project,
+      sharedThrough: project,
+      access: "view",
+    });
   });
 
   it("says nothing of a resource the catalog cannot tell of", async () => {

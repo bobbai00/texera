@@ -458,6 +458,34 @@ Changes".
 6. The sidebar has the hub on top, then the user's own work, their chats, and for an administrator the administration
    pages (`app/navigation.ts`), as the Angular app has it.
 
+## Projects
+
+On branch `t20/catalog`, December 4, 2026. The design is the page "Texera 2.0: Projects"
+(https://claude.ai/artifact/6Wp7FdnXT4Pt87vmr1EXKb, private to its author's account).
+
+1. Data model: a project is a kind of resource, `project`, with no table of its own. A resource is in at most one,
+   `resource.project` (deleting a project leaves what was in it in none). `sql/updates/58.sql` brings an existing
+   database there; on the local cluster it was applied by hand with `psql` in `texera-postgresql-0`.
+2. Access: the rule in `common/resource` has one more source, the user's level on the resource's project, at most
+   Write. A project is shared like any resource, with named people only, never made public.
+3. Where new things go: a request carries the project in the `Texera-Project` header, and its caller must be able to
+   write there. The Dashboard Service, the file service, the computing-unit service and the catalog read it. Without
+   it, what a chat makes goes into the chat's project. Only a resource's owner moves it
+   (`PUT`/`DELETE /api/v1/{kind}/{rid}/project`), and what a chat made stays where it is when the chat moves.
+4. Lists: the catalog's lists take `project`, and so do the Dashboard's search (`/api/dashboard/search?project=`) and
+   the computing-unit list.
+5. React app: the picker at the top of the sidebar ("All", the user's projects, "New project") sets the working
+   project, which the Dashboard Service keeps among the user's settings (`/api/user/config/working_project`). Every
+   list shows what is in it, and its "New" buttons and the chats started then make things there. A project's page has
+   its name and description, its members with what each may do, everything in it, and "Share". A resource's page
+   says its project beside its owner, and its owner moves it there, in place.
+6. Checked on December 4, 2026: the Resource library, the catalog, the file service's and the computing-unit
+   service's resource specs, and the Dashboard Service's `org.apache.texera.web.resource.dashboard` specs (792); React
+   1,424; agent service 720; Texera MCP Server 25. On the local cluster (images `t20/*:u10`, the Dashboard Service's
+   `u11`, built with the Angular app, which the agent's tests drive), the projects `react` and `angular` pass 36 of
+   37, `e2e/project/projects.spec.ts` among them (its own two accounts, which global-setup registers). The one left,
+   `notebook-to-workflow`, needs the notebook tool, which the cluster has off, as before.
+
 ## Kubernetes And AWS
 
 Until November 30, 2026, only the Docker Compose test stack ran everything of this branch. It now runs on

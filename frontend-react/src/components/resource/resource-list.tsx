@@ -24,7 +24,7 @@ import { Card } from "@/components/ui/card";
 import { UserAvatar } from "@/components/user-avatar";
 import { formatDate } from "@/lib/format";
 import type { Resource } from "@/lib/resource";
-import { resourceKinds, resourcePage } from "./kinds";
+import { kindWord, resourceKinds, resourcePage } from "./kinds";
 import { VisibilityBadge } from "./resource-badges";
 import { ResourceOrigin } from "./resource-origin";
 
@@ -49,9 +49,9 @@ export interface ResourceListProps<T extends Resource> {
 
 /**
  * Resources of any kind: what each is, who owns it, and when it was made, in rows or in cards. Each name opens the
- * resource's page, and one that reached the user through a chat says so under it, with the way to the chat. The list
- * fits the space it is given, not the screen: in a narrow place, such as a chat message, a row's owner and date move
- * under its name, and the cards stand in one column.
+ * resource's page, and one that reached the user through a chat or a project says so under it, with the way to it. The
+ * list fits the space it is given, not the screen: in a narrow place, such as a chat message, a row's owner and date
+ * move under its name, and the cards stand in one column.
  */
 export function ResourceList<T extends Resource>({
   label,
@@ -157,11 +157,11 @@ function ResourceItem({
       {resource.description}
     </p>
   );
-  // What reached the user through a chat says which chat, on a line of its own, where a long name is cut and not the
-  // resource's.
+  // What reached the user through a chat or a project says which, on a line of its own, where a long name is cut and
+  // not the resource's.
   const origin = resource.sharedThrough && (
     <p
-      title={`Shared with you through the chat ${resource.sharedThrough.name}`}
+      title={`Shared with you through the ${kindWord(resource.sharedThrough.kind)} ${resource.sharedThrough.name}`}
       className="truncate text-muted-foreground">
       <ResourceOrigin resource={{ sharedThrough: resource.sharedThrough }} />
     </p>

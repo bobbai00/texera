@@ -45,6 +45,7 @@ describe("the settings of the deployment", () => {
       "Datasets",
       "External resources",
       "Computing units",
+      "Projects",
       "Environments",
       "New chat",
     ]);

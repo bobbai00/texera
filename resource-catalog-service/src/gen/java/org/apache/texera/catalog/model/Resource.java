@@ -29,6 +29,7 @@ public class Resource   {
   private UserRef owner;
   private Boolean isPublic;
   private ResourceRef createdIn;
+  private ResourceRef project;
   private AccessLevel accessLevel;
   private ResourceRef sharedThrough;
 
@@ -223,6 +224,25 @@ public class Resource   {
   }
 
   /**
+   * The project the resource is in, for a resource in one.
+   **/
+  public Resource project(ResourceRef project) {
+    this.project = project;
+    return this;
+  }
+
+  
+  @JsonProperty("project")
+  public ResourceRef getProject() {
+    return project;
+  }
+
+  @JsonProperty("project")
+  public void setProject(ResourceRef project) {
+    this.project = project;
+  }
+
+  /**
    * The caller&#39;s own level on the resource.
    **/
   public Resource accessLevel(AccessLevel accessLevel) {
@@ -242,7 +262,7 @@ public class Resource   {
   }
 
   /**
-   * The conversation that gives the caller their level, when it comes through one: the resource was made in that conversation, which is shared with the caller.
+   * The conversation or the project that gives the caller their level, when it comes through one: the resource was made in that conversation, or is in that project, which is shared with the caller.
    **/
   public Resource sharedThrough(ResourceRef sharedThrough) {
     this.sharedThrough = sharedThrough;
@@ -279,13 +299,14 @@ public class Resource   {
         Objects.equals(this.owner, resource.owner) &&
         Objects.equals(this.isPublic, resource.isPublic) &&
         Objects.equals(this.createdIn, resource.createdIn) &&
+        Objects.equals(this.project, resource.project) &&
         Objects.equals(this.accessLevel, resource.accessLevel) &&
         Objects.equals(this.sharedThrough, resource.sharedThrough);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(rid, kind, name, description, creationTime, createdBy, owner, isPublic, createdIn, accessLevel, sharedThrough);
+    return Objects.hash(rid, kind, name, description, creationTime, createdBy, owner, isPublic, createdIn, project, accessLevel, sharedThrough);
   }
 
   @Override
@@ -302,6 +323,7 @@ public class Resource   {
     sb.append("    owner: ").append(toIndentedString(owner)).append("\n");
     sb.append("    isPublic: ").append(toIndentedString(isPublic)).append("\n");
     sb.append("    createdIn: ").append(toIndentedString(createdIn)).append("\n");
+    sb.append("    project: ").append(toIndentedString(project)).append("\n");
     sb.append("    accessLevel: ").append(toIndentedString(accessLevel)).append("\n");
     sb.append("    sharedThrough: ").append(toIndentedString(sharedThrough)).append("\n");
     sb.append("}");

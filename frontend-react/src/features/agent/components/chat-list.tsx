@@ -24,6 +24,7 @@ import { ErrorAlert } from "@/components/feedback/error-alert";
 import { PageLink } from "@/components/layout/page-link";
 import { renameResource, resourceKey } from "@/components/resource/api";
 import { ResourceActions } from "@/components/resource/resource-actions";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isOwn } from "@/lib/resource";
@@ -34,14 +35,15 @@ import { chatPage } from "../chat-page";
 const listEveryMs = 30_000;
 
 /**
- * The user's recent chats, as the rows of the navigation's list of chats, under its "New chat": their own and those
- * others shared with them, the one written in last first, more of them on request. A row opens its chat, in the
+ * The user's recent chats in the project they work in, as the rows of the navigation's list of chats, under its "New
+ * chat": their own and those others shared with them, the one written in last first, more of them on request. A row opens its chat, in the
  * editor of the chat's workflow once it has one, and a chat of someone else's says whose it is. Each has the menu
  * every resource has: rename, which is typed over the name in place, share and delete, as far as the user may.
  */
 export function ChatList() {
+  const working = useWorkingProject();
   const { data, error, hasNextPage, isFetchingNextPage, fetchNextPage } = useInfiniteQuery({
-    ...chatListQuery(),
+    ...chatListQuery({ project: working?.id }),
     refetchInterval: listEveryMs,
   });
   return (

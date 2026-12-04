@@ -19,32 +19,39 @@
 
 import { PageLink } from "@/components/layout/page-link";
 import type { NamedResourceRef, Resource } from "@/lib/resource";
-import { resourcePage } from "./kinds";
+import { kindWord, resourcePage } from "./kinds";
 
-/** A chat by its name, which opens the chat. */
-export function ChatLink({ chat }: { chat: NamedResourceRef }) {
-  const page = resourcePage(chat);
-  if (!page) return chat.name;
+/** A resource by its name, such as a chat or a project, which opens it where the app has a page for its kind. */
+export function ResourceLink({ resource }: { resource: NamedResourceRef }) {
+  const page = resourcePage(resource);
+  if (!page) return resource.name;
   return (
     <PageLink
       page={page}
       className="font-medium underline underline-offset-2 hover:text-foreground">
-      {chat.name}
+      {resource.name}
     </PageLink>
   );
 }
 
 /**
- * Where a resource came from, in a few words: the chat that made it, or, when that chat is how the resource reached
- * the user, that it is shared with them through the chat. Nothing, for a resource no chat made.
+ * Where a resource came from, in a few words: the chat that made it, or, when a chat or a project is how the resource
+ * reached the user, that it is shared with them through that chat or project. Nothing, for a resource no chat made
+ * that reached the user no other way.
  */
 export function ResourceOrigin({ resource }: { resource: Pick<Resource, "createdIn" | "sharedThrough"> }) {
-  const chat = resource.sharedThrough ?? resource.createdIn;
-  if (!chat) return null;
+  const { sharedThrough: through, createdIn } = resource;
+  if (through) {
+    return (
+      <>
+        Shared with you through the {kindWord(through.kind)} <ResourceLink resource={through} />
+      </>
+    );
+  }
+  if (!createdIn) return null;
   return (
     <>
-      {resource.sharedThrough ? "Shared with you through the chat " : "Made in the chat "}
-      <ChatLink chat={chat} />
+      Made in the chat <ResourceLink resource={createdIn} />
     </>
   );
 }

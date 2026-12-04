@@ -18,17 +18,19 @@
  */
 
 import { ResourceListPage } from "@/components/resource/resource-list-page";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { externalResourceDeletion } from "../api";
 
 /**
  * The external resources page: those the user added, as the agent adds a repository on GitHub that someone names to
- * it, and those shared with them, each with where it is kept and the commit Texera refers to it at. They are added in
- * a chat, not here.
+ * it, and those shared with them, in the project they work in, each with where it is kept and the commit Texera
+ * refers to it at. They are added in a chat, not here.
  */
 export function ExternalResourceListPage() {
   return (
     <ResourceListPage
       kind="external-resource"
+      project={useWorkingProject()}
       deletion={externalResourceDeletion}
       itemDetails={resource => (
         <span

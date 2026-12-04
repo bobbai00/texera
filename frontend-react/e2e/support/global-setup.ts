@@ -18,22 +18,29 @@
  */
 
 import { request } from "@playwright/test";
-import { admin, Backend, gateway, reader } from "./backend.ts";
+import { admin, Backend, type Credentials, gateway, projectMember, projectOwner, reader } from "./backend.ts";
 
 /**
- * Runs once before all tests: checks that the backend answers, registers the person tests share with, makes sure
- * there is a computing unit to execute on and a warehouse for the results, and deletes the datasets, workflows and
- * agents of a run that stopped early. The function it returns runs after all tests, and deletes theirs.
+ * Runs once before all tests: checks that the backend answers, registers the people tests share with and the two who
+ * work in a project, makes sure there is a computing unit to execute on and a warehouse for the results, and deletes
+ * the datasets, workflows, agents and projects of a run that stopped early. The function it returns runs after all
+ * tests, and deletes theirs.
  */
 export default async function globalSetup(): Promise<() => Promise<void>> {
   await asAdmin(async backend => {
-    await backend.registerUser(reader);
-    await backend.activateUser(reader.username);
+    for (const person of [reader, projectOwner, projectMember]) {
+      await backend.registerUser(person);
+      await backend.activateUser(person.username);
+    }
     await backend.ensureComputingUnit();
     await backend.ensureWarehouse();
     await deleteWhatTestsMade(backend);
   });
-  return () => asAdmin(deleteWhatTestsMade);
+  await signedInAs(projectOwner, deleteWhatAProjectTestMade);
+  return async () => {
+    await asAdmin(deleteWhatTestsMade);
+    await signedInAs(projectOwner, deleteWhatAProjectTestMade);
+  };
 }
 
 async function deleteWhatTestsMade(backend: Backend): Promise<void> {
@@ -42,8 +49,19 @@ async function deleteWhatTestsMade(backend: Backend): Promise<void> {
   await backend.deleteTestWorkflows();
 }
 
+/** What the owner in e2e/project/projects.spec.ts made, and the project they worked in, which counts as none again. */
+async function deleteWhatAProjectTestMade(backend: Backend): Promise<void> {
+  await backend.workInNoProject();
+  await backend.deleteTestProjects();
+  await deleteWhatTestsMade(backend);
+}
+
 async function asAdmin(task: (backend: Backend) => Promise<void>): Promise<void> {
-  const backend = await Backend.signIn(request, admin).catch((error: unknown) => {
+  await signedInAs(admin, task);
+}
+
+async function signedInAs(user: Credentials, task: (backend: Backend) => Promise<void>): Promise<void> {
+  const backend = await Backend.signIn(request, user).catch((error: unknown) => {
     throw new Error(`Cannot sign in to Texera at ${gateway}. Is the test backend running (yarn stack:up)?`, {
       cause: error,
     });

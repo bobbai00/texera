@@ -19,7 +19,7 @@
 
 // The one rule for what a user may do with a resource of any kind (ResourceAccess.scala), and the rows it reads. Every
 // handler of the fake backend asks here, the old endpoints of each kind and the unified ones alike, so that sharing a
-// chat shares what the chat made everywhere at once.
+// chat shares what the chat made everywhere at once, and sharing a project what is in it.
 
 import { HttpResponse } from "msw/http";
 import type { MockDb } from "./index";
@@ -37,7 +37,7 @@ export const atLeast = (level: MockLevel, needs: MockLevel) => ranks[level] >= r
 
 /**
  * A resource of any kind as the access rule sees it, like a row of the resource table with its access list: who owns
- * it, whether it is public, who it is shared with, and the conversation that made it.
+ * it, whether it is public, who it is shared with, the conversation that made it, and the project it is in.
  */
 export interface MockResource {
   /** Its kind, as a resource says it, such as "dataset". A chat with the agent is a "conversation". */
@@ -51,6 +51,8 @@ export interface MockResource {
   grants: { uid: number; privilege: MockPrivilege }[];
   /** The conversation that made it, by its rid, for a resource made in one. */
   createdIn?: number;
+  /** The project it is in, by its rid, for a resource in one. */
+  project?: number;
 }
 
 /** The id of the next resource, whatever its kind: the one sequence of rids. */
@@ -70,28 +72,80 @@ function madeIn(db: MockDb, resource: MockResource): MockResource | undefined {
   return db.resources.find(each => each.type === "conversation" && each.id === resource.createdIn);
 }
 
+/** The project a resource is in, while that project is there. */
+function inProject(db: MockDb, resource: MockResource): MockResource | undefined {
+  if (resource.project === undefined) return undefined;
+  return db.resources.find(each => each.type === "project" && each.id === resource.project);
+}
+
+/** What a level gives through a conversation or a project: at most WRITE, as only the owner owns a resource. */
+const upToWrite = (level: MockLevel): MockLevel => (atLeast(level, "WRITE") ? "WRITE" : level);
+
 /**
- * A user's level on a resource: the highest of what the resource itself gives them and what they have on the
- * conversation it was made in, up to WRITE. `through` is that conversation's rid, when the level comes through it
+ * A user's level on a resource: the highest of what the resource itself gives them, what they have on the conversation
+ * it was made in, and what they have on the project it is in, each of the last two up to WRITE. `through` is that
+ * conversation's or project's rid, when the level comes through one; the conversation, where both give as much
  * (ResourceAccess.standingIn).
  */
 export function standingOf(db: MockDb, resource: MockResource, uid: number): { level: MockLevel; through?: number } {
   const direct = directLevel(resource, uid);
   const chat = madeIn(db, resource);
-  const onChat = chat ? directLevel(chat, uid) : "NONE";
-  const through: MockLevel = atLeast(onChat, "WRITE") ? "WRITE" : onChat;
-  return chat && ranks[through] > ranks[direct] ? { level: through, through: chat.id } : { level: direct };
+  const onChat = chat ? upToWrite(directLevel(chat, uid)) : "NONE";
+  const project = inProject(db, resource);
+  const onProject = project ? upToWrite(directLevel(project, uid)) : "NONE";
+  if (chat && ranks[onChat] > ranks[direct] && ranks[onChat] >= ranks[onProject])
+    return { level: onChat, through: chat.id };
+  if (project && ranks[onProject] > ranks[direct]) return { level: onProject, through: project.id };
+  return { level: direct };
 }
 
 /**
  * Whether a list of the user's own holds the resource: it is theirs, it is shared with them, or it was made in a
- * conversation that is theirs or shared with them. Being public alone lists it nowhere but the hub
+ * conversation, or is in a project, that is theirs or shared with them. Being public alone lists it nowhere but the hub
  * (ResourceAccess.reachable).
  */
 export function reaches(db: MockDb, resource: MockResource, uid: number): boolean {
   const mine = (each: MockResource) => each.ownerUid === uid || each.grants.some(grant => grant.uid === uid);
   const chat = madeIn(db, resource);
-  return mine(resource) || (chat !== undefined && mine(chat));
+  const project = inProject(db, resource);
+  return mine(resource) || (chat !== undefined && mine(chat)) || (project !== undefined && mine(project));
+}
+
+/** The header of a request that makes a resource, naming the project it goes into (Resources.ProjectHeader). */
+export const projectHeader = "Texera-Project";
+
+/** The project a request's header names, by its rid, or undefined where it names none. */
+export function projectNamed(request: Request): number | undefined {
+  const named = request.headers.get(projectHeader);
+  return named === null || named.trim() === "" ? undefined : Number(named);
+}
+
+/**
+ * The project a resource of `kind` goes into when `uid` makes it or moves it: the one asked for, else the one of the
+ * conversation it is made in, else none. The user must be able to write in it, and a project goes into none. Its rid,
+ * or undefined for none, or the refusal, as a status and a message (Resources.projectFor).
+ */
+export function projectFor(
+  db: MockDb,
+  uid: number,
+  kind: string,
+  asked: number | undefined,
+  createdIn?: number
+): number | undefined | { status: number; message: string } {
+  const pid =
+    asked ?? (createdIn === undefined ? undefined : db.resources.find(each => each.id === createdIn)?.project);
+  if (pid === undefined) return undefined;
+  if (kind === "project") return { status: 400, message: "A project is not put in a project." };
+  const project = Number.isInteger(pid) ? db.resources.find(each => each.id === pid) : undefined;
+  const level = project ? standingOf(db, project, uid).level : "NONE";
+  if (!project || !atLeast(level, "READ")) return { status: 404, message: `No resource ${pid}.` };
+  if (!atLeast(level, "WRITE")) {
+    const name = db.projects.find(each => each.rid === pid)?.name;
+    const what = name === undefined ? `resource ${pid}` : `project "${name}"`;
+    return { status: 403, message: `You need edit access to ${what}.` };
+  }
+  if (project.type !== "project") return { status: 400, message: `Resource ${pid} is not a project.` };
+  return pid;
 }
 
 /**
@@ -101,6 +155,20 @@ export function reaches(db: MockDb, resource: MockResource, uid: number): boolea
 export function privilegeOf(db: MockDb, resource: MockResource, uid: number): MockPrivilege | "NONE" {
   const { level } = standingOf(db, { ...resource, isPublic: false }, uid);
   return level === "OWN" ? "WRITE" : level;
+}
+
+/**
+ * The project a request to a kind's own service makes a resource in, as projectFor finds it from the request's header,
+ * or the service's refusal, as Dropwizard writes it.
+ */
+export function projectOfRequest(
+  db: MockDb,
+  request: Request,
+  uid: number,
+  kind: string
+): number | undefined | Response {
+  const checked = projectFor(db, uid, kind, projectNamed(request));
+  return typeof checked === "object" ? errorResponse(checked.status, checked.message) : checked;
 }
 
 /** An error as Dropwizard writes it. */

@@ -368,7 +368,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   def persistWorkflow(
       workflow: WorkflowEntry,
       @Auth sessionUser: SessionUser,
-      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null,
+      @HeaderParam(Resources.ProjectHeader) project: Integer = null
   ): WorkflowEntry = {
     val user = sessionUser.getUser
     val level = Workflows.levelOf(workflow.wid, user.getUid)
@@ -382,7 +383,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
         throw new ForbiddenException("No sufficient access privilege.")
       } else {
         // This is a new workflow being created (wid is null or doesn't exist in DB)
-        insertWorkflow(workflow, user, conversation)
+        insertWorkflow(workflow, user, conversation, project)
       }
     Workflows.find(wid).get
   }
@@ -429,13 +430,18 @@ class WorkflowResource(expiry: ExecutionExpiry) {
     )
 
   /**
-    * Makes the workflow a request describes, owned by `user`. A workflow is born with nothing
-    * pinned: of what the request holds, only its name, description, content, default view and
-    * whether it is public are used.
+    * Makes the workflow a request describes, owned by `user`, in the conversation and the project
+    * the request names. A workflow is born with nothing pinned: of what the request holds, only
+    * its name, description, content, default view and whether it is public are used.
     *
     * @return its wid
     */
-  private def insertWorkflow(workflow: WorkflowEntry, user: User, conversation: Integer): Integer =
+  private def insertWorkflow(
+      workflow: WorkflowEntry,
+      user: User,
+      conversation: Integer,
+      project: Integer
+  ): Integer =
     Refusals.orRaise(
       Workflows.create(
         user.getUid,
@@ -444,7 +450,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
         workflow.content,
         workflow.defaultView,
         isPublic = Option(workflow.isPublic).exists(_.booleanValue()),
-        createdIn = Option(conversation)
+        createdIn = Option(conversation),
+        project = Option(project)
       )
     )
 
@@ -461,7 +468,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   def duplicateWorkflow(
       workflowIDs: WorkflowIDs,
       @Auth sessionUser: SessionUser,
-      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null,
+      @HeaderParam(Resources.ProjectHeader) project: Integer = null
   ): List[DashboardWorkflow] = {
 
     val user = sessionUser.getUser
@@ -488,7 +496,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
             source.defaultView
           ),
           sessionUser,
-          conversation
+          conversation,
+          project
         )
         resultWorkflows += newWorkflow
       }
@@ -509,7 +518,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       @PathParam("wid") wid: Integer,
       @Auth sessionUser: SessionUser,
       @Context request: HttpServletRequest,
-      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null,
+      @HeaderParam(Resources.ProjectHeader) project: Integer = null
   ): Integer = {
     if (Workflows.levelOf(wid, sessionUser.getUid) < AccessLevel.Read) {
       throw new ForbiddenException("No sufficient access privilege.")
@@ -527,7 +537,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
         source.defaultView
       ),
       sessionUser,
-      conversation
+      conversation,
+      project
     )
 
     recordCloneAction(request, sessionUser.getUid, wid, EntityType.Workflow)
@@ -536,8 +547,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   }
 
   /**
-    * This method creates and insert a new workflow to database, in the conversation the request
-    * names if it names one.
+    * This method creates and insert a new workflow to database, in the conversation and the
+    * project the request names, if it names them.
     *
     * @param workflow , a workflow to be created
     * @return Workflow, which contains the generated wid if not provided
@@ -550,13 +561,14 @@ class WorkflowResource(expiry: ExecutionExpiry) {
   def createWorkflow(
       workflow: WorkflowEntry,
       @Auth sessionUser: SessionUser,
-      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null,
+      @HeaderParam(Resources.ProjectHeader) project: Integer = null
   ): DashboardWorkflow = {
     val user = sessionUser.getUser
     if (workflow.wid != null) {
       throw new BadRequestException("Cannot create a new workflow with a provided id.")
     } else {
-      val wid = insertWorkflow(workflow, user, conversation)
+      val wid = insertWorkflow(workflow, user, conversation, project)
       DashboardWorkflow(
         isOwner = true,
         AccessLevel.Own.privilege.toString,

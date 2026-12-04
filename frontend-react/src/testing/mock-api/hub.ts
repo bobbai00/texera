@@ -22,7 +22,7 @@
 // kind is.
 
 import { http, HttpResponse } from "msw/http";
-import { errorResponse, privilegeOf } from "./access";
+import { errorResponse, privilegeOf, projectOfRequest } from "./access";
 import { signedInUser } from "./auth";
 import type { MockDb } from "./index";
 import { foundOf, searchAnswer } from "./search";
@@ -108,7 +108,8 @@ export function hubHandlers(db: MockDb) {
       return HttpResponse.json({ wid, name, description, content, readonly: true });
     }),
 
-    // POST /workflow/clone/{wid} -> the id of a new workflow of the user's, with the public workflow's content.
+    // POST /workflow/clone/{wid} -> the id of a new workflow of the user's, with the public workflow's content, in the
+    // project the Texera-Project header names, if it names one.
     http.post<{ wid: string }>("/api/workflow/clone/:wid", ({ request, params }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
@@ -117,11 +118,14 @@ export function hubHandlers(db: MockDb) {
       if (!original || !resource || (!resource.isPublic && privilegeOf(db, resource, user.uid) === "NONE")) {
         return errorResponse(403, "No sufficient access privilege.");
       }
+      const project = projectOfRequest(db, request, user.uid, "workflow");
+      if (project instanceof Response) return project;
       db.clones.push(original.wid);
       const copy = addWorkflow(db, {
         name: `${original.name}_copy`,
         content: JSON.parse(original.content) as Parameters<typeof addWorkflow>[1]["content"],
         ownerUid: user.uid,
+        project,
       });
       return HttpResponse.json(copy.wid);
     }),

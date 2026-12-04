@@ -21,13 +21,20 @@ import { createFileRoute, notFound, Outlet } from "@tanstack/react-router";
 import { useMainNavigation } from "@/app/use-main-navigation";
 import { useSession } from "@/app/use-session";
 import { Shell } from "@/components/layout/shell";
+import { workingProjectQuery } from "@/components/resource/working-project";
 import { isOn, publicSettingsQuery } from "@/components/settings/api";
+import { getSession, isActive } from "@/lib/session";
 
-// The hub's pages: anyone may open them, signed in or not, on a deployment that has a hub.
+// The hub's pages: anyone may open them, signed in or not, on a deployment that has a hub. For a user who works in
+// a project, the navigation shows it, so it is loaded first.
 export const Route = createFileRoute("/hub")({
   loader: async ({ context: { queryClient } }) => {
     const settings = await queryClient.ensureQueryData(publicSettingsQuery());
     if (!isOn(settings, "hub_enabled")) throw notFound();
+    const session = getSession();
+    if (session && isActive(session) && isOn(settings, "your_work_enabled")) {
+      await queryClient.ensureQueryData(workingProjectQuery());
+    }
   },
   component: Hub,
 });
@@ -38,7 +45,7 @@ function Hub() {
   return (
     <Shell
       user={session ?? undefined}
-      navigation={navigation}>
+      {...navigation}>
       <Outlet />
     </Shell>
   );

@@ -39,6 +39,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { formText } from "@/lib/form";
 import { resourceListKey } from "@/components/resource/api";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { createDataset } from "../api";
 
 /** The "Create dataset" button and its dialog. A new dataset opens on its own page. */
@@ -70,8 +71,11 @@ function CreateDatasetForm() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [nameError, setNameError] = useState<string>();
+  // A dataset made here goes into the project the user works in.
+  const working = useWorkingProject();
   const create = useMutation({
-    mutationFn: createDataset,
+    mutationFn: (dataset: { name: string; description: string; isPublic: boolean }) =>
+      createDataset({ ...dataset, project: working?.id }),
     onSuccess: async ({ id }) => {
       await queryClient.invalidateQueries({ queryKey: resourceListKey("dataset") });
       await navigate({ to: "/datasets/$datasetId", params: { datasetId: id } });

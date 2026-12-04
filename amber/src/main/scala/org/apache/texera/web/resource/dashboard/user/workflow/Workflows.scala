@@ -107,6 +107,7 @@ object Workflows {
     * Makes a workflow owned by `creator`, with its first version.
     *
     * @param createdIn the conversation it is made in, if any
+    * @param project   the project the request names for it, if any (see [[Resources.create]])
     * @return its wid, or why the resource library does not make it
     */
   def create(
@@ -116,7 +117,8 @@ object Workflows {
       content: String,
       defaultView: DefaultViewEnum = null,
       isPublic: Boolean = false,
-      createdIn: Option[Integer] = None
+      createdIn: Option[Integer] = None,
+      project: Option[Integer] = None
   ): Either[Refusal, Integer] =
     SqlServer.withTransaction(context) { tx =>
       Resources
@@ -127,7 +129,8 @@ object Workflows {
           creator,
           Option(description),
           isPublic,
-          createdIn
+          createdIn,
+          project
         )
         .map { wid =>
           val row = tx.newRecord(WORKFLOW)

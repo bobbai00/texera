@@ -18,16 +18,18 @@
  */
 
 import { ResourceListPage } from "@/components/resource/resource-list-page";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { modelDeletion } from "../api";
 
 /**
- * The models page: the models the user owns or that are shared with them, each opening on its page. A model is not
- * created here yet.
+ * The models page: the models the user owns or that are shared with them, in the project they work in, each opening
+ * on its page. A model is not created here yet.
  */
 export function ModelListPage() {
   return (
     <ResourceListPage
       kind="model"
+      project={useWorkingProject()}
       deletion={modelDeletion}
       emptyDescription="Models you create, and those shared with you, are listed here."
     />

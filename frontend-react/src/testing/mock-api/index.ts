@@ -24,8 +24,8 @@
 import { type TestUser, users } from "../fixtures";
 import type { MockResource } from "./access";
 import { authHandlers } from "./auth";
-import { catalogHandlers, type MockConversation } from "./catalog";
-import { configHandlers, defaultSettings } from "./config";
+import { catalogHandlers, type MockConversation, type MockProject } from "./catalog";
+import { configHandlers, defaultSettings, userConfigHandlers } from "./config";
 import { datasetHandlers, type MockDataset } from "./dataset";
 import type { MockTable } from "./engine";
 import { adminHandlers } from "./admin";
@@ -46,6 +46,8 @@ export interface MockDb {
   resources: MockResource[];
   /** The chats with the agent, as the catalog keeps them. A test adds one with addChat() from ./agent. */
   conversations: MockConversation[];
+  /** The projects, as the catalog keeps them. A test adds one with addProject() from ./catalog. */
+  projects: MockProject[];
   /** The datasets, with their versions and files. A test adds one with addDataset() from ./dataset. */
   datasets: MockDataset[];
   /** A test adds one with addWorkflow() from ./workflow. */
@@ -83,6 +85,8 @@ export interface MockDb {
   warehouses: { whid: number; name: string }[] | undefined;
   /** The settings an admin can change, such as the largest file a dataset takes. */
   settings: typeof defaultSettings;
+  /** What each user keeps of their own, by their uid, such as the project they work in (the user_config table). */
+  userConfig: Record<number, Record<string, string>>;
   /** The Agent Service: the chats it has open, and how the agent answers. A test adds a chat with addChat() from ./agent. */
   agent: MockAgent;
 }
@@ -91,6 +95,7 @@ export const db: MockDb = {
   users: [],
   resources: [],
   conversations: [],
+  projects: [],
   datasets: [],
   workflows: [],
   models: [],
@@ -108,6 +113,7 @@ export const db: MockDb = {
   signUp: { local: true, emailCode: false },
   warehouses: undefined,
   settings: defaultSettings,
+  userConfig: {},
   agent: newAgent(),
 };
 
@@ -116,6 +122,7 @@ export function resetMockApi(): void {
   db.users = structuredClone(users);
   db.resources = [];
   db.conversations = [];
+  db.projects = [];
   db.datasets = [];
   db.workflows = [];
   db.models = [];
@@ -133,6 +140,7 @@ export function resetMockApi(): void {
   db.signUp = { local: true, emailCode: false };
   db.warehouses = undefined;
   db.settings = { ...defaultSettings };
+  db.userConfig = {};
   db.agent = newAgent();
 }
 
@@ -140,6 +148,7 @@ export const handlers = [
   ...authHandlers(db),
   ...catalogHandlers(db),
   ...configHandlers(db),
+  ...userConfigHandlers(db),
   ...searchHandlers(db),
   ...datasetHandlers(db),
   ...workflowHandlers(db),

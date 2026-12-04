@@ -47,10 +47,21 @@ export interface PageHeaderProps {
   meta?: ReactNode;
   /** The page's buttons. */
   actions?: ReactNode;
+  /** A form that takes the place of the title and the description while the user changes them, in place. */
+  editor?: ReactNode;
 }
 
 /** The top of every page: where it is, what it is, and what the user can do with it. */
-export function PageHeader({ parents = [], title, icon: Icon, badges, description, meta, actions }: PageHeaderProps) {
+export function PageHeader({
+  parents = [],
+  title,
+  icon: Icon,
+  badges,
+  description,
+  meta,
+  actions,
+  editor,
+}: PageHeaderProps) {
   return (
     <div className="space-y-2">
       {parents.length > 0 && (
@@ -78,12 +89,16 @@ export function PageHeader({ parents = [], title, icon: Icon, badges, descriptio
           </span>
         )}
         <div className="min-w-0 flex-1 basis-64 space-y-0.5">
-          <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1">
-            {/* A name may be 128 characters with no space to break at. */}
-            <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{title}</h1>
-            {badges}
-          </div>
-          {description && <p className="max-w-3xl text-sm text-muted-foreground">{description}</p>}
+          {editor ?? (
+            <>
+              <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1">
+                {/* A name may be 128 characters with no space to break at. */}
+                <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{title}</h1>
+                {badges}
+              </div>
+              {description && <p className="max-w-3xl text-sm text-muted-foreground">{description}</p>}
+            </>
+          )}
           {meta && <p className="text-sm text-muted-foreground">{meta}</p>}
         </div>
         {actions && <div className="flex min-h-10 shrink-0 items-center gap-2">{actions}</div>}

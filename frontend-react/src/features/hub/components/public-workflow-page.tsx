@@ -24,6 +24,7 @@ import { CopyPlusIcon, HeartIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { PageLink } from "@/components/layout/page-link";
+import { workingProjectQuery } from "@/components/resource/working-project";
 import { Button } from "@/components/ui/button";
 import { publicKey } from "@/lib/session";
 import { cloneWorkflow, likedQuery, type PublicWorkflow, receptionQuery, setLiked } from "../api";
@@ -53,7 +54,9 @@ export function PublicWorkflowPage({ workflow, signedIn, children, onCloned }: P
         queryClient.invalidateQueries({ queryKey: [...publicKey, "hub", "reception", "workflow"] }),
       ]),
   });
-  const clone = useMutation({ mutationFn: () => cloneWorkflow(workflow.id), onSuccess: onCloned });
+  // A signed-in user's copy goes into the project they work in.
+  const { data: working } = useQuery({ ...workingProjectQuery(), enabled: signedIn });
+  const clone = useMutation({ mutationFn: () => cloneWorkflow(workflow.id, working?.id), onSuccess: onCloned });
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">

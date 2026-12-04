@@ -70,13 +70,18 @@ class ExternalResourcesResource(@Context request: SecurityContext) extends Exter
     */
   override def addExternalResource(
       asked: AddExternalResource,
-      conversation: Integer
+      conversation: Integer,
+      project: Integer
   ): ExternalResource = {
     val address = GitHubAddress.parse(Option(asked).map(_.getUrl).orNull)
     val db = ctx
-    // A conversation the request is made for is checked before GitHub is asked, and whether or
-    // not the repository was added before.
+    // A conversation the request is made for, and a project it names, are checked before GitHub
+    // is asked, and whether or not the repository was added before.
     Option(conversation).foreach(Conversations.require(db, _, user.getUid, AccessLevel.Write))
+    Resources
+      .projectFor(db, ResourceKindEnum.EXTERNAL_RESOURCE, user.getUid, Option(project))
+      .left
+      .foreach(refusal => throw refusal.exception)
     val (rid, added) = ExternalResources.owned(db, user.getUid, address.url) match {
       case Some(existing) => (existing, false)
       case None =>
@@ -85,7 +90,8 @@ class ExternalResourcesResource(@Context request: SecurityContext) extends Exter
           user.getUid,
           ExternalProviderEnum.GITHUB,
           GitHub.current.resolve(address),
-          Option(conversation)
+          Option(conversation),
+          Option(project)
         )
     }
     val found = Catalog.require(db, rid, user.getUid, AccessLevel.Read)
@@ -100,6 +106,7 @@ class ExternalResourcesResource(@Context request: SecurityContext) extends Exter
       q: String,
       shared: java.lang.Boolean,
       createdIn: Integer,
+      project: Integer,
       limit: Integer,
       cursor: String,
       conversation: Integer
@@ -114,6 +121,7 @@ class ExternalResourcesResource(@Context request: SecurityContext) extends Exter
       Some(ResourceKindEnum.EXTERNAL_RESOURCE),
       Option(shared).exists(_.booleanValue),
       Option(createdIn),
+      Option(project),
       size,
       offset
     )

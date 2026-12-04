@@ -50,7 +50,7 @@ import {
   unshareResource,
 } from "./api";
 import { kindWord, resourceKinds, resourcePage } from "./kinds";
-import { ChatLink } from "./resource-origin";
+import { ResourceLink } from "./resource-origin";
 
 export interface ShareDialogProps {
   /** The resource, and what the user may do with it: only its owner says whether it is public. */
@@ -71,8 +71,8 @@ const rowClassName = "grid h-9 grid-cols-[1fr_auto_--spacing(7)] items-center ga
 
 /**
  * Shares a resource of any kind with people, by the email of their account, and shows who has access. A chat's
- * dialog says what the chat made, which goes to the same people, and the dialog of something a chat made names the
- * chat whose people have it too.
+ * dialog says what the chat made, which goes to the same people, and the dialog of something a chat made, or of
+ * something in a project, names the chat or the project whose people have it too.
  */
 export function ShareDialog({ resource, children, open, onOpenChange }: ShareDialogProps) {
   const { kind, id } = resource;
@@ -226,7 +226,13 @@ function PeopleWithAccess(resource: ResourceRef) {
           {access.data.through && (
             <p className="text-sm text-muted-foreground">
               This {kindWord(resource.kind)} is also shared with everyone the chat{" "}
-              <ChatLink chat={access.data.through} /> is shared with.
+              <ResourceLink resource={access.data.through} /> is shared with.
+            </p>
+          )}
+          {access.data.project && (
+            <p className="text-sm text-muted-foreground">
+              It is in the project <ResourceLink resource={access.data.project} />, so everyone the project is shared
+              with has it too, at their access to the project.
             </p>
           )}
         </>

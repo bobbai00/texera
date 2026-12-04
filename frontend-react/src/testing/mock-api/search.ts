@@ -108,8 +108,8 @@ export function searchAnswer(found: Found[], query: URLSearchParams) {
 
 export function searchHandlers(db: MockDb) {
   return [
-    // GET /dashboard/search?resourceType=&query=&orderBy=&start=&count=&owner=…&includePublic= -> {results, more,
-    // hasMismatch}
+    // GET /dashboard/search?resourceType=&query=&orderBy=&start=&count=&owner=…&includePublic=&project= -> {results,
+    // more, hasMismatch}, of only what is in one project when it names one
     http.get("/api/dashboard/search", ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
@@ -122,10 +122,12 @@ export function searchHandlers(db: MockDb) {
       // What the user owns or was granted, and with includePublic every public one too
       // (VersionedResourceSearchQueryBuilder.constructFromClause).
       const includePublic = query.get("includePublic") === "true";
+      const project = query.get("project");
       const visible = db.resources.filter(
         resource =>
           types.includes(resource.type) &&
-          (privilegeOf(db, resource, user.uid) !== "NONE" || (includePublic && resource.isPublic))
+          (privilegeOf(db, resource, user.uid) !== "NONE" || (includePublic && resource.isPublic)) &&
+          (project === null || resource.project === Number(project))
       );
       return searchAnswer(
         visible.map(resource => foundOf(db, resource, user.uid)),

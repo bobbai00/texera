@@ -19,6 +19,7 @@
 
 import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { can, type Resource } from "@/lib/resource";
 import {
   type Chat,
@@ -91,7 +92,9 @@ export function useAgentChat(
   openWith?: number
 ): AgentChat {
   const queryClient = useQueryClient();
-  const { data: listed } = useInfiniteQuery({ ...chatListQuery(workflowId), refetchInterval: listEveryMs });
+  // A chat started here goes into the project the user works in, as whatever they make on a page does.
+  const working = useWorkingProject();
+  const { data: listed } = useInfiniteQuery({ ...chatListQuery({ workflowId }), refetchInterval: listEveryMs });
   const chats = useMemo(() => chatsIn(listed), [listed]);
   const { data: models = [] } = useQuery(chatModelsQuery());
   const [chosenModel, chooseModel] = useState<string>();
@@ -124,17 +127,17 @@ export function useAgentChat(
    */
   const start = useMutation<Chat, Error, { content: string; references: Reference[] }>({
     mutationFn: async () => {
-      const known = opened ? [] : chatsIn(await queryClient.fetchInfiniteQuery(chatListQuery(workflowId)));
+      const known = opened ? [] : chatsIn(await queryClient.fetchInfiniteQuery(chatListQuery({ workflowId })));
       const newest = known.find(chat => can(chat, "edit"));
       if (newest) return newest;
       const thinksWith = chosenModel ?? (await queryClient.fetchQuery(chatModelsQuery())).at(0);
       if (thinksWith === undefined) throw new Error("This deployment offers the agent no model.");
-      return createChat(thinksWith, workflowId);
+      return createChat(thinksWith, { workflowId, project: working?.id });
     },
     onSuccess: (chat, { content, references }) => {
       sayFirst(chat.id, content, references);
       // The list has the chat at once, for the page to open it, and every list of chats is read again.
-      queryClient.setQueryData<InfiniteData<ListedChats>>(chatListQuery(workflowId).queryKey, lists => {
+      queryClient.setQueryData<InfiniteData<ListedChats>>(chatListQuery({ workflowId }).queryKey, lists => {
         if (chatsIn(lists).some(each => each.id === chat.id)) return lists;
         const [newest = { chats: [] }, ...older] = lists?.pages ?? [];
         return {

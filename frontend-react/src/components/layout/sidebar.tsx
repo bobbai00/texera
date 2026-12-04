@@ -53,6 +53,12 @@ export interface SidebarProps {
   /** Who is signed in: nobody, on a page anyone may open, such as the hub's. */
   user?: Pick<Session, "name" | "email" | "avatar">;
   navigation: NavigationGroup[];
+  /**
+   * The project the user works in, at the top of the navigation under the way home, from the feature that has it:
+   * whole, or as its icon alone while the navigation is folded. None for someone who works in no project, such as a
+   * visitor of the hub.
+   */
+  projectPicker?: (compact: boolean) => ReactNode;
 }
 
 /**
@@ -60,25 +66,29 @@ export interface SidebarProps {
  * its foot the user. Folded, it is a narrow rail of icons, and this browser keeps it as the user left it, on every
  * page. On a phone it is a bar above the page instead, which then keeps the whole width of the screen.
  */
-export function Sidebar({ user, navigation }: SidebarProps) {
+export function Sidebar({ user, navigation, projectPicker }: SidebarProps) {
   const [folded, setFolded] = useStoredState("texera.sidebar.folded", stored => stored === true);
   return folded ? (
     <Rail
       user={user}
       navigation={navigation}
+      projectPicker={projectPicker}
       onUnfold={() => setFolded(false)}
     />
   ) : (
     <Column
       user={user}
       navigation={navigation}
+      projectPicker={projectPicker}
       onFold={() => setFolded(true)}
     />
   );
 }
 
-/** The navigation unfolded: on a phone, the way home and the user, with the pages in a row under them. */
-function Column({ user, navigation, onFold }: SidebarProps & { onFold: () => void }) {
+/**
+ * The navigation unfolded: on a phone, the way home and the user, with the project and the pages in rows under them.
+ */
+function Column({ user, navigation, projectPicker, onFold }: SidebarProps & { onFold: () => void }) {
   return (
     <div className="flex shrink-0 flex-wrap items-center border-b bg-sidebar md:sticky md:top-0 md:h-svh md:w-60 md:flex-col md:flex-nowrap md:items-stretch md:border-r md:border-b-0">
       <div className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 md:flex-none md:pt-3">
@@ -106,6 +116,7 @@ function Column({ user, navigation, onFold }: SidebarProps & { onFold: () => voi
       <div className="px-2 md:order-last md:border-t md:p-2">
         <AccountMenu user={user} />
       </div>
+      {projectPicker && <div className="w-full px-2 pb-2 md:pt-1">{projectPicker(false)}</div>}
       {/* As tall as the window beside the page, and scrolled inside: a group that lists many things, as the chats do,
           makes no page longer than it is. */}
       <nav
@@ -146,8 +157,10 @@ function Column({ user, navigation, onFold }: SidebarProps & { onFold: () => voi
   );
 }
 
-/** The navigation folded: the way home, the way to unfold it, the pages that stay at hand, and the user. */
-function Rail({ user, navigation, onUnfold }: SidebarProps & { onUnfold: () => void }) {
+/**
+ * The navigation folded: the way home, the way to unfold it, the project, the pages that stay at hand, and the user.
+ */
+function Rail({ user, navigation, projectPicker, onUnfold }: SidebarProps & { onUnfold: () => void }) {
   const kept = navigation.flatMap(group => group.items.filter(item => item.rail));
   return (
     <div className="flex shrink-0 items-center gap-1 border-b bg-sidebar px-2 py-2 md:sticky md:top-0 md:h-svh md:w-12 md:flex-col md:border-r md:border-b-0 md:px-0 md:py-3">
@@ -170,6 +183,7 @@ function Rail({ user, navigation, onUnfold }: SidebarProps & { onUnfold: () => v
         onClick={onUnfold}>
         <PanelLeftOpenIcon />
       </Button>
+      {projectPicker?.(true)}
       <nav
         aria-label="Main"
         className="flex items-center gap-1 md:flex-col">

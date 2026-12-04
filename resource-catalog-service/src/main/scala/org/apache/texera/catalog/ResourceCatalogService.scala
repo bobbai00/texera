@@ -31,6 +31,7 @@ import org.apache.texera.catalog.resource.{
   ConversationsResource,
   ErrorMapper,
   ExternalResourcesResource,
+  ProjectsResource,
   LineagesResource,
   PermissionFilter,
   ResourcesResource,
@@ -94,6 +95,7 @@ class ResourceCatalogService
     environment.jersey.register(classOf[UsersResource])
     environment.jersey.register(classOf[ConversationsResource])
     environment.jersey.register(classOf[ExternalResourcesResource])
+    environment.jersey.register(classOf[ProjectsResource])
     environment.jersey.register(classOf[LineagesResource])
 
     RequestLoggingFilter.register(environment.getApplicationContext)

@@ -82,13 +82,15 @@ object Views {
   /**
     * Fills the shared fields of `into`, which is a Resource or one of its kinds, from a row of
     * the resource table and the caller's standing on it.
+    *
+    * @param related the conversations the resources were made in and the projects they are in
     */
   def fill[T <: Resource](
       into: T,
       resource: ResourceRecord,
       standing: Standing,
       people: Map[Integer, Person],
-      conversations: Map[Integer, ResourceRecord]
+      related: Map[Integer, ResourceRecord]
   ): T = {
     into
       .rid(resource.getRid)
@@ -99,27 +101,31 @@ object Views {
       .createdBy(Option(resource.getCreatedBy).flatMap(people.get).map(userRef).orNull)
       .owner(people.get(resource.getOwnerUid).map(userRef).getOrElse(gone(resource.getOwnerUid)))
       .isPublic(resource.getIsPublic)
-      .createdIn(Option(resource.getCreatedIn).flatMap(conversations.get).map(resourceRef).orNull)
+      .createdIn(Option(resource.getCreatedIn).flatMap(related.get).map(resourceRef).orNull)
+      .project(Option(resource.getProject).flatMap(related.get).map(resourceRef).orNull)
       .accessLevel(level(standing.level))
-      .sharedThrough(standing.through.flatMap(conversations.get).map(resourceRef).orNull)
+      .sharedThrough(standing.through.flatMap(related.get).map(resourceRef).orNull)
     into
   }
 
-  /** The names that go with these resources: their people, and the conversations they were made in. */
+  /**
+    * The names that go with these resources: their people, and the conversations they were made
+    * in and the projects they are in.
+    */
   def names(
       ctx: DSLContext,
       resources: Seq[ResourceRecord]
   ): (Map[Integer, Person], Map[Integer, ResourceRecord]) =
     (
       Catalog.people(ctx, resources.flatMap(r => Seq(r.getOwnerUid, r.getCreatedBy))),
-      Catalog.resources(ctx, resources.map(_.getCreatedIn))
+      Catalog.resources(ctx, resources.flatMap(r => Seq(r.getCreatedIn, r.getProject)))
     )
 
   /** The resources as the contract answers them, with their names read once for all of them. */
   def resources(ctx: DSLContext, rows: Seq[(ResourceRecord, Standing)]): Seq[Resource] = {
-    val (people, conversations) = names(ctx, rows.map(_._1))
+    val (people, related) = names(ctx, rows.map(_._1))
     rows.map {
-      case (resource, standing) => fill(new Resource(), resource, standing, people, conversations)
+      case (resource, standing) => fill(new Resource(), resource, standing, people, related)
     }
   }
 

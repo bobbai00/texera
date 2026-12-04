@@ -24,6 +24,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { ComputingUnit } from "@/components/resource/api";
 import { api } from "@/lib/api-client";
+import { inProject } from "@/lib/resource";
 
 /** What a new unit may be: the types this deployment makes, and the limits it allows a unit of the cluster. */
 export interface UnitOptions {
@@ -73,8 +74,11 @@ export function engineMemoryOf(memoryLimit: string): string {
   return gibibytes > 1 ? "2G" : "1G";
 }
 
-/** Makes a unit for the user, and returns its id. The server says why it will not, as for a unit too many. */
-export async function createComputingUnit(unit: NewUnit): Promise<number> {
+/**
+ * Makes a unit for the user, in a project or in none, and returns its id. The server says why it will not, as for a
+ * unit too many.
+ */
+export async function createComputingUnit(unit: NewUnit, project?: number): Promise<number> {
   // The service reads every field, and takes "NaN" for one that does not apply to the type.
   const json =
     unit.type === "kubernetes"
@@ -98,6 +102,10 @@ export async function createComputingUnit(unit: NewUnit): Promise<number> {
           shmSize: "NaN",
           uri: unit.uri,
         };
-  const created = await api<{ computingUnit: { cuid: number } }>("/computing-unit/create", { method: "POST", json });
+  const created = await api<{ computingUnit: { cuid: number } }>("/computing-unit/create", {
+    method: "POST",
+    json,
+    headers: inProject(project),
+  });
   return created.computingUnit.cuid;
 }

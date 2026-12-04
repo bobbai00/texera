@@ -27,7 +27,9 @@ public enum ResourceKind {
   
   CONVERSATION("conversation"),
   
-  EXTERNAL_RESOURCE("external-resource");
+  EXTERNAL_RESOURCE("external-resource"),
+  
+  PROJECT("project");
 
   private String value;
 

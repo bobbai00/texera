@@ -26,6 +26,7 @@ public class AccessList   {
   private List<AccessEntry> entries = new ArrayList<>();
   private List<ResourceRef> follows = new ArrayList<>();
   private ResourceRef through;
+  private ResourceRef project;
 
   public AccessList() {
   }
@@ -167,6 +168,25 @@ public class AccessList   {
     this.through = through;
   }
 
+  /**
+   * For a resource in a project: that project, whose people reach the resource too.
+   **/
+  public AccessList project(ResourceRef project) {
+    this.project = project;
+    return this;
+  }
+
+  
+  @JsonProperty("project")
+  public ResourceRef getProject() {
+    return project;
+  }
+
+  @JsonProperty("project")
+  public void setProject(ResourceRef project) {
+    this.project = project;
+  }
+
 
   @Override
   public boolean equals(Object o) {
@@ -181,12 +201,13 @@ public class AccessList   {
         Objects.equals(this.isPublic, accessList.isPublic) &&
         Objects.equals(this.entries, accessList.entries) &&
         Objects.equals(this.follows, accessList.follows) &&
-        Objects.equals(this.through, accessList.through);
+        Objects.equals(this.through, accessList.through) &&
+        Objects.equals(this.project, accessList.project);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(owner, isPublic, entries, follows, through);
+    return Objects.hash(owner, isPublic, entries, follows, through, project);
   }
 
   @Override
@@ -199,6 +220,7 @@ public class AccessList   {
     sb.append("    entries: ").append(toIndentedString(entries)).append("\n");
     sb.append("    follows: ").append(toIndentedString(follows)).append("\n");
     sb.append("    through: ").append(toIndentedString(through)).append("\n");
+    sb.append("    project: ").append(toIndentedString(project)).append("\n");
     sb.append("}");
     return sb.toString();
   }

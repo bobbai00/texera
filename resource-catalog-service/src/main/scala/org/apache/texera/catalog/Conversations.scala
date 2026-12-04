@@ -68,6 +68,8 @@ object Conversations {
     * Starts a conversation that is `creator`'s.
     *
     * @param workflow the workflow it is opened in, which `creator` must be able to read
+    * @param project  the project it is in, which `creator` must be able to write in; what it
+    *                 makes goes into that project too
     * @return its rid
     */
   def create(
@@ -75,7 +77,8 @@ object Conversations {
       creator: Integer,
       name: Option[String],
       modelType: String,
-      workflow: Option[Integer]
+      workflow: Option[Integer],
+      project: Option[Integer] = None
   ): Integer = {
     if (Option(modelType).forall(_.trim.isEmpty))
       throw new BadRequestException("A conversation needs the model it talks to.")
@@ -85,7 +88,8 @@ object Conversations {
         tx,
         ResourceKindEnum.CONVERSATION,
         name.map(_.trim).filter(_.nonEmpty).getOrElse(Untitled),
-        creator
+        creator,
+        project = project
       )
       tx.insertInto(CONVERSATION)
         .set(CONVERSATION.CID, cid)
@@ -128,13 +132,15 @@ object Conversations {
     * last first.
     *
     * @param workflow only those that work on this workflow
+    * @param project  only those in this project
     */
   def list(
       ctx: DSLContext,
       uid: Integer,
       workflow: Option[Integer],
       limit: Int,
-      offset: Int
+      offset: Int,
+      project: Option[Integer] = None
   ): Seq[Found] = {
     val lastWritten = DSL.coalesce(
       CONVERSATION.LAST_MESSAGE_TIME,
@@ -148,6 +154,7 @@ object Conversations {
         ResourceAccess
           .reachable(uid)
           .and(workflow.map(wid => CONVERSATION.WID.eq(wid)).getOrElse(DSL.noCondition()))
+          .and(project.map(pid => ResourceAccess.R.PROJECT.eq(pid)).getOrElse(DSL.noCondition()))
       )
       .orderBy(lastWritten.desc(), ResourceAccess.R.RID.desc())
       .limit(limit)

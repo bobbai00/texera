@@ -9,6 +9,7 @@ tags:
   - name: Users
   - name: Conversations
   - name: External resources
+  - name: Projects
   - name: Lineage
 paths:
   /v1/access/evaluation:
@@ -44,6 +45,7 @@ paths:
       description: Start a conversation, which the caller owns.
       parameters:
         - $ref: '#/components/parameters/ConversationContext'
+        - $ref: '#/components/parameters/ProjectContext'
       responses:
         '200':
           description: The request has succeeded.
@@ -74,6 +76,13 @@ paths:
           in: query
           required: false
           description: 'Only the conversations about one workflow: the rid of that workflow.'
+          schema:
+            $ref: '#/components/schemas/Rid'
+          explode: false
+        - name: project
+          in: query
+          required: false
+          description: 'Only the conversations in one project: the rid of that project.'
           schema:
             $ref: '#/components/schemas/Rid'
           explode: false
@@ -282,6 +291,7 @@ paths:
       description: Add an external resource, which the caller owns, by its address, pinned at the revision it is at now. Adding one the caller already added gives that one back as it is.
       parameters:
         - $ref: '#/components/parameters/ConversationContext'
+        - $ref: '#/components/parameters/ProjectContext'
       responses:
         '200':
           description: The request has succeeded.
@@ -317,6 +327,7 @@ paths:
         - $ref: '#/components/parameters/ResourceFilter.q'
         - $ref: '#/components/parameters/ResourceFilter.shared'
         - $ref: '#/components/parameters/ResourceFilter.createdIn'
+        - $ref: '#/components/parameters/ResourceFilter.project'
         - $ref: '#/components/parameters/Paging.limit'
         - $ref: '#/components/parameters/Paging.cursor'
         - $ref: '#/components/parameters/ConversationContext'
@@ -471,6 +482,69 @@ paths:
         description: List the files of an external resource at its commit, each with its path and size. Give a folder's path to list only what is in it.
         readOnlyHint: true
       x-texera-permission: read
+  /v1/projects:
+    post:
+      operationId: createProject
+      description: Make a project, which the caller owns. A project is shared with named people only, never made public, and goes into no project.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resource'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Projects
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProject'
+      x-texera-permission: self
+    get:
+      operationId: listProjects
+      description: List the projects the caller may read, newest first.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Words to look for in the names and the descriptions.
+          schema:
+            type: string
+          explode: false
+        - name: shared
+          in: query
+          required: false
+          description: True for only the projects others shared with the caller.
+          schema:
+            type: boolean
+          explode: false
+        - $ref: '#/components/parameters/Paging.limit'
+        - $ref: '#/components/parameters/Paging.cursor'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourcePage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Projects
+      x-texera-permission: list
   /v1/resources:
     get:
       operationId: searchResources
@@ -486,6 +560,7 @@ paths:
         - $ref: '#/components/parameters/ResourceFilter.q'
         - $ref: '#/components/parameters/ResourceFilter.shared'
         - $ref: '#/components/parameters/ResourceFilter.createdIn'
+        - $ref: '#/components/parameters/ResourceFilter.project'
         - $ref: '#/components/parameters/Paging.limit'
         - $ref: '#/components/parameters/Paging.cursor'
         - $ref: '#/components/parameters/ConversationContext'
@@ -625,6 +700,7 @@ paths:
         - $ref: '#/components/parameters/ResourceFilter.q'
         - $ref: '#/components/parameters/ResourceFilter.shared'
         - $ref: '#/components/parameters/ResourceFilter.createdIn'
+        - $ref: '#/components/parameters/ResourceFilter.project'
         - $ref: '#/components/parameters/Paging.limit'
         - $ref: '#/components/parameters/Paging.cursor'
         - $ref: '#/components/parameters/ConversationContext'
@@ -802,6 +878,57 @@ paths:
         destructiveHint: true
         idempotentHint: true
       x-texera-permission: read
+  /v1/{kind}/{rid}/project:
+    put:
+      operationId: moveToProject
+      description: Put a resource into a project, out of the one it was in. Its owner's to do, who must be able to write in the project. A project goes into no project.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resource'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveToProject'
+      x-texera-permission: own
+    delete:
+      operationId: removeFromProject
+      description: Take a resource out of the project it is in, so it is in none. Its owner's to do.
+      parameters:
+        - $ref: '#/components/parameters/KindPath'
+        - $ref: '#/components/parameters/ResourcePath.rid'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resource'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Resources
+      x-texera-permission: own
   /v1/{kind}/{rid}/versions:
     get:
       operationId: listVersions
@@ -916,11 +1043,26 @@ components:
         type: integer
         format: int32
       explode: false
+    ProjectContext:
+      name: Texera-Project
+      in: header
+      required: false
+      description: The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
+      schema:
+        $ref: '#/components/schemas/Rid'
     ResourceFilter.createdIn:
       name: createdIn
       in: query
       required: false
       description: 'Only what one conversation made: the rid of that conversation.'
+      schema:
+        $ref: '#/components/schemas/Rid'
+      explode: false
+    ResourceFilter.project:
+      name: project
+      in: query
+      required: false
+      description: 'Only what is in one project: the rid of that project.'
       schema:
         $ref: '#/components/schemas/Rid'
       explode: false
@@ -1027,6 +1169,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/ResourceRef'
           description: 'For a resource made in a conversation: that conversation, whose people reach the resource too.'
+        project:
+          allOf:
+            - $ref: '#/components/schemas/ResourceRef'
+          description: 'For a resource in a project: that project, whose people reach the resource too.'
       description: 'Who may reach a resource: its owner, everyone if it is public, and the users it is shared with.'
     AddExternalResource:
       type: object
@@ -1121,6 +1267,16 @@ components:
             - $ref: '#/components/schemas/Rid'
           description: The rid of the workflow the conversation is about, when it starts with one.
       description: A conversation to start.
+    CreateProject:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+      description: A project to make.
     Error:
       type: object
       required:
@@ -1249,6 +1405,7 @@ components:
         - executions
         - conversations
         - external-resources
+        - projects
       description: 'A kind as a path names it: its plural.'
     Lineage:
       type: object
@@ -1560,6 +1717,16 @@ components:
         - assistant
         - tool
       description: Who a message is from, as the AI SDK names the roles.
+    MoveToProject:
+      type: object
+      required:
+        - project
+      properties:
+        project:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The rid of the project.
+      description: The project to put a resource into.
     NewMessage:
       type: object
       required:
@@ -1643,6 +1810,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/ResourceRef'
           description: The conversation that made the resource, for a resource made in one.
+        project:
+          allOf:
+            - $ref: '#/components/schemas/ResourceRef'
+          description: The project the resource is in, for a resource in one.
         accessLevel:
           allOf:
             - $ref: '#/components/schemas/AccessLevel'
@@ -1650,7 +1821,7 @@ components:
         sharedThrough:
           allOf:
             - $ref: '#/components/schemas/ResourceRef'
-          description: 'The conversation that gives the caller their level, when it comes through one: the resource was made in that conversation, which is shared with the caller.'
+          description: 'The conversation or the project that gives the caller their level, when it comes through one: the resource was made in that conversation, or is in that project, which is shared with the caller.'
       description: A resource of any kind, with what every kind has in common, as the caller sees it.
     ResourceKind:
       type: string
@@ -1664,6 +1835,7 @@ components:
         - execution
         - conversation
         - external-resource
+        - project
       description: The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
       x-texera-kind:
         - kind: workflow
@@ -1692,6 +1864,9 @@ components:
           versioned: false
         - kind: external-resource
           plural: external-resources
+          versioned: false
+        - kind: project
+          plural: projects
           versioned: false
     ResourcePage:
       type: object

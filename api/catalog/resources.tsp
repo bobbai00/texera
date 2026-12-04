@@ -106,6 +106,20 @@ namespace Routes {
     @extension("x-texera-permission", "own")
     delete(...ResourcePath): void | Error;
 
+    @doc("Put a resource into a project, out of the one it was in. Its owner's to do, who must be able to write in the project. A project goes into no project.")
+    @operationId("moveToProject")
+    @put
+    @route("/{rid}/project")
+    @extension("x-texera-permission", "own")
+    moveToProject(...ResourcePath, @body body: MoveToProject): Resource | Error;
+
+    @doc("Take a resource out of the project it is in, so it is in none. Its owner's to do.")
+    @operationId("removeFromProject")
+    @delete
+    @route("/{rid}/project")
+    @extension("x-texera-permission", "own")
+    removeFromProject(...ResourcePath): Resource | Error;
+
     @doc("List the versions of a resource, newest first. A resource of a kind that keeps no versions has none.")
     @operationId("listVersions")
     @get

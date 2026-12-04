@@ -18,16 +18,25 @@
  */
 
 // The Resource Catalog Service (resource-catalog-service/, whose contract is api/): what every kind of resource
-// shares, under /api/v1. It lists the resources a user reaches, says and changes who each is shared with, and keeps
-// the chats with the agent, which are resources of the kind "conversation", and the external resources, with their
-// files (./external-resource). Its answers and refusals are written from the service's code (ResourcesResource,
-// AccessResource, ConversationsResource, UsersResource, ErrorMapper) and contract, and who may do what is the one rule
-// of ./access.
+// shares, under /api/v1. It lists the resources a user reaches, says and changes who each is shared with and the
+// project each is in, and keeps the chats with the agent, which are resources of the kind "conversation", the
+// projects, and the external resources, with their files (./external-resource). Its answers and refusals are written
+// from the service's code (ResourcesResource, AccessResource, ConversationsResource, ProjectsResource, UsersResource,
+// ErrorMapper) and contract, and who may do what is the one rule of ./access.
 
 import { http, HttpResponse } from "msw/http";
 import { KINDS } from "@/components/resource/gen/kinds.gen";
 import type { TestUser } from "../fixtures";
-import { atLeast, type MockLevel, type MockResource, nextRid, reaches, standingOf } from "./access";
+import {
+  atLeast,
+  type MockLevel,
+  type MockResource,
+  nextRid,
+  projectFor,
+  projectNamed,
+  reaches,
+  standingOf,
+} from "./access";
 import { signedInUser } from "./auth";
 import { sizeOf } from "./external-resource";
 import type { MockDb } from "./index";
@@ -59,6 +68,8 @@ export interface ConversationSeed {
   modelType: string;
   workflowId?: number;
   grants?: MockResource["grants"];
+  /** The project it is in, by its rid, which what it makes goes into too. */
+  project?: number;
   creationTime?: number;
 }
 
@@ -80,8 +91,55 @@ export function addConversation(db: MockDb, seed: ConversationSeed): MockConvers
     ownerUid: seed.ownerUid,
     isPublic: false,
     grants: seed.grants ?? [],
+    ...(seed.project !== undefined && { project: seed.project }),
   });
   return conversation;
+}
+
+/** What the catalog keeps of a project: a resource and nothing more, so its name, its description and its date. */
+export interface MockProject {
+  /** Its rid. */
+  rid: number;
+  name: string;
+  description: string | null;
+  /** In epoch milliseconds. */
+  creationTime: number;
+}
+
+/** A project as a test describes it. Only its name is needed; its owner is the admin. */
+export interface ProjectSeed {
+  name: string;
+  description?: string;
+  ownerUid?: number;
+  grants?: MockResource["grants"];
+  creationTime?: number;
+}
+
+/** Adds a project, as if its owner had made it, and returns it. A project is never public. */
+export function addProject(db: MockDb, seed: ProjectSeed): MockProject {
+  const project: MockProject = {
+    rid: nextRid(db),
+    name: seed.name,
+    description: seed.description ?? null,
+    creationTime: seed.creationTime ?? Date.UTC(2026, 10, 12, 12),
+  };
+  db.projects.push(project);
+  db.resources.push({
+    type: "project",
+    id: project.rid,
+    ownerUid: seed.ownerUid ?? db.users.find(user => user.role === "ADMIN")!.uid,
+    isPublic: false,
+    grants: seed.grants ?? [],
+  });
+  return project;
+}
+
+/** Puts a resource into a project, or with undefined out of any, as its owner does through the catalog. */
+export function putInProject(db: MockDb, rid: number, project: number | undefined): void {
+  const resource = db.resources.find(each => each.id === rid);
+  if (!resource) throw new Error(`No resource ${rid} to put in a project.`);
+  if (project === undefined) delete resource.project;
+  else resource.project = project;
 }
 
 /**
@@ -144,7 +202,9 @@ export function catalogHandlers(db: MockDb) {
               ? db.computingUnits.find(each => each.cuid === id)
               : type === "external-resource"
                 ? db.externalResources.find(each => each.rid === id)
-                : db.conversations.find(each => each.cid === id);
+                : type === "project"
+                  ? db.projects.find(each => each.rid === id)
+                  : db.conversations.find(each => each.cid === id);
     // A test may put a resource among the records with nothing of its kind behind it.
     return record ?? { name: `${kindWord(type)} ${id}`, creationTime: 0 };
   }
@@ -163,12 +223,21 @@ export function catalogHandlers(db: MockDb) {
   const conversationOf = (rid: number | undefined) =>
     rid === undefined ? undefined : db.resources.find(each => each.type === "conversation" && each.id === rid);
 
+  const projectOf = (rid: number | undefined) =>
+    rid === undefined ? undefined : db.resources.find(each => each.type === "project" && each.id === rid);
+
+  /** The refusal ./access answers with, if it refused, in the contract's shape. */
+  const asRefusal = (checked: number | undefined | { status: number; message: string }) =>
+    typeof checked === "object" ? refusal(checked.status, checked.message) : undefined;
+
   /** A resource as the contract answers it to a user (Views.fill). */
   function view(resource: MockResource, uid: number) {
     const { name, description, creationTime } = sharedOf(resource);
     const { level, through } = standingOf(db, resource, uid);
     const createdIn = conversationOf(resource.createdIn);
-    const sharedThrough = conversationOf(through);
+    const project = projectOf(resource.project);
+    // The conversation or the project through which the user has it.
+    const sharedThrough = conversationOf(through) ?? projectOf(through);
     return {
       rid: resource.id,
       kind: resource.type,
@@ -179,6 +248,7 @@ export function catalogHandlers(db: MockDb) {
       owner: userRef(resource.ownerUid),
       isPublic: resource.isPublic,
       ...(createdIn && { createdIn: resourceRef(createdIn) }),
+      ...(project && { project: resourceRef(project) }),
       accessLevel: level,
       ...(sharedThrough && { sharedThrough: resourceRef(sharedThrough) }),
     };
@@ -251,6 +321,7 @@ export function catalogHandlers(db: MockDb) {
     const words = (query.get("q") ?? "").trim().toLowerCase();
     const shared = query.get("shared") === "true";
     const createdIn = query.get("createdIn");
+    const project = query.get("project");
     return db.resources
       .filter(resource => {
         const { name, description } = sharedOf(resource);
@@ -259,7 +330,8 @@ export function catalogHandlers(db: MockDb) {
           (kind === undefined || resource.type === kind) &&
           (words === "" || `${name} ${description ?? ""}`.toLowerCase().includes(words)) &&
           (!shared || resource.ownerUid !== user.uid) &&
-          (createdIn === null || resource.createdIn === Number(createdIn))
+          (createdIn === null || resource.createdIn === Number(createdIn)) &&
+          (project === null || resource.project === Number(project))
         );
       })
       .sort((a, b) => sharedOf(b).creationTime - sharedOf(a).creationTime || b.id - a.id);
@@ -345,6 +417,7 @@ export function catalogHandlers(db: MockDb) {
       if (user instanceof Response) return user;
       const query = new URL(request.url).searchParams;
       const workflow = query.get("workflow");
+      const project = query.get("project");
       const lastWritten = (resource: MockResource) => {
         const { lastMessageTime, creationTime } = db.conversations.find(each => each.cid === resource.id)!;
         return lastMessageTime ?? creationTime;
@@ -355,6 +428,7 @@ export function catalogHandlers(db: MockDb) {
           resource =>
             workflow === null || db.conversations.find(each => each.cid === resource.id)?.wid === Number(workflow)
         )
+        .filter(resource => project === null || resource.project === Number(project))
         .sort((a, b) => lastWritten(b) - lastWritten(a) || b.id - a.id);
       return HttpResponse.json(
         page(
@@ -364,11 +438,15 @@ export function catalogHandlers(db: MockDb) {
       );
     }),
 
-    // POST /v1/conversations {modelType, workflow?, name?} -> the conversation, which is the caller's.
+    // POST /v1/conversations {modelType, workflow?, name?} -> the conversation, which is the caller's, in the project
+    // the Texera-Project header names, if it names one.
     http.post("/api/v1/conversations", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const asked = (await request.json()) as { modelType?: string; workflow?: number; name?: string };
+      const project = projectFor(db, user.uid, "conversation", projectNamed(request));
+      const notInProject = asRefusal(project);
+      if (notInProject) return notInProject;
       if (!asked.modelType?.trim()) return refusal(400, "A conversation needs the model it talks to.");
       if (asked.workflow !== undefined) {
         const refused = workflowFor(user, asked.workflow);
@@ -379,6 +457,7 @@ export function catalogHandlers(db: MockDb) {
         name: asked.name?.trim() || undefined,
         modelType: asked.modelType.trim(),
         workflowId: asked.workflow,
+        ...(typeof project === "number" && { project }),
       });
       return HttpResponse.json(conversationView(conversationOf(conversation.cid)!, user.uid));
     }),
@@ -494,7 +573,47 @@ export function catalogHandlers(db: MockDb) {
       });
     }),
 
-    // GET /v1/{kind}/{rid}/access -> {owner, isPublic, entries, follows?, through?}, to whoever may read it.
+    // POST /v1/projects {name, description?} -> the project, which the caller owns, private to them until they share
+    // it (ProjectsResource.createProject).
+    http.post("/api/v1/projects", async ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const asked = (await request.json()) as { name?: string; description?: string } | null;
+      if (!asked) return refusal(400, "Name the project.");
+      const name = named(asked.name ?? "");
+      if (name instanceof Response) return name;
+      const project = addProject(db, {
+        name,
+        description: asked.description?.trim() || undefined,
+        ownerUid: user.uid,
+        creationTime: Date.now(),
+      });
+      return HttpResponse.json(view(projectOf(project.rid)!, user.uid));
+    }),
+
+    // PUT /v1/{kind}/{rid}/project {project} -> the resource, in that project: its owner's to do, who must be able to
+    // write in the project (ResourcesResource.moveToProject).
+    http.put<{ kind: string; rid: string }>("/api/v1/:kind/:rid/project", async ({ request, params }) => {
+      const found = required(request, params, "OWN");
+      if (found instanceof Response) return found;
+      const asked = (await request.json()) as { project?: number } | null;
+      if (asked?.project === undefined) return refusal(400, "Name the project to put it in.");
+      const project = projectFor(db, found.user.uid, found.resource.type, asked.project);
+      const notInProject = asRefusal(project);
+      if (notInProject) return notInProject;
+      found.resource.project = project as number;
+      return HttpResponse.json(view(found.resource, found.user.uid));
+    }),
+
+    // DELETE /v1/{kind}/{rid}/project -> the resource, in no project: its owner's to do.
+    http.delete<{ kind: string; rid: string }>("/api/v1/:kind/:rid/project", ({ request, params }) => {
+      const found = required(request, params, "OWN");
+      if (found instanceof Response) return found;
+      delete found.resource.project;
+      return HttpResponse.json(view(found.resource, found.user.uid));
+    }),
+
+    // GET /v1/{kind}/{rid}/access -> {owner, isPublic, entries, follows?, through?, project?}, to whoever may read it.
     http.get<{ kind: string; rid: string }>("/api/v1/:kind/:rid/access", ({ request, params }) => {
       const found = required(request, params, "READ");
       if (found instanceof Response) return found;
@@ -512,6 +631,8 @@ export function catalogHandlers(db: MockDb) {
           follows: db.resources.filter(each => each.createdIn === resource.id).map(resourceRef),
         }),
         ...(through && { through: resourceRef(through) }),
+        // What is in a project is shared with whoever the project is shared with.
+        ...(projectOf(resource.project) && { project: resourceRef(projectOf(resource.project)!) }),
       });
     }),
 
@@ -560,10 +681,18 @@ export function catalogHandlers(db: MockDb) {
       return HttpResponse.json(view(found.resource, found.user.uid));
     }),
 
-    // DELETE /v1/{kind}/{rid}: a kind that keeps more than its rows is deleted through its own service.
+    // DELETE /v1/{kind}/{rid}: a project is deleted here, and what was in it stays, in no project. A kind that keeps
+    // more than its rows is deleted through its own service.
     http.delete<{ kind: string; rid: string }>("/api/v1/:kind/:rid", ({ request, params }) => {
       const found = required(request, params, "OWN");
       if (found instanceof Response) return found;
+      if (found.resource.type === "project") {
+        const { id } = found.resource;
+        db.resources = db.resources.filter(resource => resource !== found.resource);
+        db.projects = db.projects.filter(project => project.rid !== id);
+        for (const resource of db.resources) if (resource.project === id) delete resource.project;
+        return new HttpResponse(null, { status: 204 });
+      }
       return refusal(
         405,
         `A ${kindWord(found.resource.type)} is deleted through its own service, which removes what it keeps elsewhere.`

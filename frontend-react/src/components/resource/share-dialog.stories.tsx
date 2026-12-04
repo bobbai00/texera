@@ -34,6 +34,7 @@ function withAccess(resource: ResourceRef, access: Partial<ResourceAccess>): Dec
     const queryClient = useQueryClient();
     queryClient.setQueryData(accessQuery(resource).queryKey, {
       owner: "texera",
+      ownerName: "texera",
       isPublic: false,
       people: [],
       ...access,

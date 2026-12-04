@@ -18,14 +18,19 @@
  */
 
 import { ResourceListPage } from "@/components/resource/resource-list-page";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { datasetDeletion } from "../api";
 import { CreateDatasetDialog } from "./create-dataset-dialog";
 
-/** The datasets page: the datasets the user owns or that are shared with them, and the button to create one. */
+/**
+ * The datasets page: the datasets the user owns or that are shared with them, in the project they work in, and the
+ * button to create one there.
+ */
 export function DatasetListPage() {
   return (
     <ResourceListPage
       kind="dataset"
+      project={useWorkingProject()}
       actions={<CreateDatasetDialog />}
       deletion={datasetDeletion}
       emptyDescription="Create a dataset to upload files, keep their versions, and share them."

@@ -18,17 +18,25 @@
  */
 
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { publicSettingsQuery } from "@/components/settings/api";
+import type { SidebarProps } from "@/components/layout/sidebar";
+import { isOn, publicSettingsQuery } from "@/components/settings/api";
 import { ChatList } from "@/features/agent/components/chat-list";
+import { ProjectPicker } from "@/features/project/components/project-picker";
+import { isActive } from "@/lib/session";
 import { navigationFor } from "./navigation";
 import { useSession } from "./use-session";
 
 /**
- * The main navigation of the page being shown, for whoever is signed in, with their chats under "New chat". The route
- * loads the public settings first, which say what areas the navigation has.
+ * The main navigation of the page being shown, for whoever is signed in, with their chats under "New chat", and the
+ * project they work in at its top, for a user whose own work it lists. The route loads the public settings first,
+ * which say what areas the navigation has, and, for a signed-in user, the project they work in.
  */
-export function useMainNavigation() {
+export function useMainNavigation(): Pick<SidebarProps, "navigation" | "projectPicker"> {
   const session = useSession();
   const { data: settings } = useSuspenseQuery(publicSettingsQuery());
-  return navigationFor(session, settings, <ChatList />);
+  const working = session !== null && isActive(session) && isOn(settings, "your_work_enabled");
+  return {
+    navigation: navigationFor(session, settings, <ChatList />),
+    ...(working && { projectPicker: (compact: boolean) => <ProjectPicker compact={compact} /> }),
+  };
 }

@@ -322,7 +322,8 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   def createDataset(
       request: CreateDatasetRequest,
       @Auth user: SessionUser,
-      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null
+      @HeaderParam(Resources.ConversationHeader) conversation: Integer = null,
+      @HeaderParam(Resources.ProjectHeader) project: Integer = null
   ): DashboardDataset = {
 
     withTransaction(context) { ctx =>
@@ -334,7 +335,8 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       ResourceNaming.requireNameAvailable(ctx, Datasets, uid, datasetName, excludingId = None)
 
       // The dataset's resource row and its own row; its owner is not on its access list. A
-      // conversation the caller may not write in is refused here, before anything is made.
+      // conversation or a project the caller may not write in is refused here, before anything
+      // is made.
       val did = failOnDuplicateDatasetName {
         Datasets.create(
           ctx,
@@ -343,7 +345,8 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
           request.datasetDescription,
           request.isDatasetPublic,
           request.isDatasetDownloadable,
-          Option(conversation)
+          Option(conversation),
+          Option(project)
         )
       }
 

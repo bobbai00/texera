@@ -26,6 +26,7 @@ import org.apache.texera.auth.SessionUser
 import org.apache.texera.catalog.api.ResourcesApi
 import org.apache.texera.catalog.model.{
   KindPlural,
+  MoveToProject,
   Resource,
   ResourceKind,
   ResourcePage,
@@ -66,11 +67,20 @@ class ResourcesResource(@Context request: SecurityContext) extends ResourcesApi 
       q: String,
       shared: java.lang.Boolean,
       createdIn: Integer,
+      project: Integer,
       limit: Integer,
       cursor: String,
       conversation: Integer
   ): ResourcePage =
-    page(Option(q), Option(kind).map(KindNames.stored), shared, Option(createdIn), limit, cursor)
+    page(
+      Option(q),
+      Option(kind).map(KindNames.stored),
+      shared,
+      Option(createdIn),
+      Option(project),
+      limit,
+      cursor
+    )
 
   /** The resources of one kind the caller reaches. */
   override def listResources(
@@ -78,11 +88,20 @@ class ResourcesResource(@Context request: SecurityContext) extends ResourcesApi 
       q: String,
       shared: java.lang.Boolean,
       createdIn: Integer,
+      project: Integer,
       limit: Integer,
       cursor: String,
       conversation: Integer
   ): ResourcePage =
-    page(Option(q), Some(KindNames.ofPlural(kind)), shared, Option(createdIn), limit, cursor)
+    page(
+      Option(q),
+      Some(KindNames.ofPlural(kind)),
+      shared,
+      Option(createdIn),
+      Option(project),
+      limit,
+      cursor
+    )
 
   /** One resource, whatever its kind. */
   override def getResource(rid: Integer, conversation: Integer): Resource = {
@@ -136,6 +155,28 @@ class ResourcesResource(@Context request: SecurityContext) extends ResourcesApi 
     Resources.delete(db, rid)
   }
 
+  /**
+    * Puts a resource into a project, out of the one it was in: its owner's to do, who must be
+    * able to write in the project.
+    */
+  override def moveToProject(kind: KindPlural, rid: Integer, asked: MoveToProject): Resource = {
+    val project = Option(asked)
+      .flatMap(a => Option(a.getProject))
+      .getOrElse(throw new BadRequestException("Name the project to put it in."))
+    move(kind, rid, Some(project))
+  }
+
+  /** Takes a resource out of the project it is in: its owner's to do. */
+  override def removeFromProject(kind: KindPlural, rid: Integer): Resource = move(kind, rid, None)
+
+  private def move(kind: KindPlural, rid: Integer, project: Option[Integer]): Resource = {
+    val db = ctx
+    val (resource, _) =
+      ResourcesResource.require(db, KindNames.ofPlural(kind), rid, user, AccessLevel.Own)
+    Resources.move(db, resource, project, user.getUid)
+    Views.resource(db, Catalog.require(db, rid, user.getUid, AccessLevel.Read))
+  }
+
   /** The versions of a resource, newest first. A kind without versions has none. */
   override def listVersions(kind: KindPlural, rid: Integer, conversation: Integer): VersionPage = {
     val db = ctx
@@ -181,32 +222,48 @@ class ResourcesResource(@Context request: SecurityContext) extends ResourcesApi 
       kind: Option[ResourceKindEnum],
       shared: java.lang.Boolean,
       createdIn: Option[Integer],
+      project: Option[Integer],
       limit: Integer,
       cursor: String
-  ): ResourcePage = {
-    val db = ctx
-    val size = Catalog.pageSize(Option(limit).map(_.intValue).getOrElse(0))
-    val offset = Views.offsetOf(cursor)
-    val rows = Catalog.search(
-      db,
-      user.getUid,
-      words,
-      kind,
-      Option(shared).exists(_.booleanValue),
-      createdIn,
-      size,
-      offset
-    )
-    new ResourcePage()
-      .items(Views.resources(db, rows).asJava)
-      .nextCursor(Views.nextCursor(offset, size, rows.size))
-  }
+  ): ResourcePage =
+    ResourcesResource.page(ctx, user, words, kind, shared, createdIn, project, limit, cursor)
 }
 
 object ResourcesResource {
 
   /** The kinds that are rows of the database and nothing else, which the catalog deletes itself. */
-  val deletedHere: Set[ResourceKindEnum] = Set(ResourceKindEnum.CONVERSATION)
+  val deletedHere: Set[ResourceKindEnum] =
+    Set(ResourceKindEnum.CONVERSATION, ResourceKindEnum.PROJECT)
+
+  /** One page of the resources `user` reaches that match, newest first. */
+  def page(
+      ctx: DSLContext,
+      user: SessionUser,
+      words: Option[String],
+      kind: Option[ResourceKindEnum],
+      shared: java.lang.Boolean,
+      createdIn: Option[Integer],
+      project: Option[Integer],
+      limit: Integer,
+      cursor: String
+  ): ResourcePage = {
+    val size = Catalog.pageSize(Option(limit).map(_.intValue).getOrElse(0))
+    val offset = Views.offsetOf(cursor)
+    val rows = Catalog.search(
+      ctx,
+      user.getUid,
+      words,
+      kind,
+      Option(shared).exists(_.booleanValue),
+      createdIn,
+      project,
+      size,
+      offset
+    )
+    new ResourcePage()
+      .items(Views.resources(ctx, rows).asJava)
+      .nextCursor(Views.nextCursor(offset, size, rows.size))
+  }
 
   /**
     * The resource `rid` when it is of `kind` and the caller has `level` on it.

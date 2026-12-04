@@ -67,7 +67,11 @@ const finds = (resources: ResourceReference[], words: string): AnswerStep[] => [
   { content: words },
 ];
 
-function open(
+/**
+ * Opens the panel beside a new workflow, once the page knows the project the user works in, as the page's route has
+ * it before the page shows.
+ */
+async function open(
   user: TestUser = admin,
   onUnit?: (unit: number) => void,
   attach?: (file: File) => Promise<ResourceReference>,
@@ -95,18 +99,29 @@ function open(
     </FloatingArea>,
     { session: sessionFor(user) }
   );
+  await screen.findByRole("region", { name: "Agent" });
   return { ...view, wid, panel: () => screen.getByRole("region", { name: "Agent" }) };
 }
 
 const box = () => screen.getByRole("textbox", { name: "Message the agent" });
 
+/** The operator "Calculate densities" of a workflow, as a message is about it. */
+const densitiesIn = (workflowId: number): OperatorReference => ({
+  kind: "operator",
+  workflowId,
+  operatorId: "op6",
+  name: "Calculate densities",
+  operatorType: "PythonUDFV2",
+});
+
 /**
  * The panel as the editor's page has it: the page keeps the operator the user asks about, which goes with the next
  * message, and is told which operator to show when a message's is clicked. `ask` asks about an operator, as the
- * canvas's menu does.
+ * canvas's menu does. `before` is given the workflow before the panel opens, to start a chat about it.
  */
-function openAsking(onShowOperator = vi.fn()) {
+async function openAsking(onShowOperator = vi.fn(), before?: (workflowId: number) => void) {
   const { wid } = addWorkflow(db, { name: "Densities", content: workflowContent([]) });
+  before?.(wid);
   let ask: (operator: OperatorReference) => void = () => {};
   function Page() {
     const [about, setAbout] = useState<OperatorReference>();
@@ -129,19 +144,14 @@ function openAsking(onShowOperator = vi.fn()) {
     </FloatingArea>,
     { session: sessionFor(admin) }
   );
-  const densities = (workflowId = wid): OperatorReference => ({
-    kind: "operator",
-    workflowId,
-    operatorId: "op6",
-    name: "Calculate densities",
-    operatorType: "PythonUDFV2",
-  });
+  await screen.findByRole("region", { name: "Agent" });
+  const densities = (workflowId = wid) => densitiesIn(workflowId);
   return { ...view, wid, densities, ask: (operator: OperatorReference) => act(() => ask(operator)) };
 }
 
-/** Shows the panel of a workflow that is there already, to one of its people. */
-function openPanel(workflowId: number, user: TestUser) {
-  return renderWithProviders(
+/** Shows the panel of a workflow that is there already, to one of its people, once the page knows their project. */
+async function openPanel(workflowId: number, user: TestUser) {
+  const view = renderWithProviders(
     <FloatingArea
       className="h-200 w-300"
       panels={
@@ -154,6 +164,8 @@ function openPanel(workflowId: number, user: TestUser) {
     </FloatingArea>,
     { session: sessionFor(user) }
   );
+  await screen.findByRole("region", { name: "Agent" });
+  return view;
 }
 
 /** Says something in a chat as someone would from a browser of their own, over a socket of theirs, which it returns. */
@@ -181,7 +193,7 @@ const said = (by: TestUser, content: string, id = "s1"): ChatStep => ({
 
 describe("AgentPanel", () => {
   it("starts a chat with the first message, in the model that is chosen, and shows the agent's answer", async () => {
-    const { user, wid } = open();
+    const { user, wid } = await open();
     expect(await screen.findByText("Ask the agent about this workflow")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("claude-sonnet-5.5"));
 
@@ -212,7 +224,7 @@ describe("AgentPanel", () => {
         return HttpResponse.json({ data: [{ id: "slow-model" }] });
       })
     );
-    const first = open();
+    const first = await open();
     await first.user.type(box(), "Quick question{Enter}");
 
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Quick question");
@@ -230,7 +242,7 @@ describe("AgentPanel", () => {
     });
     // The catalog takes its time, and then answers as it does.
     server.use(http.get("/api/v1/conversations", () => delay(150).then(() => undefined)));
-    const second = openPanel(wid, admin);
+    const second = await openPanel(wid, admin);
     await second.user.type(box(), "Following up{Enter}");
 
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Following up");
@@ -247,7 +259,7 @@ describe("AgentPanel", () => {
       grants: [{ uid: admin.uid, privilege: "READ" }],
     });
     server.use(http.get("/api/v1/conversations", () => delay(150).then(() => undefined)));
-    const { user } = openPanel(wid, admin);
+    const { user } = await openPanel(wid, admin);
 
     await user.type(box(), "My own question{Enter}");
 
@@ -265,7 +277,7 @@ describe("AgentPanel", () => {
       asked.push(references);
       return finds([onset, cohort], "Onset-risk fits the Screening-cohort.");
     };
-    const { user } = open();
+    const { user } = await open();
 
     await user.type(box(), "Which model fits which data?{Enter}");
     const card = await screen.findByRole("article", { name: "Model Onset-risk" });
@@ -313,7 +325,7 @@ describe("AgentPanel", () => {
           brought = resolve;
         })
     );
-    const { user } = open(admin, undefined, attach);
+    const { user } = await open(admin, undefined, attach);
     const file = new File(["a,b\n1,2\n"], "cohort.csv", { type: "text/csv" });
 
     await user.upload(screen.getByLabelText("File to attach"), file);
@@ -344,7 +356,7 @@ describe("AgentPanel", () => {
       return [{ content: "Both sides together have 12.4 cells per cubic millimetre." }];
     };
     const onShowOperator = vi.fn();
-    const { user, ask, densities } = openAsking(onShowOperator);
+    const { user, ask, densities } = await openAsking(onShowOperator);
     await screen.findByRole("region", { name: "Agent" });
 
     ask(densities());
@@ -377,7 +389,7 @@ describe("AgentPanel", () => {
       asked.push(references);
       return [{ content: "Done." }];
     };
-    const { user, ask, densities } = openAsking();
+    const { user, ask, densities } = await openAsking();
     await screen.findByRole("region", { name: "Agent" });
     ask(densities());
 
@@ -389,7 +401,7 @@ describe("AgentPanel", () => {
   });
 
   it("asks about one operator at a time: another one asked about takes its place in the box", async () => {
-    const { ask, densities } = openAsking();
+    const { ask, densities } = await openAsking();
     await screen.findByRole("region", { name: "Agent" });
 
     ask(densities());
@@ -407,13 +419,13 @@ describe("AgentPanel", () => {
 
   it("shows on the canvas only an operator of this workflow that a message is about", async () => {
     const onShowOperator = vi.fn();
-    const { user, wid, densities } = openAsking(onShowOperator);
-    const chat = addChat(db, { workflowId: wid, by: admin });
-    chat.steps = [
-      { ...said(admin, "Why so few?", "s1"), references: [densities(wid + 100)] },
-      { ...said(admin, "And here?", "s2"), references: [densities(wid)] },
-    ];
-    await screen.findByRole("region", { name: "Agent" });
+    const { user } = await openAsking(onShowOperator, wid => {
+      const chat = addChat(db, { workflowId: wid, by: admin });
+      chat.steps = [
+        { ...said(admin, "Why so few?", "s1"), references: [densitiesIn(wid + 100)] },
+        { ...said(admin, "And here?", "s2"), references: [densitiesIn(wid)] },
+      ];
+    });
 
     const [elsewhere, here] = await screen.findAllByRole("button", { name: "About: Calculate densities" });
     await user.click(elsewhere);
@@ -449,7 +461,7 @@ describe("AgentPanel", () => {
       },
       { content: "I added brainglobe-utils." },
     ];
-    const { user } = open();
+    const { user } = await open();
 
     await user.type(await screen.findByRole("textbox", { name: "Message the agent" }), "Use brainglobe-utils{Enter}");
 
@@ -465,7 +477,7 @@ describe("AgentPanel", () => {
   });
 
   it("offers no file to bring where the page gives it no way to keep one", async () => {
-    open();
+    await open();
 
     expect(await screen.findByRole("textbox", { name: "Message the agent" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Attach a file" })).not.toBeInTheDocument();
@@ -473,7 +485,7 @@ describe("AgentPanel", () => {
 
   it("folds what the agent did into one line once it has answered, which opens again", async () => {
     db.agent.answer = () => finds([onset], "One model.");
-    const { user } = open();
+    const { user } = await open();
 
     await user.type(box(), "What models are there?{Enter}");
 
@@ -509,7 +521,7 @@ describe("AgentPanel", () => {
     // The question comes a moment after the message is shown, so that what each brings into view can be told apart.
     db.agent.stepMs = 100;
     const shown = vi.spyOn(Element.prototype, "scrollIntoView");
-    const { user } = open();
+    const { user } = await open();
 
     await user.type(box(), "Build it{Enter}");
     await screen.findByRole("region", { name: "You said" });
@@ -555,7 +567,7 @@ describe("AgentPanel", () => {
         { id: "s2", messageId: "m1", role: "agent", content: "The onset-risk model.", timestamp: 2, isEnd: true },
       ],
     });
-    const { user } = openPanel(wid, reader);
+    const { user } = await openPanel(wid, reader);
 
     expect(await screen.findByRole("region", { name: `${admin.name} said` })).toHaveTextContent("Which model fits?");
     expect(screen.getByText("The onset-risk model.")).toBeVisible();
@@ -577,7 +589,7 @@ describe("AgentPanel", () => {
       grants: [{ uid: reader.uid, privilege: "WRITE" }],
     });
     const theirs = addChat(db, { workflowId: wid, by: admin, title: "Mine", steps: [said(admin, "Only for me")] });
-    const { user } = openPanel(wid, reader);
+    const { user } = await openPanel(wid, reader);
 
     expect(await screen.findByText("Ask the agent about this workflow")).toBeVisible();
     expect(screen.queryByText("Only for me")).not.toBeInTheDocument();
@@ -619,7 +631,7 @@ describe("AgentPanel", () => {
         },
       ],
     });
-    openPanel(wid, reader);
+    await openPanel(wid, reader);
 
     expect(await screen.findByRole("region", { name: `${admin.name} said` })).toHaveTextContent("Which model fits?");
     expect(box()).toBeDisabled();
@@ -653,7 +665,7 @@ describe("AgentPanel", () => {
       steps: [said(admin, "Which model fits?")],
     });
     const shares = db.resources.find(each => each.id === chat.id)!;
-    const { user, queryClient } = openPanel(wid, reader);
+    const { user, queryClient } = await openPanel(wid, reader);
     await screen.findByRole("region", { name: `${admin.name} said` });
     expect(box()).toBeDisabled();
 
@@ -682,7 +694,7 @@ describe("AgentPanel", () => {
   it("shows an answer that stopped without an end as cut off, with why, and takes the next message", async () => {
     db.agent.answer = () => finds([onset], "One model.");
     db.agent.stopsWith = "Someone else wrote in this chat while the agent was answering, so the answer stops here.";
-    const { user } = open();
+    const { user } = await open();
 
     await user.type(box(), "What models are there?{Enter}");
 
@@ -705,7 +717,7 @@ describe("AgentPanel", () => {
   it("says that the service cannot open the chat while it cannot, and opens it once it can", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
     db.agent.catalogDown = true;
-    open(admin, undefined, undefined, wid => {
+    await open(admin, undefined, undefined, wid => {
       return addChat(db, { workflowId: wid, by: admin, title: "Earlier", steps: [said(admin, "From before")] }).id;
     });
 
@@ -723,7 +735,7 @@ describe("AgentPanel", () => {
   });
 
   it("shares the chat from the panel, by the dialog every resource is shared with", async () => {
-    const { user } = open();
+    const { user } = await open();
     await user.type(box(), "What is in this workflow?{Enter}");
     await screen.findByRole("region", { name: "Texera Agent answered" });
 
@@ -742,7 +754,7 @@ describe("AgentPanel", () => {
 
   it("opens the chat the page was opened with, as one that moved here from the start page, before the newest", async () => {
     let moved = 0;
-    open(admin, undefined, undefined, wid => {
+    await open(admin, undefined, undefined, wid => {
       moved = addChat(db, {
         workflowId: wid,
         by: admin,
@@ -764,7 +776,7 @@ describe("AgentPanel", () => {
   });
 
   it("opens the chat written in last where the page was opened with none, and another when it is chosen", async () => {
-    const { user } = open(admin, undefined, undefined, wid => {
+    const { user } = await open(admin, undefined, undefined, wid => {
       addChat(db, {
         workflowId: wid,
         by: admin,
@@ -785,7 +797,7 @@ describe("AgentPanel", () => {
 
   it("opens the workflow's own chat in place of another workflow's that the page was opened with", async () => {
     const { wid: elsewhere } = addWorkflow(db, { name: "Elsewhere", content: workflowContent([]) });
-    open(admin, undefined, undefined, wid => {
+    await open(admin, undefined, undefined, wid => {
       addChat(db, { workflowId: wid, by: admin, title: "This one's", steps: [said(admin, "Hello here", "s2")] });
       return addChat(db, { workflowId: elsewhere, by: admin, title: "Elsewhere's" }).id;
     });
@@ -797,7 +809,7 @@ describe("AgentPanel", () => {
     // Each step takes long enough to be seen before the next.
     db.agent.stepMs = 300;
     db.agent.answer = () => finds([onset], "One model.");
-    const { user } = open();
+    const { user } = await open();
 
     await user.type(box(), "What models are there?{Enter}");
 
@@ -818,7 +830,7 @@ describe("AgentPanel", () => {
   });
 
   it("is maximized over the canvas to read the chat at length, and restored beside it as it was left", async () => {
-    const { user } = open();
+    const { user } = await open();
     await user.type(box(), "Half a thought");
 
     await user.click(screen.getByRole("button", { name: "Maximize Agent" }));
@@ -842,7 +854,7 @@ describe("AgentPanel", () => {
   it("lets the answer be stopped while the agent works, and says whose message it is answering", async () => {
     db.agent.stepMs = 150;
     db.agent.answer = () => [{ content: "One" }, { content: "Two" }, { content: "Three" }];
-    const { user } = open();
+    const { user } = await open();
 
     await user.type(box(), "Count{Enter}");
     const stop = await screen.findByRole("button", { name: "Stop the agent" });
@@ -856,7 +868,7 @@ describe("AgentPanel", () => {
   it("tells the page the computing unit the agent chose, and starts a new chat when asked", async () => {
     db.agent.choosesUnit = 4;
     const onUnit = vi.fn();
-    const { user } = open(admin, onUnit);
+    const { user } = await open(admin, onUnit);
 
     await user.type(box(), "Run it{Enter}");
     await waitFor(() => expect(onUnit).toHaveBeenCalledWith(4));

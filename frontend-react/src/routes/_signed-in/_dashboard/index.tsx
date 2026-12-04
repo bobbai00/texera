@@ -21,6 +21,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
 import { useSession } from "@/app/use-session";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { StartChat } from "@/features/agent/components/start-chat";
 
 // Where the app opens: a chat with the agent. A chat that was started is named in the address by its id, ?chat=57, so
@@ -38,6 +39,7 @@ function StartPage() {
   const { chat } = Route.useSearch();
   const navigate = Route.useNavigate();
   const session = useSession();
+  const working = useWorkingProject();
   const started = useCallback((chatId: number) => void navigate({ search: { chat: chatId } }), [navigate]);
   // Once the agent starts the workflow the chat builds, the page becomes that workflow's editor, and the chat moves
   // into its Agent panel: the browser moves it from here to there.
@@ -60,7 +62,7 @@ function StartPage() {
       userName={session.name}
       onStarted={started}
       onWorkflow={moved}
-      attach={attachToChat}
+      attach={file => attachToChat(file, working?.id)}
     />
   );
 }

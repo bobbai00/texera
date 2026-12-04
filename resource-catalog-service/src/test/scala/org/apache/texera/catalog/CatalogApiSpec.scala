@@ -72,6 +72,7 @@ class CatalogApiSpec
     .addProvider(classOf[AccessResource])
     .addProvider(classOf[UsersResource])
     .addProvider(classOf[ConversationsResource])
+    .addProvider(classOf[ProjectsResource])
     .build()
 
   private def newUser(name: String): User = {
@@ -140,13 +141,19 @@ class CatalogApiSpec
       .asInt()
 
   /** A workflow as its own service makes one: the shared row, and its own row with the same id. */
-  private def newWorkflow(owner: User, name: String, createdIn: Option[Int] = None): Int = {
+  private def newWorkflow(
+      owner: User,
+      name: String,
+      createdIn: Option[Int] = None,
+      project: Option[Int] = None
+  ): Int = {
     val wid = Resources.create(
       ctx,
       ResourceKindEnum.WORKFLOW,
       name,
       owner.getUid,
-      createdIn = createdIn.map(Integer.valueOf)
+      createdIn = createdIn.map(Integer.valueOf),
+      project = project.map(Integer.valueOf)
     )
     ctx
       .insertInto(WORKFLOW)
@@ -420,5 +427,80 @@ class CatalogApiSpec
     hers.get("created").size() shouldBe 1
     hers.get("read").size() shouldBe 0
     as(alice, s"/v1/resources/$dataset").get().getStatus shouldBe 404
+  }
+  "A project" should "share what is in it with its members, and leave it to its owners when deleted" in {
+    val lab = ok(
+      as(bob, "/v1/projects")
+        .post(json("""{"name":"Brain imaging lab","description":"The lab's shared work"}"""))
+    )
+    lab.get("kind").asText() shouldBe "project"
+    lab.get("accessLevel").asText() shouldBe "OWN"
+    lab.get("isPublic").asBoolean() shouldBe false
+    val pid = lab.get("rid").asInt()
+    rids(ok(as(bob, "/v1/projects").get())) shouldBe Set(pid)
+    // A project is shared with named people only.
+    as(bob, s"/v1/projects/$pid")
+      .method("PATCH", json("""{"isPublic":true}"""))
+      .getStatus shouldBe 400
+
+    // A chat made in the lab is in it, and so is what the chat makes.
+    val inLab = "Texera-Project" -> pid.toString
+    val chat = ok(
+      as(bob, "/v1/conversations", inLab).post(json("""{"modelType":"claude-haiku-5.5"}"""))
+    )
+    chat.get("project").get("rid").asInt() shouldBe pid
+    val cid = chat.get("rid").asInt()
+    val workflow = newWorkflow(bob, "Spots by brain region", createdIn = Some(cid))
+    val outside = newWorkflow(bob, "Bob's own")
+
+    // Alice reaches none of it until Bob shares the lab with her.
+    rids(ok(as(alice, "/v1/projects").get())) shouldBe empty
+    rids(ok(as(alice, s"/v1/resources?project=$pid").get())) shouldBe empty
+    ok(as(bob, s"/v1/projects/$pid/access/${alice.getUid}").put(json("""{"privilege":"READ"}""")))
+    rids(ok(as(alice, "/v1/projects").get())) shouldBe Set(pid)
+    rids(ok(as(alice, s"/v1/resources?project=$pid").get())) shouldBe Set(cid, workflow)
+    rids(ok(as(alice, s"/v1/workflows?project=$pid").get())) shouldBe Set(workflow)
+    rids(ok(as(alice, s"/v1/conversations?project=$pid").get())) shouldBe Set(cid)
+    rids(ok(as(alice, "/v1/workflows").get())) shouldBe Set(workflow)
+    val seen = ok(as(alice, s"/v1/workflows/$workflow").get())
+    seen.get("accessLevel").asText() shouldBe "READ"
+    seen.get("project").get("name").asText() shouldBe "Brain imaging lab"
+    seen.get("sharedThrough").get("rid").asInt() shouldBe pid
+    ok(as(alice, s"/v1/workflows/$workflow/access").get())
+      .get("project")
+      .get("rid")
+      .asInt() shouldBe
+      pid
+    as(alice, s"/v1/resources/$outside").get().getStatus shouldBe 404
+
+    // Making something in the lab needs write on it.
+    as(alice, "/v1/conversations", inLab)
+      .post(json("""{"modelType":"claude-haiku-5.5"}"""))
+      .getStatus shouldBe 403
+    ok(as(bob, s"/v1/projects/$pid/access/${alice.getUid}").put(json("""{"privilege":"WRITE"}""")))
+    ok(
+      as(alice, "/v1/conversations", inLab).post(json("""{"modelType":"claude-haiku-5.5"}"""))
+    ).get("project").get("rid").asInt() shouldBe pid
+
+    // Only its owner moves a resource, in or out.
+    val hers = newWorkflow(alice, "Cell counts")
+    ok(as(alice, s"/v1/workflows/$hers/project").put(json(s"""{"project":$pid}""")))
+      .get("project")
+      .get("rid")
+      .asInt() shouldBe pid
+    ok(as(bob, s"/v1/workflows/$hers").get()).get("accessLevel").asText() shouldBe "WRITE"
+    as(bob, s"/v1/workflows/$hers/project").delete().getStatus shouldBe 403
+    ok(as(alice, s"/v1/workflows/$hers/project").delete()).has("project") shouldBe false
+    as(bob, s"/v1/resources/$hers").get().getStatus shouldBe 404
+    as(bob, s"/v1/workflows/$outside/project")
+      .put(json(s"""{"project":$outside}"""))
+      .getStatus shouldBe
+      400
+
+    // Deleting the lab leaves what was in it with its owners, in no project.
+    as(alice, s"/v1/projects/$pid").delete().getStatus shouldBe 403
+    as(bob, s"/v1/projects/$pid").delete().getStatus shouldBe 204
+    ok(as(bob, s"/v1/workflows/$workflow").get()).has("project") shouldBe false
+    as(alice, s"/v1/resources/$workflow").get().getStatus shouldBe 404
   }
 }

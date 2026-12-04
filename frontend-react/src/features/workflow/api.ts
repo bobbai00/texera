@@ -24,7 +24,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { provenanceOf, resourceKey } from "@/components/resource/api";
 import { api } from "@/lib/api-client";
-import type { Resource, ResourceDeletion } from "@/lib/resource";
+import { inProject, type Resource, type ResourceDeletion } from "@/lib/resource";
 import { type CompilationAnswer, type Compilation, readCompilation } from "@/lib/workflow/compilation";
 import { emptyContent, parseContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
@@ -32,10 +32,12 @@ import type { LogicalPlan } from "@/lib/workflow/plan";
 import { historyOf, type VersionRecord, type WorkflowHistory } from "@/lib/workflow/versions";
 
 /**
- * A workflow as its editor opens it, with the chat that made it, if one did, and the chat through which it reached
- * the user, if that is how it did.
+ * A workflow as its editor opens it, with what the catalog says of it: the chat that made it, if one did, the project it
+ * is in, the chat or the project through which it reached the user, if that is how it did, and what the user may do
+ * with it, which tells its owner from the others. Each is absent where the catalog cannot say.
  */
-export interface Workflow extends Pick<Resource, "createdIn" | "sharedThrough"> {
+export interface Workflow
+  extends Pick<Resource, "createdIn" | "project" | "sharedThrough">, Partial<Pick<Resource, "access">> {
   id: number;
   name: string;
   description: string;
@@ -81,11 +83,18 @@ export function saveWorkflow({
   });
 }
 
-/** Creates a workflow owned by the signed-in user, empty or with what is given, and returns its id. */
-export async function createWorkflow(name: string, content: WorkflowContent = emptyContent): Promise<number> {
+/**
+ * Creates a workflow owned by the signed-in user, empty or with what is given, in a project or in none, and returns
+ * its id.
+ */
+export async function createWorkflow(
+  name: string,
+  { content = emptyContent, project }: { content?: WorkflowContent; project?: number } = {}
+): Promise<number> {
   const created = await api<{ workflow: { wid: number } }>("/workflow/create", {
     method: "POST",
     json: { name, content: JSON.stringify(content) },
+    headers: inProject(project),
   });
   return created.workflow.wid;
 }

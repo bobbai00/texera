@@ -50,11 +50,37 @@ export const reader = {
   password: process.env.E2E_READER_PASSWORD ?? "e2e-reader-password",
 };
 
+/**
+ * Two people who work in a project together, the accounts of e2e/project/projects.spec.ts alone: the project a person
+ * works in is their own setting, which every page of theirs follows, so no other test may sign in as them.
+ * global-setup.ts registers both. On a deployment others can reach, E2E_PROJECT_PASSWORD gives them a password that is
+ * not in this file.
+ */
+export const projectOwner = {
+  username: "e2e-project-owner",
+  email: "e2e-project-owner@example.com",
+  password: process.env.E2E_PROJECT_PASSWORD ?? "e2e-project-password",
+};
+export const projectMember = {
+  username: "e2e-project-member",
+  email: "e2e-project-member@example.com",
+  password: process.env.E2E_PROJECT_PASSWORD ?? "e2e-project-password",
+};
+
 export interface Dataset {
   did: number;
   name: string;
   ownerEmail: string;
 }
+
+/** A project, as a test needs to know it. */
+export interface Project {
+  rid: number;
+  name: string;
+}
+
+/** The kinds of resource whose catalog records the tests read, as the catalog's paths name them. */
+export type CatalogKind = "workflows" | "datasets" | "conversations" | "projects";
 
 export type Privilege = "READ" | "WRITE";
 
@@ -155,7 +181,9 @@ export class Backend {
 
   static async signIn(request: APIRequest, user: Credentials): Promise<Backend> {
     const anonymous = await request.newContext({ baseURL: gateway, failOnStatusCode: true });
-    const response = await anonymous.post("/api/auth/login", { data: user });
+    // Only these two: the sign-in takes nothing else, such as the email an account of the tests has too.
+    const { username, password } = user;
+    const response = await anonymous.post("/api/auth/login", { data: { username, password } });
     const { accessToken } = (await response.json()) as { accessToken: string };
     await anonymous.dispose();
     const api = await request.newContext({
@@ -214,8 +242,11 @@ export class Backend {
     return `${testDatasetPrefix}${task}-${crypto.randomUUID().slice(0, 8)}`;
   }
 
-  /** Creates a workflow with nothing on its canvas. */
-  async createWorkflow(name: string): Promise<Workflow> {
+  /**
+   * Creates a workflow with nothing on its canvas: in a project, as a page does while the user works in one, or for a
+   * chat, as its agent does. It goes into no project otherwise.
+   */
+  async createWorkflow(name: string, { project, chat }: { project?: number; chat?: number } = {}): Promise<Workflow> {
     const content = {
       operators: [],
       operatorPositions: {},
@@ -223,7 +254,14 @@ export class Backend {
       commentBoxes: [],
       settings: { dataTransferBatchSize: 400 },
     };
-    const response = await this.api.post("/api/workflow/create", { data: { name, content: JSON.stringify(content) } });
+    const headers = {
+      ...(project !== undefined && { "Texera-Project": String(project) }),
+      ...(chat !== undefined && { "Texera-Conversation": String(chat) }),
+    };
+    const response = await this.api.post("/api/workflow/create", {
+      data: { name, content: JSON.stringify(content) },
+      headers,
+    });
     const { workflow } = (await response.json()) as { workflow: Workflow };
     return { wid: workflow.wid, name: workflow.name };
   }
@@ -261,6 +299,36 @@ export class Backend {
   async access(kind: "workflows" | "conversations", rid: number): Promise<ResourceAccess> {
     const response = await this.api.get(`/api/v1/${kind}/${rid}/access`);
     return (await response.json()) as ResourceAccess;
+  }
+
+  /** A project name that no other test uses, e2e-<task>-<random>. */
+  projectName(task: string): string {
+    return `${testDatasetPrefix}${task}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+
+  /** The project a resource is in, as the catalog says it to this user: its rid, or undefined for none. */
+  async projectOf(kind: CatalogKind, rid: number): Promise<number | undefined> {
+    const response = await this.api.get(`/api/v1/${kind}/${rid}`);
+    return ((await response.json()) as { project?: { rid: number } }).project?.rid;
+  }
+
+  /** Has this user work in no project from now on, as "All" at the top of the navigation does. */
+  async workInNoProject(): Promise<void> {
+    await this.api.delete("/api/user/config/working_project", { failOnStatusCode: false });
+  }
+
+  /** Deletes a project of this user's. What is in it stays, in no project. */
+  async deleteProject(rid: number): Promise<void> {
+    await this.api.delete(`/api/v1/projects/${rid}`, { failOnStatusCode: false });
+  }
+
+  /** Deletes every project of this user's that a test made, as its name tells. */
+  async deleteTestProjects(): Promise<void> {
+    const response = await this.api.get("/api/v1/projects", { params: { limit: 100 } });
+    const { items } = (await response.json()) as { items: { rid: number; name: string; accessLevel: string }[] };
+    for (const { rid, name, accessLevel } of items) {
+      if (accessLevel === "OWN" && name.startsWith(testDatasetPrefix)) await this.deleteProject(rid);
+    }
   }
 
   /** Deletes one workflow of this user's: what a test does when others of the user's tests may be going on. */

@@ -111,7 +111,7 @@ CREATE TYPE output_mode_enum AS ENUM ('SET_SNAPSHOT', 'SET_DELTA', 'SINGLE_SNAPS
 DROP TYPE IF EXISTS resource_kind_enum CASCADE;
 CREATE TYPE resource_kind_enum AS ENUM
     ('WORKFLOW', 'DATASET', 'MODEL', 'COMPUTING_UNIT', 'WAREHOUSE', 'ENVIRONMENT', 'EXECUTION', 'CONVERSATION',
-     'EXTERNAL_RESOURCE');
+     'EXTERNAL_RESOURCE', 'PROJECT');
 -- Where an external resource is kept.
 DROP TYPE IF EXISTS external_provider_enum CASCADE;
 CREATE TYPE external_provider_enum AS ENUM ('GITHUB');
@@ -164,6 +164,9 @@ CREATE INDEX idx_user_email_lower ON "user" (lower(email));
 --   created_in the conversation that made it (the creates relationship); NULL when a person
 --              made it by hand. Whoever the conversation is shared with has the same level
 --              on the resource, up to WRITE (see ResourceAccess).
+--   project    the project it is in, a resource of the kind PROJECT; NULL when it is in none.
+--              Whoever the project is shared with has the same level on the resource, up to
+--              WRITE (see ResourceAccess). Deleting the project leaves what was in it in none.
 CREATE TABLE IF NOT EXISTS resource
 (
     rid           SERIAL PRIMARY KEY,
@@ -175,9 +178,11 @@ CREATE TABLE IF NOT EXISTS resource
     owner_uid     INT NOT NULL,
     is_public     BOOLEAN NOT NULL DEFAULT false,
     created_in    INT,
+    project       INT,
     FOREIGN KEY (created_by) REFERENCES "user"(uid) ON DELETE SET NULL,
     FOREIGN KEY (owner_uid) REFERENCES "user"(uid) ON DELETE CASCADE,
-    FOREIGN KEY (created_in) REFERENCES resource(rid) ON DELETE SET NULL
+    FOREIGN KEY (created_in) REFERENCES resource(rid) ON DELETE SET NULL,
+    FOREIGN KEY (project) REFERENCES resource(rid) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_resource_owner_kind ON resource (owner_uid, kind);
@@ -186,6 +191,7 @@ CREATE INDEX idx_resource_owner_kind ON resource (owner_uid, kind);
 CREATE UNIQUE INDEX uq_resource_dataset_owner_name ON resource (owner_uid, name) WHERE kind = 'DATASET';
 CREATE UNIQUE INDEX uq_resource_model_owner_name ON resource (owner_uid, name) WHERE kind = 'MODEL';
 CREATE INDEX idx_resource_created_in ON resource (created_in) WHERE created_in IS NOT NULL;
+CREATE INDEX idx_resource_project ON resource (project) WHERE project IS NOT NULL;
 
 -- resource_access
 -- The access relationship: who a resource is shared with, at READ or WRITE. The owner has no

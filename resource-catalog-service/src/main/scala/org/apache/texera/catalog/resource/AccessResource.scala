@@ -87,6 +87,13 @@ class AccessResource(@Context request: SecurityContext) extends AccessApi {
           .map(Views.resourceRef)
           .orNull
       )
+      // What is in a project is shared with whoever the project is shared with.
+      .project(
+        Option(resource.getProject)
+          .flatMap(pid => Catalog.resources(db, Seq(pid)).get(pid))
+          .map(Views.resourceRef)
+          .orNull
+      )
   }
 
   /** Shares the resource with a user at READ or WRITE, or changes what they have. */

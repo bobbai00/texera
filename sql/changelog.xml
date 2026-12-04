@@ -198,6 +198,11 @@
         <sqlFile path="sql/updates/57.sql"/>
     </changeSet>
 
+    <!-- Projects: a resource kind whose members reach what is in it, and the project each resource is in -->
+    <changeSet id="58" author="bobbai00">
+        <sqlFile path="sql/updates/58.sql"/>
+    </changeSet>
+
     <!-- example changeSet
     <changeSet id="1" author="author">
         <sqlFile path="sql/updates/1.sql"/>

@@ -24,6 +24,7 @@ import { attachToChat } from "@/app/attach-to-chat";
 import { useMainNavigation } from "@/app/use-main-navigation";
 import { useSession } from "@/app/use-session";
 import { FullPageShell } from "@/components/layout/shell";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { publicSettingsQuery } from "@/components/settings/api";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
 import { agentName, type OperatorReference } from "@/features/agent/protocol";
@@ -76,6 +77,7 @@ function WorkflowRoute() {
   const navigate = Route.useNavigate();
   const session = useSession();
   const navigation = useMainNavigation();
+  const working = useWorkingProject();
   const { data: workflow } = useSuspenseQuery(workflowQuery(workflowId));
   const { data: metadata } = useSuspenseQuery(operatorMetadataQuery());
   // The page is three features side by side: editing the workflow, executing it, and the chat with the agent, which
@@ -104,7 +106,7 @@ function WorkflowRoute() {
   return (
     <FullPageShell
       user={session}
-      navigation={navigation}>
+      {...navigation}>
       <WorkflowEditor
         workflow={workflow}
         metadata={metadata}
@@ -127,6 +129,7 @@ function WorkflowRoute() {
           />
         }
         onCopied={id => void navigate({ to: "/workflows/$workflowId", params: { workflowId: id }, search: {} })}
+        project={working?.id}
         onSelect={setSelectedIds}
         onAskAgent={operator => setAbout({ kind: "operator", workflowId, ...operator })}
         show={shownOperator}
@@ -149,7 +152,7 @@ function WorkflowRoute() {
             onUnit={unitId => {
               if (execution.units.some(unit => unit.id === unitId)) execution.chooseUnit(unitId);
             }}
-            attach={attachToChat}
+            attach={file => attachToChat(file, working?.id)}
             about={about}
             onAbout={setAbout}
             onShowOperator={operatorId => setShownOperator({ operatorId })}

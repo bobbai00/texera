@@ -42,12 +42,14 @@ export function datasetNameOf(fileName: string, now = Date.now()): string {
  * not be uploaded is removed again.
  *
  * @param description what the dataset says it is, such as where the file was brought
+ * @param project the id of the project it goes into, for a file brought while the user works in one
  */
 export async function createDatasetOfFile(
   file: File,
-  description: string
+  description: string,
+  project?: number
 ): Promise<{ dataset: Resource; version: ResourceVersion }> {
-  const dataset = await createDataset({ name: datasetNameOf(file.name), description, isPublic: false });
+  const dataset = await createDataset({ name: datasetNameOf(file.name), description, isPublic: false, project });
   try {
     await uploadFile(dataset, file);
     return { dataset, version: await createVersion(dataset, "Attached") };

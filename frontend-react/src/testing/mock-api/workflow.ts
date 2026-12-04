@@ -28,7 +28,7 @@ import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { VersionRecord } from "@/lib/workflow/versions";
 import { admin } from "../fixtures";
 import { operatorMetadata } from "../workflow";
-import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf } from "./access";
+import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf, projectOfRequest } from "./access";
 import { signedInUser } from "./auth";
 import { evaluate } from "./engine";
 import type { MockDb } from "./index";
@@ -56,6 +56,8 @@ export interface WorkflowSeed {
   grants?: MockResource["grants"];
   /** The chat that made it, by its id, for a workflow that an agent started. */
   createdIn?: number;
+  /** The project it is in, by its rid. Left out, it is in the project of the chat that made it, if it is in one. */
+  project?: number;
   creationTime?: number;
   /** What each save saved, and when, oldest first. The last is the workflow's content, in place of `content`. */
   saves?: [time: number, content: WorkflowContent][];
@@ -66,6 +68,8 @@ export function addWorkflow(db: MockDb, seed: WorkflowSeed): MockWorkflow {
   const { name, description = null, content = emptyContent, ownerUid = admin.uid, grants = [] } = seed;
   const creationTime = seed.creationTime ?? Date.UTC(2026, 10, 12, 12);
   const saves = seed.saves ?? [[creationTime, content]];
+  // What a chat makes goes into the chat's project (Resources.tryCreate).
+  const project = seed.project ?? db.resources.find(each => each.id === seed.createdIn)?.project;
   const workflow: MockWorkflow = {
     wid: nextRid(db),
     name,
@@ -83,6 +87,7 @@ export function addWorkflow(db: MockDb, seed: WorkflowSeed): MockWorkflow {
     isPublic: false,
     grants,
     ...(seed.createdIn !== undefined && { createdIn: seed.createdIn }),
+    ...(project !== undefined && { project }),
   });
   return workflow;
 }
@@ -179,16 +184,20 @@ export function workflowHandlers(db: MockDb) {
       return HttpResponse.json(workflow);
     }),
 
-    // POST /workflow/create {name, content} -> DashboardWorkflow of a new workflow that the user owns.
+    // POST /workflow/create {name, content} -> DashboardWorkflow of a new workflow that the user owns, in the project
+    // the Texera-Project header names, if it names one.
     http.post("/api/workflow/create", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const { name, content } = (await request.json()) as { name: string; content: string };
+      const project = projectOfRequest(db, request, user.uid, "workflow");
+      if (project instanceof Response) return project;
       const workflow = addWorkflow(db, {
         name,
         content: JSON.parse(content) as WorkflowContent,
         ownerUid: user.uid,
         creationTime: Date.now(),
+        project,
       });
       return HttpResponse.json({ ...dashboardWorkflow(db, workflow, user.uid, "WRITE"), workflow });
     }),

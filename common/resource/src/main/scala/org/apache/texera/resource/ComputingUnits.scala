@@ -135,6 +135,7 @@ object ComputingUnits {
     * its own row together.
     *
     * @param createdIn the conversation it is made in, if any
+    * @param project   the project the request names for it, if any (see [[Resources.create]])
     * @return its cuid
     */
   def create(
@@ -144,10 +145,17 @@ object ComputingUnits {
       unitType: WorkflowComputingUnitTypeEnum,
       uri: String,
       resource: String,
-      createdIn: Option[Integer] = None
+      createdIn: Option[Integer] = None,
+      project: Option[Integer] = None
   ): Integer = {
-    val cuid =
-      Resources.create(ctx, ResourceKindEnum.COMPUTING_UNIT, name, owner, createdIn = createdIn)
+    val cuid = Resources.create(
+      ctx,
+      ResourceKindEnum.COMPUTING_UNIT,
+      name,
+      owner,
+      createdIn = createdIn,
+      project = project
+    )
     ctx
       .insertInto(WORKFLOW_COMPUTING_UNIT)
       .set(WORKFLOW_COMPUTING_UNIT.CUID, cuid)
