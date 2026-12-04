@@ -45,16 +45,17 @@ export function LineagePage({ kind, id }: { kind: LineageKind; id: number }) {
   const name = lineage?.resources.find(resource => resource.rid === id)?.name ?? info.singular;
   const empty = lineage !== undefined && lineage.edges.length === 0 && lineage.executions.length === 0;
   return (
-    // The window's height, less the header and the room around the page, so that the graph fills the rest.
+    // The window's height, less the room around the page, so that the graph fills the rest.
     <div
       className="flex min-h-112 flex-col gap-4"
-      style={{ height: "calc(100svh - 7.5rem)" }}>
+      style={{ height: "calc(100svh - 3rem)" }}>
       <PageHeader
         parents={[
           { label: info.plural, page: info.listPage },
           { label: name, page: info.page(id) },
         ]}
         title="Lineage"
+        icon={GitForkIcon}
         description={`What ${name} came from and what came of it, version by version.`}
       />
       {error ? (

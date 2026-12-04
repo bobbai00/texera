@@ -18,7 +18,7 @@
  */
 
 /*
- * The design tokens: every color, the corner radius and the font, defined once. Components use
+ * The design tokens: every color, the corner radius, the font and its smallest size, defined once. Components use
  * them only through Tailwind utilities (bg-primary, text-muted-foreground, rounded-lg).
  *
  * The palette comes from Texera's logo: the peacock runs from teal (#028b95) to blue (#0d65a5),
@@ -26,7 +26,12 @@
  */
 
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* The system's own interface font: San Francisco on a Mac, Segoe UI on Windows, Roboto on Android. */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* The smallest text, as on a badge, a chip or a heading of the navigation: 13px, a little larger than Tailwind's
+     12px, so that no text is tiny. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
 }
 
 :root {

@@ -19,7 +19,7 @@
 
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { SquareIcon } from "lucide-react";
+import { PlayIcon, SquareIcon } from "lucide-react";
 import { useState } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
@@ -83,6 +83,7 @@ export function AdminExecutionPage() {
     <Page>
       <PageHeader
         title="Executions"
+        icon={PlayIcon}
         description="The latest execution of every workflow, the most recently ended first."
       />
       <div

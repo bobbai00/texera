@@ -44,6 +44,7 @@ export function ResourcePageHeader({ resource, details, actions }: ResourcePageH
     <PageHeader
       parents={[{ label: kind.plural, page: kind.listPage }]}
       title={resource.name}
+      icon={kind.icon}
       badges={
         <>
           <VisibilityBadge resource={resource} />

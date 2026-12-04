@@ -21,8 +21,10 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
+import { useMainNavigation } from "@/app/use-main-navigation";
 import { useSession } from "@/app/use-session";
 import { FullPageShell } from "@/components/layout/shell";
+import { publicSettingsQuery } from "@/components/settings/api";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
 import { agentName, type OperatorReference } from "@/features/agent/protocol";
 import { DatasetFilePicker, DatasetVersionPicker } from "@/features/dataset/components/dataset-path-picker";
@@ -57,6 +59,8 @@ export const Route = createFileRoute("/_signed-in/workflows/$workflowId")({
     Promise.all([
       queryClient.ensureQueryData(workflowQuery(workflowId)),
       queryClient.ensureQueryData(operatorMetadataQuery()),
+      // What the navigation beside the editor shows.
+      queryClient.ensureQueryData(publicSettingsQuery()),
     ]),
   // Another workflow is another editor: nothing of one may show in the next.
   remountDeps: ({ params }) => params,
@@ -71,6 +75,7 @@ function WorkflowRoute() {
   const { version, chat } = Route.useSearch();
   const navigate = Route.useNavigate();
   const session = useSession();
+  const navigation = useMainNavigation();
   const { data: workflow } = useSuspenseQuery(workflowQuery(workflowId));
   const { data: metadata } = useSuspenseQuery(operatorMetadataQuery());
   // The page is three features side by side: editing the workflow, executing it, and the chat with the agent, which
@@ -97,7 +102,9 @@ function WorkflowRoute() {
   const showResult = (operatorId: string) => setChosenResult({ operatorId });
 
   return (
-    <FullPageShell user={session}>
+    <FullPageShell
+      user={session}
+      navigation={navigation}>
       <WorkflowEditor
         workflow={workflow}
         metadata={metadata}

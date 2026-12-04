@@ -18,6 +18,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ServerIcon } from "lucide-react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { Page, PageHeader, PagePending } from "@/components/layout/page";
@@ -44,6 +45,7 @@ export function AdminComputingUnitPage() {
     <Page>
       <PageHeader
         title="Computing units"
+        icon={ServerIcon}
         description="Every computing unit of the deployment, whoever owns it. Its owner is told when one is ended."
       />
       <ErrorAlert error={error ?? terminate.error} />

@@ -18,6 +18,7 @@
  */
 
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { SettingsIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { Page, PageHeader } from "@/components/layout/page";
@@ -112,6 +113,7 @@ export function AdminSettingsPage() {
     <Page>
       <PageHeader
         title="Settings"
+        icon={SettingsIcon}
         description="What everyone sees, and how much they may upload. A change takes effect at once."
       />
       <ErrorAlert error={change.error ?? reset.error} />

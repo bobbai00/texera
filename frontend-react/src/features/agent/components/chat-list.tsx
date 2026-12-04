@@ -85,7 +85,7 @@ function ChatRow({ chat }: { chat: Chat }) {
   }
 
   return (
-    <li className="flex max-w-72 min-w-0 items-center rounded-md text-sm font-medium hover:bg-accent hover:text-accent-foreground has-[[aria-current=page]]:bg-accent has-[[aria-current=page]]:text-accent-foreground md:max-w-none">
+    <li className="flex max-w-72 min-w-0 items-center rounded-lg text-sm hover:bg-accent hover:text-accent-foreground has-[[aria-current=page]]:bg-accent has-[[aria-current=page]]:font-medium has-[[aria-current=page]]:text-accent-foreground md:max-w-none">
       {renaming ? (
         <ChatName
           chat={chat}
@@ -96,7 +96,7 @@ function ChatRow({ chat }: { chat: Chat }) {
         <PageLink
           page={chatPage(chat)}
           title={chat.name}
-          className="flex min-w-0 flex-1 items-baseline gap-1.5 rounded-md py-1.5 pr-2 pl-3 whitespace-nowrap md:flex-col md:items-stretch md:gap-0">
+          className="flex min-w-0 flex-1 items-baseline gap-1.5 rounded-lg py-1 pr-2 pl-2 whitespace-nowrap md:flex-col md:items-stretch md:gap-0">
           <span className="truncate">{chat.name}</span>
           {!isOwn(chat) && (
             <>

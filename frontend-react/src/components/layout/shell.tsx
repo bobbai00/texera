@@ -18,37 +18,34 @@
  */
 
 import type { ReactNode } from "react";
-import type { Session } from "@/lib/session";
-import { Header } from "./header";
-import { type NavigationGroup, Sidebar } from "./sidebar";
+import { Sidebar, type SidebarProps } from "./sidebar";
 
-export interface ShellProps {
-  /** Who is signed in: nobody, on a page anyone may open, such as the hub's. */
-  user?: Pick<Session, "name" | "email">;
-  navigation: NavigationGroup[];
+export interface ShellProps extends SidebarProps {
   children: ReactNode;
 }
 
-/** The frame of a page that fills the window by itself, such as an editor: the header, and the page in all the rest. */
-export function FullPageShell({ user, children }: Pick<ShellProps, "user" | "children">) {
+/** A page with the navigation to its left, which scrolls with the window while the navigation stays in place. */
+export function Shell({ user, navigation, children }: ShellProps) {
   return (
-    <div className="flex h-svh flex-col">
-      <Header user={user} />
-      <main className="flex min-h-0 flex-1 flex-col">{children}</main>
+    <div className="flex min-h-svh flex-col md:flex-row">
+      <Sidebar
+        user={user}
+        navigation={navigation}
+      />
+      <main className="min-w-0 flex-1 p-6">{children}</main>
     </div>
   );
 }
 
-/** The frame of the other pages: the header, the navigation, and the page in the rest. */
-export function Shell({ user, navigation, children }: ShellProps) {
+/** A page that takes the whole window beside the navigation, as a workflow's editor does, and scrolls inside itself. */
+export function FullPageShell({ user, navigation, children }: ShellProps) {
   return (
-    <div className="flex min-h-svh flex-col">
-      <Header user={user} />
-      {/* On a phone the navigation goes above the page, which then keeps the whole width of the screen. */}
-      <div className="flex flex-1 flex-col md:flex-row">
-        <Sidebar navigation={navigation} />
-        <main className="min-w-0 flex-1 p-6">{children}</main>
-      </div>
+    <div className="flex h-svh flex-col md:flex-row">
+      <Sidebar
+        user={user}
+        navigation={navigation}
+      />
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
     </div>
   );
 }

@@ -59,6 +59,7 @@ export function EnvironmentListPage() {
     <Page>
       <PageHeader
         title="Environments"
+        icon={PackageIcon}
         description="Python packages for your UDFs, by name, to install on a computing unit."
         actions={
           <Button onClick={() => setEditing("new")}>

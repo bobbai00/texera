@@ -36,9 +36,10 @@ test("user duplicates an operator, copies and pastes one with the keyboard, and 
   // The keyboard copies what is selected to the system's clipboard, and pastes it where the pointer is.
   await editor.operator("Text Input").first().click();
   await page.keyboard.press("ControlOrMeta+c");
-  // Beside the empty spot where the comment starts next, so that the comment is not started on the copy.
+  // Under the empty spot where the comment starts next, so that the comment is not started on the copy. Beside it, the
+  // docked Agent panel may cover the canvas, as it does on a screen as narrow as the test's beside the navigation.
   const spot = await editor.emptySpot();
-  await editor.canvas.hover({ position: { x: spot.x + 160, y: spot.y } });
+  await editor.canvas.hover({ position: { x: spot.x, y: spot.y + 160 } });
   await page.keyboard.press("ControlOrMeta+v");
   await expect(editor.operator("Text Input")).toHaveCount(3);
 

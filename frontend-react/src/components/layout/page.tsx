@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import type { LucideIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import {
   Breadcrumb,
@@ -30,13 +31,15 @@ import { PageLink, type PageTarget } from "./page-link";
 
 /** A page's content: one column of a readable width, in the middle of the space the shell leaves. */
 export function Page({ children }: { children: ReactNode }) {
-  return <div className="mx-auto w-full max-w-6xl space-y-6">{children}</div>;
+  return <div className="mx-auto w-full max-w-5xl space-y-6 py-4">{children}</div>;
 }
 
 export interface PageHeaderProps {
   /** The pages above this one, nearest last, such as the list a resource belongs to. */
   parents?: { label: string; page: PageTarget }[];
   title: string;
+  /** What the page is about, drawn on a tile before the title: the icon its kind has in the navigation. */
+  icon?: LucideIcon;
   /** Short labels beside the title, such as "Public". */
   badges?: ReactNode;
   description?: string;
@@ -47,7 +50,7 @@ export interface PageHeaderProps {
 }
 
 /** The top of every page: where it is, what it is, and what the user can do with it. */
-export function PageHeader({ parents = [], title, badges, description, meta, actions }: PageHeaderProps) {
+export function PageHeader({ parents = [], title, icon: Icon, badges, description, meta, actions }: PageHeaderProps) {
   return (
     <div className="space-y-2">
       {parents.length > 0 && (
@@ -66,17 +69,24 @@ export function PageHeader({ parents = [], title, badges, description, meta, act
           </BreadcrumbList>
         </Breadcrumb>
       )}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-4">
+        {Icon && (
+          <span
+            aria-hidden
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
+            <Icon className="size-5" />
+          </span>
+        )}
+        <div className="min-w-0 flex-1 basis-64 space-y-0.5">
+          <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1">
             {/* A name may be 128 characters with no space to break at. */}
             <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{title}</h1>
             {badges}
           </div>
-          {description && <p className="max-w-3xl text-muted-foreground">{description}</p>}
+          {description && <p className="max-w-3xl text-sm text-muted-foreground">{description}</p>}
           {meta && <p className="text-sm text-muted-foreground">{meta}</p>}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        {actions && <div className="flex min-h-10 shrink-0 items-center gap-2">{actions}</div>}
       </div>
     </div>
   );

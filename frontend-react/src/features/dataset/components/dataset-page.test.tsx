@@ -275,7 +275,7 @@ describe("DatasetPage", () => {
     signInAs(reader);
     window.dispatchEvent(new StorageEvent("storage", { key: "access_token" }));
 
-    await waitFor(() => expect(screen.getByRole("banner")).toHaveTextContent(reader.name));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Account" })).toHaveTextContent(reader.name));
     expect(await screen.findByRole("button", { name: "New version" })).toBeVisible();
     expect(screen.queryByRole("list", { name: "Uploads" })).not.toBeInTheDocument();
   });

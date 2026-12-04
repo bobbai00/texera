@@ -92,6 +92,7 @@ export function navigationFor(
         label: "New chat",
         icon: MessageSquarePlusIcon,
         page: linkOptions({ to: "/", activeOptions: { exact: true } }),
+        rail: true,
       },
     ],
     more: recentChats,

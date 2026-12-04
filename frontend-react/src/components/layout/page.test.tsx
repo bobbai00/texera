@@ -18,6 +18,7 @@
  */
 
 import { screen, within } from "@testing-library/react";
+import { DatabaseIcon } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { renderWithProviders } from "@/testing/render";
 import { PageHeader, PagePending } from "./page";
@@ -28,6 +29,21 @@ describe("PageHeader", () => {
 
     expect(screen.getByRole("heading", { level: 1, name: "Datasets" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  });
+
+  it("draws the icon it is given on a tile before the title, which says nothing to a screen reader", () => {
+    const { container } = renderWithProviders(
+      <PageHeader
+        title="Datasets"
+        icon={DatabaseIcon}
+      />
+    );
+
+    const tile = container.querySelector("[aria-hidden] > svg")?.parentElement;
+    expect(tile).toBeInTheDocument();
+    expect(tile?.compareDocumentPosition(screen.getByRole("heading", { level: 1 }))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
   });
 
   it("links to the pages above it, in this app or in the Angular app", () => {

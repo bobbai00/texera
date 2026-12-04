@@ -140,8 +140,9 @@
   html {
     @apply font-sans;
   }
+  /* Text drawn in grayscale, without the heavier strokes a Mac gives it by default: thinner and crisper. */
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
   }
 }
 

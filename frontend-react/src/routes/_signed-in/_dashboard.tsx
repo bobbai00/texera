@@ -17,16 +17,14 @@
  * under the License.
  */
 
-import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Outlet } from "@tanstack/react-router";
-import { navigationFor } from "@/app/navigation";
+import { useMainNavigation } from "@/app/use-main-navigation";
 import { useSession } from "@/app/use-session";
 import { Shell } from "@/components/layout/shell";
 import { publicSettingsQuery } from "@/components/settings/api";
-import { ChatList } from "@/features/agent/components/chat-list";
 
-// The pages of the dashboard: each is shown in the shell, with the header and the navigation, which shows the
-// areas that the settings leave on.
+// The pages of the dashboard: each is shown in the shell, beside the navigation, which shows the areas that the
+// settings leave on.
 export const Route = createFileRoute("/_signed-in/_dashboard")({
   loader: ({ context: { queryClient } }) => queryClient.ensureQueryData(publicSettingsQuery()),
   component: Dashboard,
@@ -34,12 +32,12 @@ export const Route = createFileRoute("/_signed-in/_dashboard")({
 
 function Dashboard() {
   const session = useSession();
-  const { data: settings } = useSuspenseQuery(publicSettingsQuery());
+  const navigation = useMainNavigation();
   if (!session) return null;
   return (
     <Shell
       user={session}
-      navigation={navigationFor(session, settings, <ChatList />)}>
+      navigation={navigation}>
       <Outlet />
     </Shell>
   );

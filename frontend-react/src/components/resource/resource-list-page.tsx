@@ -57,6 +57,7 @@ export function ResourceListPage<K extends ListedKind>({
     <Page>
       <PageHeader
         title={title}
+        icon={icon}
         description={description}
         actions={actions}
       />

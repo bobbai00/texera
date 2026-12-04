@@ -18,7 +18,7 @@
  */
 
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Trash2Icon } from "lucide-react";
+import { GaugeIcon, Trash2Icon } from "lucide-react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { Page, PageHeader } from "@/components/layout/page";
@@ -51,6 +51,7 @@ export function QuotaPage() {
     <Page>
       <PageHeader
         title="Quota"
+        icon={GaugeIcon}
         description="What you have made, and what your executions keep."
       />
       <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

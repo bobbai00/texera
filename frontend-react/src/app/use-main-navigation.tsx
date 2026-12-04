@@ -17,17 +17,18 @@
  * under the License.
  */
 
-import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Header } from "./header";
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { publicSettingsQuery } from "@/components/settings/api";
+import { ChatList } from "@/features/agent/components/chat-list";
+import { navigationFor } from "./navigation";
+import { useSession } from "./use-session";
 
-const meta = {
-  component: Header,
-  args: { user: { name: "Ada Lovelace", email: "ada@example.com" } },
-  parameters: { layout: "fullscreen" },
-} satisfies Meta<typeof Header>;
-
-export default meta;
-
-type Story = StoryObj<typeof meta>;
-
-export const Default: Story = {};
+/**
+ * The main navigation of the page being shown, for whoever is signed in, with their chats under "New chat". The route
+ * loads the public settings first, which say what areas the navigation has.
+ */
+export function useMainNavigation() {
+  const session = useSession();
+  const { data: settings } = useSuspenseQuery(publicSettingsQuery());
+  return navigationFor(session, settings, <ChatList />);
+}

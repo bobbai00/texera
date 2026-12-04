@@ -18,7 +18,7 @@
  */
 
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { SearchIcon } from "lucide-react";
+import { SearchIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
@@ -66,6 +66,7 @@ export function MemberListPage({ userId }: MemberListPageProps) {
     <Page>
       <PageHeader
         title="Users"
+        icon={UsersIcon}
         description="Everyone with an account, and the role that says what they may do."
       />
       <div className="flex flex-wrap items-center gap-2">

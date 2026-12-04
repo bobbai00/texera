@@ -50,11 +50,11 @@ describe("the pages for signed-in users", () => {
     expect(localStorage.getItem("access_token")).toBeNull();
   });
 
-  it("show the shell: a header, and navigation that leaves for the Angular app where React has no page yet", async () => {
+  it("show the shell: the navigation, which leaves for the Angular app where React has no page yet, and the user", async () => {
     renderApp("/datasets", { session: sessionFor(reader) });
 
     expect(await screen.findByRole("heading", { name: "Datasets" })).toBeInTheDocument();
-    expect(screen.getByRole("banner")).toHaveTextContent(reader.name);
+    expect(screen.getByRole("button", { name: "Account" })).toHaveTextContent(reader.name);
     const navigation = screen.getByRole("navigation", { name: "Main" });
     const links = within(navigation)
       .getAllByRole("link")

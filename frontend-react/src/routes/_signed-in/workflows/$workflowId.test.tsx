@@ -196,7 +196,9 @@ describe("the workflow editor", () => {
 
     expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
     expect(screen.getByRole("searchbox", { name: "Search operators" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/workflows");
+    expect(
+      within(screen.getByRole("toolbar", { name: "Workflow" })).getByRole("link", { name: "Workflows" })
+    ).toHaveAttribute("href", "/workflows");
   });
 
   it("opens an operator's card with its properties, and saves a change made in it", async () => {

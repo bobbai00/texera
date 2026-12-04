@@ -17,14 +17,22 @@
  * under the License.
  */
 
-import type { LucideIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { type LucideIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { useStoredState } from "@/components/use-stored-state";
+import type { Session } from "@/lib/session";
+// Texera's own mark, the peacock of its logo, from the Angular app's assets. Beside it the name is text, so it reads
+// in both themes, which the logo's black lettering would not.
+import texeraMark from "../../../../frontend/src/assets/logos/android-chrome-192x192.png";
+import { AccountMenu } from "./account-menu";
 import { PageLink, type PageTarget } from "./page-link";
 
 /** A part of the main navigation: a few pages under one heading. */
 export interface NavigationGroup {
   label: string;
-  items: { label: string; icon: LucideIcon; page: PageTarget }[];
+  items: NavigationItem[];
   /**
    * What the group lists under its links, as items of its list, from the feature that has them: such as the user's
    * recent chats, under "New chat".
@@ -32,38 +40,98 @@ export interface NavigationGroup {
   more?: ReactNode;
 }
 
+/** A page of the main navigation. */
+export interface NavigationItem {
+  label: string;
+  icon: LucideIcon;
+  page: PageTarget;
+  /** Whether the page stays at hand, as its icon, while the navigation is folded. */
+  rail?: boolean;
+}
+
+export interface SidebarProps {
+  /** Who is signed in: nobody, on a page anyone may open, such as the hub's. */
+  user?: Pick<Session, "name" | "email" | "avatar">;
+  navigation: NavigationGroup[];
+}
+
 /**
- * The main navigation of every signed-in page: a column beside the page, or a row above it on a phone. The column is
- * as tall as the page beside it and scrolls inside itself, so a group that lists many things, as the chats do, makes
- * no page longer than it is.
+ * The main navigation, a column the height of the window to the left of every page: the way home, the pages, and at
+ * its foot the user. Folded, it is a narrow rail of icons, and this browser keeps it as the user left it, on every
+ * page. On a phone it is a bar above the page instead, which then keeps the whole width of the screen.
  */
-export function Sidebar({ navigation }: { navigation: NavigationGroup[] }) {
+export function Sidebar({ user, navigation }: SidebarProps) {
+  const [folded, setFolded] = useStoredState("texera.sidebar.folded", stored => stored === true);
+  return folded ? (
+    <Rail
+      user={user}
+      navigation={navigation}
+      onUnfold={() => setFolded(false)}
+    />
+  ) : (
+    <Column
+      user={user}
+      navigation={navigation}
+      onFold={() => setFolded(true)}
+    />
+  );
+}
+
+/** The navigation unfolded: on a phone, the way home and the user, with the pages in a row under them. */
+function Column({ user, navigation, onFold }: SidebarProps & { onFold: () => void }) {
   return (
-    <div className="shrink-0 border-b bg-sidebar md:relative md:w-56 md:border-r md:border-b-0">
+    <div className="flex shrink-0 flex-wrap items-center border-b bg-sidebar md:sticky md:top-0 md:h-svh md:w-60 md:flex-col md:flex-nowrap md:items-stretch md:border-r md:border-b-0">
+      <div className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 md:flex-none md:pt-3">
+        <Link
+          to="/"
+          className="flex min-w-0 items-center gap-2 rounded-md px-1 text-[length:--spacing(3.75)] font-semibold tracking-tight">
+          <img
+            src={texeraMark}
+            alt=""
+            className="size-7 shrink-0"
+          />
+          Texera
+        </Link>
+        <span className="flex-1" />
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="hidden md:inline-flex"
+          aria-label="Collapse sidebar"
+          title="Collapse sidebar"
+          onClick={onFold}>
+          <PanelLeftCloseIcon />
+        </Button>
+      </div>
+      <div className="px-2 md:order-last md:border-t md:p-2">
+        <AccountMenu user={user} />
+      </div>
+      {/* As tall as the window beside the page, and scrolled inside: a group that lists many things, as the chats do,
+          makes no page longer than it is. */}
       <nav
         aria-label="Main"
-        className="overflow-x-auto p-3 md:absolute md:inset-0 md:overflow-x-hidden md:overflow-y-auto">
+        className="w-full overflow-x-auto px-2 pb-2 md:min-h-0 md:flex-1 md:overflow-x-hidden md:overflow-y-auto md:pt-1">
         {/* On a phone the groups run on as one row, without their headings. */}
-        <div className="flex gap-1 md:block md:space-y-4">
+        <div className="flex gap-1 md:block">
           {navigation.map(group => (
             <ul
               key={group.label}
               aria-label={group.label}
-              className="flex gap-1 md:block md:space-y-0.5">
+              className="flex gap-1 md:mb-4 md:block md:space-y-0.5">
               <li
                 aria-hidden
-                className="hidden px-3 pb-1 text-xs font-medium text-muted-foreground md:block">
+                className="hidden px-2 pb-1 text-xs font-medium text-muted-foreground md:block">
                 {group.label}
               </li>
               {group.items.map(({ label, icon: Icon, page }) => (
                 <li key={label}>
                   <PageLink
                     page={page}
-                    className="flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap hover:bg-accent hover:text-accent-foreground"
-                    activeClassName="bg-accent text-accent-foreground">
+                    className="flex items-center gap-2.5 rounded-lg px-2 py-1 text-sm whitespace-nowrap hover:bg-accent hover:text-accent-foreground"
+                    activeClassName="bg-accent font-medium text-accent-foreground">
                     <Icon
                       aria-hidden
-                      className="size-4 text-muted-foreground"
+                      className="size-4 shrink-0 text-muted-foreground"
                     />
                     {label}
                   </PageLink>
@@ -74,6 +142,58 @@ export function Sidebar({ navigation }: { navigation: NavigationGroup[] }) {
           ))}
         </div>
       </nav>
+    </div>
+  );
+}
+
+/** The navigation folded: the way home, the way to unfold it, the pages that stay at hand, and the user. */
+function Rail({ user, navigation, onUnfold }: SidebarProps & { onUnfold: () => void }) {
+  const kept = navigation.flatMap(group => group.items.filter(item => item.rail));
+  return (
+    <div className="flex shrink-0 items-center gap-1 border-b bg-sidebar px-2 py-2 md:sticky md:top-0 md:h-svh md:w-12 md:flex-col md:border-r md:border-b-0 md:px-0 md:py-3">
+      <Link
+        to="/"
+        aria-label="Texera"
+        title="Texera"
+        className="rounded-md md:mb-1">
+        <img
+          src={texeraMark}
+          alt=""
+          className="size-7"
+        />
+      </Link>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Expand sidebar"
+        title="Expand sidebar"
+        onClick={onUnfold}>
+        <PanelLeftOpenIcon />
+      </Button>
+      <nav
+        aria-label="Main"
+        className="flex items-center gap-1 md:flex-col">
+        {kept.map(({ label, icon: Icon, page }) => (
+          <Button
+            key={label}
+            asChild
+            variant="ghost"
+            size="icon-sm">
+            <PageLink
+              page={page}
+              aria-label={label}
+              title={label}
+              activeClassName="bg-accent text-accent-foreground">
+              <Icon />
+            </PageLink>
+          </Button>
+        ))}
+      </nav>
+      <span className="flex-1" />
+      <AccountMenu
+        user={user}
+        compact
+      />
     </div>
   );
 }

@@ -17,13 +17,11 @@
  * under the License.
  */
 
-import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound, Outlet } from "@tanstack/react-router";
-import { navigationFor } from "@/app/navigation";
+import { useMainNavigation } from "@/app/use-main-navigation";
 import { useSession } from "@/app/use-session";
 import { Shell } from "@/components/layout/shell";
 import { isOn, publicSettingsQuery } from "@/components/settings/api";
-import { ChatList } from "@/features/agent/components/chat-list";
 
 // The hub's pages: anyone may open them, signed in or not, on a deployment that has a hub.
 export const Route = createFileRoute("/hub")({
@@ -36,11 +34,11 @@ export const Route = createFileRoute("/hub")({
 
 function Hub() {
   const session = useSession();
-  const { data: settings } = useSuspenseQuery(publicSettingsQuery());
+  const navigation = useMainNavigation();
   return (
     <Shell
       user={session ?? undefined}
-      navigation={navigationFor(session, settings, <ChatList />)}>
+      navigation={navigation}>
       <Outlet />
     </Shell>
   );
