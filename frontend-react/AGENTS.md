@@ -47,9 +47,10 @@ for the layout and the commands.
     import it only in `resource/catalog.ts`, which sets it up (the token, an `ApiError` for a refusal) and hands on
     the calls the app makes. Everything else imports those calls from `catalog.ts`. A shared component never tests a kind's name: what differs between kinds is a
     field of `kinds.tsx`, such as whether a kind's resources can be public, or comes in through props. Every list of
-    resources, of any kind, the user's or the hub's, is a `ResourceListPage` read through `resourceListQuery`, with
-    its search, order and list or card view; a kind adds to its items through `itemDetails` and `itemPage`, never with
-    a list of its own.
+    resources, of any kind, for a user or a guest, is a `ResourceListPage` read through `resourceListQuery`, with
+    its search, order, filter of public ones and switch of views; a kind adds to its items through `itemDetails`,
+    never with a list of its own. A view is one layout in `resource-views.ts`, made of the parts in
+    `resource-item.tsx`: a new view is one more layout and one more line there.
   - A version of a dataset or a model that something reads, such as an operator, is a `ResourceChip`, drawn from its
     path alone, which looks the resource up only once it is opened (`resourceLookupQuery`). A file of an external
     resource that something was made from, such as an operator's code, is a `DerivationChip`, a link to the
@@ -94,7 +95,7 @@ for the layout and the commands.
     panel: one card open per viewer, with the operator's properties in it (`operator-properties.tsx`). The canvas only
     asks for a card to open or close (`editing`, `onEdit`). In the editor, `edit()` opens and closes it, except that a
     card open to change an operator that someone else turns out to hold just closes, and leaves its code open; the
-    hub's view keeps its own open card. The canvas takes the open card's body as a render prop (`card`), and what
+    public copy of a workflow keeps its own open card. The canvas takes the open card's body as a render prop (`card`), and what
     every card needs of the canvas reaches it through `CardCanvasContext` (`card-canvas.ts`), never through a node's
     data. What floats over the canvas is the workspace, the details (what a version changed, comments, code) and the
     execution's panel.
@@ -161,9 +162,9 @@ for the layout and the commands.
   props, as `routes/_signed-in/workflows/$workflowId.tsx` does for editing and executing.
 - **`lib/`** never imports React. Every backend call goes through `api()` in `lib/api-client.ts`, or, for the Texera
   API under `/api/v1`, through `components/resource/catalog.ts`.
-- **Who may read what**: a query of what anyone may read, signed in or not (the hub, how people sign in, the
-  public settings), has a key that starts with `publicKey` (`lib/session.ts`); everything else is the signed-in
-  user's, and goes when the session changes. An area of the navigation that the settings switch off is left out of
+- **Who may read what**: whoever reads a page is a `Reader` (`lib/session.ts`), the user or a guest. A query of what
+  anyone may read, signed in or not (a guest's lists and public copies, how people sign in, the public settings), has
+  a key that starts with `publicKey`; everything else is the signed-in user's, and goes when the session changes. An area of the navigation that the settings switch off is left out of
   it (`app/navigation.ts`), and the administration's pages are not found for anyone but an administrator.
 - **Code depends downward only**: `routes/` -> `features/` -> `components/` -> `lib/`. A feature never imports
   another feature, and a shared component never imports a feature or `app/`. The linter fails an import that goes

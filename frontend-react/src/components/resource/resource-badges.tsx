@@ -22,8 +22,8 @@ import { Badge } from "@/components/ui/badge";
 import { accessLabels, can, type Resource } from "@/lib/resource";
 
 /**
- * Whether anyone signed in may view the resource, or only the people it is shared with. Nothing is shown where
- * the backend did not say.
+ * Whether anyone may open the resource, or only the people it is shared with. Nothing is shown where the backend did
+ * not say.
  */
 export function VisibilityBadge({ resource }: { resource: Pick<Resource, "isPublic"> }) {
   if (resource.isPublic === undefined) return null;

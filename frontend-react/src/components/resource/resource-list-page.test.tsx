@@ -69,7 +69,7 @@ async function openMenu(user: ReturnType<typeof renderDatasets>["user"], name: s
 }
 
 describe("ResourceListPage", () => {
-  it("lists what the user owns and what is shared with them, newest first, but not what is only public", async () => {
+  it("lists what the user may open, newest first: their own, what is shared with them, and everyone's public ones", async () => {
     addDataset(db, { name: "iris", description: "Iris flowers", creationTime: nov12 });
     addDataset(db, {
       name: "penguins",
@@ -85,9 +85,76 @@ describe("ResourceListPage", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Datasets" })).toBeInTheDocument();
     expect(await rows()).toEqual([
       "penguins Private reader@example.com · Nov 14, 2026",
+      "census Public reader@example.com · Nov 13, 2026",
       "iris Private Iris flowers texera · Nov 12, 2026",
       "weather Public Daily highs texera · Nov 11, 2026",
     ]);
+  });
+
+  it("narrows the list to the public ones, or to the others, with the filter above it", async () => {
+    addDataset(db, { name: "iris", creationTime: nov12 });
+    addDataset(db, { name: "census", ownerUid: reader.uid, isPublic: true, creationTime: nov12 + day });
+    addDataset(db, { name: "weather", isPublic: true, creationTime: nov12 - day });
+    const { user } = renderDatasets();
+    expect(await rows()).toHaveLength(3);
+    // The page opens on all of them.
+    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: "Public" }));
+    await waitFor(async () =>
+      expect(await rows()).toEqual([
+        "census Public reader@example.com · Nov 13, 2026",
+        "weather Public texera · Nov 11, 2026",
+      ])
+    );
+
+    await user.click(screen.getByRole("radio", { name: "Private" }));
+    await waitFor(async () => expect(await rows()).toEqual(["iris Private texera · Nov 12, 2026"]));
+
+    await user.click(screen.getByRole("radio", { name: "All" }));
+    await waitFor(async () => expect(await rows()).toHaveLength(3));
+  });
+
+  it("says so when the filter leaves nothing, with the search too, and keeps the filter to choose again", async () => {
+    addDataset(db, { name: "iris" });
+    const { user } = renderDatasets();
+    await rows();
+
+    await user.click(screen.getByRole("radio", { name: "Public" }));
+
+    expect(await screen.findByText("No public datasets")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Datasets" })).not.toBeInTheDocument();
+    await user.type(screen.getByRole("searchbox", { name: "Search datasets" }), "zebra");
+    expect(await screen.findByText("No public datasets match “zebra”")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Public" })).toBeChecked();
+  });
+
+  it("says how a public one was received: how many like it, and how many copied it", async () => {
+    const liked = addWorkflow(db, { name: "Penguin masses", ownerUid: reader.uid, isPublic: true });
+    addWorkflow(db, { name: "Iris classification", isPublic: true, creationTime: nov12 - day });
+    addWorkflow(db, { name: "Draft", creationTime: nov12 - 2 * day });
+    db.likes.push(
+      { type: "workflow", id: liked.wid, uid: admin.uid },
+      { type: "workflow", id: liked.wid, uid: reader.uid }
+    );
+    db.clones.push(liked.wid);
+
+    renderWithProviders(
+      <ResourceListPage
+        kind="workflow"
+        emptyDescription="None yet."
+      />,
+      { session: sessionFor(admin) }
+    );
+
+    await waitFor(async () =>
+      expect(await rows("Workflows")).toEqual([
+        "Penguin masses Public 2 likes 1 copies reader · Nov 12, 2026",
+        // Nobody has liked or copied it yet, and a private one is received by no one.
+        "Iris classification Public texera · Nov 11, 2026",
+        "Draft Private texera · Nov 10, 2026",
+      ])
+    );
   });
 
   it.each([
@@ -109,7 +176,7 @@ describe("ResourceListPage", () => {
     expect(within(list).getByRole("link", { name: "iris" })).toHaveAttribute("href", href);
   });
 
-  it("names a workflow's owner as the server does, and does not say whether it is public", async () => {
+  it("names a workflow's owner as the server does, and says whether it is public as every kind does", async () => {
     addWorkflow(db, {
       name: "Iris classification",
       description: "A decision tree",
@@ -125,7 +192,7 @@ describe("ResourceListPage", () => {
       { session: sessionFor(admin) }
     );
 
-    expect(await rows("Workflows")).toEqual(["Iris classification A decision tree reader · Nov 12, 2026"]);
+    expect(await rows("Workflows")).toEqual(["Iris classification Private A decision tree reader · Nov 12, 2026"]);
   });
 
   it("finds the resources whose name or description has every word typed in the search box", async () => {

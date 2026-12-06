@@ -37,12 +37,12 @@ export type ResourceChipNodeType = Node<ResourceChipNodeData, "resource">;
  * what is pressed or clicked on it, and in what it opens, is its own (`chipEvents`).
  */
 export function ResourceChipNode({ data }: NodeProps<ResourceChipNodeType>) {
-  const { resourceScope } = useContext(CardCanvasContext);
+  const { reader } = useContext(CardCanvasContext);
   return (
     <div {...chipEvents}>
       <ResourceChip
         path={data.path}
-        scope={resourceScope}
+        reader={reader}
         // A press on it is its own, not the canvas's to pan.
         className="nodrag nopan"
       />

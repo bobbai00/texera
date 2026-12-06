@@ -30,7 +30,7 @@ import { datasetHandlers, type MockDataset } from "./dataset";
 import type { MockTable } from "./engine";
 import { adminHandlers } from "./admin";
 import { agentHandlers, type MockAgent, newAgent } from "./agent";
-import { hubHandlers, type MockLike } from "./hub";
+import { type MockLike, publicHandlers } from "./public";
 import { type MockEnvironment, quotaHandlers } from "./quota";
 import { executionHandlers, type MockComputingUnit, type MockExecution, type MockExecutionRecord } from "./execution";
 import type { MockExternalResource } from "./external-resource";
@@ -66,7 +66,7 @@ export interface MockDb {
   executionRecords: MockExecutionRecord[];
   /** The users' Python environments. */
   environments: MockEnvironment[];
-  /** Who likes what in the hub. */
+  /** Who likes which public resource. */
   likes: MockLike[];
   /** The id of the public workflow each copy was made of. */
   clones: number[];
@@ -155,7 +155,7 @@ export const handlers = [
   ...executionHandlers(db),
   ...quotaHandlers(db),
   ...adminHandlers(db),
-  ...hubHandlers(db),
+  ...publicHandlers(db),
   ...sharedEditingHandlers(),
   ...languageServerHandlers(),
   ...modelHandlers(db),

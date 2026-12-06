@@ -96,6 +96,17 @@ export function isActive(session: Pick<Session, "role">): boolean {
   return session.role === "REGULAR" || session.role === "ADMIN";
 }
 
+/**
+ * Who reads what a page shows: the signed-in user, whose account may use Texera, or a guest, who is not signed in or
+ * whose account may not use it, and reads what anyone may.
+ */
+export type Reader = "user" | "guest";
+
+/** Who a session reads as, or no session. */
+export function readerOf(session: Pick<Session, "role"> | null): Reader {
+  return session !== null && isActive(session) ? "user" : "guest";
+}
+
 function notify(): void {
   for (const listener of listeners) listener();
 }

@@ -134,4 +134,17 @@ describe("the computing units page", () => {
     await user.click(screen.getByRole("option", { name: "Name, A to Z" }));
     await waitFor(() => expect(names()).toEqual(["Big one", "Small one"]));
   });
+
+  it("shows the units in either view, and has no choice of public ones, which a unit cannot be", async () => {
+    addComputingUnit(db, { name: "Local" });
+    const { user } = await openPage();
+    const list = () => screen.getByRole("list", { name: "Computing units" });
+    const asRows = spokenText(within(list()).getByRole("listitem"));
+
+    await user.click(screen.getByRole("radio", { name: "Cards" }));
+
+    expect(screen.getByRole("radio", { name: "Cards" })).toBeChecked();
+    expect(spokenText(within(list()).getByRole("listitem"))).toBe(asRows);
+    expect(screen.queryByRole("radio", { name: "Public" })).not.toBeInTheDocument();
+  });
 });

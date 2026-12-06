@@ -24,7 +24,7 @@ import { http, HttpResponse } from "msw/http";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import type { ResourcePath } from "@/lib/resource-path";
-import { getSession, publicKey } from "@/lib/session";
+import { getSession, publicKey, type Reader } from "@/lib/session";
 import { admin, newcomer, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addChat } from "@/testing/mock-api/agent";
@@ -104,7 +104,7 @@ describe("resourceListQuery", () => {
     ]);
   });
 
-  it("reads a workflow, whose owner the server names, and which it does not call public or private", async () => {
+  it("reads a workflow, whose owner the server names", async () => {
     const { wid } = addWorkflow(db, {
       name: "Iris classification",
       ownerUid: reader.uid,
@@ -118,13 +118,44 @@ describe("resourceListQuery", () => {
         name: "Iris classification",
         description: "",
         owner: "reader",
+        isPublic: false,
         createdAt: nov12,
         access: "view",
       },
     ]);
   });
 
-  it("asks the search for one kind, the keywords, the order, and twenty resources from where the last page ended", async () => {
+  it("lists everyone's public ones beside the user's own, each to view, and only the public or the others when asked", async () => {
+    const own = addWorkflow(db, { name: "Mine" });
+    const shown = addWorkflow(db, { name: "Shown to everyone", ownerUid: reader.uid, isPublic: true });
+    addWorkflow(db, { name: "Kept", ownerUid: reader.uid });
+    const found = async (visibility?: "public" | "private") =>
+      (await search({ kind: "workflow", orderBy: "NameAsc", visibility })).resources.map(each => [
+        each.id,
+        each.isPublic,
+        each.access,
+      ]);
+
+    expect(await found()).toEqual([
+      [own.wid, false, "owner"],
+      [shown.wid, true, "view"],
+    ]);
+    expect(await found("public")).toEqual([[shown.wid, true, "view"]]);
+    expect(await found("private")).toEqual([[own.wid, false, "owner"]]);
+  });
+
+  it("lists a guest the public ones alone, from the search anyone may ask, under the public key", async () => {
+    localStorage.clear();
+    const { did } = addDataset(db, { name: "penguins", ownerUid: reader.uid, isPublic: true });
+    addDataset(db, { name: "kept", ownerUid: reader.uid });
+    const queries = recordSearches("publicSearch");
+
+    expect((await search({ kind: "dataset", reader: "guest" })).resources).toMatchObject([{ id: did, access: "view" }]);
+    expect(queries[0].get("includePublic")).toBeNull();
+    expect(resourceListQuery({ kind: "dataset", reader: "guest" }).queryKey.slice(0, 1)).toEqual(publicKey);
+  });
+
+  it("asks the search for one kind, the public ones too, the keywords, the order, and twenty resources from where the last page ended", async () => {
     const queries: URLSearchParams[] = [];
     server.use(
       http.get("/api/dashboard/search", ({ request }) => void queries.push(new URL(request.url).searchParams))
@@ -142,6 +173,7 @@ describe("resourceListQuery", () => {
       orderBy: "NameAsc",
       start: "0",
       count: "20",
+      includePublic: "true",
     });
     expect(queries.at(-1)?.get("start")).toBe("20");
     expect(pages.map(page => [page.resources.length, page.more])).toEqual([
@@ -258,10 +290,10 @@ const penguinsPath: ResourcePath = {
 };
 
 /** What a lookup finds of the resource a path names, as a page reads it: or null. */
-const lookUp = (path: ResourcePath, scope: "yours" | "public" = "yours") =>
-  new QueryClient().fetchQuery(resourceLookupQuery(path, scope));
+const lookUp = (path: ResourcePath, reader: Reader = "user") =>
+  new QueryClient().fetchQuery(resourceLookupQuery(path, reader));
 
-/** Records the query of each request to the search: the dashboard's, or with `public`, the hub's. */
+/** Records the query of each request to the search: the user's, or with `publicSearch`, the one anyone may ask. */
 function recordSearches(search: "search" | "publicSearch" = "search"): URLSearchParams[] {
   const queries: URLSearchParams[] = [];
   server.use(
@@ -350,18 +382,18 @@ describe("resourceLookupQuery", () => {
     const { did } = addDataset(db, { name: "penguins", ownerUid: reader.uid, isPublic: true });
     const queries = recordSearches("publicSearch");
 
-    expect(await lookUp(penguinsPath, "public")).toMatchObject({ id: did, access: "view" });
+    expect(await lookUp(penguinsPath, "guest")).toMatchObject({ id: did, access: "view" });
     expect(Object.fromEntries(queries[0])).toMatchObject({ resourceType: "dataset", owner: reader.email });
-    expect(resourceLookupQuery(penguinsPath, "public").queryKey.slice(0, 1)).toEqual(publicKey);
+    expect(resourceLookupQuery(penguinsPath, "guest").queryKey.slice(0, 1)).toEqual(publicKey);
     // What the signed-in user may read goes with their session, with the lists of its kind.
-    expect(resourceLookupQuery(penguinsPath, "yours").queryKey.slice(0, 3)).toEqual(resourceListKey("dataset"));
+    expect(resourceLookupQuery(penguinsPath, "user").queryKey.slice(0, 3)).toEqual(resourceListKey("dataset"));
   });
 
   it("finds no private one of the owner's for whoever is not signed in", async () => {
     localStorage.clear();
     addDataset(db, { name: "penguins", ownerUid: reader.uid });
 
-    expect(await lookUp(penguinsPath, "public")).toBeNull();
+    expect(await lookUp(penguinsPath, "guest")).toBeNull();
   });
 
   it.each([
@@ -396,7 +428,7 @@ describe("resourceLookupQuery", () => {
       })
     );
     const client = new QueryClient();
-    const lookup = client.fetchQuery(resourceLookupQuery(penguinsPath, "yours")).catch(() => "called off");
+    const lookup = client.fetchQuery(resourceLookupQuery(penguinsPath, "user")).catch(() => "called off");
     await waitFor(() => expect(asked).toHaveLength(1));
 
     await client.cancelQueries();
@@ -408,8 +440,8 @@ describe("resourceLookupQuery", () => {
 
 describe("versionListQuery", () => {
   /** The versions as a page reads them. */
-  const versionsOf = (...[resource, scope]: Parameters<typeof versionListQuery>) =>
-    new QueryClient().fetchQuery(versionListQuery(resource, scope));
+  const versionsOf = (...[resource, reader]: Parameters<typeof versionListQuery>) =>
+    new QueryClient().fetchQuery(versionListQuery(resource, reader));
 
   it("lists a dataset's versions newest first, under the key its versions always had", async () => {
     const { did, versions } = addDataset(db, {
@@ -447,10 +479,10 @@ describe("versionListQuery", () => {
     });
     const penguins = { kind: "dataset", id: did } as const;
 
-    expect(await versionsOf(penguins, "public")).toEqual([
+    expect(await versionsOf(penguins, "guest")).toEqual([
       { id: versions[0].dvid, name: "v1", createdAt: versions[0].creationTime },
     ]);
-    expect(versionListQuery(penguins, "public").queryKey.slice(0, 1)).toEqual(publicKey);
+    expect(versionListQuery(penguins, "guest").queryKey.slice(0, 1)).toEqual(publicKey);
   });
 
   it.each([
@@ -464,7 +496,7 @@ describe("versionListQuery", () => {
     localStorage.clear();
     const { mid } = addModel(db, { name: "resnet", ownerUid: reader.uid });
 
-    await expect(versionsOf({ kind: "model", id: mid }, "public")).rejects.toThrow("User has no access to this model");
+    await expect(versionsOf({ kind: "model", id: mid }, "guest")).rejects.toThrow("User has no access to this model");
   });
 
   it.each([
@@ -742,6 +774,7 @@ describe("where a resource came from", () => {
         description: "",
         owner: "texera",
         createdAt: nov12,
+        isPublic: false,
         access: "edit",
       },
     ]);

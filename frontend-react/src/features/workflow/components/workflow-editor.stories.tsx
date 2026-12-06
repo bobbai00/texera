@@ -37,7 +37,7 @@ function LocalEditor({ content, progress, results }: LocalEditorProps) {
   const editing = useLocalEditing({ content, metadata: operatorMetadata });
   return (
     <WorkflowEditor
-      workflow={{ id: 1, name: "Heavy penguins", description: "", content, readonly: false }}
+      workflow={{ id: 1, name: "Heavy penguins", description: "", content, readonly: false, publicCopy: false }}
       metadata={operatorMetadata}
       editing={editing}
       user={{ id: 1, name: "texera" }}

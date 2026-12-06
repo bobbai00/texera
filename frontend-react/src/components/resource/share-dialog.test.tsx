@@ -276,7 +276,7 @@ describe("ShareDialog", () => {
     expect(screen.queryByRole("button", { name: "Share", expanded: true })).not.toBeInTheDocument();
   });
 
-  it("says whether a resource is public, for anyone to find in the hub, and lets its owner change that", async () => {
+  it("says whether a resource is public, for anyone to find and open, and lets its owner change that", async () => {
     const { did } = addDataset(db, { name: "census", isPublic: true });
     const { user } = showShareDialog({ kind: "dataset", id: did, name: "census" });
 

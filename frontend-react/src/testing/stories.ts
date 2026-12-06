@@ -19,9 +19,24 @@
 
 // What a story's play function checks of the page it drew, which only a browser can tell: that it asked the backend
 // nothing, not even for a socket, that it draws no text smaller than the app draws any, and where things are drawn on
-// a workflow's canvas.
+// a workflow's canvas. And what a story puts in its cache that every page of a signed-in user finds there.
 
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { expect, waitFor, within } from "storybook/test";
+import { type ListedResources, resourceListQuery } from "@/components/resource/api";
+import { workingProjectQuery } from "@/components/resource/working-project";
+
+/**
+ * Has the story's user work in no project, and have none to move a resource into: what the route of a page loads
+ * first, and what the page of a resource of theirs asks for, so that the story calls no server for either.
+ */
+export function withoutProjects(queryClient: QueryClient): void {
+  queryClient.setQueryData(workingProjectQuery().queryKey, null);
+  queryClient.setQueryData<InfiniteData<ListedResources>>(
+    resourceListQuery({ kind: "project", orderBy: "NameAsc" }).queryKey,
+    { pages: [{ resources: [], more: false }], pageParams: [0] }
+  );
+}
 
 /** Where the backend is reached on the site: its API, the engine's socket, and the shared editing service. */
 const backend = /^\/(alpha\/)?(api|wsapi|shared-editing)(\/|$)/;

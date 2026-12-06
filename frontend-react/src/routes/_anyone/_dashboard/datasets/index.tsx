@@ -18,15 +18,17 @@
  */
 
 import { createFileRoute } from "@tanstack/react-router";
-import { resourceListQuery } from "@/components/resource/api";
-import { workingProjectQuery } from "@/components/resource/working-project";
-import { WorkflowListPage } from "@/features/workflow/components/workflow-list-page";
+import { loadResourceList } from "@/app/load-resource-list";
+import { useReader } from "@/app/use-session";
+import { PublicResourceListPage } from "@/components/resource/public-resource-list-page";
+import { DatasetListPage } from "@/features/dataset/components/dataset-list-page";
 
-export const Route = createFileRoute("/_signed-in/_dashboard/workflows/")({
-  loader: async ({ context: { queryClient } }) => {
-    // The list opens on what is in the project the user works in.
-    const project = await queryClient.ensureQueryData(workingProjectQuery());
-    return queryClient.fetchInfiniteQuery(resourceListQuery({ kind: "workflow", project: project?.id }));
-  },
-  component: WorkflowListPage,
+export const Route = createFileRoute("/_anyone/_dashboard/datasets/")({
+  loader: ({ context: { queryClient }, location }) => loadResourceList(queryClient, location, "dataset"),
+  component: DatasetsRoute,
 });
+
+// One page for everyone: a user has what they may open and the button that creates a dataset, a guest the public ones.
+function DatasetsRoute() {
+  return useReader() === "user" ? <DatasetListPage /> : <PublicResourceListPage kind="dataset" />;
+}

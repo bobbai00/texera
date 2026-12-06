@@ -277,7 +277,10 @@ function Follows({ made }: { made: FollowedResource[] }) {
   );
 }
 
-/** Whether anyone, signed in or not, finds the resource in the hub and may open it: its owner's alone to say. */
+/**
+ * Whether anyone, signed in or not, finds the resource in the list of its kind and may open it: its owner's alone to
+ * say.
+ */
 function Visibility({ resource, mayChange }: { resource: ResourceRef; mayChange: boolean }) {
   const switchId = useId();
   const queryClient = useQueryClient();
@@ -308,7 +311,7 @@ function Visibility({ resource, mayChange }: { resource: ResourceRef; mayChange:
         <div>
           <FieldLabel htmlFor={switchId}>Public</FieldLabel>
           <FieldDescription>
-            Anyone finds it in the hub and may open it, signed in or not.
+            Anyone finds it under {resourceKinds[resource.kind].plural} and may open it, signed in or not.
             {!mayChange && " Only its owner changes this."}
           </FieldDescription>
         </div>

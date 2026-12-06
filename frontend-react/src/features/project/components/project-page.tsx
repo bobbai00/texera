@@ -36,6 +36,8 @@ import { resourceKinds } from "@/components/resource/kinds";
 import { ResourceActions } from "@/components/resource/resource-actions";
 import { AccessBadge } from "@/components/resource/resource-badges";
 import { ResourceList } from "@/components/resource/resource-list";
+import { ResourceViewSwitch } from "@/components/resource/resource-view-switch";
+import { useResourceView } from "@/components/resource/use-resource-view";
 import { workingProjectKey } from "@/components/resource/working-project";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -267,9 +269,10 @@ function Member({ name, email, children }: { name: string; email: string; childr
   );
 }
 
-/** Everything in the project that the user reaches, newest first. */
+/** Everything in the project that the user reaches, newest first, in the view they have their lists in. */
 function Contents({ project }: { project: Resource }) {
   const headingId = useId();
+  const [view, setView] = useResourceView();
   const contents = useQuery(projectContentsQuery(project.id));
   // On the project's own page, that something reached the user through this project goes without saying.
   const resources = contents.data?.map(({ sharedThrough, ...resource }) =>
@@ -279,11 +282,19 @@ function Contents({ project }: { project: Resource }) {
     <section
       aria-labelledby={headingId}
       className="space-y-3">
-      <h2
-        id={headingId}
-        className="text-base font-semibold">
-        In this project
-      </h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2
+          id={headingId}
+          className="text-base font-semibold">
+          In this project
+        </h2>
+        {resources && resources.length > 0 && (
+          <ResourceViewSwitch
+            view={view}
+            onChange={setView}
+          />
+        )}
+      </div>
       <ErrorAlert error={contents.error} />
       {contents.isPending && <Skeleton className="h-16" />}
       {resources?.length === 0 && (
@@ -297,6 +308,7 @@ function Contents({ project }: { project: Resource }) {
         <ResourceList
           label="In this project"
           resources={resources}
+          view={view}
         />
       )}
     </section>

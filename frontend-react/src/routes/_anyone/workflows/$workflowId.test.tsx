@@ -31,7 +31,8 @@ import { layout } from "@/lib/workflow/layout";
 import type { CommentBox, WorkflowContent } from "@/lib/workflow/model";
 import { WorkflowRoom } from "@/lib/workflow/room";
 import { dragOnCanvas } from "@/testing/canvas";
-import { admin, reader } from "@/testing/fixtures";
+import { signOut } from "@/lib/session";
+import { admin, newcomer, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
 import { addExternalResource } from "@/testing/mock-api/external-resource";
@@ -562,6 +563,177 @@ describe("the workflow editor", () => {
 
     renderApp(`/workflows/${wid}`, { session: sessionFor(admin) });
     expect(await screen.findByRole("alert")).toHaveTextContent("No sufficient access privilege.");
+  });
+});
+
+// A workflow has one address. Its owner and the people it is shared with have its editor there, as above. Whoever
+// else may read it has the public copy of a public one: a guest, and a user it is not shared with.
+describe("a public workflow, for whoever it is not shared with", () => {
+  /** The reader's public workflow "Penguin masses", which one person likes and someone copied once. */
+  function addPublicWorkflow(seed: { grants?: { uid: number; privilege: "READ" | "WRITE" }[] } = {}) {
+    const workflow = addWorkflow(db, {
+      name: "Penguin masses",
+      description: "Heavy penguins by species",
+      ownerUid: reader.uid,
+      isPublic: true,
+      grants: seed.grants,
+      content: workflowContent(
+        [operator("CSVFileScan", "scan", { fileName: "penguins.csv" }), operator("Limit", "limit", { limit: 5 })],
+        [link("scan", "limit")]
+      ),
+    });
+    db.likes.push({ type: "workflow", id: workflow.wid, uid: newcomer.uid });
+    db.clones.push(workflow.wid);
+    return workflow;
+  }
+
+  /** The reader's public workflow whose scan reads a file of the reader's dataset "penguins", at its version v1. */
+  function addWorkflowThatReadsADataset(dataset: {
+    isPublic?: boolean;
+    grants?: { uid: number; privilege: "READ" }[];
+  }) {
+    const read = addDataset(db, {
+      name: "penguins",
+      description: "Palmer Archipelago penguins",
+      ownerUid: reader.uid,
+      versions: [{ name: "v1", files: { "penguins.csv": "" } }],
+      ...dataset,
+    });
+    const workflow = addWorkflow(db, {
+      name: "Penguin masses",
+      ownerUid: reader.uid,
+      isPublic: true,
+      content: workflowContent([
+        operator("CSVFileScan", "scan", { fileName: "/dataset/reader@example.com/penguins/v1/penguins.csv" }),
+      ]),
+    });
+    // Which of the Dashboard Service's two searches the page asks: the one anyone may ask, or the user's.
+    const searched: string[] = [];
+    server.use(http.get("/api/dashboard/:search", ({ params }) => void searched.push(String(params.search))));
+    return { dataset: read, workflow, searched };
+  }
+
+  /** Opens the dataset chip above the workflow's scan, and gives the details it shows. */
+  async function openDatasetChip(user: UserEvent) {
+    const canvas = await screen.findByLabelText("Workflow canvas");
+    await user.click(await within(canvas).findByRole("button", { name: "penguins v1" }));
+    return screen.findByRole("dialog", { name: "penguins" });
+  }
+
+  it("opens for a guest as its public copy, with the card of each operator to read, and the way to sign in and back", async () => {
+    const { wid } = addPublicWorkflow();
+    const { user } = renderApp(`/workflows/${wid}`);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Penguin masses" })).toBeInTheDocument();
+    expect(screen.getByText("The public copy, as its owner shows it to everyone.")).toBeInTheDocument();
+    const limit = within(screen.getByLabelText("Workflow canvas")).getByRole("group", { name: "Limit" });
+    expect(limit).toHaveTextContent("Limit 5");
+    limit.focus();
+    await user.keyboard("{Enter}");
+
+    const properties = await within(limit).findByRole("region", { name: "Properties of Limit" });
+    expect(within(properties).getByRole("spinbutton", { name: "Limit *" })).toHaveValue(5);
+    expect(within(properties).getByRole("spinbutton", { name: "Limit *" })).toBeDisabled();
+    // It is looked at, not edited: there is no editor's toolbar, and nothing beside the canvas.
+    expect(screen.queryByRole("toolbar", { name: "Workflow" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in to make a copy" })).toHaveAttribute(
+      "href",
+      `/sign-in?redirect=%2Fworkflows%2F${wid}`
+    );
+  });
+
+  it("opens for a user it is not shared with as its public copy too, to like and to copy into a workflow of their own, which opens in its editor", async () => {
+    const { wid } = addPublicWorkflow();
+    addComputingUnit(db, { name: "Small unit" });
+    const { user, router } = renderApp(`/workflows/${wid}`, { session: sessionFor(admin) });
+
+    expect(await screen.findByText("The public copy, as its owner shows it to everyone.")).toBeInTheDocument();
+    expect(screen.queryByRole("toolbar", { name: "Workflow" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /^Like/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Liked/ })).toHaveAttribute("aria-pressed", "true"));
+    expect(db.likes).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Make a copy" }));
+
+    await waitFor(() => expect(db.workflows).toHaveLength(2));
+    const copy = db.workflows[1];
+    expect(copy).toMatchObject({ name: "Penguin masses_copy" });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/workflows/${copy.wid}`));
+    expect(await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByText("The public copy, as its owner shows it to everyone.")).not.toBeInTheDocument();
+  });
+
+  it("opens in its editor for its owner, and for someone it is shared with, to view only if that is all they may", async () => {
+    const { wid } = addPublicWorkflow({ grants: [{ uid: admin.uid, privilege: "READ" }] });
+    addComputingUnit(db, { name: "Small unit" });
+
+    const asOwner = renderApp(`/workflows/${wid}`, { session: sessionFor(reader) });
+    expect(await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search operators" })).toBeInTheDocument();
+    asOwner.unmount();
+
+    renderApp(`/workflows/${wid}`, { session: sessionFor(admin) });
+    expect(await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 })).toHaveTextContent("View only");
+    expect(screen.queryByRole("button", { name: "Make a copy" })).not.toBeInTheDocument();
+  });
+
+  it("shows a guest the versions its operators read, looked up as anyone may", async () => {
+    const { dataset, workflow, searched } = addWorkflowThatReadsADataset({ isPublic: true });
+    const { user } = renderApp(`/workflows/${workflow.wid}`);
+
+    const details = await openDatasetChip(user);
+
+    expect(await within(details).findByText("Palmer Archipelago penguins")).toBeInTheDocument();
+    expect(await within(details).findByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      `/datasets/${dataset.did}?version=${dataset.versions[0].dvid}&file=penguins.csv`
+    );
+    expect(searched).toEqual(["publicSearch"]);
+  });
+
+  it("looks the versions up among what the user may open, for whoever is signed in: a private one shared with them too", async () => {
+    const { dataset, workflow, searched } = addWorkflowThatReadsADataset({
+      grants: [{ uid: admin.uid, privilege: "READ" }],
+    });
+    const { user } = renderApp(`/workflows/${workflow.wid}`, { session: sessionFor(admin) });
+
+    const details = await openDatasetChip(user);
+
+    expect(await within(details).findByText("Palmer Archipelago penguins")).toBeInTheDocument();
+    expect(await within(details).findByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      `/datasets/${dataset.did}?version=${dataset.versions[0].dvid}&file=penguins.csv`
+    );
+    expect(searched).toEqual(["search"]);
+  });
+
+  it("sends a guest to sign in for a workflow that is not public, and back to it afterwards", async () => {
+    const { wid } = addWorkflow(db, { name: "Private one", ownerUid: reader.uid });
+
+    const { router } = renderApp(`/workflows/${wid}`);
+
+    expect(await screen.findByRole("heading", { name: "Sign in to Texera" })).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ redirect: `/workflows/${wid}` });
+  });
+
+  it("leaves the editor when its user's session ends: for the public copy, or to sign in where there is none", async () => {
+    const { wid: publicId } = addPublicWorkflow();
+    const { wid: privateId } = addWorkflow(db, { name: "Private one", ownerUid: reader.uid });
+    addComputingUnit(db, { name: "Small unit" });
+
+    const onPublic = renderApp(`/workflows/${publicId}`, { session: sessionFor(reader) });
+    await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 });
+    signOut();
+    expect(await screen.findByText("The public copy, as its owner shows it to everyone.")).toBeInTheDocument();
+    expect(screen.queryByRole("toolbar", { name: "Workflow" })).not.toBeInTheDocument();
+    onPublic.unmount();
+
+    const onPrivate = renderApp(`/workflows/${privateId}`, { session: sessionFor(reader) });
+    await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 });
+    signOut();
+    expect(await screen.findByRole("heading", { name: "Sign in to Texera" })).toBeInTheDocument();
+    expect(onPrivate.router.state.location.search).toEqual({ redirect: `/workflows/${privateId}` });
   });
 });
 

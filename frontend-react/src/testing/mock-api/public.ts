@@ -17,7 +17,8 @@
  * under the License.
  */
 
-// The hub (HubResource.scala, DashboardResource.publicSearch), and copying a public workflow
+// What anyone may read of the public resources, and how they were received (DashboardResource.publicSearch,
+// HubResource.scala, WorkflowResource.retrievePublicWorkflow), and copying a public workflow
 // (WorkflowResource.cloneWorkflow). A resource is made public or private through the catalog (./catalog), as every
 // kind is.
 
@@ -35,12 +36,12 @@ export interface MockLike {
   uid: number;
 }
 
-type HubType = MockLike["type"];
+type PublicType = MockLike["type"];
 
-export function hubHandlers(db: MockDb) {
+export function publicHandlers(db: MockDb) {
   const resourceOf = (type: string, id: number) =>
     db.resources.find(resource => resource.type === type && resource.id === id);
-  /** Who is signed in, if anyone: the hub answers people who are not, too. */
+  /** Who is signed in, if anyone: these answer people who are not, too. */
   const maybeSignedIn = (request: Request) => {
     const user = signedInUser(db, request);
     return user instanceof Response ? undefined : user;
@@ -63,7 +64,7 @@ export function hubHandlers(db: MockDb) {
     // GET /hub/counts?entityType=&entityId=…&actionTypes=… -> how many like and copied each.
     http.get("/api/hub/counts", ({ request }) => {
       const query = new URL(request.url).searchParams;
-      const type = query.get("entityType") as HubType;
+      const type = query.get("entityType") as PublicType;
       return HttpResponse.json(
         query.getAll("entityId").map(id => ({
           entityId: Number(id),
@@ -81,7 +82,7 @@ export function hubHandlers(db: MockDb) {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const query = new URL(request.url).searchParams;
-      const [type, id] = [query.get("entityType") as HubType, Number(query.get("entityId"))];
+      const [type, id] = [query.get("entityType") as PublicType, Number(query.get("entityId"))];
       const isLiked = db.likes.some(like => like.type === type && like.id === id && like.uid === user.uid);
       return HttpResponse.json([{ entityId: id, entityType: type, isLiked }]);
     }),
@@ -90,7 +91,7 @@ export function hubHandlers(db: MockDb) {
     http.post("/api/hub/:action", async ({ request, params }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
-      const { entityId, entityType } = (await request.json()) as { entityId: number; entityType: HubType };
+      const { entityId, entityType } = (await request.json()) as { entityId: number; entityType: PublicType };
       const mine = (like: MockLike) => like.type === entityType && like.id === entityId && like.uid === user.uid;
       const liked = db.likes.some(mine);
       if (params.action === "like" && !liked) db.likes.push({ type: entityType, id: entityId, uid: user.uid });
@@ -98,14 +99,15 @@ export function hubHandlers(db: MockDb) {
       return HttpResponse.json(params.action === "like" ? !liked : liked);
     }),
 
-    // GET /workflow/publicised/{wid} -> the public workflow, to anyone. One that is not public is not found.
+    // GET /workflow/publicised/{wid} -> the public copy of a public workflow, to anyone. One that is not public is
+    // not found.
     http.get<{ wid: string }>("/api/workflow/publicised/:wid", ({ params }) => {
       const workflow = db.workflows.find(each => each.wid === Number(params.wid));
       if (!workflow || !resourceOf("workflow", workflow.wid)?.isPublic) {
         return errorResponse(404, `Public workflow with id ${params.wid} not found`);
       }
       const { wid, name, description, content } = workflow;
-      return HttpResponse.json({ wid, name, description, content, readonly: true });
+      return HttpResponse.json({ wid, name, description, content, readonly: true, publicCopy: true });
     }),
 
     // POST /workflow/clone/{wid} -> the id of a new workflow of the user's, with the public workflow's content, in the

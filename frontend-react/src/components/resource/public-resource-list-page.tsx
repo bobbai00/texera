@@ -17,16 +17,20 @@
  * under the License.
  */
 
-import { createFileRoute } from "@tanstack/react-router";
-import { resourceListQuery } from "@/components/resource/api";
-import { workingProjectQuery } from "@/components/resource/working-project";
-import { ModelListPage } from "@/features/model/components/model-list-page";
+import type { SearchableKind } from "./api";
+import { ResourceListPage } from "./resource-list-page";
 
-export const Route = createFileRoute("/_signed-in/_dashboard/models/")({
-  loader: async ({ context: { queryClient } }) => {
-    // The list opens on what is in the project the user works in.
-    const project = await queryClient.ensureQueryData(workingProjectQuery());
-    return queryClient.fetchInfiniteQuery(resourceListQuery({ kind: "model", project: project?.id }));
-  },
-  component: ModelListPage,
-});
+/**
+ * The page of a kind as a guest has it: what people made public, to find and open. Whoever signs in has the same
+ * page with what else they may open, and the buttons that make and change things, from the kind's own feature.
+ */
+export function PublicResourceListPage({ kind }: { kind: SearchableKind }) {
+  return (
+    <ResourceListPage
+      kind={kind}
+      reader="guest"
+      description="What people made public for everyone to find and open."
+      emptyDescription="What anyone makes public, in its sharing, is listed here."
+    />
+  );
+}

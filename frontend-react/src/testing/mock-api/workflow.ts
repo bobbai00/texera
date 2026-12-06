@@ -53,6 +53,8 @@ export interface WorkflowSeed {
   description?: string | null;
   content?: WorkflowContent;
   ownerUid?: number;
+  /** Whether anyone may open it, as its public copy. Private, unless said. */
+  isPublic?: boolean;
   grants?: MockResource["grants"];
   /** The chat that made it, by its id, for a workflow that an agent started. */
   createdIn?: number;
@@ -65,7 +67,14 @@ export interface WorkflowSeed {
 
 /** Adds a workflow, as if its owner had made it, and returns it. */
 export function addWorkflow(db: MockDb, seed: WorkflowSeed): MockWorkflow {
-  const { name, description = null, content = emptyContent, ownerUid = admin.uid, grants = [] } = seed;
+  const {
+    name,
+    description = null,
+    content = emptyContent,
+    ownerUid = admin.uid,
+    isPublic = false,
+    grants = [],
+  } = seed;
   const creationTime = seed.creationTime ?? Date.UTC(2026, 10, 12, 12);
   const saves = seed.saves ?? [[creationTime, content]];
   // What a chat makes goes into the chat's project (Resources.tryCreate).
@@ -84,7 +93,7 @@ export function addWorkflow(db: MockDb, seed: WorkflowSeed): MockWorkflow {
     type: "workflow",
     id: workflow.wid,
     ownerUid,
-    isPublic: false,
+    isPublic,
     grants,
     ...(seed.createdIn !== undefined && { createdIn: seed.createdIn }),
     ...(project !== undefined && { project }),
@@ -94,7 +103,7 @@ export function addWorkflow(db: MockDb, seed: WorkflowSeed): MockWorkflow {
 
 /**
  * A workflow as the search sends it (DashboardWorkflow, built by WorkflowSearchQueryBuilder.toEntry). The search
- * selects only some columns of the workflow, so isPublic and content come back null.
+ * selects only some columns of the workflow, so content comes back null.
  */
 export function dashboardWorkflow(
   db: MockDb,
@@ -102,13 +111,15 @@ export function dashboardWorkflow(
   uid: number,
   accessLevel: MockPrivilege | "NONE"
 ) {
-  const { ownerUid } = db.resources.find(resource => resource.type === "workflow" && resource.id === workflow.wid)!;
+  const { ownerUid, isPublic } = db.resources.find(
+    resource => resource.type === "workflow" && resource.id === workflow.wid
+  )!;
   const { wid, name, description, creationTime, lastModifiedTime } = workflow;
   return {
     isOwner: ownerUid === uid,
     accessLevel,
     ownerName: db.users.find(user => user.uid === ownerUid)!.name,
-    workflow: { wid, name, description, creationTime, lastModifiedTime, isPublic: null, content: null },
+    workflow: { wid, name, description, creationTime, lastModifiedTime, isPublic, content: null },
     ownerId: ownerUid,
     coverImage: null,
     hasUnpublishedChanges: false,
@@ -137,13 +148,17 @@ export function workflowHandlers(db: MockDb) {
     // GET /resources/operator-metadata -> {operators, groups}: every operator type, the same for everyone.
     http.get("/api/resources/operator-metadata", () => HttpResponse.json(operatorMetadata)),
 
-    // GET /workflow/{wid} -> WorkflowWithPrivilege. Whoever may not change the workflow gets it read-only.
+    // GET /workflow/{wid} -> WorkflowWithPrivilege. Whoever may not change the workflow gets it read-only, and
+    // whoever a public workflow is not shared with gets its public copy, and is told so.
     http.get<{ wid: string }>("/api/workflow/:wid", ({ request, params }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const workflow = db.workflows.find(candidate => candidate.wid === Number(params.wid));
+      const isPublic = (workflow && resourceOf(workflow.wid)?.isPublic) ?? false;
       const privilege = workflow ? privilegeOf(db, resourceOf(workflow.wid)!, user.uid) : "NONE";
-      if (!workflow || privilege === "NONE") return errorResponse(403, "No sufficient access privilege.");
+      if (!workflow || (privilege === "NONE" && !isPublic)) {
+        return errorResponse(403, "No sufficient access privilege.");
+      }
       const { wid, name, description, content, creationTime, lastModifiedTime } = workflow;
       return HttpResponse.json({
         wid,
@@ -152,9 +167,10 @@ export function workflowHandlers(db: MockDb) {
         content,
         creationTime,
         lastModifiedTime,
-        isPublished: resourceOf(workflow.wid)?.isPublic ?? false,
+        isPublished: isPublic,
         readonly: privilege !== "WRITE",
         defaultView: "CANVAS",
+        publicCopy: privilege === "NONE",
       });
     }),
 

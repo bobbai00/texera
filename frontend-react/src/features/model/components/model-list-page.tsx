@@ -22,8 +22,8 @@ import { useWorkingProject } from "@/components/resource/working-project";
 import { modelDeletion } from "../api";
 
 /**
- * The models page: the models the user owns or that are shared with them, in the project they work in, each opening
- * on its page. A model is not created here yet.
+ * The models page as a user has it: the models they may open, in the project they work in, each opening on its page.
+ * A model is not created here yet.
  */
 export function ModelListPage() {
   return (

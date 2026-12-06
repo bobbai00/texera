@@ -25,17 +25,19 @@ import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
 import { sessionFor } from "@/testing/session";
 
+// The pages that only a user has, such as the computing units. The page of a kind that can be public is open to a
+// guest too (_anyone.test.tsx).
 describe("the pages for signed-in users", () => {
   it("send a visitor without a session to sign in, and remember where they were going", async () => {
-    const { router } = renderApp("/datasets");
+    const { router } = renderApp("/computing-units");
 
     expect(await screen.findByRole("heading", { name: "Sign in to Texera" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/sign-in");
-    expect(router.state.location.search).toEqual({ redirect: "/datasets" });
+    expect(router.state.location.search).toEqual({ redirect: "/computing-units" });
   });
 
   it("send an account that is not active yet to the inactive page, where it can sign out", async () => {
-    const { user } = renderApp("/datasets", { session: sessionFor(newcomer) });
+    const { user } = renderApp("/computing-units", { session: sessionFor(newcomer) });
 
     expect(await screen.findByRole("heading", { name: "Your account is not active yet" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sign out" }));
@@ -44,7 +46,7 @@ describe("the pages for signed-in users", () => {
   });
 
   it("drop an expired token and ask to sign in again", async () => {
-    renderApp("/datasets", { session: sessionFor(admin, { expiresAt: Date.now() - 60_000 }) });
+    renderApp("/computing-units", { session: sessionFor(admin, { expiresAt: Date.now() - 60_000 }) });
 
     expect(await screen.findByRole("heading", { name: "Sign in to Texera" })).toBeInTheDocument();
     expect(localStorage.getItem("access_token")).toBeNull();
@@ -60,10 +62,7 @@ describe("the pages for signed-in users", () => {
       .getAllByRole("link")
       .map(link => [link.textContent, link.getAttribute("href")]);
     expect(links).toEqual([
-      // The hub is on top, above the user's own work.
-      ["Public workflows", "/hub?kind=workflow"],
-      ["Public datasets", "/hub?kind=dataset"],
-      ["Public models", "/hub?kind=model"],
+      // The page of a kind lists what the user may open of it: their own, what is shared with them, what is public.
       ["Workflows", "/workflows"],
       ["Datasets", "/datasets"],
       ["Models", "/models"],
@@ -103,8 +102,8 @@ describe("the pages for signed-in users", () => {
   });
 
   it("go to sign in when the session ends in another tab or in the Angular app", async () => {
-    renderApp("/datasets", { session: sessionFor(admin) });
-    await screen.findByRole("heading", { name: "Datasets" });
+    renderApp("/computing-units", { session: sessionFor(admin) });
+    await screen.findByRole("heading", { name: "Computing units" });
 
     localStorage.removeItem("access_token");
     window.dispatchEvent(new StorageEvent("storage", { key: "access_token", newValue: null }));
@@ -113,11 +112,11 @@ describe("the pages for signed-in users", () => {
   });
 
   it("go to sign in when the server rejects the token as the first page loads", async () => {
-    server.use(http.get("/api/dashboard/search", () => new HttpResponse(null, { status: 401 })));
+    server.use(http.get("/api/computing-unit", () => new HttpResponse(null, { status: 401 })));
 
-    const { router } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { router } = renderApp("/computing-units", { session: sessionFor(admin) });
 
     expect(await screen.findByRole("heading", { name: "Sign in to Texera" })).toBeInTheDocument();
-    expect(router.state.location.search).toEqual({ redirect: "/datasets" });
+    expect(router.state.location.search).toEqual({ redirect: "/computing-units" });
   });
 });

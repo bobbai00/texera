@@ -39,6 +39,8 @@ interface Found {
   lastModifiedTime: number | null;
   /** The email of its owner, which the owner filter matches. */
   ownerEmail: string;
+  /** Whether it is public, which the visibility filter matches. */
+  isPublic: boolean;
   entry: object;
 }
 
@@ -46,34 +48,39 @@ interface Found {
 export function foundOf(db: MockDb, resource: MockResource, uid: number): Found {
   const privilege = privilegeOf(db, resource, uid);
   const ownerEmail = db.users.find(user => user.uid === resource.ownerUid)!.email;
+  const { isPublic } = resource;
   if (resource.type === "workflow") {
     const workflow = db.workflows.find(candidate => candidate.wid === resource.id)!;
     return {
       ...workflow,
       ownerEmail,
+      isPublic,
       entry: { resourceType: "workflow", workflow: dashboardWorkflow(db, workflow, uid, privilege) },
     };
   }
   if (resource.type === "dataset") {
     const dataset = db.datasets.find(candidate => candidate.did === resource.id)!;
     const entry = { resourceType: "dataset", dataset: dashboardDataset(db, dataset, uid, privilege) };
-    return { ...dataset, lastModifiedTime: null, ownerEmail, entry };
+    return { ...dataset, lastModifiedTime: null, ownerEmail, isPublic, entry };
   }
   const model = db.models.find(candidate => candidate.mid === resource.id)!;
   return {
     ...model,
     lastModifiedTime: null,
     ownerEmail,
+    isPublic,
     entry: { resourceType: "model", model: dashboardModel(db, model, uid, privilege) },
   };
 }
 
 /**
- * The search's answer from what it found: those of the owners it names, if it names any, by their emails, with every
- * keyword of the query, in the order it asks for, a page of them from start.
+ * The search's answer from what it found: those of the owners it names, if it names any, by their emails, only the
+ * public ones or only the others, if it says which (isPublic), with every keyword of the query, in the order it asks
+ * for, a page of them from start.
  */
 export function searchAnswer(found: Found[], query: URLSearchParams) {
   const owners = query.getAll("owner");
+  const visibility = query.get("isPublic");
   // The server cuts the keywords at the characters that PGroonga reads as operators.
   const keywords = query
     .getAll("query")
@@ -87,6 +94,7 @@ export function searchAnswer(found: Found[], query: URLSearchParams) {
 
   const matches = found
     .filter(({ ownerEmail }) => owners.length === 0 || owners.includes(ownerEmail))
+    .filter(({ isPublic }) => visibility === null || isPublic === (visibility === "true"))
     .filter(({ name, description }) => {
       const text = `${name} ${description ?? ""}`.toLowerCase();
       return keywords.every(keyword => text.includes(keyword));
@@ -108,8 +116,8 @@ export function searchAnswer(found: Found[], query: URLSearchParams) {
 
 export function searchHandlers(db: MockDb) {
   return [
-    // GET /dashboard/search?resourceType=&query=&orderBy=&start=&count=&owner=…&includePublic=&project= -> {results,
-    // more, hasMismatch}, of only what is in one project when it names one
+    // GET /dashboard/search?resourceType=&query=&orderBy=&start=&count=&owner=…&includePublic=&isPublic=&project=
+    // -> {results, more, hasMismatch}, of only what is in one project when it names one
     http.get("/api/dashboard/search", ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;

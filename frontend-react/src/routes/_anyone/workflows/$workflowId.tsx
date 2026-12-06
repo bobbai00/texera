@@ -21,9 +21,10 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
+import { requireUser } from "@/app/require-user";
 import { useMainNavigation } from "@/app/use-main-navigation";
-import { useSession } from "@/app/use-session";
-import { FullPageShell } from "@/components/layout/shell";
+import { useReader, useSession } from "@/app/use-session";
+import { FullPageShell, Shell } from "@/components/layout/shell";
 import { useWorkingProject } from "@/components/resource/working-project";
 import { publicSettingsQuery } from "@/components/settings/api";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
@@ -34,12 +35,18 @@ import { ExecutionHistory } from "@/features/execution/components/execution-hist
 import { ExecutionPanel, type ResultChoice } from "@/features/execution/components/execution-panel";
 import { useExecution } from "@/features/execution/use-execution";
 import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
-import { operatorMetadataQuery, workflowQuery } from "@/features/workflow/api";
+import { operatorMetadataQuery, type Workflow, workflowQuery } from "@/features/workflow/api";
+import { PublicWorkflowPage } from "@/features/workflow/components/public-workflow-page";
 import { WorkflowEditor } from "@/features/workflow/components/workflow-editor";
 import { operatorName } from "@/features/workflow/operator-name";
 import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
+import type { Session } from "@/lib/session";
+import { getSession, readerOf } from "@/lib/session";
+import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 
-export const Route = createFileRoute("/_signed-in/workflows/$workflowId")({
+// A workflow's one address, for everyone: its owner and the people it is shared with have its editor here, and
+// whoever else may read it, signed in or not, has the public copy of a public one.
+export const Route = createFileRoute("/_anyone/workflows/$workflowId")({
   params: {
     // A workflow id is a number; any other address is not found.
     parse: ({ workflowId }) => (/^\d+$/.test(workflowId) ? { workflowId: Number(workflowId) } : false),
@@ -56,13 +63,19 @@ export const Route = createFileRoute("/_signed-in/workflows/$workflowId")({
       chat: Number.isInteger(chat) && chat > 0 ? chat : undefined,
     };
   },
-  loader: ({ context: { queryClient }, params: { workflowId } }) =>
-    Promise.all([
-      queryClient.ensureQueryData(workflowQuery(workflowId)),
+  loader: async ({ context: { queryClient }, params: { workflowId }, location }) => {
+    const reader = readerOf(getSession());
+    await Promise.all([
+      queryClient.ensureQueryData(workflowQuery(workflowId, reader)).catch((error: unknown) => {
+        // A workflow that is not public may be one a guest has once they sign in.
+        if (reader === "guest") requireUser(location);
+        throw error;
+      }),
       queryClient.ensureQueryData(operatorMetadataQuery()),
-      // What the navigation beside the editor shows.
+      // What the navigation beside the page shows.
       queryClient.ensureQueryData(publicSettingsQuery()),
-    ]),
+    ]);
+  },
   // Another workflow is another editor: nothing of one may show in the next.
   remountDeps: ({ params }) => params,
   component: WorkflowRoute,
@@ -73,16 +86,58 @@ const propertyControls = { datasetFile: DatasetFilePicker, datasetVersion: Datas
 
 function WorkflowRoute() {
   const { workflowId } = Route.useParams();
-  const { version, chat } = Route.useSearch();
+  const session = useSession();
+  const reader = useReader();
+  const { data: workflow } = useSuspenseQuery(workflowQuery(workflowId, reader));
+  const { data: metadata } = useSuspenseQuery(operatorMetadataQuery());
+  // Whoever is given the workflow's public copy looks at it, and whoever is given its working copy edits it: the
+  // server says which, and only a user it answers is given the working copy.
+  if (workflow.publicCopy || !session) {
+    return (
+      <PublicCopy
+        workflow={workflow}
+        metadata={metadata}
+      />
+    );
+  }
+  return (
+    <Editor
+      workflow={workflow}
+      metadata={metadata}
+      session={session}
+    />
+  );
+}
+
+/** The public copy of a public workflow, in the shell, beside the navigation, with the way to a copy of one's own. */
+function PublicCopy({ workflow, metadata }: { workflow: Workflow; metadata: OperatorMetadata }) {
   const navigate = Route.useNavigate();
   const session = useSession();
   const navigation = useMainNavigation();
+  return (
+    <Shell
+      user={session ?? undefined}
+      {...navigation}>
+      <PublicWorkflowPage
+        workflow={workflow}
+        metadata={metadata}
+        reader={useReader()}
+        onCloned={id => void navigate({ to: "/workflows/$workflowId", params: { workflowId: id }, search: {} })}
+      />
+    </Shell>
+  );
+}
+
+/** The workflow's editor, for its owner and the people it is shared with: the whole window beside the navigation. */
+function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata: OperatorMetadata; session: Session }) {
+  const workflowId = workflow.id;
+  const { version, chat } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const navigation = useMainNavigation();
   const working = useWorkingProject();
-  const { data: workflow } = useSuspenseQuery(workflowQuery(workflowId));
-  const { data: metadata } = useSuspenseQuery(operatorMetadataQuery());
   // The page is three features side by side: editing the workflow, executing it, and the chat with the agent, which
   // does both. Each is given what it needs of the others here, so that none knows another.
-  const editing = useWorkflowEditing(workflowId, metadata, session?.name ?? "");
+  const editing = useWorkflowEditing(workflowId, metadata, session.name);
   const execution = useExecution(workflowId);
   const { content, problems, schemas } = editing;
   const executeUpTo = useExecutionUpTo(execution, content, problems);
@@ -94,7 +149,6 @@ function WorkflowRoute() {
   // message of the chat is about, which they clicked there to see on the canvas.
   const [about, setAbout] = useState<OperatorReference>();
   const [shownOperator, setShownOperator] = useState<{ operatorId: string }>();
-  if (!session) return null;
   const operatorNames = Object.fromEntries(
     content.operators.map(each => [each.operatorID, operatorName(each, schemas)])
   );

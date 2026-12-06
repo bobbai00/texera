@@ -17,16 +17,15 @@
  * under the License.
  */
 
-import { createFileRoute } from "@tanstack/react-router";
-import { resourceListQuery } from "@/components/resource/api";
-import { workingProjectQuery } from "@/components/resource/working-project";
-import { DatasetListPage } from "@/features/dataset/components/dataset-list-page";
+import { redirect } from "@tanstack/react-router";
+import { getSession, isActive } from "@/lib/session";
 
-export const Route = createFileRoute("/_signed-in/_dashboard/datasets/")({
-  loader: async ({ context: { queryClient } }) => {
-    // The list opens on what is in the project the user works in.
-    const project = await queryClient.ensureQueryData(workingProjectQuery());
-    return queryClient.fetchInfiniteQuery(resourceListQuery({ kind: "dataset", project: project?.id }));
-  },
-  component: DatasetListPage,
-});
+/**
+ * Sends a guest away from what only a user has: someone who is not signed in to sign in, and back to the address
+ * they asked for afterwards, and someone whose account may not use Texera to the page that says so.
+ */
+export function requireUser(location: { href: string }): void {
+  const session = getSession();
+  if (!session) throw redirect({ to: "/sign-in", search: { redirect: location.href } });
+  if (!isActive(session)) throw redirect({ to: "/inactive" });
+}

@@ -173,6 +173,23 @@ describe("projects", () => {
     expect((await namesIn("In this project")).sort()).toEqual(["Screening", "glucose"]);
   });
 
+  it("show what is in them as cards too, in the view the browser keeps for every list of resources", async () => {
+    const lab = addProject(db, { name: "Lab" });
+    addWorkflow(db, { name: "Screening", project: lab.rid });
+    const { user, unmount } = renderApp(`/projects/${lab.rid}`, { session: sessionFor(admin) });
+    expect(await namesIn("In this project")).toEqual(["Screening"]);
+    expect(screen.getByRole("radio", { name: "List" })).toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: "Cards" }));
+
+    expect(screen.getByRole("radio", { name: "Cards" })).toBeChecked();
+    expect(await namesIn("In this project")).toEqual(["Screening"]);
+    unmount();
+    // The page of a kind opens in the view that was chosen here.
+    renderApp("/workflows", { session: sessionFor(admin) });
+    expect(await screen.findByRole("radio", { name: "Cards" })).toBeChecked();
+  });
+
   it("are changed in place on their page: the name and the description", async () => {
     const lab = addProject(db, { name: "Lab" });
     const { user } = renderApp(`/projects/${lab.rid}`, { session: sessionFor(admin) });

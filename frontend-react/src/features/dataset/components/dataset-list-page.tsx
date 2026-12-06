@@ -23,8 +23,8 @@ import { datasetDeletion } from "../api";
 import { CreateDatasetDialog } from "./create-dataset-dialog";
 
 /**
- * The datasets page: the datasets the user owns or that are shared with them, in the project they work in, and the
- * button to create one there.
+ * The datasets page as a user has it: the datasets they may open, in the project they work in, and the button to
+ * create one there.
  */
 export function DatasetListPage() {
   return (

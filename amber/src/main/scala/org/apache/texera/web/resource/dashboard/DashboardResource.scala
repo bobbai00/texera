@@ -68,6 +68,7 @@ object DashboardResource {
    * @param count             The maximum number of results to return.
    * @param orderBy           The order in which to sort the results. Acceptable values are 'NameAsc', 'NameDesc', 'CreateTimeDesc', and 'EditTimeDesc'.
    * @param project           The project whose resources alone are found, by its rid; null for any.
+   * @param isPublic          Whether only what is public is found (true), or only what is not (false); null for both.
    */
   case class SearchQueryParams(
       @QueryParam("query") keywords: java.util.List[String] = new util.ArrayList[String](),
@@ -84,7 +85,8 @@ object DashboardResource {
       @QueryParam("start") @DefaultValue("0") offset: Int = 0,
       @QueryParam("count") @DefaultValue("20") count: Int = 20,
       @QueryParam("orderBy") @DefaultValue("EditTimeDesc") orderBy: String = "EditTimeDesc",
-      @QueryParam("project") project: Integer = null
+      @QueryParam("project") project: Integer = null,
+      @QueryParam("isPublic") isPublic: java.lang.Boolean = null
   )
 
   // Construct query for workflows

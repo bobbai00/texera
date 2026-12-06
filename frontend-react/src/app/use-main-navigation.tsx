@@ -19,11 +19,10 @@
 
 import { useSuspenseQuery } from "@tanstack/react-query";
 import type { SidebarProps } from "@/components/layout/sidebar";
-import { isOn, publicSettingsQuery } from "@/components/settings/api";
+import { publicSettingsQuery } from "@/components/settings/api";
 import { ChatList } from "@/features/agent/components/chat-list";
 import { ProjectPicker } from "@/features/project/components/project-picker";
-import { isActive } from "@/lib/session";
-import { navigationFor } from "./navigation";
+import { navigationFor, worksHere } from "./navigation";
 import { useSession } from "./use-session";
 
 /**
@@ -34,9 +33,8 @@ import { useSession } from "./use-session";
 export function useMainNavigation(): Pick<SidebarProps, "navigation" | "projectPicker"> {
   const session = useSession();
   const { data: settings } = useSuspenseQuery(publicSettingsQuery());
-  const working = session !== null && isActive(session) && isOn(settings, "your_work_enabled");
   return {
     navigation: navigationFor(session, settings, <ChatList />),
-    ...(working && { projectPicker: (compact: boolean) => <ProjectPicker compact={compact} /> }),
+    ...(worksHere(session, settings) && { projectPicker: (compact: boolean) => <ProjectPicker compact={compact} /> }),
   };
 }

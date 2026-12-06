@@ -17,12 +17,16 @@
  * under the License.
  */
 
-import { LayoutGridIcon, ListIcon } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import type { ResourceView } from "./resource-list";
+import { isResourceView, type ResourceView, resourceViews } from "./resource-views";
 
-/** Switches a list between a row and a card for each resource. */
-export function ResourceViewSwitch({ view, onChange }: { view: ResourceView; onChange: (view: ResourceView) => void }) {
+export interface ResourceViewSwitchProps {
+  view: ResourceView;
+  onChange: (view: ResourceView) => void;
+}
+
+/** Switches a list between its views (resource-views.ts). It stands above every list of resources. */
+export function ResourceViewSwitch({ view, onChange }: ResourceViewSwitchProps) {
   return (
     <ToggleGroup
       type="single"
@@ -30,19 +34,16 @@ export function ResourceViewSwitch({ view, onChange }: { view: ResourceView; onC
       aria-label="View"
       value={view}
       // The view that is on stays on when it is pressed again: a list always has one.
-      onValueChange={value => value && onChange(value as ResourceView)}>
-      <ToggleGroupItem
-        value="list"
-        aria-label="List"
-        title="List">
-        <ListIcon />
-      </ToggleGroupItem>
-      <ToggleGroupItem
-        value="cards"
-        aria-label="Cards"
-        title="Cards">
-        <LayoutGridIcon />
-      </ToggleGroupItem>
+      onValueChange={value => isResourceView(value) && onChange(value)}>
+      {Object.entries(resourceViews).map(([value, { label, icon: Icon }]) => (
+        <ToggleGroupItem
+          key={value}
+          value={value}
+          aria-label={label}
+          title={label}>
+          <Icon />
+        </ToggleGroupItem>
+      ))}
     </ToggleGroup>
   );
 }

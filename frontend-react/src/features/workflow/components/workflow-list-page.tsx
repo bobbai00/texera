@@ -31,8 +31,8 @@ import { createWorkflow, workflowDeletion } from "../api";
 const newWorkflowName = "Untitled workflow";
 
 /**
- * The workflows page: the workflows the user owns or that are shared with them, in the project they work in, and the
- * button to start one there.
+ * The workflows page as a user has it: the workflows they may open, in the project they work in, and the button to
+ * start one there.
  */
 export function WorkflowListPage() {
   const navigate = useNavigate();

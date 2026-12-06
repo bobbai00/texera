@@ -21,7 +21,7 @@ import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
 import { expect, fn, waitFor, within } from "storybook/test";
 import type { ExternalResource } from "@/components/resource/api";
-import { backendRequests, recordRequests, smallText } from "@/testing/stories";
+import { backendRequests, recordRequests, smallText, withoutProjects } from "@/testing/stories";
 import { externalFileQuery, externalFilesQuery, type ExternalFileText, externalResourceQuery } from "../api";
 import { ExternalResourcePage } from "./external-resource-page";
 
@@ -77,6 +77,7 @@ const files: { path: string; size: number; read: ExternalFileText }[] = [
 function withRepository(): Decorator {
   return Story => {
     const queryClient = useQueryClient();
+    withoutProjects(queryClient);
     queryClient.setQueryData(externalResourceQuery(utils.id).queryKey, utils);
     queryClient.setQueryData(externalFilesQuery(utils.id).queryKey, {
       files: files.map(({ path, size }) => ({ path, size })),

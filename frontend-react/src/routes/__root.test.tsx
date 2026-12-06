@@ -26,8 +26,8 @@ import { sessionFor } from "@/testing/session";
 
 describe("every page", () => {
   it("forgets the last user's data when the session ends", async () => {
-    const { queryClient } = renderApp("/datasets", { session: sessionFor(admin) });
-    await screen.findByRole("heading", { name: "Datasets" });
+    const { queryClient } = renderApp("/computing-units", { session: sessionFor(admin) });
+    await screen.findByRole("heading", { name: "Computing units" });
     queryClient.setQueryData(["datasets"], [{ name: "patients" }]);
 
     signOut();

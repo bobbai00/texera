@@ -18,10 +18,15 @@
  */
 
 import { useStoredState } from "@/components/use-stored-state";
-import type { ResourceView } from "./resource-list";
+import { defaultResourceView, isResourceView, type ResourceView } from "./resource-views";
 
-/** The view the user likes their lists in, which their browser keeps for the next list they open. One view serves
- * every list; a browser that keeps nothing shows the list. */
+/**
+ * The view the user likes their lists in, with the way to change it: for the switch above a list, and the list under
+ * it. Their browser keeps it for the next list they open, so one choice serves every list; a browser that keeps
+ * nothing shows the first view.
+ */
 export function useResourceView() {
-  return useStoredState<ResourceView>("texera.resourceView", stored => (stored === "cards" ? "cards" : "list"));
+  return useStoredState<ResourceView>("texera.resourceView", stored =>
+    isResourceView(stored) ? stored : defaultResourceView
+  );
 }

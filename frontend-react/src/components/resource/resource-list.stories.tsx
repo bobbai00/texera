@@ -62,7 +62,7 @@ const resources: Resource[] = [
 
 const meta = {
   component: ResourceList,
-  args: { label: "Resources", resources },
+  args: { label: "Resources", resources, view: "list" },
 } satisfies Meta<typeof ResourceList>;
 
 export default meta;
@@ -85,9 +85,17 @@ export const WithActions: Story = {
   args: { itemActions: () => <Button variant="outline">Open</Button> },
 };
 
-/** The same resources as cards, which stand two or three to a row where there is room. */
+/**
+ * The same resources as cards, which stand two or three to a row where there is room. A card says of a resource what
+ * its row says.
+ */
 export const AsCards: Story = {
   args: { view: "cards" },
+  play: async ({ canvas }) => {
+    const card = canvas.getAllByRole("listitem")[1];
+    await expect(card).toHaveTextContent("Shared with you through the chat Which flowers are which species?");
+    await expect(canvas.getByRole("link", { name: "Iris species classification" })).toBeVisible();
+  },
 };
 
 /**

@@ -27,30 +27,31 @@ import { ResourceBrowser, type ResourceBrowserProps } from "./resource-browser";
 
 export interface ResourceListPageProps<K extends ListedKind> extends Pick<
   ResourceBrowserProps<K>,
-  "kind" | "scope" | "deletion" | "itemDetails" | "itemPage"
+  "kind" | "reader" | "deletion" | "itemDetails"
 > {
   /** What the page says under its title, if it has more to say than that. */
   description?: string;
   /**
    * The project whose resources alone the user's list holds, which the page names under its title: the project the
-   * user works in. Without one, it holds everything the user has.
+   * user works in. Without one, it holds everything the user may open.
    */
   project?: NamedResourceRef | null;
   /** The page's buttons, such as the one that creates a resource of the kind. */
   actions?: ReactNode;
   /** Something the page has to say above the list, such as why creating a resource failed. */
   notice?: ReactNode;
-  /** What to tell a user when there is no resource to list yet. */
+  /** What to tell whoever reads the page when there is no resource to list yet. */
   emptyDescription: string;
 }
 
 /**
- * The page that lists resources of one kind: the user's own and those shared with them, in the project they work in
- * or in all, or the hub's, which are everyone's public ones. It is the same page for every kind and every list.
+ * The page of a kind, which lists what whoever reads it may open: the user's own, those shared with them and
+ * everyone's public ones, in the project they work in or in all, or, for a guest, the public ones alone. It is the
+ * same page for every kind and every reader.
  */
 export function ResourceListPage<K extends ListedKind>({
   kind,
-  scope = "yours",
+  reader = "user",
   description,
   project,
   actions,
@@ -59,12 +60,12 @@ export function ResourceListPage<K extends ListedKind>({
   ...browser
 }: ResourceListPageProps<K>) {
   const { plural, icon } = resourceKinds[kind];
-  const title = scope === "public" ? `Public ${plural.toLowerCase()}` : plural;
+  const listed = `${reader === "guest" ? "public " : ""}${plural.toLowerCase()}`;
   const where = project ? ` in ${project.name}` : "";
   return (
     <Page>
       <PageHeader
-        title={title}
+        title={plural}
         icon={icon}
         description={[project && `In ${project.name}.`, description].filter(Boolean).join(" ") || undefined}
         actions={actions}
@@ -72,13 +73,13 @@ export function ResourceListPage<K extends ListedKind>({
       {notice}
       <ResourceBrowser
         kind={kind}
-        scope={scope}
+        reader={reader}
         project={project?.id}
-        label={title}
+        label={plural}
         empty={
           <EmptyState
             icon={icon}
-            title={`No ${title.toLowerCase()}${where} yet`}
+            title={`No ${listed}${where} yet`}
             description={emptyDescription}
           />
         }

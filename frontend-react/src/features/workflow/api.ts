@@ -25,6 +25,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { provenanceOf, resourceKey } from "@/components/resource/api";
 import { api } from "@/lib/api-client";
 import { inProject, type Resource, type ResourceDeletion } from "@/lib/resource";
+import type { Reader } from "@/lib/session";
 import { type CompilationAnswer, type Compilation, readCompilation } from "@/lib/workflow/compilation";
 import { emptyContent, parseContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
@@ -32,7 +33,7 @@ import type { LogicalPlan } from "@/lib/workflow/plan";
 import { historyOf, type VersionRecord, type WorkflowHistory } from "@/lib/workflow/versions";
 
 /**
- * A workflow as its editor opens it, with what the catalog says of it: the chat that made it, if one did, the project it
+ * A workflow as its page opens it, with what the catalog says of it: the chat that made it, if one did, the project it
  * is in, the chat or the project through which it reached the user, if that is how it did, and what the user may do
  * with it, which tells its owner from the others. Each is absent where the catalog cannot say.
  */
@@ -42,8 +43,13 @@ export interface Workflow
   name: string;
   description: string;
   content: WorkflowContent;
-  /** The signed-in user may look at the workflow but not change it. */
+  /** Whoever reads the workflow may look at it but not change it. */
   readonly: boolean;
+  /**
+   * This is the public copy of a public workflow, which whoever it is not shared with is given: as its owner pinned
+   * it, or as it is now. Its owner and the people it is shared with are given the working copy, which they edit.
+   */
+  publicCopy: boolean;
 }
 
 /** A workflow as the server sends it (WorkflowWithPrivilege). Its content is JSON in a string. */
@@ -53,18 +59,33 @@ interface WorkflowAnswer {
   description: string | null;
   content: string | null;
   readonly: boolean;
+  publicCopy: boolean;
 }
 
-/** One workflow, with everything on its canvas, and where the catalog says it came from. */
-export function workflowQuery(id: number) {
+/**
+ * One workflow, with everything on its canvas, as whoever reads it is given it. The user it is theirs or shared with
+ * has its working copy, and where the catalog says it came from. Any other user has the public copy of a public one,
+ * and so does a guest, from the address anyone may ask.
+ */
+export function workflowQuery(id: number, reader: Reader = "user") {
+  const ref = { kind: "workflow" as const, id };
   return queryOptions({
-    queryKey: resourceKey({ kind: "workflow", id }),
+    queryKey: resourceKey(ref, reader),
     queryFn: async (): Promise<Workflow> => {
-      const [{ wid, name, description, content, readonly }, provenance] = await Promise.all([
-        api<WorkflowAnswer>(`/workflow/${id}`),
-        provenanceOf({ kind: "workflow", id }),
+      const [{ wid, name, description, content, readonly, publicCopy }, provenance] = await Promise.all([
+        api<WorkflowAnswer>(reader === "guest" ? `/workflow/publicised/${id}` : `/workflow/${id}`),
+        // The catalog answers the user alone.
+        reader === "guest" ? {} : provenanceOf(ref),
       ]);
-      return { id: wid, name, description: description ?? "", content: parseContent(content), readonly, ...provenance };
+      return {
+        id: wid,
+        name,
+        description: description ?? "",
+        content: parseContent(content),
+        readonly,
+        publicCopy,
+        ...provenance,
+      };
     },
   });
 }
@@ -97,6 +118,14 @@ export async function createWorkflow(
     headers: inProject(project),
   });
   return created.workflow.wid;
+}
+
+/**
+ * Copies a public workflow, as everyone it is not shared with sees it, into a new workflow of the user's, in a project
+ * or in none, and returns its id.
+ */
+export function cloneWorkflow(id: number, project?: number): Promise<number> {
+  return api<number>(`/workflow/clone/${id}`, { method: "POST", json: {}, headers: inProject(project) });
 }
 
 /** Every version of a workflow, newest first, rebuilt from what is saved of it (WorkflowVersionResource.scala). */

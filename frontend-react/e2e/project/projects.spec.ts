@@ -159,11 +159,13 @@ test("user makes a project and works in it: what they make, move into it or star
     expect(await backend.projectOf("workflows", byTheChat.wid)).toBe(made.project);
     await chat.answered(120_000);
 
-    // "All" works in no project again: every list has everything.
+    // "All" works in no project again: every list has everything. Of the workflows, the owner's own three are the
+    // private ones: the others listed are everyone's public ones.
     await page.getByRole("button", { name: `Project: ${name}` }).click();
     await page.getByRole("menuitemradio", { name: "All" }).click();
     await page.goto("workflows");
     await expect(workflows.getByRole("link", { name: elsewhere.name })).toBeVisible();
+    await page.getByRole("radio", { name: "Private" }).click();
     await expect(workflows.getByRole("listitem")).toHaveCount(3);
   } finally {
     // The project first: once it is gone, the member no longer has what was in it. The dataset goes with the others

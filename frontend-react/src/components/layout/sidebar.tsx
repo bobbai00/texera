@@ -50,13 +50,13 @@ export interface NavigationItem {
 }
 
 export interface SidebarProps {
-  /** Who is signed in: nobody, on a page anyone may open, such as the hub's. */
+  /** Who is signed in: nobody, on a page anyone may open, such as a kind's, which lists a guest its public ones. */
   user?: Pick<Session, "name" | "email" | "avatar">;
   navigation: NavigationGroup[];
   /**
    * The project the user works in, at the top of the navigation under the way home, from the feature that has it:
    * whole, or as its icon alone while the navigation is folded. None for someone who works in no project, such as a
-   * visitor of the hub.
+   * guest.
    */
   projectPicker?: (compact: boolean) => ReactNode;
 }

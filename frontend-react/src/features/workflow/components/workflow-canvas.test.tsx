@@ -1281,7 +1281,7 @@ describe("the chips around the cards", () => {
     await user.click(await screen.findByRole("button", { name: "penguins v1" }));
     await within(await screen.findByRole("dialog")).findByText("Not found, or you cannot read it.");
     await user.keyboard("{Escape}");
-    redraw({ resourceScope: "public" });
+    redraw({ reader: "guest" });
     await user.click(screen.getByRole("button", { name: "penguins v1" }));
     await within(await screen.findByRole("dialog")).findByText("Not found, or you cannot read it.");
 

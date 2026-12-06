@@ -17,27 +17,17 @@
  * under the License.
  */
 
-import { createFileRoute } from "@tanstack/react-router";
-import type { SearchableKind } from "@/components/resource/api";
-import { HubPage } from "@/features/hub/components/hub-page";
+import { Link, useLocation } from "@tanstack/react-router";
+import type { ComponentProps } from "react";
 
-const kinds: SearchableKind[] = ["workflow", "dataset", "model"];
-
-export const Route = createFileRoute("/hub/")({
-  // The kind of public resources shown: ?kind=dataset. Workflows, without one.
-  validateSearch: ({ kind }: Record<string, unknown>): { kind: SearchableKind } => ({
-    kind: kinds.find(each => each === kind) ?? "workflow",
-  }),
-  component: HubRoute,
-});
-
-function HubRoute() {
-  const { kind } = Route.useSearch();
-  // Another kind is another list: nothing of one may show in the next.
+/** The way to sign in from a page that a guest has open, and back to that page afterwards. */
+export function SignInLink(props: Omit<ComponentProps<"a">, "href">) {
+  const page = useLocation({ select: location => location.href });
   return (
-    <HubPage
-      key={kind}
-      kind={kind}
+    <Link
+      to="/sign-in"
+      search={{ redirect: page }}
+      {...props}
     />
   );
 }

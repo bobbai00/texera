@@ -274,6 +274,47 @@ class WorkflowAsResourceSpec
     found(SearchQueryParams(project = lab)) shouldBe List(inTheLab)
   }
 
+  it should "find only what is public, or only what is not, when it says which, and say which each is" in {
+    val shown = workflows.createWorkflow(named("shown to everyone"), asBob).workflow.wid
+    val kept = workflows.createWorkflow(named("kept"), asBob).workflow.wid
+    Resources.update(ctx, shown, isPublic = Some(true))
+    // What the search finds for someone, the public ones of others among it, each with whether
+    // it is public.
+    def found(by: SessionUser, isPublic: java.lang.Boolean = null): Map[Integer, Boolean] =
+      DashboardResource
+        .searchAllResources(
+          by,
+          SearchQueryParams(resourceType = "workflow", isPublic = isPublic),
+          includePublic = true
+        )
+        .results
+        .flatMap(_.workflow)
+        .map(listed => listed.workflow.wid -> listed.workflow.isPublic.booleanValue)
+        .toMap
+
+    found(asBob) shouldBe Map(shown -> true, kept -> false)
+    found(asBob, isPublic = true) shouldBe Map(shown -> true)
+    found(asBob, isPublic = false) shouldBe Map(kept -> false)
+    // Someone it is not shared with finds the public one, and nothing that is not public.
+    found(asAlice) shouldBe Map(shown -> true)
+    found(asAlice, isPublic = false) shouldBe empty
+  }
+
+  "A workflow's answer" should "say that it is the public copy to whoever the workflow is not theirs or shared with" in {
+    val wid = workflows.createWorkflow(named("shown to everyone"), asBob).workflow.wid
+    Resources.update(ctx, wid, isPublic = Some(true))
+
+    workflows.retrieveWorkflow(wid, asBob).publicCopy shouldBe false
+    val asPasserBy = workflows.retrieveWorkflow(wid, asAlice)
+    (asPasserBy.publicCopy, asPasserBy.readonly) shouldBe ((true, true))
+    workflows.retrievePublicWorkflow(wid).publicCopy shouldBe true
+
+    // Shared with her, she has the working copy, as its owner has, though she may only read it.
+    ResourceFixtures.share(ctx, wid, alice.getUid, PrivilegeEnum.READ)
+    val asReader = workflows.retrieveWorkflow(wid, asAlice)
+    (asReader.publicCopy, asReader.readonly) shouldBe ((false, true))
+  }
+
   "A workflow" should "have no conversation when the request that makes it names none" in {
     val wid = workflows.createWorkflow(named("by hand"), asBob).workflow.wid
     val resource = Resources.find(ctx, wid).get

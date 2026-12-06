@@ -122,10 +122,10 @@ describe("Sidebar", () => {
     expect(await screen.findByRole("menu")).toHaveTextContent("zoe@example.com");
   });
 
-  it("offers someone who is not signed in the way to sign in, and the theme", async () => {
+  it("offers someone who is not signed in the way to sign in and back to the page, and the theme", async () => {
     const { user } = renderWithProviders(<Sidebar navigation={navigation} />);
 
-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in?redirect=%2F");
     expect(screen.queryByRole("button", { name: "Account" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Dark theme" }));
     expect(document.documentElement).toHaveClass("dark");
@@ -133,8 +133,8 @@ describe("Sidebar", () => {
     expect(document.documentElement).not.toHaveClass("dark");
   });
 
-  it("signs the user out from their menu and opens the sign-in page", async () => {
-    const { user } = renderApp("/datasets", { session: sessionFor(admin) });
+  it("signs the user out from their menu, which opens the sign-in page from a page that only users have", async () => {
+    const { user } = renderApp("/computing-units", { session: sessionFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Account" }));
     await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));

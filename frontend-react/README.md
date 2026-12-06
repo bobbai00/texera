@@ -28,7 +28,7 @@ Here so far:
 - **Datasets** and **models** (lists, and one page for both: files, versions, and what is in each file: a table of a
   CSV or Excel file's rows, text and code highlighted, JSON laid out, Markdown formatted, a page, an image, a PDF, a
   video or a sound; of a big file, its start; and of a model, what it was made with and how it is saved), the list of
-  **workflows**, and sharing any of them, with people or with everyone through the hub.
+  **workflows**, and sharing any of them, with people or with everyone.
 - **External resources**: a repository on GitHub that Texera refers to at one commit, which the agent adds when it is
   named to it: their list, and a page of each, with where it is kept, its files, the text of the one chosen as code or
   formatted, and its README.
@@ -50,8 +50,10 @@ Here so far:
 - **Chats with the agent**, which the catalog keeps as resources: started on the page the app opens on or beside a
   workflow, listed in the navigation, and renamed, shared and deleted as any resource is. Sharing a chat shares the
   workflow the chat made (see [The Agent](#the-agent)).
-- **Computing units**, **environments**, **quota**, **sign-up**, the **hub** (public workflows, datasets and
-  models, a public workflow to look inside, like and copy), and the administration's **users**, **executions**,
+- **Public resources**: the Workflows, Datasets and Models pages list everyone's public ones beside the user's own,
+  with a filter for the public ones or the others, and a guest has the same pages with the public ones alone. Whoever
+  a public workflow is not shared with opens its public copy at its address, to look inside, like and copy.
+- **Computing units**, **environments**, **quota**, **sign-up**, and the administration's **users**, **executions**,
   **computing units** and **settings**. The navigation leaves out what the settings switch off.
 
 A page that is not here yet (the administration's Gmail and curated images) opens in the Angular app. The gateway
@@ -84,7 +86,6 @@ frontend-react/
     │   ├── execution/  #   executing a workflow: unit, controls, results, console, errors, past executions
     │   ├── agent/      #   the chats with the agent: their list, a chat's socket, turns, cards, questions
     │   ├── computing-unit/  # the user's computing units, and making one
-    │   ├── hub/        #   what is public: the lists, a public workflow, likes and copies
     │   ├── admin/      #   users, executions, computing units and settings of the deployment
     │   └── auth/ dataset/ environment/ external-resource/ model/ quota/
     ├── lib/            # shared code without React: the API client, the session, the theme, the resource model
@@ -335,11 +336,11 @@ The stories of the workflow canvas and of the editor draw them from literal data
 that enters no room, and check in Chrome what jsdom cannot see: where cards and chips are drawn, what is seen, and
 that no text is under 12px. Each checks that it asked the backend nothing, not even for a socket.
 
-The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/hub/` are of what only this app has: building a workflow, the
+The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/public/` are of what only this app has: building a workflow, the
 columns each operator is offered, executing, pausing, resuming and stopping an execution, writing a Python UDF and its
 parameters, two people editing one workflow, an execution watched from a second browser, the canvas's menu and
 comments, a workflow's history and
-executions, sharing a workflow with someone, computing units, and the hub. They run against the backend of `yarn stack:up` too: before the tests,
+executions, sharing a workflow with someone, computing units, and public workflows. They run against the backend of `yarn stack:up` too: before the tests,
 `e2e/support/global-setup.ts` makes the test user a computing unit, "End-to-end tests", and where the deployment
 asks for one a warehouse for the results, both of which it keeps. To run them
 against another Texera, with the app on a dev server:
@@ -347,7 +348,7 @@ against another Texera, with the app on a dev server:
 ```bash
 TEXERA_GATEWAY=http://127.0.0.1:8080 yarn shared-editing
 TEXERA_GATEWAY=http://127.0.0.1:8080 yarn dev
-E2E_GATEWAY=http://127.0.0.1:8080 E2E_REACT_URL=http://localhost:5173/alpha/ yarn playwright test e2e/workflow e2e/compute e2e/hub --project=react
+E2E_GATEWAY=http://127.0.0.1:8080 E2E_REACT_URL=http://localhost:5173/alpha/ yarn playwright test e2e/workflow e2e/compute e2e/public --project=react
 ```
 
 The tests in `e2e/ai/` need a real model. Start the backend with `ANTHROPIC_API_KEY` set and run the tests with it
@@ -423,9 +424,9 @@ To test the backend of a branch, build its images and point `IMAGE_REGISTRY` and
   adds to `package.json`, and add any color it uses to `tokens.css` and `globals.css`.
 - **A kind of resource** (workflow, dataset, model, computing unit, chat, external resource) is a `Resource`
   (`src/lib/resource.ts`), and `src/components/resource/api.ts` turns the backend's answers into that shape. Every
-  list page of resources, the user's or the hub's, is a `ResourceListPage`: one search box, one order, a list or cards
-  (the user's choice, kept in their browser), and the same menu on each, read through `resourceListQuery`, whatever
-  the kind. What one kind adds, such as where a computing unit stands, comes in through `itemDetails`. A resource's
+  list page of resources, for a user or a guest, is a `ResourceListPage`: one search box, one order, the filter of
+  public ones for a kind that can be public, a list or cards (the user's choice, kept in their browser), and the same
+  menu on each, read through `resourceListQuery`, whatever the kind. What one kind adds, such as where a computing unit stands, comes in through `itemDetails`. A resource's
   own page starts with a `ResourcePageHeader` and `ResourceActions`, and `kinds.tsx` says which of a kind's pages are
   in React. A button that acts on a resource asks `can(resource, action)` first. A person is drawn as a `UserAvatar`:
   their picture, or their initials.

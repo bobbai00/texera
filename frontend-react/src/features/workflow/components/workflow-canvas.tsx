@@ -56,10 +56,10 @@ import {
 } from "react";
 import { useFloatingInsets } from "@/components/floating/area-context";
 import type { Insets } from "@/components/floating/geometry";
-import type { ResourceScope } from "@/components/resource/api";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { ResourcePath } from "@/lib/resource-path";
+import type { Reader } from "@/lib/session";
 import { currentTheme, subscribeToTheme } from "@/lib/theme";
 import {
   type CardChips,
@@ -131,10 +131,10 @@ export interface WorkflowCanvasProps {
    */
   chips?: boolean;
   /**
-   * Whose datasets and models a chip looks up once it is opened: those the user may read, or, for someone who is not
-   * signed in, as the hub shows a workflow to anyone, the public ones.
+   * Who looks at the workflow, among whose datasets and models a chip looks up what it names once it is opened: the
+   * user's, or, for a guest, who is shown a public workflow as anyone is, the public ones.
    */
-  resourceScope?: ResourceScope;
+  reader?: Reader;
   /** Shows the result an operator kept, as a click on its chip asks. */
   onShowResult?: (operatorId: string) => void;
   /** The other people editing the workflow: the canvas shows their pointers, and each operator who has it selected. */
@@ -313,7 +313,7 @@ function Canvas({
   progress = none,
   results = none,
   chips = true,
-  resourceScope,
+  reader,
   onShowResult,
   collaborators = nobody,
   held = nothingHeld,
@@ -350,10 +350,10 @@ function Canvas({
       onEdit,
       card,
       executeUpTo,
-      resourceScope,
+      reader,
       onShowResult,
     }),
-    [density, readOnly, onPatch, editing, justAdded, openToRead, onEdit, card, executeUpTo, resourceScope, onShowResult]
+    [density, readOnly, onPatch, editing, justAdded, openToRead, onEdit, card, executeUpTo, reader, onShowResult]
   );
   // React Flow describes every node to whoever comes to it with the keyboard, under this id: how it is selected, moved
   // and removed.

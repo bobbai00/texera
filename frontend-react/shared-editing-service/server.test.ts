@@ -172,6 +172,17 @@ describe("the shared editing service", () => {
     expect(ids(stranger.document)).toEqual([]);
   });
 
+  it("refuses someone a public workflow is not shared with, who has its public copy and not its room", async () => {
+    const { wid } = addWorkflow(db, { name: "Iris", content: saved, isPublic: true });
+    const owner = await open(admin, wid);
+
+    const passerBy = await open(reader, wid);
+
+    expect(passerBy.room.state().entry).toBe("refused");
+    expect(ids(passerBy.document)).toEqual([]);
+    expect(owner.room.state().entry).toBe("entered");
+  });
+
   it("keeps a room for a while after the last person has left, then fills it anew for whoever comes", async () => {
     startSharedEditing({ roomStaysMs: 300 });
     const { wid } = addWorkflow(db, { name: "Iris", content: saved });
@@ -363,6 +374,19 @@ describe("the rooms' API, for someone outside the room", () => {
     expect((await change(reader, wid, saved, withSort(saved))).status).toBe(403);
     expect(savedContent(wid)).toEqual(saved);
     expect((await askRoom({ method: "GET", path: `/rooms/${wid}` })).status).toBe(401);
+  });
+
+  it("turns away someone a public workflow is not shared with, as the room does", async () => {
+    const { wid } = addWorkflow(db, { name: "Iris", content: saved, isPublic: true });
+
+    expect(await read(reader, wid)).toMatchObject({
+      status: 403,
+      body: { error: `Workflow ${wid} is not shared with this user.` },
+    });
+    expect((await change(reader, wid, saved, withSort(saved))).status).toBe(403);
+    expect(savedContent(wid)).toEqual(saved);
+    // Its owner reads the room as ever.
+    expect((await read(admin, wid)).body).toMatchObject({ readonly: false });
   });
 
   it("shows who is at work in the room to everyone in it, until they are done", async () => {

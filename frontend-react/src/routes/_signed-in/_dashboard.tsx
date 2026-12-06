@@ -17,28 +17,13 @@
  * under the License.
  */
 
-import { createFileRoute, Outlet } from "@tanstack/react-router";
-import { useMainNavigation } from "@/app/use-main-navigation";
-import { useSession } from "@/app/use-session";
-import { Shell } from "@/components/layout/shell";
+import { createFileRoute } from "@tanstack/react-router";
+import { DashboardShell } from "@/app/dashboard-shell";
 import { publicSettingsQuery } from "@/components/settings/api";
 
-// The pages of the dashboard: each is shown in the shell, beside the navigation, which shows the areas that the
-// settings leave on.
+// The pages of the dashboard that are a user's alone. The navigation beside them shows the areas that the settings
+// leave on.
 export const Route = createFileRoute("/_signed-in/_dashboard")({
   loader: ({ context: { queryClient } }) => queryClient.ensureQueryData(publicSettingsQuery()),
-  component: Dashboard,
+  component: DashboardShell,
 });
-
-function Dashboard() {
-  const session = useSession();
-  const navigation = useMainNavigation();
-  if (!session) return null;
-  return (
-    <Shell
-      user={session}
-      {...navigation}>
-      <Outlet />
-    </Shell>
-  );
-}

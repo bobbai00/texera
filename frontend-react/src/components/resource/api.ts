@@ -28,7 +28,7 @@
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
 import type { ResourcePath } from "@/lib/resource-path";
-import { publicKey } from "@/lib/session";
+import { publicKey, type Reader } from "@/lib/session";
 import {
   type AccessLevel,
   accessLevelOf,
@@ -61,16 +61,22 @@ import {
 } from "./catalog";
 
 // Query keys. Everything the cache holds about one resource nests under resourceKey, and every list of a kind
-// under resourceListKey, so a change to a resource can refresh or forget all of it without knowing the queries.
+// under resourceListKey, so a change to a resource can refresh or forget all of it without knowing the queries. What
+// a guest reads is what anyone may, so it is kept apart, under `publicKey`, and stays when the session changes.
 
-/** The key that every query about one resource starts with. */
-export function resourceKey({ kind, id }: ResourceRef) {
-  return ["resources", kind, id] as const;
+/** The key that every query of one reader starts with. */
+function readerKey(reader: Reader) {
+  return reader === "guest" ? publicKey : [];
 }
 
-/** The key that every list of the resources of a kind starts with. */
-export function resourceListKey(kind: ResourceKind) {
-  return ["resources", kind, "list"] as const;
+/** The key that every query about one resource starts with, as the user reads it, or as a guest does. */
+export function resourceKey({ kind, id }: ResourceRef, reader: Reader = "user") {
+  return [...readerKey(reader), "resources", kind, id] as const;
+}
+
+/** The key that every list of the resources of a kind starts with, as the user reads it, or as a guest does. */
+export function resourceListKey(kind: ResourceKind, reader: Reader = "user") {
+  return [...readerKey(reader), "resources", kind, "list"] as const;
 }
 
 type Privilege = "NONE" | "READ" | "WRITE";
@@ -100,9 +106,9 @@ interface ModelAnswer extends Omit<DatasetAnswer, "dataset"> {
   };
 }
 
-/** A workflow as the search sends it (DashboardWorkflow): owned by name, and without saying whether it is public. */
+/** A workflow as the search sends it (DashboardWorkflow): owned by name. */
 interface WorkflowAnswer {
-  workflow: { wid: number; name: string; description: string | null; creationTime: number };
+  workflow: { wid: number; name: string; description: string | null; isPublic: boolean; creationTime: number };
   ownerName: string;
   accessLevel: Privilege;
   isOwner: boolean;
@@ -148,8 +154,9 @@ function fromWorkflowAnswer({ workflow, ownerName, accessLevel, isOwner }: Workf
     name: workflow.name,
     description: workflow.description ?? "",
     owner: ownerName,
+    isPublic: workflow.isPublic,
     createdAt: workflow.creationTime,
-    access: toAccessLevel({ isOwner, privilege: accessLevel }),
+    access: toAccessLevel({ isOwner, privilege: accessLevel, isPublic: workflow.isPublic }),
   };
 }
 
@@ -212,11 +219,12 @@ interface ResourcesOfKinds {
 export type ResourceOf<K extends ListedKind> = ResourcesOfKinds[K];
 
 /**
- * Whose resources are read: the user's, in their session, where a list holds their own and those shared with them,
- * and a lookup by a path finds everyone's public ones too; or everyone's public ones, which anyone may read, signed in
- * or not, kept under `publicKey`.
+ * What a list can be narrowed to by whether a resource is public, as its filter words each: everything, what anyone
+ * may open, or what only its owner and the people it is shared with may.
  */
-export type ResourceScope = "yours" | "public";
+export const resourceVisibilities = { all: "All", public: "Public", private: "Private" } as const;
+
+export type ResourceVisibility = keyof typeof resourceVisibilities;
 
 /** The orders a list can be in, as the search names them. Every searchable kind has a name and a creation time. */
 export const resourceOrders = {
@@ -230,14 +238,19 @@ export type ResourceOrder = keyof typeof resourceOrders;
 
 export interface ResourceListSearch<K extends ListedKind = ListedKind> {
   kind: K;
-  /** By default the user's own and those shared with them. */
-  scope?: ResourceScope;
+  /**
+   * Who reads the list. By default the user, who has everything they may open: their own, those shared with them
+   * and, of a kind that can be public, everyone's public ones. A guest has the public ones alone.
+   */
+  reader?: Reader;
   /** Words to look for in names and descriptions. Without any, every resource is found. */
   keywords?: string;
   orderBy?: ResourceOrder;
+  /** Only the public ones, or only the others, of a kind that can be public. By default all of them. */
+  visibility?: ResourceVisibility;
   /**
-   * Only what is in one project, by its id, of the user's own list: their working project. Without one, what is in
-   * any project or in none. A project is in no project, so a list of projects is never narrowed.
+   * Only what is in one project, by its id, of the user's list: their working project. Without one, what is in any
+   * project or in none. A project is in no project, so a list of projects is never narrowed.
    */
   project?: number;
 }
@@ -263,34 +276,36 @@ const pageSize = 20;
 const changingIntervalMs = 3_000;
 
 /**
- * The resources of a kind with the words asked for, in the order asked for, a part at a time: the user's, in one
- * project or in all, or the public ones of everyone, which anyone may read, signed in or not. Workflows, datasets and
- * models are found by the one search the Dashboard Service has for them (DashboardResource.scala). Computing units
- * are listed by their own service, and external resources and projects by the catalog, all at once, so they are
- * ordered here. One of the user's list that reached them through a chat or a project says so (`sharedThrough`), as
- * the catalog tells it. A list in which a resource is changing, such as a unit that is starting or ending, is read
- * again until none is.
+ * The resources of a kind that whoever reads may open, with the words asked for, in the order asked for, a part at a
+ * time: the user's own, those shared with them and everyone's public ones, in one project or in all, or, for a guest,
+ * the public ones alone. Either is narrowed to the public ones, or to the others, where the search says so.
+ * Workflows, datasets and models are found by the one search the Dashboard Service has for them
+ * (DashboardResource.scala). Computing units are listed by their own service, and external resources and projects by
+ * the catalog, all at once, so they are ordered here; none of them can be public. One of the user's list that reached
+ * them through a chat or a project says so (`sharedThrough`), as the catalog tells it. A list in which a resource is
+ * changing, such as a unit that is starting or ending, is read again until none is.
  */
 export function resourceListQuery<K extends ListedKind>({
   kind,
-  scope = "yours",
+  reader = "user",
   keywords = "",
   orderBy = "CreateTimeDesc",
+  visibility = "all",
   project,
 }: ResourceListSearch<K>) {
-  // Only the user's own list is narrowed to a project, and never a list of projects.
-  const inProject = scope === "yours" && kind !== "project" ? project : undefined;
-  const search = { keywords, orderBy, ...(inProject !== undefined && { project: inProject }) };
+  // Only the user's list is narrowed to a project, and never a list of projects.
+  const inProject = reader === "user" && kind !== "project" ? project : undefined;
+  const search = { keywords, orderBy, visibility, ...(inProject !== undefined && { project: inProject }) };
   return infiniteQueryOptions({
-    queryKey: scope === "public" ? [...publicKey, "hub", kind, search] : [...resourceListKey(kind), search],
+    queryKey: [...resourceListKey(kind, reader), search],
     queryFn: async ({ pageParam: start, client, signal }) => {
       // The catalog says itself what reached the user through a chat or a project.
       if (kind === "external-resource") return (await listExternal(search, signal)) as ListedResources<ResourceOf<K>>;
       if (kind === "project") return (await listAllProjects(search, signal)) as ListedResources<ResourceOf<K>>;
       const listed = await (kind === "computing-unit"
         ? listComputingUnits(search)
-        : searchResources(kind, scope, search, start));
-      const resources = scope === "yours" ? await withSharedThrough(client, kind, listed.resources) : listed.resources;
+        : searchResources(kind, reader, search, start));
+      const resources = reader === "user" ? await withSharedThrough(client, kind, listed.resources) : listed.resources;
       return { ...listed, resources } as ListedResources<ResourceOf<K>>;
     },
     initialPageParam: 0,
@@ -300,7 +315,7 @@ export function resourceListQuery<K extends ListedKind>({
   });
 }
 
-/** What a list is asked for, besides the kind and whose resources it lists. */
+/** What a list is asked for, besides the kind and who reads it. */
 interface ListSearch {
   keywords: string;
   orderBy: ResourceOrder;
@@ -308,18 +323,22 @@ interface ListSearch {
   project?: number;
 }
 
-/** What the search is asked for, besides the kind and whose resources it searches. */
+/** What the search is asked for, besides the kind and who reads it. */
 interface Search extends ListSearch {
+  /** Whether only the public ones are found, or only the others. */
+  visibility: ResourceVisibility;
   /** The email of the one whose resources alone are found. */
   owner?: string;
-  /** Whether everyone's public resources are found too, beside the user's own and those shared with them. */
-  includePublic?: boolean;
 }
 
+/**
+ * What the Dashboard Service's search finds of a kind for whoever reads: for the user, their own, those shared with
+ * them and everyone's public ones; for a guest, the public ones, from the search anyone may ask.
+ */
 async function searchResources(
   kind: SearchableKind,
-  scope: ResourceScope,
-  { keywords, orderBy, owner, includePublic, project }: Search,
+  reader: Reader,
+  { keywords, orderBy, visibility, owner, project }: Search,
   start: number,
   signal?: AbortSignal
 ): Promise<ListedResources<ResourceOf<SearchableKind>>> {
@@ -329,39 +348,37 @@ async function searchResources(
     orderBy,
     start,
     count: pageSize,
+    ...(reader === "user" && { includePublic: true }),
+    ...(visibility !== "all" && { isPublic: visibility === "public" }),
     ...(owner !== undefined && { owner }),
-    ...(includePublic && { includePublic }),
     ...(project !== undefined && { project }),
   };
   const { results, more } = await api<{ results: SearchEntry[]; more: boolean }>(
-    scope === "public" ? "/dashboard/publicSearch" : "/dashboard/search",
+    reader === "guest" ? "/dashboard/publicSearch" : "/dashboard/search",
     { query, signal }
   );
   return { resources: results.map(fromSearchEntry), more };
 }
 
 /**
- * The dataset or the model that a path names, found by its owner and its name among those there are to read: those
- * the user may read, their own, the ones shared with them and the public ones, or, for someone who is not signed in
- * (`public`), the public ones alone. Null where it is none of them. The search is asked for every resource of the kind
- * of the owner's, without words, a page at a time until the name is there: it finds words, not names, and the name is
- * matched exactly, as the server reads a path (FileResolver.scala). It reads no further than a page that brings
- * nothing, whatever the search says of more, and stops asking once whoever asked has gone, as a chip that is closed.
+ * The dataset or the model that a path names, found by its owner and its name among those whoever reads may open: for
+ * the user, their own, the ones shared with them and the public ones; for a guest, the public ones alone. Null where
+ * it is none of them. The search is asked for every resource of the kind of the owner's, without words, a page at a
+ * time until the name is there: it finds words, not names, and the name is matched exactly, as the server reads a
+ * path (FileResolver.scala). It reads no further than a page that brings nothing, whatever the search says of more,
+ * and stops asking once whoever asked has gone, as a chip that is closed.
  */
 export function resourceLookupQuery(
   { kind, owner, name }: Pick<ResourcePath, "kind" | "owner" | "name">,
-  scope: ResourceScope
+  reader: Reader
 ) {
   return queryOptions({
-    queryKey:
-      scope === "public"
-        ? [...publicKey, "hub", kind, "named", owner, name]
-        : [...resourceListKey(kind), "named", owner, name],
+    queryKey: [...resourceListKey(kind, reader), "named", owner, name],
     // A dataset, or a model, which says what it was made with and how it is saved.
     queryFn: async ({ signal }): Promise<VersionedResource | null> => {
-      const search: Search = { keywords: "", orderBy: "NameAsc", owner, includePublic: scope === "yours" };
+      const search: Search = { keywords: "", orderBy: "NameAsc", visibility: "all", owner };
       for (let start = 0; ; start += pageSize) {
-        const { resources, more } = await searchResources(kind, scope, search, start, signal);
+        const { resources, more } = await searchResources(kind, reader, search, start, signal);
         const found = resources.find(resource => resource.name === name && resource.owner === owner);
         if (found) return { ...found, kind };
         if (!more || resources.length === 0) return null;
@@ -401,15 +418,15 @@ export function fromVersionAnswer(answer: VersionAnswer): ResourceVersion {
 }
 
 /**
- * The versions of a dataset or a model, newest first: of one the user may read, or of a public one, for someone who is
- * not signed in (`public`). They nest under the resource's key, so refreshing or forgetting it covers them.
+ * The versions of a dataset or a model, newest first: of one the user may read, or of a public one, for a guest. They
+ * nest under the resource's key, so refreshing or forgetting it covers them.
  */
-export function versionListQuery(resource: { kind: VersionedKind; id: number }, scope: ResourceScope = "yours") {
+export function versionListQuery(resource: { kind: VersionedKind; id: number }, reader: Reader = "user") {
   const { kind, id } = resource;
   return queryOptions({
-    queryKey: scope === "public" ? [...publicKey, "hub", kind, id, "versions"] : [...resourceKey(resource), "versions"],
+    queryKey: [...resourceKey(resource, reader), "versions"],
     queryFn: async () =>
-      (await api<VersionAnswer[]>(`/${kind}/${id}/${scope === "public" ? "publicVersion" : "version"}/list`))
+      (await api<VersionAnswer[]>(`/${kind}/${id}/${reader === "guest" ? "publicVersion" : "version"}/list`))
         .map(fromVersionAnswer)
         .sort((a, b) => b.createdAt - a.createdAt),
   });
@@ -661,7 +678,7 @@ export interface ResourceAccess {
   owner: string;
   /** Its owner's name. */
   ownerName: string;
-  /** Whether anyone finds it in the hub and may open it. */
+  /** Whether anyone finds it in the list of its kind and may open it, signed in or not. */
   isPublic: boolean;
   /** Everyone it is shared with, except its owner. */
   people: SharedWith[];
@@ -746,7 +763,7 @@ export async function unshareResource({ kind, id }: ResourceRef, person: Pick<Sh
   await revokeAccess({ path: { kind: kindPath(kind), rid: id, uid: person.uid }, throwOnError: true });
 }
 
-/** Makes a resource public, so that anyone finds it in the hub, or private again. Only its owner may. */
+/** Makes a resource public, so that anyone finds it in the list of its kind, or private again. Only its owner may. */
 export async function setPublic({ kind, id }: ResourceRef, makePublic: boolean): Promise<void> {
   await updateResource({ path: { kind: kindPath(kind), rid: id }, body: { isPublic: makePublic }, throwOnError: true });
 }

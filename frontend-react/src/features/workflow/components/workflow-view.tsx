@@ -18,7 +18,7 @@
  */
 
 import { useMemo, useState } from "react";
-import type { ResourceScope } from "@/components/resource/api";
+import type { Reader } from "@/lib/session";
 import type { Operator, WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 import { useCardDensity } from "../use-card-density";
@@ -29,19 +29,16 @@ import { WorkflowCanvas } from "./workflow-canvas";
 export interface WorkflowViewProps {
   content: WorkflowContent;
   metadata: OperatorMetadata;
-  /**
-   * Whose datasets and models a chip looks up once it is opened: those the viewer may read, if they are signed in,
-   * or else the public ones.
-   */
-  resourceScope: ResourceScope;
+  /** Who looks at it, among whose datasets and models a chip looks up what it names: the user's, or the public ones. */
+  reader: Reader;
 }
 
 /**
- * A workflow to look at, as the hub shows a public one: its canvas, where each operator's card opens to show its
- * properties, and the chips above the cards name the datasets and models they read, which open to what the viewer
- * may read of them. Nothing in it can be changed.
+ * A workflow to look at, as a public one is shown to whoever it is not shared with: its canvas, where each operator's
+ * card opens to show its properties, and the chips above the cards name the datasets and models they read, which open
+ * to what the viewer may read of them. Nothing in it can be changed.
  */
-export function WorkflowView({ content, metadata, resourceScope }: WorkflowViewProps) {
+export function WorkflowView({ content, metadata, reader }: WorkflowViewProps) {
   const schemas = useMemo(() => new Map(metadata.operators.map(schema => [schema.operatorType, schema])), [metadata]);
   const [density] = useCardDensity();
   const [chips] = useChipsShown();
@@ -71,7 +68,7 @@ export function WorkflowView({ content, metadata, resourceScope }: WorkflowViewP
           schemas={schemas}
           density={density}
           chips={chips}
-          resourceScope={resourceScope}
+          reader={reader}
           readOnly
           editing={editing}
           onEdit={setEditing}

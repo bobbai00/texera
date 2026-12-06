@@ -22,7 +22,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { expect, fn, within } from "storybook/test";
 import type { ResourceFile } from "@/components/files/files";
 import type { FilePreview } from "@/components/files/preview";
-import { backendRequests, recordRequests, smallText } from "@/testing/stories";
+import { backendRequests, recordRequests, smallText, withoutProjects } from "@/testing/stories";
 import { type Model, versionedResourceQuery, versionListQuery } from "./api";
 import { filePreviewQuery, fileTreeQuery } from "./version-files";
 import { VersionedResourcePage } from "./versioned-resource-page";
@@ -56,6 +56,7 @@ const readme: FilePreview = {
 function withModel(): Decorator {
   return Story => {
     const queryClient = useQueryClient();
+    withoutProjects(queryClient);
     const ref = { kind: "model", id: finder.id } as const;
     queryClient.setQueryData(versionedResourceQuery(ref).queryKey, finder);
     queryClient.setQueryData(versionListQuery(ref).queryKey, [{ id: 31, name: "v1 - fitted", createdAt: created }]);

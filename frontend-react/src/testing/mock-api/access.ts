@@ -100,8 +100,8 @@ export function standingOf(db: MockDb, resource: MockResource, uid: number): { l
 }
 
 /**
- * Whether a list of the user's own holds the resource: it is theirs, it is shared with them, or it was made in a
- * conversation, or is in a project, that is theirs or shared with them. Being public alone lists it nowhere but the hub
+ * Whether the resource has reached the user: it is theirs, it is shared with them, or it was made in a conversation,
+ * or is in a project, that is theirs or shared with them. Being public alone is not reaching them
  * (ResourceAccess.reachable).
  */
 export function reaches(db: MockDb, resource: MockResource, uid: number): boolean {

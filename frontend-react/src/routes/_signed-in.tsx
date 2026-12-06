@@ -17,19 +17,15 @@
  * under the License.
  */
 
-import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { requireUser } from "@/app/require-user";
 import { useSession } from "@/app/use-session";
 import { workingProjectQuery } from "@/components/resource/working-project";
-import { getSession, isActive } from "@/lib/session";
 
 // Every page under this route needs an active account. Each follows the project the user works in, which is loaded
 // first: what a page lists, and where what it makes goes, depend on it.
 export const Route = createFileRoute("/_signed-in")({
-  beforeLoad: ({ location }) => {
-    const session = getSession();
-    if (!session) throw redirect({ to: "/sign-in", search: { redirect: location.href } });
-    if (!isActive(session)) throw redirect({ to: "/inactive" });
-  },
+  beforeLoad: ({ location }) => requireUser(location),
   loader: ({ context: { queryClient } }) => queryClient.ensureQueryData(workingProjectQuery()),
   component: SignedIn,
 });

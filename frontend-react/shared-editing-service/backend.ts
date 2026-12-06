@@ -17,15 +17,16 @@
  * under the License.
  */
 
-// What the service asks of Texera's backend, each time as the user it is working for: a workflow as it is saved,
-// and saving one. Both are the Dashboard Service's /workflow endpoints (WorkflowResource.scala).
+// What the service asks of Texera's backend, each time as the user it is working for: a workflow's working copy as
+// it is saved, and saving it. Both are the Dashboard Service's /workflow endpoints (WorkflowResource.scala).
 
 import { parseContent, type WorkflowContent } from "@/lib/workflow/model";
 
 export interface Backend {
   /**
-   * The workflow as it is saved, and whether this user may only look at it. It rejects for a user who may not
-   * open the workflow, and for a token the backend does not accept.
+   * The workflow's working copy as it is saved, which a room holds, and whether this user may only look at it. It
+   * rejects for a user who may not open the workflow, for one the backend gives only the public copy of a public
+   * workflow, which is everyone it is not shared with, and for a token the backend does not accept.
    */
   open(workflowId: number, token: string): Promise<{ content: WorkflowContent; readonly: boolean }>;
   /** Saves a workflow's content, in the name of the user whose token it is. */
@@ -36,8 +37,8 @@ export interface Backend {
 export class BackendError extends Error {
   readonly status: number;
 
-  constructor(status: number, path: string) {
-    super(`The backend answered ${status} to ${path}.`);
+  constructor(status: number, message: string) {
+    super(message);
     this.status = status;
   }
 
@@ -53,6 +54,8 @@ interface WorkflowAnswer {
   description: string | null;
   content: string | null;
   readonly: boolean;
+  /** The answer is the workflow's public copy, for someone it is not shared with, and not what its editors work on. */
+  publicCopy: boolean;
 }
 
 /** Texera's backend, reached through its gateway at `url`. */
@@ -63,7 +66,7 @@ export function texeraBackend(url: string): Backend {
       headers: { Authorization: `Bearer ${token}`, ...(json !== undefined && { "Content-Type": "application/json" }) },
       body: json === undefined ? undefined : JSON.stringify(json),
     });
-    if (!response.ok) throw new BackendError(response.status, path);
+    if (!response.ok) throw new BackendError(response.status, `The backend answered ${response.status} to ${path}.`);
     return response;
   }
   const workflow = async (workflowId: number, token: string) =>
@@ -71,7 +74,9 @@ export function texeraBackend(url: string): Backend {
 
   return {
     async open(workflowId, token) {
-      const { content, readonly } = await workflow(workflowId, token);
+      const { content, readonly, publicCopy } = await workflow(workflowId, token);
+      // The backend lets anyone look at a public workflow, as its public copy. The room is the working copy.
+      if (publicCopy) throw new BackendError(403, `Workflow ${workflowId} is not shared with this user.`);
       return { content: parseContent(content), readonly };
     },
     async save(workflowId, content, token) {

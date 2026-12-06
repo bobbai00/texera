@@ -59,8 +59,9 @@ export default defineConfig<Options>({
     {
       name: "angular",
       use: { appKind: "angular", baseURL: `${gateway}/` },
-      // What the React app does beside the Angular one, and its workflow editor and projects, which are its own.
-      testIgnore: ["migration/**", "workflow/**", "compute/**", "hub/**", "ai/**", "project/**"],
+      // What the React app does beside the Angular one, and its workflow editor, public pages and projects, which are
+      // its own.
+      testIgnore: ["migration/**", "workflow/**", "compute/**", "public/**", "ai/**", "project/**"],
     },
     {
       // Beside the other tests, the demo's executions keep the one engine busy past their waits, and they its own.

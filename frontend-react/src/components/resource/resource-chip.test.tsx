@@ -28,9 +28,9 @@ import { addDataset } from "@/testing/mock-api/dataset";
 import { addModel } from "@/testing/mock-api/model";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
+import type { Reader } from "@/lib/session";
 import { sessionFor } from "@/testing/session";
 import { spokenText } from "@/testing/text";
-import type { ResourceScope } from "./api";
 import { ResourceChip } from "./resource-chip";
 
 /** A file of reader's dataset "penguins", as a workflow names it. */
@@ -58,17 +58,14 @@ function addPenguins() {
   });
 }
 
-/** The chip of a path, signed in as the admin unless told otherwise. */
-function renderChip(
-  path: ResourcePath,
-  { scope, signedIn = true }: { scope?: ResourceScope; signedIn?: boolean } = {}
-) {
+/** The chip of a path, as the admin, who is signed in, opens it, unless a guest does. */
+function renderChip(path: ResourcePath, reader: Reader = "user") {
   return renderWithProviders(
     <ResourceChip
       path={path}
-      scope={scope}
+      reader={reader}
     />,
-    { session: signedIn ? sessionFor(admin) : undefined }
+    { session: reader === "user" ? sessionFor(admin) : undefined }
   );
 }
 
@@ -254,9 +251,9 @@ describe("ResourceChip", () => {
     expect(within(status).getByRole("link", { name: "Open" })).toHaveAttribute("href", `/datasets/${did}`);
   });
 
-  it("finds a public one through the public search for whoever is not signed in, as the hub does", async () => {
+  it("finds a public one through the search anyone may ask, for a guest", async () => {
     const { did, versions } = addPenguins();
-    const { user } = renderChip(penguins, { scope: "public", signedIn: false });
+    const { user } = renderChip(penguins, "guest");
 
     const details = await open(user, "penguins v1");
 

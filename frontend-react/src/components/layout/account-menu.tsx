@@ -17,7 +17,6 @@
  * under the License.
  */
 
-import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { LogInIcon, LogOutIcon, MoonIcon, SunIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
@@ -33,9 +32,10 @@ import {
 import { UserAvatar } from "@/components/user-avatar";
 import { type Session, signOut } from "@/lib/session";
 import { currentTheme, setTheme, subscribeToTheme } from "@/lib/theme";
+import { SignInLink } from "./sign-in-link";
 
 export interface AccountMenuProps {
-  /** Who is signed in: nobody, on a page anyone may open, such as the hub's. */
+  /** Who is signed in: nobody, on a page anyone may open, such as a kind's, which lists a guest its public ones. */
   user?: Pick<Session, "name" | "email" | "avatar">;
   /** Whether it is the user's picture alone, as in the folded sidebar, rather than their picture, name and email. */
   compact?: boolean;
@@ -59,19 +59,18 @@ export function AccountMenu({ user, compact = false }: AccountMenuProps) {
             asChild
             variant="ghost"
             size="icon-sm">
-            <Link
-              to="/sign-in"
+            <SignInLink
               aria-label="Sign in"
               title="Sign in">
               <LogInIcon />
-            </Link>
+            </SignInLink>
           </Button>
         ) : (
           <Button
             asChild
             variant="outline"
             className="md:flex-1">
-            <Link to="/sign-in">Sign in</Link>
+            <SignInLink>Sign in</SignInLink>
           </Button>
         )}
         <Button

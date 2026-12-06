@@ -396,30 +396,32 @@ describe("the navigation's list of chats", () => {
   it("has no chats for someone who is not signed in, or where a user's own work is switched off", async () => {
     addChat(db, { by: admin, title: "Mine" });
 
-    const signedOut = renderApp("/hub");
-    expect(await screen.findByRole("list", { name: "Hub" })).toBeVisible();
+    // A page that anyone may open: a guest has the public workflows there.
+    const signedOut = renderApp("/workflows");
+    expect(await screen.findByRole("list", { name: "Public" })).toBeVisible();
     expect(screen.queryByRole("list", { name: "Chats" })).not.toBeInTheDocument();
     signedOut.unmount();
 
     db.settings.your_work_enabled = "false";
-    renderApp("/hub", { session: sessionFor(admin) });
-    expect(await screen.findByRole("list", { name: "Hub" })).toBeVisible();
+    renderApp("/workflows", { session: sessionFor(admin) });
+    expect(await screen.findByRole("list", { name: "Public" })).toBeVisible();
     expect(screen.queryByRole("list", { name: "Chats" })).not.toBeInTheDocument();
   });
 
   it("has no chats for an account that is not active yet, which the catalog lists nothing for", async () => {
-    renderApp("/hub", { session: sessionFor(newcomer) });
+    renderApp("/workflows", { session: sessionFor(newcomer) });
 
-    expect(await screen.findByRole("list", { name: "Hub" })).toBeVisible();
-    expect(screen.getByRole("list", { name: "Your work" })).toBeVisible();
+    // It reads as a guest does, and has no work of its own.
+    expect(await screen.findByRole("list", { name: "Public" })).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Your work" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Chats" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("lists the user's chats beside the hub's pages too, once they are signed in", async () => {
+  it("lists the user's chats beside a page that anyone may open too, once they are signed in", async () => {
     const mine = addChat(db, { by: admin, title: "Mine" });
 
-    renderApp("/hub", { session: sessionFor(admin) });
+    renderApp("/workflows", { session: sessionFor(admin) });
 
     await waitFor(async () => expect(await chatLinks()).toContainEqual(["Mine", `/?chat=${mine.id}`]));
   });

@@ -38,9 +38,6 @@ describe("the settings of the deployment", () => {
 
     await screen.findByRole("heading", { name: "Datasets" });
     expect(navigationLinks()).toEqual([
-      "Public workflows",
-      "Public datasets",
-      "Public models",
       "Workflows",
       "Datasets",
       "External resources",
@@ -51,14 +48,18 @@ describe("the settings of the deployment", () => {
     ]);
   });
 
-  it("leaves out all of a user's work when that is switched off", async () => {
+  it("leaves out all of a user's work when that is switched off, and keeps the pages a guest has", async () => {
     db.settings.your_work_enabled = "false";
+    db.settings.model_enabled = "false";
 
     renderApp("/datasets", { session: sessionFor(reader) });
 
     await screen.findByRole("heading", { name: "Datasets" });
     expect(screen.queryByRole("list", { name: "Your work" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Chats" })).not.toBeInTheDocument();
+    // The kinds whose public ones the deployment lists to guests.
+    expect(screen.getByRole("list", { name: "Public" })).toBeVisible();
+    expect(navigationLinks()).toEqual(["Workflows", "Datasets"]);
   });
 
   it("switches an area off for everyone, and the navigation follows", async () => {

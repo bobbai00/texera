@@ -234,11 +234,12 @@ class UnifiedResourceSchemaSpec extends AnyFlatSpec with Matchers {
     workflowSchema.allFields should have size 27
     val aliases = translatedAliases(workflowSchema)
     // `uid` duplicates ownerId (RESOURCE.OWNER_UID); the rest are slots the
-    // builder left at their default, and the defaults collide by type.
+    // builder left at their default, and the defaults collide by type. Whether it is
+    // downloadable is the one boolean a workflow leaves at its default, now that it says
+    // whether it is public, so that slot collides with nothing.
     workflowSchema.allFields.map(_.getName).diff(aliases) shouldBe Seq(
       "uid",
       "repository_name",
-      "is_versioned_resource_downloadable",
       "versioned_resource_cover_image",
       "model_framework",
       "model_format"

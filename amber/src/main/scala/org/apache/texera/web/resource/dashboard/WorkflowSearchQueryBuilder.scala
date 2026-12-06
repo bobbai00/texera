@@ -58,6 +58,8 @@ object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
           .where(WORKFLOW_VERSION.WID.eq(WORKFLOW.WID))
       ),
       accessLevel = Reached.LEVEL,
+      // Whether the workflow is public, in the slot the datasets and the models say it in.
+      isVersionedResourcePublic = RESOURCE.IS_PUBLIC,
       uid = RESOURCE.OWNER_UID,
       ownerId = RESOURCE.OWNER_UID,
       userName = USER.NAME,
@@ -232,6 +234,7 @@ object WorkflowSearchQueryBuilder extends SearchQueryBuilder {
       WORKFLOW.WID,
       WORKFLOW.LAST_MODIFIED_TIME,
       Reached.LEVEL,
+      RESOURCE.IS_PUBLIC,
       RESOURCE.OWNER_UID,
       USER.NAME
     )

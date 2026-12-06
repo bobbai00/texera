@@ -22,40 +22,45 @@ import { SearchIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
-import type { PageTarget } from "@/components/layout/page-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDelayed } from "@/components/use-delayed";
 import type { ResourceDeletion } from "@/lib/resource";
+import type { Reader } from "@/lib/session";
 import {
   type ListedKind,
   type ResourceOf,
   type ResourceOrder,
-  type ResourceScope,
   resourceListQuery,
   resourceOrders,
+  resourceVisibilities,
+  type ResourceVisibility,
 } from "./api";
+import { resourceKinds } from "./kinds";
 import { ResourceActions } from "./resource-actions";
 import { ResourceList } from "./resource-list";
-import { ResourceViewSwitch } from "./resource-view";
+import { ResourceReception } from "./resource-reception";
+import { ResourceViewSwitch } from "./resource-view-switch";
+import { ResourceVisibilityFilter } from "./resource-visibility-filter";
 import { useResourceView } from "./use-resource-view";
 
 export interface ResourceBrowserProps<K extends ListedKind> {
   kind: K;
-  /** By default the user's own and those shared with them. */
-  scope?: ResourceScope;
+  /**
+   * Who reads the list. By default the user, who has what they may open, to share and delete as their access allows.
+   * A guest has what anyone may open, and changes nothing.
+   */
+  reader?: Reader;
   /** The id of the project whose resources alone the user's list holds: the project they work in. */
   project?: number;
-  /** What the list holds, such as "Datasets" or "Public datasets". */
+  /** What the list holds, such as "Datasets". */
   label: string;
   /** How a resource of this kind is deleted. Without it, a resource's menu has no "Delete". */
   deletion?: ResourceDeletion;
-  /** What else each item says about its resource. It is given every resource shown, to ask about all at once. */
-  itemDetails?: (resource: ResourceOf<K>, shown: ResourceOf<K>[]) => ReactNode;
-  /** Where each one's name leads: by default the resource's own page. */
-  itemPage?: (resource: ResourceOf<K>) => PageTarget | undefined;
+  /** What else each item says about its resource. */
+  itemDetails?: (resource: ResourceOf<K>) => ReactNode;
   /** What to show when there is no resource at all, such as the way to create the first. */
   empty: ReactNode;
 }
@@ -64,32 +69,39 @@ export interface ResourceBrowserProps<K extends ListedKind> {
 const searchDelayMs = 300;
 
 /**
- * Resources of one kind: a search box, an order, a list or cards, and more of them on request. It is the same for
- * every kind and every list of one, and asks again for each change.
+ * Resources of one kind: a search box, the choice between the public ones and the others for a kind that has both, an
+ * order, the views of a list, and more of them on request. It is the same for every kind and every reader, and asks
+ * again for each change. A public resource says how it was received.
  */
 export function ResourceBrowser<K extends ListedKind>({
   kind,
-  scope = "yours",
+  reader = "user",
   project,
   label,
   deletion,
   itemDetails,
-  itemPage,
   empty,
 }: ResourceBrowserProps<K>) {
   const [search, setSearch] = useState("");
   const keywords = useDelayed(search.trim(), searchDelayMs);
+  const [visibility, setVisibility] = useState<ResourceVisibility>("all");
   const [orderBy, setOrderBy] = useState<ResourceOrder>("CreateTimeDesc");
   const [view, setView] = useResourceView();
   const { data, error, isPlaceholderData, hasNextPage, isFetchingNextPage, fetchNextPage } = useInfiniteQuery({
-    ...resourceListQuery({ kind, scope, keywords, orderBy, project }),
+    ...resourceListQuery({ kind, reader, keywords, orderBy, visibility, project }),
     // The last answer stays on screen until the next one is there.
     placeholderData: keepPreviousData,
   });
   const resources = data?.pages.flatMap(page => page.resources);
+  const publicIds = resources?.filter(resource => resource.isPublic).map(resource => resource.id) ?? [];
+  // A guest's list is public throughout, so only the user chooses, and only of a kind that can be public.
+  const chooses = reader === "user" && resourceKinds[kind].canBePublic;
+  const narrowed = keywords !== "" || visibility !== "all";
 
-  if (resources?.length === 0 && keywords === "" && !isPlaceholderData) return empty;
+  if (resources?.length === 0 && !narrowed && !isPlaceholderData) return empty;
 
+  // What the list is narrowed to, as its words say it: "private datasets", or "datasets" where it holds them all.
+  const asked = `${visibility === "all" ? "" : `${resourceVisibilities[visibility].toLowerCase()} `}${label.toLowerCase()}`;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -107,6 +119,12 @@ export function ResourceBrowser<K extends ListedKind>({
             onChange={event => setSearch(event.target.value)}
           />
         </div>
+        {chooses && (
+          <ResourceVisibilityFilter
+            visibility={visibility}
+            onChange={setVisibility}
+          />
+        )}
         <div className="ml-auto flex items-center gap-2">
           <Select
             value={orderBy}
@@ -137,8 +155,8 @@ export function ResourceBrowser<K extends ListedKind>({
         !error && <Skeleton className="h-32" />
       ) : resources.length === 0 ? (
         <EmptyState
-          icon={SearchIcon}
-          title={`No ${label.toLowerCase()} match “${keywords}”`}
+          icon={keywords === "" ? resourceKinds[kind].icon : SearchIcon}
+          title={keywords === "" ? `No ${asked}` : `No ${asked} match “${keywords}”`}
         />
       ) : (
         <div
@@ -148,12 +166,21 @@ export function ResourceBrowser<K extends ListedKind>({
             label={label}
             resources={resources}
             view={view}
-            publicOnly={scope === "public"}
-            itemPage={itemPage}
-            itemDetails={itemDetails && (resource => itemDetails(resource, resources))}
-            // The public resources of others are there to open, not to share or delete.
+            publicOnly={reader === "guest"}
+            itemDetails={resource => (
+              <>
+                {resource.isPublic && (
+                  <ResourceReception
+                    kind={kind}
+                    id={resource.id}
+                    shown={publicIds}
+                  />
+                )}{" "}
+                {itemDetails?.(resource)}
+              </>
+            )}
             itemActions={
-              scope === "yours"
+              reader === "user"
                 ? resource => (
                     <ResourceActions
                       compact

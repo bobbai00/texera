@@ -18,9 +18,14 @@
  */
 
 import { useSyncExternalStore } from "react";
-import { getSession, type Session, subscribe } from "@/lib/session";
+import { getSession, type Reader, readerOf, type Session, subscribe } from "@/lib/session";
 
 /** The current session, or null; a component re-renders when it changes, in this tab or another. */
 export function useSession(): Session | null {
   return useSyncExternalStore(subscribe, getSession);
+}
+
+/** Who reads the page: the signed-in user, or a guest; a component re-renders when the session changes. */
+export function useReader(): Reader {
+  return readerOf(useSession());
 }

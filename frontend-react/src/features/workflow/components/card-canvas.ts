@@ -37,7 +37,7 @@ export type CardCanvas = Pick<
   | "onEdit"
   | "card"
   | "executeUpTo"
-  | "resourceScope"
+  | "reader"
   | "onShowResult"
 >;
 

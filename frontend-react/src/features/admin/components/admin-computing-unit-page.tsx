@@ -25,6 +25,8 @@ import { Page, PageHeader, PagePending } from "@/components/layout/page";
 import { computingUnitDeletion } from "@/components/resource/api";
 import { ComputingUnitDetails } from "@/components/resource/computing-unit-details";
 import { ResourceList } from "@/components/resource/resource-list";
+import { ResourceViewSwitch } from "@/components/resource/resource-view-switch";
+import { useResourceView } from "@/components/resource/use-resource-view";
 import { Button } from "@/components/ui/button";
 import { adminComputingUnitsQuery } from "../api";
 
@@ -36,6 +38,7 @@ export function AdminComputingUnitPage() {
   const queryClient = useQueryClient();
   const query = adminComputingUnitsQuery();
   const { data: units, error } = useQuery(query);
+  const [view, setView] = useResourceView();
   const terminate = useMutation({
     mutationFn: computingUnitDeletion.run,
     onSettled: () => queryClient.invalidateQueries({ queryKey: query.queryKey }),
@@ -47,6 +50,15 @@ export function AdminComputingUnitPage() {
         title="Computing units"
         icon={ServerIcon}
         description="Every computing unit of the deployment, whoever owns it. Its owner is told when one is ended."
+        actions={
+          units &&
+          units.length > 0 && (
+            <ResourceViewSwitch
+              view={view}
+              onChange={setView}
+            />
+          )
+        }
       />
       <ErrorAlert error={error ?? terminate.error} />
       {!units ? (
@@ -57,6 +69,7 @@ export function AdminComputingUnitPage() {
         <ResourceList
           label="Computing units"
           resources={units}
+          view={view}
           itemDetails={unit => <ComputingUnitDetails unit={unit} />}
           itemActions={unit => (
             <Button

@@ -17,15 +17,14 @@
  * under the License.
  */
 
-// The hub: what is public, how many like and copied each, and a public workflow as the public sees it
-// (HubResource.scala, WorkflowResource.scala). The lists of public resources are resource lists, in
-// components/resource/api.ts.
+// How a public resource was received: how many people like it, how many copied it, and whether the signed-in user
+// likes it (HubResource.scala). The same calls for every kind that can be public.
 
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
-import { inProject, type ResourceRef } from "@/lib/resource";
+import type { ResourceKind, ResourceRef } from "@/lib/resource";
 import { publicKey } from "@/lib/session";
-import { parseContent, type WorkflowContent } from "@/lib/workflow/model";
+import { resourceKey } from "./api";
 
 /** How many people like a resource, and how many copied it. */
 export interface Reception {
@@ -33,12 +32,15 @@ export interface Reception {
   clones: number;
 }
 
-type HubKind = Exclude<ResourceRef["kind"], "computing-unit">;
+/** The key that every query of how resources of a kind were received starts with. Anyone may read them. */
+export function receptionKey(kind: ResourceKind) {
+  return [...publicKey, "reception", kind] as const;
+}
 
 /** How resources of one kind were received, by their ids. Anyone may read it. */
-export function receptionQuery(kind: HubKind, ids: number[]) {
+export function receptionQuery(kind: ResourceKind, ids: number[]) {
   return queryOptions({
-    queryKey: [...publicKey, "hub", "reception", kind, ids.toSorted((a, b) => a - b)],
+    queryKey: [...receptionKey(kind), ids.toSorted((a, b) => a - b)],
     queryFn: async (): Promise<Record<number, Reception>> => {
       const query = [
         `entityType=${kind}`,
@@ -58,9 +60,10 @@ export function receptionQuery(kind: HubKind, ids: number[]) {
 }
 
 /** Whether the signed-in user likes a resource. */
-export function likedQuery({ kind, id }: ResourceRef) {
+export function likedQuery(resource: ResourceRef) {
+  const { kind, id } = resource;
   return queryOptions({
-    queryKey: ["hub", "liked", kind, id],
+    queryKey: [...resourceKey(resource), "liked"],
     queryFn: async (): Promise<boolean> => {
       const [answer] = await api<{ isLiked: boolean }[]>(`/hub/isLiked?entityId=${id}&entityType=${kind}`);
       return answer?.isLiked ?? false;
@@ -74,36 +77,4 @@ export function setLiked({ kind, id }: ResourceRef, liked: boolean): Promise<voi
     json: { entityId: id, entityType: kind },
     responseType: "void",
   });
-}
-
-/** A public workflow as the public sees it: its pinned copy, if its owner pinned one, or else as it is now. */
-export interface PublicWorkflow {
-  id: number;
-  name: string;
-  description: string;
-  content: WorkflowContent;
-}
-
-export function publicWorkflowQuery(id: number) {
-  return queryOptions({
-    queryKey: [...publicKey, "hub", "workflow", id],
-    queryFn: async (): Promise<PublicWorkflow> => {
-      const { wid, name, description, content } = await api<{
-        wid: number;
-        name: string;
-        description: string | null;
-        content: string | null;
-      }>(`/workflow/publicised/${id}`);
-      return { id: wid, name, description: description ?? "", content: parseContent(content) };
-    },
-    retry: false,
-  });
-}
-
-/**
- * Copies a public workflow, as the public sees it, into a new workflow of the user's, in a project or in none, and
- * returns its id.
- */
-export function cloneWorkflow(id: number, project?: number): Promise<number> {
-  return api<number>(`/workflow/clone/${id}`, { method: "POST", json: {}, headers: inProject(project) });
 }

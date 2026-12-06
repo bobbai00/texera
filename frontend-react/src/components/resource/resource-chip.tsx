@@ -33,8 +33,9 @@ import {
 } from "@/components/ui/popover";
 import { UserAvatar } from "@/components/user-avatar";
 import { type ResourcePath, resourcePath } from "@/lib/resource-path";
+import type { Reader } from "@/lib/session";
 import type { Derivation } from "@/lib/workflow/model";
-import { resourceLookupQuery, type ResourceScope, type VersionedResource, versionListQuery } from "./api";
+import { resourceLookupQuery, type VersionedResource, versionListQuery } from "./api";
 import { type ResourceKindInfo, resourceKinds, resourcePage } from "./kinds";
 
 /** How a chip that stands above what reads or comes from a resource looks, whatever the resource. */
@@ -44,11 +45,8 @@ const chipLook =
 export interface ResourceChipProps {
   /** The version that is read, and the file in it, where the path names one. */
   path: ResourcePath;
-  /**
-   * Whose resources it is looked up among once it is opened: those the user may read, or, for someone who is not
-   * signed in, the public ones.
-   */
-  scope?: ResourceScope;
+  /** Who opens it, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
+  reader?: Reader;
   /** More classes for the chip, as the place it is drawn in needs. */
   className?: string;
 }
@@ -60,7 +58,7 @@ export interface ResourceChipProps {
  * says, and what the backend says of the resource, which is asked only then: its description, what a model was made
  * with and how it is saved, and a link to its page, at that version where the page shows one.
  */
-export function ResourceChip({ path, scope = "yours", className }: ResourceChipProps) {
+export function ResourceChip({ path, reader = "user", className }: ResourceChipProps) {
   const { icon: Icon, tone }: ResourceKindInfo = resourceKinds[path.kind];
   const title = useId();
   return (
@@ -81,7 +79,7 @@ export function ResourceChip({ path, scope = "yours", className }: ResourceChipP
       <PopoverContent aria-labelledby={title}>
         <Details
           path={path}
-          scope={scope}
+          reader={reader}
           title={title}
         />
       </PopoverContent>
@@ -128,9 +126,9 @@ export function DerivationChip({ derivation, className }: DerivationChipProps) {
  * resource, once it has answered. How the lookup ends is said in one place, there from the moment it is asked, which a
  * screen reader reads out when it changes: what the resource is, and a link to its page, or why there is none.
  */
-function Details({ path, scope, title }: { path: ResourcePath; scope: ResourceScope; title: string }) {
+function Details({ path, reader, title }: { path: ResourcePath; reader: Reader; title: string }) {
   const { singular, icon: Icon, tone }: ResourceKindInfo = resourceKinds[path.kind];
-  const { looking, found, error, line, page } = useLookup(path, scope);
+  const { looking, found, error, line, page } = useLookup(path, reader);
   return (
     <>
       <PopoverHeader>
@@ -207,13 +205,13 @@ interface Lookup {
  * looking; once both have answered, it says what it found, or why there is nothing to open, or that the resource has
  * no version of that name, whose page then opens at its newest; or what went wrong.
  */
-function useLookup(path: ResourcePath, scope: ResourceScope): Lookup {
+function useLookup(path: ResourcePath, reader: Reader): Lookup {
   const { versionPage } = resourceKinds[path.kind];
-  const lookup = useQuery(resourceLookupQuery(path, scope));
+  const lookup = useQuery(resourceLookupQuery(path, reader));
   const found = lookup.data ?? undefined;
   // Asked once the resource is found; until then nothing is asked, and 0 stands in for its id.
   const versions = useQuery({
-    ...versionListQuery({ kind: path.kind, id: found?.id ?? 0 }, scope),
+    ...versionListQuery({ kind: path.kind, id: found?.id ?? 0 }, reader),
     enabled: found !== undefined,
   });
   const looking = lookup.isPending || (found !== undefined && versions.isPending);

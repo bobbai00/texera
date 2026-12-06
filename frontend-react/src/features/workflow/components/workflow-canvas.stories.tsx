@@ -167,7 +167,7 @@ export const Compact: Story = {
 };
 
 /**
- * A canvas that is only looked at, as a version or the hub shows a workflow: each card opens to read, and its eye says
+ * A canvas that is only looked at, as a version or a public copy shows a workflow: each card opens to read, and its eye says
  * whether its operator keeps its result, which no one can change here.
  */
 export const OnlyLookedAt: Story = {
@@ -447,7 +447,7 @@ function withResources(...known: Known[]): Decorator {
     const queryClient = useQueryClient();
     for (const { resource, versions } of known) {
       const { kind, owner, name, id } = resource;
-      queryClient.setQueryData(resourceLookupQuery({ kind, owner, name }, "yours").queryKey, resource);
+      queryClient.setQueryData(resourceLookupQuery({ kind, owner, name }, "user").queryKey, resource);
       if (versions) queryClient.setQueryData(versionListQuery({ kind, id }).queryKey, versions);
     }
     return <Story />;

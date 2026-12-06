@@ -31,14 +31,36 @@ import {
 import { linkOptions } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { NavigationGroup } from "@/components/layout/sidebar";
+import type { SearchableKind } from "@/components/resource/api";
 import { resourceKinds } from "@/components/resource/kinds";
 import { isOn, type Settings } from "@/components/settings/api";
-import { isActive, type Session } from "@/lib/session";
+import { readerOf, type Session } from "@/lib/session";
 
 /**
- * The main navigation for a user, as the Angular app's sidebar has it: the hub, their work, under it their chats with
- * the agent, and for an administrator the administration pages. An area the administrator switched off in the settings
- * is not in it. The pages that have not moved to React yet are named by their path in the Angular app
+ * The switch of the settings for each kind that can be public: whether guests are shown the kind's public ones. The
+ * settings count these among their Hub switches, after the Angular app's hub, which they switch too.
+ */
+const publicSwitches = {
+  workflow: "workflow_enabled",
+  dataset: "dataset_enabled",
+  model: "model_enabled",
+} as const satisfies Record<SearchableKind, string>;
+
+/** Whether the page of a kind lists the kind's public ones to a guest: as the settings of the deployment say. */
+export function listsPublic(settings: Settings, kind: SearchableKind): boolean {
+  return isOn(settings, "hub_enabled") && isOn(settings, publicSwitches[kind]);
+}
+
+/** Whether the session has work of its own here: an account that may use Texera, where the deployment has that area. */
+export function worksHere(session: Pick<Session, "role"> | null, settings: Settings): boolean {
+  return readerOf(session) === "user" && isOn(settings, "your_work_enabled");
+}
+
+/**
+ * The main navigation for whoever reads the page. A user has their work, under it their chats with the agent, and,
+ * as an administrator, the administration pages. A guest, and a user on a deployment without the work area, has the
+ * pages of the kinds whose public ones the deployment lists to guests. An area the administrator switched off in the
+ * settings is not in it. The pages that have not moved to React yet are named by their path in the Angular app
  * (app-routing.constant.ts).
  *
  * @param recentChats the user's recent chats, as items of a list, from the feature that has them: they stand under
@@ -109,27 +131,13 @@ export function navigationFor(
       { label: "CU images", icon: ImagesIcon, page: { angularPath: "/admin/cu-image" } },
     ],
   };
-  const hub: NavigationGroup = {
-    label: "Hub",
-    items: [
-      { label: "Public workflows", kind: "workflow" as const, switch: "workflow_enabled" },
-      { label: "Public datasets", kind: "dataset" as const, switch: "dataset_enabled" },
-      { label: "Public models", kind: "model" as const, switch: "model_enabled" },
-    ]
-      .filter(item => isOn(settings, item.switch))
-      .map(({ label, kind }) => ({
-        label,
-        icon: kinds[kind].icon,
-        page: linkOptions({ to: "/hub", search: { kind } }),
-      })),
+  // The same pages a user has for these kinds, which list a guest the public ones.
+  const publicPages: NavigationGroup = {
+    label: "Public",
+    items: (Object.keys(publicSwitches) as SearchableKind[])
+      .filter(kind => listsPublic(settings, kind))
+      .map(kind => ({ label: kinds[kind].plural, icon: kinds[kind].icon, page: kinds[kind].listPage })),
   };
-  const signedInToWork = session !== null && isOn(settings, "your_work_enabled");
-  const groups = [
-    // Someone who is not signed in has only the hub. Anyone else has their own work under it, and then their chats,
-    // once their account is one that may use Texera: the catalog lists nothing for any other.
-    ...(isOn(settings, "hub_enabled") ? [hub] : []),
-    ...(signedInToWork ? [yourWork] : []),
-    ...(signedInToWork && isActive(session) ? [chats] : []),
-  ];
+  const groups = worksHere(session, settings) ? [yourWork, chats] : publicPages.items.length > 0 ? [publicPages] : [];
   return session?.role === "ADMIN" ? [...groups, admin] : groups;
 }

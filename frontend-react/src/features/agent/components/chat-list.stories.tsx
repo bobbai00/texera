@@ -22,7 +22,7 @@ import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
 import { DatabaseIcon, MessageSquarePlusIcon, WorkflowIcon } from "lucide-react";
 import { expect, within } from "storybook/test";
 import { Shell } from "@/components/layout/shell";
-import { backendRequests, recordRequests, smallText } from "@/testing/stories";
+import { backendRequests, recordRequests, smallText, withoutProjects } from "@/testing/stories";
 import { type Chat, chatListQuery, type ListedChats } from "../api";
 import { ChatList } from "./chat-list";
 
@@ -50,6 +50,7 @@ const chats: Chat[] = Array.from({ length: 30 }, (_, index) => ({
 function withChats(listed: Chat[]): Decorator {
   return Story => {
     const queryClient = useQueryClient();
+    withoutProjects(queryClient);
     queryClient.setQueryData<InfiniteData<ListedChats>>(chatListQuery().queryKey, {
       pages: [{ chats: listed }],
       pageParams: [undefined],

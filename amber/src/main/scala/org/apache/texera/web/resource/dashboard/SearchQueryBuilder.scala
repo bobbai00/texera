@@ -78,6 +78,10 @@ trait SearchQueryBuilder {
   private def inProject(params: SearchQueryParams): Condition =
     Option(params.project).map(RESOURCE.PROJECT.eq(_)).getOrElse(DSL.noCondition())
 
+  /** Only what is public, or only what is not, when the search says which: of every kind alike. */
+  private def ofVisibility(params: SearchQueryParams): Condition =
+    Option(params.isPublic).map(RESOURCE.IS_PUBLIC.eq(_)).getOrElse(DSL.noCondition())
+
   protected def toEntryImpl(uid: Integer, record: Record): DashboardClickableFileEntry
 
   private def translateRecord(record: Record): Record = mappedResourceSchema.translateRecord(record)
@@ -94,7 +98,11 @@ trait SearchQueryBuilder {
     val query: SelectGroupByStep[Record] = context
       .selectDistinct(mappedResourceSchema.allFields: _*)
       .from(constructFromClause(uid, params, includePublic))
-      .where(constructWhereClause(uid, params, includePublic).and(inProject(params)))
+      .where(
+        constructWhereClause(uid, params, includePublic)
+          .and(inProject(params))
+          .and(ofVisibility(params))
+      )
     val groupByFields = getGroupByFields
     if (groupByFields.nonEmpty) {
       query.groupBy(groupByFields: _*)

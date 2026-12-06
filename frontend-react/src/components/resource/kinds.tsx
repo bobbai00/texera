@@ -66,7 +66,7 @@ export interface ResourceKindInfo {
   filePage?: (id: number, file: string, symbol?: string) => PageTarget;
   /** The page of the lineage of one resource of the kind, for a kind that has one: what it came from and what came of it. */
   lineagePage?: (id: number) => PageTarget;
-  /** Whether a resource of the kind can be public, for anyone to find in the hub and open. */
+  /** Whether a resource of the kind can be public, for anyone to find in the kind's list and open, signed in or not. */
   canBePublic: boolean;
   /**
    * The kind's own color, for a kind whose resources the canvas draws as chips around an operator's card: what it
@@ -130,7 +130,7 @@ export const resourceKinds = {
     listPage: linkOptions({ to: "/" }),
     // A chat opens on that page, which moves on to the editor of the chat's workflow once the chat has one.
     page: id => linkOptions({ to: "/", search: { chat: id } }),
-    // There is no hub of chats: a chat is for the people it is shared with.
+    // No chat is public: a chat is for the people it is shared with.
     canBePublic: false,
   },
   // A repository on GitHub, or anything else kept outside Texera, that Texera refers to at one revision.
@@ -147,7 +147,8 @@ export const resourceKinds = {
         search: { file, ...(symbol && { symbol }) },
       }),
     lineagePage: id => linkOptions({ to: "/external-resources/$resourceId/lineage", params: { resourceId: id } }),
-    // The hub lists what the Dashboard Service's search finds, which knows nothing of what the catalog alone keeps.
+    // Everyone's public ones are found by the Dashboard Service's search, which knows nothing of what the catalog
+    // alone keeps.
     canBePublic: false,
     tone: { text: "text-kind-external-resource", border: "border-kind-external-resource" },
   },

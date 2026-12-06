@@ -93,7 +93,7 @@ What Part 4 of the design asks of the canvas, built in `frontend-react/`:
    setting on a line of its own, as the viewer chooses), a status row such as "Completed 5,265 → 3 rows", and three
    buttons: the eye keeps its result, play executes the workflow up to it, the pencil opens it.
 2. Editing in the card: The settings are edited inside the card, which grows wider and makes room below it while it
-   is open. The floating Properties panel is gone, on the hub too.
+   is open. The floating Properties panel is gone, on a public workflow's page too.
 3. Holds: A card someone else has open says "Grace is editing". Until she is done, it opens here only to read, and the
    menu and the keys leave it as it is. Its code stays shared text that everyone can type in.
 4. Lineage chips: Above an operator are chips of the dataset and model versions it reads, each with a popover of what
@@ -455,8 +455,8 @@ Changes".
    maximizes over it, at the page's size (`maximizable` in `components/floating`).
 5. `bin/texera-2-0/build-images.sh` now unzips the dists afresh on every build. Before, a second build with the same
    tag put the first build's code into the Scala images.
-6. The sidebar has the hub on top, then the user's own work, their chats, and for an administrator the administration
-   pages (`app/navigation.ts`), as the Angular app has it.
+6. The sidebar has the user's own work, their chats, and for an administrator the administration pages
+   (`app/navigation.ts`). Its hub entries were merged into the kind pages later (see Resource Lists).
 
 ## Projects
 
@@ -484,6 +484,37 @@ On branch `t20/catalog`, December 4, 2026. The design is the page "Texera 2.0: P
    1,424; agent service 720; Texera MCP Server 25. On the local cluster (images `t20/*:u10`, the Dashboard Service's
    `u11`, built with the Angular app, which the agent's tests drive), the projects `react` and `angular` pass 36 of
    37, `e2e/project/projects.spec.ts` among them (its own two accounts, which global-setup registers). The one left,
+   `notebook-to-workflow`, needs the notebook tool, which the cluster has off, as before.
+
+## Resource Lists
+
+On branch `t20/catalog`, December 6, 2026. The design is the page "Texera 2.0: Resource Lists"
+(https://claude.ai/artifact/7DJrLRjbwPuYgimMpEDzhD, private to its author's account), with screenshots of the build.
+
+1. One page per kind: Workflows, Datasets and Models list everything the user may open, which is their own, what is
+   shared with them, and everyone's public ones. The Hub group of the sidebar, `/hub` and `/hub/workflows/{id}` are
+   gone. The Angular app keeps its hub, and the settings keep their Hub switches, which now say which of the three
+   pages a guest has (`listsPublic` in `app/navigation.ts`).
+2. The filter: All, Public and Private above the list of those three kinds, as each row's badge says. It opens on All
+   and is not kept. While the user works in a project, the page lists what is in it, and the filter narrows that.
+   `GET /api/dashboard/search` takes `isPublic=true|false` (`SearchQueryBuilder`), and a workflow in its answer says
+   `isPublic`.
+3. Guests: whoever reads a page is a `Reader` (`lib/session.ts`), the user or a guest. A guest has the same three
+   pages (`routes/_anyone/`) with the public ones alone, no filter, and nothing that makes or changes a resource. An
+   account that is not active reads as a guest. Signing out on one of these pages stays there as a guest, and "Sign
+   in" there comes back to the page.
+4. One address per workflow, `/workflows/{id}`: the editor for its owner and the people it is shared with, the public
+   copy with "Like" and "Make a copy" for everyone else. `GET /api/workflow/{wid}` says `publicCopy: true` when it
+   answers with the public copy, and the shared editing service refuses such a person the room (`Backend.open`), over
+   the socket and over its HTTP API alike.
+5. Views: one switch above every list of resources (a kind's page, a project's contents, the administrator's
+   computing units), one choice that the browser keeps (`use-resource-view.ts`), and one table of views
+   (`resource-views.ts`), each a layout of the parts in `resource-item.tsx`.
+6. Checked on December 6, 2026: the Dashboard Service's `org.apache.texera.web.resource.dashboard` specs (794); React
+   1,440, the shared editing service's among them, and its 49 stories. On the local cluster (the Dashboard Service,
+   built with the Angular app, the React app and the shared editing service at `t20/*:u12`, the rest as before), the
+   projects `react` and `angular` passed 35 of 37. One was the new `e2e/public/public-workflows.spec.ts`, whose guest
+   started signed in as the admin; fixed, it passes, with `e2e/project/projects.spec.ts` beside it. The other,
    `notebook-to-workflow`, needs the notebook tool, which the cluster has off, as before.
 
 ## Kubernetes And AWS

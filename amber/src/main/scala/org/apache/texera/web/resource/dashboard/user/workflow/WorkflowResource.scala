@@ -108,7 +108,11 @@ object WorkflowResource {
       isPublished: Boolean,
       readonly: Boolean,
       // Which view this workflow opens in by default (CANVAS or FORM); both load through this endpoint.
-      defaultView: DefaultViewEnum
+      defaultView: DefaultViewEnum,
+      // Whether this is the public copy, which whoever the workflow is not theirs or shared with
+      // gets: the page shows it as it is, and the shared editing room, which holds the working
+      // copy, is not theirs to enter.
+      publicCopy: Boolean = false
   )
 
   case class WorkflowIDs(wids: List[Integer])
@@ -337,8 +341,12 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       .getOrElse(throw new ForbiddenException("No sufficient access privilege."))
     // A user who only reaches this workflow because it is public is served the pinned copy, not
     // the author's in-progress edits -- all of it, so the graph cannot arrive under a title the
-    // author has not published, or in a view the frozen graph does not support.
-    val visible = copyVisibleTo(workflow, user.getUid)
+    // author has not published, or in a view the frozen graph does not support. The answer says
+    // so, for whoever reads it to show that copy as it is.
+    val publicCopy = !Workflows.reaches(workflow.wid, user.getUid)
+    val visible =
+      if (publicCopy) WorkflowPublishService.publicCopyOf(workflow)
+      else WorkflowPublishService.workingCopyOf(workflow)
     WorkflowWithPrivilege(
       visible.name,
       visible.description,
@@ -348,7 +356,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       workflow.lastModifiedTime,
       workflow.isPublic,
       level < AccessLevel.Write,
-      visible.defaultView
+      visible.defaultView,
+      publicCopy
     )
   }
 
@@ -887,7 +896,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       workflow.isPublic,
       readonly = true,
       // The view freezes with the copy: the form's definition lives inside the content.
-      defaultView = publicCopy.defaultView
+      defaultView = publicCopy.defaultView,
+      publicCopy = true
     )
   }
 
