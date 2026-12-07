@@ -136,17 +136,18 @@ object WorkflowResource {
     )
 
   /**
-    * The copy a viewer may see, every field at once: a user the workflow is theirs or shared with
-    * sees the author's working copy; everyone else is here only because the workflow is public,
-    * and gets the public copy. Taken as a group so a copy cannot end up carrying the published
-    * graph under a title the author never published.
+    * The copy a viewer may see, every field at once, and whether it is the public copy: a user the
+    * workflow is theirs or shared with sees the author's working copy; everyone else is here only
+    * because the workflow is public, and gets the public copy. Taken as a group so a copy cannot
+    * end up carrying the published graph under a title the author never published.
     */
   private def copyVisibleTo(
       workflow: WorkflowEntry,
       uid: Integer
-  ): WorkflowPublishService.PublicCopy =
-    if (Workflows.reaches(workflow.wid, uid)) WorkflowPublishService.workingCopyOf(workflow)
-    else WorkflowPublishService.publicCopyOf(workflow)
+  ): (WorkflowPublishService.PublicCopy, Boolean) =
+    if (Workflows.reaches(workflow.wid, uid))
+      (WorkflowPublishService.workingCopyOf(workflow), false)
+    else (WorkflowPublishService.publicCopyOf(workflow), true)
 
   /**
     * One column as the public sees it: the frozen value while a pin is in place, the live one
@@ -343,10 +344,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
     // the author's in-progress edits -- all of it, so the graph cannot arrive under a title the
     // author has not published, or in a view the frozen graph does not support. The answer says
     // so, for whoever reads it to show that copy as it is.
-    val publicCopy = !Workflows.reaches(workflow.wid, user.getUid)
-    val visible =
-      if (publicCopy) WorkflowPublishService.publicCopyOf(workflow)
-      else WorkflowPublishService.workingCopyOf(workflow)
+    val (visible, publicCopy) = copyVisibleTo(workflow, user.getUid)
     WorkflowWithPrivilege(
       visible.name,
       visible.description,
@@ -495,7 +493,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
         val oldWorkflow = Workflows.find(wid).get
         // Reached only because it is public? Then the copy is of the published version, title and
         // description included.
-        val source = copyVisibleTo(oldWorkflow, user.getUid)
+        val (source, _) = copyVisibleTo(oldWorkflow, user.getUid)
         val newWorkflow = createWorkflow(
           newUnpublishedWorkflow(
             source.name + "_copy",
