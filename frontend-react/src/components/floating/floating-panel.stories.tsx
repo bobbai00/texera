@@ -156,6 +156,35 @@ export const ClickedNotMoved: Story = {
   },
 };
 
+/**
+ * A panel docked to the bottom made taller by its top edge, which carries a grip: a press on the border, or a hair
+ * off it either way, takes the edge, and the panel stays docked, covering that much more of the bottom.
+ */
+export const MadeTaller: Story = {
+  play: async ({ canvas, userEvent }) => {
+    const panel = canvas.getByRole("region", { name: "Execution" });
+    const covered = canvas.getByRole("status", { name: "Covered" });
+    await waitFor(() => expect(covered).toHaveTextContent("left 292, right 312, bottom 212"));
+    const before = panel.getBoundingClientRect();
+    await expect(panel.querySelector("[data-handle='top'] [data-grip]")).toBeVisible();
+    // What the pointer is on just above the border, and just below it, is the edge.
+    const under = (dy: number) => document.elementFromPoint(before.left + 100, before.top + dy)!;
+    for (const dy of [-3, 3]) await expect(under(dy).closest("[data-handle]")).toHaveAttribute("data-handle", "top");
+
+    await userEvent.pointer([
+      { keys: "[MouseLeft>]", target: under(-3), coords: { clientX: before.left + 100, clientY: before.top - 3 } },
+      { coords: { clientX: before.left + 100, clientY: before.top - 63 } },
+      { coords: { clientX: before.left + 100, clientY: before.top - 123 } },
+      { keys: "[/MouseLeft]" },
+    ]);
+
+    await waitFor(() => expect(covered).toHaveTextContent("left 292, right 312, bottom 332"));
+    const after = panel.getBoundingClientRect();
+    await expect([after.height, after.bottom, after.left]).toEqual([before.height + 120, before.bottom, before.left]);
+    await expect(within(panel).queryByRole("button", { name: "Dock Execution" })).not.toBeInTheDocument();
+  },
+};
+
 /** Panels minimized to a button, or to their rail, in the place they are docked. */
 export const Minimized: Story = {
   play: async ({ canvas, userEvent }) => {

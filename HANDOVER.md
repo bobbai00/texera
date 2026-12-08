@@ -89,16 +89,18 @@ the branch kept.
 
 What Part 4 of the design asks of the canvas, built in `frontend-react/`:
 
-1. Card: An operator is a card in the prototype's look: its picture, its name, its settings in one line (or every
-   setting on a line of its own, as the viewer chooses), a status row such as "Completed 5,265 → 3 rows", and three
-   buttons: the eye keeps its result, play executes the workflow up to it, the pencil opens it.
+1. Card: An operator is a card in the prototype's look: its picture, its name, its settings side by side under them
+   (or every setting on a line of its own, as the viewer chooses), a status row such as "Completed 5,265 → 3 rows",
+   and three buttons on its top edge: the eye keeps its result, play executes the workflow up to it, the pencil opens
+   it. The name and the settings take two lines each
+   ([Results At Their Chips And Two-Line Cards](#results-at-their-chips-and-two-line-cards)).
 2. Editing in the card: The settings are edited inside the card, which grows wider and makes room below it while it
    is open. The floating Properties panel is gone, on a public workflow's page too.
 3. Holds: A card someone else has open says "Grace is editing". Until she is done, it opens here only to read, and the
    menu and the keys leave it as it is. Its code stays shared text that everyone can type in.
 4. Lineage chips: Above an operator are chips of the dataset and model versions it reads, each with a popover of what
    the backend says of it and a link to its page. Below it are chips of the results the execution on screen kept,
-   which open in the Execution panel.
+   each of which opens in a card under its chip.
 
 Where the code is:
 
@@ -200,8 +202,8 @@ A computing unit holds a workflow's execution only while someone watches it, and
    (`GET /api/results/workflows/<wid>/latest-execution`).
 2. What is shown: How it ended and why (`/api/executions/<eid>/state`), what each operator did
    (`/api/executions/<wid>/stats/<eid>`), and the results it still keeps, with their pages, from the result service
-   (`/api/results/executions/<eid>`, `.../operators/<id>/pages`). The Execution panel says "Your last execution" and
-   when it ended.
+   (`/api/results/executions/<eid>`, `.../operators/<id>/pages`). The Execution panel and each result's card say
+   "Your last execution" and when it ended.
 3. Results expire: The Dashboard service drops an execution's results a day after it ended
    (`result-cleanup.ttl-in-seconds`), and as soon as its unit starts a later execution of the workflow. The cards then
    still say what each operator did, and the panel says "None of its results is kept".
@@ -298,7 +300,8 @@ What the fuller demo showed about the product, none of it changed here:
    Left names. While both had the workflow open she did see the plot arrive. Her token does not open the socket of
    his unit (tried), so my reading is that the socket of her own unit told her: on the test stack every local unit
    is the one engine. With an engine for each unit, as in Kubernetes, she would then not see it; that was not tried.
-2. The Execution panel opens 300 pixels tall, and a plot needs about 560: the person drags the panel's top edge.
+2. A plot needs about 560 pixels of height. Its result's card opens 540 tall since December 8, so the plot is whole
+   in it; the Execution panel, which used to show it 300 tall, no longer holds results.
 3. The agent executes the workflow after each operator it adds. Its seven-operator answer on the 43,120 tiles took
    eight and a half minutes on the test stack, and the finished workflow executes in a minute and a half.
 4. When the second person asked, the first step of the agent's answer, "Chose a computing unit", failed, and stands
@@ -530,7 +533,7 @@ On branch `t20/catalog`, December 6, 2026. The design is the page "Texera 2.0: R
 
 ## Agent Chat, Batch Edits, Kept Results And Replay
 
-On branch `t20/catalog`, December 7, 2026, in the working tree only: none of it is committed. The design is the page
+On branch `t20/catalog`, December 7, 2026, committed on December 8 as `ebdc23cb5a`. The design is the page
 "Texera 2.0: Agent Chat, Batch Edits, Kept Results And Replay" (https://claude.ai/artifact/GPvNfMvxDqNs15n5qCfPiw,
 private to its author's account), from five points the user raised that day.
 
@@ -555,7 +558,7 @@ private to its author's account), from five points the user raised that day.
    execution reuses them by (`KeptResults.keysOf`, `KeptResults.find`). The editor asks it once the workflow has not
    changed for 700 ms, and only when the execution shown lacks a result of one of the operators
    (`frontend-react/src/features/execution/earlier-results.ts`). Such a result is drawn as an earlier execution's: a
-   dashed, dimmed chip with a clock, "From an earlier execution" above its rows, and " · earlier" in the panel's list.
+   dashed, dimmed chip with a clock, and "From an earlier execution" above its rows in the card the chip opens.
    Changing its operator, one upstream of it or a file one of those reads takes it away.
 5. Replay: the Replay button beside an answer's steps plays the chat again from that turn, step by step, in a bar in
    the message box's place, with "Back to the chat" to leave (`frontend-react/src/features/agent/replay.ts`,
@@ -615,6 +618,220 @@ private to its author's account), from five points the user raised that day.
    out the kernel kills one of them: RustFS, the Dashboard Service and LiteLLM on December 7. While LiteLLM restarts,
    its callers get "Bad Gateway": the agent's model calls fail, and a chat cannot start. Free memory in the VM before
    an end-to-end run, and give each run the whole cluster.
+
+## Manual And Auto Mode, Panel Edges And Whose Each Resource Is
+
+On branch `t20/catalog`, December 8, 2026. From three points the
+user raised that day, after the diabetes demo chose the unit "Small" by itself: the agent asks before it makes or
+changes something, in a mode the person switches; the result panel is made taller; and the lists under "Your work"
+say whose each resource is, without external resources for now.
+
+1. Manual and auto mode: the mode is a message's. The React app sends it with each message, and a change of it
+   reaches the answer under way, when the answer is to a message of the person's own
+   (`frontend-react/src/features/agent/mode.ts`, `chat-client.ts`). The browser keeps the choice (`texera.agent.mode`),
+   and it is manual until the person chooses auto. A message with no mode is answered in auto, so the Angular app and
+   the end-to-end tests, whose signed-in storage state sets auto (`e2e/support/fixtures.ts`), go on as before.
+2. What is asked in manual mode (`agent-service/src/agent/approvals.ts`, one thing at a time): the tool waits, the
+   chat tells what it waits for (`ChatInfo.asking`: a question, lines of detail, options, the first being what the
+   agent would do), and the person's pick comes back as `decide`. Switching to auto takes the first option of what is
+   waited for. A stop ends the wait.
+   1. Where to execute, asked by the service before the workflow is started or the first batch is made, while no
+      unit is chosen (`createUnitChoice` in `tools/conversation-tools.ts`): a Running unit of the person's is
+      recommended, else a new Small unit, beside their other Running units and a new unit of each size the deployment
+      makes. `use_computing_unit` and `create_computing_unit` show the same card with the agent's choice first, unless
+      the person settled on that unit before.
+   2. `start_workflow`: "Start a new workflow named …?", Approve or Decline.
+   3. `edit_workflow`, after the batch passed its check: "Add 2 operators to the workflow?" with a line for each
+      operator added, changed or deleted.
+   4. Every other tool that is not a lookup, as keeping a file as a dataset: "Go on with …?" with what it was given.
+   5. Never asked: lookups, `execute_workflow`, `ask_user`. What is declined answers the model with an error that
+      tells it to ask the person.
+3. In the chat (`chat-thread.tsx`, `chat-composer.tsx`): what is waited for is a card at the end of the answer under
+   way, its first option the primary button, in place of the line that says what the agent is at. The mode is a menu
+   in the box ([the next round](#the-chat-in-its-window-cards-from-a-line-and-the-prompt-box)); it works while the
+   agent answers.
+4. External resources are off for now, by two switches. `AGENT_EXTERNAL_RESOURCES` (default `false`,
+   `agent-service/src/config/env.ts`) leaves the agent without the Texera MCP Server's external-resource tools, and so
+   without the `repositories` skill. `unlistedKinds` (`frontend-react/src/components/resource/kinds.tsx`) leaves the
+   kind out of the sidebar and of a project's contents. The pages, the routes and the code stay.
+5. Floating panels (`frontend-react/src/components/floating/`): the Execution panel could be resized all along, but
+   its only vertical handle was an invisible 6-pixel strip inside the top edge, over the header that moves the panel.
+   Each edge is now a 12-pixel strip that straddles the border and shows a line under the pointer, and the edge across
+   from the dock, the top of the Execution panel, always shows a grip.
+6. Lists (`components/resource/resource-item.tsx`, `ResourceByline`): each item shows Public or Private, the owner's
+   avatar with "Yours" or "Shared by Alice Liddell", through the project or chat it reached the user by, and when it
+   was made and changed. The Computing units, Projects and guest lists use the same part.
+7. Checked: the agent service's specs (738), the React app's unit tests (1,495), both typechecks, eslint and prettier
+   on the changed files. Live on the local cluster as Bob, with agent `u20` and React `u16`: the unit card first with
+   "Small" recommended, the workflow's approval on the start page, the batch's approval in the Agent panel with its
+   two operators, then "Auto" took the batch and the agent built, executed and answered; the Execution panel's top
+   edge dragged it taller; the Workflows list showed "Yours" and "Shared by Alice Liddell through …"; no external
+   resources in the sidebar. The chat and the workflow made for the check were deleted. Agent `u21` only leaves out
+   sizes of a new unit that are the same as a smaller one: the local cluster makes one size.
+8. A new unit of a cluster, made by the agent (`createComputingUnit` in `agent-service/src/api/resource-api.ts`):
+   the request now carries the engine's memory (1G of a gibibyte or less, 2G of more) and the shared memory (64Mi),
+   the defaults of the React app's dialog. It carried "NaN" for both, which the unit manager takes only of a unit
+   that is not a cluster's: every new unit the agent made on a cluster was refused with a 500
+   (`NumberFormatException` in `ComputingUnitManagingResource`). The user met it on the card's "A new Small unit".
+   Agent `u22`. Tried live on December 8, once the VM had the memory for one more unit (item 9.6): the agent's own
+   function made a unit as Alice, and its pod had the 2Gi limit, 64Mi of shared memory and `-Xmx2G`. The unit was
+   ended and its catalog row deleted.
+9. To do:
+   1. No end-to-end run: the user asked for none. `projects.spec.ts` and `brain-imaging-demo.spec.ts` read the
+      lists' new wording, unrun. `external-resource-demo.spec.ts` needs both switches of item 4 on.
+   2. A pick leaves no mark in the chat once it is made: the card goes, and the step that follows says what was done.
+   3. In a chat several people write in, anyone who may write can take the pick; the mode is changed only by the one
+      whose message is answered.
+   4. The Angular app has no switch and no card: its chats are answered in auto.
+   5. The design page of the round before does not say any of this.
+   6. Done on December 8, at the user's word: the Docker VM has 24 GiB (OrbStack's `memory_mib` 24576; the Mac has
+      48). It had 16, with 15 used and 8 more swapped while four units were Running, and LiteLLM, which reserves no
+      memory, was the first killed: 13 times, once during an answer ("Bad Gateway" in the chat) and once during an
+      image build. Now the node has about 10 GiB available and nothing swapped. To restart OrbStack: `orbctl stop`,
+      then `orbctl start` once `orbctl status` says Stopped (a start in the same second fails). The kind nodes and
+      the Compose stacks that restart by themselves come back; `t20-build-pg`, `pr9278-postgres` and
+      `pr9278-litellm` need `docker start`. The cluster's pods were ready two minutes later.
+   7. The unit manager answers 500, not a refusal that says why, when a size it is given is not one
+      (`Quantity.compareTo` outside the `try`, the engine's memory read with `toInt`).
+   8. The Python language server never starts on the local cluster: `exec /usr/src/app/run_pylsp.sh: exec format
+      error`, 1,517 restarts in a week. The image (`texera/pylsp:latest`) is built for this machine, so it is the
+      script that cannot be executed. The editor of a Python operator has no completion there.
+   9. An ended unit stays in the catalog: `GET /api/v1/computing-units` still lists it, while the apps' list of
+      units (`GET /api/computing-unit`) leaves it out.
+
+## The Chat In Its Window, Cards From A Line And The Prompt Box
+
+On branch `t20/catalog`, December 8, 2026. From three points the
+user raised on a chat of Alice's (rid 797, theirs: it stays): a model's card was not drawn, the chat on the start page
+grew past the window, and the mode and model controls looked dated.
+
+1. Cards (`frontend-react/src/features/agent/turns.ts`, `answerParts`): a card is drawn for a line that is a
+   resource's link, and also for a line that begins with one and goes on after a colon or a dash, as
+   `- [Name](/models/759): what it predicts`. What follows is a sentence under the card. The agent's rules still say
+   to put the link alone on a line; Haiku 5.5 did not in that chat's first answer, so its five models were plain
+   links.
+2. The start page fills the window: its route asks for it (`staticData: { fullPage: true }` in
+   `routes/_signed-in/_dashboard/index.tsx`, read by `app/dashboard-shell.tsx`; `Shell` takes `fullPage`). Before,
+   the page grew with the chat and the window scrolled, so the list that follows its end
+   (`components/use-follow-end.ts`) had nothing to scroll. Now only the messages scroll, across the page's width, and
+   the box stays under them; the messages and the box are read in one column of 48rem in the page's middle. An empty
+   chat's greeting scrolls from its top in a window too short for it.
+3. "Latest" (`chat-thread.tsx`): a round button with an arrow over the list's end, shown while the reader is
+   scrolled up. It floats over the messages, as in other chat apps, which the user asked to go by.
+4. The prompt box (`chat-composer.tsx`): one rounded box that holds the picked resources, the words, and a row with
+   attach and the mode at the left, the model and send (or stop) at the right. The mode (`mode-choice.tsx`) and the
+   model (`model-choice.tsx`) are menus that open upward. The model is chosen for a new chat only: a chat that is
+   there shows its model as words. The Agent panel's header no longer holds the model.
+5. The list of messages is `relative` (`chat-thread.tsx`): what is placed out of the flow inside it, as the labels
+   only a screen reader gets, is placed in the list and scrolls with it. Placed by the box around the list, which is
+   `relative` for the "Latest" button, such a label made the Agent panel's body longer than the panel: a second
+   scrollbar, with nothing under the chat. The user found it in workflow 790's chat.
+6. Checked: the React app's unit tests (1,498), its stories' tests (53), the typecheck, eslint and prettier on the
+   changed files. Live on the local cluster as Bob, with React `u20`: chat 797's first answer shows its five models
+   as cards; the window does not scroll and the list does, opened at its end; "Latest" shows after scrolling up; the
+   start page's box has both menus, and a chat that is there shows its model as words; in workflow 790's Agent panel
+   only the list scrolls.
+7. To do:
+   1. No message was sent on the start page after the change, and no end-to-end run was made: that the list follows
+      an answer as it grows there rests on the story `FollowsItsEnd` and on the list being bounded.
+   2. The Angular app's chat is as it was.
+
+## Results At Their Chips And Two-Line Cards
+
+On branch `t20/catalog`, December 8, 2026. From two points the
+user raised on the workflow editor. Their words: the result panel "floats basically everywhere... I have to drag and
+move it to a proper location", and they want the result "co-located with that operator or location, maybe dashed from
+the port"; operator names and descriptions "are all one line, so they're never shown completely", and should show
+"multiple lines, while maybe hiding lines beyond two by default".
+
+1. A result opens where it is (`features/workflow/components/result-chip-node.tsx`, `result-card.tsx`): a click on a
+   result's chip opens a card that hangs under the chip on a dashed stem. The dashed line from the operator's output
+   to the chip takes the card's color while it is open, and the chip is lit.
+   1. The card is drawn in a layer in front of the canvas and of the panels that float over it
+      (`components/floating/floating-front.tsx`, which the canvas stands with in one positioned box), at the place its
+      chip has on the screen (`UnderChip`): as large at any zoom, it goes where the chip goes, and no panel covers it,
+      wherever the user moved one. The layer is one place in front of the frontmost panel (`backPanel` in
+      `area-context.ts` is where panels are stacked from), lets the pointer through, and cuts the card at the
+      canvas's edges; a maximized panel hides it with the canvas.
+   2. One result is open at a time. Its chip, its close button, Escape in the card or on the chip, and a click on the
+      empty canvas close it, and so does the execution shown no longer having the result. It does not reopen by itself.
+   3. The canvas slides, at the same zoom, until the chip and the card are where no docked panel covers them
+      (`slideIntoView` in `workflow-canvas.tsx`, which `slideToShow` now uses too).
+   4. The viewer resizes it by its right and bottom edges; it stays centered under the chip. A table's card starts
+      520 by 400 and a visualization's 560 by 540, so that a chart 450 tall is whole; the browser keeps one size for
+      each kind (`texera.workflowCanvas.resultCard.<kind>`).
+   5. What is pressed, scrolled or copied in the card is its own: it is not in the canvas's element, its keys are
+      kept from the canvas (`nokey`), and the chip's `chipEvents` keep the rest.
+2. The seam between the features: the canvas takes `result?: (operatorId) => ReactNode` in place of `onShowResult`,
+   as it takes `card` for an open operator, and keeps which result is open itself. The route gives it
+   `ResultView` (`features/execution/components/result-view.tsx`), the rows a page at a time or the visualization,
+   moved out of the Execution panel with its "From an earlier execution" and "Your last execution" line. The
+   editor's `onSelect` went with the panel's need of it.
+3. The Execution panel (`execution-panel.tsx`) keeps the Console and the Errors only, under a new id
+   (`workflow-execution-output`, so a placement kept for the old panel is not read). It is minimized to a button
+   that says how the execution stands until the user shows it (`startsMinimized` in `use-floating-panel.ts`), and a
+   failure brings it up on the errors until the user minimizes it or the execution is no longer the one shown. Its
+   header says of the user's last execution that none of its results is kept, or that they could not be read.
+4. The card (`operator-node.tsx`, `lib/workflow/summary.ts`): the name takes up to two lines. Under the picture and
+   the name, every setting side by side at the card's whole width, up to two lines (`summaryOf`, which replaced the
+   first two settings of `summaryLine`). What is cut is said whole to whoever points at it: the name, and each
+   setting on a line of its own (`settingsText`). The card's three buttons moved to a small strip on its top edge, at
+   the right, so nothing on the card moves or is covered when they show.
+5. A card that says its settings is now taller than the layout counts a card (64): 86 with one line of settings, 104
+   with two, and 31 more with its status row. `operatorCard.height` and the kept places are as they were; the rows
+   are drawn further apart for it (`rowSpread`), as they were for chips.
+6. Checked: the React app's unit tests (1,515), its stories' tests (53), the typecheck, eslint and prettier on the
+   changed files. Live on the local cluster as Bob (looked at only), with React `u22` on workflow 790: the names and
+   the settings in two lines; the buttons on the top edge under the pointer; the chart's result in its card under
+   its chip, whole, with the lit line and the stem, after the canvas slid; Escape closed it and gave the keyboard
+   back to the chip; the panel minimized as "Execution Completed". With React `u23` on workflow 460, with the Agent
+   panel moved off its dock: a table's card (20 rows a page, its pager at the card's bottom, the earlier execution's
+   line) under its chip and in front of the Agent panel, whole after the canvas slid. The browser pane runs in the
+   background, where a slide of 200 ms takes seconds: measure after it ends.
+7. My choices, not the user's: one result open at a time; the card in front of every floating panel; the Execution
+   panel without results and minimized unless an execution failed; the buttons on the card's top edge; every setting
+   in the summary, not the first two; a size kept per kind of result.
+8. To do:
+   1. The end-to-end page object and specs are changed to open a result by its chip (`openResult`, `result`,
+      `executionState` for the minimized panel) and were not run.
+   2. A wide table scrolls sideways inside the table, whose scrollbar is under its last row: the card's own
+      scrolling shows it only at the bottom of a page. As it was in the panel.
+   3. That an execution's results could not be read is said only in the Execution panel's header, which is minimized.
+   4. The design page does not say any of this yet.
+
+## Other People's Datasets And Models
+
+On branch `t20/catalog`, December 8, 2026. From the user's ask for
+"some more data, like models and maybe a few more datasets", by a creator other than alice and bob: "just some
+placeholders to make it look more interesting".
+
+1. `bin/texera-2-0/examples/community/load.py` registers charlie (Charlie Rivera), dana (Dana Whitfield) and erin
+   (Erin Park), and loads five datasets and six models of theirs; its README lists them. The datasets are made-up
+   rows the loader writes, the same on every run; the models are published equations (`equations/*.py`), each
+   reading columns that a dataset of the same person has. Only the standard library; nothing is prepared first.
+   `--replace` makes them again, and `--remove` deletes the eleven and leaves the accounts.
+2. Each is shared with alice and bob, and nine of the eleven are also public. None is in a project.
+3. `examples/loading.py` for it: a card may say `"public": true`; `load` takes no reader; `deployment_arguments` and
+   `sign_team_in` are what `arguments` and `load_team` had inside them.
+4. Loaded on the local cluster (`--gw http://127.0.0.1:18280`): eleven made. Checked: the six equations on worked
+   examples and on the made-up rows, with the pandas of the main clone's `amber/venv`; the search as alice and as
+   bob, with no project, finds 21 datasets and 24 models, the eleven among them; the catalog names the three owners
+   to both; a second run of the diabetes loader still makes nothing.
+5. Found on the way:
+   1. alice and bob both have Diabetes research as their working project, so their lists show only what is in it:
+      the eleven show once they look at all projects.
+   2. The Models page was not in the sidebar on this cluster: a new install has the site setting
+      `models_enabled` off (`default.conf`), though the page opens at `/alpha/models`. Switched on at the user's
+      yes, as the administrator: `PUT /api/config/settings/models_enabled` with `{"value": "true"}`, which is
+      what the Models switch under "Your work" on the administrator's Settings page sends. It stays over
+      restarts, since the seeding at startup adds only the settings that are missing; a new database starts
+      with it off again.
+   3. A public dataset or model that was not shared with its reader says its owner by email ("Shared by
+      charlie@example.com"), to a guest too: the Dashboard Service's search answers `ownerEmail` alone, and the
+      catalog names the owners only of what was shared (`shared=true`). This is why each of the eleven is also
+      shared with alice and bob.
+6. To do: the user's word on putting the eleven into the project; the owner's name in the search's answer, so
+   that a public resource says whose it is by name.
 
 ## Kubernetes And AWS
 
@@ -829,9 +1046,16 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    2. The CI workflows, `bin/local-dev.sh` and the READMEs do not know the two new services yet.
    3. The Angular app was not checked against the changed endpoints.
    4. No review of this change has run.
-   5. The agent chat round ([its section](#agent-chat-batch-edits-kept-results-and-replay)) is in the working tree
-      only. Commit it when the user says so: a cluster rebuilt from the fork's tip (`4149b77412`) would drop it.
-   6. Its design page is updated from its author's account, which this Mac cannot reach (403 `org_mismatch`): Replay
+   5. The to-dos of the four rounds of December 8 are in their sections:
+      [manual and auto mode](#manual-and-auto-mode-panel-edges-and-whose-each-resource-is),
+      [the chat in its window](#the-chat-in-its-window-cards-from-a-line-and-the-prompt-box),
+      [results at their chips](#results-at-their-chips-and-two-line-cards) and
+      [other people's datasets and models](#other-peoples-datasets-and-models). All of it is committed: the agent
+      chat round ([its section](#agent-chat-batch-edits-kept-results-and-replay)) as `ebdc23cb5a`, the diabetes
+      project as `f462fde6ee`, and the four rounds in the one commit after them. The local cluster's images were
+      built from that state before it was committed (React `u23`, agent `u22`).
+   6. The agent chat round's design page is updated from its author's account, which this Mac cannot reach (403
+      `org_mismatch`): Replay
       has one way in (its "Starting it" paragraph says two), the earlier-results rule as built (the lookup's
       execution, the editor's wait), the step lines' Given and Answered, an "As Built" part, and the To-Dos ticked.
    7. `react` and `angular` have had no full run since the Dashboard Service's `u16`: the one on December 8 was

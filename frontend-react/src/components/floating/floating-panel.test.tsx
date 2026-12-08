@@ -19,12 +19,13 @@
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HistoryIcon, ShapesIcon, SparklesIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { HistoryIcon, ShapesIcon, SparklesIcon, SquareTerminalIcon } from "lucide-react";
+import { createRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { useFloatingInsets } from "./area-context";
 import { FloatingArea } from "./floating-area";
+import { FloatingFront } from "./floating-front";
 import { FloatingPanel } from "./floating-panel";
 import { placementOf, useFloatingPanel } from "./use-floating-panel";
 
@@ -50,13 +51,31 @@ function Docked({ rail, onClose }: { rail?: ReactNode; onClose?: () => void }) {
   );
 }
 
+/** A panel docked to the bottom edge of an area, as an execution's is in the editor. */
+function AtTheBottom() {
+  const panel = useFloatingPanel({ id: "execution", dock: "bottom", size: { width: 720, height: 300 } });
+  return (
+    <FloatingArea
+      panels={
+        <FloatingPanel
+          panel={panel}
+          title="Execution"
+          icon={SquareTerminalIcon}>
+          <p>The rows</p>
+        </FloatingPanel>
+      }>
+      <p>The canvas</p>
+    </FloatingArea>
+  );
+}
+
 function Covered() {
   const { left, right, bottom } = useFloatingInsets() ?? { left: "?", right: "?", bottom: "?" };
   return <output aria-label="Covered">{`left ${left}, right ${right}, bottom ${bottom}`}</output>;
 }
 
-/** Two panels in one area, docked to opposite edges. */
-function TwoPanels() {
+/** Two panels in one area, docked to opposite edges, over a canvas unless they are given something else. */
+function TwoPanels({ children = <p>The canvas</p> }: { children?: ReactNode }) {
   const left = useFloatingPanel({ id: "left", dock: "left", size: { width: 280 } });
   const right = useFloatingPanel({ id: "right", dock: "right", size: { width: 320 } });
   return (
@@ -77,7 +96,7 @@ function TwoPanels() {
           </FloatingPanel>
         </>
       }>
-      <p>The canvas</p>
+      {children}
     </FloatingArea>
   );
 }
@@ -228,6 +247,56 @@ describe("a floating panel", () => {
     expect(zIndexOf("Versions")).toBeGreaterThan(zIndexOf("Properties"));
   });
 
+  it("stays behind what is opened in the layer in front of the panels, whichever of them was used last", async () => {
+    const user = userEvent.setup();
+    const front = createRef<HTMLDivElement>();
+    render(
+      <TwoPanels>
+        <p>The canvas</p>
+        <FloatingFront ref={front} />
+      </TwoPanels>
+    );
+    const frontAt = () => Number(front.current?.style.zIndex);
+    const panelsAt = () => Math.max(zIndexOf("Versions"), zIndexOf("Properties"));
+    expect(frontAt()).toBeGreaterThan(panelsAt());
+
+    await user.click(screen.getByRole("button", { name: "A version" }));
+
+    expect(frontAt()).toBeGreaterThan(panelsAt());
+    // The pointer goes through the layer to what is under it.
+    expect(front.current).toHaveClass("pointer-events-none");
+  });
+
+  it("is made taller by its top edge, which carries a grip, where it is docked to the bottom, and stays docked", () => {
+    // The panels' room is 1200 by 800, and the panel stands at its bottom left, 720 by 300.
+    const boxes = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const [left, top, width, height] = this.role === "region" ? [12, 512, 720, 300] : [12, 12, 1200, 800];
+      return DOMRect.fromRect({ x: left, y: top, width, height });
+    });
+    onTestFinished(() => boxes.mockRestore());
+    render(<AtTheBottom />);
+    const panel = screen.getByRole("region", { name: "Execution" });
+    const edge = panel.querySelector("[data-handle='top']")!;
+    // The grip is on the edge across from the dock alone.
+    expect(edge.querySelector("[data-grip]")).not.toBeNull();
+    expect(panel.querySelectorAll("[data-grip]")).toHaveLength(1);
+
+    fireEvent.pointerDown(edge, { button: 0, clientX: 300, clientY: 512 });
+    fireEvent.pointerMove(window, { clientX: 300, clientY: 312 });
+    expect(panel.style.height).toBe("500px");
+    fireEvent.pointerUp(window);
+
+    expect(panel.style.height).toBe("500px");
+    expect(screen.queryByRole("button", { name: "Dock Execution" })).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("texera.panel.execution")!)).toEqual({
+      minimized: false,
+      maximized: false,
+      size: { height: 500 },
+    });
+  });
+
   it("is moved by a press on its header, and not by one in what its header opened elsewhere, such as a menu", () => {
     render(<OpenedFromHeader />);
 
@@ -358,6 +427,12 @@ describe("how the browser kept a panel", () => {
       maximized: false,
       at: { x: 10, y: 20 },
     });
+  });
+
+  it("reads a panel that starts minimized as minimized, until the browser keeps how the user left it", () => {
+    expect(placementOf(undefined, true)).toEqual({ minimized: true, maximized: false });
+    expect(placementOf({ at: { x: 10, y: 20 } }, true)).toMatchObject({ minimized: true });
+    expect(placementOf({ minimized: false }, true)).toEqual({ minimized: false, maximized: false });
   });
 
   it("leaves out anything it cannot use", () => {

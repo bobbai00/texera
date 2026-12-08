@@ -64,6 +64,8 @@ import {
 import { createAskUserTool, createLoadSkillTool, TOOL_NAME_ASK_USER, TOOL_NAME_LOAD_SKILL } from "./tools/loop-tools";
 import {
   createConversationTools,
+  createUnitChoice,
+  type UnitChoice,
   TOOL_NAME_CREATE_COMPUTING_UNIT,
   TOOL_NAME_LIST_COMPUTING_UNITS,
   TOOL_NAME_START_WORKFLOW,
@@ -99,7 +101,8 @@ import { listComputingUnits, warehouseFor } from "../api/resource-api";
 import { readExternalResource } from "../api/external-resource-api";
 import { createWorkflow, newestVersion } from "../api/workflow-api";
 import type { WorkflowContent } from "../types/workflow";
-import type { Reference } from "../types/chat";
+import type { AgentMode, Approval, Reference } from "../types/chat";
+import { Approvals, APPROVE_OR_DECLINE, type Asked } from "./approvals";
 import type { ChatMessage } from "../chat/chat-store";
 
 const PERSIST_DEBOUNCE_MS = 500;
@@ -145,6 +148,34 @@ const LOOKUP_TOOLS: ReadonlySet<string> = new Set([
   TOOL_NAME_READ_FILE,
   TOOL_NAME_LIST_COMPUTING_UNITS,
 ]);
+
+/**
+ * The tools of the agent's own that a person approves in a way of their own, or never: a batch once it is checked,
+ * a new workflow by its name, a computing unit among the others, and an execution, which makes nothing.
+ */
+const NOT_ASKED_HERE: ReadonlySet<string> = new Set([
+  TOOL_NAME_EDIT_WORKFLOW,
+  TOOL_NAME_EXECUTE_WORKFLOW,
+  TOOL_NAME_START_WORKFLOW,
+  TOOL_NAME_USE_COMPUTING_UNIT,
+  TOOL_NAME_CREATE_COMPUTING_UNIT,
+]);
+
+/** What a tool that the person declined answers the model with. */
+const DECLINED = createErrorResult(
+  "Nothing was done: the person declined this. Do not do it another way: ask them what they would like instead."
+);
+
+/** What a tool was given, a line for each thing, for the person who is asked whether it may go on. */
+function givenTo(input: unknown): string[] {
+  if (typeof input !== "object" || input === null) return [];
+  return Object.entries(input)
+    .filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .map(([key, value]) => {
+      const said = typeof value === "string" ? value : JSON.stringify(value);
+      return `${key}: ${said.length > 160 ? `${said.slice(0, 160)}…` : said}`;
+    });
+}
 
 /** Who the agent works for, and on what: the workflow, which a chat may not have yet, and where it executes. */
 export interface DelegateConfig {
@@ -195,6 +226,8 @@ export interface TurnOptions {
   author: UserInfo;
   /** The datasets and models they picked to go with their message, and the operators of the workflow it is about. */
   references?: Reference[];
+  /** How the agent goes about what makes or changes something while it answers them. Without one, by itself. */
+  mode?: AgentMode;
 }
 
 export interface AgentMessageResult {
@@ -292,6 +325,10 @@ export class TexeraAgent {
 
   /** The order in which a step's tool calls are executed, when the model writes several in one step. */
   private readonly callOrder = new CallOrder();
+  /** What the agent asks the person before it makes or changes something, in manual mode. */
+  private readonly approvals = new Approvals();
+  /** Where the chat executes, as the person has their say in it: there once the chat's tools are made. */
+  private units: UnitChoice | undefined;
 
   private currentMessageId: string | undefined = undefined;
 
@@ -374,7 +411,13 @@ export class TexeraAgent {
           // its tools are this agent's own, asked for anew by each agent.
           await this.texera?.close();
           this.texera = await loadOutsideTools(
-            { texera: texeraMcpServer(env.TEXERA_MCP_ENDPOINT, () => this.requestHeaders()) },
+            {
+              texera: texeraMcpServer(
+                env.TEXERA_MCP_ENDPOINT,
+                () => this.requestHeaders(),
+                env.AGENT_EXTERNAL_RESOURCES
+              ),
+            },
             own
           );
         } catch (error) {
@@ -545,9 +588,18 @@ export class TexeraAgent {
         : undefined,
       commitChange: operatorIds => this.commitChange(operatorIds),
       // An operator of a chat's workflow may be derived from the code of an external resource, such as a repository
-      // added in the chat: the resource is looked up in the name of whoever the agent works for then.
+      // added in the chat: the resource is looked up in the name of whoever the agent works for then. In a chat the
+      // person may be asked before a batch is made.
       ...(this.conversational && {
-        externalResource: (rid: number) => readExternalResource(this.delegateConfig?.userToken ?? this.userToken, rid),
+        ...(env.AGENT_EXTERNAL_RESOURCES && {
+          externalResource: (rid: number) =>
+            readExternalResource(this.delegateConfig?.userToken ?? this.userToken, rid),
+        }),
+        approve: async (question: string, details: string[]) => {
+          // Where the person approves what the agent does, they say where the chat executes before a batch is made.
+          await this.units?.first();
+          return this.approved(question, details);
+        },
       }),
     };
 
@@ -632,6 +684,19 @@ export class TexeraAgent {
         },
       };
       const token = () => this.delegateConfig?.userToken ?? this.userToken;
+      const conversation = {
+        token,
+        computingUnitId: () => this.delegateConfig?.computingUnitId,
+        useComputingUnit: (computingUnitId: number) => this.setDelegateComputingUnit(computingUnitId),
+        workflow: () => {
+          const { workflowId, workflowName } = this.delegateConfig ?? {};
+          return workflowId === undefined ? undefined : { id: workflowId, name: workflowName ?? `#${workflowId}` };
+        },
+        startWorkflow: (name: string) => this.startWorkflow(name),
+        ask: (asked: () => Promise<Asked>) => this.approvals.ask(asked, this.abortController?.signal),
+        asks: () => this.approvals.mode === "manual",
+      };
+      this.units = createUnitChoice(conversation);
       Object.assign(
         tools,
         createResourceTools({
@@ -640,21 +705,24 @@ export class TexeraAgent {
           commitChange: () => this.commitChange(),
           onRead: resourceId => this.noteRead(resourceId),
         }),
-        createConversationTools({
-          token,
-          computingUnitId: () => this.delegateConfig?.computingUnitId,
-          useComputingUnit: computingUnitId => this.setDelegateComputingUnit(computingUnitId),
-          workflow: () => {
-            const { workflowId, workflowName } = this.delegateConfig ?? {};
-            return workflowId === undefined ? undefined : { id: workflowId, name: workflowName ?? `#${workflowId}` };
-          },
-          startWorkflow: name => this.startWorkflow(name),
-        }),
+        createConversationTools(conversation, this.units),
         { [TOOL_NAME_ASK_USER]: createAskUserTool() },
         this.outside?.tools ?? {},
         // Texera's own tools last: one of them is not replaced by a tool from outside that has its name.
         this.texera?.tools ?? {}
       );
+      // Whatever else makes or changes something, as keeping a file as a dataset or a tool of a server, waits for
+      // the person's approval where they give it: they are shown the tool and what it was given.
+      for (const [name, each] of Object.entries(tools)) {
+        if (NOT_ASKED_HERE.has(name) || this.isLookup(name) || typeof each.execute !== "function") continue;
+        tools[name] = {
+          ...each,
+          execute: async (args: unknown, options: unknown) =>
+            (await this.approved(`Go on with "${name.replaceAll("_", " ")}"?`, givenTo(args)))
+              ? each.execute(args, options)
+              : DECLINED,
+        };
+      }
     }
 
     return this.inOrder(tools);
@@ -666,16 +734,10 @@ export class TexeraAgent {
    * person, has no turn to wait for.
    */
   private inOrder(tools: Record<string, any>): Record<string, any> {
-    const texera = this.texera?.tools ?? {};
-    const isLookup = (name: string) =>
-      // A tool has the name of one of Texera's where both a server from outside and Texera's own list it.
-      name in texera
-        ? this.texera!.lookups.has(name)
-        : LOOKUP_TOOLS.has(name) || (this.outside?.lookups.has(name) ?? false);
     return Object.fromEntries(
       Object.entries(tools).map(([name, each]) => {
         if (typeof each.execute !== "function") return [name, each];
-        const alone = !isLookup(name);
+        const alone = !this.isLookup(name);
         return [
           name,
           {
@@ -689,6 +751,43 @@ export class TexeraAgent {
         ];
       })
     );
+  }
+
+  /** Whether a tool only looks something up: it makes and changes nothing. */
+  private isLookup(name: string): boolean {
+    // A tool has the name of one of Texera's where both a server from outside and Texera's own list it.
+    return name in (this.texera?.tools ?? {})
+      ? this.texera!.lookups.has(name)
+      : LOOKUP_TOOLS.has(name) || (this.outside?.lookups.has(name) ?? false);
+  }
+
+  /**
+   * Whether to go on with what makes or changes something: the person is asked and waited for in manual mode, and
+   * nothing is asked in auto mode.
+   */
+  private async approved(question: string, details: string[]): Promise<boolean> {
+    const asked = { question, ...(details.length > 0 && { details }), options: APPROVE_OR_DECLINE };
+    return (await this.approvals.ask(asked, this.abortController?.signal)) === 0;
+  }
+
+  /** How the agent goes about what makes or changes something, from here on. Auto takes what it waits for. */
+  setMode(mode: AgentMode): void {
+    this.approvals.setMode(mode);
+  }
+
+  /** What the agent waits on the person for now, while it does. */
+  getAsking(): Approval | undefined {
+    return this.approvals.asking;
+  }
+
+  /** Takes the person's pick of what the agent waits for. Whether it was taken. */
+  decide(id: string, option: number): boolean {
+    return this.approvals.decide(id, option);
+  }
+
+  /** Who is told whenever what the agent waits on the person for changes. */
+  setAskingCallback(callback: (() => void) | null): void {
+    this.approvals.onChange = callback ?? undefined;
   }
 
   /** Makes the agent's tools anew, as after its settings changed, and takes the skills that are of use with them. */
@@ -1183,6 +1282,8 @@ export class TexeraAgent {
     this.state = AgentStateEnum.GENERATING;
     this.abortController = new AbortController();
     this.currentMessageId = messageId;
+    // The turn goes about what it makes and changes as whoever it is for said with their message.
+    this.approvals.setMode(turn?.mode ?? "auto");
 
     try {
       // The turn is for whoever wrote the message: everything it does, it does in their name, and first of all what

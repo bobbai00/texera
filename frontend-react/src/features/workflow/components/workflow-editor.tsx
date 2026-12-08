@@ -83,12 +83,15 @@ export interface WorkflowEditorProps {
   progress?: Record<string, OperatorProgress>;
   /** What the execution being shown kept of each operator's output, by its id: each is a chip under its card. */
   results?: Record<string, OperatorResult>;
-  /** Shows the result an operator kept, from the feature that executes it, as a click on its chip asks. */
-  onShowResult?: (operatorId: string) => void;
+  /**
+   * What the card that a result's chip opens holds, from the feature that executes the workflow: what the execution
+   * shown kept of the operator's output.
+   */
+  result?: (operatorId: string) => ReactNode;
   /** Controls at the end of the toolbar, such as those that start and stop an execution. */
   toolbar?: ReactNode;
-  /** A panel of another feature's that floats over the canvas beside the editor's own, such as the results of an
-   * execution: a `FloatingPanel`. */
+  /** A panel of another feature's that floats over the canvas beside the editor's own, such as what an execution
+   * printed: a `FloatingPanel`. */
   panel?: ReactNode;
   /**
    * The workflow's chat with the agent, from another feature: a `FloatingPanel` too. Unlike the execution's panel it
@@ -123,8 +126,6 @@ export interface WorkflowEditorProps {
   onCopied?: (workflowId: number) => void;
   /** The project the user works in, which a copy of a version goes into. */
   project?: number;
-  /** The operators that are selected changed. */
-  onSelect?: (operatorIds: string[]) => void;
   /**
    * Asks the agent about an operator, in the chat of another feature, as the canvas's menu offers on one operator:
    * the operator goes with the next message. Without it, the menu does not offer it.
@@ -165,7 +166,7 @@ export function WorkflowEditor({
   user,
   progress,
   results,
-  onShowResult,
+  result,
   toolbar,
   panel,
   agent,
@@ -178,7 +179,6 @@ export function WorkflowEditor({
   onVersion,
   onCopied,
   project,
-  onSelect,
   onAskAgent,
   show,
 }: WorkflowEditorProps) {
@@ -371,7 +371,6 @@ export function WorkflowEditor({
     if (revealed && !sameIds([...ids, ...next.commentBoxes], revealed)) setRevealed(undefined);
     if (viewing) return;
     room.select(ids);
-    onSelect?.(ids);
     // Selecting anything but what the followed person has selected is this user going their own way.
     if (followed && !sameIds(ids, followed.selection)) goOwnWay();
     if (ids.length + next.commentBoxes.length + next.links.length > 0) setDraftComment(undefined);
@@ -841,7 +840,7 @@ export function WorkflowEditor({
             // A version reads what its settings say, and kept nothing: the results are the execution's on screen.
             results={viewing ? undefined : results}
             chips={chips}
-            onShowResult={onShowResult}
+            result={result}
             collaborators={viewing ? undefined : collaborators}
             held={held}
             shown={followed && !viewing ? followed.selection : revealed}

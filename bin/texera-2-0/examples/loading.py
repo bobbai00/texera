@@ -26,7 +26,8 @@ reader reads all of it through the project. Where an example names none, each th
 A folder holds a card.json (the name, the description, the version's message and, for a model, its spec) and the
 files of the version. A name in Texera is letters, digits, "_" and "-", so a card's name is written with each run
 of anything else as one "-". A model's framework and format are the card's where the File Service knows them, and
-"other" where it does not.
+"other" where it does not. A dataset or model is private, unless its card says "public": true, which lets everyone
+find it and read it.
 
 Each file of the example's workflows/ folder becomes a workflow of the owner's, which the reader may open. It holds
 the workflow's name, description and content, in which a dataset's or a model's file is written as
@@ -271,30 +272,34 @@ def load_project(api: Api, project: dict, reader: tuple[str, Api]) -> None:
 
 
 def creation(kind: str, name: str, card: dict) -> dict:
-    """What creating the dataset or model of a card asks for: private, and downloadable by whoever may read it."""
+    """What creating the dataset or model of a card asks for: private, unless the card says it is public, and
+    downloadable by whoever may read it."""
+    public = bool(card.get("public"))
     if kind == "dataset":
         return {
             "datasetName": name,
             "datasetDescription": card["description"],
-            "isDatasetPublic": False,
+            "isDatasetPublic": public,
             "isDatasetDownloadable": True,
         }
     spec = card.get("spec") or {}
     return {
         "modelName": name,
         "modelDescription": card["description"],
-        "isModelPublic": False,
+        "isModelPublic": public,
         "isModelDownloadable": True,
         "framework": label(spec.get("framework"), FRAMEWORKS),
         "format": label(spec.get("format"), FORMATS),
     }
 
 
-def load(api: Api, kind: str, folder: pathlib.Path, mine: dict, reader: tuple[str, str], replace: bool) -> str:
+def load(
+    api: Api, kind: str, folder: pathlib.Path, mine: dict, reader: tuple[str, str] | None, replace: bool
+) -> str:
     """Makes the dataset or model of a folder, all its files but card.json in one version, unless the owner has
-    it already, and lets the reader (their login and email) read it. What it did: "made", "made again" or
-    "there"."""
-    reader_login, reader_email = reader
+    it already, and lets the reader (their login and email) read it, where it has one. What it did: "made", "made
+    again" or "there"."""
+    reader_login, reader_email = reader or (None, None)
     card = json.loads((folder / "card.json").read_text())
     name = resource_name(card["name"])
     files = [
@@ -308,7 +313,7 @@ def load(api: Api, kind: str, folder: pathlib.Path, mine: dict, reader: tuple[st
         rid = found[kind][ID[kind]]
         versions = api.must("GET", f"/{kind}/{rid}/version/list")
         if versions and not replace:
-            let = let_read(api, kind, rid, reader_email)
+            let = reader is not None and let_read(api, kind, rid, reader_email)
             newest = max(versions, key=lambda version: version["creationTime"])["name"]
             print(f"   {name}: there, {newest}" + (f"; {reader_login} may read it now" if let else ""))
             return "there"
@@ -325,7 +330,8 @@ def load(api: Api, kind: str, folder: pathlib.Path, mine: dict, reader: tuple[st
         data=card["message"].encode(),
         content_type="text/plain; charset=utf-8",
     )
-    let_read(api, kind, rid, reader_email)
+    if reader is not None:
+        let_read(api, kind, rid, reader_email)
     said = ""
     if kind == "model":
         spec = card.get("spec") or {}
@@ -342,21 +348,27 @@ def folders(parent: pathlib.Path) -> list:
     return sorted(p for p in parent.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
-def arguments(description: str, data: pathlib.Path, owner: str) -> argparse.ArgumentParser:
-    """What every load.py is told on its command line."""
+def deployment_arguments(description: str) -> argparse.ArgumentParser:
+    """What every load.py is told of the deployment on its command line."""
     parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "--data",
-        type=pathlib.Path,
-        default=data,
-        help=f"the folder prepare.py wrote (default: {str(data).replace(str(pathlib.Path.home()), '~')})",
-    )
     parser.add_argument("--gw", default="http://127.0.0.1:18080", help="the gateway (default: %(default)s)")
     parser.add_argument(
         "--admin-user", default="texera", help="an administrator, to register the team (default: %(default)s)"
     )
     parser.add_argument(
         "--admin-password", default="texera", help="the administrator's password (default: %(default)s)"
+    )
+    return parser
+
+
+def arguments(description: str, data: pathlib.Path, owner: str) -> argparse.ArgumentParser:
+    """What the load.py of a folder that a prepare.py wrote is told on its command line."""
+    parser = deployment_arguments(description)
+    parser.add_argument(
+        "--data",
+        type=pathlib.Path,
+        default=data,
+        help=f"the folder prepare.py wrote (default: {str(data).replace(str(pathlib.Path.home()), '~')})",
     )
     parser.add_argument(
         "--replace",
@@ -366,14 +378,9 @@ def arguments(description: str, data: pathlib.Path, owner: str) -> argparse.Argu
     return parser
 
 
-def load_team(
-    args: argparse.Namespace, people: dict, owner: str, reader: str, project: dict | None = None
-) -> tuple[dict, list]:
-    """Signs the team in and loads the folder's datasets and models as the owner's, which the reader may read: in
-    the owner's project, where a project (its name and description) is given. The team's APIs by login, and what
-    was done with each dataset and model."""
+def sign_team_in(args: argparse.Namespace, people: dict) -> dict:
+    """Signs a team in, each registered and let in first where they have to be: the API as each, by login."""
     gw = args.gw.rstrip("/")
-    data = args.data.expanduser()
     admin = sign_in(gw, args.admin_user, args.admin_password)
     if admin is not None and admin.claims["role"] != "ADMIN":
         admin = None
@@ -381,7 +388,17 @@ def load_team(
     for login, who in people.items():
         who["password"] = os.environ.get(f"TEXERA_{login.upper()}_PASSWORD") or who["password"]
     print("== people" + ("" if admin else f" (no administrator signed in as {args.admin_user})"))
-    team = {login: person(gw, admin, login, who) for login, who in people.items()}
+    return {login: person(gw, admin, login, who) for login, who in people.items()}
+
+
+def load_team(
+    args: argparse.Namespace, people: dict, owner: str, reader: str, project: dict | None = None
+) -> tuple[dict, list]:
+    """Signs the team in and loads the folder's datasets and models as the owner's, which the reader may read: in
+    the owner's project, where a project (its name and description) is given. The team's APIs by login, and what
+    was done with each dataset and model."""
+    data = args.data.expanduser()
+    team = sign_team_in(args, people)
     if project:
         print(f"== project, {owner}'s; {reader} may read it, and all that is in it")
         load_project(team[owner], project, (reader, team[reader]))

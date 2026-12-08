@@ -21,10 +21,10 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { PageLink, type PageTarget } from "@/components/layout/page-link";
 import { UserAvatar } from "@/components/user-avatar";
-import { formatDate } from "@/lib/format";
-import type { Resource } from "@/lib/resource";
+import { formatBytes, formatDate } from "@/lib/format";
+import { isOwn, type Resource } from "@/lib/resource";
 import { kindWord, resourceKinds } from "./kinds";
-import { ResourceOrigin } from "./resource-origin";
+import { ResourceLink } from "./resource-origin";
 
 // What a list says of one resource, as parts that every view lays out its own way (resource-views.ts): a view decides
 // where each part stands, never what it says, so a resource reads the same in all of them. A view puts a space between
@@ -37,6 +37,11 @@ export interface ResourceListItem {
   resource: Resource;
   /** Whether to show the resource's kind, as a list of several kinds does. */
   showKind: boolean;
+  /**
+   * Whether to say whose the resource is to the user: their own, or shared by its owner. A list of everyone's, as an
+   * administrator's, names the owner alone.
+   */
+  showSharing: boolean;
   /** Where its name leads, for a kind whose resources have a page. */
   page?: PageTarget;
   /** What else the list says of it beside its name, such as whether it is public. */
@@ -93,28 +98,62 @@ export function ResourceDescription({ resource, className }: { resource: Resourc
 }
 
 /**
- * The chat or the project through which the resource reached the user, if that is how it did: on a line of its own,
- * where a long name is cut and not the resource's.
+ * Whose the resource is: the user's own, or shared by its owner, through the chat or the project it reached the user
+ * by where that is how it did. In a list of everyone's it is its owner's name alone. A long line is cut, and shows
+ * whole on hover.
  */
-export function ResourceSharedThrough({ resource: { sharedThrough } }: { resource: Resource }) {
-  if (!sharedThrough) return null;
+function ResourceWhose({ item: { resource, showSharing } }: { item: ResourceListItem }) {
+  const owner = ownerOf(resource);
+  const through = showSharing ? resource.sharedThrough : undefined;
+  const own = showSharing && isOwn(resource);
+  const whose = own ? "Yours" : showSharing ? `Shared by ${owner}` : owner;
   return (
     <p
-      title={`Shared with you through the ${kindWord(sharedThrough.kind)} ${sharedThrough.name}`}
-      className="truncate text-muted-foreground">
-      <ResourceOrigin resource={{ sharedThrough }} />
+      title={through ? `${whose} through the ${kindWord(through.kind)} ${through.name}` : whose}
+      className="truncate">
+      {!own && showSharing && "Shared by "}
+      <span className="font-medium text-foreground">{own ? "Yours" : owner}</span>
+      {through && (
+        <>
+          {" "}
+          through the {kindWord(through.kind)} <ResourceLink resource={through} />
+        </>
+      )}
     </p>
   );
 }
 
-/** Who owns the resource, and when it was made. */
-export function ResourceOwner({ resource }: { resource: Resource }) {
+/**
+ * What else a list knows of the resource: when it was made, when it last changed where that was another day, and what
+ * its files take, each where the list's answer says it.
+ */
+function ResourceFacts({ resource }: { resource: Resource }) {
+  const made = formatDate(resource.createdAt);
+  const changed = resource.changedAt === undefined ? made : formatDate(resource.changedAt);
+  const facts = [
+    `Made ${made}`,
+    changed !== made && `changed ${changed}`,
+    resource.size !== undefined && formatBytes(resource.size),
+  ].filter(Boolean);
+  return <p className="truncate">{facts.join(" · ")}</p>;
+}
+
+/** Who owns the resource, by their name where the backend says it, or as it names them. */
+function ownerOf(resource: Resource): string {
+  return resource.ownerName ?? resource.owner;
+}
+
+/**
+ * Whose the resource is, over what else the list knows of it, beside its owner's disc. Every view shows this as one
+ * part, so that an item says the same of its resource wherever the view puts it.
+ */
+export function ResourceByline({ item }: { item: ResourceListItem }) {
   return (
-    <p className="flex min-w-0 items-center gap-2 text-muted-foreground">
-      <UserAvatar name={resource.owner} />
-      <span className="truncate">
-        {resource.owner} · {formatDate(resource.createdAt)}
-      </span>
-    </p>
+    <div className="flex min-w-0 items-center gap-3 text-muted-foreground">
+      <UserAvatar name={ownerOf(item.resource)} />
+      <div className="min-w-0 space-y-0.5">
+        <ResourceWhose item={item} /> <ResourceFacts resource={item.resource} />
+      </div>
+    </div>
   );
 }

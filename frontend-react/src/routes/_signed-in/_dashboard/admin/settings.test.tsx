@@ -40,7 +40,6 @@ describe("the settings of the deployment", () => {
     expect(navigationLinks()).toEqual([
       "Workflows",
       "Datasets",
-      "External resources",
       "Computing units",
       "Projects",
       "Environments",

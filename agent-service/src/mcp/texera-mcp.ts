@@ -51,7 +51,15 @@ export const TEXERA_MCP_TOOLS = [
  *
  * @param endpoint where the server takes MCP, such as http://mcp-service:9099/mcp
  * @param headers  what a request carries, asked at each request: who the agent works for then, and for which chat
+ * @param externalResources whether the agent is offered the tools of the external resources
  */
-export function texeraMcpServer(endpoint: string, headers: () => Record<string, string>): McpServerConfig {
-  return { url: endpoint, headers, only: TEXERA_MCP_TOOLS };
+export function texeraMcpServer(
+  endpoint: string,
+  headers: () => Record<string, string>,
+  externalResources = true
+): McpServerConfig {
+  const only = externalResources
+    ? TEXERA_MCP_TOOLS
+    : TEXERA_MCP_TOOLS.filter(name => !name.includes("external_resource"));
+  return { url: endpoint, headers, only };
 }

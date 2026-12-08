@@ -17,37 +17,39 @@
  * under the License.
  */
 
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import { Sidebar, type SidebarProps } from "./sidebar";
 
 export interface ShellProps extends SidebarProps {
   children: ReactNode;
+  /**
+   * Whether the page takes the whole window beside the navigation and no more, and scrolls inside itself, as a chat
+   * and a workflow's editor do. Otherwise it is as long as what it holds, and scrolls with the window.
+   */
+  fullPage?: boolean;
 }
 
-/** A page with the navigation to its left, which scrolls with the window while the navigation stays in place. */
-export function Shell({ user, navigation, projectPicker, children }: ShellProps) {
+/** A page with the navigation to its left, which stays in place while the page scrolls: with the window, or inside. */
+export function Shell({ user, navigation, projectPicker, fullPage = false, children }: ShellProps) {
   return (
-    <div className="flex min-h-svh flex-col md:flex-row">
+    <div className={cn("flex flex-col md:flex-row", fullPage ? "h-svh" : "min-h-svh")}>
       <Sidebar
         user={user}
         navigation={navigation}
         projectPicker={projectPicker}
       />
-      <main className="min-w-0 flex-1 p-6">{children}</main>
+      <main className={fullPage ? "flex min-h-0 min-w-0 flex-1 flex-col" : "min-w-0 flex-1 p-6"}>{children}</main>
     </div>
   );
 }
 
 /** A page that takes the whole window beside the navigation, as a workflow's editor does, and scrolls inside itself. */
-export function FullPageShell({ user, navigation, projectPicker, children }: ShellProps) {
+export function FullPageShell(props: Omit<ShellProps, "fullPage">) {
   return (
-    <div className="flex h-svh flex-col md:flex-row">
-      <Sidebar
-        user={user}
-        navigation={navigation}
-        projectPicker={projectPicker}
-      />
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
-    </div>
+    <Shell
+      {...props}
+      fullPage
+    />
   );
 }

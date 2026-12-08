@@ -41,6 +41,12 @@ export interface FloatingAreaContext {
 
 export const AreaContext = createContext<FloatingAreaContext | undefined>(undefined);
 
+/**
+ * Where the panels of an area are stacked from, over what they float over: the one at the back stands here, each of
+ * the others one further to the front, and a maximized one in front of all that are not.
+ */
+export const backPanel = 10;
+
 /** The area a panel floats in. A panel is used only inside a `FloatingArea`. */
 export function useFloatingArea(): FloatingAreaContext {
   const context = useContext(AreaContext);

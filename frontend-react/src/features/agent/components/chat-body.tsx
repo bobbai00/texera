@@ -22,6 +22,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { can, type Resource } from "@/lib/resource";
 import { cn } from "cn";
+import { useAgentMode } from "../mode";
 import {
   agentName,
   type ChatInfo,
@@ -51,6 +52,12 @@ export interface ChatBodyChat {
   refused: boolean;
   say: (content: string, references: Reference[]) => void;
   stop: () => void;
+  /** Takes the user's pick of what the agent waits on them for, by its place among the options. */
+  decide: (id: string, option: number) => void;
+  /** The models the deployment offers, the one the chat's agent thinks with, and what chooses it for a new chat. */
+  models: string[];
+  model: string | undefined;
+  chooseModel?: (model: string) => void;
   problem: string | undefined;
 }
 
@@ -97,6 +104,13 @@ export interface ChatBodyProps {
  * dataset or a model with the next message, and the canvas's menu the operator the message is about. Someone the chat
  * is shared with only to read watches it: the box is closed to them, and nothing is theirs to pick or to answer.
  *
+ * In the box the person chooses whether the agent asks before it makes or changes something, and the model a new chat
+ * thinks with. Where the agent asks, a card at the end of the answer under way says what it is about to do, and waits
+ * for their pick.
+ *
+ * Only the messages scroll: the box stays in view under them, however long the chat grows. On a page of its own the
+ * messages scroll across the page's whole width, and are read, as the box is, in a column in its middle.
+ *
  * An answer that is over can be replayed: the chat then shows as it stood at one step, and what steers the replay
  * stands where the box is, until the replay is left.
  */
@@ -114,6 +128,7 @@ export function ChatBody({
 }: ChatBodyProps) {
   /** The datasets and models picked from the agent's cards to go with the next message. */
   const [picked, setPicked] = useState<ResourceReference[]>([]);
+  const [mode, setMode] = useAgentMode();
   const { steps, working } = chat;
   /** How many of the chat's steps a replay of it has played: none while the chat is not replayed. */
   const [played, setPlayed] = useState<number>();
@@ -162,11 +177,18 @@ export function ChatBody({
     : chat.refused
       ? "Nothing can be said in this chat."
       : undefined;
+  /** What the agent waits on a person for. A replay shows what was: nothing is waited for in it. */
+  const asking = replay ? undefined : chat.chat?.asking;
+  /** On a page of its own the chat is read in a column in the page's middle. */
+  const column = size === "page" ? "mx-auto w-full max-w-3xl" : undefined;
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col", gathered && starting && "justify-center gap-6")}>
       {starting ? (
-        <div className={cn("flex min-h-0 flex-col justify-center", !gathered && "flex-1")}>{empty}</div>
+        // In a window too short for it, what an empty chat shows scrolls from its top: the box stays in view.
+        <div className={cn("flex min-h-0 flex-col justify-center-safe overflow-y-auto", !gathered && "flex-1", column)}>
+          {empty}
+        </div>
       ) : (
         <ChatThread
           turns={turns}
@@ -177,6 +199,8 @@ export function ChatBody({
           // A replay shows what was: nothing in it is picked or answered.
           onPick={reading || replay ? undefined : pick}
           onAnswer={working || !chat.connected || reading || replay ? undefined : say}
+          asking={asking}
+          onDecide={asking && chat.connected && !reading ? option => chat.decide(asking.id, option) : undefined}
           onShowOperator={onShowOperator}
           replayed={replay?.step}
           // An answer under way is followed as it comes, not replayed.
@@ -185,34 +209,41 @@ export function ChatBody({
         />
       )}
       {problem && (
-        <div className="shrink-0 px-3 pb-2">
+        <div className={cn("shrink-0 px-3 pb-2", column)}>
           <ErrorAlert error={problem} />
         </div>
       )}
-      {replay ? (
-        <ReplayBar
-          played={replay.played}
-          steps={steps.length}
-          onPlayed={setPlayed}
-          onExit={() => setPlayed(undefined)}
-          size={size}
-        />
-      ) : (
-        <ChatComposer
-          picked={about ? [about, ...picked] : picked}
-          onUnpick={reference => (reference.kind === "operator" ? onAbout?.(undefined) : pick(reference, false))}
-          boxRef={box}
-          onSay={say}
-          working={working}
-          answering={chat.chat?.turnOf && chat.chat.turnOf.uid !== userId ? chat.chat.turnOf.name : undefined}
-          onStop={chat.stop}
-          blocked={chat.connected ? undefined : "Connecting to the agent…"}
-          closed={closed}
-          onAttach={attach && (file => attaching.mutate(file))}
-          attaching={attaching.isPending ? attaching.variables.name : undefined}
-          size={size}
-        />
-      )}
+      <div className={cn("shrink-0", column)}>
+        {replay ? (
+          <ReplayBar
+            played={replay.played}
+            steps={steps.length}
+            onPlayed={setPlayed}
+            onExit={() => setPlayed(undefined)}
+            size={size}
+          />
+        ) : (
+          <ChatComposer
+            picked={about ? [about, ...picked] : picked}
+            onUnpick={reference => (reference.kind === "operator" ? onAbout?.(undefined) : pick(reference, false))}
+            boxRef={box}
+            onSay={say}
+            working={working}
+            answering={chat.chat?.turnOf && chat.chat.turnOf.uid !== userId ? chat.chat.turnOf.name : undefined}
+            onStop={chat.stop}
+            mode={mode}
+            onMode={setMode}
+            models={chat.models}
+            model={chat.model}
+            onChooseModel={chat.chooseModel}
+            blocked={chat.connected ? undefined : "Connecting to the agent…"}
+            closed={closed}
+            onAttach={attach && (file => attaching.mutate(file))}
+            attaching={attaching.isPending ? attaching.variables.name : undefined}
+            size={size}
+          />
+        )}
+      </div>
     </div>
   );
 }

@@ -17,21 +17,24 @@
  * under the License.
  */
 
-import { Outlet } from "@tanstack/react-router";
+import { Outlet, useMatches } from "@tanstack/react-router";
 import { Shell } from "@/components/layout/shell";
 import { useMainNavigation } from "./use-main-navigation";
 import { useSession } from "./use-session";
 
 /**
  * A page of the dashboard: shown in the shell, beside the main navigation, for whoever reads it. The route loads the
- * public settings first, which say what areas the navigation has.
+ * public settings first, which say what areas the navigation has. A page whose route says so (`staticData.fullPage`)
+ * takes the whole window and scrolls inside itself, as the chat on the start page does.
  */
 export function DashboardShell() {
   const session = useSession();
   const navigation = useMainNavigation();
+  const fullPage = useMatches({ select: matches => matches.some(match => match.staticData.fullPage === true) });
   return (
     <Shell
       user={session ?? undefined}
+      fullPage={fullPage}
       {...navigation}>
       <Outlet />
     </Shell>

@@ -36,7 +36,7 @@ describe("the models page", () => {
     const row = within(await screen.findByRole("list", { name: "Models" })).getByRole("listitem");
     expect(within(row).getByRole("link", { name: "iris-tree" })).toHaveAttribute("href", `/models/${mid}`);
     expect(row).toHaveTextContent("Public");
-    expect(row).toHaveTextContent("texera · Nov 12, 2026");
+    expect(row).toHaveTextContent("Yours Made Nov 12, 2026");
   });
 
   it("deletes a model from its row, with its versions and files", async () => {

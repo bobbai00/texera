@@ -49,8 +49,8 @@ describe("the computing units page", () => {
 
     const list = screen.getByRole("list", { name: "Computing units" });
     const [local, big] = within(list).getAllByRole("listitem");
-    expect(spokenText(local)).toBe("Local Running texera · Nov 12, 2026");
-    expect(spokenText(big)).toBe("Big one Pending4 CPU · 4Gi · 1 GPU texera · Nov 12, 2026");
+    expect(spokenText(local)).toBe("Local Running Yours Made Nov 12, 2026");
+    expect(spokenText(big)).toBe("Big one Pending4 CPU · 4Gi · 1 GPU Yours Made Nov 12, 2026");
   });
 
   it("makes a unit somewhere else, at an address, on a deployment that makes only those", async () => {

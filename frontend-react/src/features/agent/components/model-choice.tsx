@@ -17,41 +17,76 @@
  * under the License.
  */
 
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { cn } from "cn";
+import { ChevronDownIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 export interface ModelChoiceProps {
   /** The models the deployment offers, by their ids. */
   models: string[];
+  /** The model the chat's agent thinks with. */
   model: string | undefined;
-  onChoose: (model: string) => void;
-  className?: string;
+  /** Chooses the model a new chat is started with. Without it, as for a chat that is there, the model is only said. */
+  onChoose?: (model: string) => void;
+  /** Whether it stands where there is room, as in a chat on a page of its own: it is then a size larger. */
+  roomy?: boolean;
 }
 
-/** Which model a new chat's agent thinks with, where the deployment offers more than one. Nothing otherwise. */
-export function ModelChoice({ models, model, onChoose, className }: ModelChoiceProps) {
-  if (models.length < 2) return null;
+/**
+ * The model the chat's agent thinks with, in the box a message is written in. For a new chat, where the deployment
+ * offers more than one, it is a quiet button that opens to them all. Otherwise it only says the model.
+ */
+export function ModelChoice({ models, model, onChoose, roomy = false }: ModelChoiceProps) {
+  if (model === undefined) return null;
+  if (!onChoose || models.length < 2) {
+    return (
+      <span
+        title="The model this chat's agent thinks with"
+        className={roomy ? "px-2 text-sm text-muted-foreground" : "px-2 text-xs text-muted-foreground"}>
+        {model}
+      </span>
+    );
+  }
   return (
-    <label className={cn("flex items-center gap-2 text-sm text-muted-foreground", className)}>
-      Model
-      <Select
-        value={model}
-        onValueChange={onChoose}>
-        <SelectTrigger
-          size="sm"
-          aria-label="Model">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size={roomy ? "default" : "sm"}
+          aria-label={`Model: ${model}`}
+          title="The model the new chat's agent thinks with"
+          className="rounded-full text-muted-foreground">
+          {model}
+          <ChevronDownIcon
+            data-icon="inline-end"
+            className="opacity-60"
+          />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        side="top"
+        align="end">
+        <DropdownMenuLabel>Model</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={model}
+          onValueChange={onChoose}>
           {models.map(each => (
-            <SelectItem
+            <DropdownMenuRadioItem
               key={each}
               value={each}>
               {each}
-            </SelectItem>
+            </DropdownMenuRadioItem>
           ))}
-        </SelectContent>
-      </Select>
-    </label>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

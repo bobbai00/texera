@@ -24,10 +24,13 @@
 // There is no model behind it: a test says how the agent answers (`db.agent.answer`), step by step, and the fake tells
 // the steps as the real service does, the last one again once the answer is over. An agent in a chat without a
 // workflow starts one when a test says so (`db.agent.startsWorkflow`), as the real one does with its start_workflow
-// tool: the workflow is made in the chat.
+// tool: the workflow is made in the chat. In manual mode it asks before it answers when a test says what
+// (`db.agent.asks`), and waits for the person's pick, as the real one does before it makes or changes something.
 
 import { http, HttpResponse, ws } from "msw";
 import type {
+  AgentMode,
+  Approval,
   ChatAuthor,
   ChatCommand,
   ChatEvent,
@@ -61,6 +64,12 @@ export interface MockChat {
   turnOf?: ChatAuthor;
   /** The computing unit the agent executes on, once one is chosen. */
   computingUnitId?: number;
+  /** The mode of the answer under way, or of the last: its message's, until someone who may write changes it. */
+  mode?: AgentMode;
+  /** What the agent waits on a person for, and what takes their pick of it. */
+  asking?: { approval: Approval; pick: (option: number) => void };
+  /** The option that was taken last, by its place among the options. */
+  picked?: number;
   /**
    * The chat's name and its workflow as the catalog said them when the service last asked: when someone opened the
    * chat, and at each message. What the catalog was told since, as a new name, the service tells only after that.
@@ -81,6 +90,8 @@ export interface MockAgent {
   choosesUnit?: number;
   /** The name of the workflow the agent starts, in a chat that has none, before the first step of its answer. */
   startsWorkflow?: string;
+  /** What the agent asks the person before the first step of an answer in manual mode, if it is to ask. */
+  asks?: Omit<Approval, "id">;
   /**
    * Whether the service cannot reach the catalog: it opens no chat then, and closes the socket as one that failed,
    * and it takes no message, which it says and no more.
@@ -195,6 +206,7 @@ export function chatInfo(db: MockDb, chat: MockChat, accessLevel: ChatInfo["acce
     state: chat.state,
     ...(chat.turnOf && { turnOf: chat.turnOf }),
     ...(chat.computingUnitId !== undefined && { computingUnitId: chat.computingUnitId }),
+    ...(chat.asking && { asking: chat.asking.approval }),
     accessLevel,
   };
 }
@@ -302,6 +314,16 @@ export function agentHandlers(db: MockDb) {
       renew(db, chat);
       tellChat(chat);
     }
+    const asks = db.agent.asks;
+    if (asks && chat.mode === "manual") {
+      // In manual mode the agent waits for a pick before it goes on. Auto, and a stop, end the wait.
+      await new Promise<number>(resolve => {
+        chat.asking = { approval: { id: `ask-${++ids}`, ...asks }, pick: resolve };
+        tellChat(chat);
+      });
+      chat.asking = undefined;
+      tellChat(chat);
+    }
     let last: ChatStep | undefined;
     for (const scripted of db.agent.answer({ content, references, by })) {
       if (db.agent.stepMs > 0) await new Promise(resolve => setTimeout(resolve, db.agent.stepMs));
@@ -360,7 +382,26 @@ export function agentHandlers(db: MockDb) {
         const command = JSON.parse(event.data as string) as ChatCommand;
         if (command.type === "stop") {
           // Stopping an answer is for those who may write in the chat, as sending the message it answers is.
-          if (mayWrite(chat, member) && chat.turnOf) chat.state = "STOPPING";
+          if (mayWrite(chat, member) && chat.turnOf) {
+            chat.state = "STOPPING";
+            chat.asking?.pick(0);
+          }
+          return;
+        }
+        if (command.type === "mode" || command.type === "decide") {
+          if (!mayWrite(chat, member)) return;
+          const waiting = chat.asking;
+          if (command.type === "mode") {
+            chat.mode = command.mode;
+            // Auto takes what is waited for: its first option.
+            if (command.mode === "auto" && waiting) {
+              chat.picked = 0;
+              waiting.pick(0);
+            }
+          } else if (waiting?.approval.id === command.id) {
+            chat.picked = command.option;
+            waiting.pick(command.option);
+          } else say(member, { type: "error", message: "The agent is not waiting for that any more." });
           return;
         }
         if (chat.turnOf) {
@@ -371,6 +412,7 @@ export function agentHandlers(db: MockDb) {
           return;
         }
         if (!mayWrite(chat, member)) return;
+        chat.mode = command.mode ?? "auto";
         void answer(chat, member.user, command.content, command.references ?? []);
       });
     }),

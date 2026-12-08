@@ -239,7 +239,7 @@ function services({ refuseChanges = false } = {}) {
 }
 
 let spy: ReturnType<typeof spyOn> | undefined;
-const settings = env as { SHARED_EDITING_ENDPOINT?: string };
+const settings = env as { SHARED_EDITING_ENDPOINT?: string; AGENT_EXTERNAL_RESOURCES: boolean };
 let endpoint: string | undefined;
 const agents: TexeraAgent[] = [];
 
@@ -1018,7 +1018,7 @@ describe("what an agent in a chat reads of the tools it calls", () => {
     const loaded = agent.getAllSteps()[1].toolResults?.[0];
     expect(loaded?.isError).toBe(false);
     expect(String(loaded?.output)).toStartWith("# Computing units\n");
-    expect(String(loaded?.output)).toContain("With exactly one Running unit, choose it with `use_computing_unit`");
+    expect(String(loaded?.output)).toContain("Choose the Running unit you recommend with `use_computing_unit`");
     // The file's header, its license and what the system prompt says of the skill, is not part of the instructions.
     expect(String(loaded?.output)).not.toContain("Licensed to the Apache Software Foundation");
     expect(String(loaded?.output)).not.toContain("description:");
@@ -1448,6 +1448,8 @@ describe("an agent that records what an operator was derived from", () => {
     } as any);
     catalog = new StubCatalog();
     env.TEXERA_GATEWAY_ENDPOINT = catalog.url;
+    // These tests are of a deployment whose agent works with external resources.
+    settings.AGENT_EXTERNAL_RESOURCES = true;
     utils = catalog.addExternalResource(alice.token, {
       name: "brainglobe-utils",
       url: "https://github.com/brainglobe/brainglobe-utils",
@@ -1458,6 +1460,7 @@ describe("an agent that records what an operator was derived from", () => {
   afterEach(() => {
     (WorkflowSystemMetadata as any).instance = saved;
     env.TEXERA_GATEWAY_ENDPOINT = gateway;
+    settings.AGENT_EXTERNAL_RESOURCES = false;
     catalog.stop();
   });
 

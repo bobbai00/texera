@@ -61,10 +61,19 @@ export interface Resource extends ResourceRef {
    * dataset or a model.
    */
   owner: string;
+  /**
+   * Its owner's name, where the backend says it beside an `owner` that is an email: of a dataset or a model of someone
+   * else's that the catalog names in a list.
+   */
+  ownerName?: string;
   /** Whether anyone signed in may view it. Undefined where the backend does not say, as for a workflow in a list. */
   isPublic?: boolean;
   /** In epoch milliseconds. */
   createdAt: number;
+  /** When it last changed, in epoch milliseconds, where the backend says: of a workflow. */
+  changedAt?: number;
+  /** What its files take, in bytes, where the backend says: of a dataset or a model. */
+  size?: number;
   access: AccessLevel;
   /** The chat that made it, for a resource made in one. */
   createdIn?: NamedResourceRef;

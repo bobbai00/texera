@@ -23,6 +23,7 @@
 // back after the connection was away starts again from what the chat holds.
 
 import { getSession, subscribe } from "@/lib/session";
+import { agentMode, subscribeAgentMode } from "./mode";
 import type { ChatCommand, ChatEvent, ChatInfo, ChatStep, Reference } from "./protocol";
 
 /** Everything the app knows of a chat. */
@@ -64,6 +65,8 @@ export class ChatClient {
   private reconnect: ReturnType<typeof setTimeout> | undefined;
   /** Stops waiting for another token, while a refused socket waits for one. */
   private stopWaiting: (() => void) | undefined;
+  /** Stops hearing of the mode the person works in. */
+  private stopHearingMode: (() => void) | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly chatId: number;
 
@@ -87,6 +90,7 @@ export class ChatClient {
     this.closed = false;
     this.stopWaiting?.();
     this.stopWaiting = undefined;
+    this.stopHearingMode ??= subscribeAgentMode(() => this.tellMode());
     const token = getSession()?.token ?? "";
     const url = new URL(`/api/agents/chats/${this.chatId}/socket`, window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -124,13 +128,15 @@ export class ChatClient {
     clearTimeout(this.reconnect);
     this.stopWaiting?.();
     this.stopWaiting = undefined;
+    this.stopHearingMode?.();
+    this.stopHearingMode = undefined;
     this.socket?.close(closedByUs);
   }
 
   /**
    * Says something in the chat, with the datasets and models picked to go with it and the operator it is about, for
-   * the agent to answer. Said before the service has told this socket the chat, as right after the chat was started,
-   * it is sent once it has: the service hears nothing from a socket before that.
+   * the agent to answer in the mode the person works in. Said before the service has told this socket the chat, as
+   * right after the chat was started, it is sent once it has: the service hears nothing from a socket before that.
    */
   say(content: string, references: Reference[] = [], warehouseId?: number): void {
     const prompt: ChatCommand = {
@@ -138,6 +144,7 @@ export class ChatClient {
       content,
       ...(references.length > 0 && { references }),
       ...(warehouseId !== undefined && { warehouseId }),
+      mode: agentMode(),
     };
     if (this.told) this.send(prompt);
     else this.unsaid = prompt;
@@ -146,6 +153,21 @@ export class ChatClient {
   /** Stops the agent's answer where it is. */
   stop(): void {
     this.send({ type: "stop" });
+  }
+
+  /** Takes the person's pick of what the agent waits on them for: one of its options, by its place among them. */
+  decide(id: string, option: number): void {
+    this.send({ type: "decide", id, option });
+  }
+
+  /**
+   * Tells the answer under way the mode the person works in now, when it is the answer to a message of theirs: the
+   * mode is the message's, so someone else's answer keeps the mode it was asked in.
+   */
+  private tellMode(): void {
+    const chat = this.current.chat;
+    if (!this.told || chat?.state !== "GENERATING" || chat.turnOf?.uid !== getSession()?.userId) return;
+    this.send({ type: "mode", mode: agentMode() });
   }
 
   /** Opens the socket again once the session's token is another than the one the service refused. */

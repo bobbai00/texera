@@ -146,7 +146,7 @@ describe("projects", () => {
 
     expect(await namesIn("Workflows")).toEqual(["Screening"]);
     expect(screen.getByRole("list", { name: "Workflows" })).toHaveTextContent(
-      "Shared with you through the project Lab"
+      "Shared by texera through the project Lab"
     );
   });
 

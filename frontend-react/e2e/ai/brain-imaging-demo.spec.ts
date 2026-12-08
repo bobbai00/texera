@@ -190,7 +190,7 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     await expect(hers.app.chat(RELATED).first()).toContainText(`by ${bob.name}`);
     await hers.page.goto("workflows");
     const listed = hers.app.workflow(workflow.name).first();
-    await expect(listed).toContainText(`Shared with you through the chat ${RELATED}`);
+    await expect(listed).toContainText(`Shared by ${bob.name} through the chat ${RELATED}`);
 
     // She opens the workflow from her list: the chat is there as Bob left it, his messages under his name, with the
     // cards, and each sees the other.
@@ -240,9 +240,9 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
       .getByRole("button", { name: /^Result of .+: Visualization$/ })
       .last()
       .click({ timeout: 30_000 });
-    await expect(hers.editor.execution.getByTitle("Visualization")).toBeVisible({ timeout: 30_000 });
+    await expect(hers.editor.result.getByTitle("Visualization")).toBeVisible({ timeout: 30_000 });
     // The chart was drawn: one that could not be is a page that says it is not available, and why.
-    await expect(hers.editor.execution.frameLocator('iframe[title="Visualization"]').locator("body")).not.toContainText(
+    await expect(hers.editor.result.frameLocator('iframe[title="Visualization"]').locator("body")).not.toContainText(
       "not available"
     );
 

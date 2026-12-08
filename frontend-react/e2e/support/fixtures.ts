@@ -42,10 +42,18 @@ interface Fixtures {
   secondEditor: WorkflowEditor;
 }
 
-/** What a browser starts with for someone who is signed in: both apps read the token from localStorage. */
+/**
+ * What a browser starts with for someone who is signed in: both apps read the token from localStorage. The agent
+ * works in auto mode, as these tests expect of it: it asks nothing before it makes or changes something
+ * (src/features/agent/mode.ts).
+ */
 export function signedIn(baseURL: string, token: string) {
   const origin = new URL(baseURL).origin;
-  return { cookies: [], origins: [{ origin, localStorage: [{ name: "access_token", value: token }] }] };
+  const kept = [
+    { name: "access_token", value: token },
+    { name: "texera.agent.mode", value: "auto" },
+  ];
+  return { cookies: [], origins: [{ origin, localStorage: kept }] };
 }
 
 export const test = base.extend<Options & Fixtures>({

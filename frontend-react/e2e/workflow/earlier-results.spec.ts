@@ -46,9 +46,9 @@ test("user executes part of a workflow, and still sees what an earlier execution
   await expect(earlier).toBeVisible({ timeout: 120_000 });
   await expect(editor.resultChip("Limit", "2 rows")).toBeHidden();
 
-  // It shows the rows that execution kept.
+  // It opens on the rows that execution kept, and says whose they are.
   await earlier.click();
-  await expect(editor.execution.getByRole("tab", { name: "Result" })).toHaveAttribute("aria-selected", "true");
+  await expect(editor.result).toContainText(/From an earlier execution/);
   await expect(editor.resultCell("ada")).toBeVisible();
   await expect(editor.resultCell("grace")).toBeVisible();
   await expect(editor.resultCell("linus")).toBeHidden();

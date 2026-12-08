@@ -62,7 +62,7 @@ test("user builds a workflow, is offered each operator's input columns, and exec
   // side by side in its text.
   await expect(editor.operator("Text Input")).toContainText(/Completed3 rows/);
   await expect(editor.operator("Filter")).toContainText(/Completed3 → 2 rows/);
-  await expect(editor.resultChip("Filter", "2 rows")).toBeVisible();
+  await editor.openResult("Filter", "2 rows");
   await expect(editor.resultCell("ada")).toBeVisible();
   await expect(editor.resultCell("grace")).toBeVisible();
   await expect(editor.resultCell("linus")).toBeHidden();

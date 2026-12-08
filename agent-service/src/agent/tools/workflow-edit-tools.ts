@@ -73,6 +73,13 @@ export interface ToolContext {
    * `derivedFrom`.
    */
   externalResource?: (rid: number) => Promise<ExternalResource>;
+  /**
+   * Asks the person whether a checked batch may be made, where they approve what the agent changes: what is asked,
+   * and a line for each operator the batch adds, changes or deletes. Without it every checked batch is made.
+   *
+   * @returns whether to make it
+   */
+  approve?: (question: string, details: string[]) => Promise<boolean>;
 }
 
 /** A place an operator was derived from, as the model names it. */
@@ -337,6 +344,39 @@ export function createEditWorkflowTool(workflowState: WorkflowState, context: To
     return ordered;
   };
 
+  /** An operator as a person knows it: the name it has on the canvas, with its type where that says more. */
+  const called = (operator: OperatorPredicate): string => {
+    const type: string | undefined = metadataStore.getAdditionalMetadata(operator.operatorType)?.userFriendlyName;
+    const name = operator.customDisplayName?.trim();
+    return name && type && name !== type ? `${name} (${type})` : name || type || operator.operatorType;
+  };
+
+  /**
+   * What a checked batch is, for the person who is asked whether it may be made.
+   *
+   * @returns the question, and a line for each operator the batch adds, changes or deletes
+   */
+  const asked = (
+    written: WrittenOperator[],
+    planned: Map<string, Planned>,
+    deleting: ReadonlySet<string>
+  ): [string, string[]] => {
+    const added = written.filter(each => planned.get(each.operatorId)!.added);
+    const lines = [
+      ...written.map(({ operatorId, summary }) => {
+        const { existing, added: isNew } = planned.get(operatorId)!;
+        if (isNew) return `Add ${called(isNew)}`;
+        return `Change ${called({ ...existing!, ...(summary && { customDisplayName: summary }) })}`;
+      }),
+      ...[...deleting].map(operatorId => `Delete ${called(workflowState.getOperator(operatorId)!)}`),
+    ];
+    const question =
+      added.length === lines.length
+        ? `Add ${count(added.length, "operator")} to the workflow?`
+        : `Make ${count(lines.length, "change")} to the workflow?`;
+    return [question, lines];
+  };
+
   /**
    * Makes a checked batch in the agent's copy of the workflow.
    *
@@ -458,6 +498,12 @@ export function createEditWorkflowTool(workflowState: WorkflowState, context: To
         return createErrorResult(
           `Nothing was changed: the batch has ${count(checked.mistakes.length, "mistake")}.\n` +
             `${checked.mistakes.join("\n")}\nFix ${checked.mistakes.length === 1 ? "it" : "them"} and send the whole batch again.`
+        );
+      }
+
+      if (context.approve && !(await context.approve(...asked(written, checked.planned, deleting)))) {
+        return createErrorResult(
+          "Nothing was changed: the person declined this batch. Ask them what they would like instead."
         );
       }
 

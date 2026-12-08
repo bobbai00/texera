@@ -32,7 +32,7 @@ import {
   type SharedWith,
   unshareResource,
 } from "@/components/resource/api";
-import { resourceKinds } from "@/components/resource/kinds";
+import { resourceKinds, unlistedKinds } from "@/components/resource/kinds";
 import { ResourceActions } from "@/components/resource/resource-actions";
 import { AccessBadge } from "@/components/resource/resource-badges";
 import { ResourceList } from "@/components/resource/resource-list";
@@ -274,10 +274,13 @@ function Contents({ project }: { project: Resource }) {
   const headingId = useId();
   const [view, setView] = useResourceView();
   const contents = useQuery(projectContentsQuery(project.id));
-  // On the project's own page, that something reached the user through this project goes without saying.
-  const resources = contents.data?.map(({ sharedThrough, ...resource }) =>
-    sharedThrough && sharedThrough.id !== project.id ? { ...resource, sharedThrough } : resource
-  );
+  // On the project's own page, that something reached the user through this project goes without saying. A kind the
+  // app does not list among a user's work for now is not listed here either.
+  const resources = contents.data
+    ?.filter(({ kind }) => !unlistedKinds.has(kind))
+    .map(({ sharedThrough, ...resource }) =>
+      sharedThrough && sharedThrough.id !== project.id ? { ...resource, sharedThrough } : resource
+    );
   return (
     <section
       aria-labelledby={headingId}

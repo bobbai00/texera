@@ -28,10 +28,15 @@ export class WorkflowEditor {
   readonly page: Page;
   readonly canvas: Locator;
   readonly toolbar: Locator;
-  /** The panel docked to the canvas's bottom edge, with what the last execution did. */
+  /**
+   * The panel docked to the canvas's bottom edge, with what the last execution printed and why it failed. It is
+   * minimized to a button until the user shows it, or an execution fails.
+   */
   readonly execution: Locator;
-  /** What the last execution is doing: "Running", "Completed", "Failed", and so on. */
+  /** What the last execution is doing, as its panel says, shown or minimized: "Running", "Completed", "Failed". */
   readonly executionState: Locator;
+  /** The card of the result that is open, under its chip: it is drawn in front of the canvas, not in it. */
+  readonly result: Locator;
   /** The other people who have the workflow open. */
   readonly alsoEditing: Locator;
   /** The bar that says which version is shown in place of the workflow. */
@@ -42,7 +47,11 @@ export class WorkflowEditor {
     this.canvas = page.getByLabel("Workflow canvas");
     this.toolbar = page.getByRole("toolbar", { name: "Workflow" });
     this.execution = this.panel("Execution");
-    this.executionState = this.execution.getByRole("status");
+    this.executionState = page
+      .getByRole("button", { name: /^Execution / })
+      .or(this.execution)
+      .getByRole("status");
+    this.result = page.getByRole("region", { name: /^(Earlier result|Result) of / });
     this.alsoEditing = this.toolbar.getByRole("list", { name: "Also editing" });
     this.versionBar = page.getByRole("toolbar", { name: "Version" });
   }
@@ -207,9 +216,19 @@ export class WorkflowEditor {
     await expect(this.executionState).toHaveText(end, { timeout: 120_000 });
   }
 
-  /** A cell of the result that is shown, by its text. */
+  /**
+   * Opens the result an operator kept in the execution shown, in the card under its chip. The chip came with the
+   * execution, after the canvas was fitted, so the workflow is brought into view first, clear of the docked panels.
+   */
+  async openResult(name: string, kept: string): Promise<void> {
+    await this.showAll();
+    await this.resultChip(name, kept).click();
+    await expect(this.result).toBeVisible();
+  }
+
+  /** A cell of the result that is open, by its text. */
   resultCell(text: string): Locator {
-    return this.execution.getByRole("cell", { name: text, exact: true });
+    return this.result.getByRole("cell", { name: text, exact: true });
   }
 
   /**

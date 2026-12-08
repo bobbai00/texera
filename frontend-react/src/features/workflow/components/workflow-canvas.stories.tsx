@@ -32,6 +32,9 @@ import { WorkflowCanvas } from "./workflow-canvas";
 
 const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
 
+/** What the card of a result holds, in place of what the feature that executes the workflow shows of it. */
+const result = (operatorId: string) => <p className="p-3 text-sm">What {operatorId} kept</p>;
+
 /** A file of a dataset of penguins, as the admin keeps it, which a scan reads. */
 const penguinsFile = "/dataset/texera/penguins/v1/penguins.csv";
 
@@ -142,7 +145,7 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** Each operator is a card: its picture, its name, and its settings in one line under it. */
+/** Each operator is a card: its picture and its name, and under them its settings side by side, as wide as the card. */
 export const Compact: Story = {
   play: async ({ canvasElement }) => {
     const flow = await drawnCanvas(canvasElement);
@@ -153,13 +156,20 @@ export const Compact: Story = {
       ["Limit", "Limit 5"],
     ]) {
       const card = cardOf(flow, name);
-      await expect(within(card).getByText(settings)).toBeVisible();
+      const said = within(card).getByText(settings);
+      await expect(said).toBeVisible();
       await waitFor(() =>
         expect(within(card).getByRole<HTMLImageElement>("presentation").naturalWidth).toBeGreaterThan(0)
       );
-      // As wide as the layout counts a card, and as tall as one line of settings makes it, at the zoom it is fitted at.
+      // As wide as the layout counts a card, and, but for its settings, no taller, at the zoom it is fitted at: the
+      // rows are drawn further apart for what the settings add.
       await expect(card.getBoundingClientRect().width).toBe(operatorCard.width);
-      await expect(card.getBoundingClientRect().height).toBeLessThanOrEqual(operatorCard.height);
+      await expect(card.getBoundingClientRect().height - said.getBoundingClientRect().height).toBeLessThanOrEqual(
+        operatorCard.height
+      );
+      // The settings have the card's whole width, and no more than two lines.
+      await expect(said.getBoundingClientRect().width).toBeGreaterThan(operatorCard.width - 4);
+      await expect(said.getBoundingClientRect().height).toBeLessThanOrEqual(2 * 18 + 10);
       // Its buttons are not seen until it is pointed at, selected or has the keyboard.
       for (const button of within(card).getAllByRole("button")) await expect(opacityOf(button)).toBe(0);
     }
@@ -595,7 +605,8 @@ export const MadeFromExternalCode: Story = {
 
 /**
  * Under each card, the chip of the result its operator kept in the execution shown, joined to the card's output by a
- * dashed line: its rows, or a visualization. A click shows it.
+ * dashed line: its rows, or a visualization. A click opens it there, in a card that hangs under the chip, centered on
+ * it, and the line to the chip takes the card's color.
  */
 export const KeptResults: Story = {
   args: {
@@ -611,9 +622,9 @@ export const KeptResults: Story = {
       limit: { kind: "table", totalRows: 3, revision: 1 },
       sort: { kind: "visualization", html: "<p>Bars</p>", revision: 1 },
     },
-    onShowResult: fn(),
+    result,
   },
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement }) => {
     const flow = await drawnCanvas(canvasElement);
     const limit = within(flow).getByRole("button", { name: "Result of Limit: 3 rows" });
 
@@ -628,15 +639,30 @@ export const KeptResults: Story = {
       await expect(under.top - card.bottom).toBe(resultChip.gap);
     }
     await chipLines(flow, "filter->limit:0", ["filter:result:line", "limit:result:line", "sort:result:line"]);
+
     await userEvent.click(limit);
-    await expect(args.onShowResult).toHaveBeenCalledWith("limit");
+
+    // The card is drawn in front of the canvas, not in it.
+    const opened = within(canvasElement).getByRole("region", { name: "Result of Limit" });
+    await expect(opened).toHaveTextContent("What limit kept");
+    // Under its chip, centered on it, as far as its stem is long, wherever the canvas slid to show it.
+    await waitFor(async () => {
+      const [chip, card] = [limit.getBoundingClientRect(), opened.getBoundingClientRect()];
+      await expect(Math.abs(card.left + card.width / 2 - (chip.left + chip.width / 2))).toBeLessThan(1);
+      await expect(Math.abs(card.top - chip.bottom - 8)).toBeLessThan(1);
+    });
+    // Over every card, and no smaller than the app's smallest text.
+    await expect(parseFloat(getComputedStyle(within(opened).getByText("3 rows")).fontSize)).toBeGreaterThanOrEqual(12);
+    await userEvent.keyboard("{Escape}");
+    await expect(within(canvasElement).queryByRole("region", { name: "Result of Limit" })).not.toBeInTheDocument();
+    await expect(limit).toHaveFocus();
   },
 };
 
 /**
  * Beside what the execution shown kept, the results an earlier execution kept of operators it left out, which still
  * hold for the workflow as it is: the same chip, drawn quieter, with a dashed outline and a clock. Its title says
- * that it is an earlier execution's, and when that one ended. A click shows it like any result.
+ * that it is an earlier execution's, and when that one ended. A click opens it like any result.
  */
 export const EarlierResults: Story = {
   args: {
@@ -655,9 +681,9 @@ export const EarlierResults: Story = {
       },
       sort: { kind: "visualization", html: "<p>Bars</p>", revision: 0, earlier: { executionId: 4 } },
     },
-    onShowResult: fn(),
+    result,
   },
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement }) => {
     const flow = await drawnCanvas(canvasElement);
     const own = within(flow).getByRole("button", { name: "Result of Filter: 3 rows" });
     const earlier = within(flow).getByRole("button", { name: "Earlier result of Limit: 3 rows" });
@@ -673,7 +699,9 @@ export const EarlierResults: Story = {
       "Show the result of Sort: Visualization. From an earlier execution"
     );
     await userEvent.click(earlier);
-    await expect(args.onShowResult).toHaveBeenCalledWith("limit");
+    await expect(within(canvasElement).getByRole("region", { name: "Earlier result of Limit" })).toHaveTextContent(
+      "What limit kept"
+    );
   },
 };
 
@@ -687,7 +715,7 @@ const fullRing = /oklch\([^/)]+\) 0px 0px 0px 2px/;
 export const WithTheKeyboard: Story = {
   args: {
     results: { scan: { kind: "table", totalRows: 5265, revision: 1 } },
-    onShowResult: fn(),
+    result,
     onEdit: fn(),
     onPatch: fn(),
     executeUpTo: () => ({ start: fn() }),

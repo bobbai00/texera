@@ -60,7 +60,11 @@ const sockets: WebSocket[] = [];
 let made: { name: string; token: string; conversation: string | null }[];
 /** The origins a test's own servers are at: what is asked of them is asked for real. */
 const real = new Set<string>();
-const settings = env as { TEXERA_GATEWAY_ENDPOINT: string; TEXERA_MCP_ENDPOINT?: string };
+const settings = env as {
+  TEXERA_GATEWAY_ENDPOINT: string;
+  TEXERA_MCP_ENDPOINT?: string;
+  AGENT_EXTERNAL_RESOURCES: boolean;
+};
 const gateway = settings.TEXERA_GATEWAY_ENDPOINT;
 
 beforeAll(() => {
@@ -115,6 +119,7 @@ afterEach(async () => {
   await new Promise(resolve => setTimeout(resolve, 20));
   settings.TEXERA_GATEWAY_ENDPOINT = gateway;
   settings.TEXERA_MCP_ENDPOINT = undefined;
+  settings.AGENT_EXTERNAL_RESOURCES = false;
   real.clear();
   catalog.stop();
   fetchSpy.mockRestore();
@@ -1481,6 +1486,8 @@ describe("a chat's agent and the Texera MCP Server", () => {
     );
     real.add(new URL(texera.url).origin);
     settings.TEXERA_MCP_ENDPOINT = texera.url;
+    // These tests are of a deployment whose agent works with external resources.
+    settings.AGENT_EXTERNAL_RESOURCES = true;
   });
   afterEach(() => {
     texera.stop();

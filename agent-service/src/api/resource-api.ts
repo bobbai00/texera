@@ -276,6 +276,19 @@ export async function unitChoices(token: string): Promise<UnitChoices> {
   return { types: typeOptions, cpu: limits.cpuLimitOptions, memory: limits.memoryLimitOptions };
 }
 
+/** The shared memory a cluster's unit gets: the default of the apps' dialogs, which do not ask for it either. */
+const SHARED_MEMORY = "64Mi";
+
+/**
+ * The memory the engine's JVM takes of a cluster unit's memory limit, as the apps' dialogs choose it by default: 1G
+ * of a unit of one gibibyte or less, 2G of a larger one.
+ */
+export function engineMemoryOf(memoryLimit: string): string {
+  const [, amount = "", unit = ""] = /^(\d+(?:\.\d+)?)(Gi|Mi)?$/.exec(memoryLimit.trim()) ?? [];
+  const gibibytes = unit === "Gi" ? Number(amount) : unit === "Mi" ? Math.floor(Number(amount) / 1024) : 1;
+  return gibibytes > 1 ? "2G" : "1G";
+}
+
 /**
  * Makes a computing unit for the user. On a cluster it is a unit of their own with the CPUs and the memory asked for;
  * elsewhere it stands for the deployment's one engine, which every user's units share.
@@ -284,7 +297,8 @@ export async function createComputingUnit(
   token: string,
   unit: { name: string; type: string; cpu?: string; memory?: string }
 ): Promise<ComputingUnit> {
-  // The service reads every field, and takes "NaN" for one that does not apply to the type.
+  // The service reads every field, and takes "NaN" for one that does not apply to the type. Of a cluster's unit it
+  // checks the engine's memory and the shared memory against the memory limit, and makes no unit without them.
   const cluster = unit.type === "kubernetes";
   const created = await ask<ComputingUnitAnswer>(token, "/computing-unit/create", {
     json: {
@@ -293,8 +307,8 @@ export async function createComputingUnit(
       cpuLimit: cluster ? (unit.cpu ?? "NaN") : "NaN",
       memoryLimit: cluster ? (unit.memory ?? "NaN") : "NaN",
       gpuLimit: cluster ? "0" : "NaN",
-      jvmMemorySize: "NaN",
-      shmSize: "NaN",
+      jvmMemorySize: cluster && unit.memory ? engineMemoryOf(unit.memory) : "NaN",
+      shmSize: cluster ? SHARED_MEMORY : "NaN",
       uri: cluster ? "" : env.WORKFLOW_EXECUTION_SERVICE_ENDPOINT,
     },
   });

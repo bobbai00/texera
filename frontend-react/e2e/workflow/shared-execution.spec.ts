@@ -43,12 +43,7 @@ test("an execution is shared: whoever has the workflow open watches it, and whoe
   await expect(secondEditor.executionState).toHaveText("Completed");
   await expect(secondEditor.operator("Text Input")).toContainText(/Completed3 rows/);
   await expect(secondEditor.operator("Limit")).toContainText(/Completed[\d,]+ → 2 rows/);
-  // The panel is on its console first, so that it is the chip that brings it back to the result. The chip came with the
-  // execution, after the canvas was fitted, so it is brought into view first, clear of the docked panels.
-  await secondEditor.execution.getByRole("tab", { name: /^Console/ }).click();
-  await secondEditor.showAll();
-  await secondEditor.resultChip("Limit", "2 rows").click();
-  await expect(secondEditor.execution.getByRole("tab", { name: "Result" })).toHaveAttribute("aria-selected", "true");
+  await secondEditor.openResult("Limit", "2 rows");
   await expect(secondEditor.resultCell("ada")).toBeVisible();
   await expect(secondEditor.resultCell("grace")).toBeVisible();
   await expect(secondEditor.resultCell("linus")).toBeHidden();

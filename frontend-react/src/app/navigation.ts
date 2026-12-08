@@ -32,7 +32,7 @@ import { linkOptions } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { NavigationGroup } from "@/components/layout/sidebar";
 import type { SearchableKind } from "@/components/resource/api";
-import { resourceKinds } from "@/components/resource/kinds";
+import { resourceKinds, unlistedKinds } from "@/components/resource/kinds";
 import { isOn, type Settings } from "@/components/settings/api";
 import { readerOf, type Session } from "@/lib/session";
 
@@ -92,6 +92,7 @@ export function navigationFor(
         label: kinds["external-resource"].plural,
         icon: kinds["external-resource"].icon,
         page: kinds["external-resource"].listPage,
+        kind: "external-resource" as const,
       },
       {
         label: kinds["computing-unit"].plural,
@@ -103,6 +104,8 @@ export function navigationFor(
       { label: "Environments", icon: PackageIcon, page: linkOptions({ to: "/environments" }) },
       { label: "Quota", icon: GaugeIcon, page: linkOptions({ to: "/quota" }), switch: "quota_enabled" },
     ]
+      // A kind the app does not list among a user's work for now has no place here either (kinds.tsx).
+      .filter(item => item.kind === undefined || !unlistedKinds.has(item.kind))
       .filter(item => item.switch === undefined || isOn(settings, item.switch))
       .map(({ label, icon, page }) => ({ label, icon, page })),
   };

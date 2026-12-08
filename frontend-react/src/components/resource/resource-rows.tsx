@@ -18,17 +18,12 @@
  */
 
 import { Card } from "@/components/ui/card";
-import {
-  ResourceDescription,
-  type ResourceLayoutProps,
-  ResourceName,
-  ResourceOwner,
-  ResourceSharedThrough,
-} from "./resource-item";
+import { ResourceByline, ResourceDescription, type ResourceLayoutProps, ResourceName } from "./resource-item";
 
 /**
- * A list of resources as rows, one under another: the most of them on a screen. In a narrow place, such as a chat
- * message, a row's owner and date move under its name.
+ * A list of resources as rows, one under another: the most of them on a screen. Whose each is, and what else the list
+ * knows of it, stand in a column of their own, level down the list. In a narrow place, such as a chat message, they
+ * move under the name.
  */
 export function ResourceRows({ label, items, hasActions }: ResourceLayoutProps) {
   return (
@@ -40,20 +35,19 @@ export function ResourceRows({ label, items, hasActions }: ResourceLayoutProps) 
           <li
             key={item.key}
             className="flex items-center gap-3 px-4 py-3">
-            <div className="grid min-w-0 flex-1 gap-x-6 gap-y-1 @2xl:grid-cols-[minmax(0,1fr)_auto] @2xl:items-center">
-              <div className="min-w-0 space-y-0.5">
+            <div className="grid min-w-0 flex-1 gap-x-6 gap-y-2 @2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @2xl:items-center">
+              <div className="min-w-0 space-y-1">
                 <div className="flex min-w-0 items-center gap-2">
                   <ResourceName item={item} /> {item.details}
                 </div>{" "}
                 <ResourceDescription
                   resource={item.resource}
                   className="truncate"
-                />{" "}
-                <ResourceSharedThrough resource={item.resource} />
+                />
               </div>{" "}
-              <ResourceOwner resource={item.resource} />
+              <ResourceByline item={item} />
             </div>{" "}
-            {/* A row without buttons keeps their place, so the owners and dates line up down the list. */}
+            {/* A row without buttons keeps their place, so the owners line up down the list. */}
             {hasActions && <div className="flex min-w-8 shrink-0 justify-end">{item.actions}</div>}
           </li>
         ))}

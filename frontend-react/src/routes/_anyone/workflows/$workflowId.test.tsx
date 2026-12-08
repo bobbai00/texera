@@ -96,6 +96,18 @@ const operatorsOnCanvas = () =>
 /** An operator's card on the canvas, by the name it goes by. */
 const cardOf = (name: string) => within(screen.getByLabelText("Workflow canvas")).getByRole("group", { name });
 
+/**
+ * How the execution stands, as its panel says it while it is minimized to a button, as it is until the user shows it
+ * or an execution fails. Waits for it.
+ */
+const standing = (state: string) => screen.findByRole("button", { name: `Execution ${state}` });
+
+/** Opens the result an operator kept, by its chip on the canvas, and gives the card it opens under the chip. */
+async function openResult(user: UserEvent, chip: string) {
+  await user.click(await within(screen.getByLabelText("Workflow canvas")).findByRole("button", { name: chip }));
+  return screen.getByRole("region", { name: chip.slice(0, chip.indexOf(":")) });
+}
+
 /** The properties of an operator in its open card, by the name it goes by, while its card is open. */
 const propertiesOf = (name: string) => screen.queryByRole("region", { name: `Properties of ${name}` });
 
@@ -306,14 +318,15 @@ describe("the workflow editor", () => {
 
     await user.click(screen.getByRole("button", { name: "Execute" }));
 
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    await within(execution).findByText("Completed");
+    await standing("Completed");
     const filter = within(screen.getByLabelText("Workflow canvas")).getByRole("group", { name: "Filter" });
     expect(within(filter).getByText("Completed")).toBeInTheDocument();
     expect(within(filter).getByText("3 → 2 rows")).toBeInTheDocument();
-    const rows = await within(execution).findAllByRole("row");
+    // The result that was kept opens where it is, under its chip.
+    const result = await openResult(user, "Result of Limit: 2 rows");
+    const rows = await within(result).findAllByRole("row");
     expect(rows.map(row => row.textContent)).toEqual(["species stringmass integer", "Adelie3750", "Gentoo5000"]);
-    expect(execution).toHaveTextContent("2 rows · page 1 of 1");
+    expect(result).toHaveTextContent("2 rows · page 1 of 1");
   });
 
   it("keeps the results in the warehouse that is chosen, on a deployment that has warehouses", async () => {
@@ -329,9 +342,7 @@ describe("the workflow editor", () => {
     await user.click(screen.getByRole("button", { name: "Execute" }));
 
     // The fake engine, like the real one, fails an execution that names no warehouse of the user's.
-    expect(
-      await within(await screen.findByRole("region", { name: "Execution" })).findByText("Completed")
-    ).toBeInTheDocument();
+    expect(await standing("Completed")).toBeVisible();
   });
 
   it("executes nothing on a deployment with warehouses where the user has none, as the service would refuse it", async () => {
@@ -386,7 +397,7 @@ describe("the workflow editor", () => {
     await user.click(await screen.findByRole("button", { name: "Stop" }));
 
     expect(await screen.findByRole("button", { name: "Execute" })).toBeEnabled();
-    expect(within(screen.getByRole("region", { name: "Execution" })).getByRole("status")).toHaveTextContent("Killed");
+    expect(await standing("Killed")).toBeVisible();
   });
 
   it("points to the computing units when there is none to execute on", async () => {
@@ -803,21 +814,30 @@ describe("the editor's panels", () => {
     expect(railOrder()).toEqual(["Operators", "Versions", "Settings", "Executions"]);
   });
 
-  it("minimizes what an execution did, and shows it again when another execution starts", async () => {
+  it("keeps what an execution printed minimized until the user shows it, and then as they leave it", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     const execute = () => screen.getByRole("button", { name: "Execute" });
     await waitFor(() => expect(execute()).toBeEnabled());
     await user.click(execute());
-    await within(await screen.findByRole("region", { name: "Execution" })).findByText("Completed");
-
-    await user.click(screen.getByRole("button", { name: "Minimize Execution" }));
+    const minimized = await standing("Completed");
     expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Execution Completed" })).toBeVisible();
 
+    await user.click(minimized);
+    expect(within(screen.getByRole("region", { name: "Execution" })).getByText("Nothing was printed")).toBeVisible();
+
+    // Shown, it stays while another execution is under way, and minimized, it stays minimized.
     await waitFor(() => expect(execute()).toBeEnabled());
     await user.click(execute());
-    expect(await screen.findByRole("region", { name: "Execution" })).toBeVisible();
+    await waitFor(() => expect(execute()).toBeEnabled());
+    expect(within(screen.getByRole("region", { name: "Execution" })).getByRole("status")).toHaveTextContent(
+      "Completed"
+    );
+    await user.click(screen.getByRole("button", { name: "Minimize Execution" }));
+    await user.click(execute());
+    await waitFor(() => expect(execute()).toBeEnabled());
+    expect(await standing("Completed")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
   });
 });
 
@@ -896,19 +916,14 @@ describe("the canvas's menu, the clipboard and comments", () => {
 
     await user.click(within(await openMenu("Filter")).getByRole("menuitem", { name: "Execute up to here" }));
 
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    await within(execution).findByText("Completed");
+    await standing("Completed");
     const canvas = screen.getByLabelText("Workflow canvas");
     expect(within(canvas).getByRole("group", { name: "Filter" })).toHaveTextContent(/Completed.*3 → 2 rows/);
     // The operator after it was not executed.
     expect(within(canvas).getByRole("group", { name: "Limit" })).not.toHaveTextContent("Completed");
-    await user.click(within(execution).getByRole("combobox", { name: "Result of" }));
-    expect(
-      screen
-        .getAllByRole("option")
-        .map(option => option.textContent)
-        .toSorted()
-    ).toEqual(["CSV File Scan", "Filter"]);
+    expect(await within(canvas).findByRole("button", { name: "Result of CSV File Scan: 3 rows" })).toBeVisible();
+    expect(await within(canvas).findByRole("button", { name: "Result of Filter: 2 rows" })).toBeVisible();
+    expect(within(canvas).queryByRole("button", { name: /^Result of Limit/ })).not.toBeInTheDocument();
   });
 
   it("starts a comment where the empty canvas is right-clicked, and takes replies to it", async () => {
@@ -1077,19 +1092,15 @@ describe("an operator's card", () => {
 
     await user.click(upTo);
 
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    await within(execution).findByText("Completed");
+    await standing("Completed");
     expect(cardOf("CSV File Scan")).toHaveTextContent(/Completed.*3 rows/);
     expect(cardOf("Filter")).toHaveTextContent(/Completed.*3 → 2 rows/);
     // The operator after it was not executed.
     expect(cardOf("Limit")).not.toHaveTextContent("Completed");
-    await user.click(within(execution).getByRole("combobox", { name: "Result of" }));
-    expect(
-      screen
-        .getAllByRole("option")
-        .map(option => option.textContent)
-        .toSorted()
-    ).toEqual(["CSV File Scan", "Filter"]);
+    const canvas = screen.getByLabelText("Workflow canvas");
+    expect(await within(canvas).findByRole("button", { name: "Result of CSV File Scan: 3 rows" })).toBeVisible();
+    expect(await within(canvas).findByRole("button", { name: "Result of Filter: 2 rows" })).toBeVisible();
+    expect(within(canvas).queryByRole("button", { name: /^Result of Limit/ })).not.toBeInTheDocument();
   });
 
   it("shows every setting on each card when the user asks, and keeps that choice for every canvas", async () => {
@@ -1666,7 +1677,7 @@ describe("the workflow's executions", () => {
     const { user } = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Execute" }));
-    await within(await screen.findByRole("region", { name: "Execution" })).findByText("Completed");
+    await standing("Completed");
 
     const executions = await openExecutions(user);
 
@@ -1801,23 +1812,25 @@ describe("the user's last execution, while no unit shows one", () => {
     const first = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await first.user.click(screen.getByRole("button", { name: "Execute" }));
-    await within(await screen.findByRole("region", { name: "Execution" })).findByText("Completed");
+    await standing("Completed");
     first.unmount();
     // Half a minute later: the service has closed the execution, and the unit, which nobody watches, has let go of it.
     closeEndedExecutions(db);
     forgetExecution(db, wid);
 
-    await openEditor(wid);
+    const { user } = await openEditor(wid);
 
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    expect(within(execution).getByRole("status")).toHaveTextContent("Completed");
-    expect(execution).toHaveTextContent(/Your last execution · ended /);
+    // Its panel says which execution it tells of, once it is shown.
+    await user.click(await standing("Completed"));
+    expect(screen.getByRole("region", { name: "Execution" })).toHaveTextContent(/Your last execution · ended /);
     expect(await within(cardOf("Filter")).findByText("3 → 2 rows")).toBeInTheDocument();
     expect(within(cardOf("Filter")).getByText("Completed")).toBeInTheDocument();
-    await waitFor(() => expect(resultChip("Result of Limit: 2 rows")).toBeInTheDocument());
-    const rows = await within(execution).findAllByRole("row");
+    // And so does the result it kept, which opens under its chip.
+    const result = await openResult(user, "Result of Limit: 2 rows");
+    expect(result).toHaveTextContent(/Your last execution · ended /);
+    const rows = await within(result).findAllByRole("row");
     expect(rows.map(row => row.textContent)).toEqual(["species stringmass integer", "Adelie3750", "Gentoo5000"]);
-    expect(execution).toHaveTextContent("2 rows · page 1 of 1");
+    expect(result).toHaveTextContent("2 rows · page 1 of 1");
     // Nothing is under way on the unit, which can be asked to execute the workflow again.
     expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
@@ -1830,14 +1843,12 @@ describe("the user's last execution, while no unit shows one", () => {
 
     const { user } = await openEditor(wid);
 
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    expect(await within(execution).findByText("45 rows · page 1 of 3")).toBeInTheDocument();
-    expect(within(execution).getByRole("cell", { name: "Penguin 20" })).toBeInTheDocument();
-    await user.click(within(execution).getByRole("button", { name: "Next" }));
-    expect(await within(execution).findByText("45 rows · page 2 of 3")).toBeInTheDocument();
-    expect(await within(execution).findByRole("cell", { name: "Penguin 21" })).toBeInTheDocument();
-    await user.click(resultChip("Result of Limit: 45 rows")!);
-    expect(within(execution).getByRole("combobox", { name: "Result of" })).toHaveTextContent("Limit");
+    const result = await openResult(user, "Result of Limit: 45 rows");
+    expect(await within(result).findByText("45 rows · page 1 of 3")).toBeInTheDocument();
+    expect(within(result).getByRole("cell", { name: "Penguin 20" })).toBeInTheDocument();
+    await user.click(within(result).getByRole("button", { name: "Next" }));
+    expect(await within(result).findByText("45 rows · page 2 of 3")).toBeInTheDocument();
+    expect(await within(result).findByRole("cell", { name: "Penguin 21" })).toBeInTheDocument();
   });
 
   it("opens on why it failed, with each operator that was still at work ended as it did", async () => {
@@ -1863,10 +1874,11 @@ describe("the user's last execution, while no unit shows one", () => {
     // Its results went when they were a day old, or when its unit executed the workflow again.
     addExecutionRecord(db, { wid, ...completed, results: {} });
 
-    await openEditor(wid);
+    const { user } = await openEditor(wid);
 
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    expect(await within(execution).findByText("None of its results is kept")).toBeInTheDocument();
+    await user.click(await standing("Completed"));
+    const execution = screen.getByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText(/ · none of its results is kept$/)).toBeInTheDocument();
     expect(await within(cardOf("Filter")).findByText("3 → 2 rows")).toBeInTheDocument();
     expect(resultChip(/^Result of/)).not.toBeInTheDocument();
   });
@@ -1876,10 +1888,11 @@ describe("the user's last execution, while no unit shows one", () => {
     addExecutionRecord(db, { wid, ...completed });
     server.use(http.get("/api/results/executions/:eid", () => new HttpResponse(null, { status: 503 })));
 
-    await openEditor(wid);
+    const { user } = await openEditor(wid);
 
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    expect(await within(execution).findByText("Its results could not be read")).toBeInTheDocument();
+    await user.click(await standing("Completed"));
+    const execution = screen.getByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText(/ · its results could not be read$/)).toBeInTheDocument();
     expect(within(cardOf("Filter")).getByText("3 → 2 rows")).toBeInTheDocument();
   });
 
@@ -1893,10 +1906,11 @@ describe("the user's last execution, while no unit shows one", () => {
       )
     );
 
-    await openEditor(wid);
+    const { user } = await openEditor(wid);
 
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    expect(await within(execution).findByText("Its results could not be read")).toBeInTheDocument();
+    await user.click(await standing("Completed"));
+    const execution = screen.getByRole("region", { name: "Execution" });
+    expect(await within(execution).findByText(/ · its results could not be read$/)).toBeInTheDocument();
     expect(resultChip(/^Result of/)).not.toBeInTheDocument();
   });
 
@@ -1918,19 +1932,20 @@ describe("the user's last execution, while no unit shows one", () => {
     const first = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await first.user.click(screen.getByRole("button", { name: "Execute" }));
-    await within(await screen.findByRole("region", { name: "Execution" })).findByText("Completed");
+    await standing("Completed");
     first.unmount();
     // A unit tells a socket that opens the state of no execution at once, and what it holds once it has read it.
     db.unitReadsMs = 150;
 
     // Within half a minute: the unit still holds what it executed, which the service has not closed yet.
-    const { queryClient } = await openEditor(wid);
+    const { user, queryClient } = await openEditor(wid);
 
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    expect(await within(execution).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
-    expect(within(execution).getByRole("status")).toHaveTextContent("Completed");
-    expect(within(execution).queryByText(/Your last execution/)).not.toBeInTheDocument();
-    expect(within(execution).queryByRole("alert")).not.toBeInTheDocument();
+    const result = await openResult(user, "Result of Limit: 2 rows");
+    expect(await within(result).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
+    expect(within(result).queryByText(/Your last execution/)).not.toBeInTheDocument();
+    // The panel does not come up on why the execution before it failed.
+    expect(await standing("Completed")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
     // The record was never asked: the failed execution before this one would have shown until the unit named its own.
     expect(askedFor(queryClient, ["ownLatestExecution", wid, 0])).toBe(false);
   });
@@ -1954,14 +1969,16 @@ describe("the user's last execution, while no unit shows one", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     expect(within(execution).getByText(/Your last execution/)).toBeInTheDocument();
 
-    // An execution the unit holds is not put away for the record either, when its socket opens anew.
+    // An execution the unit holds is not put away for the record either, when its socket opens anew: the panel does
+    // not come up again on why the recorded one failed.
     await user.click(screen.getByRole("button", { name: "Execute" }));
-    await within(execution).findByText("Completed");
+    await standing("Completed");
     const executed = db.executionRecords.at(-1)!.eid;
     sockets.splice(0).forEach(socket => socket.close());
     await waitFor(() => expect(sockets).toHaveLength(1), { timeout: 6000 });
-    await waitFor(() => expect(within(execution).getByRole("status")).toHaveTextContent("Completed"));
-    expect(within(execution).queryByText(/Your last execution/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
+    expect(await standing("Completed")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
     expect(askedFor(queryClient, ["ownLatestExecution", wid, executed])).toBe(false);
   }, 20_000);
 
@@ -1975,11 +1992,12 @@ describe("the user's last execution, while no unit shows one", () => {
 
     await user.click(screen.getByRole("button", { name: "Execute" }));
 
-    await within(execution).findByText("Completed");
-    expect(within(execution).queryByText(/Your last execution/)).not.toBeInTheDocument();
-    expect(within(execution).queryByRole("alert")).not.toBeInTheDocument();
-    await user.click(within(execution).getByRole("tab", { name: "Result" }));
-    expect(await within(execution).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
+    // The panel, which came up on why the recorded one failed, is as the user left it again.
+    await standing("Completed");
+    expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
+    const result = await openResult(user, "Result of Limit: 2 rows");
+    expect(await within(result).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
+    expect(within(result).queryByText(/Your last execution/)).not.toBeInTheDocument();
   });
 
   it("is none for a workflow the user has not executed, or whose execution no unit has started", async () => {
@@ -2283,27 +2301,24 @@ describe("the chips around the cards", () => {
     await waitFor(() => expect(savedContent(workflow.wid)).toMatchObject({ operators: [], links: [] }));
   });
 
-  it("shows under a card the result it kept, and that result in the panel when it is clicked", async () => {
+  it("shows under a card the result it kept, and opens that result there when its chip is clicked", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Execute" }));
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    await within(execution).findByText("Completed");
+    await standing("Completed");
 
     // The limit is a sink, whose result is kept; the filter's is not, until its eye keeps it.
     const canvas = screen.getByLabelText("Workflow canvas");
-    const limit = within(canvas).getByRole("button", { name: "Result of Limit: 2 rows" });
+    await within(canvas).findByRole("button", { name: "Result of Limit: 2 rows" });
     expect(within(canvas).queryByRole("button", { name: /^Result of Filter/ })).not.toBeInTheDocument();
-    await user.click(within(execution).getByRole("tab", { name: "Console" }));
-    await user.click(within(execution).getByRole("button", { name: "Minimize Execution" }));
 
-    await user.click(limit);
+    const result = await openResult(user, "Result of Limit: 2 rows");
 
-    const shown = await screen.findByRole("region", { name: "Execution" });
-    expect(within(shown).getByRole("tab", { name: "Result" })).toHaveAttribute("aria-selected", "true");
-    expect(within(shown).getByRole("combobox", { name: "Result of" })).toHaveTextContent("Limit");
-    expect(await within(shown).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
+    // In a card under its chip, in the layer in front of the canvas: the execution's panel stays as it was, minimized.
+    expect(canvas.parentElement).toContainElement(result);
+    expect(await within(result).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
 
     await user.click(within(cardOf("Filter")).getByRole("button", { name: "Keep the result of Filter" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
@@ -2316,8 +2331,7 @@ describe("the chips around the cards", () => {
     const { user } = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Execute" }));
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    await within(execution).findByText("Completed");
+    await standing("Completed");
     const canvas = screen.getByLabelText("Workflow canvas");
     await within(canvas).findByRole("button", { name: "Result of Limit: 2 rows" });
 
@@ -2335,9 +2349,9 @@ describe("the chips around the cards", () => {
     );
     expect(within(canvas).queryByRole("button", { name: /^Result of Limit/ })).not.toBeInTheDocument();
     await user.click(earlier);
-    expect(within(execution).getByRole("combobox", { name: "Result of" })).toHaveTextContent("Limit · earlier");
-    expect(await within(execution).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
-    expect(execution).toHaveTextContent(/From an earlier execution · ended /);
+    const opened = screen.getByRole("region", { name: "Earlier result of Limit" });
+    expect(await within(opened).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
+    expect(opened).toHaveTextContent(/From an earlier execution · ended /);
 
     // Another limit: what the earlier execution kept is its result no more. The filter's, upstream of it, stays.
     const properties = await select(user, "Limit");
@@ -2351,27 +2365,29 @@ describe("the chips around the cards", () => {
     expect(within(canvas).getByRole("button", { name: "Result of Filter: 2 rows" })).toBeInTheDocument();
   });
 
-  it("leaves the panel minimized when a version shown in place of the workflow is closed after a result was shown", async () => {
+  it("closes the result that is open when a version is shown in place of the workflow, and leaves it closed after", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Execute" }));
-    const execution = await screen.findByRole("region", { name: "Execution" });
-    await within(execution).findByText("Completed");
-    await user.click(
-      within(screen.getByLabelText("Workflow canvas")).getByRole("button", { name: "Result of Limit: 2 rows" })
-    );
-    await user.click(within(execution).getByRole("button", { name: "Minimize Execution" }));
+    await standing("Completed");
+    await openResult(user, "Result of Limit: 2 rows");
 
-    // The panel is not drawn while a version is shown, and is drawn anew after it: the result shown before is no new
-    // one to show.
+    // A version kept nothing: its canvas has no chip, and so no result open.
     await user.click(screen.getByRole("tab", { name: "Versions" }));
     await user.click(await screen.findByRole("button", { name: /12:00:00/ }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Result of Limit" })).not.toBeInTheDocument());
     await user.click(
       within(screen.getByRole("toolbar", { name: "Version" })).getByRole("button", { name: "Back to the workflow" })
     );
 
-    expect(await screen.findByRole("button", { name: "Execution Completed" })).toBeVisible();
+    // The chip is there again, and the panel, which is not drawn while a version is shown, as it was.
+    const canvas = screen.getByLabelText("Workflow canvas");
+    expect(await within(canvas).findByRole("button", { name: "Result of Limit: 2 rows" })).toHaveAttribute(
+      "aria-expanded",
+      "false"
+    );
+    expect(await standing("Completed")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
   });
 

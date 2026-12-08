@@ -116,6 +116,9 @@ function chatOf(steps: ChatStep[]): ChatBodyChat {
     refused: false,
     say: fn(),
     stop: fn(),
+    decide: fn(),
+    models: ["claude-sonnet-5.5", "claude-haiku-4.5"],
+    model: "claude-sonnet-5.5",
     problem: undefined,
   };
 }
@@ -168,9 +171,9 @@ function GrowingChat({ size }: { size: ChatSize }) {
   );
 }
 
-/** The start page's column, where the chat has the page to itself. */
+/** The start page, where the chat has the window's height to itself and is read in a column in its middle. */
 const onThePage: Decorator = Story => (
-  <section className="mx-auto flex h-screen w-full max-w-5xl flex-col bg-background px-4 pb-4">
+  <section className="flex h-screen flex-col bg-background">
     <Story />
   </section>
 );
@@ -241,7 +244,9 @@ export const AnsweredOnThePage: Story = {
     await expect(textSizeOf(within(answer).getByText(/^The counts are of both sides/))).toBe("16px");
     await expect(within(answer).getByRole("button", { name: "2 steps" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Send" })).toBeVisible();
-    await expect(canvas.getByRole("log").getBoundingClientRect().width).toBeLessThanOrEqual(1024);
+    // The page scrolls from edge to edge, and what is read is one column in its middle: the words and the box.
+    await expect(answer.getBoundingClientRect().width).toBeLessThanOrEqual(768);
+    await expect(canvas.getByRole("textbox").getBoundingClientRect().width).toBeLessThanOrEqual(768);
   },
 };
 

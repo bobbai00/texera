@@ -44,7 +44,7 @@ import {
   ownLatestExecutionQuery,
 } from "./api";
 
-/** An execution that has ended, as it is recorded, with what a canvas and a result panel show of an execution. */
+/** An execution that has ended, as it is recorded, with what a canvas and the execution's panel show of an execution. */
 export interface RecordedExecution extends Pick<ExecutionSnapshot, "state" | "operators" | "results" | "errors"> {
   id: number;
   /** In epoch milliseconds. */

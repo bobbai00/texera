@@ -109,6 +109,25 @@ export interface ChatStep {
   toolResults?: ToolResult[];
 }
 
+/**
+ * Whether the agent asks before it makes or changes something. In manual mode it asks the person first; in auto mode
+ * it goes ahead. The mode goes with each message, and can be changed while the message is answered.
+ */
+export type AgentMode = "manual" | "auto";
+
+/**
+ * What the agent waits on the person for, in manual mode, before it makes or changes something: what it is about to
+ * do, and the choices. The first choice is what the agent would do itself.
+ */
+export interface Approval {
+  /** What names it, for the answer to name back. */
+  id: string;
+  question: string;
+  /** What is about to be done, a line each, as the operators of a batch. */
+  details?: string[];
+  options: { label: string; description?: string }[];
+}
+
 /** What a person may do with a chat: read it, also write in it, or, as its owner, also end it. */
 export type ChatAccess = "READ" | "WRITE" | "OWN";
 
@@ -133,6 +152,8 @@ export interface ChatInfo {
   turnOf?: ChatAuthor;
   /** The computing unit the agent executes on, once one is chosen. */
   computingUnitId?: number;
+  /** What the agent waits on a person for before it goes on, while it does. */
+  asking?: Approval;
   /**
    * What the person who is told this may do with the chat, as the catalog said when the service last asked in their
    * name: with READ they watch; they may not send a message, nor stop the agent. It comes with every telling of the
@@ -151,8 +172,8 @@ export interface ChatInfo {
  *   step      one step, as it is kept: a step that was told before is told again, by its id, once it is known to be
  *             the answer's last.
  *   chat      the chat again, when something of it changed: the answer under way, its name (after the first step of
- *             the first answer), its workflow, the unit it executes on, or what the person told may do with it, which
- *             they are told alone.
+ *             the first answer), its workflow, the unit it executes on, what the agent waits on a person for, or what
+ *             the person told may do with it, which they are told alone.
  *   error     what was refused or failed, in words. One that ends the socket is followed by its close: with code
  *             1008 when the person was refused, as one who may not read the chat or whose token is no longer taken,
  *             and with 1011 when the chat could not be opened for another reason, as while the service cannot reach
@@ -165,13 +186,18 @@ export type ChatEvent =
   | { type: "error"; message: string };
 
 /**
- * What someone who has a chat open asks of it: to answer a message of theirs, or to stop the answer under way. Both
- * are for those who may write in the chat, which the service asks the catalog each time, in their name: someone who
- * may only read is told so in an `error`, and stays. A dataset or a model that goes with a message is named by its
- * id, a number, and an operator it is about by its workflow's id and its own.
+ * What someone who has a chat open asks of it: to answer a message of theirs, to stop the answer under way, to change
+ * the mode of the answer under way, or to take their pick of what the agent waits on them for, by its place among the
+ * options. All are for those who may write in the chat, which the service asks the catalog each time, in their name:
+ * someone who may only read is told so in an `error`, and stays. A dataset or a model that goes with a message is
+ * named by its id, a number, and an operator it is about by its workflow's id and its own. A message with no mode is
+ * answered in auto mode.
  */
 export type ChatCommand =
-  { type: "prompt"; content: string; references?: Reference[]; warehouseId?: number } | { type: "stop" };
+  | { type: "prompt"; content: string; references?: Reference[]; warehouseId?: number; mode?: AgentMode }
+  | { type: "stop" }
+  | { type: "mode"; mode: AgentMode }
+  | { type: "decide"; id: string; option: number };
 
 /** The name the agent goes by, in a chat as among the people in the workflow's room while it works there. */
 export const agentName = "Texera Agent";

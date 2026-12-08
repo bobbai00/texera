@@ -377,6 +377,69 @@ describe("edit_workflow: a batch with a mistake", () => {
   });
 });
 
+describe("edit_workflow: a batch the person is asked about first", () => {
+  /** A context that asks the person, who answers this, and keeps what they were asked. */
+  function asking(approves: boolean) {
+    const asked: [string, string[]][] = [];
+    const toolContext: ToolContext = {
+      metadataStore,
+      approve: async (question, details) => {
+        asked.push([question, details]);
+        return approves;
+      },
+    };
+    return { asked, toolContext };
+  }
+
+  test("says what the batch does, an operator a line, and makes it once the person approves", async () => {
+    const state = pipeline();
+    const { asked, toolContext } = asking(true);
+    const before = state.getAllOperators().length;
+
+    const result = await edit(
+      state,
+      { operators: [{ operatorId: "op9", operatorType: "TestOp", summary: "Keep 2024" }], delete: ["op1"] },
+      toolContext
+    );
+
+    expect(result).toStartWith("Changed the workflow:");
+    expect(asked).toHaveLength(1);
+    const [question, lines] = asked[0];
+    expect(question).toBe("Make 2 changes to the workflow?");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe("Add Keep 2024 (TestOp)");
+    expect(lines[1]).toStartWith("Delete ");
+    expect(state.getAllOperators()).toHaveLength(before);
+    expect(state.getOperator("op9")).toBeDefined();
+  });
+
+  test("changes nothing when the person declines, and says so for the agent to ask them", async () => {
+    const state = pipeline();
+    const { toolContext } = asking(false);
+    const before = JSON.stringify(state.getWorkflowContent());
+
+    const result = await edit(
+      state,
+      { operators: [{ operatorId: "op9", operatorType: "TestOp", summary: "Keep 2024" }] },
+      toolContext
+    );
+
+    expect(result).toBe(
+      "[ERROR] Nothing was changed: the person declined this batch. Ask them what they would like instead."
+    );
+    expect(JSON.stringify(state.getWorkflowContent())).toBe(before);
+  });
+
+  test("asks nothing about a batch with a mistake: the agent fixes it first", async () => {
+    const { asked, toolContext } = asking(true);
+
+    const result = await edit(pipeline(), { operators: [{ operatorId: "x", operatorType: "NoSuchOp" }] }, toolContext);
+
+    expect(result).toStartWith("[ERROR]");
+    expect(asked).toEqual([]);
+  });
+});
+
 describe("edit_workflow: where the operators are put", () => {
   /** A pipeline whose operators people arranged, each at a place of its own. */
   function arranged(): WorkflowState {

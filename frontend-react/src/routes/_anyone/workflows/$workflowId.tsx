@@ -19,7 +19,7 @@
 
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
 import { requireUser } from "@/app/require-user";
 import { useMainNavigation } from "@/app/use-main-navigation";
@@ -33,7 +33,8 @@ import type { ReplayPoint } from "@/features/agent/replay";
 import { DatasetFilePicker, DatasetVersionPicker } from "@/features/dataset/components/dataset-path-picker";
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
-import { ExecutionPanel, type ResultChoice } from "@/features/execution/components/execution-panel";
+import { ExecutionPanel } from "@/features/execution/components/execution-panel";
+import { ResultView } from "@/features/execution/components/result-view";
 import { useEarlierResults } from "@/features/execution/earlier-results";
 import { useExecution } from "@/features/execution/use-execution";
 import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
@@ -150,10 +151,19 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
     () => ({ ...execution.snapshot, results: { ...execution.snapshot.results, ...earlier } }),
     [earlier, execution.snapshot]
   );
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  // The operator whose result the execution's panel shows, as the user chose it last: in the panel, or with the chip
-  // of the result on the canvas.
-  const [chosenResult, setChosenResult] = useState<ResultChoice>();
+  // What the card of a result holds, which its chip opens on the canvas: the result as the execution shows it.
+  const { client, recorded } = execution;
+  const result = useCallback(
+    (operatorId: string) => (
+      <ResultView
+        client={client}
+        snapshot={shown}
+        recorded={recorded}
+        operatorId={operatorId}
+      />
+    ),
+    [client, shown, recorded]
+  );
   // The operator the user asked the agent about from the canvas, which goes with their next message, and the operator a
   // message of the chat is about, which they clicked there to see on the canvas.
   const [about, setAbout] = useState<OperatorReference>();
@@ -166,7 +176,6 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
   // The chat the page was opened with stays in its address, for a reload to open it again.
   const showVersion = (id: number | undefined) =>
     void navigate({ search: { ...(id !== undefined && { version: id }), ...(chat !== undefined && { chat }) } });
-  const showResult = (operatorId: string) => setChosenResult({ operatorId });
 
   return (
     <FullPageShell
@@ -179,7 +188,7 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
         user={{ id: session.userId, name: session.name }}
         progress={shown.operators}
         results={shown.results}
-        onShowResult={showResult}
+        result={result}
         propertyControls={propertyControls}
         executeUpTo={executeUpTo}
         version={version}
@@ -196,7 +205,6 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
         }
         onCopied={id => void navigate({ to: "/workflows/$workflowId", params: { workflowId: id }, search: {} })}
         project={working?.id}
-        onSelect={setSelectedIds}
         onAskAgent={operator => setAbout({ kind: "operator", workflowId, ...operator })}
         show={shownOperator}
         toolbar={
@@ -227,13 +235,9 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
         }
         panel={
           <ExecutionPanel
-            client={execution.client}
             snapshot={shown}
-            recorded={execution.recorded}
+            recorded={recorded}
             operatorNames={operatorNames}
-            operatorId={selectedIds.at(0)}
-            chosen={chosenResult}
-            onChoose={showResult}
           />
         }
       />

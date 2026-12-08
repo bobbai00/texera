@@ -36,12 +36,18 @@ export interface ResourceListProps<T extends Resource> {
   itemDetails?: (resource: T) => ReactNode;
   /** The list holds public resources only, as a guest's does, so none says that it is public. */
   publicOnly?: boolean;
+  /**
+   * The list holds everyone's resources, as an administrator's does, so each names its owner, and none says that it
+   * is the user's or shared with them.
+   */
+  everyones?: boolean;
 }
 
 /**
- * Resources of any kind, in one of the views a list has (resource-views.ts): what each is, whether it is public, who
- * owns it, and when it was made. Each name opens the resource's page, and one that reached the user through a chat or
- * a project says so, with the way to it. What is said of a resource is settled here, once for every view, which lays
+ * Resources of any kind, in one of the views a list has (resource-views.ts): what each is, whether it is public or
+ * private, whose it is, when it was made and last changed, and what its files take. Each name opens the resource's
+ * page. One of the user's own says "Yours"; one of someone else's says who shared it, and the chat or the project it
+ * reached the user through, with the way to it; a list of everyone's names each owner alone. What is said of a resource is settled here, once for every view, which lays
  * it out to fit the space the list is given, not the screen.
  */
 export function ResourceList<T extends Resource>({
@@ -51,6 +57,7 @@ export function ResourceList<T extends Resource>({
   itemActions,
   itemDetails,
   publicOnly = false,
+  everyones = false,
 }: ResourceListProps<T>) {
   // A list of one kind says the kind once, in its name; an item says it only among items of other kinds.
   const showKind = new Set(resources.map(resource => resource.kind)).size > 1;
@@ -63,6 +70,7 @@ export function ResourceList<T extends Resource>({
         key: `${resource.kind}/${resource.id}`,
         resource,
         showKind,
+        showSharing: !everyones,
         page: resourcePage(resource),
         details: (
           <>

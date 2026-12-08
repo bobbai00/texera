@@ -17,7 +17,6 @@
  * under the License.
  */
 
-import { cn } from "cn";
 import { MessageSquarePlusIcon, SparklesIcon } from "lucide-react";
 import { useEffect } from "react";
 import { FloatingPanel } from "@/components/floating/floating-panel";
@@ -28,7 +27,6 @@ import type { OperatorReference, ResourceReference } from "../protocol";
 import type { ReplayPoint } from "../replay";
 import { useAgentChat } from "../use-agent-chat";
 import { ChatBody } from "./chat-body";
-import { ModelChoice } from "./model-choice";
 import { ShareChat } from "./share-chat";
 
 /**
@@ -138,8 +136,8 @@ export function AgentPanel({
           )}
         </>
       }>
-      {/* Maximized, the chat reads as on its own page: in a column of the page's width, at the page's size. */}
-      <div className={cn("flex h-full min-h-0 w-full flex-col", panel.maximized && "mx-auto max-w-5xl")}>
+      {/* Maximized, the chat reads as on its own page: in a column in the middle, at the page's size. */}
+      <div className="flex h-full min-h-0 w-full flex-col">
         <ChatBody
           key={chat.chatId ?? "new"}
           chat={chat}
@@ -166,13 +164,6 @@ export function AgentPanel({
                 It finds your datasets and models, builds the workflow here on the canvas, executes it, and tells you
                 what it found. The chat is yours alone until you share it.
               </p>
-              {starting && (
-                <ModelChoice
-                  models={chat.models}
-                  model={chat.model}
-                  onChoose={chat.chooseModel}
-                />
-              )}
             </div>
           }
         />

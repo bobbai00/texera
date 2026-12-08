@@ -165,6 +165,12 @@ export const resourceKinds = {
 } satisfies Record<ResourceKind, ResourceKindInfo>;
 
 /**
+ * The kinds the app leaves out of what it lists as a user's work for now: the navigation, and a project's contents.
+ * Their pages stay, for a link that leads to one, such as a workflow's lineage.
+ */
+export const unlistedKinds: ReadonlySet<ResourceKind> = new Set<ResourceKind>(["external-resource"]);
+
+/**
  * The kinds whose resources have a lineage page, each with a `lineagePage` above. Written out, not read off the table:
  * the table's pages are typed by the routes, and the lineage routes are typed by this.
  */

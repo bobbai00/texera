@@ -35,10 +35,12 @@ export interface OwnChat {
    * first; while the list has no such chat, they are as the socket told them when it opened.
    */
   resource: Resource | undefined;
-  /** The models the deployment offers, and the one a new chat's agent thinks with. */
+  /** The models the deployment offers. */
   models: string[];
+  /** The model the chat's agent thinks with: the open chat's own, or the one a new chat is started with. */
   model: string | undefined;
-  chooseModel: (model: string) => void;
+  /** Chooses the model a new chat is started with. None for a chat that is there: its model is its own. */
+  chooseModel: ((model: string) => void) | undefined;
   /** Every step of the chat, as its socket told them: the people's messages and the steps of the agent's answers. */
   steps: ChatStep[];
   /** Whether the agent is answering. */
@@ -50,6 +52,8 @@ export interface OwnChat {
   /** Says something in the chat, with what was picked to go with it. The first message starts the chat. */
   say: (content: string, references: Reference[]) => void;
   stop: () => void;
+  /** Takes the user's pick of what the agent waits on them for (the chat's `asking`), by its place among the options. */
+  decide: (id: string, option: number) => void;
   /** Why what was asked last was not done. */
   problem: string | undefined;
 }
@@ -87,8 +91,8 @@ export function useOwnChat(chatId: number | undefined, onStarted: (chatId: numbe
     chat,
     resource: listed ?? (chat && chatResource(chat)),
     models,
-    model,
-    chooseModel,
+    model: chatId === undefined ? model : chat?.modelType,
+    chooseModel: chatId === undefined ? chooseModel : undefined,
     steps: snapshot.steps,
     working: start.isPending || chat?.state === "GENERATING" || chat?.state === "STOPPING",
     connected: client === undefined || snapshot.connected,
@@ -98,6 +102,7 @@ export function useOwnChat(chatId: number | undefined, onStarted: (chatId: numbe
       else start.mutate({ content, references });
     },
     stop: () => client?.stop(),
+    decide: (id, option) => client?.decide(id, option),
     problem: start.error?.message ?? snapshot.problem,
   };
 }

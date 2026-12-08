@@ -39,7 +39,16 @@ import { extractUserFromToken, validateToken } from "../api/auth-api";
 import { getBackendConfig } from "../api/backend-api";
 import { createLogger } from "../logger";
 import { AgentState, type UserInfo } from "../types/agent";
-import type { ChatAccess, ChatAuthor, ChatCommand, ChatEvent, ChatInfo, ChatStep, Reference } from "../types/chat";
+import type {
+  AgentMode,
+  ChatAccess,
+  ChatAuthor,
+  ChatCommand,
+  ChatEvent,
+  ChatInfo,
+  ChatStep,
+  Reference,
+} from "../types/chat";
 import { catalogChatStore } from "./catalog-chat-store";
 import { ChatMovedOn, ChatStoreError, type ChatMessage, type ChatStoreFor, type StoredChat } from "./chat-store";
 
@@ -343,6 +352,7 @@ export class Chat {
   info({ accessLevel }: Pick<ChatMember, "accessLevel">): ChatInfo {
     const { id, workflowId, title, modelType, createdBy, createdAt } = this.kept;
     const { computingUnitId } = this.agent.getDelegateConfig() ?? {};
+    const asking = this.agent.getAsking();
     return {
       id,
       ...(workflowId !== undefined && { workflowId }),
@@ -353,6 +363,7 @@ export class Chat {
       state: this.turnOf ? AgentState.GENERATING : this.agent.getState(),
       ...(this.turnOf && { turnOf: this.turnOf }),
       ...(computingUnitId !== undefined && { computingUnitId }),
+      ...(asking && { asking }),
       accessLevel,
     };
   }
@@ -393,6 +404,15 @@ export class Chat {
       if ((await this.mayWrite(key, member)) && this.turnOf) this.agent.stop();
       return;
     }
+    if (command.type === "mode" || command.type === "decide") {
+      if (!(await this.mayWrite(key, member))) return;
+      if (command.type === "mode") {
+        if (command.mode === "manual" || command.mode === "auto") this.agent.setMode(command.mode);
+      } else if (!this.agent.decide(String(command.id), Number(command.option))) {
+        this.tell(key, { type: "error", message: "The agent is not waiting for that any more." });
+      }
+      return;
+    }
     if (command.type !== "prompt") {
       this.tell(key, {
         type: "error",
@@ -413,7 +433,8 @@ export class Chat {
       return;
     }
     const references = referencesOf(command.references, this.kept.workflowId);
-    await this.answer(key, member, content, references, command.warehouseId);
+    const mode = command.mode === "manual" ? "manual" : "auto";
+    await this.answer(key, member, content, references, command.warehouseId, mode);
   }
 
   /**
@@ -455,7 +476,8 @@ export class Chat {
     member: ChatMember,
     content: string,
     references: Reference[],
-    warehouseId: unknown
+    warehouseId: unknown,
+    mode: AgentMode
   ): Promise<void> {
     this.taken = authorOf(member.user);
     /** The step everyone was told last, by the messages it added to the chat. */
@@ -481,14 +503,17 @@ export class Chat {
         // A step may have chosen where the agent executes: everyone's page then follows.
         if (this.agent.getDelegateConfig()?.computingUnitId !== this.told.computingUnitId) this.tellChat();
       });
+      // What the agent waits on the person for is part of the chat as everyone is told it.
+      this.agent.setAskingCallback(() => this.tellChat());
       this.tellChat();
-      await this.agent.sendMessage(content, "chat", { token: member.token, author: member.user, references });
+      await this.agent.sendMessage(content, "chat", { token: member.token, author: member.user, references, mode });
     } catch (error) {
       log.error({ chatId: this.id, err: error }, "a turn failed");
       movedOn = error instanceof ConversationMovedOn;
       this.broadcast({ type: "error", message: saidBy(error) });
     } finally {
       this.agent.setStepCallback(null);
+      this.agent.setAskingCallback(null);
       await naming;
       const answered = this.turnOf !== undefined;
       this.turnOf = this.taken = undefined;

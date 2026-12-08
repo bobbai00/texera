@@ -38,9 +38,10 @@ test("user opens a workflow again later, and finds their last execution with its
   await (await editor.select("Text Input")).getByLabel("Text *").fill("ada\ngrace");
   await editor.saved();
   await editor.execute();
+  await editor.openResult("Text Input", "2 rows");
   await expect(editor.resultCell("ada")).toBeVisible();
   // While its unit holds the execution, the unit's word is what is shown.
-  const fromTheRecord = editor.execution.getByText(/Your last execution/);
+  const fromTheRecord = editor.result.getByText(/Your last execution/);
   await expect(fromTheRecord).toBeHidden();
 
   // Leaving the page closes its socket on the workflow, and the unit lets go of the execution half a minute later.
@@ -49,15 +50,17 @@ test("user opens a workflow again later, and finds their last execution with its
   await editor.open(workflow);
 
   // The execution is shown as the services recorded it: how it ended, what its operator did, and what it kept.
-  await expect(fromTheRecord).toBeVisible({ timeout: 20_000 });
-  await expect(editor.executionState).toHaveText("Completed");
+  await expect(editor.executionState).toHaveText("Completed", { timeout: 20_000 });
   await expect(editor.operator("Text Input")).toContainText(/Completed2 rows/);
-  await expect(editor.resultChip("Text Input", "2 rows")).toBeVisible();
+  await editor.openResult("Text Input", "2 rows");
+  await expect(fromTheRecord).toBeVisible();
   await expect(editor.resultCell("ada")).toBeVisible();
   await expect(editor.resultCell("grace")).toBeVisible();
 
-  // The unit holds no execution, and executes the workflow again: what it then shows takes the record's place.
+  // The unit holds no execution, and executes the workflow again: what it then shows takes the record's place. A
+  // new execution has no results yet, so the result that was open closed.
   await editor.execute();
+  await editor.openResult("Text Input", "2 rows");
   await expect(fromTheRecord).toBeHidden();
   await expect(editor.resultCell("grace")).toBeVisible();
 });

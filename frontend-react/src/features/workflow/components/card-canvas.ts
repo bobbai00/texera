@@ -23,10 +23,11 @@ import type { WorkflowCanvasProps } from "./workflow-canvas";
 /**
  * What an operator's card and the chips around it know of the canvas they are on, the same for every card there: how
  * much the cards say, whether the canvas is only looked at, which card is open, whether its operator was just added,
- * what it holds, what the card's buttons do, whose datasets and models a chip looks up, and what showing a result is.
- * React Flow gives a node only its own data, so the canvas puts this where each of its cards and chips finds it.
+ * what it holds, what the card's buttons do, whose datasets and models a chip looks up, what the card of a result
+ * holds, whose result is open, and where its card is drawn. React Flow gives a node only its own data, so the canvas
+ * puts this where each of its cards and chips finds it.
  */
-export type CardCanvas = Pick<
+export interface CardCanvas extends Pick<
   WorkflowCanvasProps,
   | "density"
   | "readOnly"
@@ -38,8 +39,18 @@ export type CardCanvas = Pick<
   | "card"
   | "executeUpTo"
   | "reader"
-  | "onShowResult"
->;
+  | "result"
+> {
+  /** The operator whose result is open, in a card under its chip. One result is open at a time. */
+  openResult?: string;
+  /** Opens an operator's result, as a click on its chip does, or closes the one that is open. */
+  onOpenResult?: (operatorId: string | undefined) => void;
+  /**
+   * Where the card of the open result is drawn: a layer as large as the canvas, in front of it and of the panels that
+   * float over it, so that none of them covers what the user opened. A place on the canvas is the same place in it.
+   */
+  front?: HTMLElement | null;
+}
 
 export const CardCanvasContext = createContext<CardCanvas>({});
 

@@ -34,8 +34,8 @@ describe("the computing units page of the administration", () => {
 
     const list = await screen.findByRole("list", { name: "Computing units" });
     const [mine, theirs] = within(list).getAllByRole("listitem");
-    expect(spokenText(mine)).toMatch(/^Mine Running texera · .* End$/);
-    expect(spokenText(theirs)).toMatch(/^Theirs Pending reader · .* End$/);
+    expect(spokenText(mine)).toMatch(/^Mine Running texera Made .* End$/);
+    expect(spokenText(theirs)).toMatch(/^Theirs Pending reader Made .* End$/);
     await user.click(within(list).getByRole("button", { name: "End Theirs" }));
 
     await waitFor(() => expect(db.computingUnits.map(unit => unit.name)).toEqual(["Mine"]));
@@ -50,7 +50,7 @@ describe("the computing units page of the administration", () => {
 
     // A card has its button beside the name, where a row has it at its end.
     const card = within(screen.getByRole("list", { name: "Computing units" })).getByRole("listitem");
-    expect(spokenText(card)).toMatch(/^Theirs End Running reader · /);
+    expect(spokenText(card)).toMatch(/^Theirs End Running reader Made /);
     expect(within(card).getByRole("button", { name: "End Theirs" })).toBeInTheDocument();
   });
 });

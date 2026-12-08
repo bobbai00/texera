@@ -131,7 +131,7 @@ test("user makes a project and works in it: what they make, move into it or star
       theirs
         .getByRole("list", { name: "Workflows" })
         .getByRole("listitem")
-        .filter({ hasText: `Shared with you through the project ${name}` })
+        .filter({ hasText: `through the project ${name}` })
     ).toHaveCount(1);
     await theirs.goto(`projects/${made.project}`);
     await expect(theirs.getByRole("heading", { level: 1, name })).toBeVisible();

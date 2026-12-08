@@ -57,4 +57,9 @@ declare module "@tanstack/react-router" {
   interface Register {
     router: ReturnType<typeof createAppRouter>;
   }
+  /** What a route says of its page, for the shell that shows it. */
+  interface StaticDataRouteOption {
+    /** Whether the page takes the whole window beside the navigation and scrolls inside itself, as a chat does. */
+    fullPage?: boolean;
+  }
 }

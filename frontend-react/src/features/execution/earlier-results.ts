@@ -38,7 +38,7 @@ export const earlierResultsDelayMs = 700;
 const none: SavedResult[] = [];
 
 /**
- * The saved results as the canvas and the result panel show a result, by the operator of each: a table by the rows
+ * The saved results as the canvas shows a result, on a chip and in the card it opens, by the operator of each: a table by the rows
  * it is recorded to have, and a visualization once its page is read. One that the execution shown has a result of
  * is left out, as that result is the one shown, and so is a visualization whose page could not be read. So these
  * and the results of the execution shown never name the same operator.

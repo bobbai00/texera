@@ -84,12 +84,27 @@ const chipLines = () => [
 ];
 
 describe("an operator's card", () => {
-  it("says the operator's name, and its settings in one line", async () => {
+  it("says the operator's name, and its settings side by side", async () => {
     renderCanvas();
 
     expect(await card("CSV File Scan")).toHaveTextContent("penguins.csv · Limit 10");
     expect(await card("Filter")).toHaveTextContent("mass > 3600");
     expect(await card("Limit")).toHaveTextContent("Limit 5");
+  });
+
+  it("gives the name and the settings two lines each, and says what they cut whole to whoever points at them", async () => {
+    const long = "Keep the penguins that are heavier than the average of their species";
+    const named = { ...penguins.operators[0], customDisplayName: long };
+    renderCanvas({ content: workflowContent([named]) });
+
+    // jsdom lays nothing out: what it tells is that each is cut after its second line, not its first.
+    const name = within(await card(long)).getByText(long);
+    expect(name).toHaveClass("line-clamp-2");
+    expect(name).toHaveAttribute("title", long);
+    const settings = within(await card(long)).getByText("penguins.csv · Limit 10");
+    expect(settings).toHaveClass("line-clamp-2");
+    // Each setting on a line of its own, by its name.
+    expect(settings).toHaveAttribute("title", "File: penguins.csv\nLimit: 10");
   });
 
   it("goes by its type's name when it was given none, and says no settings its type does not describe", async () => {
@@ -169,7 +184,7 @@ const settingsOf = (element: HTMLElement) =>
     .map(term => [term.textContent, term.nextElementSibling?.textContent]);
 
 describe("how much a card says", () => {
-  it("says the settings in one line, and none by its name, unless every setting is shown", async () => {
+  it("says the settings side by side, and none by its name, unless every setting is shown", async () => {
     renderCanvas();
 
     expect(settingsOf(await card("CSV File Scan"))).toEqual([]);
@@ -184,7 +199,7 @@ describe("how much a card says", () => {
       ["Limit", "10"],
     ]);
     expect(settingsOf(await card("Filter"))).toEqual([["Predicates", "mass > 3600"]]);
-    // Under a name of its own, the card says its type, which its settings no longer do in one line.
+    // Under a name of its own, the card says its type, which its settings no longer do side by side.
     expect(await card("First five")).toHaveTextContent(/^First fiveLimitLimit5$/);
     expect(await card("Filter")).toHaveTextContent(/^FilterPredicates/);
   });
@@ -1120,9 +1135,15 @@ describe("the chips around the cards", () => {
     ]);
   });
 
-  it("puts each kept result under its card's right edge, joined to its output, and shows it when it is clicked", async () => {
-    const onShowResult = vi.fn();
-    const { user } = renderCanvas({ results, onShowResult });
+  /** What the card of a result holds, as the feature that executes the workflow would show it. */
+  const result = (operatorId: string) => <p>What {operatorId} kept</p>;
+  /** The card that the chip of an operator's result opened, if it is open. */
+  const resultOf = (name: string) => screen.queryByRole("region", { name: `Result of ${name}` });
+  /** The lines to the chips that are drawn in the color of an open result's card. */
+  const litLines = () => chipLines().filter(line => line.querySelector("path")?.style.stroke === "var(--primary)");
+
+  it("puts each kept result under its card's right edge, joined to its output, and opens it there when it is clicked", async () => {
+    const { user } = renderCanvas({ results, result });
 
     const limit = await screen.findByRole("button", { name: "Result of Limit: 2 rows" });
     // Limit stands at 600, and is drawn 60 high here: its result is under the right edge of a card, at 848.
@@ -1135,17 +1156,110 @@ describe("the chips around the cards", () => {
       "translate(490px, 82px)"
     );
     expect(chipLines()).toHaveLength(3);
+    expect(limit).toHaveAttribute("aria-expanded", "false");
+    expect(litLines()).toHaveLength(0);
 
     await user.click(limit);
-    expect(onShowResult).toHaveBeenCalledExactlyOnceWith("limit");
+
+    // A card of its own, which says whose result it is and how much it holds, takes the keyboard, and holds what the
+    // feature that executes the workflow shows of the result.
+    const opened = resultOf("Limit")!;
+    expect(opened).toHaveTextContent("What limit kept");
+    expect(within(opened).getByRole("heading", { name: "Result of Limit" })).toBeVisible();
+    expect(within(opened).getByText("2 rows")).toBeVisible();
+    expect(opened).toHaveFocus();
+    // The chip says that its result is open, and the line from the operator's output to it is in the card's color.
+    expect(limit).toHaveAttribute("aria-expanded", "true");
+    expect(limit).toHaveAccessibleDescription("Hide the result of Limit");
+    expect(litLines()).toHaveLength(1);
+  });
+
+  it("opens one result at a time, and closes it by its chip, its card's button, Escape in either, or a click on the empty canvas", async () => {
+    const { user } = renderCanvas({ results, result });
+    const limit = await screen.findByRole("button", { name: "Result of Limit: 2 rows" });
+    const filter = screen.getByRole("button", { name: "Result of Filter: Visualization" });
+
+    // Another result opens in place of the one that was open.
+    await user.click(limit);
+    await user.click(filter);
+    expect(resultOf("Limit")).not.toBeInTheDocument();
+    expect(resultOf("Filter")).toHaveTextContent("What filter kept");
+
+    // The card's button closes it, and gives the keyboard back to its chip.
+    await user.click(within(resultOf("Filter")!).getByRole("button", { name: "Close the result" }));
+    expect(resultOf("Filter")).not.toBeInTheDocument();
+    expect(filter).toHaveFocus();
+    expect(litLines()).toHaveLength(0);
+
+    // Escape in the card does too, and Escape on the chip.
+    await user.click(limit);
+    expect(resultOf("Limit")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(resultOf("Limit")).not.toBeInTheDocument();
+    expect(limit).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(resultOf("Limit")).toBeInTheDocument();
+    limit.focus();
+    await user.keyboard("{Escape}");
+    expect(resultOf("Limit")).not.toBeInTheDocument();
+
+    // A click on its chip closes a result that is open.
+    await user.click(limit);
+    await user.click(limit);
+    expect(resultOf("Limit")).not.toBeInTheDocument();
+
+    // And so does a click on the empty canvas.
+    await user.click(limit);
+    fireEvent.click(screen.getByLabelText("Workflow canvas").querySelector<HTMLElement>(".react-flow__pane")!);
+    await waitFor(() => expect(resultOf("Limit")).not.toBeInTheDocument());
+  });
+
+  it("closes a result that the execution shown no longer has, and leaves it closed when it has one again", async () => {
+    const { user, redraw } = renderCanvas({ results, result });
+    await user.click(await screen.findByRole("button", { name: "Result of Limit: 2 rows" }));
+    expect(resultOf("Limit")).toBeInTheDocument();
+
+    // As when another execution starts.
+    redraw({ results: {} });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Result of Limit/ })).not.toBeInTheDocument());
+    expect(resultOf("Limit")).not.toBeInTheDocument();
+
+    redraw({ results });
+    expect(await screen.findByRole("button", { name: "Result of Limit: 2 rows" })).toHaveAttribute(
+      "aria-expanded",
+      "false"
+    );
+    expect(resultOf("Limit")).not.toBeInTheDocument();
+  });
+
+  it("keeps what is pressed in a result's card its own, as in what any chip opens", async () => {
+    const [onSelect, onRemove, around] = [vi.fn(), vi.fn(), vi.fn()];
+    const { user } = renderCanvas({ results, result, shown: ["filter"], onSelect, onRemove }, { onKeyDown: around });
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ operators: ["filter"] })));
+    onSelect.mockClear();
+    await user.click(await screen.findByRole("button", { name: "Result of Limit: 2 rows" }));
+    expect(resultOf("Limit")).toHaveFocus();
+    around.mockClear();
+
+    await user.keyboard("{Delete}{Backspace}{Control>}a{/Control}");
+
+    // The Filter is still there, and still the only one selected.
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(passedOf(around)).toEqual([]);
+  });
+
+  it("opens no result where nothing says what its card holds", async () => {
+    renderCanvas({ results });
+
+    expect(await screen.findByRole("button", { name: "Result of Limit: 2 rows" })).toBeDisabled();
   });
 
   it("draws a result an earlier execution kept as the same chip, quieter, and says that it is an earlier one's", async () => {
-    const onShowResult = vi.fn();
     const endedAt = Date.UTC(2026, 10, 18, 10, 0, 12);
     const { user } = renderCanvas({
       results: { ...results, limit: { ...results.limit, earlier: { executionId: 4, endedAt } } },
-      onShowResult,
+      result,
     });
 
     const earlier = await screen.findByRole("button", { name: "Earlier result of Limit: 2 rows" });
@@ -1161,8 +1275,9 @@ describe("the chips around the cards", () => {
     expect(own).toHaveClass("border-primary");
     expect(own).not.toHaveClass("border-dashed");
 
+    // It opens as any result does, in a card that says it is an earlier one's.
     await user.click(earlier);
-    expect(onShowResult).toHaveBeenCalledExactlyOnceWith("limit");
+    expect(screen.getByRole("region", { name: "Earlier result of Limit" })).toHaveTextContent("What limit kept");
   });
 
   it("draws each chip's line under its own card, open or closed, so that the card covers what of it crosses the card", async () => {
@@ -1266,7 +1381,7 @@ describe("the chips around the cards", () => {
     "selects every operator with Ctrl+A on the chip %s, and leaves Ctrl+D to the editor, as a card's buttons do",
     async name => {
       const [onSelect, around] = [vi.fn(), vi.fn()];
-      const { user } = renderCanvas({ results, onShowResult: vi.fn(), onSelect }, { onKeyDown: around });
+      const { user } = renderCanvas({ results, result, onSelect }, { onKeyDown: around });
 
       (await screen.findByRole("button", { name })).focus();
       await user.keyboard("{Control>}a{/Control}{Control>}d{/Control}");
@@ -1448,18 +1563,18 @@ describe("the chips around the cards", () => {
           content={workflowContent([penguins.operators[2]])}
           schemas={schemas}
           results={{ limit: { kind: "table", totalRows: 2, revision: 1 } }}
-          onShowResult={vi.fn()}
+          result={result}
         />
       </AreaContext>
     );
     const { user, rerender, router } = renderWithProviders(canvas(0));
-    const result = await screen.findByRole("button", { name: "Result of Limit: 2 rows" });
+    const chip = await screen.findByRole("button", { name: "Result of Limit: 2 rows" });
     await fit(user);
     // The result stands from 204 to 240 down the canvas.
     await waitFor(() => expect(viewportOf()).toBe("translate(476px, 118px) scale(1)"));
 
-    result.focus();
-    // The execution's panel opens over the bottom 150, as when the result is shown.
+    chip.focus();
+    // A panel is docked over the bottom 150, as when what an execution printed is shown.
     rerender(<RouterContextProvider router={router}>{canvas(150)}</RouterContextProvider>);
 
     // Up until the result ends the slide's gap above the panel, at 118: 122 further.

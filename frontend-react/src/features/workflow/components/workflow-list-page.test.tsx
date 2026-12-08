@@ -109,7 +109,7 @@ describe("the workflows page", () => {
     const list = await screen.findByRole("list", { name: "Workflows" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     expect(within(list).getByRole("link", { name: "Neuron count" })).toHaveAttribute("href", `/workflows/${wid}`);
-    expect(list).toHaveTextContent("Shared with you through the chat How many neurons are there?");
+    expect(list).toHaveTextContent("Shared by texera through the chat How many neurons are there?");
     expect(within(list).getByRole("link", { name: "How many neurons are there?" })).toHaveAttribute(
       "href",
       `/?chat=${chat.id}`

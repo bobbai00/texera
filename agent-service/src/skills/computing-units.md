@@ -18,7 +18,7 @@
 -->
 ---
 name: computing-units
-description: Choose where a workflow is executed - listing the person's computing units, choosing the one that is Running, when to ask the person and what to offer, and making a new unit in a size.
+description: Choose where a workflow is executed - listing the person's computing units, recommending one that is Running, and making a new unit in a size.
 requires: list_computing_units
 ---
 
@@ -28,10 +28,11 @@ A workflow is executed on a computing unit. A tool that executes says so when no
 
 ## Choosing
 
+- Choose where to execute before your first batch of operators: a batch is executed as soon as it is written.
 - Call `list_computing_units`. It lists the units the person may execute on, each with its status, marks the one chosen now, and says whether a new unit comes in sizes.
-- With exactly one Running unit, choose it with `use_computing_unit` and go on.
-- With several, or when a new one could be made in a size, ask the person where to execute with `ask_user`: offer each Running unit by its name and, where units come in sizes, a new Small, Medium or Large one. Then do as they pick: `use_computing_unit` for an existing unit, `create_computing_unit` for a new one.
-- With none, make one with `create_computing_unit` where it comes in no sizes. Where it does, ask which size.
+- Choose the Running unit you recommend with `use_computing_unit`: the one this chat executes on already, else the smallest that does the work.
+- With none Running, make one with `create_computing_unit`. Where units come in sizes, make a Small one, unless the work needs more or the person asked for more.
+- Do not ask the person which unit with `ask_user`. Where they approve what you do, they are shown your choice beside their other units and the sizes of a new one, and may pick another. The tool's answer names the unit that executes: go by it.
 
 ## What to know
 

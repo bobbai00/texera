@@ -25,8 +25,10 @@ import { useWorkingProject } from "@/components/resource/working-project";
 import { StartChat } from "@/features/agent/components/start-chat";
 
 // Where the app opens: a chat with the agent. A chat that was started is named in the address by its id, ?chat=57, so
-// that it is there again after a reload, and from the list of chats in the navigation.
+// that it is there again after a reload, and from the list of chats in the navigation. The chat has the window's
+// height and scrolls inside itself, so its box stays in view however long the chat grows.
 export const Route = createFileRoute("/_signed-in/_dashboard/")({
+  staticData: { fullPage: true },
   validateSearch: (search: Record<string, unknown>): { chat?: number } => {
     const chat = Number(search.chat);
     // Anything else an address says of a chat names none: said outright, since what is left unsaid stays as it came.

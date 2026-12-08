@@ -70,7 +70,7 @@ describe("the pages anyone may open", () => {
     // None says that it is public: the list holds nothing else.
     await waitFor(async () =>
       expect(await rows("Workflows")).toEqual([
-        "Penguin masses 1 likes 1 copies Heavy penguins by species reader · Nov 12, 2026",
+        "Penguin masses 1 likes 1 copies Heavy penguins by species Shared by reader Made Nov 12, 2026",
       ])
     );
     expect(screen.getByRole("link", { name: "Penguin masses" })).toHaveAttribute("href", `/workflows/${liked.wid}`);
@@ -90,14 +90,14 @@ describe("the pages anyone may open", () => {
     expect(await rows("Datasets")).toHaveLength(2);
     await datasets.user.type(screen.getByRole("searchbox", { name: "Search datasets" }), "antarctic");
     await waitFor(async () =>
-      expect(await rows("Datasets")).toEqual(["Penguins Antarctic birds texera · Nov 12, 2026"])
+      expect(await rows("Datasets")).toEqual(["Penguins Antarctic birds Shared by texera Made Nov 12, 2026"])
     );
     await datasets.user.click(screen.getByRole("radio", { name: "Cards" }));
-    expect(await rows("Datasets")).toEqual(["Penguins Antarctic birds texera · Nov 12, 2026"]);
+    expect(await rows("Datasets")).toEqual(["Penguins Antarctic birds Shared by texera Made Nov 12, 2026"]);
     datasets.unmount();
 
     renderApp("/models");
-    expect(await rows("Models")).toEqual(["Classifier texera · Nov 12, 2026"]);
+    expect(await rows("Models")).toEqual(["Classifier Shared by texera Made Nov 12, 2026"]);
   });
 
   it("say so when nothing of the kind is public yet", async () => {
@@ -125,7 +125,7 @@ describe("the pages anyone may open", () => {
     addDataset(db, { name: "Patients" });
     addDataset(db, { name: "Census", ownerUid: reader.uid, isPublic: true, creationTime: nov11 });
     const { user, router } = renderApp("/datasets");
-    expect(await rows("Datasets")).toEqual(["Census reader@example.com · Nov 11, 2026"]);
+    expect(await rows("Datasets")).toEqual(["Census Shared by reader@example.com Made Nov 11, 2026"]);
 
     await user.click(screen.getByRole("link", { name: "Sign in" }));
     await signIn(user, admin);
@@ -133,8 +133,8 @@ describe("the pages anyone may open", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/datasets"));
     await waitFor(async () =>
       expect(await rows("Datasets")).toEqual([
-        "Patients Private texera · Nov 12, 2026",
-        "Census Public reader@example.com · Nov 11, 2026",
+        "Patients Private Yours Made Nov 12, 2026",
+        "Census Public Shared by reader@example.com Made Nov 11, 2026",
       ])
     );
     expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
@@ -151,7 +151,7 @@ describe("the pages anyone may open", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
 
     expect(await screen.findByRole("link", { name: "Sign in" })).toBeInTheDocument();
-    await waitFor(async () => expect(await rows("Datasets")).toEqual(["Census texera · Nov 12, 2026"]));
+    await waitFor(async () => expect(await rows("Datasets")).toEqual(["Census Shared by texera Made Nov 12, 2026"]));
     expect(screen.queryByRole("button", { name: /^More actions/ })).not.toBeInTheDocument();
     expect(localStorage.getItem("access_token")).toBeNull();
   });
@@ -162,7 +162,7 @@ describe("the pages anyone may open", () => {
 
     renderApp("/datasets", { session: sessionFor(newcomer) });
 
-    expect(await rows("Datasets")).toEqual(["Census reader@example.com · Nov 12, 2026"]);
+    expect(await rows("Datasets")).toEqual(["Census Shared by reader@example.com Made Nov 12, 2026"]);
     expect(screen.getByRole("button", { name: "Account" })).toHaveTextContent(newcomer.name);
     expect(screen.queryByRole("button", { name: "New dataset" })).not.toBeInTheDocument();
     expect(navigationLinks().map(([label]) => label)).toEqual(["Workflows", "Datasets", "Models"]);
@@ -198,8 +198,8 @@ describe("the pages anyone may open", () => {
     renderApp("/datasets", { session: sessionFor(admin) });
 
     expect(await rows("Datasets")).toEqual([
-      "Patients Private texera · Nov 12, 2026",
-      "Census Public reader@example.com · Nov 11, 2026",
+      "Patients Private Yours Made Nov 12, 2026",
+      "Census Public Shared by reader@example.com Made Nov 11, 2026",
     ]);
   });
 });

@@ -157,7 +157,7 @@ describe("the skills that ship with the service", () => {
     expect(of("r-udf")).toContain("coro::generator(function(tuple, port) {");
     expect(of("r-udf")).toContain("function(table, port) {");
     expect(of("using-models")).toContain('joblib.load(io.BytesIO(table["model"].iloc[0]))');
-    expect(of("computing-units")).toContain("With exactly one Running unit, choose it with `use_computing_unit`");
+    expect(of("computing-units")).toContain("Choose the Running unit you recommend with `use_computing_unit`");
     expect(of("exploring-resources")).toContain("/dataset/<owner email>/<dataset name>/<version name>/<file>");
     expect(of("texera-workflows")).toContain("### Operator `<operator_id>` (<operator_type>)");
   });

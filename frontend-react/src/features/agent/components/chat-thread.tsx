@@ -37,6 +37,7 @@ import { useFollowEnd } from "@/components/use-follow-end";
 import { UserAvatar } from "@/components/user-avatar";
 import { formatDuration, formatTimeOfDay } from "@/lib/format";
 import {
+  type Approval,
   linkedResource,
   type OperatorReference,
   type Reference,
@@ -62,6 +63,10 @@ export interface ChatThreadProps {
   onPick?: (resource: ResourceReference, picked: boolean) => void;
   /** Answers the question the agent's last answer ended on. Without it, as while the agent works, none is taken. */
   onAnswer?: (choice: string) => void;
+  /** What the agent waits on a person for before it goes on with the answer under way, in manual mode. */
+  asking?: Approval;
+  /** Takes the person's pick of it, by its place among the options. Without it, as for someone who only reads, none is. */
+  onDecide?: (option: number) => void;
   /** Selects an operator a message is about on the canvas. Without it, as where there is no canvas, none is. */
   onShowOperator?: (operator: OperatorReference) => void;
   /**
@@ -77,6 +82,8 @@ export interface ChatThreadProps {
 
 /** How the parts of a chat are drawn where it is: their size of text, and the room around and between them. */
 interface ThreadLook {
+  /** The room the list keeps for its scrollbar, so that nothing moves when the bar comes. */
+  list: string;
   /** The list of turns: the room around it, and from one turn to the next. */
   turns: string;
   /** The room between a message and the answer to it. */
@@ -103,7 +110,9 @@ interface ThreadLook {
 const looks: Record<ChatSize, ThreadLook> = {
   // On a page of its own, the chat is read as the page is: in the page's size of text, with room to match.
   page: {
-    turns: "space-y-6 px-3 py-5",
+    // At both edges: the column stays in the page's middle, in line with the box under it.
+    list: "[scrollbar-gutter:stable_both-edges]",
+    turns: "mx-auto w-full max-w-3xl space-y-6 px-4 py-6",
     turn: "space-y-4",
     message: "space-y-1.5 text-base",
     said: "space-y-2",
@@ -117,6 +126,7 @@ const looks: Record<ChatSize, ThreadLook> = {
   },
   // Beside the canvas there is less room, and everything is a step smaller.
   panel: {
+    list: "[scrollbar-gutter:stable]",
     turns: "space-y-5 p-3",
     turn: "space-y-3",
     message: "space-y-1 text-sm",
@@ -134,9 +144,10 @@ const looks: Record<ChatSize, ThreadLook> = {
 /**
  * A chat, turn by turn: each person's message, with the operator it is about, then what the agent did, a line each
  * that opens to what the tool answered, its answer, with a card wherever it links to a resource, and the question it
- * ended on, if it ended on one. While the agent works on an answer, a line under it says what it is at. The chat
- * stays on its end as it grows while the reader is there (useFollowEnd): once they scroll up, a line under the chat
- * says there is more below, and takes them back.
+ * ended on, if it ended on one. While the agent works on an answer, a line under it says what it is at, or a card
+ * what it waits on the person for before it makes or changes something. Only the chat scrolls, and it stays on its end
+ * as it grows while the reader is there (useFollowEnd): once they scroll up, it stays where they read, and a round
+ * button over its end takes them back to the latest.
  */
 export function ChatThread({
   turns,
@@ -146,6 +157,8 @@ export function ChatThread({
   picked,
   onPick,
   onAnswer,
+  asking,
+  onDecide,
   onShowOperator,
   replayed,
   onReplay,
@@ -161,12 +174,14 @@ export function ChatThread({
   }, [turns.length, toEnd]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={list}
         role="log"
         aria-label="Chat with the agent"
-        className="min-h-0 flex-1 overflow-y-auto">
+        // What is placed out of the flow inside the list, as a label only a screen reader gets, is placed in the
+        // list and scrolls with it: placed by a box around the list, it would make that box longer than it is.
+        className={cn("relative min-h-0 flex-1 overflow-y-auto", look.list)}>
         <ol
           ref={content}
           className={look.turns}>
@@ -195,6 +210,9 @@ export function ChatThread({
                   onPick={onPick}
                   chosen={turn.question && chosenOf(turn.question, turns[index + 1])}
                   onAnswer={last ? onAnswer : undefined}
+                  // The agent waits in the answer it is at, which is the last.
+                  asking={last ? asking : undefined}
+                  onDecide={onDecide}
                   // A replay stands in the last answer it shows.
                   replayed={last ? replayed : undefined}
                   onReplay={onReplay}
@@ -206,19 +224,16 @@ export function ChatThread({
         </ol>
       </div>
       {behind && (
-        <button
+        <Button
           type="button"
-          className={cn(
-            "flex shrink-0 items-center justify-center gap-1 border-t py-1 text-muted-foreground hover:text-foreground",
-            look.small
-          )}
+          variant="outline"
+          size="icon"
+          aria-label="Latest"
+          title="Go to the latest"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-background shadow-md"
           onClick={toEnd}>
-          <ArrowDownIcon
-            aria-hidden
-            className="size-3.5"
-          />
-          Latest
-        </button>
+          <ArrowDownIcon />
+        </Button>
       )}
     </div>
   );
@@ -285,6 +300,8 @@ function Answer({
   onPick,
   chosen,
   onAnswer,
+  asking,
+  onDecide,
   replayed,
   onReplay,
   look,
@@ -296,6 +313,8 @@ function Answer({
   onPick?: (resource: ResourceReference, picked: boolean) => void;
   chosen?: string;
   onAnswer?: (choice: string) => void;
+  asking?: Approval;
+  onDecide?: (option: number) => void;
   replayed?: string;
   onReplay?: (turnId: string) => void;
   look: ThreadLook;
@@ -349,7 +368,15 @@ function Answer({
             look={look}
           />
         )}
-        {working && (
+        {working && asking && (
+          <ApprovalCard
+            asking={asking}
+            onDecide={onDecide}
+            look={look}
+          />
+        )}
+        {/* While the agent waits on the person, it is at nothing. */}
+        {working && !asking && (
           <WorkingLine
             activity={turn.activities.findLast(activity => activity.state === "running")}
             since={turn.message?.timestamp}
@@ -716,6 +743,58 @@ function QuestionCard({
               disabled={!onAnswer}
               className={cn("h-auto w-full flex-col items-start gap-0 py-1.5 text-left whitespace-normal", look.choice)}
               onClick={() => onAnswer?.(option.label)}>
+              <span>{option.label}</span>
+              {option.description && (
+                <span className={cn("font-normal opacity-80", look.small)}>{option.description}</span>
+              )}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * What the agent waits on the person for before it makes or changes something, in manual mode: what it is about to do,
+ * a line each, and the choices. The first choice is what the agent would do itself, and is drawn as the one to take.
+ * Choices that say more of themselves, as the units to execute on, stand one under the other; plain ones side by side.
+ */
+function ApprovalCard({
+  asking,
+  onDecide,
+  look,
+}: {
+  asking: Approval;
+  onDecide?: (option: number) => void;
+  look: ThreadLook;
+}) {
+  const described = asking.options.some(option => option.description);
+  return (
+    <div
+      role="group"
+      aria-label="The agent asks before it goes on"
+      className={cn("rounded-lg border border-primary/40 bg-muted/40", look.question)}>
+      <p className="font-medium">{asking.question}</p>
+      {asking.details && asking.details.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
+          {asking.details.map((line, index) => (
+            <li key={index}>{line}</li>
+          ))}
+        </ul>
+      )}
+      <ul className={described ? "space-y-1.5" : "flex flex-wrap gap-2"}>
+        {asking.options.map((option, index) => (
+          <li key={option.label}>
+            <Button
+              variant={index === 0 ? "default" : "outline"}
+              size="sm"
+              disabled={!onDecide}
+              className={cn(
+                described && "h-auto w-full flex-col items-start gap-0 py-1.5 text-left whitespace-normal",
+                look.choice
+              )}
+              onClick={() => onDecide?.(index)}>
               <span>{option.label}</span>
               {option.description && (
                 <span className={cn("font-normal opacity-80", look.small)}>{option.description}</span>

@@ -45,7 +45,7 @@ import type { Mark } from "@/lib/workflow/diff";
 import type { Operator, PortDescription } from "@/lib/workflow/model";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
-import { settingLines, summaryLine } from "@/lib/workflow/summary";
+import { settingLines, settingsText, summaryOf } from "@/lib/workflow/summary";
 import { ownEvents } from "../keys";
 import { operatorImage } from "../operator-images";
 import { editingNotice, editingParts, presenceClassNames } from "../presence";
@@ -135,14 +135,16 @@ const firstPort = 7.5;
 const portStep = 5.5;
 
 /**
- * An operator on the canvas: a card with its picture, its name, and its settings in one line under it, or, as the
- * viewer chooses, every setting on a line of its own; under that, how it did in the execution shown. Its ports are on
- * its sides, beside its name. Opened, the card holds the operator's settings to edit, and is wider. Closed, it is as
- * wide as the layout counts it (canvas-geometry.ts); a workflow laid out for the Angular app's tiles, which stand
- * closer, may need arranging for its cards to have their room. Its top edge says who else has it selected, and who
- * is editing it in their card, each in their color; while someone else edits it, its edge is in their color too. The
- * lines from the chips of the datasets and models it reads end on its top edge, and those to the chips of its results
- * start at its outputs.
+ * An operator on the canvas: a card with its picture and its name, and under them its settings side by side, or, as
+ * the viewer chooses, every setting on a line of its own; under that, how it did in the execution shown. The name and
+ * the settings side by side each take as many as two lines: what is more is cut, and said whole to whoever points at
+ * it. Its ports are on its sides, beside its name, and its buttons on its top edge, at its right end, where they
+ * cover nothing it says and move nothing when they come. Opened, the card holds the operator's settings to edit, and
+ * is wider. Closed, it is as wide as the layout counts it (canvas-geometry.ts); a workflow laid out for the Angular
+ * app's tiles, which stand closer, may need arranging for its cards to have their room. Its top edge also says who
+ * else has it selected, and who is editing it in their card, each in their color, left of its buttons; while someone
+ * else edits it, its edge is in their color too. The lines from the chips of the datasets and models it reads end on
+ * its top edge, and those to the chips of its results start at its outputs.
  */
 export function OperatorNode({ id, data, selected }: NodeProps<OperatorNodeType>) {
   const { operator, name, typeName, schema, problem, progress, selectedBy = [], heldBy, mark } = data;
@@ -154,10 +156,10 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorNodeType>
   const upTo = canvas.executeUpTo?.(id);
   // An operator whose type the backend does not offer says nothing of its settings: nothing says what they are.
   const lines = schema ? settingLines(operator, schema) : [];
-  // The type is said under the name only where the name does not say it: in place of the settings in one line, when
-  // every setting has a line of its own, and in the open card.
+  // The type is said under the name only where the name does not say it, and the settings are not side by side
+  // under it: when every setting has a line of its own, and in the open card.
   const typeShown = name !== typeName;
-  const under = detailed ? (typeShown ? typeName : "") : summaryLine(lines);
+  const summary = detailed ? "" : summaryOf(lines);
   const ports = Math.max(operator.inputPorts.length, operator.outputPorts.length);
 
   return (
@@ -178,11 +180,12 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorNodeType>
       )}
       // As tall as its ports need, one under the other.
       style={ports > 1 ? { minHeight: `calc(var(--spacing) * ${2 * firstPort + portStep * (ports - 1)})` } : undefined}>
-      {/* One line on the top edge, which the names share: they lie beside each other, never over each other or over
-          the card's name. Who has it selected is on the left, more of them in lines above, and who is editing it on
-          the right, where a long name is cut short, never what they do. */}
+      {/* One line on the top edge, which the names share: they lie beside each other, never over each other, over the
+          card's name or over its buttons, whose room at the right end they leave. Who has it selected is on the left,
+          more of them in lines above, and who is editing it on the right, where a long name is cut short, never what
+          they do. */}
       {(selecting.length > 0 || heldBy) && (
-        <div className="absolute inset-x-3 bottom-full -mb-1.5 flex items-end gap-1">
+        <div className="absolute right-22 bottom-full left-3 -mb-1.5 flex items-end gap-1">
           {selecting.length > 0 && (
             <ul
               aria-label="Selected by"
@@ -243,6 +246,13 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorNodeType>
         />
       ) : (
         <>
+          <Actions
+            operator={operator}
+            name={name}
+            open={false}
+            upTo={upTo}
+            heldBy={heldBy}
+          />
           <div className="flex items-center gap-2.5 px-3 py-2.5">
             {/* An operator left out of executions is faded, and says so in words, which stay to be read. */}
             <div className={cn("flex min-w-0 flex-1 items-center gap-2.5", operator.isDisabled && "opacity-50")}>
@@ -252,16 +262,17 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorNodeType>
               />
               <div className="min-w-0 flex-1">
                 <p
-                  className="truncate text-sm font-medium"
+                  className="line-clamp-2 text-sm font-medium wrap-anywhere"
                   title={name}>
                   {name}
                 </p>
-                {under && (
+                {/* The type is said under the name only where every setting has a line of its own. */}
+                {detailed && typeShown && (
                   <p
                     id={cardPartId(id, "summary")}
                     className="truncate text-xs text-muted-foreground"
-                    title={under}>
-                    {under}
+                    title={typeName}>
+                    {typeName}
                   </p>
                 )}
               </div>
@@ -274,14 +285,19 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorNodeType>
                 Left out
               </span>
             )}
-            <Actions
-              operator={operator}
-              name={name}
-              open={false}
-              upTo={upTo}
-              heldBy={heldBy}
-            />
           </div>
+          {/* The settings side by side, as wide as the card: more of them fit than beside the picture. */}
+          {summary && (
+            <p
+              id={cardPartId(id, "summary")}
+              className={cn(
+                "-mt-1 line-clamp-2 px-3 pb-2.5 text-xs wrap-anywhere text-muted-foreground",
+                operator.isDisabled && "opacity-50"
+              )}
+              title={settingsText(lines)}>
+              {summary}
+            </p>
+          )}
           {detailed && lines.length > 0 && (
             <dl
               id={cardPartId(id, "settings")}
@@ -497,17 +513,22 @@ function OpenCard({
 }
 
 /**
- * Shows a button only while its card is pointed at, selected or has the keyboard, or something in it has: until then
- * it takes no room, is not seen and takes no press, and it comes and goes at once. It is drawn all the same, so that
- * it takes the keyboard: a browser gives the keyboard to the button after a card only if the button can take it once
- * the card has let go of it, when nothing on the card has the keyboard, and else to nothing.
+ * Seen, and pressed, only while its card is pointed at, selected or has the keyboard, or something in it has: until
+ * then it is not seen and takes no press, and it comes and goes at once. It is drawn all the same, so that it takes
+ * the keyboard: a browser gives the keyboard to the button after a card only if the button can take it once the card
+ * has let go of it, when nothing on the card has the keyboard, and else to nothing.
  */
+const seenOnDemand = cn(
+  "pointer-events-none opacity-0 transition-none",
+  "group-hover:pointer-events-auto group-hover:opacity-100",
+  "group-focus-within/node:pointer-events-auto group-focus-within/node:opacity-100",
+  "group-data-[selected=true]:pointer-events-auto group-data-[selected=true]:opacity-100"
+);
+
+/** Shows a button only on demand (`seenOnDemand`): until then it takes no room either. */
 const onDemand = cn(
-  "pointer-events-none absolute opacity-0 transition-none",
-  "group-hover:pointer-events-auto group-hover:static group-hover:opacity-100",
-  "group-focus-within/node:pointer-events-auto group-focus-within/node:static group-focus-within/node:opacity-100",
-  "group-data-[selected=true]:pointer-events-auto group-data-[selected=true]:static",
-  "group-data-[selected=true]:opacity-100"
+  "absolute group-focus-within/node:static group-hover:static group-data-[selected=true]:static",
+  seenOnDemand
 );
 
 /**
@@ -528,8 +549,10 @@ const waitingLook = "aria-disabled:[&_svg]:opacity-50";
 /**
  * The operator's own buttons: executing the workflow up to it, its eye, which keeps its result after each execution,
  * and, on a closed card, opening it. The eye stays in sight while it is on, and all of them on an open card; the
- * others show on demand. While someone else edits the operator, the eye waits for them, for whoever looks, and says
- * so, and opening opens the card only to read: a hold stops changing, never reading. Executing changes nothing in the
+ * others show on demand. On a closed card they stand on its top edge, at its right end, on a ground of their own,
+ * which is there while one of them is seen: the card's name has the whole of its lines, and nothing on the card moves
+ * when they come. While someone else edits the operator, the eye waits for them, for whoever looks, and says so, and
+ * opening opens the card only to read: a hold stops changing, never reading. Executing changes nothing in the
  * workflow, and stays. In a card open only to read, the eye changes nothing either.
  */
 function Actions({
@@ -561,31 +584,38 @@ function Actions({
     `Keep the result of ${name}`,
     `${toRead ? "View" : "Edit"} ${name}`,
   ];
+  // On the card's edge they are smaller than in the head of an open card, and their icons a little.
+  const size = open ? "icon-sm" : "icon-xs";
+  const icon = open ? undefined : "size-3.5";
   return (
     // A press on a button is the button's: it neither drags the card nor pans the canvas, and a double click on it
     // opens no card.
     <div
-      className="nodrag nopan flex shrink-0 items-center"
+      className={cn(
+        "nodrag nopan flex shrink-0 items-center",
+        !open && "absolute -top-3.5 right-2 z-10 rounded-md border bg-card shadow-xs",
+        !open && !keeps && seenOnDemand
+      )}
       onDoubleClick={ownEvents.onDoubleClick}>
       {upTo && (
         <Shown always={open}>
           <Button
             variant="ghost"
-            size="icon-sm"
+            size={size}
             aria-label={execute}
             title={upTo.problem ?? execute}
             // One that cannot be used now stays where the keyboard goes, and says why to whoever comes to it.
             aria-disabled={upTo.problem !== undefined}
             className={waitingLook}
             onClick={upTo.start}>
-            <PlayIcon />
+            <PlayIcon className={icon} />
           </Button>
         </Shown>
       )}
       <Shown always={open || keeps}>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size={size}
           aria-label={keep}
           title={waiting ?? keep}
           aria-pressed={keeps}
@@ -593,18 +623,18 @@ function Actions({
           aria-disabled={waiting !== undefined}
           className={cn(keeps ? "text-primary" : "text-muted-foreground", waitingLook)}
           onClick={waiting ? undefined : () => onPatch?.(operator.operatorID, { viewResult: !keeps })}>
-          {keeps ? <EyeIcon /> : <EyeOffIcon />}
+          {keeps ? <EyeIcon className={icon} /> : <EyeOffIcon className={icon} />}
         </Button>
       </Shown>
       {onEdit && !open && (
         <Shown always={false}>
           <Button
             variant="ghost"
-            size="icon-sm"
+            size={size}
             aria-label={edit}
             title={waiting ?? edit}
             onClick={() => onEdit(operator.operatorID)}>
-            {toRead ? <Settings2Icon /> : <PencilIcon />}
+            {toRead ? <Settings2Icon className={icon} /> : <PencilIcon className={icon} />}
           </Button>
         </Shown>
       )}

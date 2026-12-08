@@ -22,8 +22,10 @@ import { ArrowUpIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon } from "lucide
 import { type FormEvent, type KeyboardEvent, type Ref, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { type Reference, referenceKey } from "../protocol";
+import { type AgentMode, type Reference, referenceKey } from "../protocol";
 import type { ChatSize } from "./chat-size";
+import { ModeChoice } from "./mode-choice";
+import { ModelChoice } from "./model-choice";
 import { OperatorChip, ResourceChip } from "./resource-card";
 
 export interface ChatComposerProps {
@@ -37,6 +39,13 @@ export interface ChatComposerProps {
   /** Whose message the agent is answering, to say so, when it is someone else's. */
   answering?: string;
   onStop: () => void;
+  /** Whether the agent asks before it makes or changes something, and what changes that: also while it answers. */
+  mode: AgentMode;
+  onMode: (mode: AgentMode) => void;
+  /** The models the deployment offers, the one the chat's agent thinks with, and what chooses it for a new chat. */
+  models: string[];
+  model: string | undefined;
+  onChooseModel?: (model: string) => void;
   /** Why nothing can be said now, such as a connection that is away. */
   blocked?: string;
   /**
@@ -57,14 +66,17 @@ export interface ChatComposerProps {
 /** How the box is drawn where the chat is: the room around it, its size of text, and that of what it says of itself. */
 const looks: Record<ChatSize, { form: string; box: string; small: string }> = {
   // On a page of its own, what is written is in the page's size of text, as the chat is.
-  page: { form: "space-y-2.5 px-3 py-4", box: "md:text-base", small: "text-sm" },
+  page: { form: "space-y-2 px-4 pt-2 pb-4", box: "md:text-base", small: "text-sm" },
   panel: { form: "space-y-2 p-3", box: "", small: "text-xs" },
 };
 
 /**
- * Where a message to the agent is written: sent with Enter, a new line with Shift and Enter. What is picked from the
- * agent's cards, a file that is brought, and the operator the message is about stand above the words and go with them.
- * While the agent answers, the button stops it. For someone who may only read the chat, the box is closed, and says so.
+ * Where a message to the agent is written: one box, with the words above and, along its lower edge, what goes with
+ * them. To the left a file to bring and the mode the agent works in, which the person may change while it answers; to
+ * the right the model, and the button that sends, or, while the agent answers, stops it. A message is sent with Enter,
+ * a new line with Shift and Enter. What is picked from the agent's cards, a file that is brought, and the operator the
+ * message is about stand above the words and go with them. For someone who may only read the chat, the box is closed,
+ * and says so under it.
  */
 export function ChatComposer({
   picked,
@@ -73,6 +85,11 @@ export function ChatComposer({
   working,
   answering,
   onStop,
+  mode,
+  onMode,
+  models,
+  model,
+  onChooseModel,
   blocked,
   closed,
   onAttach,
@@ -81,6 +98,7 @@ export function ChatComposer({
   size = "panel",
 }: ChatComposerProps) {
   const look = looks[size];
+  const roomy = size === "page";
   const [text, setText] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const content = text.trim();
@@ -103,69 +121,47 @@ export function ChatComposer({
 
   return (
     <form
-      className={cn("shrink-0 border-t", look.form)}
+      className={cn("shrink-0", look.form)}
       onSubmit={submit}>
-      {picked.length > 0 && (
-        <ul
-          aria-label="Picked to go with your message"
-          className="flex flex-wrap gap-1">
-          {picked.map(reference => (
-            <li
-              key={referenceKey(reference)}
-              className="max-w-full">
-              {reference.kind === "operator" ? (
-                <OperatorChip
-                  operator={reference}
-                  onRemove={() => onUnpick(reference)}
-                />
-              ) : (
-                <ResourceChip
-                  resource={reference}
-                  onRemove={() => onUnpick(reference)}
-                />
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {attaching !== undefined && (
-        <p
-          role="status"
-          className={cn("flex items-center gap-1.5 text-muted-foreground", look.small)}>
-          <LoaderCircleIcon
-            aria-hidden
-            className="size-3 animate-spin"
-          />
-          Bringing {attaching}…
-        </p>
-      )}
-      <div className="flex items-end gap-2">
-        {onAttach && (
-          <>
-            <input
-              ref={file}
-              type="file"
-              aria-label="File to attach"
-              className="sr-only"
-              tabIndex={-1}
-              onChange={event => {
-                const chosen = event.target.files?.[0];
-                if (chosen) onAttach(chosen);
-                // The same file can be chosen again, as after it was taken out of the message.
-                event.target.value = "";
-              }}
+      <div
+        className={cn(
+          "rounded-2xl border bg-background shadow-sm transition-shadow",
+          "focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30",
+          closed !== undefined && "bg-muted/50"
+        )}>
+        {picked.length > 0 && (
+          <ul
+            aria-label="Picked to go with your message"
+            className="flex flex-wrap gap-1 px-3 pt-3">
+            {picked.map(reference => (
+              <li
+                key={referenceKey(reference)}
+                className="max-w-full">
+                {reference.kind === "operator" ? (
+                  <OperatorChip
+                    operator={reference}
+                    onRemove={() => onUnpick(reference)}
+                  />
+                ) : (
+                  <ResourceChip
+                    resource={reference}
+                    onRemove={() => onUnpick(reference)}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {attaching !== undefined && (
+          <p
+            role="status"
+            className={cn("flex items-center gap-1.5 px-3.5 pt-3 text-muted-foreground", look.small)}>
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3 animate-spin"
             />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="Attach a file"
-              title="Attach a file: it becomes a dataset of yours that the agent can read"
-              disabled={attaching !== undefined || closed !== undefined}
-              onClick={() => file.current?.click()}>
-              <PaperclipIcon />
-            </Button>
-          </>
+            Bringing {attaching}…
+          </p>
         )}
         <Textarea
           ref={boxRef}
@@ -174,36 +170,88 @@ export function ChatComposer({
           rows={2}
           value={text}
           disabled={closed !== undefined}
-          className={cn("max-h-40 min-h-0 resize-none", look.box)}
+          // The box around it is the field: the words have no border of their own.
+          className={cn(
+            "max-h-48 min-h-0 resize-none rounded-none border-0 bg-transparent px-3.5 pt-3 pb-2 shadow-none",
+            "focus-visible:border-0 focus-visible:ring-0 disabled:bg-transparent",
+            "dark:bg-transparent dark:disabled:bg-transparent",
+            look.box
+          )}
           onChange={event => setText(event.target.value)}
           onKeyDown={handleKeyDown}
         />
-        {working ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label="Stop the agent"
-            title="Stop the agent"
-            disabled={closed !== undefined}
-            onClick={onStop}>
-            <SquareIcon />
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            size="icon"
-            aria-label="Send"
-            title="Send"
-            disabled={!canSay}>
-            <ArrowUpIcon />
-          </Button>
-        )}
+        <div className="flex items-center gap-1 px-2 pb-2">
+          {onAttach && (
+            <>
+              <input
+                ref={file}
+                type="file"
+                aria-label="File to attach"
+                className="sr-only"
+                tabIndex={-1}
+                onChange={event => {
+                  const chosen = event.target.files?.[0];
+                  if (chosen) onAttach(chosen);
+                  // The same file can be chosen again, as after it was taken out of the message.
+                  event.target.value = "";
+                }}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size={roomy ? "icon" : "icon-sm"}
+                aria-label="Attach a file"
+                title="Attach a file: it becomes a dataset of yours that the agent can read"
+                className="rounded-full text-muted-foreground"
+                disabled={attaching !== undefined || closed !== undefined}
+                onClick={() => file.current?.click()}>
+                <PaperclipIcon />
+              </Button>
+            </>
+          )}
+          {closed === undefined && (
+            <ModeChoice
+              mode={mode}
+              onMode={onMode}
+              roomy={roomy}
+            />
+          )}
+          <span className="flex-1" />
+          <ModelChoice
+            models={models}
+            model={model}
+            onChoose={closed === undefined ? onChooseModel : undefined}
+            roomy={roomy}
+          />
+          {working ? (
+            <Button
+              type="button"
+              variant="outline"
+              size={roomy ? "icon" : "icon-sm"}
+              aria-label="Stop the agent"
+              title="Stop the agent"
+              className="rounded-full"
+              disabled={closed !== undefined}
+              onClick={onStop}>
+              <SquareIcon />
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              size={roomy ? "icon" : "icon-sm"}
+              aria-label="Send"
+              title="Send"
+              className="rounded-full"
+              disabled={!canSay}>
+              <ArrowUpIcon />
+            </Button>
+          )}
+        </div>
       </div>
       {(closed ?? blocked ?? (working && answering)) && (
         <p
           role="status"
-          className={cn("text-muted-foreground", look.small)}>
+          className={cn("px-2 text-muted-foreground", look.small)}>
           {closed ?? blocked ?? `The agent is answering ${answering}.`}
         </p>
       )}

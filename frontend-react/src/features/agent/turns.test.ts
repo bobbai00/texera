@@ -395,6 +395,41 @@ describe("answerParts", () => {
     ]);
   });
 
+  it("makes a card of a line that begins with a resource's link and says something of it, which follows the card", () => {
+    // As an agent lists what it found: each resource's link, a colon or a dash, and a line about it.
+    const answer = [
+      "You have two that fit:",
+      "",
+      "- [Fruit-sales](/datasets/12): what each stand sold in 2024, by fruit.",
+      "- **[Ripeness](/models/3)** — tells ripe fruit from a photo.",
+      "",
+      "The first is the larger.",
+    ].join("\n");
+
+    expect(answerParts(answer, known)).toEqual([
+      { type: "words", text: "You have two that fit:\n" },
+      { type: "cards", links: ["/datasets/12"] },
+      { type: "words", text: "What each stand sold in 2024, by fruit." },
+      { type: "cards", links: ["/models/3"] },
+      { type: "words", text: "Tells ripe fruit from a photo.\n\nThe first is the larger." },
+    ]);
+  });
+
+  it("makes a card of a link that is a heading, bold, or ends in a colon, and none of one a sentence goes on from", () => {
+    expect(answerParts("### [Fruit-sales](/datasets/12)", known)).toEqual([{ type: "cards", links: ["/datasets/12"] }]);
+    expect(answerParts("**[Fruit-sales](/datasets/12):**", known)).toEqual([
+      { type: "cards", links: ["/datasets/12"] },
+    ]);
+    expect(answerParts("1. [Ripeness](/models/3) - from photos", known)).toEqual([
+      { type: "cards", links: ["/models/3"] },
+      { type: "words", text: "From photos" },
+    ]);
+    const sentence = "[Fruit-sales](/datasets/12) is the larger of the two.";
+    expect(answerParts(sentence, known)).toEqual([{ type: "words", text: sentence }]);
+    const hyphenated = "[Fruit-sales](/datasets/12)-based totals";
+    expect(answerParts(hyphenated, known)).toEqual([{ type: "words", text: hyphenated }]);
+  });
+
   it("leaves among the words a link in a sentence, one to what the chat does not know, and one in code", () => {
     const answer = [
       "I read [Fruit-sales](/datasets/12) first.",

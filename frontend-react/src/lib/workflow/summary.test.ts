@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
 import { operator, schemaOf } from "@/testing/workflow";
 import type { JsonSchema, OperatorSchema } from "./operator-schema";
 import { type PropertyField, resolve } from "./property-schema";
-import { changeTexts, type SettingLine, settingLines, summaryLine, valueText } from "./summary";
+import { changeTexts, type SettingLine, settingLines, settingsText, summaryOf, valueText } from "./summary";
 
 /** The settings of an operator of a type the test fixture has, given these values beside its defaults. */
 const linesOf = (operatorType: string, properties: Record<string, unknown> = {}) =>
@@ -191,18 +191,31 @@ describe("settingLines", () => {
   });
 });
 
-describe("summaryLine", () => {
-  it("is the first two settings side by side, for a card that has one line for them", () => {
+describe("summaryOf", () => {
+  it("is every setting side by side, in the order of the form, for a card to cut where its lines end", () => {
     const lines = linesOf("Aggregate", {
       groupByKeys: ["noc"],
       aggregations: [{ aggFunction: "count", "result attribute": "gold_medals" }],
     });
 
-    expect(summaryLine(lines)).toBe("count gold_medals · noc");
-    expect(summaryLine([...lines, { key: "more", label: "More", value: "more", short: "more" }])).toBe(
-      "count gold_medals · noc"
+    expect(summaryOf(lines)).toBe("count gold_medals · noc");
+    expect(summaryOf([...lines, { key: "more", label: "More", value: "more", short: "more" }])).toBe(
+      "count gold_medals · noc · more"
     );
-    expect(summaryLine([])).toBe("");
+    expect(summaryOf([])).toBe("");
+  });
+});
+
+describe("settingsText", () => {
+  it("is every setting on a line of its own, by its name", () => {
+    const lines = linesOf("Aggregate", {
+      groupByKeys: ["noc"],
+      aggregations: [{ aggFunction: "count", "result attribute": "gold_medals" }],
+    });
+
+    expect(settingsText(lines).split("\n")).toEqual(lines.map(line => `${line.label}: ${line.value}`));
+    expect(settingsText(lines).split("\n")).toHaveLength(2);
+    expect(settingsText([])).toBe("");
   });
 });
 

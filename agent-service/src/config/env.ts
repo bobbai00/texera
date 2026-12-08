@@ -50,6 +50,12 @@ export const EnvSchema = z.object({
   // The Texera MCP Server, where a deployment has one: a chat's agent then also has the tools that server generates
   // from the contract of the Texera API, such as sharing, each called with the token of whoever it is answering.
   TEXERA_MCP_ENDPOINT: z.string().url().optional(),
+  // Whether a chat's agent works with external resources, as a repository on GitHub it adds and reads. Off for now:
+  // the apps do not show external resources either.
+  AGENT_EXTERNAL_RESOURCES: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform(value => value === "true"),
 
   // The secret the dashboard service signs login tokens with (HS256). The same
   // variable overrides it there, and the default here is the one in

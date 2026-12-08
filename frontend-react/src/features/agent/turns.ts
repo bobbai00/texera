@@ -20,8 +20,8 @@
 // A chat as it is read: turn by turn, each a person's message with the agent's answer to it. An answer is told as
 // steps, each with what the agent said and the tools it called; here they become what the chat draws: what the agent
 // did, in a line each that opens to what the tool was given and what it answered, the question it asked, with its
-// choices, and its answer in words. What a tool found is never drawn by itself: a resource is drawn as a card where the
-// answer links to it, from what the chat's tools said of it (resourcesOf, answerParts).
+// choices, and its answer in words. What a tool found is never drawn by itself: a resource is drawn as a card where a
+// line of the answer begins with its link, from what the chat's tools said of it (resourcesOf, answerParts).
 
 import {
   addExternalTool,
@@ -192,28 +192,38 @@ function foundIn(output: unknown): ResourceReference[] {
   });
 }
 
-/** A part of an answer: words, or the resources it links to on lines of their own, which are drawn as cards. */
+/** A part of an answer: words, or the resources that lines of it begin with a link to, which are drawn as cards. */
 export type AnswerPart = { type: "words"; text: string } | { type: "cards"; links: string[] };
 
-/** A line that is one link and nothing more, as a list's item too: the link's words, and where it leads. */
-const linkAlone = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?\[[^\]]*\]\(([^()\s]+)\)\s*$/;
+/**
+ * A line that begins with a link, as a list's item, a heading or bold words do too: the link alone, or the link, a
+ * colon or a dash, and what the line says of what it leads to. It gives where the link leads, and what is said. A link
+ * that a sentence goes on from, as "[Pima](/datasets/7) is the best fit", is none of these.
+ */
+const linkFirst =
+  /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:#{1,6}\s+)?(?:\*\*|__)?\[[^\]]*\]\(([^()\s]+)\)(?:\*\*|__)?\s*(?:(?:[:：—–]|-(?=\s))(?:\*\*|__)?\s*(.*))?$/;
 const fence = /^\s*(```|~~~)/;
 
 /**
- * An answer in parts, in the order it was written: its words, and the cards it asks for. A line that is a link to a
- * resource the chat knows (`known`), and nothing more, is that resource's card, and lines of them one after another
- * are one run of cards. Every other link stays among the words, as does a line of code that looks like one.
+ * An answer in parts, in the order it was written: its words, and the cards it asks for. A line that begins with a
+ * link to a resource the chat knows (`known`) is that resource's card: the link alone, or with what the line says of
+ * the resource after a colon or a dash, which then follows the card as words of its own. Lines of links alone, one
+ * after another, are one run of cards. Every other link stays among the words, as does a line of code that looks
+ * like one.
  */
 export function answerParts(text: string, known: (link: string) => boolean): AnswerPart[] {
   const parts: AnswerPart[] = [];
   let fenced = false;
   for (const line of text.split("\n")) {
     if (fence.test(line)) fenced = !fenced;
-    const link = fenced ? undefined : linkAlone.exec(line)?.[1];
+    const [, link, said] = (fenced ? undefined : linkFirst.exec(line)) ?? [];
     const last = parts.at(-1);
     if (link !== undefined && linkedResource(link) && known(link)) {
       if (last?.type === "cards") last.links.push(link);
       else parts.push({ type: "cards", links: [link] });
+      // What the line says of the resource reads as a sentence under its card.
+      const words = said?.trim();
+      if (words) parts.push({ type: "words", text: words.charAt(0).toUpperCase() + words.slice(1) });
     } else if (line.trim() === "" && last?.type === "cards") {
       // An empty line between two cards keeps them one run; before words, it is theirs to lose.
     } else if (last?.type === "words") last.text += `\n${line}`;

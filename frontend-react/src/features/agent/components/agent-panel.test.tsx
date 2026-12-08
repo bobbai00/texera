@@ -204,7 +204,8 @@ describe("AgentPanel", () => {
   it("starts a chat with the first message, in the model that is chosen, and shows the agent's answer", async () => {
     const { user, wid } = await open();
     expect(await screen.findByText("Ask the agent about this workflow")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("claude-sonnet-5.5"));
+    // The box says the model a new chat is started with: the first the deployment offers, until another is chosen.
+    expect(await screen.findByRole("button", { name: "Model: claude-sonnet-5.5" })).toBeVisible();
 
     await user.type(box(), "What is in this workflow?{Enter}");
 
@@ -223,6 +224,22 @@ describe("AgentPanel", () => {
       messageCount: 1,
     });
     expect(db.resources.find(each => each.type === "conversation")).toMatchObject({ ownerUid: admin.uid, grants: [] });
+    // A chat that is there thinks with the model it was started with: the box says it, and offers no other.
+    expect(screen.queryByRole("button", { name: /^Model:/ })).not.toBeInTheDocument();
+    expect(screen.getByTitle("The model this chat's agent thinks with")).toHaveTextContent("claude-sonnet-5.5");
+  });
+
+  it("starts a chat in the model that is chosen in the box", async () => {
+    const { user } = await open();
+
+    await user.click(await screen.findByRole("button", { name: "Model: claude-sonnet-5.5" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "claude-haiku-4.5" }));
+    expect(screen.getByRole("button", { name: "Model: claude-haiku-4.5" })).toBeVisible();
+    await user.type(box(), "What is in this workflow?{Enter}");
+
+    expect(await screen.findByText("Done.")).toBeInTheDocument();
+    expect(db.conversations[0]).toMatchObject({ modelType: "claude-haiku-4.5" });
+    expect(screen.getByTitle("The model this chat's agent thinks with")).toHaveTextContent("claude-haiku-4.5");
   });
 
   it("keeps a message written before the page knows the models or the chats, and says it where it belongs", async () => {
@@ -540,6 +557,43 @@ describe("AgentPanel", () => {
     const answered = screen.getByRole("group", { name: "The agent asks" });
     expect(within(answered).getByRole("button", { name: /A new Small unit/ })).toHaveAttribute("aria-pressed", "true");
     expect(within(answered).getByRole("button", { name: /Local unit/ })).toBeDisabled();
+  });
+
+  it("asks before it goes on in manual mode, takes the pick, and asks nothing more once Auto is chosen", async () => {
+    db.agent.asks = {
+      question: "Add 2 operators to the workflow?",
+      details: ["Add CSV File Scan", "Add Limit"],
+      options: [{ label: "Approve" }, { label: "Decline" }],
+    };
+    db.agent.answer = ({ content }) => [{ content: `Answered: ${content}` }];
+    const { user } = await open();
+    // The box says the mode the agent works in, and opens to both.
+    const mode = () => screen.getByRole("button", { name: /^Mode:/ });
+    const asked = () => screen.findByRole("group", { name: "The agent asks before it goes on" });
+    // The agent asks first until the person chooses otherwise.
+    expect(mode()).toHaveAccessibleName("Mode: Manual");
+
+    await user.type(box(), "Build it{Enter}");
+    expect(within(await asked()).getByText("Add 2 operators to the workflow?")).toBeVisible();
+    expect(within(await asked()).getByText("Add Limit")).toBeVisible();
+    await user.click(within(await asked()).getByRole("button", { name: "Decline" }));
+
+    expect(await screen.findByText("Answered: Build it")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "The agent asks before it goes on" })).not.toBeInTheDocument();
+    expect(db.agent.chats[0]).toMatchObject({ mode: "manual", picked: 1 });
+
+    // Auto, chosen while the agent waits, takes what the agent would do: the first option.
+    await user.type(box(), "And more{Enter}");
+    await asked();
+    await user.click(mode());
+    await user.click(await screen.findByRole("menuitemradio", { name: /^Auto/ }));
+    expect(await screen.findByText("Answered: And more")).toBeInTheDocument();
+    expect(db.agent.chats[0]).toMatchObject({ mode: "auto", picked: 0 });
+
+    // From then on a message is answered without asking.
+    await user.type(box(), "Once more{Enter}");
+    expect(await screen.findByText("Answered: Once more")).toBeInTheDocument();
+    expect(mode()).toHaveAccessibleName("Mode: Auto");
   });
 
   it("opens the chat about the workflow that is shared with the user, with what others said in it, and names who said what", async () => {

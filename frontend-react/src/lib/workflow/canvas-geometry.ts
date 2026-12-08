@@ -20,7 +20,7 @@
 // Where the canvas draws what is not in the workflow's places: the chips of the datasets and models an operator
 // reads and of the code it was made from, above its card, and of its results, under it; the rows further apart while cards are taller than the layout
 // counts them; and the cards under a card open for editing lower, to make room for it. All of it is the viewer's own
-// drawing: the workflow keeps the places it has with every card closed and saying its settings in one line, and a
+// drawing: the workflow keeps the places it has with every card as the layout counts it (`operatorCard`), and a
 // move writes those places (`keptPlaces`), never the drawn ones.
 
 import type { Point } from "./model";
@@ -33,7 +33,8 @@ export interface Size {
 
 /**
  * An operator on the canvas is a card, which its position places by its top left corner. This is its size as the
- * layout counts it: its width, and its height while it says its settings in one line.
+ * layout counts it: its width, and its height while it says its name alone. A card that says its settings under its
+ * name is taller, and the rows are drawn further apart for it (`rowSpread`).
  */
 export const operatorCard = { width: 248, height: 64 };
 

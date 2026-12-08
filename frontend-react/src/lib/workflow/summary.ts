@@ -65,12 +65,20 @@ export function settingLines(operator: Operator, schema: OperatorSchema): Settin
   });
 }
 
-/** The first two settings side by side, for a card that has one line for them: "biscoe.csv · Limit 15". */
-export function summaryLine(lines: SettingLine[]): string {
-  return lines
-    .slice(0, 2)
-    .map(line => line.short)
-    .join(" · ");
+/**
+ * The settings side by side, in the order of the form, for a card that says them in as many lines as it has for them
+ * and cuts what is more: "biscoe.csv · Limit 15".
+ */
+export function summaryOf(lines: SettingLine[]): string {
+  return lines.map(line => line.short).join(" · ");
+}
+
+/**
+ * Every setting on a line of its own, by its name, as text alone: what a card that cut its settings short says whole
+ * to whoever points at them.
+ */
+export function settingsText(lines: SettingLine[]): string {
+  return lines.map(line => `${line.label}: ${line.value}`).join("\n");
 }
 
 /**

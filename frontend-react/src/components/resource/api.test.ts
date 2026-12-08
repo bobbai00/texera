@@ -97,6 +97,8 @@ describe("resourceListQuery", () => {
         name: "iris-tree",
         description: "",
         owner: "reader@example.com",
+        // The catalog names the owner of what someone else shared, where the search says only their email.
+        ownerName: "reader",
         isPublic: false,
         createdAt: nov12,
         access: "edit",
@@ -104,7 +106,7 @@ describe("resourceListQuery", () => {
     ]);
   });
 
-  it("reads a workflow, whose owner the server names", async () => {
+  it("reads a workflow, whose owner the server names, with when it last changed", async () => {
     const { wid } = addWorkflow(db, {
       name: "Iris classification",
       ownerUid: reader.uid,
@@ -120,6 +122,7 @@ describe("resourceListQuery", () => {
         owner: "reader",
         isPublic: false,
         createdAt: nov12,
+        changedAt: nov12,
         access: "view",
       },
     ]);
@@ -774,6 +777,7 @@ describe("where a resource came from", () => {
         description: "",
         owner: "texera",
         createdAt: nov12,
+        changedAt: nov12,
         isPublic: false,
         access: "edit",
       },

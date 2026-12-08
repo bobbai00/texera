@@ -30,8 +30,18 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { useFloatingArea, useSize } from "./area-context";
-import { type Dock, type Handle, handlesOf, keptInside, moved, type Rect, resized, type Size } from "./geometry";
+import { backPanel, useFloatingArea, useSize } from "./area-context";
+import {
+  type Dock,
+  type Handle,
+  handlesOf,
+  keptInside,
+  mainHandleOf,
+  moved,
+  type Rect,
+  resized,
+  type Size,
+} from "./geometry";
 import { type FloatingPanelState, sizeOf } from "./use-floating-panel";
 
 export interface FloatingPanelProps {
@@ -74,21 +84,41 @@ const dockClassNames: Record<Dock, string> = {
   bottom: "bottom-0 left-0",
 };
 
+/**
+ * Where each handle is pressed: a strip that straddles its edge of the panel, a little outside it and more inside, so
+ * that a press on the border, or a hair off it either way, takes the edge.
+ */
 const handleClassNames: Record<Handle, string> = {
-  left: "inset-y-0 left-0 w-1.5 cursor-ew-resize",
-  right: "inset-y-0 right-0 w-1.5 cursor-ew-resize",
-  top: "inset-x-0 top-0 h-1.5 cursor-ns-resize",
-  bottom: "inset-x-0 bottom-0 h-1.5 cursor-ns-resize",
-  "top-right": "top-0 right-0 size-3 cursor-nesw-resize",
-  "bottom-left": "bottom-0 left-0 size-3 cursor-nesw-resize",
-  "bottom-right": "right-0 bottom-0 size-3 cursor-nwse-resize",
+  left: "inset-y-0 -left-1 w-3 cursor-ew-resize",
+  right: "inset-y-0 -right-1 w-3 cursor-ew-resize",
+  top: "inset-x-0 -top-1 h-3 cursor-ns-resize",
+  bottom: "inset-x-0 -bottom-1 h-3 cursor-ns-resize",
+  "top-right": "-top-1 -right-1 size-4 cursor-nesw-resize",
+  "bottom-left": "-bottom-1 -left-1 size-4 cursor-nesw-resize",
+  "bottom-right": "-right-1 -bottom-1 size-4 cursor-nwse-resize",
+};
+
+/** The line along an edge that says it is dragged, on the panel's border: it shows under the pointer and in a drag. */
+const edgeLineClassNames: Partial<Record<Handle, string>> = {
+  left: "inset-y-2 left-1 w-0.5 -translate-x-1/2",
+  right: "inset-y-2 right-1 w-0.5 translate-x-1/2",
+  top: "inset-x-2 top-1 h-0.5 -translate-y-1/2",
+  bottom: "inset-x-2 bottom-1 h-0.5 translate-y-1/2",
+};
+
+/** The grip in the middle of a panel's main edge, on its border, which says before any pointer that it is dragged. */
+const gripClassNames: Partial<Record<Handle, string>> = {
+  left: "top-1/2 left-1 h-10 w-1.5 -translate-x-1/2 -translate-y-1/2",
+  right: "top-1/2 right-1 h-10 w-1.5 translate-x-1/2 -translate-y-1/2",
+  top: "top-1 left-1/2 h-1.5 w-10 -translate-x-1/2 -translate-y-1/2",
 };
 
 /**
  * A panel that floats over the canvas, or whatever else its `FloatingArea` holds. It is docked to an edge of the area
  * until the user drags it by its header elsewhere, and goes back with "Dock". It is resized by the edges and the
- * corner away from the edge it is docked to, and minimized to a button, or to its rail of views if it has one, in
- * the place it is docked. The one the user touched last is in front. A panel that can be maximized is also made to
+ * corner away from the edge it is docked to: each edge shows a line while the pointer is on it, and the one across
+ * from the dock, which makes the panel reach further over what it floats on, as the top of one docked to the bottom,
+ * always shows a grip. It is minimized to a button, or to its rail of views if it has one, in the place it is docked. The one the user touched last is in front. A panel that can be maximized is also made to
  * cover the whole area, in front of the others, where it is neither moved nor resized, until the same button, or
  * Escape in it, restores it to where it was. The browser keeps all of it for next time.
  */
@@ -135,7 +165,7 @@ export function FloatingPanel({
 
   // A maximized panel is in front of every panel that is not, whichever was touched last, and the area hides those it
   // covers while it is: each panel is hidden while another one is maximized (`FloatingArea`).
-  const zIndex = 10 + order.indexOf(id) + (maximized ? order.length : 0);
+  const zIndex = backPanel + order.indexOf(id) + (maximized ? order.length : 0);
   const covered = "group-has-data-maximized/area:not-data-maximized:invisible";
 
   if (minimized) {
@@ -280,70 +310,73 @@ export function FloatingPanel({
       style={style}
       data-maximized={maximized || undefined}
       className={cn(
-        "pointer-events-auto absolute max-h-full max-w-full flex-row gap-0 py-0 shadow-lg",
+        // The handles reach a little out of the panel, so what the panel holds is clipped to its corners one level in.
+        "pointer-events-auto absolute max-h-full max-w-full flex-row gap-0 overflow-visible py-0 shadow-lg",
         covered,
         maximized ? "inset-0" : !at && dockClassNames[dock]
       )}
       onPointerDownCapture={() => raise(id)}
       onFocusCapture={() => raise(id)}
       onKeyDown={maximized ? restoreOnEscape : undefined}>
-      {rail && <div className="flex shrink-0 flex-col border-r p-1">{rail}</div>}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header
-          className={cn(
-            "flex h-11 shrink-0 items-center gap-2 border-b pr-1.5 pl-3 select-none",
-            !maximized && "cursor-grab touch-none active:cursor-grabbing"
-          )}
-          onPointerDown={maximized ? undefined : startMove}>
-          <Icon
-            aria-hidden
-            className="size-4 shrink-0 text-muted-foreground"
-          />
-          <h2 className="min-w-0 truncate font-medium">{title}</h2>
-          {status && <span className="shrink-0 text-muted-foreground">{status}</span>}
-          <div className="ml-auto flex shrink-0 items-center">
-            {actions}
-            {!docked && !maximized && (
+      <div className="flex min-w-0 flex-1 overflow-hidden rounded-[inherit]">
+        {rail && <div className="flex shrink-0 flex-col border-r p-1">{rail}</div>}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header
+            className={cn(
+              "flex h-11 shrink-0 items-center gap-2 border-b pr-1.5 pl-3 select-none",
+              !maximized && "cursor-grab touch-none active:cursor-grabbing"
+            )}
+            onPointerDown={maximized ? undefined : startMove}>
+            <Icon
+              aria-hidden
+              className="size-4 shrink-0 text-muted-foreground"
+            />
+            <h2 className="min-w-0 truncate font-medium">{title}</h2>
+            {status && <span className="shrink-0 text-muted-foreground">{status}</span>}
+            <div className="ml-auto flex shrink-0 items-center">
+              {actions}
+              {!docked && !maximized && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Dock ${title}`}
+                  title="Dock the panel where it was"
+                  onClick={() => place({ at: undefined })}>
+                  <CornerDownLeftIcon />
+                </Button>
+              )}
+              {maximizable && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={maximized ? `Restore ${title}` : `Maximize ${title}`}
+                  title={maximized ? "Restore the panel where it was" : "Maximize"}
+                  onClick={() => setMaximized(!maximized)}>
+                  {maximized ? <Minimize2Icon /> : <Maximize2Icon />}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={`Dock ${title}`}
-                title="Dock the panel where it was"
-                onClick={() => place({ at: undefined })}>
-                <CornerDownLeftIcon />
+                aria-label={`Minimize ${title}`}
+                title="Minimize"
+                onClick={() => setMinimized(true)}>
+                <MinusIcon />
               </Button>
-            )}
-            {maximizable && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={maximized ? `Restore ${title}` : `Maximize ${title}`}
-                title={maximized ? "Restore the panel where it was" : "Maximize"}
-                onClick={() => setMaximized(!maximized)}>
-                {maximized ? <Minimize2Icon /> : <Maximize2Icon />}
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Minimize ${title}`}
-              title="Minimize"
-              onClick={() => setMinimized(true)}>
-              <MinusIcon />
-            </Button>
-            {onClose && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={closeLabel}
-                title={closeLabel}
-                onClick={onClose}>
-                <XIcon />
-              </Button>
-            )}
-          </div>
-        </header>
-        <div className="min-h-0 flex-auto overflow-y-auto">{children}</div>
+              {onClose && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={closeLabel}
+                  title={closeLabel}
+                  onClick={onClose}>
+                  <XIcon />
+                </Button>
+              )}
+            </div>
+          </header>
+          <div className="min-h-0 flex-auto overflow-y-auto">{children}</div>
+        </div>
       </div>
       {!maximized &&
         handlesOf[dock].map(handle => (
@@ -351,9 +384,26 @@ export function FloatingPanel({
             key={handle}
             aria-hidden
             data-handle={handle}
-            className={cn("absolute z-10 touch-none", handleClassNames[handle])}
-            onPointerDown={event => startResize(event, handle)}
-          />
+            className={cn("group/handle absolute z-10 touch-none", handleClassNames[handle])}
+            onPointerDown={event => startResize(event, handle)}>
+            {edgeLineClassNames[handle] && (
+              <span
+                className={cn(
+                  "absolute rounded-full bg-primary opacity-0 transition-opacity group-hover/handle:opacity-100 group-active/handle:opacity-100",
+                  edgeLineClassNames[handle]
+                )}
+              />
+            )}
+            {handle === mainHandleOf[dock] && (
+              <span
+                data-grip
+                className={cn(
+                  "absolute rounded-full bg-muted-foreground/60 transition-colors group-hover/handle:bg-primary group-active/handle:bg-primary",
+                  gripClassNames[handle]
+                )}
+              />
+            )}
+          </div>
         ))}
     </Card>
   );

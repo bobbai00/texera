@@ -45,6 +45,12 @@ export const handlesOf: Record<Dock, Handle[]> = {
   bottom: ["top", "right", "top-right"],
 };
 
+/**
+ * The edge across from the one a panel is docked to: dragging it makes the panel reach further over what it floats
+ * on, or less far, as the top of a panel docked to the bottom makes it taller.
+ */
+export const mainHandleOf: Record<Dock, Handle> = { left: "right", right: "left", bottom: "top" };
+
 /** How far in from each edge of an area something reaches. */
 export interface Insets {
   top: number;

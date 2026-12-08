@@ -66,7 +66,6 @@ describe("the pages for signed-in users", () => {
       ["Workflows", "/workflows"],
       ["Datasets", "/datasets"],
       ["Models", "/models"],
-      ["External resources", "/external-resources"],
       ["Computing units", "/computing-units"],
       ["Projects", "/projects"],
       ["Environments", "/environments"],

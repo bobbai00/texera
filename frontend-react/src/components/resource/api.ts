@@ -88,6 +88,8 @@ export interface DatasetAnswer {
   /** "NONE" for a public dataset that is not shared with the user. */
   accessPrivilege: Privilege;
   isOwner: boolean;
+  /** What its files take, in bytes, where the endpoint says. */
+  size?: number;
 }
 
 /**
@@ -108,7 +110,14 @@ interface ModelAnswer extends Omit<DatasetAnswer, "dataset"> {
 
 /** A workflow as the search sends it (DashboardWorkflow): owned by name. */
 interface WorkflowAnswer {
-  workflow: { wid: number; name: string; description: string | null; isPublic: boolean; creationTime: number };
+  workflow: {
+    wid: number;
+    name: string;
+    description: string | null;
+    isPublic: boolean;
+    creationTime: number;
+    lastModifiedTime?: number | null;
+  };
   ownerName: string;
   accessLevel: Privilege;
   isOwner: boolean;
@@ -133,7 +142,7 @@ function fromVersionedAnswer<K extends VersionedKind>(
   kind: K,
   id: number,
   { name, description, isPublic, creationTime }: DatasetAnswer["dataset"] | ModelAnswer["model"],
-  { ownerEmail, accessPrivilege, isOwner }: Omit<DatasetAnswer, "dataset">
+  { ownerEmail, accessPrivilege, isOwner, size }: Omit<DatasetAnswer, "dataset">
 ): Resource & { kind: K } {
   return {
     kind,
@@ -144,6 +153,7 @@ function fromVersionedAnswer<K extends VersionedKind>(
     isPublic,
     createdAt: creationTime,
     access: toAccessLevel({ isOwner, privilege: accessPrivilege, isPublic }),
+    ...(typeof size === "number" && { size }),
   };
 }
 
@@ -157,6 +167,7 @@ function fromWorkflowAnswer({ workflow, ownerName, accessLevel, isOwner }: Workf
     isPublic: workflow.isPublic,
     createdAt: workflow.creationTime,
     access: toAccessLevel({ isOwner, privilege: accessLevel, isPublic: workflow.isPublic }),
+    ...(typeof workflow.lastModifiedTime === "number" && { changedAt: workflow.lastModifiedTime }),
   };
 }
 
@@ -281,8 +292,9 @@ const changingIntervalMs = 3_000;
  * the public ones alone. Either is narrowed to the public ones, or to the others, where the search says so.
  * Workflows, datasets and models are found by the one search the Dashboard Service has for them
  * (DashboardResource.scala). Computing units are listed by their own service, and external resources and projects by
- * the catalog, all at once, so they are ordered here; none of them can be public. One of the user's list that reached
- * them through a chat or a project says so (`sharedThrough`), as the catalog tells it. A list in which a resource is
+ * the catalog, all at once, so they are ordered here; none of them can be public. One of the user's list that someone
+ * else owns says its owner's name (`ownerName`), and the chat or the project it reached them through
+ * (`sharedThrough`), as the catalog tells them. A list in which a resource is
  * changing, such as a unit that is starting or ending, is read again until none is.
  */
 export function resourceListQuery<K extends ListedKind>({
@@ -305,7 +317,7 @@ export function resourceListQuery<K extends ListedKind>({
       const listed = await (kind === "computing-unit"
         ? listComputingUnits(search)
         : searchResources(kind, reader, search, start));
-      const resources = reader === "user" ? await withSharedThrough(client, kind, listed.resources) : listed.resources;
+      const resources = reader === "user" ? await withShared(client, kind, listed.resources) : listed.resources;
       return { ...listed, resources } as ListedResources<ResourceOf<K>>;
     },
     initialPageParam: 0,
@@ -577,15 +589,24 @@ export function fromCatalogResource(resource: CatalogResource & { kind: Resource
 /** The most resources the catalog answers at a time. */
 const catalogPageSize = 200;
 
+/** What the catalog says of a resource that someone else shared with the user. */
+interface Shared {
+  /** Its owner's name. */
+  ownerName: string;
+  /** The chat or the project through which it reached the user, if that is how it did. */
+  through?: NamedResourceRef;
+}
+
 /**
- * The chat or the project through which each resource of a kind reached the user, by the resource's id: those that
- * others own and that the user reaches because they were made in a chat, or are in a project, that is shared with them.
+ * What the catalog says of each resource of a kind that others own and the user may read, by the resource's id: its
+ * owner's name, and the chat or the project it reached the user through, for one that was made in a chat, or is in a
+ * project, that is shared with them.
  */
-function sharedThroughQuery(kind: ListedKind) {
+function sharedQuery(kind: ListedKind) {
   return queryOptions({
-    queryKey: [...resourceListKey(kind), "sharedThrough"],
+    queryKey: [...resourceListKey(kind), "shared"],
     queryFn: async ({ signal }) => {
-      const through = new Map<number, NamedResourceRef>();
+      const shared = new Map<number, Shared>();
       let cursor: string | undefined;
       do {
         const { data } = await listResources({
@@ -595,33 +616,37 @@ function sharedThroughQuery(kind: ListedKind) {
           throwOnError: true,
         });
         for (const resource of data.items) {
-          const way = namedRefOf(resource.sharedThrough);
-          if (way) through.set(resource.rid, way);
+          const through = namedRefOf(resource.sharedThrough);
+          shared.set(resource.rid, { ownerName: resource.owner.name, ...(through && { through }) });
         }
         // It reads no further than a page that brings nothing, whatever the catalog says of more.
         cursor = data.items.length > 0 ? data.nextCursor : undefined;
       } while (cursor !== undefined);
-      return through;
+      return shared;
     },
   });
 }
 
 /**
- * The resources of a list, each with the chat or the project it reached the user through, where it did. The catalog
- * is asked only about a list that holds something of someone else's, and a list it cannot be asked about is shown as
- * it is: the way it came is something more to say, never a reason not to list.
+ * The resources of a list, each of someone else's with its owner's name and the chat or the project it reached the
+ * user through, where the catalog says them. The catalog is asked only about a list that holds something of someone
+ * else's, and a list it cannot be asked about is shown as it is: who shared a resource and the way it came are
+ * something more to say, never a reason not to list.
  */
-async function withSharedThrough<T extends Resource>(
-  client: QueryClient,
-  kind: ListedKind,
-  resources: T[]
-): Promise<T[]> {
+async function withShared<T extends Resource>(client: QueryClient, kind: ListedKind, resources: T[]): Promise<T[]> {
   if (resources.every(isOwn)) return resources;
-  const through = await client.fetchQuery(sharedThroughQuery(kind)).catch(() => undefined);
-  if (!through) return resources;
+  const shared = await client.fetchQuery(sharedQuery(kind)).catch(() => undefined);
+  if (!shared) return resources;
   return resources.map(resource => {
-    const way = through.get(resource.id);
-    return way ? { ...resource, sharedThrough: way } : resource;
+    const said = isOwn(resource) ? undefined : shared.get(resource.id);
+    if (!said) return resource;
+    const { ownerName, through } = said;
+    return {
+      ...resource,
+      // A name that only repeats `owner` says nothing more.
+      ...(ownerName !== resource.owner && { ownerName }),
+      ...(through && { sharedThrough: through }),
+    };
   });
 }
 

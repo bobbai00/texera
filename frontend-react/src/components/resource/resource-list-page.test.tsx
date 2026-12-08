@@ -84,10 +84,10 @@ describe("ResourceListPage", () => {
 
     expect(screen.getByRole("heading", { level: 1, name: "Datasets" })).toBeInTheDocument();
     expect(await rows()).toEqual([
-      "penguins Private reader@example.com · Nov 14, 2026",
-      "census Public reader@example.com · Nov 13, 2026",
-      "iris Private Iris flowers texera · Nov 12, 2026",
-      "weather Public Daily highs texera · Nov 11, 2026",
+      "penguins Private Shared by reader Made Nov 14, 2026",
+      "census Public Shared by reader@example.com Made Nov 13, 2026",
+      "iris Private Iris flowers Yours Made Nov 12, 2026",
+      "weather Public Daily highs Yours Made Nov 11, 2026",
     ]);
   });
 
@@ -103,13 +103,13 @@ describe("ResourceListPage", () => {
     await user.click(screen.getByRole("radio", { name: "Public" }));
     await waitFor(async () =>
       expect(await rows()).toEqual([
-        "census Public reader@example.com · Nov 13, 2026",
-        "weather Public texera · Nov 11, 2026",
+        "census Public Shared by reader@example.com Made Nov 13, 2026",
+        "weather Public Yours Made Nov 11, 2026",
       ])
     );
 
     await user.click(screen.getByRole("radio", { name: "Private" }));
-    await waitFor(async () => expect(await rows()).toEqual(["iris Private texera · Nov 12, 2026"]));
+    await waitFor(async () => expect(await rows()).toEqual(["iris Private Yours Made Nov 12, 2026"]));
 
     await user.click(screen.getByRole("radio", { name: "All" }));
     await waitFor(async () => expect(await rows()).toHaveLength(3));
@@ -149,10 +149,10 @@ describe("ResourceListPage", () => {
 
     await waitFor(async () =>
       expect(await rows("Workflows")).toEqual([
-        "Penguin masses Public 2 likes 1 copies reader · Nov 12, 2026",
+        "Penguin masses Public 2 likes 1 copies Shared by reader Made Nov 12, 2026",
         // Nobody has liked or copied it yet, and a private one is received by no one.
-        "Iris classification Public texera · Nov 11, 2026",
-        "Draft Private texera · Nov 10, 2026",
+        "Iris classification Public Yours Made Nov 11, 2026",
+        "Draft Private Yours Made Nov 10, 2026",
       ])
     );
   });
@@ -192,7 +192,9 @@ describe("ResourceListPage", () => {
       { session: sessionFor(admin) }
     );
 
-    expect(await rows("Workflows")).toEqual(["Iris classification Private A decision tree reader · Nov 12, 2026"]);
+    expect(await rows("Workflows")).toEqual([
+      "Iris classification Private A decision tree Shared by reader Made Nov 12, 2026",
+    ]);
   });
 
   it("finds the resources whose name or description has every word typed in the search box", async () => {
@@ -205,7 +207,7 @@ describe("ResourceListPage", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search datasets" }), "species flowers");
 
     await waitFor(async () =>
-      expect(await rows()).toEqual(["iris Private Flowers of three species texera · Nov 12, 2026"])
+      expect(await rows()).toEqual(["iris Private Flowers of three species Yours Made Nov 12, 2026"])
     );
   });
 
@@ -325,7 +327,7 @@ describe("ResourceListPage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(await rows()).toEqual(["penguins Private texera · Nov 12, 2026"]);
+    expect(await rows()).toEqual(["penguins Private Yours Made Nov 12, 2026"]);
   });
 
   it("keeps the resource when the deletion is cancelled", async () => {

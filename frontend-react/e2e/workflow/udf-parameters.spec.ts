@@ -59,6 +59,7 @@ test("user declares a parameter of a Python UDF, gives it a value, and the engin
 
   await editor.execute();
 
+  await editor.openResult("Python UDF", "2 rows");
   await expect(editor.resultCell("hello ada")).toBeVisible();
   await expect(editor.resultCell("hello grace")).toBeVisible();
   await editor.saved();

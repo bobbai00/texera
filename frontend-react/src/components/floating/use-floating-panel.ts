@@ -33,6 +33,11 @@ export interface FloatingPanelOptions {
    * restore it, as a chat that is read at length. No panel can unless it says so.
    */
   maximizable?: boolean;
+  /**
+   * Whether the panel is minimized until the user shows it, as one that is there to be opened when it is wanted. A
+   * panel is shown from the start unless it says so.
+   */
+  startsMinimized?: boolean;
 }
 
 /** How the user left a panel. */
@@ -67,7 +72,9 @@ export interface FloatingPanelState extends FloatingPanelOptions {
  * minimize it or show it again, as when what it shows changes.
  */
 export function useFloatingPanel(options: FloatingPanelOptions): FloatingPanelState {
-  const [placement, setPlacement] = useStoredState(`texera.panel.${options.id}`, placementOf);
+  const [placement, setPlacement] = useStoredState(`texera.panel.${options.id}`, kept =>
+    placementOf(kept, options.startsMinimized)
+  );
   const place = useCallback(
     (change: Partial<Placement>) => setPlacement(current => ({ ...current, ...change })),
     [setPlacement]
@@ -87,15 +94,16 @@ export function useFloatingPanel(options: FloatingPanelOptions): FloatingPanelSt
 
 /**
  * How the user left a panel, from what the browser kept: anything it cannot use is left out. What was kept before
- * panels could be maximized reads as a panel that is not.
+ * panels could be maximized reads as a panel that is not, and where nothing says whether they minimized it, it is as
+ * the panel starts (`startsMinimized`).
  */
-export function placementOf(kept: unknown): Placement {
+export function placementOf(kept: unknown, startsMinimized = false): Placement {
   const { minimized, maximized, at, size } = isObject(kept) ? kept : {};
   const point = isObject(at) && isLength(at.x) && isLength(at.y) ? { x: at.x, y: at.y } : undefined;
   const width = isObject(size) && isLength(size.width) && size.width > 0 ? size.width : undefined;
   const height = isObject(size) && isLength(size.height) && size.height > 0 ? size.height : undefined;
   return {
-    minimized: minimized === true,
+    minimized: typeof minimized === "boolean" ? minimized : startsMinimized,
     maximized: maximized === true,
     ...(point && { at: point }),
     ...((width ?? height) !== undefined && { size: { width, height } }),

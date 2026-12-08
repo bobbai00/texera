@@ -36,6 +36,7 @@ const resources: Resource[] = [
     isPublic: true,
     createdAt: nov12,
     access: "owner",
+    size: 4_551,
   },
   {
     kind: "workflow",
@@ -43,9 +44,11 @@ const resources: Resource[] = [
     name: "Iris species classification",
     description: "Trains and evaluates a decision tree on the iris dataset.",
     owner: "Ada Lovelace",
+    isPublic: false,
     createdAt: nov12 - day,
+    changedAt: nov12 + day,
     access: "edit",
-    // It reached the user through a chat that is shared with them, which its mark names.
+    // It reached the user through a chat that is shared with them, which the item names after who shared it.
     sharedThrough: { kind: "conversation", id: 57, name: "Which flowers are which species?" },
   },
   {
@@ -54,6 +57,8 @@ const resources: Resource[] = [
     name: "iris-decision-tree-with-a-name-that-is-too-long-to-fit-in-a-narrow-place",
     description: "",
     owner: "grace@example.com",
+    // The catalog names the owner of a model that is someone else's, where the search says only their email.
+    ownerName: "Grace Hopper",
     isPublic: false,
     createdAt: nov12 - 2 * day,
     access: "view",
@@ -70,14 +75,23 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 /**
- * Resources of several kinds in one list, as a search across kinds finds them. One that reached the user through a
- * chat says so under its name, with the way to the chat.
+ * Resources of several kinds in one list, as a search across kinds finds them. Each says whether it is public or
+ * private and whose it is: the user's own, or who shared it, with the way to the chat it reached the user through.
+ * Under that it says when it was made, when it last changed, and what its files take, each where the list knows.
  */
 export const MixedKinds: Story = {
   play: async ({ canvas }) => {
-    const row = canvas.getAllByRole("listitem")[1];
-    await expect(row).toHaveTextContent("Shared with you through the chat Which flowers are which species?");
+    const [own, throughChat, shared] = canvas.getAllByRole("listitem");
+    await expect(own).toHaveTextContent("Public");
+    await expect(own).toHaveTextContent("Yours");
+    await expect(own).toHaveTextContent("Made Nov 12, 2026 · 4.4 KB");
+    await expect(throughChat).toHaveTextContent("Private");
+    await expect(throughChat).toHaveTextContent(
+      "Shared by Ada Lovelace through the chat Which flowers are which species?"
+    );
+    await expect(throughChat).toHaveTextContent("Made Nov 11, 2026 · changed Nov 13, 2026");
     await expect(canvas.getByRole("link", { name: "Which flowers are which species?" })).toBeVisible();
+    await expect(shared).toHaveTextContent("Shared by Grace Hopper");
   },
 };
 
@@ -93,14 +107,14 @@ export const AsCards: Story = {
   args: { view: "cards" },
   play: async ({ canvas }) => {
     const card = canvas.getAllByRole("listitem")[1];
-    await expect(card).toHaveTextContent("Shared with you through the chat Which flowers are which species?");
+    await expect(card).toHaveTextContent("Shared by Ada Lovelace through the chat Which flowers are which species?");
     await expect(canvas.getByRole("link", { name: "Iris species classification" })).toBeVisible();
   },
 };
 
 /**
  * The same list where there is little room, such as a message of the agent's chat or a side panel. It fits the
- * place it is in, not the screen: the owner and the date go under the name, and nothing is cut off or scrolls.
+ * place it is in, not the screen: whose each is goes under its name, and nothing is cut off or scrolls.
  */
 export const InANarrowPlace: Story = {
   decorators: [

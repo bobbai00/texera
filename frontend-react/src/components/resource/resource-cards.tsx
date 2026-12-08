@@ -17,13 +17,7 @@
  * under the License.
  */
 
-import {
-  ResourceDescription,
-  type ResourceLayoutProps,
-  ResourceName,
-  ResourceOwner,
-  ResourceSharedThrough,
-} from "./resource-item";
+import { ResourceByline, ResourceDescription, type ResourceLayoutProps, ResourceName } from "./resource-item";
 
 /**
  * A list of resources as cards, side by side: more of each one's description, and room for what else the list says
@@ -50,10 +44,9 @@ export function ResourceCards({ label, items }: ResourceLayoutProps) {
               resource={item.resource}
               className="line-clamp-2"
             />{" "}
-            <ResourceSharedThrough resource={item.resource} />{" "}
-            {/* The owners stand at the foot of the cards, level across a row of them. */}
+            {/* Whose each is stands at the foot of the cards, level across a row of them. */}
             <div className="mt-auto pt-2">
-              <ResourceOwner resource={item.resource} />
+              <ResourceByline item={item} />
             </div>
           </li>
         ))}

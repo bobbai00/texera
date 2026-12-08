@@ -70,6 +70,7 @@ export function AdminComputingUnitPage() {
           label="Computing units"
           resources={units}
           view={view}
+          everyones
           itemDetails={unit => <ComputingUnitDetails unit={unit} />}
           itemActions={unit => (
             <Button

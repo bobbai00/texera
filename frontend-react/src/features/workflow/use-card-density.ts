@@ -21,7 +21,7 @@ import { useStoredState } from "@/components/use-stored-state";
 import type { CardDensity } from "./components/workflow-canvas";
 
 /**
- * How much the cards of every canvas say, as this viewer chose: each operator's settings in one line, unless they
+ * How much the cards of every canvas say, as this viewer chose: each operator's settings side by side, unless they
  * asked for every setting. Their browser keeps it; it is no part of a workflow, which everyone sees alike.
  */
 export function useCardDensity() {

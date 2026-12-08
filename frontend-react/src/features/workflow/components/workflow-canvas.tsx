@@ -55,6 +55,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useFloatingInsets } from "@/components/floating/area-context";
+import { FloatingFront } from "@/components/floating/floating-front";
 import type { Insets } from "@/components/floating/geometry";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
@@ -102,7 +103,7 @@ export interface CanvasTarget {
   onSelection: boolean;
 }
 
-/** How much each operator's card says: its settings in one line, or every setting on a line of its own. */
+/** How much each operator's card says: its settings side by side, or every setting on a line of its own. */
 export type CardDensity = "compact" | "detailed";
 
 /** Executing the workflow up to an operator, which another feature does: why it cannot be done now, or how to start it. */
@@ -116,7 +117,7 @@ export interface WorkflowCanvasProps {
   content: WorkflowContent;
   /** Each operator type the backend offers, by its name: what an operator's card calls its type and its settings. */
   schemas: Map<string, OperatorSchema>;
-  /** How much each card says; compact, the settings in one line, unless the viewer chose otherwise. */
+  /** How much each card says; compact, the settings side by side, unless the viewer chose otherwise. */
   density?: CardDensity;
   /** Why an operator cannot be executed as it is, by its id. */
   problems?: Record<string, string>;
@@ -135,8 +136,11 @@ export interface WorkflowCanvasProps {
    * user's, or, for a guest, who is shown a public workflow as anyone is, the public ones.
    */
   reader?: Reader;
-  /** Shows the result an operator kept, as a click on its chip asks. */
-  onShowResult?: (operatorId: string) => void;
+  /**
+   * What the card that a result's chip opens holds: what the execution shown kept of the operator's output, as the
+   * feature that executes it shows it. Without it, no chip opens.
+   */
+  result?: (operatorId: string) => ReactNode;
   /** The other people editing the workflow: the canvas shows their pointers, and each operator who has it selected. */
   collaborators?: Collaborator[];
   /**
@@ -288,8 +292,10 @@ const nothingHeld: ReadonlyMap<string, Collaborator> = new Map();
 /**
  * The canvas of a workflow: its operators and the links between them, to look at or to edit, and around each operator's
  * card, its chips: above it, the versions of the datasets and models it reads and then the code it was made from, and
- * under it, the result it kept. Where panels float over it, it is drawn once it knows what they cover, so that the
- * workflow is fitted into the rest from the start.
+ * under it, the result it kept, which a click on its chip opens there, in a card under the chip: one result at a time,
+ * until its chip, its card, Escape in either or a click on the empty canvas closes it, or the execution shown no longer
+ * has it. Where panels float over it, it is drawn once it knows what they cover, so that the workflow is fitted into
+ * the rest from the start.
  */
 export function WorkflowCanvas(props: WorkflowCanvasProps) {
   const insets = useFloatingInsets();
@@ -314,7 +320,7 @@ function Canvas({
   results = none,
   chips = true,
   reader,
-  onShowResult,
+  result,
   collaborators = nobody,
   held = nothingHeld,
   shown,
@@ -339,22 +345,6 @@ function Canvas({
   insets,
 }: WorkflowCanvasProps & { insets: Insets }) {
   const theme = useSyncExternalStore(subscribeToTheme, currentTheme);
-  const cards = useMemo(
-    () => ({
-      density,
-      readOnly,
-      onPatch,
-      editing,
-      justAdded,
-      openToRead,
-      onEdit,
-      card,
-      executeUpTo,
-      reader,
-      onShowResult,
-    }),
-    [density, readOnly, onPatch, editing, justAdded, openToRead, onEdit, card, executeUpTo, reader, onShowResult]
-  );
   // React Flow describes every node to whoever comes to it with the keyboard, under this id: how it is selected, moved
   // and removed.
   const nodeDescription = `react-flow__node-desc-${useStore(state => state.rfId)}`;
@@ -367,6 +357,44 @@ function Canvas({
   );
   const { counts, most } = useMemo(() => chipCounts(around), [around]);
   const reach = chipReach(most);
+  // The operator whose result is open, in a card under its chip: it stays open while its chip is on the canvas.
+  const [openResult, setOpenResult] = useState<string>();
+  if (openResult !== undefined && !(result && around[openResult]?.result)) setOpenResult(undefined);
+  // Where the open result's card is drawn: in front of the canvas, and of the panels that float over it.
+  const [front, setFront] = useState<HTMLElement | null>(null);
+  const cards = useMemo(
+    () => ({
+      density,
+      readOnly,
+      onPatch,
+      editing,
+      justAdded,
+      openToRead,
+      onEdit,
+      card,
+      executeUpTo,
+      reader,
+      result,
+      openResult,
+      onOpenResult: setOpenResult,
+      front,
+    }),
+    [
+      density,
+      readOnly,
+      onPatch,
+      editing,
+      justAdded,
+      openToRead,
+      onEdit,
+      card,
+      executeUpTo,
+      reader,
+      result,
+      openResult,
+      front,
+    ]
+  );
   // Panels float over the canvas: what is fitted or brought into view goes in the part that no docked panel covers,
   // with the room the chips take out of the cards.
   const padding = useMemo(() => {
@@ -532,7 +560,8 @@ function Canvas({
         ...linkLook(marks?.links[link.linkID]),
       }));
       // The chips' lines: straight down from each version, and from the code the card was made from, to the card, and
-      // from the card's output to the result it kept.
+      // from the card's output to the result it kept. The line to the result that is open is in the color of its card,
+      // which hangs on from the chip: from the output to what came out of it.
       const lines = content.operators.flatMap((operator): Edge[] => {
         const id = operator.operatorID;
         const { resources = [], derivations = [], result } = around[id] ?? {};
@@ -554,6 +583,7 @@ function Canvas({
             ? [
                 {
                   ...chipLine,
+                  ...(id === openResult && { style: { ...chipLine.style, stroke: "var(--primary)" } }),
                   id: `${resultChipId(id)}:line`,
                   source: id,
                   sourceHandle: output,
@@ -565,7 +595,7 @@ function Canvas({
       });
       return [...links, ...lines];
     });
-  }, [content.links, content.operators, schemas, marks, around, setEdges]);
+  }, [content.links, content.operators, schemas, marks, around, openResult, setEdges]);
 
   // React Flow reports the selection again whenever this function is a new one, so it is always the same one,
   // and it tells the editor only of a selection that differs from the last.
@@ -612,36 +642,59 @@ function Canvas({
   );
 
   /**
-   * Slides the canvas just as far as it must, at the same zoom, for these nodes to be on the screen where no docked
-   * panel covers them, the slide's gap clear of its edges, or, where they do not fit there, their top left corner. It
-   * reads the canvas's size as it is when asked.
+   * Slides the canvas just as far as it must, at the same zoom, for what it draws in a part of the screen, told from
+   * the canvas's top left corner, to be where no docked panel covers it, the slide's gap clear of its edges, or, where
+   * it does not fit there, its top left corner. It reads the canvas's size as it is when asked.
    */
-  const slideToShow = useCallback(
-    (ids: string[]) => {
-      if (ids.length === 0) return;
+  const slideIntoView = useCallback(
+    (left: number, top: number, right: number, bottom: number) => {
       const { width, height } = store.getState();
-      const bounds = getNodesBounds(ids);
       const { x, y, zoom } = getViewport();
       const shift = (from: number, to: number, start: number, end: number) =>
         from < start || to - from > end - start ? start - from : to > end ? end - to : 0;
       const [dx, dy] = [
-        shift(
-          bounds.x * zoom + x,
-          (bounds.x + bounds.width) * zoom + x,
-          insets.left + slideGap,
-          width - insets.right - slideGap
-        ),
-        shift(
-          bounds.y * zoom + y,
-          (bounds.y + bounds.height) * zoom + y,
-          insets.top + slideGap,
-          height - insets.bottom - slideGap
-        ),
+        shift(left, right, insets.left + slideGap, width - insets.right - slideGap),
+        shift(top, bottom, insets.top + slideGap, height - insets.bottom - slideGap),
       ];
       if (dx !== 0 || dy !== 0) void setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 200 });
     },
-    [store, getNodesBounds, getViewport, setViewport, insets]
+    [store, getViewport, setViewport, insets]
   );
+
+  /** Slides these nodes into view (`slideIntoView`). */
+  const slideToShow = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const bounds = getNodesBounds(ids);
+      const { x, y, zoom } = getViewport();
+      slideIntoView(
+        bounds.x * zoom + x,
+        bounds.y * zoom + y,
+        (bounds.x + bounds.width) * zoom + x,
+        (bounds.y + bounds.height) * zoom + y
+      );
+    },
+    [getNodesBounds, getViewport, slideIntoView]
+  );
+
+  // A result that opens is brought into view, its chip and the card under it, and stays there when a panel is docked
+  // over it: the card is drawn in front of the canvas, apart from the chip's node, and is named by the node.
+  useEffect(() => {
+    const canvas = store.getState().domNode;
+    if (openResult === undefined || !canvas || !front) return;
+    const chip = resultChipId(openResult);
+    const drawn = [...canvas.querySelectorAll<HTMLElement>(".react-flow__node"), ...front.children]
+      .filter(each => each instanceof HTMLElement && each.dataset.id === chip)
+      .map(each => each.getBoundingClientRect());
+    if (drawn.length === 0) return;
+    const from = canvas.getBoundingClientRect();
+    slideIntoView(
+      Math.min(...drawn.map(each => each.left)) - from.left,
+      Math.min(...drawn.map(each => each.top)) - from.top,
+      Math.max(...drawn.map(each => each.right)) - from.left,
+      Math.max(...drawn.map(each => each.bottom)) - from.top
+    );
+  }, [openResult, front, store, slideIntoView]);
 
   // What is to be shown becomes what is selected, and is brought into view if it is not. Only a change of what is
   // to be shown does this: a panel that opens or closes after it reselects nothing.
@@ -716,9 +769,9 @@ function Canvas({
     onEdit?.(undefined);
   }
 
-  // When the canvas changes size, or a panel is docked over it, as when an execution's results open, or the card
+  // When the canvas changes size, or a panel is docked over it, as when the chat with the agent is shown, or the card
   // open for editing grows, what is selected stays in view, and so does what has the keyboard, as the chip of a result
-  // that was just shown: the canvas slides just as far as it must, at the same zoom.
+  // that was just closed: the canvas slides just as far as it must, at the same zoom.
   const width = useStore(state => state.width);
   const height = useStore(state => state.height);
   useEffect(() => {
@@ -752,125 +805,132 @@ function Canvas({
 
   return (
     <CardCanvasContext value={cards}>
-      {/* Not modal: the page around the menu stays as it is, and an item may send the keyboard elsewhere. */}
-      <ContextMenu
-        modal={false}
-        onOpenChange={open => !open && setTarget(undefined)}>
-        <ContextMenuTrigger
-          asChild
-          disabled={!menu}>
-          <ReactFlow
-            aria-label="Workflow canvas"
-            // The canvas takes the keyboard when it is clicked, so that its keys work on what is selected there.
-            tabIndex={-1}
-            className="outline-none"
-            colorMode={theme}
-            nodeTypes={nodeTypes}
-            nodes={nodes}
-            edges={edges}
-            onNodesChange={handleNodesChange}
-            onEdgesChange={onEdgesChange}
-            // What is dragged is kept where it was dropped, as the workflow keeps places: without the room or the spread.
-            onNodeDragStop={(_, __, dragged) =>
-              onMove?.(
-                keptPlaces(
-                  Object.fromEntries(dragged.map(node => [node.id, node.position])),
-                  k,
-                  drawn,
-                  openCard,
-                  counts
+      {/* The canvas and, in front of it, the layer where the card of an open result is drawn. */}
+      <div className="relative size-full">
+        {/* Not modal: the page around the menu stays as it is, and an item may send the keyboard elsewhere. */}
+        <ContextMenu
+          modal={false}
+          onOpenChange={open => !open && setTarget(undefined)}>
+          <ContextMenuTrigger
+            asChild
+            disabled={!menu}>
+            <ReactFlow
+              aria-label="Workflow canvas"
+              // The canvas takes the keyboard when it is clicked, so that its keys work on what is selected there.
+              tabIndex={-1}
+              className="outline-none"
+              colorMode={theme}
+              nodeTypes={nodeTypes}
+              nodes={nodes}
+              edges={edges}
+              onNodesChange={handleNodesChange}
+              onEdgesChange={onEdgesChange}
+              // What is dragged is kept where it was dropped, as the workflow keeps places: without the room or the spread.
+              onNodeDragStop={(_, __, dragged) =>
+                onMove?.(
+                  keptPlaces(
+                    Object.fromEntries(dragged.map(node => [node.id, node.position])),
+                    k,
+                    drawn,
+                    openCard,
+                    counts
+                  )
                 )
-              )
-            }
-            isValidConnection={connection => linkProblem(content, ...portsOf(connection)) === undefined}
-            onConnect={connection => {
-              const [source, target] = portsOf(connection);
-              onLink?.({ linkID: newLinkId(), source, target });
-            }}
-            onDelete={({ nodes: deleted, edges: links }) =>
-              onRemove?.({ ...elementsOf(deleted), links: links.map(edge => edge.id) })
-            }
-            onSelectionChange={handleSelectionChange}
-            onNodeDoubleClick={(_, node) => node.type === "operator" && onEdit?.(node.id)}
-            // A double click opens a card: it zooms nothing, wherever it lands.
-            zoomOnDoubleClick={false}
-            onPaneClick={() => editing !== undefined && onEdit?.(undefined)}
-            onNodeContextMenu={(event, node) => openOnNode(event, node.id)}
-            onEdgeContextMenu={(event, edge) => openOnNode(event, edge.id, true)}
-            onSelectionContextMenu={event => setTarget({ at: placeOf(event), onSelection: true })}
-            onPaneContextMenu={openOnCanvas}
-            onKeyDown={handleKeyDown}
-            onKeyDownCapture={handleKeyDownCapture}
-            onFocus={handleFocus}
-            onDragOver={event => event.preventDefault()}
-            onDrop={handleDrop}
-            onPointerMove={handlePointerMove}
-            onPointerLeave={() => onPoint?.(undefined)}
-            fitView
-            fitViewOptions={firstFit}
-            nodesDraggable={!readOnly}
-            nodesConnectable={!readOnly}
-            deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
-            // A large workflow fits a phone's screen too.
-            minZoom={0.2}
-            // React Flow's own note in the corner would lie over the canvas.
-            proOptions={{ hideAttribution: true }}>
-            <Background />
-            {/* The controls and the map stand in the corner the panels leave free, beside a docked one. */}
-            <Controls
-              showInteractive={false}
-              position="bottom-right"
-              orientation="horizontal"
-              fitViewOptions={{ maxZoom: 1, padding, ...fitted }}
-              style={{ marginRight: insets.right + controlGap, marginBottom: insets.bottom + controlGap }}
-            />
-            {map && (
-              <MiniMap
-                pannable
-                zoomable
+              }
+              isValidConnection={connection => linkProblem(content, ...portsOf(connection)) === undefined}
+              onConnect={connection => {
+                const [source, target] = portsOf(connection);
+                onLink?.({ linkID: newLinkId(), source, target });
+              }}
+              onDelete={({ nodes: deleted, edges: links }) =>
+                onRemove?.({ ...elementsOf(deleted), links: links.map(edge => edge.id) })
+              }
+              onSelectionChange={handleSelectionChange}
+              onNodeDoubleClick={(_, node) => node.type === "operator" && onEdit?.(node.id)}
+              // A double click opens a card: it zooms nothing, wherever it lands.
+              zoomOnDoubleClick={false}
+              onPaneClick={() => {
+                if (editing !== undefined) onEdit?.(undefined);
+                setOpenResult(undefined);
+              }}
+              onNodeContextMenu={(event, node) => openOnNode(event, node.id)}
+              onEdgeContextMenu={(event, edge) => openOnNode(event, edge.id, true)}
+              onSelectionContextMenu={event => setTarget({ at: placeOf(event), onSelection: true })}
+              onPaneContextMenu={openOnCanvas}
+              onKeyDown={handleKeyDown}
+              onKeyDownCapture={handleKeyDownCapture}
+              onFocus={handleFocus}
+              onDragOver={event => event.preventDefault()}
+              onDrop={handleDrop}
+              onPointerMove={handlePointerMove}
+              onPointerLeave={() => onPoint?.(undefined)}
+              fitView
+              fitViewOptions={firstFit}
+              nodesDraggable={!readOnly}
+              nodesConnectable={!readOnly}
+              deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
+              // A large workflow fits a phone's screen too.
+              minZoom={0.2}
+              // React Flow's own note in the corner would lie over the canvas.
+              proOptions={{ hideAttribution: true }}>
+              <Background />
+              {/* The controls and the map stand in the corner the panels leave free, beside a docked one. */}
+              <Controls
+                showInteractive={false}
                 position="bottom-right"
-                // Above the controls.
-                style={{ marginRight: insets.right + controlGap, marginBottom: insets.bottom + 4 * controlGap }}
+                orientation="horizontal"
+                fitViewOptions={{ maxZoom: 1, padding, ...fitted }}
+                style={{ marginRight: insets.right + controlGap, marginBottom: insets.bottom + controlGap }}
               />
-            )}
-            {/* Drawn in the canvas's own coordinates, so a pointer is over the same operator for everyone. */}
-            <ViewportPortal>
-              {collaborators.map(collaborator => {
-                if (!collaborator.pointer) return null;
-                // Told as the workflow keeps places, and drawn where this viewer draws what lies there: with the rows
-                // as far apart, and the room the open card takes.
-                const { x, y } = drawnPlaces({ at: collaborator.pointer }, k, drawn, openCard, counts).at;
-                return (
-                  <div
-                    key={collaborator.clientId}
-                    role="img"
-                    aria-label={`Pointer of ${collaborator.name}`}
-                    className={cn(
-                      "pointer-events-none absolute top-0 left-0 z-10 flex items-start transition-transform duration-75",
-                      presenceClassNames(collaborator).text
-                    )}
-                    style={{ transform: `translate(${x}px, ${y}px)` }}>
-                    <MousePointer2Icon className="size-4 fill-current" />
-                    <span className={cn("ml-1 rounded-sm px-1 text-xs", presenceClassNames(collaborator).label)}>
-                      {collaborator.name}
-                    </span>
-                  </div>
-                );
-              })}
-            </ViewportPortal>
-          </ReactFlow>
-        </ContextMenuTrigger>
-        {menu && target && (
-          <ContextMenuContent
-            className="w-56"
-            // An item that opened something to type in, such as a new comment, keeps the keyboard there.
-            onCloseAutoFocus={event => {
-              if (typing(document.activeElement)) event.preventDefault();
-            }}>
-            {menu(target)}
-          </ContextMenuContent>
-        )}
-      </ContextMenu>
+              {map && (
+                <MiniMap
+                  pannable
+                  zoomable
+                  position="bottom-right"
+                  // Above the controls.
+                  style={{ marginRight: insets.right + controlGap, marginBottom: insets.bottom + 4 * controlGap }}
+                />
+              )}
+              {/* Drawn in the canvas's own coordinates, so a pointer is over the same operator for everyone. */}
+              <ViewportPortal>
+                {collaborators.map(collaborator => {
+                  if (!collaborator.pointer) return null;
+                  // Told as the workflow keeps places, and drawn where this viewer draws what lies there: with the rows
+                  // as far apart, and the room the open card takes.
+                  const { x, y } = drawnPlaces({ at: collaborator.pointer }, k, drawn, openCard, counts).at;
+                  return (
+                    <div
+                      key={collaborator.clientId}
+                      role="img"
+                      aria-label={`Pointer of ${collaborator.name}`}
+                      className={cn(
+                        "pointer-events-none absolute top-0 left-0 z-10 flex items-start transition-transform duration-75",
+                        presenceClassNames(collaborator).text
+                      )}
+                      style={{ transform: `translate(${x}px, ${y}px)` }}>
+                      <MousePointer2Icon className="size-4 fill-current" />
+                      <span className={cn("ml-1 rounded-sm px-1 text-xs", presenceClassNames(collaborator).label)}>
+                        {collaborator.name}
+                      </span>
+                    </div>
+                  );
+                })}
+              </ViewportPortal>
+            </ReactFlow>
+          </ContextMenuTrigger>
+          {menu && target && (
+            <ContextMenuContent
+              className="w-56"
+              // An item that opened something to type in, such as a new comment, keeps the keyboard there.
+              onCloseAutoFocus={event => {
+                if (typing(document.activeElement)) event.preventDefault();
+              }}>
+              {menu(target)}
+            </ContextMenuContent>
+          )}
+        </ContextMenu>
+        <FloatingFront ref={setFront} />
+      </div>
     </CardCanvasContext>
   );
 }

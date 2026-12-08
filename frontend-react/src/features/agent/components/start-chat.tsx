@@ -23,7 +23,6 @@ import type { ResourceReference } from "../protocol";
 import { useOwnChat } from "../use-own-chat";
 import { chatTransitionName } from "./agent-panel";
 import { ChatBody } from "./chat-body";
-import { ModelChoice } from "./model-choice";
 import { ShareChat } from "./share-chat";
 import { StartDeck } from "./start-deck";
 
@@ -54,8 +53,9 @@ function greetingAt(hour: number): string {
  * recent chats roll on four cards over the box. The agent finds data and models and shows them as cards, which the
  * user picks for their next message. Once it starts a workflow, the page moves to that workflow, and the chat with it.
  * A chat that is open says its name, whose it is when it is someone else's, and is shared from its header: the
- * navigation beside the page lists the chats and starts a new one. The chat has the page to itself, so it is read in a
- * wide column, in the page's size of text.
+ * navigation beside the page lists the chats and starts a new one. The chat has the window's height and no more: its
+ * messages scroll, across the page's width, and the box stays in view under them. Both are read in a column in the
+ * page's middle, in the page's size of text.
  */
 export function StartChat({ chatId, userId, userName, onStarted, onWorkflow, attach }: StartChatProps) {
   const chat = useOwnChat(chatId, onStarted);
@@ -69,9 +69,9 @@ export function StartChat({ chatId, userId, userName, onStarted, onWorkflow, att
     <section
       aria-label="Agent"
       style={{ viewTransitionName: chatTransitionName }}
-      className="mx-auto flex h-full w-full max-w-5xl flex-col bg-background px-4 pb-4">
+      className="flex min-h-0 flex-1 flex-col bg-background">
       {chatId !== undefined && (
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-6">
           <h1 className="min-w-0 truncate font-medium">{chat.resource?.name ?? "Chat"}</h1>
           {chat.resource && !isOwn(chat.resource) && (
             <span className="shrink-0 text-sm text-muted-foreground">by {chat.resource.owner}</span>
@@ -96,16 +96,11 @@ export function StartChat({ chatId, userId, userName, onStarted, onWorkflow, att
           gathered
           size="page"
           empty={
-            <div className="flex flex-col items-center gap-6">
+            <div className="flex flex-col items-center gap-6 px-4">
               <h1 className="text-2xl font-semibold tracking-tight">
                 {greetingAt(new Date().getHours())}, {firstName}
               </h1>
               {chatId === undefined && <StartDeck />}
-              <ModelChoice
-                models={chat.models}
-                model={chat.model}
-                onChoose={chat.chooseModel}
-              />
             </div>
           }
         />

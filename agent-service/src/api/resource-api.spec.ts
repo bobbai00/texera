@@ -21,6 +21,7 @@ import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { env } from "../config/env";
 import {
   createComputingUnit,
+  engineMemoryOf,
   listComputingUnits,
   listFiles,
   listResources,
@@ -246,12 +247,21 @@ describe("computing units", () => {
 
     await createComputingUnit(TOKEN, { name: "Big one", type: "kubernetes", cpu: "4", memory: "8Gi" });
 
-    expect(JSON.parse(asked[0].init.body as string)).toMatchObject({
+    // Every field is one the service takes: it makes no cluster unit whose engine or shared memory is not a size.
+    expect(JSON.parse(asked[0].init.body as string)).toEqual({
       unitType: "kubernetes",
+      name: "Big one",
       cpuLimit: "4",
       memoryLimit: "8Gi",
+      gpuLimit: "0",
+      jvmMemorySize: "2G",
+      shmSize: "64Mi",
       uri: "",
     });
+  });
+
+  test("gives the engine of a cluster's unit 1G of a gibibyte or less, and 2G of more", () => {
+    expect(["512Mi", "1Gi", "1536Mi", "2Gi", "16Gi"].map(engineMemoryOf)).toEqual(["1G", "1G", "1G", "2G", "2G"]);
   });
 });
 
