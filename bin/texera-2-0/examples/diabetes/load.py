@@ -19,7 +19,8 @@
 """Puts a diabetes research team's data, as prepare.py wrote it, into a Texera deployment: each folder of
 datasets/ becomes a dataset of the File Service, and each folder of models/ a model, fitted or a published
 equation, each with all its files in one version; and each file of workflows/ beside this script one of the
-team's workflows, ready to open and execute. They are alice's, and bob may read them.
+team's workflows, ready to open and execute. They are alice's, in her project Diabetes research, which bob may
+read.
 
     python3 load.py                                  # ~/texera-diabetes into http://127.0.0.1:18080
     python3 load.py --data ~/texera-diabetes --gw http://127.0.0.1:18080
@@ -30,8 +31,8 @@ reach, one of its own from TEXERA_ALICE_PASSWORD and TEXERA_BOB_PASSWORD. Where 
 (--admin-user and --admin-password, texera and texera on a single-node stack), they are registered, let in while
 the deployment is invite-only, and given their display names; elsewhere their accounts have to be there already.
 
-What alice already has by a name is left as it is, and only bob's access to it is checked, so a second run adds
-only what is missing. A dataset or model of hers that has no version, as a run that stopped midway leaves one, is
+What alice already has by a name is left as it is, and is put into the project if it is not there, so a second run
+adds only what is missing. A dataset or model of hers that has no version, as a run that stopped midway leaves one, is
 made again.
 
 A name in Texera is letters, digits, "_" and "-", so a card's name is written with each run of anything else as
@@ -40,7 +41,7 @@ File Service knows them, and "other" where it does not, such as an equation's "p
 
 The workflows are the prototype's fifteen, rebuilt as Texera's: each reads one of the datasets and sums it up, some
 through a published equation, read from its model's file by a Python UDF. Left out, as this branch has no place
-for them: the prototype's operators, brand, project and computing unit. uploads/screening_cohort.csv stays a file
+for them: the prototype's operators, brand and computing unit. uploads/screening_cohort.csv stays a file
 on disk, for the demo to attach.
 
 Only the standard library is used. The loading itself is ../loading.py, which the examples share.
@@ -61,6 +62,12 @@ PEOPLE = {
     "bob": {"name": "Bob Builder", "email": "bob@example.com", "password": "bob-password"},
 }
 OWNER, READER = "alice", "bob"
+# Where everything goes: a project of alice's, which bob may read.
+PROJECT = {
+    "name": "Diabetes research",
+    "description": "A diabetes research team's datasets, models and workflows: screening people for diabetes, and "
+    "the kidney, liver and eye disease that comes with it.",
+}
 WORKFLOWS = pathlib.Path(__file__).resolve().parent / "workflows"
 
 
@@ -72,7 +79,7 @@ def main() -> None:
         sys.exit(f"load.py: {data} has no datasets/ and models/: run prepare.py --out {data} first")
 
     try:
-        team, outcomes = load_team(args, PEOPLE, OWNER, READER)
+        team, outcomes = load_team(args, PEOPLE, OWNER, READER, PROJECT)
         workflows = load_workflows(team, OWNER, READER, WORKFLOWS, args.replace)
     except Failure as failure:
         sys.exit(f"load.py: {failure}")
@@ -89,6 +96,7 @@ def main() -> None:
         f"\n{len(outcomes)} datasets and models: {made} made, {outcomes.count('there')} there already. "
         f"Workflows: {workflows.count('made')} made, {workflows.count('there')} there already."
     )
+    print(f"All of it is in {OWNER}'s project {PROJECT['name']}, which {READER} may read.")
     logins = ", or ".join(f"{login} ({who['password']})" for login, who in PEOPLE.items())
     print(f"Sign in at {gw} as {logins}.")
 

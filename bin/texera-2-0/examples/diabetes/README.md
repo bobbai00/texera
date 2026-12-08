@@ -71,15 +71,16 @@ python3 load.py --data ~/texera-diabetes --gw http://127.0.0.1:18080
 ```
 
 `load.py` registers alice and bob (passwords `alice-password` and `bob-password`), lets them in as the administrator
-where the deployment is invite-only, makes each dataset and model with all its files in one version, and gives bob
-read access to each.
+where the deployment is invite-only, and makes alice's project **Diabetes research**, which bob may read. Everything
+goes into it: each dataset and model with all its files in one version, and the fifteen workflows.
 
 The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set. The stack lists two, and a chat uses the first
 unless another is picked (`frontend-react/e2e/stack/litellm-config.yaml`).
 
 ## The demo
 
-Sign in to the React app as alice (`http://127.0.0.1:18080/alpha/`), make a workflow, and open it. The canvas is
+Sign in to the React app as alice (`http://127.0.0.1:18080/alpha/`), pick **Diabetes research** at the top of the
+sidebar, so that what she and the agent make goes into the project, then make a workflow and open it. The canvas is
 empty, and the **Agent** panel is docked on the right.
 
 ### Part 1: what there is, and an inference (alice)
@@ -141,7 +142,7 @@ ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
    turns it on (`COMPUTING_UNIT_SHARING_ENABLED`). On single-node every unit is the deployment's one engine, so there
    are no sizes to pick.
 6. **Chats are kept in memory** by the Agent Service, and are gone when it restarts.
-7. **Left out:** the project and its brand, the team's own operators, and `verify.py`, `clean.py` and `scenario.py`.
+7. **Left out:** the project's brand, the team's own operators, and `verify.py`, `clean.py` and `scenario.py`.
    The fifteen workflows are Texera's here: the one that used the team's CGM operator counts and averages the
    readings with Aggregate instead.
 

@@ -15,9 +15,13 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""What the examples' load.py scripts share: putting a team's project, as a prepare.py wrote it, into a Texera
+"""What the examples' load.py scripts share: putting a team's data, as a prepare.py wrote it, into a Texera
 deployment. Each folder of datasets/ becomes a dataset of the File Service, and each folder of models/ a model,
 each with all its files in one version. They are the owner's, and the reader may read them.
+
+Where an example names a project, the owner's project of that name is made, unless the owner has one, and shared
+with the reader to read. Everything is then made in it, and what the owner had already is put into it, so the
+reader reads all of it through the project. Where an example names none, each thing is shared with the reader.
 
 A folder holds a card.json (the name, the description, the version's message and, for a model, its spec) and the
 files of the version. A name in Texera is letters, digits, "_" and "-", so a card's name is written with each run
@@ -63,6 +67,9 @@ PART_SIZE = 50 * 1024 * 1024
 ID = {"dataset": "did", "model": "mid"}
 NAME_PARAMETER = {"dataset": "datasetName", "model": "modelName"}
 
+# The header of a request that makes a resource, naming the project it goes into (Resources.ProjectHeader).
+PROJECT_HEADER = "Texera-Project"
+
 
 class Failure(Exception):
     """A call the deployment refused, with what it said."""
@@ -75,12 +82,14 @@ def claims_of(token: str) -> dict:
 
 
 class Api:
-    """The Texera API through the gateway, as one person or as nobody."""
+    """The Texera API through the gateway, as one person or as nobody. What the person makes goes into `project`,
+    the rid of a project of theirs, once it is set."""
 
     def __init__(self, gw: str, token: str | None = None):
         self.gw = gw
         self.token = token
         self.claims = claims_of(token) if token else {}
+        self.project: int | None = None
 
     def call(self, method: str, path: str, *, query=None, json_body=None, data=None, content_type=None):
         """The status and body of a call. Each query value is encoded once, as the React app's are."""
@@ -88,6 +97,9 @@ class Api:
         if query:
             url += "?" + "&".join(f"{k}={urllib.parse.quote(str(v), safe='')}" for k, v in query.items())
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        if self.project is not None:
+            # Only the endpoints that make a resource read it.
+            headers[PROJECT_HEADER] = str(self.project)
         if json_body is not None:
             data, content_type = json.dumps(json_body).encode(), "application/json"
         if content_type:
@@ -229,6 +241,35 @@ def share(api: Api, kind: str, rid: int, email: str, privilege: str = "READ") ->
     return True
 
 
+def let_read(api: Api, kind: str, rid: int, email: str) -> bool:
+    """Lets the reader, the account with this email, read the owner's dataset, model or workflow: through the
+    owner's project, which the reader may read, where the owner has one, by putting it there if it is not; else
+    by sharing it with them. Whether it changed anything."""
+    if api.project is None:
+        return share(api, kind, rid, email)
+    if (api.must("GET", f"/v1/{kind}s/{rid}").get("project") or {}).get("rid") == api.project:
+        return False
+    api.must("PUT", f"/v1/{kind}s/{rid}/project", json_body={"project": api.project})
+    return True
+
+
+def load_project(api: Api, project: dict, reader: tuple[str, Api]) -> None:
+    """Makes the project, its name and description, as the person's, unless they have one of its name, and lets
+    the reader (their login, and the API as them) read it. Whatever the person makes from then on goes into it."""
+    reader_login, reader_api = reader
+    name = project["name"]
+    page = api.must("GET", "/v1/projects", query={"q": name})
+    mine = [p for p in page["items"] if p["name"] == name and p["owner"]["uid"] == api.claims["userId"]]
+    rid = mine[0]["rid"] if mine else api.must("POST", "/v1/projects", json_body=project)["rid"]
+    uid = reader_api.claims["userId"]
+    entries = api.must("GET", f"/v1/projects/{rid}/access")["entries"]
+    let = all(entry["user"]["uid"] != uid for entry in entries)
+    if let:
+        api.must("PUT", f"/v1/projects/{rid}/access/{uid}", json_body={"privilege": "READ"})
+    api.project = rid
+    print(f"   {name}: {'there' if mine else 'made'}" + (f"; {reader_login} may read it now" if let else ""))
+
+
 def creation(kind: str, name: str, card: dict) -> dict:
     """What creating the dataset or model of a card asks for: private, and downloadable by whoever may read it."""
     if kind == "dataset":
@@ -267,7 +308,7 @@ def load(api: Api, kind: str, folder: pathlib.Path, mine: dict, reader: tuple[st
         rid = found[kind][ID[kind]]
         versions = api.must("GET", f"/{kind}/{rid}/version/list")
         if versions and not replace:
-            let = share(api, kind, rid, reader_email)
+            let = let_read(api, kind, rid, reader_email)
             newest = max(versions, key=lambda version: version["creationTime"])["name"]
             print(f"   {name}: there, {newest}" + (f"; {reader_login} may read it now" if let else ""))
             return "there"
@@ -284,7 +325,7 @@ def load(api: Api, kind: str, folder: pathlib.Path, mine: dict, reader: tuple[st
         data=card["message"].encode(),
         content_type="text/plain; charset=utf-8",
     )
-    share(api, kind, rid, reader_email)
+    let_read(api, kind, rid, reader_email)
     said = ""
     if kind == "model":
         spec = card.get("spec") or {}
@@ -325,9 +366,12 @@ def arguments(description: str, data: pathlib.Path, owner: str) -> argparse.Argu
     return parser
 
 
-def load_team(args: argparse.Namespace, people: dict, owner: str, reader: str) -> tuple[dict, list]:
-    """Signs the team in and loads the folder's datasets and models as the owner's, which the reader may read.
-    The team's APIs by login, and what was done with each dataset and model."""
+def load_team(
+    args: argparse.Namespace, people: dict, owner: str, reader: str, project: dict | None = None
+) -> tuple[dict, list]:
+    """Signs the team in and loads the folder's datasets and models as the owner's, which the reader may read: in
+    the owner's project, where a project (its name and description) is given. The team's APIs by login, and what
+    was done with each dataset and model."""
     gw = args.gw.rstrip("/")
     data = args.data.expanduser()
     admin = sign_in(gw, args.admin_user, args.admin_password)
@@ -338,6 +382,9 @@ def load_team(args: argparse.Namespace, people: dict, owner: str, reader: str) -
         who["password"] = os.environ.get(f"TEXERA_{login.upper()}_PASSWORD") or who["password"]
     print("== people" + ("" if admin else f" (no administrator signed in as {args.admin_user})"))
     team = {login: person(gw, admin, login, who) for login, who in people.items()}
+    if project:
+        print(f"== project, {owner}'s; {reader} may read it, and all that is in it")
+        load_project(team[owner], project, (reader, team[reader]))
     outcomes = []
     for kind, plural in (("dataset", "datasets"), ("model", "models")):
         print(f"== {plural}, {owner}'s; {reader} may read each")
@@ -372,7 +419,7 @@ def load_workflows(team: dict, owner: str, reader: str, folder: pathlib.Path, re
         name = template["name"]
         found = existing.get(name)
         if found and not replace:
-            let = share(api, "workflow", found["wid"], email)
+            let = let_read(api, "workflow", found["wid"], email)
             print(f"   {name}: there" + (f"; {reader} may open it now" if let else ""))
             outcomes.append("there")
             continue
@@ -386,7 +433,7 @@ def load_workflows(team: dict, owner: str, reader: str, folder: pathlib.Path, re
         made = api.must("POST", "/workflow/create", json_body={"name": name, "content": content})["workflow"]
         if template.get("description"):
             api.must("POST", "/workflow/update/description", json_body={"wid": made["wid"], "description": template["description"]})
-        share(api, "workflow", made["wid"], email)
+        let_read(api, "workflow", made["wid"], email)
         print(f"   {name}: {'made again' if found else 'made'}, {len(template['content']['operators'])} operators")
         outcomes.append("made")
     return outcomes
