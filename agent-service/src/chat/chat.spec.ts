@@ -980,7 +980,7 @@ describe("a chat, after the service restarts", () => {
               type: "text",
               value:
                 '1 of the 1 datasets match "patients":\n' +
-                "- Cohort (id 5, owner: alice@example.com)\n  New patients\n  no version yet",
+                "- Cohort (id 5, owner: alice@example.com)\n  New patients\n  no version yet\n  link: /datasets/5",
             },
           },
         ],
@@ -1287,10 +1287,11 @@ describe("a chat whose agent starts a workflow", () => {
       { execute: (input: unknown, options: unknown) => unknown }
     >;
 
-    expect(await tools.add_operator.execute({ operatorType: "CSVFileScan" }, {})).toBe(
-      "[ERROR] This chat has no workflow yet. Call start_workflow with a short name for it first, then add its operators."
+    const writing = { operators: [{ operatorId: "op1", operatorType: "CSVFileScan" }] };
+    expect(await tools.edit_workflow.execute(writing, {})).toBe(
+      "[ERROR] This chat has no workflow yet. Call start_workflow with a short name for it first, then write its operators."
     );
-    expect(String(await tools.execute_operator.execute({ operatorId: "x" }, {}))).toContain("no workflow yet");
+    expect(String(await tools.execute_workflow.execute({ operatorIds: ["x"] }, {}))).toContain("no workflow yet");
 
     await agent.startWorkflow("Mine");
 

@@ -19,7 +19,7 @@
 
 import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { SparklesIcon } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { expect, fn, waitFor, within } from "storybook/test";
 import { FloatingArea } from "@/components/floating/floating-area";
 import { FloatingPanel } from "@/components/floating/floating-panel";
@@ -87,7 +87,9 @@ function answered(sentAt: number): ChatStep[] {
       messageId: "m1",
       role: "agent",
       content: [
-        "The densest cells are in the **cerebellum**, then the olfactory bulb, in Mouse-brain-spots:",
+        "The densest cells are in the **cerebellum**, then the olfactory bulb. The counts are from this dataset:",
+        "",
+        "[Mouse-brain-spots](/datasets/4)",
         "",
         "| Region | Cells per mm³ |",
         "| --- | --- |",
@@ -104,22 +106,23 @@ function answered(sentAt: number): ChatStep[] {
 }
 
 /** A chat as the body has it from the hook that keeps it open, made of its steps, with nothing behind it. */
+function chatOf(steps: ChatStep[]): ChatBodyChat {
+  return {
+    chat: undefined,
+    resource: undefined,
+    steps,
+    working: turnsOf(steps).some(turn => !turn.done),
+    connected: true,
+    refused: false,
+    say: fn(),
+    stop: fn(),
+    problem: undefined,
+  };
+}
+
 function Chat({ steps, size }: { steps: (sentAt: number) => ChatStep[]; size: ChatSize }) {
   // The message was sent a minute and five seconds before the story is drawn, so its time reads the same each time.
-  const [chat] = useState((): ChatBodyChat => {
-    const turns = turnsOf(steps(Date.now() - 65_000));
-    return {
-      chat: undefined,
-      resource: undefined,
-      turns,
-      working: turns.some(turn => !turn.done),
-      connected: true,
-      refused: false,
-      say: fn(),
-      stop: fn(),
-      problem: undefined,
-    };
-  });
+  const [chat] = useState(() => chatOf(steps(Date.now() - 65_000)));
   return (
     <ChatBody
       chat={chat}
@@ -127,6 +130,41 @@ function Chat({ steps, size }: { steps: (sentAt: number) => ChatStep[]; size: Ch
       empty={null}
       size={size}
     />
+  );
+}
+
+/** A chat whose agent goes on working: each press of the button under it is one more step of its answer. */
+function GrowingChat({ size }: { size: ChatSize }) {
+  const [sentAt] = useState(() => Date.now() - 65_000);
+  const [more, setMore] = useState(0);
+  const chat = useMemo(() => {
+    const read = Array.from({ length: more }, (_, at): ChatStep => ({
+      id: `more-${at}`,
+      messageId: "m1",
+      role: "agent",
+      content: `The file ${at + 1} says how the cells of one more region were counted, and by whom.`,
+      timestamp: sentAt,
+      isEnd: false,
+      toolCalls: [{ toolName: "read_file", toolCallId: `r${at}`, input: { path: `/repository/region-${at + 1}.py` } }],
+      toolResults: [{ toolCallId: `r${at}`, output: "import numpy as np" }],
+    }));
+    return chatOf([...working(sentAt), ...read]);
+  }, [sentAt, more]);
+  return (
+    <>
+      <ChatBody
+        chat={chat}
+        userId={alice.uid}
+        empty={null}
+        size={size}
+      />
+      <button
+        type="button"
+        className="shrink-0 border-t p-2 text-sm"
+        onClick={() => setMore(more + 12)}>
+        The agent works on
+      </button>
+    </>
   );
 }
 
@@ -207,13 +245,116 @@ export const AnsweredOnThePage: Story = {
   },
 };
 
-/** The same answer beside the canvas, a step smaller. */
+/**
+ * The same answer beside the canvas, a step smaller. The dataset the answer links to on a line of its own is a card,
+ * where the answer names it; what the search found is one line among what the agent did, which opens to what the tool
+ * answered.
+ */
 export const AnsweredInThePanel: Story = {
   args: { steps: answered },
   decorators: [inThePanel],
-  play: async ({ canvas }) => {
+  play: async ({ canvas, userEvent }) => {
     const answer = canvas.getByRole("region", { name: "Texera Agent answered" });
     await expect(textSizeOf(within(answer).getByText(/^The counts are of both sides/))).toBe("14px");
+
+    const card = within(answer).getByRole("article", { name: "Dataset Mouse-brain-spots" });
+    await expect(within(card).getByRole("link", { name: "Mouse-brain-spots" }).getAttribute("href")).toMatch(
+      /\/datasets\/4$/
+    );
+    // The card stands between the words before it and the table after it, as the answer has them.
+    const before = within(answer).getByText(/^The densest cells are in the/);
+    const after = within(answer).getByRole("table");
+    await expect(before.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await expect(card.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await userEvent.click(within(answer).getByRole("button", { name: "2 steps" }));
+    const search = within(answer).getByRole("button", { name: /Looked for datasets: brain · 1 found/ });
+    await userEvent.click(search);
+    await expect(within(answer).getByText("1 found")).toBeVisible();
+  },
+};
+
+/**
+ * A chat that grows while it is read stays on its end. Once the reader scrolls up it leaves them there, a line under
+ * the chat says there is more, and that line takes them back to the end, which is followed again.
+ */
+export const FollowsItsEnd: Story = {
+  render: args => <GrowingChat size={args.size} />,
+  decorators: [inThePanel],
+  play: async ({ canvas, userEvent }) => {
+    const log = canvas.getByRole("log");
+    const more = canvas.getByRole("button", { name: "The agent works on" });
+    /** How far the chat's end is under what shows of it. */
+    const fromEnd = () => Math.round(log.scrollHeight - log.scrollTop - log.clientHeight);
+    const settled = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    await userEvent.click(more);
+    await userEvent.click(more);
+    await userEvent.click(more);
+    await settled();
+    // The chat is now longer than what shows of it, and what shows is its end.
+    await expect(log.scrollHeight).toBeGreaterThan(log.clientHeight + 200);
+    await expect(fromEnd()).toBe(0);
+    await expect(canvas.queryByRole("button", { name: "Latest" })).not.toBeInTheDocument();
+
+    // The reader scrolls up, and the agent works on: they stay where they are.
+    log.scrollTop = 40;
+    await settled();
+    await userEvent.click(more);
+    await settled();
+    await expect(log.scrollTop).toBe(40);
+    await userEvent.click(canvas.getByRole("button", { name: "Latest" }));
+    await settled();
+    await expect(fromEnd()).toBe(0);
+    await expect(canvas.queryByRole("button", { name: "Latest" })).not.toBeInTheDocument();
+
+    // Back at the end, the chat is followed again.
+    await userEvent.click(more);
+    await settled();
+    await expect(fromEnd()).toBe(0);
+    // The newest step is the lowest thing in the chat, above the line that says the agent is thinking.
+    await expect(within(log).getByRole("status")).toBeVisible();
+  },
+};
+
+/**
+ * A replay of an answer: the chat as it stood step by step, steered from where the box is. The step it stands at is
+ * open to what its tool answered. Leaving it shows the chat as it is, and the box again.
+ */
+export const Replayed: Story = {
+  args: { steps: answered },
+  decorators: [inThePanel],
+  play: async ({ canvas, userEvent }) => {
+    const answer = () => canvas.getByRole("region", { name: "Texera Agent answered" });
+    await userEvent.click(within(answer()).getByRole("button", { name: "Replay" }));
+
+    const replay = canvas.getByRole("group", { name: "Replay of the chat" });
+    await expect(within(replay).getByRole("status")).toHaveTextContent("Replay · step 1 of 4");
+    await expect(canvas.queryByRole("textbox", { name: "Message the agent" })).not.toBeInTheDocument();
+    // Only the message has been played: nothing of the answer shows yet.
+    await expect(canvas.queryByRole("region", { name: "Texera Agent answered" })).not.toBeInTheDocument();
+    // The slider has the keyboard, so the arrow keys step through the chat.
+    const slider = within(replay).getByRole("slider", { name: "Step of the chat" });
+    await expect(slider).toHaveFocus();
+
+    await userEvent.click(within(replay).getByRole("button", { name: "Next step" }));
+    await userEvent.click(within(replay).getByRole("button", { name: "Next step" }));
+    await expect(within(replay).getByRole("status")).toHaveTextContent("Replay · step 3 of 4");
+    const did = within(within(answer()).getByRole("list", { name: "What the agent did" })).getAllByRole("listitem");
+    await expect(did).toHaveLength(2);
+    await expect(did[1]).toHaveAttribute("aria-current", "step");
+    await expect(within(did[1]).getByText("import numpy as np")).toBeVisible();
+    // Nothing is under way in a replay, and the answer is not there before its step.
+    await expect(within(answer()).queryByRole("status")).not.toBeInTheDocument();
+    await expect(within(answer()).queryByRole("table")).not.toBeInTheDocument();
+
+    await userEvent.click(within(replay).getByRole("button", { name: "Next step" }));
+    await expect(within(answer()).getByRole("table")).toBeVisible();
+    await expect(within(replay).getByRole("button", { name: "Next step" })).toBeDisabled();
+
+    await userEvent.click(within(replay).getByRole("button", { name: "Back to the chat" }));
+    await expect(canvas.getByRole("textbox", { name: "Message the agent" })).toBeVisible();
+    await expect(within(answer()).getByRole("button", { name: "2 steps" })).toBeVisible();
   },
 };
 

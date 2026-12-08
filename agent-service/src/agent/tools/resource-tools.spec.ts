@@ -138,8 +138,10 @@ describe("list_resources", () => {
     expect(result.text).toContain("- Onset-risk [sklearn, joblib] (id 1, owner: alice@example.com)");
     expect(result.text).toContain(`newest version: /model/alice@example.com/Onset-risk/${versionName}`);
     expect(result.text).toContain(
-      "- Readmission-risk (id 2, owner: alice@example.com)\n  Who comes back to hospital\n  no version yet"
+      "- Readmission-risk (id 2, owner: alice@example.com)\n  Who comes back to hospital\n  no version yet\n  link: /models/2"
     );
+    // Each with its link too, which is how an answer recommends it: the chat draws a card where one stands alone.
+    expect(result.text).toContain(`/Onset-risk/${versionName}\n  link: /models/1`);
     // Listing opens none of them.
     expect(opened).toEqual([]);
     expect(result.resources).toEqual([

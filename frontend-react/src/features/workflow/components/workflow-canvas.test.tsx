@@ -26,6 +26,7 @@ import { AreaContext } from "@/components/floating/area-context";
 import { noInsets } from "@/components/floating/geometry";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { formatTime } from "@/lib/format";
 import type { Operator, Point } from "@/lib/workflow/model";
 import { dragOnCanvas } from "@/testing/canvas";
 import { admin } from "@/testing/fixtures";
@@ -1136,6 +1137,31 @@ describe("the chips around the cards", () => {
     expect(chipLines()).toHaveLength(3);
 
     await user.click(limit);
+    expect(onShowResult).toHaveBeenCalledExactlyOnceWith("limit");
+  });
+
+  it("draws a result an earlier execution kept as the same chip, quieter, and says that it is an earlier one's", async () => {
+    const onShowResult = vi.fn();
+    const endedAt = Date.UTC(2026, 10, 18, 10, 0, 12);
+    const { user } = renderCanvas({
+      results: { ...results, limit: { ...results.limit, earlier: { executionId: 4, endedAt } } },
+      onShowResult,
+    });
+
+    const earlier = await screen.findByRole("button", { name: "Earlier result of Limit: 2 rows" });
+    // In the place of any result, with a dashed outline in place of the solid one of the execution shown.
+    expect(chipAt(earlier)).toBe("translate(790px, 82px)");
+    expect(earlier).toHaveClass("border-dashed", "text-muted-foreground");
+    expect(earlier).not.toHaveClass("border-primary");
+    expect(earlier).toHaveAccessibleDescription(
+      `Show the result of Limit: 2 rows. From an earlier execution · ended ${formatTime(endedAt)}`
+    );
+    // The result of the execution shown is drawn as it always is.
+    const own = screen.getByRole("button", { name: "Result of Filter: Visualization" });
+    expect(own).toHaveClass("border-primary");
+    expect(own).not.toHaveClass("border-dashed");
+
+    await user.click(earlier);
     expect(onShowResult).toHaveBeenCalledExactlyOnceWith("limit");
   });
 

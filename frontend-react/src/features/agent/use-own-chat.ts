@@ -18,12 +18,11 @@
  */
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useWorkingProject } from "@/components/resource/working-project";
 import type { Resource } from "@/lib/resource";
 import { type Chat, chatListQuery, chatListsKey, chatModelsQuery, chatResource, chatsIn, createChat } from "./api";
-import type { ChatInfo, Reference } from "./protocol";
-import { type Turn, turnsOf } from "./turns";
+import type { ChatInfo, ChatStep, Reference } from "./protocol";
 import { useLiveChat } from "./use-live-chat";
 
 /** A chat that the start page has open. */
@@ -40,7 +39,8 @@ export interface OwnChat {
   models: string[];
   model: string | undefined;
   chooseModel: (model: string) => void;
-  turns: Turn[];
+  /** Every step of the chat, as its socket told them: the people's messages and the steps of the agent's answers. */
+  steps: ChatStep[];
   /** Whether the agent is answering. */
   working: boolean;
   /** Whether what is said reaches the service: there is no chat yet, or its socket is open. */
@@ -81,7 +81,6 @@ export function useOwnChat(chatId: number | undefined, onStarted: (chatId: numbe
     },
   });
 
-  const turns = useMemo(() => turnsOf(snapshot.steps), [snapshot.steps]);
   const chat = chatId === undefined ? undefined : snapshot.chat;
   const listed = chatId === undefined ? undefined : chatsIn(lists).find(each => each.id === chatId);
   return {
@@ -90,7 +89,7 @@ export function useOwnChat(chatId: number | undefined, onStarted: (chatId: numbe
     models,
     model,
     chooseModel,
-    turns,
+    steps: snapshot.steps,
     working: start.isPending || chat?.state === "GENERATING" || chat?.state === "STOPPING",
     connected: client === undefined || snapshot.connected,
     refused: snapshot.refused,

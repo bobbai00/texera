@@ -31,6 +31,8 @@ export interface StubTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** What the server says of the tool, as the Texera MCP Server says of each of its tools whether it changes anything. */
+  annotations?: { readOnlyHint: boolean };
 }
 
 /** A call the server was sent, with what its request carried. */
@@ -43,10 +45,11 @@ export interface StubCall {
 }
 
 /** A tool that takes anything, as a test needs no more of one. */
-export const stubTool = (name: string, description = `What ${name} does.`): StubTool => ({
+export const stubTool = (name: string, description = `What ${name} does.`, readOnly?: boolean): StubTool => ({
   name,
   description,
   inputSchema: { type: "object", properties: {}, additionalProperties: true },
+  ...(readOnly !== undefined && { annotations: { readOnlyHint: readOnly } }),
 });
 
 export class StubMcpServer {

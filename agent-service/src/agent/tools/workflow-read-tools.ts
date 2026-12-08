@@ -114,9 +114,7 @@ export function operatorResult(context: WorkflowReadContext, operatorId: string)
   const error = getOperatorErrorText(record.summary);
   if (error) return `Operator ${operatorId} failed when it was last executed:\n${error}`;
   if (!record.summary.resultSummary) return `Operator ${operatorId} was executed and has no output table.`;
-  // The shared output starts with "Executed operator <id>", which would read as an execution just now.
-  const [, ...rest] = formatOperatorOutput(operatorId, record.summary, context.getResultCharLimit()).split("\n");
-  return [`Latest result of operator ${operatorId}:`, ...rest].join("\n");
+  return `Latest result of operator ${operatorId}:\n${formatOperatorOutput(record.summary, context.getResultCharLimit())}`;
 }
 
 function serializeWorkflow(

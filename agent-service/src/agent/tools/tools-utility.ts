@@ -125,33 +125,62 @@ export function getOperatorWarnings(opInfo: OperatorExecutionSummary): string[] 
   return (opInfo.consoleMessages ?? []).filter(m => m.title.startsWith("WARNING: ")).map(m => m.title);
 }
 
-// The agent-facing rendering of an operator's materialized result, shared by the
-// execute tool and get_operator_result: a brief summary, the output shape, warnings,
-// then the sampled tuples as TSV with visualization payloads redacted. With a
-// `charLimit`, the TSV keeps its head and tail within that many characters.
-export function formatOperatorOutput(operatorId: string, opInfo: OperatorExecutionSummary, charLimit?: number): string {
+/**
+ * The sampled records of an operator's result as the agent reads them: TSV, with visualization payloads redacted.
+ * With a `charLimit`, the TSV keeps its head and tail within that many characters. Empty for a result without
+ * records.
+ */
+export function formatOperatorRecords(opInfo: OperatorExecutionSummary, charLimit?: number): string {
+  const resultSummary = opInfo.resultSummary;
+  if (!resultSummary) return "";
+  const tsv = formatSampleTuplesAsTsv(
+    redactVisualizationPayloads(resultSummary.sampleTuples, resultSummary.resultMode)
+  );
+  return charLimit === undefined ? tsv : truncateTsv(tsv, charLimit);
+}
+
+/**
+ * An operator's kept result as the agent reads it again (get_operator_result): the shape of its output table, its
+ * warnings, then its sampled records.
+ */
+export function formatOperatorOutput(opInfo: OperatorExecutionSummary, charLimit?: number): string {
   const resultSummary = opInfo.resultSummary;
   if (!resultSummary) {
     return "(no result data)";
   }
 
-  const displayTuples = redactVisualizationPayloads(resultSummary.sampleTuples, resultSummary.resultMode);
-  const columns = displayTuples.length > 0 ? tupleColumns(displayTuples[0][1]).length : 0;
-  const tsv = formatSampleTuplesAsTsv(displayTuples);
-
-  // Output shape only: the agent executes every operator it adds or modifies, so an
-  // upstream operator's own output shape (this operator's input) is normally
-  // already in an earlier tool result, and get_workflow lists every input schema.
+  const columns = resultSummary.sampleTuples.length > 0 ? tupleColumns(resultSummary.sampleTuples[0][1]).length : 0;
+  // Output shape only: an execution's answer gives the shape of every operator it was for, so an upstream
+  // operator's output shape (this operator's input) is in a tool result already, and get_workflow lists every
+  // input schema.
   const shapeLine = `Output table shape: (${resultSummary.totalTuplesCount}, ${columns})`;
 
-  return [
-    formatExecuteOperatorResult(operatorId),
-    shapeLine,
-    ...getOperatorWarnings(opInfo),
-    charLimit === undefined ? tsv : truncateTsv(tsv, charLimit),
-  ]
+  return [shapeLine, ...getOperatorWarnings(opInfo), formatOperatorRecords(opInfo, charLimit)]
     .filter(Boolean)
     .join("\n");
+}
+
+/** How many of a table's columns a line names: a wide table's others are counted. */
+const mostColumnsNamed = 24;
+
+/**
+ * An operator's result in one line, as an execution's answer lists each operator it was for: how many rows and
+ * columns its output table has, and the columns' names, then its warnings.
+ */
+export function formatOperatorShape(operatorId: string, opInfo: OperatorExecutionSummary): string {
+  const resultSummary = opInfo.resultSummary;
+  if (!resultSummary) return `- ${operatorId}: no output table`;
+  const columns = resultSummary.sampleTuples.length > 0 ? tupleColumns(resultSummary.sampleTuples[0][1]) : [];
+  const named =
+    columns.length > mostColumnsNamed
+      ? [...columns.slice(0, mostColumnsNamed), `and ${columns.length - mostColumnsNamed} more`]
+      : columns;
+  const plural = (many: number, one: string) => `${many} ${one}${many === 1 ? "" : "s"}`;
+  return [
+    `- ${operatorId}: ${plural(resultSummary.totalTuplesCount, "row")}` +
+      (columns.length > 0 ? `, ${plural(columns.length, "column")} (${named.join(", ")})` : ""),
+    ...getOperatorWarnings(opInfo).map(warning => `  ${warning}`),
+  ].join("\n");
 }
 
 // Keep a TSV within `charLimit` characters by dropping rows from its middle: the
@@ -191,16 +220,13 @@ function truncateTsv(tsv: string, charLimit: number): string {
   return [headerLine, ...keptRows].join("\n");
 }
 
-export function createToolResult(message: string): string {
-  return message;
-}
-
 export function createErrorResult(error: string): string {
   return `[ERROR] ${error}`;
 }
 
+/** Whether a tool's result says that the call failed: its words, whatever it carries beside them, start so. */
 export function isErrorResult(output: unknown): boolean {
-  return typeof output === "string" && output.startsWith("[ERROR]");
+  return (typeof output === "string" || isRichToolResult(output)) && toolResultText(output).startsWith("[ERROR]");
 }
 
 /**
@@ -231,42 +257,6 @@ export function wordsForModel({ output }: { output: unknown }): { type: "text"; 
   return { type: "text", value: toolResultText(output) };
 }
 
-function formatLinkDescription(sourceOperatorId: string, targetOperatorId: string): string {
-  return `${sourceOperatorId} --> ${targetOperatorId}`;
-}
-
-export function formatAddOperatorResult(
-  operatorId: string,
-  numInputPorts: number,
-  numOutputPorts: number,
-  createdLinks?: { source: string; target: string }[],
-  deletedLinks?: { source: string; target: string }[]
-): string {
-  let summary = `Added operator ${operatorId}, input ports: ${numInputPorts}, output ports: ${numOutputPorts}`;
-  if (deletedLinks && deletedLinks.length > 0) {
-    summary += `, deleted links: [${deletedLinks.map(l => formatLinkDescription(l.source, l.target)).join(", ")}]`;
-  }
-  if (createdLinks && createdLinks.length > 0) {
-    summary += `, created links: [${createdLinks.map(l => formatLinkDescription(l.source, l.target)).join(", ")}]`;
-  }
-  return summary;
-}
-
-export function formatModifyOperatorResult(
-  operatorId: string,
-  createdLinks?: { source: string; target: string }[],
-  deletedLinks?: { source: string; target: string }[]
-): string {
-  let summary = `Operator ${operatorId} modified`;
-  if (deletedLinks && deletedLinks.length > 0) {
-    summary += `, deleted links: [${deletedLinks.map(l => formatLinkDescription(l.source, l.target)).join(", ")}]`;
-  }
-  if (createdLinks && createdLinks.length > 0) {
-    summary += `, created links: [${createdLinks.map(l => formatLinkDescription(l.source, l.target)).join(", ")}]`;
-  }
-  return summary;
-}
-
 /**
  * One place an operator was derived from, as the agent reads it: by what `derivedFrom` takes, the resource's rid, the
  * file's path and the symbol, with the resource's name and the revision the file is read at.
@@ -278,12 +268,4 @@ export function formatDerivedFrom({ rid, name, revision, path, symbol }: Derived
 /** What a change says of the places it recorded an operator as derived from: none, when it cleared them. */
 export function formatDerivedFromNote(derivedFrom: readonly DerivedFrom[]): string {
   return `Derived from: ${derivedFrom.length > 0 ? derivedFrom.map(formatDerivedFrom).join("; ") : "nothing"}`;
-}
-
-export function formatExecuteOperatorResult(operatorId: string): string {
-  return `Executed operator ${operatorId}`;
-}
-
-export function formatOperatorError(operatorId: string, error: string): string {
-  return `Error on operator ${operatorId}: ${error}`;
 }

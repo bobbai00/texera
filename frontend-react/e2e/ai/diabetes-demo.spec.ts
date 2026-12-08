@@ -129,12 +129,12 @@ test("the demo: the agent finds the team's models and data, builds and executes 
     await expect(hers.chat.panel).toBeVisible();
     await expect(hers.editor.canvas.getByRole("group")).toHaveCount(0);
 
-    // She asks what models there are: the ones that fit come back as cards.
+    // She asks what models there are: the agent recommends the one that fits, as a card.
     await hers.chat.ask(MODELS);
     await expect(hers.chat.card("Model", model)).toBeVisible();
     await expect(hers.chat.answers.last()).toContainText(model);
 
-    // Then the data: cards again.
+    // Then the data: a card again.
     await hers.chat.ask(WHICH_DATA);
     await expect(hers.chat.card("Dataset", dataset)).toBeVisible();
 

@@ -415,7 +415,7 @@ Pages And Operator Feedback".
    contract; `add_external_resource`, `list_external_resource_files` and `read_external_resource_file` are tools of
    the Texera MCP Server, which the agent has. `sql/updates/56.sql` brings an existing database there.
 3. An operator may carry `derivedFrom` beside its settings: the external resource, the commit, the file and the
-   function it was made from. The agent sets it with `add_operator` and `modify_operator` (the service fills in the
+   function it was made from. The agent sets it with `edit_workflow` (the service fills in the
    name and commit from the catalog); the engine never sees it; the canvas draws it as a chip above the operator,
    which opens the repository's page on the file, at the function.
 4. "Ask the agent about this" on an operator's menu puts the operator above the chat's box; the message is sent with
@@ -485,6 +485,17 @@ On branch `t20/catalog`, December 4, 2026. The design is the page "Texera 2.0: P
    `u11`, built with the Angular app, which the agent's tests drive), the projects `react` and `angular` pass 36 of
    37, `e2e/project/projects.spec.ts` among them (its own two accounts, which global-setup registers). The one left,
    `notebook-to-workflow`, needs the notebook tool, which the cluster has off, as before.
+7. The diabetes demo is a project: `bin/texera-2-0/examples/diabetes/load.py` makes alice's project Diabetes
+   research, shares it with bob to read, and makes everything in it with the `Texera-Project` header. What alice had
+   already is moved in, so bob reads it all through the project, with nothing shared with him one by one.
+   `loading.py` takes the project (`load_team`); the brain-imaging demo names none and shares each thing, as before.
+   On December 8, 2026 it was loaded on the local cluster in 10 seconds. The project's rid is 746, with 12 datasets,
+   15 models and 15 workflows. A second load changed nothing. The project's page shows all 42 to bob, as "Can view".
+   The demo's answers, worked out in alice's unit pod (scikit-learn 1.7.2, pandas 2.2.3 and numpy 2.1.0, the
+   versions the models were saved with): Undiagnosed-diabetes-risk on the 5,265 adults of
+   NHANES-2017-18-metabolic-panel flags none at its 50% cutoff. It puts 102 (1.9%) above a 20% risk, 38 of whom have
+   an HbA1c of 6.5% or more, of the 745 who do. Among the 4,262 never told of diabetes, 47 (1.1%) are above 20%, 6 of
+   whom have that HbA1c, of 150.
 
 ## Resource Lists
 
@@ -516,6 +527,94 @@ On branch `t20/catalog`, December 6, 2026. The design is the page "Texera 2.0: R
    projects `react` and `angular` passed 35 of 37. One was the new `e2e/public/public-workflows.spec.ts`, whose guest
    started signed in as the admin; fixed, it passes, with `e2e/project/projects.spec.ts` beside it. The other,
    `notebook-to-workflow`, needs the notebook tool, which the cluster has off, as before.
+
+## Agent Chat, Batch Edits, Kept Results And Replay
+
+On branch `t20/catalog`, December 7, 2026, in the working tree only: none of it is committed. The design is the page
+"Texera 2.0: Agent Chat, Batch Edits, Kept Results And Replay" (https://claude.ai/artifact/GPvNfMvxDqNs15n5qCfPiw,
+private to its author's account), from five points the user raised that day.
+
+1. Cards for what the agent recommends: the chat draws a resource's card only where a line of the answer is a link to
+   it and nothing else, a list's item too (`answerParts` in `frontend-react/src/features/agent/turns.ts`); a link
+   inside a sentence stays a link. What a search found and what the agent added draw no card of their own. The rules
+   (`CHAT_RULES` in `agent-service/src/agent/prompts.ts`) and the skills `exploring-resources.md` and
+   `repositories.md` tell the agent to give the one or few resources that fit what was asked as such lines, never
+   everything a search found, and each external resource it adds.
+2. The chat follows its end: while an answer grows, its newest line stays in view, in the landing chat and in the
+   Agent panel alike (`frontend-react/src/components/use-follow-end.ts`). Only the reader stops that, by scrolling up,
+   and "Latest" brings the end back; a new message is always brought into view.
+3. Batch edits and parallel tool calls: the agent changes the workflow with `edit_workflow`, one batch checked as a
+   whole and made as one change, each operator written with the ports it reads from (`inputs: { "0": ["op1"] }`), and
+   the batch is executed once; `execute_workflow` executes the workflow again without changing it. Lookups written in
+   one step are executed at the same time, and a change alone, in the place it was written
+   (`agent-service/src/agent/tools/call-order.ts`). Both tools answer each operator's rows and columns and the records
+   of the last or named operators. A long result is shown in part, and the rules tell the agent to sort or filter in
+   the workflow to see rows it was not shown, and never to answer from them.
+4. Earlier results stay while they hold: `POST /api/executions/saved-results` in the Dashboard Service
+   (`SavedResultLookup`) answers which of the user's kept results their next execution would reuse, by the rule an
+   execution reuses them by (`KeptResults.keysOf`, `KeptResults.find`). The editor asks it once the workflow has not
+   changed for 700 ms, and only when the execution shown lacks a result of one of the operators
+   (`frontend-react/src/features/execution/earlier-results.ts`). Such a result is drawn as an earlier execution's: a
+   dashed, dimmed chip with a clock, "From an earlier execution" above its rows, and " · earlier" in the panel's list.
+   Changing its operator, one upstream of it or a file one of those reads takes it away.
+5. Replay: the Replay button beside an answer's steps plays the chat again from that turn, step by step, in a bar in
+   the message box's place, with "Back to the chat" to leave (`frontend-react/src/features/agent/replay.ts`,
+   `components/replay-bar.tsx`). The canvas shows the workflow as it was at each step, with what the step changed
+   marked: an `edit_workflow` answer names the version it saved, which is matched with `vNo` in the Dashboard's
+   version list. A step line, opened, shows what its tool was given and what it answered.
+6. Found only live, with every unit spec green:
+   1. The saved-results lookup asked `/compile/run` for a plan of execution 0, which the compiling service refuses, so
+      every lookup failed with 400. It asks under `WorkflowContext.DEFAULT_EXECUTION_ID` now, and the specs' stand-in
+      for the compiling service (`FixtureCompilingService`) refuses what the endpoint refuses.
+   2. The editor decided whether to ask by the workflow as it was at that moment, and asked about it as it was when it
+      last stopped changing; both use the latter now.
+   3. The agent copied the rules' example link into a sentence, and once listed every dataset a search found, in bold
+      and without links: no card was drawn either time. The rules give placeholders now, and say "alone on a line,
+      with nothing else on that line".
+   4. In one run of the brain-imaging demo the agent named the region with the most neurons from the rows it was
+      shown, which were not all of them; the rule on long results (point 3) came from it.
+   5. With no card for what the agent adds, `e2e/ai/external-resource-demo.spec.ts` looks for the repository's card in
+      the agent's answer.
+   6. Asked on one operator for each side's density, the agent deleted that operator and wrote a two-input one in its
+      place, since an operator keeps its type. The `operator-feedback` skill now says to keep the operator, and to
+      change what feeds it when it needs a column its input does not give.
+   7. In one run of `react` and `angular`, the earlier result of the Limit in `earlier-results.spec.ts` never showed:
+      the next execution closed the one that kept it, and its rows were not counted. Its unit had logged the end of
+      the run before the Limit's last statistics, which it then did not store, so they showed the Limit at work
+      still, and the Dashboard counted only what the statistics said completed. A workflow executed whole and then in
+      part, through the API, did so in 3 rounds of 24. The Dashboard now counts every result an execution that
+      completed keeps without reading its statistics (`ExecutionCloser`); they decide only for one that failed or
+      was stopped.
+7. Checked on December 7, 2026: React 1,490 and its 52 stories; the agent service 725; the Dashboard Service's
+   `org.apache.texera.web.resource.dashboard` and `org.apache.texera.web.service.execution` specs, with the four
+   others that use the stand-in compiling service, 1,207; `CatalogApiSpec` 10; eslint, prettier and tsc clean in both
+   TypeScript projects. `scalafmtCheck` fails only on two files of the main merge (`9de171877`),
+   `PythonWorkflowWorker.scala` and `AdminExecutionResourceSpec.scala`, left as they are. On December 8, with the
+   counting of item 6.7, the Dashboard Service's 1,207 passed again.
+8. On the local cluster, with the Dashboard Service (built with the Angular app) at `t20/*:u16`, the React app at
+   `u15` and the agent service at `u18`, the rest as before:
+   1. At `u15`, before the agent's last three changes, `react` and `angular` passed 36 of 38, the new
+      `e2e/workflow/earlier-results.spec.ts` among them. `notebook-to-workflow` needs the notebook tool, which the
+      cluster has off, as before. `download-file` failed when RustFS was killed for memory, and passed alone. At agent
+      `u18` they passed 36 of 38 again: `notebook-to-workflow`, and `earlier-results.spec.ts`, which failed as item
+      6.7 tells. At Dashboard `u16`, `earlier-results.spec.ts` passed 3 of 3, and the rounds of item 6.7 found the
+      Limit's earlier result in 24 of 24, 3 of them with the statistics late. A full run at `u16` was stopped on
+      December 8 at the user's request.
+   2. The demos, each alone on the one engine: the brain-imaging demo passed 3 of 3 at agent `u17` (`u18` changes only
+      the feedback skill, which it does not use). The repository demo passed at `u16`, failed on the feedback at `u17`
+      (item 6.6), and passed 2 of 2 at `u18`. The diabetes demo (`demo`) was not run: its data was loaded on
+      December 8, as a project ([Projects](#projects), item 7), after the runs were stopped.
+   3. The five points, live, from the landing chat into the Agent panel: point 4 in every run, the last with the
+      cluster as it is now: the earlier result's chip dashed and dimmed, its rows shown, gone after a change upstream.
+      All five again at agent `u18`. Points 1, 2, 3 and 5 at agent `u15` and `u16`: one card, for the dataset
+      recommended of the six a search found; the chat at its end, within 24 pixels, in every sample while the answer
+      grew past the panel; one `edit_workflow` batch of three operators, two of them linked, after lookups executed
+      together; a replay of all ten steps, the canvas empty until the batch and then showing it, and "Back to the
+      chat" back to the chat.
+9. Memory: the kind node holds about 10.6 GiB of the Docker VM's 16, and its pods ask for none, so when the VM runs
+   out the kernel kills one of them: RustFS, the Dashboard Service and LiteLLM on December 7. While LiteLLM restarts,
+   its callers get "Bad Gateway": the agent's model calls fail, and a chat cannot start. Free memory in the VM before
+   an end-to-end run, and give each run the whole cluster.
 
 ## Kubernetes And AWS
 
@@ -730,3 +829,19 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    2. The CI workflows, `bin/local-dev.sh` and the READMEs do not know the two new services yet.
    3. The Angular app was not checked against the changed endpoints.
    4. No review of this change has run.
+   5. The agent chat round ([its section](#agent-chat-batch-edits-kept-results-and-replay)) is in the working tree
+      only. Commit it when the user says so: a cluster rebuilt from the fork's tip (`4149b77412`) would drop it.
+   6. Its design page is updated from its author's account, which this Mac cannot reach (403 `org_mismatch`): Replay
+      has one way in (its "Starting it" paragraph says two), the earlier-results rule as built (the lookup's
+      execution, the editor's wait), the step lines' Given and Answered, an "As Built" part, and the To-Dos ticked.
+   7. `react` and `angular` have had no full run since the Dashboard Service's `u16`: the one on December 8 was
+      stopped at the user's request ([its item 8](#agent-chat-batch-edits-kept-results-and-replay)). Run them once the
+      VM has memory to spare (its item 9).
+   8. The engine can tell the unit that a run completed before an operator's last statistics: once every port of the
+      last region has completed, `WorkflowExecutionManager.advanceToNextRegions` sends the state, and the worker's own
+      completion can come after it. The unit's recorder takes no statistics after the run's end, so the Executions
+      panel shows such an operator at work still (item 6.7 of the round). Send the last statistics, each operator
+      completed, before the state.
+   9. The editor asks again which earlier results hold when the workflow or the execution shown changes, and not when
+      the Dashboard closes an earlier execution later, as one whose log had not ended when the next was created: the
+      closing job closes it within half a minute, and its results show from the next change on.

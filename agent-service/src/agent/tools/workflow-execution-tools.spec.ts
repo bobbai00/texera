@@ -18,7 +18,13 @@
  */
 
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { executeOperatorAndFormat, createExecuteOperatorTool, type ExecutionConfig } from "./workflow-execution-tools";
+import {
+  createExecuteWorkflowTool,
+  executeAndFormat,
+  requestAfterEdit,
+  TOOL_NAME_EXECUTE_WORKFLOW,
+  type ExecutionConfig,
+} from "./workflow-execution-tools";
 import { WorkflowState } from "../workflow-state";
 import { WorkflowSystemMetadata } from "../util/workflow-system-metadata";
 import { getBackendConfig } from "../../api/backend-api";
@@ -250,8 +256,31 @@ function jsonResponse(summary: WorkflowExecutionSummary): Response {
 }
 
 // Invoke the AI-SDK tool's execute without constructing full ToolCallOptions.
-function runTool(executeTool: ReturnType<typeof createExecuteOperatorTool>, operatorId: string): Promise<string> {
-  return (executeTool.execute as (a: { operatorId: string }, o: object) => Promise<string>)({ operatorId }, {});
+function runTool(executeTool: ReturnType<typeof createExecuteWorkflowTool>, operatorIds?: string[]): Promise<any> {
+  return (executeTool.execute as (a: { operatorIds?: string[] }, o: object) => Promise<any>)({ operatorIds }, {});
+}
+
+/** Executes the workflow up to one operator, and gives the words of what the execution gave. */
+async function executeUpTo(
+  state: WorkflowState,
+  config: ExecutionConfig,
+  operatorId: string,
+  options?: Parameters<typeof executeAndFormat>[3]
+): Promise<string> {
+  return (await executeAndFormat(state, config, { operatorIds: [operatorId] }, options)).text;
+}
+
+/** A completed operator that gave `rows` rows with the columns of `row`. */
+function gave(rows: number, row: Record<string, unknown>): OperatorExecutionSummary {
+  return {
+    state: OperatorState.COMPLETED,
+    errorMessages: [],
+    resultSummary: {
+      resultMode: { type: "PaginationMode" },
+      sampleTuples: [[0, recordToTuple(row)]],
+      totalTuplesCount: rows,
+    },
+  };
 }
 
 beforeEach(() => {
@@ -270,17 +299,17 @@ afterEach(() => {
 
 // --- tests ----------------------------------------------------------------
 
-describe("executeOperatorAndFormat - pre-flight guards", () => {
+describe("executeAndFormat - pre-flight guards", () => {
   test("returns an error when the workflow is empty", async () => {
-    const out = await executeOperatorAndFormat(new WorkflowState(), makeConfig(), "missing");
-    expect(out).toBe("[ERROR] Cannot execute: workflow has no operators.");
+    const out = await executeAndFormat(new WorkflowState(), makeConfig());
+    expect(out).toEqual({ text: "[ERROR] Cannot execute: workflow has no operators." });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  test("returns an error when the target operator is absent from a non-empty workflow", async () => {
-    // The sub-DAG built for a non-existent target contains no operators.
-    const out = await executeOperatorAndFormat(makeState(makeOperator("other")), makeConfig(), "missing");
-    expect(out).toBe("[ERROR] Cannot execute: workflow has no operators.");
+  test("returns an error that names the operators asked for that the workflow does not have", async () => {
+    const state = makeState(makeOperator("other"));
+    const out = await executeAndFormat(state, makeConfig(), { operatorIds: ["missing", "other", "ghost"] });
+    expect(out).toEqual({ text: "[ERROR] Not executed: there is no operator missing, ghost." });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -288,7 +317,7 @@ describe("executeOperatorAndFormat - pre-flight guards", () => {
     const { state, target } = makeLinearState();
     validateSpy.mockReturnValue({ isValid: false, messages: { attributeName: "must not be empty" } });
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), target);
+    const out = await executeUpTo(state, makeConfig(), target);
     expect(out).toBe(`[ERROR] Operator ${target}:\n  - attributeName: must not be empty`);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -297,7 +326,7 @@ describe("executeOperatorAndFormat - pre-flight guards", () => {
     validateSpy.mockReturnValue({ isValid: false, messages: { limit: "must be a number" } });
     const state = makeState(makeOperator("solo", { inputPorts: [{ portID: "in-0" }] }));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), "solo");
+    const out = await executeUpTo(state, makeConfig(), "solo");
     expect(out).toBe(
       "[ERROR] Operator solo:\n  - limit: must be a number\n  - inputs: in-0 requires at least 1 input, has 0."
     );
@@ -307,7 +336,7 @@ describe("executeOperatorAndFormat - pre-flight guards", () => {
   test("blocks when a disallow-multi-input port has no incoming link", async () => {
     const state = makeState(makeOperator("solo", { inputPorts: [{ portID: "in-0", disallowMultiInputs: true }] }));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), "solo");
+    const out = await executeUpTo(state, makeConfig(), "solo");
     expect(out).toBe("[ERROR] Operator solo:\n  - inputs: in-0 requires 1 input, has 0.");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -315,7 +344,7 @@ describe("executeOperatorAndFormat - pre-flight guards", () => {
   test("blocks when a regular input port has no incoming link", async () => {
     const state = makeState(makeOperator("solo", { inputPorts: [{ portID: "in-0" }] }));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), "solo");
+    const out = await executeUpTo(state, makeConfig(), "solo");
     expect(out).toBe("[ERROR] Operator solo:\n  - inputs: in-0 requires at least 1 input, has 0.");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -328,13 +357,13 @@ describe("executeOperatorAndFormat - pre-flight guards", () => {
     state.addLink(makeLink("a", "out-0", "dst", "in-0"));
     state.addLink(makeLink("b", "out-0", "dst", "in-0"));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), "dst");
+    const out = await executeUpTo(state, makeConfig(), "dst");
     expect(out).toBe("[ERROR] Operator dst:\n  - inputs: Left requires 1 input, has 2.");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 
-describe("executeOperatorAndFormat - successful runs", () => {
+describe("executeAndFormat - successful runs", () => {
   test("renders the shape, warnings, gaps, and every cell type", async () => {
     const { state, source, target } = makeLinearState();
 
@@ -378,7 +407,7 @@ describe("executeOperatorAndFormat - successful runs", () => {
           ],
         },
         [source]: { state: OperatorState.COMPLETED, errorMessages: [] },
-        // An errored sibling: the notify loop must skip it (covers the false branch).
+        // An operator the execution was not for, which failed: its failure is kept as the unit answered it.
         ghost: { state: OperatorState.FAILED, errorMessages: [makeFatal("ignored")] },
       },
       errors: [],
@@ -386,20 +415,24 @@ describe("executeOperatorAndFormat - successful runs", () => {
     setFetchResolving(jsonResponse(summary));
 
     const onResult = mock(() => {});
-    const out = await executeOperatorAndFormat(state, makeConfig(), target, { onResult });
+    const out = await executeUpTo(state, makeConfig(), target, { onResult });
 
-    expect(out).toContain(`Executed operator ${target}`);
-    expect(out).toContain("Output table shape: (10, 7)");
-    expect(out).toContain("WARNING: truncated output");
+    expect(out).toStartWith(
+      `Executed operator ${target}:\n- ${target}: 10 rows, 7 columns (num, bool, str, nil, nullstr, escaped, obj)\n` +
+        `  WARNING: truncated output\n\nRecords of ${target}:\n\tnum\tbool`
+    );
+    // What the line of an operator says, its shape and its warnings, is not said again above its records.
+    expect(out.match(/WARNING: truncated output/g)).toHaveLength(1);
+    expect(out).not.toContain("Output table shape");
     expect(out).not.toContain("just info");
     expect(out).toContain("NaN"); // null cell
     expect(out).toContain("a\\tb\\nc"); // tab/newline escaped
     expect(out).toContain('{"k":1}'); // object serialized
     expect(out).toContain("...\t"); // gap separator
 
-    // Notified for the two clean operators only.
+    // Told of every operator the unit answered for: what each gave, or its error.
     const notified = onResult.mock.calls.map(c => (c as unknown as [string])[0]);
-    expect(notified.sort()).toEqual([source, target]);
+    expect(notified.sort()).toEqual(["ghost", source, target]);
   });
 
   test("renders backend row indices, inserting an ellipsis row where they skip", async () => {
@@ -426,11 +459,13 @@ describe("executeOperatorAndFormat - successful runs", () => {
       })
     );
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), "op1");
+    const out = await executeUpTo(state, makeConfig(), "op1");
 
     expect(out.split("\n")).toEqual([
-      "Executed operator op1",
-      "Output table shape: (4, 2)", // __row_index__ is internal and not counted as a column
+      "Executed operator op1:",
+      "- op1: 4 rows, 2 columns (a, b)", // __row_index__ is internal and not counted as a column
+      "",
+      "Records of op1:",
       "\ta\tb",
       "0\t1\tx",
       "1\tNaN\tNaN",
@@ -467,9 +502,9 @@ describe("executeOperatorAndFormat - successful runs", () => {
       })
     );
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), "dst");
+    const out = await executeUpTo(state, makeConfig(), "dst");
 
-    expect(out).toBe("Executed operator dst\nOutput table shape: (4, 1)\n\tx\n0\t1");
+    expect(out).toBe("Executed operator dst:\n- dst: 4 rows, 1 column (x)\n\nRecords of dst:\n\tx\n0\t1");
     expect(out).not.toContain("Input operator");
   });
 
@@ -497,12 +532,12 @@ describe("executeOperatorAndFormat - successful runs", () => {
       })
     );
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), "op1");
+    const out = await executeUpTo(state, makeConfig(), "op1");
 
     expect(out.split("\n").slice(0, 3)).toEqual([
-      "Executed operator op1",
-      "Output table shape: (3, 1)",
-      "WARNING: result truncated",
+      "Executed operator op1:",
+      "- op1: 3 rows, 1 column (x)",
+      "  WARNING: result truncated",
     ]);
     expect(out).not.toContain("legacy warning");
     expect(out).not.toContain("just info");
@@ -517,11 +552,11 @@ describe("executeOperatorAndFormat - successful runs", () => {
     };
     setFetchResolving(jsonResponse(summary));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), target);
-    expect(out).toBe("(no result data)");
+    const out = await executeUpTo(state, makeConfig(), target);
+    expect(out).toBe(`Executed operator ${target}:\n- ${target}: no output table`);
   });
 
-  test("emits only the summary and shape line when the result has zero sample tuples", async () => {
+  test("gives the line alone, and no records, when the result has zero sample tuples", async () => {
     const { state, target } = makeLinearState();
     const summary: WorkflowExecutionSummary = {
       state: WorkflowExecutionState.COMPLETED,
@@ -536,8 +571,8 @@ describe("executeOperatorAndFormat - successful runs", () => {
     };
     setFetchResolving(jsonResponse(summary));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), target);
-    expect(out).toBe(`Executed operator ${target}\nOutput table shape: (0, 0)`);
+    const out = await executeUpTo(state, makeConfig(), target);
+    expect(out).toBe(`Executed operator ${target}:\n- ${target}: 0 rows`);
   });
 
   test("truncates output that exceeds the character budget, keeping the header plus head and tail rows", async () => {
@@ -559,12 +594,14 @@ describe("executeOperatorAndFormat - successful runs", () => {
     };
     setFetchResolving(jsonResponse(summary));
 
-    const out = await executeOperatorAndFormat(state, makeConfig({ maxOperatorResultCharLimit: 40 }), target);
+    const out = await executeUpTo(state, makeConfig({ maxOperatorResultCharLimit: 40 }), target);
 
     // A 40-char budget minus the header leaves room for one head row and one tail row.
     expect(out.split("\n")).toEqual([
-      `Executed operator ${target}`,
-      "Output table shape: (12, 1)",
+      `Executed operator ${target}:`,
+      `- ${target}: 12 rows, 1 column (col)`,
+      "",
+      `Records of ${target}:`,
       "\tcol",
       "0\tvalue-0",
       "11\tvalue-11",
@@ -593,7 +630,7 @@ describe("executeOperatorAndFormat - successful runs", () => {
     setFetchResolving(jsonResponse(summary));
 
     const onResult = mock((_operatorId: string, _info: OperatorExecutionSummary) => {});
-    const out = await executeOperatorAndFormat(state, makeConfig({ maxOperatorResultCharLimit: 80 }), target, {
+    const out = await executeUpTo(state, makeConfig({ maxOperatorResultCharLimit: 80 }), target, {
       onResult,
     });
 
@@ -607,7 +644,7 @@ describe("executeOperatorAndFormat - successful runs", () => {
   });
 });
 
-describe("executeOperatorAndFormat - execution failures", () => {
+describe("executeAndFormat - execution failures", () => {
   test("formats per-operator errors and notifies with a synthetic failure summary (FAILED)", async () => {
     const { state, target } = makeLinearState();
     const summary: WorkflowExecutionSummary = {
@@ -620,7 +657,7 @@ describe("executeOperatorAndFormat - execution failures", () => {
     setFetchResolving(jsonResponse(summary));
 
     const onResult = mock(() => {});
-    const out = await executeOperatorAndFormat(state, makeConfig(), target, { onResult });
+    const out = await executeUpTo(state, makeConfig(), target, { onResult });
 
     expect(out).toContain("[ERROR]");
     expect(out).toContain("Execution error:");
@@ -633,7 +670,7 @@ describe("executeOperatorAndFormat - execution failures", () => {
     expect(info.errorMessages[0].message).toContain("kaboom");
   });
 
-  test("reports why the unit killed the run, when it says", async () => {
+  test("reports why the unit killed the execution, when it says", async () => {
     const { state, target } = makeLinearState();
     const summary: WorkflowExecutionSummary = {
       state: WorkflowExecutionState.KILLED,
@@ -642,22 +679,22 @@ describe("executeOperatorAndFormat - execution failures", () => {
     };
     setFetchResolving(jsonResponse(summary));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), target);
+    const out = await executeUpTo(state, makeConfig(), target);
 
     expect(out).toBe("[ERROR] Execution failed due to the following error:\nError:\n  Timeout after 5 seconds");
   });
 
-  test("says that a run killed for no stated reason was stopped or replaced, not that it timed out", async () => {
+  test("says that an execution killed for no stated reason was stopped or replaced, not that it timed out", async () => {
     const { state, target } = makeLinearState();
-    // What a unit answers for a run that another run of the workflow took the place of.
+    // What a unit answers for an execution that another execution of the workflow took the place of.
     const summary: WorkflowExecutionSummary = { state: WorkflowExecutionState.KILLED, operators: {}, errors: [] };
     setFetchResolving(jsonResponse(summary));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), target);
+    const out = await executeUpTo(state, makeConfig(), target);
 
     expect(out).toBe(
       "[ERROR] Execution failed due to the following error:\nError:\n" +
-        "  The run was stopped, or replaced by another run of the workflow."
+        "  The execution was stopped, or replaced by another execution of the workflow."
     );
   });
 
@@ -665,7 +702,7 @@ describe("executeOperatorAndFormat - execution failures", () => {
     const { state, target } = makeLinearState();
     setFetchResolving(new Response("backend detail", { status: 500, statusText: "Server Error" }));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), target);
+    const out = await executeUpTo(state, makeConfig(), target);
     expect(out).toContain("[ERROR]");
     expect(out).toContain("Waiting for execution 345 failed: 500 Server Error - backend detail");
   });
@@ -682,7 +719,7 @@ describe("executeOperatorAndFormat - execution failures", () => {
       })
     );
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), "op1");
+    const out = await executeUpTo(state, makeConfig(), "op1");
     expect(out).toContain("[ERROR]");
     expect(out).toContain("Invalid legacy sync-execution response");
   });
@@ -691,12 +728,12 @@ describe("executeOperatorAndFormat - execution failures", () => {
     const { state, target } = makeLinearState();
     setFetchRejecting(new Error("network down"));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), target);
+    const out = await executeUpTo(state, makeConfig(), target);
     expect(out).toContain("[ERROR]");
     expect(out).toContain("network down");
   });
 
-  test("returns a 'no result' error when the operator is missing from a completed run", async () => {
+  test("returns a 'no result' error when the operator is missing from a completed execution", async () => {
     const { state, target } = makeLinearState();
     const summary: WorkflowExecutionSummary = {
       state: WorkflowExecutionState.COMPLETED,
@@ -705,12 +742,12 @@ describe("executeOperatorAndFormat - execution failures", () => {
     };
     setFetchResolving(jsonResponse(summary));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), target);
+    const out = await executeUpTo(state, makeConfig(), target);
     expect(out).toContain("[ERROR]");
     expect(out).toContain(`No result found for operator: ${target}`);
   });
 
-  test("joins operator error messages when a completed run still reports operator errors", async () => {
+  test("joins operator error messages when a completed execution still reports operator errors", async () => {
     const { state, target } = makeLinearState();
     const summary: WorkflowExecutionSummary = {
       state: WorkflowExecutionState.COMPLETED,
@@ -722,7 +759,7 @@ describe("executeOperatorAndFormat - execution failures", () => {
     setFetchResolving(jsonResponse(summary));
 
     const onResult = mock(() => {});
-    const out = await executeOperatorAndFormat(state, makeConfig(), target, { onResult });
+    const out = await executeUpTo(state, makeConfig(), target, { onResult });
     expect(out).toContain("[ERROR]");
     expect(out).toContain("Execution error:");
     expect(out).toContain(`${target}: e1; e2`);
@@ -735,7 +772,7 @@ describe("executeOperatorAndFormat - execution failures", () => {
   });
 });
 
-describe("executeOperatorAndFormat - request construction", () => {
+describe("executeAndFormat - request construction", () => {
   test("sends the upstream sub-DAG with port ordinals resolved from each operator's port list", async () => {
     const src = makeOperator("src", {
       operatorProperties: { limit: 3 },
@@ -748,13 +785,16 @@ describe("executeOperatorAndFormat - request construction", () => {
     state.addLink(makeLink("src", "output-9", "dst", "input-1"));
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
 
-    await executeOperatorAndFormat(state, makeConfig({ workflowId: 7, computingUnitId: 3 }), "dst");
+    await executeUpTo(state, makeConfig({ workflowId: 7, computingUnitId: 3 }), "dst");
 
     // The plan goes to the Dashboard, which compiles it: the create's body carries it.
     const body = requestBody();
     // The plan is already cut to the target: the request names none for the Dashboard to cut at.
     expect(body).not.toHaveProperty("targetOperatorId");
-    expect(body.logicalPlan.opsToViewResult).toEqual(["dst"]);
+    // The result of every operator of the plan is kept, so that each can be looked at and reused afterwards.
+    expect(body.logicalPlan.opsToViewResult).toEqual(["dst", "src"]);
+    // The unit answers for each of them.
+    expect(requestBody(1).targetOperatorIds).toEqual(["dst", "src"]);
     expect(body.logicalPlan.links).toEqual([
       {
         fromOpId: "src",
@@ -782,7 +822,7 @@ describe("executeOperatorAndFormat - request construction", () => {
     const state = makeState(makeOperator("dst"));
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
 
-    await executeOperatorAndFormat(state, makeConfig({ workflowId: 7, computingUnitId: 3, warehouseId: 42 }), "dst");
+    await executeUpTo(state, makeConfig({ workflowId: 7, computingUnitId: 3, warehouseId: 42 }), "dst");
     expect(requestBody(0).warehouseId).toBe(42);
     // The unit has the warehouse from the plan the Dashboard handed it.
     expect("warehouseId" in requestBody(1)).toBe(false);
@@ -790,14 +830,12 @@ describe("executeOperatorAndFormat - request construction", () => {
     fetchSpy.mockClear();
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
 
-    await executeOperatorAndFormat(state, makeConfig({ workflowId: 7, computingUnitId: 3 }), "dst");
+    await executeUpTo(state, makeConfig({ workflowId: 7, computingUnitId: 3 }), "dst");
     expect("warehouseId" in requestBody(0)).toBe(false);
   });
 
-  test("sends the whole workflow, not an upstream slice, when the operator id is empty", async () => {
-    // The plan builder only takes the sub-DAG path for a *truthy* target id, so an empty
-    // operator id falls through to the "every operator" branch. `sink` and `orphan` are the
-    // tell: neither is upstream of `mid`, so a sub-DAG walk would have dropped them.
+  test("sends the whole workflow, not an upstream slice, when no operator is named", async () => {
+    // `sink` and `orphan` are the tell: neither is upstream of `mid`, so a sub-DAG walk would have dropped them.
     const src = makeOperator("src", {
       operatorProperties: { limit: 3 },
       outputPorts: [{ portID: "output-0" }, { portID: "output-1" }],
@@ -808,43 +846,66 @@ describe("executeOperatorAndFormat - request construction", () => {
     const off = makeOperator("off", { isDisabled: true });
     const state = makeState(src, mid, sink, orphan, off);
     state.addLink(makeLink("src", "output-1", "mid", "input-0"));
+    state.addLink(makeLink("src", "output-0", "sink", "input-0"));
     state.addLink(makeLink("mid", "output-0", "sink", "input-1"));
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
 
-    await executeOperatorAndFormat(state, makeConfig(), "");
+    await executeAndFormat(state, makeConfig());
 
     const body = requestBody();
-    expect(body.logicalPlan.operators.map((op: { operatorID: string }) => op.operatorID).sort()).toEqual([
+    const everyOperator = ["mid", "off", "orphan", "sink", "src"];
+    expect(body.logicalPlan.operators.map((op: { operatorID: string }) => op.operatorID).sort()).toEqual(
       // getAllEnabledOperators() does not filter on isDisabled, so `off` is sent too.
-      "mid",
-      "off",
-      "orphan",
-      "sink",
-      "src",
-    ]);
+      everyOperator
+    );
     expect(body.logicalPlan.operators).toContainEqual(
       expect.objectContaining({ operatorID: "src", operatorType: "TestOp", limit: 3, outputPorts: src.outputPorts })
     );
     expect(body.logicalPlan.links).toEqual([
       { fromOpId: "src", fromPortId: { id: 1, internal: false }, toOpId: "mid", toPortId: { id: 0, internal: false } },
+      { fromOpId: "src", fromPortId: { id: 0, internal: false }, toOpId: "sink", toPortId: { id: 0, internal: false } },
       { fromOpId: "mid", fromPortId: { id: 0, internal: false }, toOpId: "sink", toPortId: { id: 1, internal: false } },
     ]);
-    // The empty id matches no operator, so nothing is requested back.
-    expect(body.logicalPlan.opsToViewResult).toEqual([]);
+    // Every operator's result is kept and answered for.
+    expect([...body.logicalPlan.opsToViewResult].sort()).toEqual(everyOperator);
+    expect([...requestBody(1).targetOperatorIds].sort()).toEqual(everyOperator);
 
-    // Contrast: a real id takes the sub-DAG path and keeps only what feeds it.
+    // Contrast: a named operator takes the sub-DAG path and keeps only what feeds it.
     fetchSpy.mockClear();
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
-    await executeOperatorAndFormat(state, makeConfig(), "mid");
+    await executeUpTo(state, makeConfig(), "mid");
     expect(
       requestBody()
         .logicalPlan.operators.map((op: { operatorID: string }) => op.operatorID)
         .sort()
     ).toEqual(["mid", "src"]);
   });
+
+  test("sends the operators named and everything they read from, each once, for several operators", async () => {
+    // src feeds left and right, which join feeds from; alone is not read by any of them.
+    const one = { inputPorts: [{ portID: "in-0" }] };
+    const state = makeState(
+      makeOperator("src"),
+      makeOperator("left", one),
+      makeOperator("right", one),
+      makeOperator("alone")
+    );
+    state.addLink(makeLink("src", "out-0", "left", "in-0"));
+    state.addLink(makeLink("src", "out-0", "right", "in-0"));
+    setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
+
+    await executeAndFormat(state, makeConfig(), { operatorIds: ["left", "right"] });
+
+    const { logicalPlan } = requestBody();
+    expect(logicalPlan.operators.map((op: { operatorID: string }) => op.operatorID)).toEqual(["left", "src", "right"]);
+    expect(
+      logicalPlan.links.map((link: { fromOpId: string; toOpId: string }) => `${link.fromOpId}>${link.toOpId}`)
+    ).toEqual(["src>left", "src>right"]);
+    expect(logicalPlan.opsToViewResult).toEqual(["left", "src", "right"]);
+  });
 });
 
-describe("executeOperatorAndFormat - create, then wait", () => {
+describe("executeAndFormat - create, then wait", () => {
   const completed = () => legacyJsonResponse({ success: true, state: "Completed", operators: {} });
 
   test("creates the execution at the Dashboard, then waits for it at the unit, by its id", async () => {
@@ -853,7 +914,7 @@ describe("executeOperatorAndFormat - create, then wait", () => {
     routeFetch(createdResponse({ eid: 12 }), completed());
     const controller = new AbortController();
 
-    await executeOperatorAndFormat(
+    await executeUpTo(
       state,
       makeConfig({
         workflowId: 7,
@@ -907,7 +968,7 @@ describe("executeOperatorAndFormat - create, then wait", () => {
     const message = "The request names no computing unit to run the workflow on.";
     routeFetch(refusedResponse(400, "Bad Request", message));
 
-    const out = await executeOperatorAndFormat(state, makeConfig(), "dst");
+    const out = await executeUpTo(state, makeConfig(), "dst");
 
     expect(requestBody(0).computingUnitId).toBe(0);
     expect(requestUrls()).toEqual([CREATE_URL]);
@@ -929,7 +990,7 @@ describe("executeOperatorAndFormat - create, then wait", () => {
     );
     const onResult = mock((_operatorId: string, _info: OperatorExecutionSummary) => {});
 
-    const out = await executeOperatorAndFormat(state, makeConfig({ computingUnitId: 3 }), target, { onResult });
+    const out = await executeUpTo(state, makeConfig({ computingUnitId: 3 }), target, { onResult });
 
     const expected = [
       "Execution failed due to the following error:",
@@ -962,7 +1023,7 @@ describe("executeOperatorAndFormat - create, then wait", () => {
     const { state, target } = makeLinearState();
     routeFetch(refusedResponse(status, statusText, message));
 
-    const out = await executeOperatorAndFormat(state, makeConfig({ computingUnitId: 3 }), target);
+    const out = await executeUpTo(state, makeConfig({ computingUnitId: 3 }), target);
 
     expect(out).toBe(
       "[ERROR] Execution failed due to the following error:\nError:\n" +
@@ -975,7 +1036,7 @@ describe("executeOperatorAndFormat - create, then wait", () => {
     const { state, target } = makeLinearState();
     routeFetch(createdResponse({}), completed());
 
-    const out = await executeOperatorAndFormat(state, makeConfig({ computingUnitId: 3 }), target);
+    const out = await executeUpTo(state, makeConfig({ computingUnitId: 3 }), target);
 
     expect(out).toStartWith("[ERROR] Execution failed due to the following error:\nError:\n");
     expect(out).toContain("Invalid create-execution response");
@@ -994,7 +1055,7 @@ describe("executeOperatorAndFormat - create, then wait", () => {
       })
     );
 
-    const out = await executeOperatorAndFormat(state, makeConfig({ computingUnitId: 3 }), target);
+    const out = await executeUpTo(state, makeConfig({ computingUnitId: 3 }), target);
 
     expect(out).toBe(
       "[ERROR] Execution failed due to the following error:\nError:\n  Execution 345 is not running here."
@@ -1006,7 +1067,7 @@ describe("executeOperatorAndFormat - create, then wait", () => {
     const { state, target } = makeLinearState();
     routeFetch(createdResponse(), new Error("connection refused"));
 
-    const out = await executeOperatorAndFormat(state, makeConfig({ computingUnitId: 3 }), target);
+    const out = await executeUpTo(state, makeConfig({ computingUnitId: 3 }), target);
 
     expect(out).toBe("[ERROR] Execution failed due to the following error:\nError:\n  connection refused");
     expect(requestUrls()).toEqual([CREATE_URL, WAIT_URL]);
@@ -1021,7 +1082,7 @@ describe("executeOperatorAndFormat - create, then wait", () => {
       const state = makeState(makeOperator("dst"));
       routeFetch(createdResponse(), completed());
 
-      await executeOperatorAndFormat(state, makeConfig({ computingUnitId: 3 }), "dst");
+      await executeUpTo(state, makeConfig({ computingUnitId: 3 }), "dst");
 
       expect(requestUrls()).toEqual([CREATE_URL, "http://computing-unit-3.pool.svc:8085/api/execution/345/wait"]);
     } finally {
@@ -1030,7 +1091,7 @@ describe("executeOperatorAndFormat - create, then wait", () => {
   });
 });
 
-describe("executeOperatorAndFormat - abort and callback failures", () => {
+describe("executeAndFormat - abort and callback failures", () => {
   test("re-throws AbortError raised by the HTTP layer", async () => {
     const { state, target } = makeLinearState();
     const abortErr = new Error("aborted");
@@ -1038,7 +1099,7 @@ describe("executeOperatorAndFormat - abort and callback failures", () => {
     setFetchRejecting(abortErr);
 
     await expect(
-      executeOperatorAndFormat(state, makeConfig(), target, { abortSignal: new AbortController().signal })
+      executeUpTo(state, makeConfig(), target, { abortSignal: new AbortController().signal })
     ).rejects.toThrow("aborted");
   });
 
@@ -1049,7 +1110,7 @@ describe("executeOperatorAndFormat - abort and callback failures", () => {
     routeFetch(createdResponse(), abortErr);
 
     await expect(
-      executeOperatorAndFormat(state, makeConfig(), target, { abortSignal: new AbortController().signal })
+      executeUpTo(state, makeConfig(), target, { abortSignal: new AbortController().signal })
     ).rejects.toThrow("aborted during the wait");
     expect(requestUrls()).toEqual([CREATE_URL, WAIT_URL]);
   });
@@ -1065,7 +1126,7 @@ describe("executeOperatorAndFormat - abort and callback failures", () => {
     });
 
     await expect(
-      executeOperatorAndFormat(state, makeConfig({ computingUnitId: 3 }), target, { abortSignal: controller.signal })
+      executeUpTo(state, makeConfig({ computingUnitId: 3 }), target, { abortSignal: controller.signal })
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(requestUrls()).toEqual([CREATE_URL]);
   });
@@ -1092,27 +1153,17 @@ describe("executeOperatorAndFormat - abort and callback failures", () => {
     const onResult = () => {
       throw new Error("cb boom");
     };
-    const out = await executeOperatorAndFormat(state, makeConfig(), target, { onResult });
+    const out = await executeUpTo(state, makeConfig(), target, { onResult });
     expect(out).toContain("[ERROR] Execution failed: cb boom");
   });
 });
 
-describe("createExecuteOperatorTool", () => {
-  test("resolves the config per invocation and forwards the operator id and onResult hook", async () => {
+describe("createExecuteWorkflowTool", () => {
+  test("resolves the config per invocation, executes up to the operators named, and answers with the execution", async () => {
     const { state, target } = makeLinearState();
     const summary: WorkflowExecutionSummary = {
       state: WorkflowExecutionState.COMPLETED,
-      operators: {
-        [target]: {
-          state: OperatorState.COMPLETED,
-          errorMessages: [],
-          resultSummary: {
-            resultMode: { type: "PaginationMode" },
-            sampleTuples: [[0, recordToTuple({ col: "v" })]],
-            totalTuplesCount: 1,
-          },
-        },
-      },
+      operators: { [target]: gave(1, { col: "v" }) },
       errors: [],
     };
     setFetchResolving(jsonResponse(summary));
@@ -1121,24 +1172,284 @@ describe("createExecuteOperatorTool", () => {
     let workflowId = 42;
     const getConfig = mock(() => makeConfig({ workflowId, computingUnitId: 2 }));
 
-    const executeTool = createExecuteOperatorTool(state, getConfig, onResult);
+    const executeTool = createExecuteWorkflowTool(state, getConfig, onResult);
     expect(typeof executeTool.execute).toBe("function");
 
-    const out = await runTool(executeTool, target);
+    // Named twice, an operator is executed up to once.
+    const out = await runTool(executeTool, [target, target]);
     // Invoked twice, with the workflow id changing in between. One invocation cannot tell
     // per-invocation resolution from a config captured once when the tool was built: the call
     // count is 1 either way. The second create is what proves the later config is the one used.
     workflowId = 43;
     setFetchResolving(jsonResponse(summary)); // a Response body is single-use
-    await runTool(executeTool, target);
+    await runTool(executeTool, [target]);
 
     expect(getConfig).toHaveBeenCalledTimes(2);
-    expect(out).toContain(`Executed operator ${target}`);
+    // The model reads the words, and the chat is told which execution it was.
+    expect(out).toEqual({
+      text: `Executed operator ${target}:\n- ${target}: 1 row, 1 column (col)\n\nRecords of ${target}:\n\tcol\n0\tv`,
+      execution: { id: 345 },
+    });
+    expect((executeTool as any).toModelOutput({ output: out })).toEqual({ type: "text", value: out.text });
     // Each invocation creates its own execution, then waits for it.
     expect(requestUrls()).toEqual([CREATE_URL, WAIT_URL, CREATE_URL, WAIT_URL]);
     expect(requestBody(0)).toMatchObject({ wid: 42, computingUnitId: 2 });
+    expect(requestBody(0).logicalPlan.opsToViewResult).toEqual([target, "src"]);
     expect(requestBody(2)).toMatchObject({ wid: 43, computingUnitId: 2 });
     expect(onResult).toHaveBeenCalledTimes(2);
     expect(onResult).toHaveBeenCalledWith(target, expect.anything());
+  });
+
+  test("executes the whole workflow when no operator is named, and gives the records of its last operators", async () => {
+    const { state, source, target } = makeLinearState();
+    const summary: WorkflowExecutionSummary = {
+      state: WorkflowExecutionState.COMPLETED,
+      operators: { [source]: gave(30, { a: 1, b: 2 }), [target]: gave(4, { a: 1 }) },
+      errors: [],
+    };
+    const tool = createExecuteWorkflowTool(state, () => makeConfig({ computingUnitId: 2 }));
+
+    for (const none of [undefined, []]) {
+      setFetchResolving(jsonResponse(summary));
+      const out = await runTool(tool, none);
+      expect(out.text).toBe(
+        "Executed 2 operators:\n" +
+          `- ${source}: 30 rows, 2 columns (a, b)\n` +
+          `- ${target}: 4 rows, 1 column (a)\n\n` +
+          // Nothing reads from the target: it is the workflow's last operator.
+          `Records of ${target}:\n\ta\n0\t1`
+      );
+    }
+  });
+
+  test("answers with its words alone when no execution was created", async () => {
+    const { state, target } = makeLinearState();
+    routeFetch(refusedResponse(409, "Conflict", "Computing unit 3 is terminated."));
+
+    const out = await runTool(
+      createExecuteWorkflowTool(state, () => makeConfig({ computingUnitId: 3 })),
+      [target]
+    );
+
+    expect(out).toBe(
+      "[ERROR] Execution failed due to the following error:\nError:\n" +
+        "  Execution request failed: 409 Conflict - Computing unit 3 is terminated."
+    );
+  });
+
+  test("is named in snake_case, and takes the operators to execute up to", () => {
+    const tool = createExecuteWorkflowTool(new WorkflowState(), () => makeConfig()) as any;
+
+    expect(TOOL_NAME_EXECUTE_WORKFLOW).toBe("execute_workflow");
+    expect(Object.keys(tool.inputSchema.shape)).toEqual(["operatorIds"]);
+    expect(tool.inputSchema.safeParse({}).success).toBe(true);
+    expect(tool.description).toContain("Execute the workflow as it is, without changing it");
+  });
+});
+
+// One execution is for several operators: each is executed with what it reads from, each gets a line in the
+// answer, and the records of only some are given.
+describe("executeAndFormat - an execution for several operators", () => {
+  /** scan → keep → count, and a chart that reads count. */
+  function chain(): WorkflowState {
+    const one = { inputPorts: [{ portID: "in-0", disallowMultiInputs: true }] };
+    const state = makeState(
+      makeOperator("scan"),
+      makeOperator("keep", one),
+      makeOperator("count", one),
+      makeOperator("chart", one)
+    );
+    state.addLink(makeLink("scan", "out-0", "keep", "in-0"));
+    state.addLink(makeLink("keep", "out-0", "count", "in-0"));
+    state.addLink(makeLink("count", "out-0", "chart", "in-0"));
+    return state;
+  }
+  const completed = (operators: Record<string, OperatorExecutionSummary>): Response =>
+    jsonResponse({ state: WorkflowExecutionState.COMPLETED, operators, errors: [] });
+
+  test("gives a line for each operator it was for, and the records of the ones shown", async () => {
+    setFetchResolving(
+      completed({
+        scan: gave(1200, { region: "N", sales: 3 }),
+        keep: gave(900, { region: "N", sales: 3 }),
+        count: gave(4, { region: "N", total: 30 }),
+      })
+    );
+    const kept: string[] = [];
+
+    const out = await executeAndFormat(
+      chain(),
+      makeConfig({ computingUnitId: 2 }),
+      { operatorIds: ["keep", "count"], show: ["count"] },
+      { onResult: operatorId => kept.push(operatorId) }
+    );
+
+    expect(out).toEqual({
+      text:
+        "Executed 2 operators:\n" +
+        "- keep: 900 rows, 2 columns (region, sales)\n" +
+        "- count: 4 rows, 2 columns (region, total)\n\n" +
+        "Records of count:\n\tregion\ttotal\n0\tN\t30",
+      executionId: 345,
+    });
+    // The result of scan, which they read from, is kept too: the unit answered for it.
+    expect(kept.sort()).toEqual(["count", "keep", "scan"]);
+    expect(requestBody(0).logicalPlan.opsToViewResult.sort()).toEqual(["count", "keep", "scan"]);
+  });
+
+  test("gives the records of every operator it was for when none are named to show", async () => {
+    setFetchResolving(completed({ scan: gave(2, { a: 1 }), keep: gave(1, { a: 1 }) }));
+
+    const { text } = await executeAndFormat(chain(), makeConfig(), { operatorIds: ["scan", "keep"] });
+
+    expect(text).toBe(
+      "Executed 2 operators:\n- scan: 2 rows, 1 column (a)\n- keep: 1 row, 1 column (a)\n\n" +
+        "Records of scan:\n\ta\n0\t1\n\nRecords of keep:\n\ta\n0\t1"
+    );
+  });
+
+  test("names at most 24 columns of a wide table, and counts the others", async () => {
+    const wide = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`c${index}`, index]));
+    setFetchResolving(completed({ scan: gave(5, wide) }));
+
+    const { text } = await executeAndFormat(chain(), makeConfig(), { operatorIds: ["scan"], show: [] });
+
+    expect(text).toBe(
+      "Executed operator scan:\n" +
+        `- scan: 5 rows, 30 columns (${Array.from({ length: 24 }, (_, index) => `c${index}`).join(", ")}, and 6 more)`
+    );
+  });
+
+  test("stops before the execution only for a problem of an operator it is for", async () => {
+    const state = chain();
+    // The chart reads from nothing once its link is gone: a problem of the chart alone.
+    state.deleteLink("count.out-0->chart.in-0");
+    setFetchResolving(completed({ scan: gave(2, { a: 1 }), keep: gave(1, { a: 1 }), count: gave(1, { a: 1 }) }));
+
+    const upToCount = await executeAndFormat(state, makeConfig(), { operatorIds: ["count"] });
+    expect(upToCount.text).toStartWith("Executed operator count:");
+
+    fetchSpy.mockClear();
+    const whole = await executeAndFormat(state, makeConfig());
+    expect(whole).toEqual({ text: "[ERROR] Operator chart:\n  - inputs: in-0 requires 1 input, has 0." });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test("keeps what completed before an execution failed, and records every other operator it was for as failed", async () => {
+    setFetchResolving(
+      jsonResponse({
+        state: WorkflowExecutionState.FAILED,
+        operators: {
+          scan: gave(1200, { region: "N" }),
+          keep: { state: OperatorState.FAILED, errorMessages: [makeFatal("column sales does not exist")] },
+        },
+        errors: [],
+      })
+    );
+    const kept = new Map<string, OperatorExecutionSummary>();
+
+    const out = await executeAndFormat(
+      chain(),
+      makeConfig(),
+      { operatorIds: ["scan", "keep", "count"] },
+      { onResult: (operatorId, info) => kept.set(operatorId, info) }
+    );
+
+    const failure =
+      "Execution failed due to the following error:\nExecution error:\n  keep: column sales does not exist";
+    // The execution was created, so the answer names it, failed as it is.
+    expect(out).toEqual({ text: `[ERROR] ${failure}`, executionId: 345 });
+    expect([...kept.keys()].sort()).toEqual(["count", "keep", "scan"]);
+    expect(kept.get("scan")?.resultSummary?.totalTuplesCount).toBe(1200);
+    for (const failed of ["keep", "count"]) {
+      expect(kept.get(failed)?.state).toBe(OperatorState.FAILED);
+      expect(kept.get(failed)?.errorMessages.map(error => error.message)).toEqual([failure]);
+    }
+  });
+
+  test("says which operators were left out of it, and why, after the lines of the ones it was for", async () => {
+    setFetchResolving(completed({ scan: gave(2, { a: 1 }), keep: gave(1, { a: 1 }) }));
+
+    const { text } = await executeAndFormat(chain(), makeConfig(), {
+      operatorIds: ["keep"],
+      leftOut: new Map([
+        ["count", "attribute: must not be empty"],
+        ["chart", "It reads from count."],
+      ]),
+    });
+
+    expect(text).toBe(
+      "Executed operator keep:\n- keep: 1 row, 1 column (a)\n" +
+        "Operator count was not executed: attribute: must not be empty\n" +
+        "Operator chart was not executed: It reads from count.\n\n" +
+        "Records of keep:\n\ta\n0\t1"
+    );
+  });
+});
+
+// What is executed after a batch wrote some operators: those and what reads from them, whose results no longer hold.
+describe("requestAfterEdit", () => {
+  const one = { inputPorts: [{ portID: "in-0", disallowMultiInputs: true }] };
+  /** scan → keep → count → chart, and scan → other. */
+  function workflow(): WorkflowState {
+    const state = makeState(
+      makeOperator("scan"),
+      makeOperator("keep", one),
+      makeOperator("count", one),
+      makeOperator("chart", one),
+      makeOperator("other", one)
+    );
+    state.addLink(makeLink("scan", "out-0", "keep", "in-0"));
+    state.addLink(makeLink("keep", "out-0", "count", "in-0"));
+    state.addLink(makeLink("count", "out-0", "chart", "in-0"));
+    state.addLink(makeLink("scan", "out-0", "other", "in-0"));
+    return state;
+  }
+
+  test("is for the operators the batch wrote and every operator that reads from them, and shows the batch's last", () => {
+    expect(requestAfterEdit(workflow(), ["keep", "count"])).toEqual({
+      // The chart reads from count: its result no longer holds. Neither scan nor other is after the batch.
+      operatorIds: ["keep", "count", "chart"],
+      // count is the last of the batch: keep is read by it.
+      show: ["count"],
+    });
+  });
+
+  test("shows each operator of a batch that no other operator of the batch reads from", () => {
+    expect(requestAfterEdit(workflow(), ["keep", "other"])).toEqual({
+      operatorIds: ["keep", "other", "count", "chart"],
+      show: ["keep", "other"],
+    });
+  });
+
+  test("leaves out an operator after the batch that cannot be executed as it is, and what reads from it", () => {
+    const state = workflow();
+    // Only count is not as its type takes it.
+    validateSpy.mockImplementation((_type: string, properties: Record<string, unknown>) =>
+      properties.broken ? { isValid: false, messages: { attribute: "must not be empty" } } : { isValid: true }
+    );
+    state.updateOperatorProperties("count", { broken: true });
+
+    const request = requestAfterEdit(state, ["keep"]);
+
+    expect(request.operatorIds).toEqual(["keep"]);
+    expect(request.show).toEqual(["keep"]);
+    expect([...request.leftOut!]).toEqual([
+      ["count", "attribute: must not be empty"],
+      ["chart", "It reads from count."],
+    ]);
+  });
+
+  test("keeps an operator of the batch itself that cannot be executed, for the execution to say what it lacks", () => {
+    const state = workflow();
+    validateSpy.mockImplementation((_type: string, properties: Record<string, unknown>) =>
+      properties.broken ? { isValid: false, messages: { attribute: "must not be empty" } } : { isValid: true }
+    );
+    state.updateOperatorProperties("count", { broken: true });
+
+    const request = requestAfterEdit(state, ["keep", "count"]);
+
+    expect(request.operatorIds).toEqual(["keep", "count", "chart"]);
+    expect(request.leftOut).toBeUndefined();
   });
 });

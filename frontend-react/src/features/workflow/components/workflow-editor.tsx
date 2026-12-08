@@ -56,7 +56,7 @@ import { useCardDensity } from "../use-card-density";
 import { useChipsShown } from "../use-chips-shown";
 import { useUdfParameters } from "../use-udf-parameters";
 import type { WorkflowEditing } from "../use-workflow-editing";
-import { type Comparison, useWorkflowHistory } from "../use-workflow-history";
+import { type Comparison, type PastView, type PastWorkflow, useWorkflowHistory } from "../use-workflow-history";
 import { useWorkspaceViews } from "../use-workspace-views";
 import type { WorkspaceView } from "../workspace-views";
 import { CanvasMenu } from "./canvas-menu";
@@ -112,6 +112,11 @@ export interface WorkflowEditorProps {
   executions?: ReactNode;
   /** The version to show in place of the workflow, by its id, as the address names it. */
   version?: number;
+  /**
+   * The point at which to show the workflow as it was, in place of the workflow and of a version, as a replay of the
+   * chat with the agent asks for at each of its steps: it is only looked at, with what the step changed marked.
+   */
+  past?: PastWorkflow;
   /** Shows a version, or the workflow again. */
   onVersion?: (versionId: number | undefined) => void;
   /** A version was copied into a new workflow, which is the user's to open. */
@@ -169,6 +174,7 @@ export function WorkflowEditor({
   executeUpTo,
   executions,
   version,
+  past,
   onVersion,
   onCopied,
   project,
@@ -239,14 +245,17 @@ export function WorkflowEditor({
   const [copyProblem, setCopyProblem] = useState<Error>();
   const workflowHistory = useWorkflowHistory({
     workflowId: workflow.id,
-    active: (rail.view === "versions" && !workspace.minimized) || version !== undefined,
+    active: (rail.view === "versions" && !workspace.minimized) || version !== undefined || past !== undefined,
     versionId: version,
     comparison,
+    at: past,
     content,
     saved: save === "saved",
   });
-  /** The version shown in place of the workflow, if one is. */
-  const viewing = version === undefined ? undefined : workflowHistory.view;
+  /** The version shown in place of the workflow, if one is: the workflow as it was at a point is shown before it. */
+  const versionView = version === undefined || past ? undefined : workflowHistory.view;
+  /** What the canvas shows in place of the workflow, if anything: the workflow as it was at a point, or a version. */
+  const viewing: PastView | undefined = past ? workflowHistory.past : versionView;
   const versionShown = viewing !== undefined;
   const shownContent = viewing ? viewing.shown : content;
   /** Whether what the canvas shows is only looked at: a version, or a workflow this user may only view. */
@@ -412,19 +421,19 @@ export function WorkflowEditor({
   }
 
   function restore() {
-    if (!viewing) return;
-    document.restore(viewing.version.content);
-    setRestored(viewing.version);
+    if (!versionView) return;
+    document.restore(versionView.version.content);
+    setRestored(versionView.version);
     openVersion(undefined);
   }
 
   async function copyVersion() {
-    if (!viewing) return;
+    if (!versionView) return;
     setCopying(true);
     setCopyProblem(undefined);
     try {
-      const name = `${workflow.name} (${formatTime(viewing.version.savedAt)})`;
-      onCopied?.(await createWorkflow(name, { content: viewing.version.content, project }));
+      const name = `${workflow.name} (${formatTime(versionView.version.savedAt)})`;
+      onCopied?.(await createWorkflow(name, { content: versionView.version.content, project }));
     } catch (error) {
       setCopyProblem(error instanceof Error ? error : new Error(String(error)));
     } finally {
@@ -459,10 +468,11 @@ export function WorkflowEditor({
 
   /**
    * The panel on the right: the changes of the version that is shown, or the comments of what is selected on the
-   * canvas, or the code opened from this user's card or the code of the person they follow.
+   * canvas, or the code opened from this user's card or the code of the person they follow. The workflow as it was at
+   * a point has none: what changed there is marked on the canvas, and told by what asked for it.
    */
   function detailsPanel(): ReactNode {
-    if (viewing) {
+    if (versionView) {
       return (
         <FloatingPanel
           panel={details}
@@ -471,7 +481,7 @@ export function WorkflowEditor({
           <div className="space-y-4 p-4">
             <ErrorAlert error={copyProblem} />
             <VersionChanges
-              diff={viewing.diff}
+              diff={versionView.diff}
               schemas={schemas}
               onShow={id => setRevealed([id])}
             />
@@ -479,6 +489,7 @@ export function WorkflowEditor({
         </FloatingPanel>
       );
     }
+    if (viewing) return null;
     if (selectedBox ?? draftComment) {
       const close = () => {
         setDraftComment(undefined);
@@ -737,9 +748,16 @@ export function WorkflowEditor({
           {!viewing && toolbar}
         </div>
       </div>
-      {viewing && (
+      {past && viewing && (
+        <div
+          role="status"
+          className="flex items-center gap-3 border-b bg-muted px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1">The workflow as it was at this step. It is only looked at here.</p>
+        </div>
+      )}
+      {versionView && (
         <VersionBar
-          view={viewing}
+          view={versionView}
           comparison={comparison}
           canRestore={!readonly}
           copying={copying}
@@ -750,7 +768,7 @@ export function WorkflowEditor({
           onClose={() => openVersion(undefined)}
         />
       )}
-      {version !== undefined && workflowHistory.history && !viewing && (
+      {version !== undefined && !past && workflowHistory.history && !versionView && (
         <div
           role="alert"
           className="flex items-center gap-3 border-b bg-muted px-3 py-2 text-sm">

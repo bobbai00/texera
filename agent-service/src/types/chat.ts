@@ -40,6 +40,16 @@ export interface ResourceReference {
   path?: string;
 }
 
+/** The kinds of resource the agent links to in an answer, which the chat draws as cards. */
+export type LinkedKind = ResourceReference["kind"] | "external-resource";
+
+/**
+ * A resource's link, as the agent writes it in an answer: the path of the resource's page in the app, such as
+ * /datasets/12. The agent's tools give it with each resource they return, and the chat draws a card where an answer
+ * has one on a line of its own (frontend-react/src/features/agent/protocol.ts).
+ */
+export const resourceLink = (kind: LinkedKind, id: number) => `/${kind}s/${id}`;
+
 /** An operator of the chat's workflow, which a person picks to say that their message is about it. */
 export interface OperatorReference {
   kind: "operator";

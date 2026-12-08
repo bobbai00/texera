@@ -100,18 +100,45 @@ describe("the skills that ship with the service", () => {
       const unknown = named.filter(name => !tools.has(name) && !notTools.has(name));
       expect([skill.name, unknown]).toEqual([skill.name, []]);
     }
-    // The names the tools had before, and those of the prototype the skills were first written for.
+    // The names the tools had before, and those of the prototype the skills were first written for. The tools that
+    // took one operator a call are among them: a batch is written with `edit_workflow`, and executed once.
     const text = skills.map(skill => skill.instructions).join("\n");
     for (const old of [
       "addOperator",
       "listResources",
       "askUser",
       "run_workflow",
-      "edit_workflow",
       "search_resources",
+      "add_operator",
+      "modify_operator",
+      "delete_operator",
+      "execute_operator",
+      "inputOperatorIds",
     ]) {
       expect(text).not.toContain(old);
     }
+  });
+
+  test("say how the workflow is changed: in batches, executed once, with lookups written together", () => {
+    const of = (name: string) => skills.find(skill => skill.name === name)!.instructions;
+    const workflows = of("texera-workflows");
+    expect(workflows).toContain("Change the workflow with `edit_workflow`, which takes a batch");
+    expect(workflows).toContain("and not one operator per call");
+    expect(workflows).toContain(
+      "One with a mistake changes nothing, and its answer names each mistake by its operator"
+    );
+    expect(workflows).toContain("a batch that writes operators is followed by one execution");
+    expect(workflows).toContain("Execute again with `execute_workflow`");
+    expect(workflows).toContain("Calls that only look something up");
+    expect(workflows).toContain("are then answered at the same time");
+    expect(workflows).toContain("A call that changes something is made alone, in the place you wrote it");
+    expect(workflows).toContain("A batch is as large as what you know");
+    // What an execution's answer holds is said where results are read.
+    const results = of("reading-results");
+    expect(results).toContain("Executed 2 operators:");
+    expect(results).toContain("- op2: 900 rows, 4 columns (patient_id, age, glucose, outcome)");
+    expect(results).toContain("Records of op2:");
+    expect(results).toContain("`get_operator_result` gives the records of any other operator the execution was for");
   });
 
   test("say execution, and never run", () => {
@@ -162,7 +189,8 @@ describe("the skills that ship with the service", () => {
     expect(text).toContain("Use the person's data: the datasets they named or picked");
     expect(text).toContain("Keep the repository's names where they still fit");
     expect(text).toContain('`[{"resource": <its rid>, "path": "<the file\'s path>", "symbol": "<the function>"}]`');
-    expect(text).toContain("read its result and check it before you add the next");
+    expect(text).toContain("Write the operators in batches, as the `texera-workflows` skill says");
+    expect(text).toContain("check them before you write on");
     expect(text).toContain("what could not be carried over, and why");
     expect(text).toContain("what was adapted");
   });
@@ -172,10 +200,15 @@ describe("the skills that ship with the service", () => {
     // A message about an operator can come to any agent in a chat, whatever tools it has.
     expect(feedback.requires).toEqual([]);
     const text = feedback.instructions;
-    expect(text).toContain("Change it with `modify_operator` to do what was asked, and nothing else");
+    expect(text).toContain("Change it with `edit_workflow`, written by its id, to do what was asked, and nothing else");
+    // The operator stays: what it lacks comes from what feeds it, never from an operator put in its place.
+    expect(text).toContain(
+      "Keep the operator: never delete it or write another operator in its place, not even one of another type."
+    );
+    expect(text).toContain("When it needs a column that its input does not give, change what feeds it");
     expect(text).toContain("leave `derivedFrom` out of the call, and the operator keeps it");
     expect(text).toContain("Give `derivedFrom` only when the change replaces the code the operator came from");
-    expect(text).toContain("`modify_operator` executes the operator again. Read its result");
+    expect(text).toContain("The batch executes the operator again, with the ones that read from it. Read its result");
     expect(text).toContain("Say in a sentence or two what changed");
     expect(text).toContain("When what was asked needs an operator that feeds this one to change as well");
     expect(text).toContain("then say which other operator changed and why");

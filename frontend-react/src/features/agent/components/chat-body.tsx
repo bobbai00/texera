@@ -18,29 +18,33 @@
  */
 
 import { useMutation } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { can, type Resource } from "@/lib/resource";
 import { cn } from "cn";
 import {
   agentName,
   type ChatInfo,
+  type ChatStep,
   type OperatorReference,
   type Reference,
   type ResourceReference,
   sameResource,
 } from "../protocol";
-import type { Turn } from "../turns";
+import { playedAt, type ReplayPoint, replayPoint } from "../replay";
+import { resourcesOf, turnsOf } from "../turns";
 import { ChatComposer } from "./chat-composer";
 import type { ChatSize } from "./chat-size";
 import { ChatThread } from "./chat-thread";
+import { ReplayBar } from "./replay-bar";
 
 /** What a chat body shows and does, from the hook that keeps the chat open. */
 export interface ChatBodyChat {
   chat: ChatInfo | undefined;
   /** The chat as the resource it is, which says what the user may do in it: none before the chat is known. */
   resource: Resource | undefined;
-  turns: Turn[];
+  /** The chat's steps, first to last: each person's message, and each step of the agent's answers. */
+  steps: ChatStep[];
   working: boolean;
   connected: boolean;
   /** Whether the service refused the chat's socket, as for a chat that is not there for this person. */
@@ -80,13 +84,21 @@ export interface ChatBodyProps {
   onAbout?: (about: OperatorReference | undefined) => void;
   /** Selects an operator that a message is about on the canvas, where the page has one. */
   onShowOperator?: (operator: OperatorReference) => void;
+  /**
+   * Told where a replay of the chat stands, and that it is over: for a page that shows the chat's workflow to show it
+   * as it was there.
+   */
+  onReplay?: (point: ReplayPoint | undefined) => void;
 }
 
 /**
- * A chat with the agent: its messages and the agent's answers, with the datasets and models it found and the external
- * resources it added as cards, and the box to write in. A card's button, or a file brought to the chat, puts a dataset
- * or a model with the next message, and the canvas's menu the operator the message is about. Someone the chat is
- * shared with only to read watches it: the box is closed to them, and nothing is theirs to pick or to answer.
+ * A chat with the agent: its messages and the agent's answers, with a card wherever an answer links to a dataset, a
+ * model or an external resource, and the box to write in. A card's button, or a file brought to the chat, puts a
+ * dataset or a model with the next message, and the canvas's menu the operator the message is about. Someone the chat
+ * is shared with only to read watches it: the box is closed to them, and nothing is theirs to pick or to answer.
+ *
+ * An answer that is over can be replayed: the chat then shows as it stood at one step, and what steers the replay
+ * stands where the box is, until the replay is left.
  */
 export function ChatBody({
   chat,
@@ -98,10 +110,26 @@ export function ChatBody({
   about,
   onAbout,
   onShowOperator,
+  onReplay,
 }: ChatBodyProps) {
   /** The datasets and models picked from the agent's cards to go with the next message. */
   const [picked, setPicked] = useState<ResourceReference[]>([]);
-  const { turns, working } = chat;
+  const { steps, working } = chat;
+  /** How many of the chat's steps a replay of it has played: none while the chat is not replayed. */
+  const [played, setPlayed] = useState<number>();
+  const replay = useMemo(() => (played === undefined ? undefined : replayPoint(steps, played)), [steps, played]);
+  // In a replay the chat is the steps played, and nothing in it is under way.
+  const turns = useMemo(
+    () => (replay ? turnsOf(steps.slice(0, replay.played), true) : turnsOf(steps)),
+    [steps, replay]
+  );
+  // A card is drawn from what any step of the chat said of its resource, whichever answer links to it.
+  const resources = useMemo(() => resourcesOf(steps), [steps]);
+  useEffect(() => {
+    onReplay?.(replay);
+    // A chat that leaves the page takes its replay with it.
+    return () => onReplay?.(undefined);
+  }, [onReplay, replay]);
   const box = useRef<HTMLTextAreaElement>(null);
   // An operator someone asks about is theirs to write about next.
   useEffect(() => {
@@ -125,7 +153,7 @@ export function ChatBody({
     onSuccess: reference => pick(reference, true),
   });
   const problem = chat.problem ?? attaching.error;
-  const starting = turns.length === 0;
+  const starting = steps.length === 0;
   /** Whether the person may only read the chat, as the catalog says: writing in it, and stopping its agent, take more. */
   const reading = chat.resource !== undefined && !can(chat.resource, "edit");
   // The box is closed to someone who may only read, and on a chat the service refused: why that is, it has said.
@@ -142,12 +170,17 @@ export function ChatBody({
       ) : (
         <ChatThread
           turns={turns}
+          resources={resources}
           agentName={agentName}
           userId={userId}
           picked={picked}
-          onPick={reading ? undefined : pick}
-          onAnswer={working || !chat.connected || reading ? undefined : say}
+          // A replay shows what was: nothing in it is picked or answered.
+          onPick={reading || replay ? undefined : pick}
+          onAnswer={working || !chat.connected || reading || replay ? undefined : say}
           onShowOperator={onShowOperator}
+          replayed={replay?.step}
+          // An answer under way is followed as it comes, not replayed.
+          onReplay={working ? undefined : turnId => setPlayed(playedAt(steps, turnId))}
           size={size}
         />
       )}
@@ -156,20 +189,30 @@ export function ChatBody({
           <ErrorAlert error={problem} />
         </div>
       )}
-      <ChatComposer
-        picked={about ? [about, ...picked] : picked}
-        onUnpick={reference => (reference.kind === "operator" ? onAbout?.(undefined) : pick(reference, false))}
-        boxRef={box}
-        onSay={say}
-        working={working}
-        answering={chat.chat?.turnOf && chat.chat.turnOf.uid !== userId ? chat.chat.turnOf.name : undefined}
-        onStop={chat.stop}
-        blocked={chat.connected ? undefined : "Connecting to the agent…"}
-        closed={closed}
-        onAttach={attach && (file => attaching.mutate(file))}
-        attaching={attaching.isPending ? attaching.variables.name : undefined}
-        size={size}
-      />
+      {replay ? (
+        <ReplayBar
+          played={replay.played}
+          steps={steps.length}
+          onPlayed={setPlayed}
+          onExit={() => setPlayed(undefined)}
+          size={size}
+        />
+      ) : (
+        <ChatComposer
+          picked={about ? [about, ...picked] : picked}
+          onUnpick={reference => (reference.kind === "operator" ? onAbout?.(undefined) : pick(reference, false))}
+          boxRef={box}
+          onSay={say}
+          working={working}
+          answering={chat.chat?.turnOf && chat.chat.turnOf.uid !== userId ? chat.chat.turnOf.name : undefined}
+          onStop={chat.stop}
+          blocked={chat.connected ? undefined : "Connecting to the agent…"}
+          closed={closed}
+          onAttach={attach && (file => attaching.mutate(file))}
+          attaching={attaching.isPending ? attaching.variables.name : undefined}
+          size={size}
+        />
+      )}
     </div>
   );
 }

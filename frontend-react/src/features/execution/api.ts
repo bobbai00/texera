@@ -24,6 +24,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
 import type { ExecutionStateAnswer } from "@/lib/execution/protocol";
+import type { LogicalPlan } from "@/lib/workflow/plan";
 
 /** A warehouse: where an execution keeps its results, on a deployment that gives each user their own. */
 export interface Warehouse {
@@ -316,9 +317,9 @@ const keptResultsKey = (executionId: number) => ["executionResults", executionId
 
 /**
  * The results an execution keeps: the first output of each operator that has one. The service lets someone read them
- * who started the execution or may use the unit it ran on, and refuses anyone else. An execution keeps its results
- * for as long as the deployment keeps them, a day unless it is told otherwise, and until its unit starts a later
- * execution of the workflow: after that it has none.
+ * who started the execution or may use the unit it ran on, and refuses anyone else. An execution keeps a result for
+ * as long as the deployment keeps results, a day unless it is told otherwise, and until a later execution of its
+ * user's keeps a result of the same operator: of the two, the newer one stays.
  */
 export function keptResultsQuery(executionId: number) {
   return queryOptions({
@@ -351,4 +352,50 @@ export function keptResultQuery(executionId: number, { operatorId, visualization
     // A result of an execution that has ended does not change while it is kept.
     staleTime: Infinity,
   });
+}
+
+/** A saved result that holds for an operator, as the Dashboard service answers it (SavedOperatorResult.scala). */
+interface SavedResultAnswer {
+  operatorId: string;
+  portIndex: number;
+  executionId: number;
+  endedAtMs: number | null;
+  /** How the result was written: "SINGLE_SNAPSHOT" is a visualization. */
+  outputMode: string;
+  rowCount: number;
+}
+
+/** A result that one of the user's executions keeps and that still holds for an operator of a workflow as it is. */
+export interface SavedResult extends KeptResultEntry {
+  /** The execution that keeps it, the newest that does: the result service reads the result as that one's. */
+  executionId: number;
+  /** When the execution that computed it ended, in epoch milliseconds, where its record still says. */
+  endedAt?: number;
+  totalRows: number;
+}
+
+/**
+ * The results of the user's own executions that still hold for a workflow as it is: for each operator of the plan,
+ * the newest one that their next execution would read in place of computing it again. The Dashboard service decides
+ * which, by the rule an execution reuses results by, so an operator that changed, or that depends on one that did or
+ * on a file that did, has none. An operator that does not compile has none either.
+ */
+export async function savedResults(
+  workflowId: number,
+  plan: LogicalPlan,
+  warehouseId?: number
+): Promise<SavedResult[]> {
+  const answers = await api<SavedResultAnswer[]>("/executions/saved-results", {
+    method: "POST",
+    json: { wid: workflowId, logicalPlan: plan, ...(warehouseId !== undefined && { warehouseId }) },
+  });
+  return answers
+    .filter(({ portIndex }) => portIndex === 0)
+    .map(({ operatorId, executionId, endedAtMs, outputMode, rowCount }) => ({
+      operatorId,
+      visualization: outputMode === "SINGLE_SNAPSHOT",
+      executionId,
+      ...(endedAtMs !== null && { endedAt: endedAtMs }),
+      totalRows: rowCount,
+    }));
 }

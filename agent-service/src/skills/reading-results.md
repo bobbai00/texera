@@ -25,24 +25,28 @@ description: Read, check and report what an execution gave - what an execution's
 
 ## What an execution gives
 
-`execute_operator` executes the workflow up to one operator and returns that operator's result. `add_operator` and `modify_operator` end with the same result when they execute the operator they changed. A result reads:
+`edit_workflow` executes the operators its batch wrote and the ones that read from them, and `execute_workflow` executes the whole workflow or up to the operators you name. An execution's answer reads:
 
 ```
-Executed operator op3
-Output table shape: (1200, 4)
+Executed 2 operators:
+- op1: 1200 rows, 4 columns (patient_id, age, glucose, outcome)
+- op2: 900 rows, 4 columns (patient_id, age, glucose, outcome)
+
+Records of op2:
 	patient_id	age	glucose	outcome
 0	P-001	52	148	1
 1	P-002	31	85	0
 ...	...	...	...	...
-1199	P-900	47	121	0
+899	P-900	47	121	0
 ```
 
-- The shape is the whole table's: its rows, then its columns.
-- The rows under it are a sample, within a size limit: rows from the table's start and from its end. The first column is each row's position in the table. Where the positions jump, rows were left out, and a row of `...` may mark the place.
+- There is a line for each operator the execution was for, with the rows and the columns of its whole output table. Compare the lines to see where rows were lost or a column went missing.
+- The records follow for the last operators only: those of a batch that no other operator of the batch reads from, or the ones you named. `get_operator_result` gives the records of any other operator the execution was for.
+- The records are a sample, within a size limit: rows from the table's start and from its end. The first column is each row's position in the table. Where the positions jump, rows were left out, and a row of `...` may mark the place.
 - A missing value reads `NaN`. A chart's content reads `<skipped: visualization content>`: the person sees the chart on the workflow's page.
 - Lines that start with `WARNING:` are what the operator warned of.
 
-`get_operator_result` returns the result that is kept of an operator's latest execution, without executing anything. It says when none is kept, and when the result is outdated because the operator, or one it reads from, changed since: then execute the operator again.
+`get_operator_result` returns the result that is kept of an operator's latest execution, without executing anything. It says when none is kept, and when the result is outdated because the operator, or one it reads from, changed since: then execute up to the operator again.
 
 ## A sample is not the table
 

@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from "vitest";
 import { link, operator, workflowContent } from "@/testing/workflow";
-import { logicalPlan } from "./plan";
+import { executablePart, logicalPlan } from "./plan";
 
 const content = workflowContent(
   [
@@ -96,5 +96,38 @@ describe("logicalPlan", () => {
 
     expect(plan.operators.map(each => each.operatorID)).toEqual(["scan", "filter", "limit"]);
     expect(plan.links.map(each => `${each.fromOpId}->${each.toOpId}`)).toEqual(["scan->filter", "filter->limit"]);
+  });
+});
+
+describe("executablePart", () => {
+  const ids = (plan: { operators: Record<string, unknown>[] }) => plan.operators.map(each => each.operatorID);
+
+  it("leaves out an operator that cannot be executed and every operator that depends on it, with their links", () => {
+    const part = executablePart(logicalPlan(content), { filter: "It has no predicate." });
+
+    // The limit and the join read from the filter, and the sort from the join.
+    expect(ids(part)).toEqual(["scan"]);
+    expect(part.links).toEqual([]);
+    expect(part.opsToViewResult).toEqual([]);
+  });
+
+  it("keeps what does not depend on the operator, as a branch beside it", () => {
+    const part = executablePart(logicalPlan(content), { limit: "It has no limit." });
+
+    expect(ids(part)).toEqual(["scan", "filter", "join", "sort"]);
+    expect(part.links.map(each => `${each.fromOpId}>${each.toOpId}`)).toEqual([
+      "scan>filter",
+      "scan>join",
+      "filter>join",
+      "join>sort",
+    ]);
+    expect(part.opsToViewResult).toEqual([]);
+  });
+
+  it("is the plan itself when each of its operators can be executed", () => {
+    const plan = logicalPlan(content);
+
+    // A problem of an operator the plan does not have, as one left out of executions, takes nothing away.
+    expect(executablePart(plan, { elsewhere: "It is not in the plan." })).toBe(plan);
   });
 });

@@ -81,6 +81,14 @@ describe("buildSystemPrompt", () => {
     expect(buildSystemPrompt()).not.toContain("## Skills");
   });
 
+  test("tells the model to bring rows it was not shown into view, and never to answer from them", () => {
+    for (const prompt of [everything, plain]) {
+      expect(prompt).toContain("its line says how many rows it has, and the records shown leave rows out");
+      expect(prompt).toContain("sort or filter in the workflow so that they are shown");
+      expect(prompt).toContain("Never answer from rows you did not see.");
+    }
+  });
+
   test("sends the model to the read tools for the workflow, and gives no format for the conversation", () => {
     // The conversation reaches the model as native messages and nothing else is written into it.
     for (const prompt of [everything, plain]) {
@@ -100,6 +108,18 @@ describe("buildSystemPrompt", () => {
     expect(everything).toContain("Each message starts with the name of the person who wrote it, as `Name: message`");
     expect(everything).toContain("call `start_workflow` once, with a short name, before your first operator");
     expect(everything).toContain("Ask with `ask_user` only when a choice is the person's to make");
+    // A card is a recommendation: the agent asks for one by a resource's link, alone on a line.
+    expect(everything).toContain(
+      "When your answer is about datasets, models or external resources, give the one or few that fit what the person asked as cards"
+    );
+    expect(everything).toContain(
+      "each one's link alone on a line, with nothing else on that line, `[<its name>](<its link>)`"
+    );
+    expect(everything).toContain("never everything a search found");
+    // What the agent added is shown the same way: the chat draws no card of a tool's answer by itself.
+    expect(everything).toContain("Give each external resource you add the same line in your answer.");
+    // What the people in the workflow's room see is each change, as a batch makes several at once.
+    expect(everything).toContain("see each change the moment you make it");
     expect(plain).not.toContain("## In a Chat");
     expect(plain).not.toContain("start_workflow");
     expect(plain).not.toContain("ask_user");
@@ -127,6 +147,14 @@ describe("buildSystemPrompt", () => {
     expect(plain).not.toContain("Outside Texera");
   });
 
+  test("tells the agent to change the workflow in batches, and to look things up together", () => {
+    for (const prompt of [everything, plain]) {
+      expect(prompt).toContain("one `edit_workflow` call writes every operator that belongs together");
+      expect(prompt).toContain("what it wrote is executed once");
+      expect(prompt).toContain("Write the calls that only look something up together in one step");
+    }
+  });
+
   test("says execution, and never run", () => {
     // "Running" is what a computing unit's status is called, and the one such word here.
     expect(everything).not.toMatch(/\b(run|runs|running|ran)\b/);
@@ -136,7 +164,7 @@ describe("buildSystemPrompt", () => {
   test("stays within its budget, so that neither operator types nor how-to text grow back into it", () => {
     // For a chat's agent it was 13 KB before any operator type was written into it, and 33 KB and more with the
     // schemas of the types the agent was allowed. Now it holds the rules, and one line for each skill.
-    expect(bytes(everything)).toBeLessThan(6_000);
+    expect(bytes(everything)).toBeLessThan(7_000);
     expect(bytes(plain)).toBeLessThan(3_500);
   });
 });

@@ -178,7 +178,25 @@ export const agentName = "Texera Agent";
 
 /** The tools of the agent whose calls the chat shows as more than a line, by the names the service gives them. */
 export const askTool = "ask_user";
-export const listTool = "list_resources";
-export const keepTool = "keep_as_dataset";
+/** The tool that writes a batch of operators into the chat's workflow, and the one that executes it. */
+export const editTool = "edit_workflow";
+export const executeTool = "execute_workflow";
 /** The tool of the Texera MCP Server that adds a repository on GitHub as an external resource. */
 export const addExternalTool = "add_external_resource";
+
+/** The kinds of resource the agent links to in an answer, which the chat draws as cards. */
+export type LinkedKind = ResourceReference["kind"] | "external-resource";
+
+/**
+ * A resource's link, as the agent writes it in an answer and its tools give it with each resource they return: the
+ * path of the resource's page, such as /datasets/12 (agent-service/src/types/chat.ts).
+ */
+export const resourceLink = (kind: LinkedKind, id: number) => `/${kind}s/${id}`;
+
+const linked = /^\/(dataset|model|external-resource)s\/(\d+)$/;
+
+/** The resource a link is to, if it is written as a resource's link is. */
+export function linkedResource(link: string): { kind: LinkedKind; id: number } | undefined {
+  const [, kind, id] = linked.exec(link) ?? [];
+  return kind === undefined ? undefined : { kind: kind as LinkedKind, id: Number(id) };
+}

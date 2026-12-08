@@ -19,6 +19,8 @@
 
 import { getBackendConfig } from "./backend-api";
 import { createAuthHeaders } from "./auth-api";
+import { listVersions } from "./v1/gen";
+import { env } from "../config/env";
 import type { WorkflowContent } from "../types/workflow";
 
 export interface Workflow {
@@ -131,4 +133,19 @@ export async function retrieveWorkflow(token: string, wid: number): Promise<Work
     data.content = JSON.parse(data.content as unknown as string);
   }
   return data;
+}
+
+/**
+ * The number of the workflow's newest version, as the catalog numbers a workflow's versions from 1: what the
+ * workflow as it was last saved is kept as. The catalog is asked through the gateway, as the user whose token it is.
+ *
+ * @returns none when the workflow has no version, or when the catalog does not say
+ */
+export async function newestVersion(token: string, wid: number): Promise<number | undefined> {
+  const { data } = await listVersions({
+    baseUrl: `${env.TEXERA_GATEWAY_ENDPOINT}/api`,
+    auth: token,
+    path: { kind: "workflows", rid: wid },
+  });
+  return data?.items.at(0)?.vno;
 }

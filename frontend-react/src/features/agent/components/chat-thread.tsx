@@ -18,26 +18,40 @@
  */
 
 import { cn } from "cn";
-import { CheckIcon, ChevronRightIcon, CircleAlertIcon, LoaderCircleIcon, SparklesIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  ArrowDownIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
+  HistoryIcon,
+  LoaderCircleIcon,
+  SparklesIcon,
+} from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { PageLink } from "@/components/layout/page-link";
+import { resourcePage } from "@/components/resource/kinds";
 import { Button } from "@/components/ui/button";
+import { useFollowEnd } from "@/components/use-follow-end";
 import { UserAvatar } from "@/components/user-avatar";
 import { formatDuration, formatTimeOfDay } from "@/lib/format";
 import {
+  linkedResource,
   type OperatorReference,
   type Reference,
   referenceKey,
   type ResourceReference,
   sameResource,
 } from "../protocol";
-import { type Activity, chosenOf, type Question, type Turn } from "../turns";
+import { type Activity, answerParts, chosenOf, type LinkedResource, type Question, type Turn } from "../turns";
 import type { ChatSize } from "./chat-size";
 import { AddedResourceCard, OperatorChip, ResourceCard, ResourceChip } from "./resource-card";
 
 export interface ChatThreadProps {
   turns: Turn[];
+  /** What the chat's tools said of each resource, by its link: what a card is drawn from where an answer links to one. */
+  resources: Map<string, LinkedResource>;
   /** The name the agent goes by. */
   agentName: string;
   /** The signed-in user, whose own messages say "You". */
@@ -50,6 +64,13 @@ export interface ChatThreadProps {
   onAnswer?: (choice: string) => void;
   /** Selects an operator a message is about on the canvas. Without it, as where there is no canvas, none is. */
   onShowOperator?: (operator: OperatorReference) => void;
+  /**
+   * The step a replay of the chat stands at, by its id, while the chat is replayed: the turns are then the chat up to
+   * that step, what the step did is open, and nothing is under way.
+   */
+  replayed?: string;
+  /** Starts a replay of the chat at a turn, by its id. Without it, as while the agent works, no answer offers one. */
+  onReplay?: (turnId: string) => void;
   /** Where the chat is drawn, which says how roomy it is: in a panel beside the canvas unless it says otherwise. */
   size?: ChatSize;
 }
@@ -111,85 +132,94 @@ const looks: Record<ChatSize, ThreadLook> = {
 };
 
 /**
- * A chat, turn by turn: each person's message, with the operator it is about, then what the agent did, the datasets
- * and models it found, as cards to pick from, the external resources it added, its answer, and the question it ended
- * on, if it ended on one. While the agent works on an answer, a line under it says what it is at. The chat follows the
- * newest turn as it grows, unless the reader has scrolled up to read something earlier.
+ * A chat, turn by turn: each person's message, with the operator it is about, then what the agent did, a line each
+ * that opens to what the tool answered, its answer, with a card wherever it links to a resource, and the question it
+ * ended on, if it ended on one. While the agent works on an answer, a line under it says what it is at. The chat
+ * stays on its end as it grows while the reader is there (useFollowEnd): once they scroll up, a line under the chat
+ * says there is more below, and takes them back.
  */
 export function ChatThread({
   turns,
+  resources,
   agentName,
   userId,
   picked,
   onPick,
   onAnswer,
   onShowOperator,
+  replayed,
+  onReplay,
   size = "panel",
 }: ChatThreadProps) {
   const look = looks[size];
-  const end = useRef<HTMLDivElement>(null);
-  /** Whether the reader is at the end of the chat, where what comes next is brought into view. */
-  const following = useRef(true);
-  // Everything that makes the chat longer, the question an answer ends on too: it is what the reader has to see.
-  const grown = turns.reduce(
-    (sum, turn) =>
-      sum +
-      turn.activities.length +
-      turn.answer.length +
-      turn.cards.length +
-      turn.added.length +
-      (turn.question ? 1 : 0) +
-      (turn.done ? 1 : 0),
-    0
-  );
+  const { list, content, behind, toEnd } = useFollowEnd();
+  // A new message is brought into view wherever the reader was: it is what the chat is at now.
   const count = useRef(turns.length);
   useEffect(() => {
-    // A new message is brought into view wherever the reader was: it is what the chat is at now.
-    if (turns.length > count.current) following.current = true;
+    if (turns.length > count.current) toEnd();
     count.current = turns.length;
-    if (following.current) end.current?.scrollIntoView({ block: "end" });
-  }, [turns.length, grown]);
+  }, [turns.length, toEnd]);
 
   return (
-    <div
-      role="log"
-      aria-label="Chat with the agent"
-      className="min-h-0 flex-1 overflow-y-auto"
-      onScroll={({ currentTarget: log }) => {
-        following.current = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
-      }}>
-      <ol className={look.turns}>
-        {turns.map((turn, index) => {
-          const last = index === turns.length - 1;
-          return (
-            <li
-              key={turn.id}
-              className={look.turn}>
-              {turn.message && (
-                <Message
-                  name={turn.message.author?.uid === userId ? "You" : (turn.message.author?.name ?? "Someone")}
-                  avatar={turn.message.author?.name ?? "?"}
-                  time={turn.message.timestamp}
-                  references={turn.message.references}
-                  onShowOperator={onShowOperator}
-                  look={look}>
-                  <p className="whitespace-pre-wrap">{turn.message.content}</p>
-                </Message>
-              )}
-              <Answer
-                turn={turn}
-                agentName={agentName}
-                picked={picked}
-                onPick={onPick}
-                chosen={turn.question && chosenOf(turn.question, turns[index + 1])}
-                onAnswer={last ? onAnswer : undefined}
-                look={look}
-              />
-            </li>
-          );
-        })}
-      </ol>
-      <div ref={end} />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={list}
+        role="log"
+        aria-label="Chat with the agent"
+        className="min-h-0 flex-1 overflow-y-auto">
+        <ol
+          ref={content}
+          className={look.turns}>
+          {turns.map((turn, index) => {
+            const last = index === turns.length - 1;
+            return (
+              <li
+                key={turn.id}
+                className={look.turn}>
+                {turn.message && (
+                  <Message
+                    name={turn.message.author?.uid === userId ? "You" : (turn.message.author?.name ?? "Someone")}
+                    avatar={turn.message.author?.name ?? "?"}
+                    time={turn.message.timestamp}
+                    references={turn.message.references}
+                    onShowOperator={onShowOperator}
+                    look={look}>
+                    <p className="whitespace-pre-wrap">{turn.message.content}</p>
+                  </Message>
+                )}
+                <Answer
+                  turn={turn}
+                  resources={resources}
+                  agentName={agentName}
+                  picked={picked}
+                  onPick={onPick}
+                  chosen={turn.question && chosenOf(turn.question, turns[index + 1])}
+                  onAnswer={last ? onAnswer : undefined}
+                  // A replay stands in the last answer it shows.
+                  replayed={last ? replayed : undefined}
+                  onReplay={onReplay}
+                  look={look}
+                />
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      {behind && (
+        <button
+          type="button"
+          className={cn(
+            "flex shrink-0 items-center justify-center gap-1 border-t py-1 text-muted-foreground hover:text-foreground",
+            look.small
+          )}
+          onClick={toEnd}>
+          <ArrowDownIcon
+            aria-hidden
+            className="size-3.5"
+          />
+          Latest
+        </button>
+      )}
     </div>
   );
 }
@@ -249,22 +279,30 @@ function Message({
 
 function Answer({
   turn,
+  resources,
   agentName,
   picked,
   onPick,
   chosen,
   onAnswer,
+  replayed,
+  onReplay,
   look,
 }: {
   turn: Turn;
+  resources: Map<string, LinkedResource>;
   agentName: string;
   picked: ResourceReference[];
   onPick?: (resource: ResourceReference, picked: boolean) => void;
   chosen?: string;
   onAnswer?: (choice: string) => void;
+  replayed?: string;
+  onReplay?: (turnId: string) => void;
   look: ThreadLook;
 }) {
-  const working = !turn.done;
+  // The agent is at work on an answer that is not over, unless the chat is replayed: then nothing is under way.
+  const unfinished = !turn.done;
+  const working = unfinished && replayed === undefined;
   // Nothing of the answer is here yet for a message the agent has only just been given.
   if (turn.activities.length === 0 && !turn.answer && !turn.question && !working) return null;
   return (
@@ -287,39 +325,19 @@ function Answer({
       <div className={cn("pl-8", look.answered)}>
         <Activities
           activities={turn.activities}
-          working={working}
+          // Every step shows while the answer is not over, and of the answer a replay stands in.
+          listed={unfinished || replayed !== undefined}
+          replayed={replayed}
+          onReplay={onReplay && turn.done ? () => onReplay(turn.id) : undefined}
           look={look}
         />
-        {working && turn.thoughts.at(-1) && <p className="text-muted-foreground">{turn.thoughts.at(-1)}</p>}
-        {turn.cards.length > 0 && (
-          <ul
-            aria-label="What the agent found"
-            className="space-y-1.5">
-            {turn.cards.map(card => (
-              <li key={`${card.kind}/${card.id}`}>
-                <ResourceCard
-                  resource={card}
-                  picked={picked.some(each => sameResource(each, card))}
-                  onPick={onPick && (on => onPick(card, on))}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-        {turn.added.length > 0 && (
-          <ul
-            aria-label="What the agent added"
-            className="space-y-1.5">
-            {turn.added.map(resource => (
-              <li key={resource.id}>
-                <AddedResourceCard resource={resource} />
-              </li>
-            ))}
-          </ul>
-        )}
+        {unfinished && turn.thoughts.at(-1) && <p className="text-muted-foreground">{turn.thoughts.at(-1)}</p>}
         {turn.answer && (
           <AnswerText
             text={turn.answer}
+            resources={resources}
+            picked={picked}
+            onPick={onPick}
             look={look}
           />
         )}
@@ -342,8 +360,66 @@ function Answer({
   );
 }
 
-/** The agent's words, formatted as they are meant to be read. A table wider than the chat scrolls on its own. */
-function AnswerText({ text, look }: { text: string; look: ThreadLook }) {
+/**
+ * The agent's words, formatted as they are meant to be read, with a card wherever a line of them is a link to a
+ * resource the chat knows and nothing more (answerParts): a dataset or a model, which its button picks to go with the
+ * next message, or an external resource. A link among the words opens the resource's page. A table wider than the
+ * chat scrolls on its own.
+ */
+function AnswerText({
+  text,
+  resources,
+  picked,
+  onPick,
+  look,
+}: {
+  text: string;
+  resources: Map<string, LinkedResource>;
+  picked: ResourceReference[];
+  onPick?: (resource: ResourceReference, picked: boolean) => void;
+  look: ThreadLook;
+}) {
+  const parts = useMemo(() => answerParts(text, link => resources.has(link)), [text, resources]);
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.type === "cards" ? (
+          <ul
+            // The parts of an answer that is over keep their order.
+            key={index}
+            aria-label="What the agent recommends"
+            className="space-y-1.5">
+            {part.links.map(link => {
+              const resource = resources.get(link)!;
+              return (
+                <li key={link}>
+                  {resource.kind === "external-resource" ? (
+                    <AddedResourceCard resource={resource} />
+                  ) : (
+                    <ResourceCard
+                      resource={resource}
+                      picked={picked.some(each => sameResource(each, resource))}
+                      onPick={onPick && (on => onPick(resource, on))}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <Words
+            key={index}
+            text={part.text}
+            look={look}
+          />
+        )
+      )}
+    </>
+  );
+}
+
+/** Words of the agent's, formatted. A link to a resource opens its page here; any other opens beside the app. */
+function Words({ text, look }: { text: string; look: ThreadLook }) {
   return (
     // Code in the words reads as code, without the backticks the typography puts around it.
     <div
@@ -354,14 +430,20 @@ function AnswerText({ text, look }: { text: string; look: ThreadLook }) {
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noreferrer">
-              {children}
-            </a>
-          ),
+          a: ({ href, children }) => {
+            const resource = href === undefined ? undefined : linkedResource(href);
+            const page = resource && resourcePage(resource);
+            return page ? (
+              <PageLink page={page}>{children}</PageLink>
+            ) : (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer">
+                {children}
+              </a>
+            );
+          },
           table: ({ children }) => (
             <div className="overflow-x-auto">
               <table>{children}</table>
@@ -375,51 +457,144 @@ function AnswerText({ text, look }: { text: string; look: ThreadLook }) {
 }
 
 /**
- * What the agent did, a line each. While it works, every line shows, the one under way turning. Once the answer is
- * over they fold into one line that says how many there were, and open again when it is pressed.
+ * What the agent did, a line each. While the answer is not over, every line shows, the one under way turning. Once it
+ * is over they fold into one line that says how many there were, and open again when it is pressed, beside what
+ * replays the chat from this answer. A line opens to what its tool was given and what it answered; in a replay, the
+ * lines of the step it stands at are open and stand out.
  */
-function Activities({ activities, working, look }: { activities: Activity[]; working: boolean; look: ThreadLook }) {
+function Activities({
+  activities,
+  listed,
+  replayed,
+  onReplay,
+  look,
+}: {
+  activities: Activity[];
+  /** Whether every line shows without being asked for, as while the answer is not over. */
+  listed: boolean;
+  replayed?: string;
+  onReplay?: () => void;
+  look: ThreadLook;
+}) {
   const [open, setOpen] = useState(false);
+  /** The lines that were opened to what their tools answered, by their ids. */
+  const [read, setRead] = useState<ReadonlySet<string>>(new Set());
   if (activities.length === 0) return null;
   const failed = activities.filter(activity => activity.state === "failed").length;
-  const shown = working || open ? activities : [];
+  const shown = listed || open ? activities : [];
   return (
     <div className="space-y-1">
-      {!working && (
-        <button
-          type="button"
-          aria-expanded={open}
-          className={cn("flex items-center gap-1 text-muted-foreground hover:text-foreground", look.small)}
-          onClick={() => setOpen(!open)}>
-          <ChevronRightIcon
-            aria-hidden
-            className={cn("size-3 transition-transform", open && "rotate-90")}
-          />
-          {activities.length === 1 ? "1 step" : `${activities.length} steps`}
-          {failed > 0 && `, ${failed} failed`}
-        </button>
+      {!listed && (
+        <div className="flex items-center gap-3 text-muted-foreground">
+          <button
+            type="button"
+            aria-expanded={open}
+            className={cn("flex items-center gap-1 hover:text-foreground", look.small)}
+            onClick={() => setOpen(!open)}>
+            <ChevronRightIcon
+              aria-hidden
+              className={cn("size-3 transition-transform", open && "rotate-90")}
+            />
+            {activities.length === 1 ? "1 step" : `${activities.length} steps`}
+            {failed > 0 && `, ${failed} failed`}
+          </button>
+          {onReplay && (
+            <button
+              type="button"
+              title="See again what the agent did, step by step"
+              className={cn("flex items-center gap-1 hover:text-foreground", look.small)}
+              onClick={onReplay}>
+              <HistoryIcon
+                aria-hidden
+                className="size-3"
+              />
+              Replay
+            </button>
+          )}
+        </div>
       )}
       {shown.length > 0 && (
         <ol
           aria-label="What the agent did"
           className={cn("space-y-0.5 text-muted-foreground", look.small)}>
-          {shown.map(activity => (
-            <li
-              key={activity.id}
-              title={activity.problem}
-              className="flex items-start gap-1.5">
-              <ActivityMark
-                state={activity.state}
-                className={look.mark}
-              />
-              <span className="min-w-0">
-                <span className={cn(activity.state === "failed" && "text-destructive")}>{activity.label}</span>
-                {activity.detail && <span className="text-muted-foreground/80">: {activity.detail}</span>}
-              </span>
-            </li>
-          ))}
+          {shown.map(activity => {
+            const current = replayed !== undefined && activity.step === replayed;
+            const opens = activity.given !== undefined || activity.answered !== undefined;
+            const opened = opens && (current || read.has(activity.id));
+            const line = (
+              <>
+                <ActivityMark
+                  state={activity.state}
+                  className={look.mark}
+                />
+                <span className="min-w-0">
+                  <span className={cn(activity.state === "failed" && "text-destructive")}>{activity.label}</span>
+                  {activity.detail && <span className="opacity-80">: {activity.detail}</span>}
+                </span>
+              </>
+            );
+            return (
+              <li
+                key={activity.id}
+                aria-current={current ? "step" : undefined}
+                className={cn(current && "font-medium text-foreground")}>
+                {!opens ? (
+                  <span
+                    title={activity.problem}
+                    className="flex items-start gap-1.5">
+                    {line}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    aria-expanded={opened}
+                    title={activity.problem ?? "See what it was given and what it answered"}
+                    className="flex w-full items-start gap-1.5 text-left hover:text-foreground"
+                    onClick={() =>
+                      setRead(before => {
+                        const now = new Set(before);
+                        if (!now.delete(activity.id)) now.add(activity.id);
+                        return now;
+                      })
+                    }>
+                    {line}
+                  </button>
+                )}
+                {opened && (
+                  <dl className="mt-1 mb-1.5 ml-4.5 space-y-1.5 font-normal">
+                    {activity.given !== undefined && (
+                      <ToolText
+                        term="Given"
+                        text={activity.given}
+                      />
+                    )}
+                    {activity.answered !== undefined && (
+                      <ToolText
+                        term="Answered"
+                        text={activity.answered}
+                      />
+                    )}
+                  </dl>
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
+    </div>
+  );
+}
+
+/** What a tool was given or answered, under what it is, as an opened line shows it. */
+function ToolText({ term, text }: { term: string; text: string }) {
+  return (
+    <div>
+      <dt className="mb-0.5">{term}</dt>
+      <dd>
+        <pre className="max-h-56 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground">
+          {text}
+        </pre>
+      </dd>
     </div>
   );
 }

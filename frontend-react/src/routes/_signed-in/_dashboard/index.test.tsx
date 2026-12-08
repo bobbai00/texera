@@ -104,13 +104,13 @@ describe("the start page", () => {
     expect(within(card).getByText("2", { exact: true })).toBeVisible();
   });
 
-  it("starts a chat with the first message, names it in the address, and shows the agent's cards", async () => {
+  it("starts a chat with the first message, names it in the address, and shows what the agent recommends as a card", async () => {
     db.agent.answer = () => [
       {
         toolCalls: [{ toolName: "list_resources", toolCallId: "c1", input: { kind: "dataset" } }],
         toolResults: [{ toolCallId: "c1", output: { text: "1 found", resources: [newPatients] } }],
       },
-      { content: "You have one dataset of patients." },
+      { content: `You have one dataset of patients:\n\n[New-patients](/datasets/${String(newPatients.id)})` },
     ];
     const { user, router } = renderApp("/", { session: sessionFor(admin) });
     await chatOf();

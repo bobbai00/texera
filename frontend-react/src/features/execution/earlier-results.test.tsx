@@ -1,0 +1,238 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw/http";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it } from "vitest";
+import { createQueryClient } from "@/app/query-client";
+import type { ExecutionSnapshot, OperatorResult } from "@/lib/execution/client";
+import type { WorkflowContent } from "@/lib/workflow/model";
+import { logicalPlan } from "@/lib/workflow/plan";
+import { admin } from "@/testing/fixtures";
+import { db } from "@/testing/mock-api";
+import { addExecutionRecord, resultKeys } from "@/testing/mock-api/execution";
+import { addWorkflow } from "@/testing/mock-api/workflow";
+import { server } from "@/testing/server";
+import { signInAs } from "@/testing/session";
+import { link, operator, workflowContent } from "@/testing/workflow";
+import type { SavedResult } from "./api";
+import { earlierResults, useEarlierResults } from "./earlier-results";
+
+const penguins = {
+  columns: [{ attributeName: "species", attributeType: "string" }],
+  rows: [{ species: "Adelie" }, { species: "Gentoo" }, { species: "Chinstrap" }],
+};
+const bars = {
+  columns: [{ attributeName: "html-content", attributeType: "string" }],
+  rows: [{ "html-content": "<p>bars</p>" }],
+};
+
+/** A scan that a limit and a chart read from, each on a branch of its own: the limit takes so many rows. */
+const taking = (limit: number) =>
+  workflowContent(
+    [
+      operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
+      operator("Limit", "limit", { limit }),
+      operator("BarChart", "chart"),
+    ],
+    [link("scan", "limit"), link("scan", "chart")]
+  );
+
+describe("earlierResults", () => {
+  const saved: SavedResult[] = [
+    { operatorId: "chart", visualization: true, executionId: 4, endedAt: 5_000, totalRows: 1 },
+    { operatorId: "limit", visualization: false, executionId: 6, totalRows: 3 },
+  ];
+
+  it("shows a table by the rows it is recorded to have and a visualization by its page, each as an earlier one", () => {
+    expect(earlierResults(saved, {}, { chart: { kind: "visualization", html: "<p>bars</p>" } })).toEqual({
+      chart: { kind: "visualization", html: "<p>bars</p>", revision: 0, earlier: { executionId: 4, endedAt: 5_000 } },
+      // Its execution's record is gone: when it ended is not said.
+      limit: { kind: "table", totalRows: 3, revision: 0, earlier: { executionId: 6 } },
+    });
+  });
+
+  it("leaves out an operator the execution shown has a result of, and a visualization whose page is not read", () => {
+    expect(Object.keys(earlierResults(saved, { limit: {} }, {}))).toEqual([]);
+    expect(Object.keys(earlierResults(saved, {}, {}))).toEqual(["limit"]);
+  });
+});
+
+describe("useEarlierResults", () => {
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={createQueryClient()}>{children}</QueryClientProvider>
+  );
+  /** What the page shows of an execution: one that completed, with these results of its own. */
+  const showing = (results: Record<string, OperatorResult>, executionId = 9) => ({
+    snapshot: {
+      connected: true,
+      settled: true,
+      state: "Completed",
+      executionId,
+      followedAtDashboard: false,
+      operators: {},
+      results,
+      errors: [],
+      console: {},
+    } satisfies ExecutionSnapshot,
+    recorded: undefined,
+    warehouse: undefined,
+  });
+  const none = {};
+  const ownLimit = { limit: { kind: "table", totalRows: 2, revision: 1 } } satisfies Record<string, OperatorResult>;
+
+  /** A workflow of the admin's, with an execution of theirs that kept the limit's rows and the chart. */
+  function executedOnce(content: WorkflowContent) {
+    const { wid } = addWorkflow(db, { name: "Penguins" });
+    const { limit, chart } = resultKeys(logicalPlan(content));
+    const { eid } = addExecutionRecord(db, {
+      wid,
+      results: { limit: penguins, chart: bars },
+      keys: { limit, chart },
+      lastUpdateTime: 5_000,
+    });
+    return { wid, eid };
+  }
+
+  /** Counts the times the service is asked which results hold, and answers as it does. */
+  function countingLookups() {
+    const asked = { times: 0 };
+    server.use(
+      http.post("/api/executions/saved-results", () => {
+        asked.times += 1;
+        return undefined;
+      })
+    );
+    return asked;
+  }
+
+  beforeEach(() => {
+    signInAs(admin);
+    db.files["penguins.csv"] = penguins;
+  });
+
+  it("shows, for an operator the execution shown has no result of, the one an earlier execution kept", async () => {
+    const content = taking(2);
+    const { wid, eid } = executedOnce(content);
+    // The execution shown was of the limit alone: it has no result of the chart, on the other branch.
+    const execution = showing(ownLimit);
+
+    const { result } = renderHook(() => useEarlierResults(wid, content, none, execution), { wrapper });
+
+    await waitFor(() =>
+      expect(result.current).toEqual({
+        chart: {
+          kind: "visualization",
+          html: "<p>bars</p>",
+          revision: 0,
+          earlier: { executionId: eid, endedAt: 5_000 },
+        },
+      })
+    );
+  });
+
+  it("shows it no more once the operator has changed, and shows what does not depend on it still", async () => {
+    const { wid } = executedOnce(taking(2));
+    const execution = showing({});
+    const { result, rerender } = renderHook(
+      ({ content }: { content: WorkflowContent }) => useEarlierResults(wid, content, none, execution),
+      { wrapper, initialProps: { content: taking(2) } }
+    );
+    await waitFor(() => expect(Object.keys(result.current).sort()).toEqual(["chart", "limit"]));
+
+    rerender({ content: taking(3) });
+
+    // A moment after the change, the service is asked again: the limit as it is now has no result.
+    await waitFor(() => expect(Object.keys(result.current)).toEqual(["chart"]), { timeout: 3_000 });
+  });
+
+  it("shows nothing of an operator that cannot be executed as it is, nor of one that depends on it", async () => {
+    const content = taking(2);
+    const { wid } = executedOnce(content);
+    const execution = showing({});
+
+    const { result } = renderHook(
+      () => useEarlierResults(wid, content, { limit: "The limit is not a number." }, execution),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(Object.keys(result.current)).toEqual(["chart"]));
+  });
+
+  it("asks nothing while the execution shown has a result of every operator", async () => {
+    const content = taking(2);
+    const { wid } = executedOnce(content);
+    const asked = countingLookups();
+    const all = { ...ownLimit, scan: ownLimit.limit, chart: ownLimit.limit };
+
+    const { result, rerender } = renderHook(
+      ({ execution }: { execution: ReturnType<typeof showing> }) => useEarlierResults(wid, content, none, execution),
+      { wrapper, initialProps: { execution: showing(all) } }
+    );
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(asked.times).toBe(0);
+    expect(result.current).toEqual({});
+
+    // The execution shown next was of the limit alone: the others are asked about.
+    rerender({ execution: showing(ownLimit, 10) });
+
+    await waitFor(() => expect(Object.keys(result.current)).toEqual(["chart"]));
+    expect(asked.times).toBe(1);
+  });
+
+  it("asks about the workflow as it is once it stops changing, and nothing of one with no operators", async () => {
+    const { wid } = executedOnce(taking(2));
+    const asked = countingLookups();
+    const execution = showing({});
+    const { result, rerender } = renderHook(
+      ({ content }: { content: WorkflowContent }) => useEarlierResults(wid, content, none, execution),
+      { wrapper, initialProps: { content: workflowContent([], []) } }
+    );
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(asked.times).toBe(0);
+
+    // Its operators are added: it is asked about with them, and not as it was before.
+    rerender({ content: taking(2) });
+
+    await waitFor(() => expect(Object.keys(result.current).sort()).toEqual(["chart", "limit"]), { timeout: 3_000 });
+    expect(asked.times).toBe(1);
+  });
+
+  it("shows nothing when the service cannot say what holds", async () => {
+    const content = taking(2);
+    const { wid } = executedOnce(content);
+    let answered = false;
+    server.use(
+      http.post("/api/executions/saved-results", () => {
+        answered = true;
+        return HttpResponse.json(
+          { code: 503, message: "The compiling service cannot take the workflow now." },
+          { status: 503 }
+        );
+      })
+    );
+
+    const { result } = renderHook(() => useEarlierResults(wid, content, none, showing({})), { wrapper });
+
+    await waitFor(() => expect(answered).toBe(true));
+    expect(result.current).toEqual({});
+  });
+});

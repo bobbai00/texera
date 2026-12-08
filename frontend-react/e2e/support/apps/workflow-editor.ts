@@ -143,6 +143,14 @@ export class WorkflowEditor {
     return this.canvas.getByRole("button", { name: `Result of ${name}: ${kept}`, exact: true });
   }
 
+  /**
+   * The chip of a result an earlier execution kept of an operator that the execution shown left out, in the same
+   * place: shown while the operator and everything it reads from are as they were then.
+   */
+  earlierResultChip(name: string, kept: string): Locator {
+    return this.canvas.getByRole("button", { name: `Earlier result of ${name}: ${kept}`, exact: true });
+  }
+
   /** Picks one of the options of a field that offers a choice. */
   async choose(field: Locator, option: string): Promise<void> {
     await field.click();

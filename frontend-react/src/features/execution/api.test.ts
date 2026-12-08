@@ -21,9 +21,11 @@ import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
-import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
+import { addComputingUnit, addExecutionRecord, resultKeys } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { signInAs } from "@/testing/session";
+import { link, operator, workflowContent } from "@/testing/workflow";
+import { logicalPlan } from "@/lib/workflow/plan";
 import {
   executionHistoryQuery,
   executionStatisticsQuery,
@@ -33,6 +35,7 @@ import {
   keptResultsQuery,
   openExecutionPollMs,
   ownLatestExecutionQuery,
+  savedResults,
 } from "./api";
 
 describe("executionHistoryQuery", () => {
@@ -206,5 +209,86 @@ describe("the results an execution keeps", () => {
     expect(await read(theirs.eid)).toHaveLength(1);
     // An execution there is not is refused the same, so that ids cannot be probed.
     await expect(read(999)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("the results that still hold for a workflow", () => {
+  const penguins = {
+    columns: [{ attributeName: "species", attributeType: "string" }],
+    rows: [{ species: "Adelie" }, { species: "Gentoo" }, { species: "Chinstrap" }],
+  };
+  const chart = {
+    columns: [{ attributeName: "html-content", attributeType: "string" }],
+    rows: [{ "html-content": "<p>bars</p>" }],
+  };
+  /** A scan that a limit and a chart read from, the limit taking so many rows. */
+  const planTaking = (limit: number) =>
+    logicalPlan(
+      workflowContent(
+        [
+          operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
+          operator("Limit", "limit", { limit }),
+          operator("BarChart", "chart"),
+        ],
+        [link("scan", "limit"), link("scan", "chart")]
+      )
+    );
+
+  it("reads, for each operator, the newest result an execution of the user's keeps of it as it is now", async () => {
+    signInAs(admin);
+    db.files["penguins.csv"] = penguins;
+    const { wid } = addWorkflow(db, { name: "Penguins" });
+    const plan = planTaking(2);
+    const { limit, chart: chartKey } = resultKeys(plan);
+    const first = addExecutionRecord(db, {
+      wid,
+      results: { limit: penguins, chart },
+      keys: { limit, chart: chartKey },
+      lastUpdateTime: 5_000,
+    });
+    // A later execution of the limit alone: its result is the newer one.
+    const second = addExecutionRecord(db, {
+      wid,
+      results: { limit: penguins },
+      keys: { limit },
+      lastUpdateTime: 9_000,
+    });
+
+    expect(await savedResults(wid, plan)).toEqual([
+      { operatorId: "chart", visualization: true, executionId: first.eid, endedAt: 5_000, totalRows: 1 },
+      { operatorId: "limit", visualization: false, executionId: second.eid, endedAt: 9_000, totalRows: 3 },
+    ]);
+    // Another limit: its result holds no more, and the chart's, which does not depend on it, does.
+    expect((await savedResults(wid, planTaking(3))).map(each => each.operatorId)).toEqual(["chart"]);
+  });
+
+  it("finds nothing of an execution that is not closed yet, nor of another user's", async () => {
+    signInAs(admin);
+    db.files["penguins.csv"] = penguins;
+    const { wid } = addWorkflow(db, { name: "Penguins", grants: [{ uid: reader.uid, privilege: "READ" }] });
+    const plan = planTaking(2);
+    const kept = { results: { limit: penguins }, keys: { limit: resultKeys(plan).limit } };
+    const open = addExecutionRecord(db, { wid, ...kept, closed: false });
+
+    expect(await savedResults(wid, plan)).toEqual([]);
+    open.closed = true;
+    expect(await savedResults(wid, plan)).toHaveLength(1);
+
+    // The reader may open the workflow, and would compute its results anew.
+    signInAs(reader);
+    expect(await savedResults(wid, plan)).toEqual([]);
+  });
+
+  it("leaves out an operator that does not compile, and is refused for a workflow the user may not open", async () => {
+    signInAs(admin);
+    const { wid } = addWorkflow(db, { name: "Penguins" });
+    const plan = planTaking(2);
+    addExecutionRecord(db, { wid, results: { limit: penguins }, keys: { limit: resultKeys(plan).limit } });
+
+    // The file is gone: the scan does not compile, and nothing that reads from it has a result that holds.
+    expect(await savedResults(wid, plan)).toEqual([]);
+
+    signInAs(reader);
+    await expect(savedResults(wid, plan)).rejects.toMatchObject({ status: 403 });
   });
 });

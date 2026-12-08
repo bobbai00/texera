@@ -106,7 +106,8 @@ import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecut
 import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions}
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
-  ReplayExecutionInfo
+  ReplayExecutionInfo,
+  SavedResultsRequest
 }
 import org.apache.texera.web.model.http.response.execution.{
   CreateExecutionFailure,
@@ -116,7 +117,8 @@ import org.apache.texera.web.model.http.response.execution.{
   ExecutionConsoleResponse,
   ExecutionLogEntryResponse,
   ExecutionLogResponse,
-  ExecutionStateResponse
+  ExecutionStateResponse,
+  SavedOperatorResult
 }
 import org.apache.texera.web.resource.EmailMessage
 import org.apache.texera.web.service.{ExecutionsMetadataPersistService, WorkflowEmailNotifier}
@@ -151,6 +153,7 @@ import org.apache.texera.web.service.execution.{
   RecordingComputingUnits,
   RecordingLakekeeper,
   ResultToKeep,
+  SavedResultLookup,
   StubCompilingServer,
   WorkflowCompilingService,
   WorkflowCompilingServiceClient
@@ -2502,6 +2505,40 @@ class ExecutionResourceSpec
       Set("REGULAR", "ADMIN")
   }
 
+  // --- the saved results that hold for a workflow ---
+
+  "POST /executions/saved-results" should "answer what the lookup finds for the signed-in user, asked with the user's own token" in {
+    val asked = mutable.ListBuffer.empty[(SavedResultsRequest, Integer, String)]
+    val found =
+      Seq(SavedOperatorResult("search", 0, 345L, Some(1794873600000L), "SET_SNAPSHOT", 5L))
+    val lookup = new SavedResultLookup(new FixtureCompilingService(), warehousesEnabled = false) {
+      override def find(
+          request: SavedResultsRequest,
+          user: User,
+          authorization: String
+      ): Seq[SavedOperatorResult] = {
+        asked += ((request, user.getUid, authorization))
+        found
+      }
+    }
+    val sent = SavedResultsRequest(testWid, TestUtils.sentPlan(searchPlan()), None)
+    val authorization = FixtureCompilingService.authorizationOf(readerUid)
+
+    new ExecutionResource(new FixtureCreator(), new OperatorUpdates(), savedResults = lookup)
+      .findSavedResults(sent, sessionUser(readerUid), authorization) shouldBe found.toList
+
+    asked.toList shouldBe List((sent, Integer.valueOf(readerUid), authorization))
+  }
+
+  it should "be served at POST /executions/saved-results, to regular users and admins" in {
+    val find = classOf[ExecutionResource].getMethods.find(_.getName == "findSavedResults").get
+
+    find.getAnnotation(classOf[javax.ws.rs.POST]) should not be null
+    find.getAnnotation(classOf[javax.ws.rs.Path]).value() shouldBe "/saved-results"
+    find.getAnnotation(classOf[javax.annotation.security.RolesAllowed]).value().toSet shouldBe
+      Set("REGULAR", "ADMIN")
+  }
+
   // --- what an execution recorded: its state and its log ---
 
   /** The resource, reading what executions recorded through `records`. */
@@ -3283,5 +3320,28 @@ class ExecutionResourceSpec
       dashboardMapper.writeValueAsString(ExecutionConsoleResponse(345L, Nil, 0L, more = false))
     ) shouldBe
       objectMapper.readTree("""{"eid": 345, "messages": [], "lastSeq": 0, "more": false}""")
+  }
+
+  "A saved result" should "be written as {operatorId, portIndex, executionId, endedAtMs, outputMode, rowCount}, and its request read with or without a warehouse" in {
+    val saved = SavedOperatorResult("search", 0, 345L, Some(1794873600000L), "SET_SNAPSHOT", 5L)
+
+    dashboardMapper.readTree(
+      dashboardMapper.writeValueAsString(List(saved, saved.copy(endedAtMs = None)))
+    ) shouldBe
+      objectMapper.readTree(
+        """[{"operatorId": "search", "portIndex": 0, "executionId": 345,
+          |  "endedAtMs": 1794873600000, "outputMode": "SET_SNAPSHOT", "rowCount": 5},
+          | {"operatorId": "search", "portIndex": 0, "executionId": 345,
+          |  "endedAtMs": null, "outputMode": "SET_SNAPSHOT", "rowCount": 5}]""".stripMargin
+      )
+
+    val plan = """{"operators": [], "links": [], "opsToViewResult": [], "opsToReuseResult": []}"""
+    dashboardMapper.readValue(
+      s"""{"wid": 12, "logicalPlan": $plan, "warehouseId": 3}""",
+      classOf[SavedResultsRequest]
+    ) shouldBe SavedResultsRequest(12L, objectMapper.readTree(plan), Some(3))
+    dashboardMapper
+      .readValue(s"""{"wid": 12, "logicalPlan": $plan}""", classOf[SavedResultsRequest])
+      .warehouseId shouldBe None
   }
 }

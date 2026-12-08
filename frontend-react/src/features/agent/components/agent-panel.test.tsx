@@ -31,7 +31,13 @@ import { server } from "@/testing/server";
 import { sessionFor } from "@/testing/session";
 import { workflowContent } from "@/testing/workflow";
 import { chatListsKey } from "../api";
-import type { ChatStep, OperatorReference, Reference, ResourceReference } from "../protocol";
+import {
+  type ChatStep,
+  type OperatorReference,
+  type Reference,
+  resourceLink,
+  type ResourceReference,
+} from "../protocol";
 import { AgentPanel } from "./agent-panel";
 
 // The panel is tested against the fake catalog, which keeps the chats and who each is shared with, and the fake Agent
@@ -58,13 +64,16 @@ const cohort: ResourceReference = {
   path: "/dataset/texera/Screening-cohort/v1",
 };
 
-/** An answer that found resources, then says something about them. */
-const finds = (resources: ResourceReference[], words: string): AnswerStep[] => [
+/** An answer's line that is a link to a resource and nothing more: where the chat draws the resource's card. */
+const linkTo = (resource: ResourceReference) => `[${resource.name}](${resourceLink(resource.kind, resource.id)})`;
+
+/** An answer that found resources, then says something about them, and recommends those it links to. */
+const finds = (resources: ResourceReference[], words: string, recommended: ResourceReference[] = []): AnswerStep[] => [
   {
     toolCalls: [{ toolName: "list_resources", toolCallId: "c1", input: { kind: resources[0].kind } }],
     toolResults: [{ toolCallId: "c1", output: { text: `${resources.length} found`, resources } }],
   },
-  { content: words },
+  { content: [words, "", ...recommended.map(linkTo)].join("\n").trim() },
 ];
 
 /**
@@ -271,11 +280,11 @@ describe("AgentPanel", () => {
     ]);
   });
 
-  it("shows what the agent found as cards, and sends what is picked from them with the next message", async () => {
+  it("draws a card of each resource the answer links to, and sends what is picked from them with the next message", async () => {
     const asked: Reference[][] = [];
     db.agent.answer = ({ references }) => {
       asked.push(references);
-      return finds([onset, cohort], "Onset-risk fits the Screening-cohort.");
+      return finds([onset, cohort], "This model fits this cohort:", [onset, cohort]);
     };
     const { user } = await open();
 
@@ -459,7 +468,7 @@ describe("AgentPanel", () => {
           },
         ],
       },
-      { content: "I added brainglobe-utils." },
+      { content: "I added the repository:\n\n[brainglobe-utils](/external-resources/21)" },
     ];
     const { user } = await open();
 
@@ -518,19 +527,11 @@ describe("AgentPanel", () => {
           ]
         : [{ content: "Running it there." }];
     };
-    // The question comes a moment after the message is shown, so that what each brings into view can be told apart.
-    db.agent.stepMs = 100;
-    const shown = vi.spyOn(Element.prototype, "scrollIntoView");
     const { user } = await open();
 
     await user.type(box(), "Build it{Enter}");
-    await screen.findByRole("region", { name: "You said" });
-    shown.mockClear();
     const question = await screen.findByRole("group", { name: "The agent asks" });
     expect(within(question).getByText("Where should this run?")).toBeVisible();
-    // The question is what the reader has to answer: the chat brings it into view.
-    expect(shown).toHaveBeenCalled();
-    shown.mockRestore();
     await user.click(within(question).getByRole("button", { name: /A new Small unit/ }));
 
     expect(await screen.findByText("Running it there.")).toBeInTheDocument();
@@ -623,7 +624,7 @@ describe("AgentPanel", () => {
           id: "s2",
           messageId: "m-s1",
           role: "agent",
-          content: "This one.",
+          content: `This one:\n\n${linkTo(onset)}`,
           timestamp: 2,
           isEnd: true,
           toolCalls: [{ toolName: "list_resources", toolCallId: "c1", input: { kind: "model" } }],
@@ -637,7 +638,7 @@ describe("AgentPanel", () => {
     expect(box()).toBeDisabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("You can read this chat but not write in it.");
-    // The agent's cards show what it found, with nothing to pick them by, and the chat is not theirs to share.
+    // The agent's card shows what it recommends, with nothing to pick it by, and the chat is not theirs to share.
     const card = screen.getByRole("article", { name: "Model Onset-risk" });
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Share this chat" })).not.toBeInTheDocument();
@@ -704,7 +705,7 @@ describe("AgentPanel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Someone else wrote in this chat");
     // The chat was told anew: what was shown step by step is there once, and the message with it.
     expect(screen.getAllByRole("region", { name: "You said" })).toHaveLength(1);
-    expect(screen.getAllByRole("article", { name: "Model Onset-risk" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "1 step" })).toHaveLength(1);
 
     db.agent.stopsWith = undefined;
     db.agent.answer = () => [{ content: "Here I am again." }];

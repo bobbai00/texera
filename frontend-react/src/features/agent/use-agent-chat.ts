@@ -31,8 +31,7 @@ import {
   createChat,
   type ListedChats,
 } from "./api";
-import type { ChatInfo, Reference } from "./protocol";
-import { type Turn, turnsOf } from "./turns";
+import type { ChatInfo, ChatStep, Reference } from "./protocol";
 import { useLiveChat } from "./use-live-chat";
 
 /** A workflow's chat with the agent, as the page has it open. */
@@ -59,7 +58,8 @@ export interface AgentChat {
   model: string | undefined;
   chooseModel: (model: string) => void;
   /** The chat, turn by turn. */
-  turns: Turn[];
+  /** Every step of the chat, as its socket told them: the people's messages and the steps of the agent's answers. */
+  steps: ChatStep[];
   /** Whether the agent is answering someone. */
   working: boolean;
   /** Whether what is said reaches the service: there is no chat yet, or its socket is open. */
@@ -156,7 +156,6 @@ export function useAgentChat(
     if (unit !== undefined) onUnit?.(unit);
   }, [unit, onUnit]);
 
-  const turns = useMemo(() => turnsOf(snapshot.steps), [snapshot.steps]);
   const chat = chatId === undefined ? undefined : snapshot.chat;
   const resource = chats.find(each => each.id === chatId) ?? (chat && chatResource(chat));
   const choices = chats.map(({ id, name }) => ({ id, title: name }));
@@ -171,7 +170,7 @@ export function useAgentChat(
     models,
     model,
     chooseModel,
-    turns,
+    steps: snapshot.steps,
     working: start.isPending || chat?.state === "GENERATING" || chat?.state === "STOPPING",
     connected: client === undefined || snapshot.connected,
     refused: snapshot.refused,

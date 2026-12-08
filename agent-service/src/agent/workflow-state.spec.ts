@@ -187,6 +187,31 @@ describe("WorkflowState - generated ids", () => {
     expect(state.generateLinkId()).toBe("link-3");
   });
 
+  test("generateLinkId gives no id a link of the workflow has, as one that was read may have", () => {
+    const state = new WorkflowState();
+    state.setWorkflowContent({
+      operators: [],
+      operatorPositions: {},
+      links: [
+        {
+          linkID: "link-1",
+          source: { operatorID: "a", portID: "output-0" },
+          target: { operatorID: "b", portID: "input-0" },
+        },
+        {
+          linkID: "link-2",
+          source: { operatorID: "b", portID: "output-0" },
+          target: { operatorID: "c", portID: "input-0" },
+        },
+      ],
+      commentBoxes: [],
+      settings: { dataTransferBatchSize: 400 },
+    });
+
+    // A workflow made by an agent before this one holds the ids that one generated: a new link takes none of them.
+    expect(state.generateLinkId()).toBe("link-3");
+  });
+
   test("generateOperatorId is namespaced by type", () => {
     const state = new WorkflowState();
     expect(state.generateOperatorId("Filter")).toBe("Filter-operator-1");

@@ -17,10 +17,23 @@
  * under the License.
  */
 
+// The execution of a workflow by the agent: `execute_workflow`, and the one execution that follows a batch of
+// `edit_workflow`. An execution is for some operators: it executes them and everything they read from, and it keeps
+// the result of every operator in it, so that each can be looked at afterwards and the next execution reuses the
+// ones that still hold. Its answer gives each operator's rows and columns, and the records of the ones asked for.
+
 import { z } from "zod";
 import { tool } from "ai";
-import { createErrorResult, formatOperatorOutput, getOperatorErrorText } from "./tools-utility";
+import {
+  createErrorResult,
+  formatOperatorRecords,
+  formatOperatorShape,
+  getOperatorErrorText,
+  wordsForModel,
+  type RichToolResult,
+} from "./tools-utility";
 import type { WorkflowState } from "../workflow-state";
+import type { OperatorLink, OperatorPredicate, PortDescription } from "../../types/workflow";
 import { createAuthHeaders, createUnitHeaders } from "../../api/auth-api";
 import { getBackendConfig } from "../../api/backend-api";
 import { env } from "../../config/env";
@@ -47,7 +60,29 @@ import { createLogger } from "../../logger";
 
 const log = createLogger("ExecutionTools");
 
-export const TOOL_NAME_EXECUTE_OPERATOR = "execute_operator";
+export const TOOL_NAME_EXECUTE_WORKFLOW = "execute_workflow";
+
+/** What an execution gave, in the words the agent reads, with the execution's id where one was created. */
+export interface ExecutionOutcome {
+  text: string;
+  executionId?: number;
+}
+
+/** What an execution is asked for. */
+export interface ExecutionRequest {
+  /**
+   * The operators the execution is for: each is executed with everything it reads from. Every operator of the
+   * workflow, when none are named.
+   */
+  operatorIds?: string[];
+  /**
+   * The operators whose records the answer gives; of the others it is for, it gives the rows and columns alone.
+   * When none are named, those the execution is for, or the last operators of a workflow executed whole.
+   */
+  show?: string[];
+  /** The operators that were to be in it and are not, each with why, for the answer to say. */
+  leftOut?: ReadonlyMap<string, string>;
+}
 
 export interface ExecutionConfig {
   userToken: string;
@@ -185,75 +220,48 @@ function validateWorkflow(workflowState: WorkflowState): WorkflowValidationResul
   };
 }
 
-function buildLogicalPlan(workflowState: WorkflowState, opsToViewResult?: string[]): LogicalPlan {
-  const useSubDAG = opsToViewResult && opsToViewResult.length === 1;
-  const targetOperatorId = useSubDAG ? opsToViewResult[0] : undefined;
-
-  let operatorsList: { operatorID: string; operatorType: string; [key: string]: any }[];
-  let linksList: LogicalLink[];
-
-  const getInputPortOrdinal = (operatorID: string, inputPortID: string): number => {
-    const op = workflowState.getOperator(operatorID);
-    if (!op) return 0;
-    const idx = op.inputPorts.findIndex(port => port.portID === inputPortID);
-    return idx >= 0 ? idx : 0;
-  };
-
-  const getOutputPortOrdinal = (operatorID: string, outputPortID: string): number => {
-    const op = workflowState.getOperator(operatorID);
-    if (!op) return 0;
-    const idx = op.outputPorts.findIndex(port => port.portID === outputPortID);
-    return idx >= 0 ? idx : 0;
-  };
-
-  if (targetOperatorId) {
-    const subDAG = workflowState.getSubDAG(targetOperatorId);
-
-    operatorsList = subDAG.operators.map(op => ({
-      ...op.operatorProperties,
-      operatorID: op.operatorID,
-      operatorType: op.operatorType,
-      inputPorts: op.inputPorts,
-      outputPorts: op.outputPorts,
-    }));
-
-    linksList = subDAG.links.map(link => ({
-      fromOpId: link.source.operatorID,
-      fromPortId: { id: getOutputPortOrdinal(link.source.operatorID, link.source.portID), internal: false },
-      toOpId: link.target.operatorID,
-      toPortId: { id: getInputPortOrdinal(link.target.operatorID, link.target.portID), internal: false },
-    }));
+/**
+ * The plan of an execution for some operators: those and everything they read from, or every operator of the
+ * workflow when none are named. The result of every operator in it is kept.
+ */
+function buildLogicalPlan(workflowState: WorkflowState, operatorIds?: string[]): LogicalPlan {
+  const operators = new Map<string, OperatorPredicate>();
+  const links = new Map<string, OperatorLink>();
+  if (operatorIds) {
+    for (const operatorId of operatorIds) {
+      const upTo = workflowState.getSubDAG(operatorId);
+      for (const operator of upTo.operators) operators.set(operator.operatorID, operator);
+      for (const link of upTo.links) links.set(link.linkID, link);
+    }
   } else {
-    operatorsList = workflowState.getAllEnabledOperators().map(op => ({
-      ...op.operatorProperties,
-      operatorID: op.operatorID,
-      operatorType: op.operatorType,
-      inputPorts: op.inputPorts,
-      outputPorts: op.outputPorts,
-    }));
-
-    linksList = workflowState.getAllLinks().map(link => ({
-      fromOpId: link.source.operatorID,
-      fromPortId: { id: getOutputPortOrdinal(link.source.operatorID, link.source.portID), internal: false },
-      toOpId: link.target.operatorID,
-      toPortId: { id: getInputPortOrdinal(link.target.operatorID, link.target.portID), internal: false },
-    }));
+    for (const operator of workflowState.getAllEnabledOperators()) operators.set(operator.operatorID, operator);
+    for (const link of workflowState.getAllLinks()) links.set(link.linkID, link);
   }
 
-  let allOpsToView: string[];
-  if (opsToViewResult && opsToViewResult.length > 0) {
-    const operatorIds = new Set(operatorsList.map(op => op.operatorID));
-    allOpsToView = opsToViewResult.filter(id => operatorIds.has(id));
-  } else {
-    allOpsToView = operatorsList
-      .filter(op => !linksList.some(link => link.fromOpId === op.operatorID))
-      .map(op => op.operatorID);
-  }
+  const ordinalOf = (ports: readonly PortDescription[] | undefined, portID: string): number =>
+    Math.max(ports?.findIndex(port => port.portID === portID) ?? 0, 0);
 
   return {
-    operators: operatorsList,
-    links: linksList,
-    opsToViewResult: allOpsToView,
+    operators: [...operators.values()].map(op => ({
+      ...op.operatorProperties,
+      operatorID: op.operatorID,
+      operatorType: op.operatorType,
+      inputPorts: op.inputPorts,
+      outputPorts: op.outputPorts,
+    })),
+    links: [...links.values()].map(link => ({
+      fromOpId: link.source.operatorID,
+      fromPortId: {
+        id: ordinalOf(workflowState.getOperator(link.source.operatorID)?.outputPorts, link.source.portID),
+        internal: false,
+      },
+      toOpId: link.target.operatorID,
+      toPortId: {
+        id: ordinalOf(workflowState.getOperator(link.target.operatorID)?.inputPorts, link.target.portID),
+        internal: false,
+      },
+    })),
+    opsToViewResult: [...operators.keys()],
   };
 }
 
@@ -271,7 +279,7 @@ async function executeWorkflowHttp(
   config: ExecutionConfig,
   logicalPlan: LogicalPlan,
   options: { abortSignal?: AbortSignal } = {}
-): Promise<WorkflowExecutionSummary> {
+): Promise<{ summary: WorkflowExecutionSummary; executionId?: number }> {
   const backendConfig = getBackendConfig();
 
   const computingUnitId = config.computingUnitId ?? 0;
@@ -298,6 +306,7 @@ async function executeWorkflowHttp(
       signal: options.abortSignal,
     });
 
+  let created: number | undefined;
   try {
     const createUrl = `${backendConfig.apiEndpoint}/api/executions`;
     // No workflowSettings: the Dashboard creates the execution with the default ones.
@@ -327,10 +336,11 @@ async function executeWorkflowHttp(
         createRequest.logicalPlan
       );
       log.info({ status: createResponse.status, state: failure.state }, "execution not created or not started");
-      return failure;
+      return { summary: failure };
     }
 
     const execution = parseCreateExecutionResponse(await createResponse.json());
+    created = execution.eid;
 
     // The unit has started the execution by the time the create answers, so a stop that arrived
     // meanwhile does not undo the start: it ends the tool call here, and the unit is not asked to
@@ -366,16 +376,20 @@ async function executeWorkflowHttp(
       );
     }
 
-    return adaptLegacySyncExecutionResult(await waitResponse.json());
+    return { summary: adaptLegacySyncExecutionResult(await waitResponse.json()), executionId: execution.eid };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw error;
     }
     log.error({ err: error }, "execution failed");
     return {
-      state: WorkflowExecutionState.ERROR,
-      operators: {},
-      errors: [makeExecutionFailure(error instanceof Error ? error.message : "Unknown error", "")],
+      summary: {
+        state: WorkflowExecutionState.ERROR,
+        operators: {},
+        errors: [makeExecutionFailure(error instanceof Error ? error.message : "Unknown error", "")],
+      },
+      // An execution that was created is the one that failed, whatever failed after its create.
+      executionId: created,
     };
   }
 }
@@ -428,42 +442,111 @@ function makeExecutionFailure(message: string, operatorId: string): WorkflowFata
   };
 }
 
-export async function executeOperatorAndFormat(
+/** What stops an operator from being executed as it is, in one line: each problem by the field it is of. */
+const problemsOf = (problems: Record<string, string>): string =>
+  Object.entries(problems)
+    .map(([field, message]) => `${field}: ${message}`)
+    .join("; ");
+
+/**
+ * What an execution is asked for after a batch wrote some operators: those, and the operators that read from them,
+ * directly or through others, whose results no longer hold. An operator after the batch's that cannot be executed
+ * as it is, or that reads from one that cannot, is left out, so that it does not stand in the way of the batch's own
+ * result. The records of the batch's last operators are shown: those that no other operator of the batch reads from.
+ */
+export function requestAfterEdit(workflowState: WorkflowState, writtenIds: string[]): ExecutionRequest {
+  const written = new Set(writtenIds);
+  const links = workflowState.getAllLinks();
+  const invalid = validateWorkflow(workflowState).errors;
+
+  const operatorIds = [...writtenIds];
+  const leftOut = new Map<string, string>();
+  const reached = new Set(writtenIds);
+  // Breadth first from the batch's operators, so an operator is met after one it reads from on that path.
+  for (let next = 0; next < operatorIds.length; next++) {
+    for (const link of links) {
+      const after = link.target.operatorID;
+      if (link.source.operatorID !== operatorIds[next] || reached.has(after)) continue;
+      reached.add(after);
+      if (invalid[after]) leftOut.set(after, problemsOf(invalid[after]));
+      else operatorIds.push(after);
+    }
+  }
+  // What reads from an operator that was left out is left out with it.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const link of links) {
+      const { operatorID: from } = link.source;
+      const { operatorID: to } = link.target;
+      if (!leftOut.has(from) || written.has(to) || leftOut.has(to)) continue;
+      const at = operatorIds.indexOf(to);
+      if (at >= 0) operatorIds.splice(at, 1);
+      leftOut.set(to, `It reads from ${from}.`);
+      changed = true;
+    }
+  }
+
+  const readFrom = new Set(
+    links.filter(link => written.has(link.target.operatorID)).map(link => link.source.operatorID)
+  );
+  const last = writtenIds.filter(operatorId => !readFrom.has(operatorId));
+  return { operatorIds, show: last.length > 0 ? last : writtenIds, ...(leftOut.size > 0 && { leftOut }) };
+}
+
+/**
+ * Executes the workflow for what a request names, and words what the execution gave: the rows and columns of each
+ * operator it was for, and the records of the ones the request shows; or why it was not executed, or how it failed.
+ *
+ * @param options.onResult told each result that is kept of an operator: what it gave, or the failure it has no
+ *                         result for
+ */
+export async function executeAndFormat(
   workflowState: WorkflowState,
   config: ExecutionConfig,
-  operatorId: string,
+  request: ExecutionRequest = {},
   options: {
     abortSignal?: AbortSignal;
     onResult?: (operatorId: string, operatorInfo: OperatorExecutionSummary) => void;
   } = {}
-): Promise<string> {
+): Promise<ExecutionOutcome> {
   // Serialize executions per workflow to avoid ConcurrentModificationException on the backend.
   const release = await getWorkflowMutex(config.workflowId).acquire();
 
   try {
-    const logicalPlan = buildLogicalPlan(workflowState, [operatorId]);
+    const missing = (request.operatorIds ?? []).filter(operatorId => !workflowState.getOperator(operatorId));
+    if (missing.length > 0) {
+      return { text: createErrorResult(`Not executed: there is no operator ${missing.join(", ")}.`) };
+    }
 
+    const logicalPlan = buildLogicalPlan(workflowState, request.operatorIds);
     if (logicalPlan.operators.length === 0) {
-      return createErrorResult("Cannot execute: workflow has no operators.");
+      return { text: createErrorResult("Cannot execute: workflow has no operators.") };
+    }
+    // The operators the execution is for, and the ones whose records its answer gives.
+    const asked = request.operatorIds ?? logicalPlan.operators.map(operator => operator.operatorID);
+    const shown =
+      request.show ??
+      request.operatorIds ??
+      asked.filter(operatorId => !logicalPlan.links.some(link => link.fromOpId === operatorId));
+
+    // Only what the execution is for stops it here: a problem of an operator before those surfaces as a
+    // compilation or an execution error, which names the operator that has it.
+    const invalid = validateWorkflow(workflowState).errors;
+    const problems = asked.filter(operatorId => invalid[operatorId]);
+    if (problems.length > 0) {
+      const lines = problems.flatMap(operatorId => [
+        `Operator ${operatorId}:`,
+        ...Object.entries(invalid[operatorId]).map(([field, message]) => `  - ${field}: ${message}`),
+      ]);
+      return { text: createErrorResult(lines.join("\n")) };
     }
 
-    // Only block on the target operator's validation errors; upstream issues will
-    // surface as compilation or runtime errors that correctly identify the failing operator.
-    const validationResult = validateWorkflow(workflowState);
-    if (!validationResult.isValid) {
-      const targetErrors = validationResult.errors[operatorId];
-      if (targetErrors) {
-        const lines = [`Operator ${operatorId}:`];
-        for (const [field, message] of Object.entries(targetErrors)) {
-          lines.push(`  - ${field}: ${message}`);
-        }
-        return createErrorResult(lines.join("\n"));
-      }
-    }
-
-    const result: WorkflowExecutionSummary = await executeWorkflowHttp(config, logicalPlan, {
+    const { summary: result, executionId } = await executeWorkflowHttp(config, logicalPlan, {
       abortSignal: options.abortSignal,
     });
+    const leftOut = [...(request.leftOut ?? [])].map(
+      ([operatorId, why]) => `Operator ${operatorId} was not executed: ${why}`
+    );
 
     if (result.state !== WorkflowExecutionState.COMPLETED) {
       const operatorErrors =
@@ -473,82 +556,112 @@ export async function executeOperatorAndFormat(
               .filter(({ error }) => error)
           : undefined;
 
-      // A unit says why it killed a run it gave up on, such as a timeout. It gives no reason for a
-      // run that was stopped, or that another run of the workflow took the place of.
+      // A unit says why it killed an execution it gave up on, such as a timeout. It gives no reason for one that
+      // was stopped, or that another execution of the workflow took the place of.
       const generalErrors =
         result.state === WorkflowExecutionState.KILLED && result.errors.length === 0
-          ? [makeExecutionFailure("The run was stopped, or replaced by another run of the workflow.", "")]
+          ? [makeExecutionFailure("The execution was stopped, or replaced by another execution of the workflow.", "")]
           : result.errors;
 
       const errorText = formatExecutionError(operatorErrors, generalErrors);
-
-      if (options.onResult) {
-        const errorInfo: OperatorExecutionSummary = {
+      // An operator that completed before the execution failed gave its result, which is kept. Every other
+      // operator the execution was for has none that holds, and is kept as failed, with why.
+      const gave = new Set(
+        Object.entries(result.operators)
+          .filter(([, info]) => info.state === OperatorState.COMPLETED && info.resultSummary)
+          .filter(([, info]) => !getOperatorErrorText(info))
+          .map(([operatorId]) => operatorId)
+      );
+      for (const operatorId of gave) options.onResult?.(operatorId, result.operators[operatorId]);
+      for (const operatorId of asked.filter(each => !gave.has(each))) {
+        options.onResult?.(operatorId, {
           state: OperatorState.FAILED,
           errorMessages: [makeExecutionFailure(errorText, operatorId)],
-        };
-        options.onResult(operatorId, errorInfo);
+        });
       }
-
-      return createErrorResult(errorText);
+      return { text: createErrorResult([errorText, ...leftOut].join("\n")), executionId };
     }
 
-    const opInfo = result.operators[operatorId];
-    if (!opInfo) {
-      return createErrorResult(
-        formatExecutionError(undefined, [makeExecutionFailure(`No result found for operator: ${operatorId}`, "")])
+    const failed = asked.flatMap(operatorId => {
+      const info = result.operators[operatorId];
+      if (!info) return [{ operatorId, error: `No result found for operator: ${operatorId}` }];
+      const error = getOperatorErrorText(info);
+      return error ? [{ operatorId, error }] : [];
+    });
+    // Every operator the unit answered for is kept, the ones before those asked for too: what it gave, or its error.
+    for (const [operatorId, info] of Object.entries(result.operators)) {
+      if (info) options.onResult?.(operatorId, info);
+    }
+    if (failed.length > 0) {
+      const missingResult = failed.filter(({ operatorId }) => !result.operators[operatorId]);
+      const text = formatExecutionError(
+        failed.filter(each => !missingResult.includes(each)),
+        missingResult.map(({ error }) => makeExecutionFailure(error, ""))
       );
-    }
-
-    const opError = getOperatorErrorText(opInfo);
-    if (opError) {
-      if (options.onResult) {
-        options.onResult(operatorId, opInfo);
-      }
-      return createErrorResult(formatExecutionError([{ operatorId, error: opError }]));
-    }
-
-    // Without a materialized result there is nothing to show; return before caching.
-    if (!opInfo.resultSummary) {
-      return "(no result data)";
-    }
-
-    // Notify for every operator in the execution so upstream stats are also stored.
-    if (options.onResult) {
-      for (const [opId, info] of Object.entries(result.operators)) {
-        if (info && !getOperatorErrorText(info)) {
-          options.onResult(opId, info);
-        }
-      }
+      return { text: createErrorResult([text, ...leftOut].join("\n")), executionId };
     }
 
     // Safety-net: TSV serialization may add padding beyond backend's raw-record budget.
     const charLimit = config.maxOperatorResultCharLimit ?? DEFAULT_AGENT_SETTINGS.maxOperatorResultCharLimit;
-    return formatOperatorOutput(operatorId, opInfo, charLimit);
+    // A line for each operator, with its rows, columns and warnings, then the records of the ones shown: what a
+    // line says is not said again above the records.
+    const text = [
+      `Executed ${asked.length === 1 ? `operator ${asked[0]}` : `${asked.length} operators`}:`,
+      ...asked.map(operatorId => formatOperatorShape(operatorId, result.operators[operatorId])),
+      ...leftOut,
+      ...shown
+        .filter(operatorId => asked.includes(operatorId))
+        .flatMap(operatorId => {
+          const records = formatOperatorRecords(result.operators[operatorId], charLimit);
+          return records ? ["", `Records of ${operatorId}:`, records] : [];
+        }),
+    ].join("\n");
+    return { text, executionId };
   } catch (error: any) {
     if (error.name === "AbortError") {
       throw error;
     }
-    return createErrorResult(`Execution failed: ${error.message || String(error)}`);
+    return { text: createErrorResult(`Execution failed: ${error.message || String(error)}`) };
   } finally {
     release();
   }
 }
 
-export function createExecuteOperatorTool(
+/** An execution's outcome as a tool answers with it: its words, with the execution where one was created. */
+export function executionResult({ text, executionId }: ExecutionOutcome): RichToolResult | string {
+  return executionId === undefined ? text : { text, execution: { id: executionId } };
+}
+
+export function createExecuteWorkflowTool(
   workflowState: WorkflowState,
   getConfig: () => ExecutionConfig,
   onResult?: (operatorId: string, operatorInfo: OperatorExecutionSummary) => void
 ) {
   return tool({
     description:
-      "Execute the workflow and get the specified operator's result. The execution result(if succeeded) includes the shape of the output table, and the records in the output table",
+      "Execute the workflow as it is, without changing it: the whole workflow, or only up to the operators you " +
+      "name, each with everything it reads from. The answer gives the rows and columns of each operator it " +
+      "executed, and the records of the ones you named, or of the workflow's last operators; or the error. Use it " +
+      "to execute again what a change of yours did not: a batch you wrote is executed by the call that wrote it.",
     inputSchema: z.object({
-      operatorId: z.string().describe("The operator ID to view result for."),
+      operatorIds: z
+        .array(z.string())
+        .optional()
+        .describe("The operators to execute up to. Leave it out to execute the whole workflow."),
     }),
-    execute: async (args: { operatorId: string }, options: { abortSignal?: AbortSignal }) => {
-      const config = getConfig();
-      return await executeOperatorAndFormat(workflowState, config, args.operatorId, { ...options, onResult });
-    },
+    toModelOutput: wordsForModel,
+    execute: async (
+      args: { operatorIds?: string[] },
+      options: { abortSignal?: AbortSignal }
+    ): Promise<RichToolResult | string> =>
+      executionResult(
+        await executeAndFormat(
+          workflowState,
+          getConfig(),
+          // No operator named is the whole workflow, as none given is.
+          args.operatorIds?.length ? { operatorIds: [...new Set(args.operatorIds)] } : {},
+          { abortSignal: options?.abortSignal, onResult }
+        )
+      ),
   });
 }

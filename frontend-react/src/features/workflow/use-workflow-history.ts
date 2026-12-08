@@ -27,16 +27,31 @@ import { workflowHistoryQuery } from "./api";
 /** What a version is shown against: the version before it, or the workflow as it is now. */
 export type Comparison = "previous" | "now";
 
+/** The workflow as it was, looked at in place of the workflow as it is, and how it differs from what it is compared with. */
+export interface PastView {
+  diff: WorkflowDiff;
+  /** What the canvas draws: the workflow as it was, with what is not in it put back, to be drawn as removed. */
+  shown: WorkflowContent;
+  marks: Marks;
+}
+
 /** A version being looked at, and how it differs from what it is compared with. */
-export interface VersionView {
+export interface VersionView extends PastView {
   version: WorkflowVersion;
   /** The versions just before and just after it, to step to. */
   older?: WorkflowVersion;
   newer?: WorkflowVersion;
-  diff: WorkflowDiff;
-  /** What the canvas draws: the version, with what is not in it put back, to be drawn as removed. */
-  shown: WorkflowContent;
-  marks: Marks;
+}
+
+/**
+ * The workflow as it was at a point of what changed it, as a replay of a chat with the agent asks for it step by step,
+ * by the numbers of its versions, which count from 1.
+ */
+export interface PastWorkflow {
+  /** The version it was then: 0 for before its first version, when there was nothing in it. */
+  version: number;
+  /** The version since which what changed is marked. Without it, nothing is. */
+  since?: number;
 }
 
 export interface WorkflowHistoryState {
@@ -44,6 +59,8 @@ export interface WorkflowHistoryState {
   error: Error | null;
   /** The version asked for, once the versions are read. */
   view: VersionView | undefined;
+  /** The workflow as it was at the point asked for, once the versions are read, if they hold it. */
+  past: PastView | undefined;
 }
 
 interface Options {
@@ -53,18 +70,24 @@ interface Options {
   /** The version to look at, by its id. */
   versionId: number | undefined;
   comparison: Comparison;
+  /** The point at which to look at the workflow as it was, if it is looked at so. */
+  at?: PastWorkflow;
   /** The workflow as it is now, in the room. */
   content: WorkflowContent;
   /** Whether everything in the room is saved: each save makes a version, so the versions are read again. */
   saved: boolean;
 }
 
-/** A workflow's versions, read while they are wanted and again after each save, and the one being looked at. */
+/**
+ * A workflow's versions, read while they are wanted and again after each save, and what is looked at of them: one
+ * version, or the workflow as it was at a point.
+ */
 export function useWorkflowHistory({
   workflowId,
   active,
   versionId,
   comparison,
+  at,
   content,
   saved,
 }: Options): WorkflowHistoryState {
@@ -85,5 +108,19 @@ export function useWorkflowHistory({
     return { version, older, newer: versions.at(index - 1), diff, shown: shownWith(diff), marks: marksOf(diff) };
   }, [history, versionId, comparison, content]);
 
-  return { history, error, view };
+  const past = useMemo(() => (history && at ? pastViewOf(history, at) : undefined), [history, at]);
+
+  return { history, error, view, past };
+}
+
+/** The workflow as it was at a point, from its versions. None when they do not hold a version the point names. */
+export function pastViewOf(history: WorkflowHistory, at: PastWorkflow): PastView | undefined {
+  // Before a workflow's first version there was nothing in it.
+  const versioned = (number: number) =>
+    number === 0 ? emptyContent : history.versions.find(each => each.number === number)?.content;
+  const then = versioned(at.version);
+  const before = at.since === undefined ? then : versioned(at.since);
+  if (!then || !before) return undefined;
+  const diff = diffContent(before, then);
+  return { diff, shown: shownWith(diff), marks: marksOf(diff) };
 }

@@ -2311,6 +2311,46 @@ describe("the chips around the cards", () => {
     expect(await within(canvas).findByRole("button", { name: "Result of Filter: 2 rows" })).toBeInTheDocument();
   });
 
+  it("keeps showing the result an earlier execution kept while its operator is as it was, as an earlier one's", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Execute" }));
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    await within(execution).findByText("Completed");
+    const canvas = screen.getByLabelText("Workflow canvas");
+    await within(canvas).findByRole("button", { name: "Result of Limit: 2 rows" });
+
+    // Up to the filter: the execution shown next keeps the filter's rows, and nothing of the limit, which it left out.
+    const upTo = within(cardOf("Filter")).getByRole("button", { name: "Execute up to Filter" });
+    await waitFor(() => expect(upTo).not.toHaveAttribute("aria-disabled", "true"));
+    await user.click(upTo);
+    await within(canvas).findByRole("button", { name: "Result of Filter: 2 rows" });
+
+    // The limit is as it was when the execution before kept its rows: they are shown still, as an earlier one's.
+    const earlier = await within(canvas).findByRole(
+      "button",
+      { name: "Earlier result of Limit: 2 rows" },
+      { timeout: 4000 }
+    );
+    expect(within(canvas).queryByRole("button", { name: /^Result of Limit/ })).not.toBeInTheDocument();
+    await user.click(earlier);
+    expect(within(execution).getByRole("combobox", { name: "Result of" })).toHaveTextContent("Limit · earlier");
+    expect(await within(execution).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
+    expect(execution).toHaveTextContent(/From an earlier execution · ended /);
+
+    // Another limit: what the earlier execution kept is its result no more. The filter's, upstream of it, stays.
+    const properties = await select(user, "Limit");
+    const limit = within(properties).getByLabelText("Limit *");
+    await user.clear(limit);
+    await user.type(limit, "1");
+    await waitFor(
+      () => expect(within(canvas).queryByRole("button", { name: /^Earlier result of Limit/ })).not.toBeInTheDocument(),
+      { timeout: 5000 }
+    );
+    expect(within(canvas).getByRole("button", { name: "Result of Filter: 2 rows" })).toBeInTheDocument();
+  });
+
   it("leaves the panel minimized when a version shown in place of the workflow is closed after a result was shown", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);

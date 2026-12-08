@@ -74,6 +74,8 @@ interface ListedTool {
   name: string;
   description?: string;
   inputSchema: Record<string, unknown>;
+  /** What the server says of the tool: `readOnlyHint` is true for one that changes nothing. */
+  annotations?: { readOnlyHint?: boolean };
 }
 
 /** What is asked of a server that is connected. */
@@ -139,6 +141,11 @@ export interface OutsideTools {
   tools: Record<string, any>;
   /** Which server each tool is of. */
   serverOf: Record<string, string>;
+  /**
+   * The tools their server says change nothing: lookups, which the agent executes at the same time. A tool its
+   * server says nothing of is taken to change something.
+   */
+  lookups: Set<string>;
   /** The servers that could not be reached, whose tools are missing. */
   unreachable: string[];
   /** Ends the connections to the servers: their tools answer nothing after it. */
@@ -161,6 +168,7 @@ export async function loadOutsideTools(
   const outside: OutsideTools = {
     tools: {},
     serverOf: {},
+    lookups: new Set(),
     unreachable: [],
     close: async () => {
       await Promise.all(connections.splice(0).map(connection => connection.close?.().catch(() => undefined)));
@@ -178,6 +186,7 @@ export async function loadOutsideTools(
         }
         names.add(listed.name);
         outside.serverOf[listed.name] = server;
+        if (listed.annotations?.readOnlyHint === true) outside.lookups.add(listed.name);
         outside.tools[listed.name] = dynamicTool({
           description: listed.description ?? listed.name,
           inputSchema: jsonSchema(listed.inputSchema),

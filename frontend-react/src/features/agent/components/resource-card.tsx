@@ -33,15 +33,15 @@ export interface ResourceCardProps {
   onPick?: (picked: boolean) => void;
 }
 
-/** How a card of something the agent found or added looks, whatever it is. */
+/** How a card of something the agent recommends or added looks, whatever it is. */
 const cardLook = "flex gap-2 rounded-lg border bg-card p-2.5 text-sm transition-colors";
 
 /**
- * A dataset or a model the agent found, or a person picked: what it is, in its owner's words, and the version a
- * workflow would read. Its button picks it to go with the next message, so that "this model" is this one.
+ * A dataset or a model the agent recommends: what it is, in its owner's words, and the version a workflow would read,
+ * with its name a link to its page. Its button picks it to go with the next message, so that "this model" is this one.
  */
 export function ResourceCard({ resource, picked = false, onPick }: ResourceCardProps) {
-  const { singular, icon: Icon } = resourceKinds[resource.kind];
+  const { singular, icon: Icon, page } = resourceKinds[resource.kind];
   const made = [resource.framework, resource.format].filter(Boolean).join(", ");
   return (
     <article
@@ -53,7 +53,11 @@ export function ResourceCard({ resource, picked = false, onPick }: ResourceCardP
       />
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2">
-          <span className="truncate font-medium">{resource.name}</span>
+          <PageLink
+            page={page(resource.id)}
+            className="truncate font-medium underline-offset-2 hover:underline">
+            {resource.name}
+          </PageLink>
           <span className="shrink-0 text-xs text-muted-foreground">
             {singular}
             {made && ` · ${made}`}

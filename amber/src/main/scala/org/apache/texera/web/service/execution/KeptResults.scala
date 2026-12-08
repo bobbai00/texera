@@ -21,7 +21,13 @@ package org.apache.texera.web.service.execution
 
 import org.apache.texera.amber.core.storage.{VFSResourceType, VFSURIFactory}
 import org.apache.texera.amber.core.workflow.OutputPort.OutputMode
-import org.apache.texera.amber.core.workflow.{CachedResult, GlobalPortIdentity, ResultTable}
+import org.apache.texera.amber.core.workflow.cache.CacheKeyUtil
+import org.apache.texera.amber.core.workflow.{
+  CachedResult,
+  GlobalPortIdentity,
+  PhysicalPlan,
+  ResultTable
+}
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.dao.SqlServer
@@ -186,19 +192,32 @@ object KeptResults {
       .flatMap(resultOf)
 
   /**
+    * The key of each output port of `plan`, as its hash: what a saved result of the port is
+    * found by ([[find]]). A plan's keys are those of the plan before its files are linked
+    * ([[CacheKeyUtil]]). A plan with a loop has none: it executes regions more than once, each
+    * time writing the ports it stores again, so no result of it stands for a port.
+    */
+  def keysOf(plan: PhysicalPlan): Map[GlobalPortIdentity, String] =
+    if (plan.hasLoop) Map.empty
+    else CacheKeyUtil.computeCacheKeys(plan).map { case (port, key) => port -> key.hash }
+
+  /**
     * The saved result to reuse for each port of `keys`, where there is one: the newest row of an
-    * execution of workflow `wid` that user `uid` created before execution `before`, of the same
-    * port and the same key, whose rows are counted, whose execution still holds its results,
-    * and whose table is that port's in `warehouse`. Another user's results are never found,
-    * whoever may read the workflow: they hold what that user's access to its data read.
+    * execution of workflow `wid` that user `uid` created, of the same port and the same key,
+    * whose rows are counted, whose execution still holds its results, and whose table is that
+    * port's in `warehouse`. Another user's results are never found, whoever may read the
+    * workflow: they hold what that user's access to its data read.
     *
-    * @param keys the hash of each port's key
+    * @param before the execution the results are found for, which reads those of the
+    *               executions created before it; None for the user's next one, which reads
+    *               those of every execution there is
+    * @param keys   the hash of each port's key ([[keysOf]])
     */
   def find(
       wid: Long,
       uid: Int,
       warehouse: Option[String],
-      before: Long,
+      before: Option[Long],
       keys: Map[GlobalPortIdentity, String]
   ): Map[GlobalPortIdentity, SavedResult] =
     if (keys.isEmpty) Map.empty
@@ -220,7 +239,11 @@ object KeptResults {
           WORKFLOW_VERSION.WID
             .eq(Integer.valueOf(Math.toIntExact(wid)))
             .and(WORKFLOW_EXECUTIONS.UID.eq(Integer.valueOf(uid)))
-            .and(WORKFLOW_EXECUTIONS.EID.lt(Integer.valueOf(Math.toIntExact(before))))
+            .and(
+              before.fold(DSL.noCondition())(eid =>
+                WORKFLOW_EXECUTIONS.EID.lt(Integer.valueOf(Math.toIntExact(eid)))
+              )
+            )
             .and(WORKFLOW_EXECUTIONS.RESULTS_EXPIRED_AT.isNull)
             .and(OPERATOR_PORT_EXECUTIONS.RESULT_COUNT.isNotNull)
             .and(OPERATOR_PORT_EXECUTIONS.CACHE_KEY_HASH.in(keys.values.toSet.asJava))

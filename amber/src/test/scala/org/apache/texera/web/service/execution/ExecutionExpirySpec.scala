@@ -941,7 +941,7 @@ class ExecutionExpirySpec
   /** The saved result a later execution of `wid` by the suite's user finds for the stored port. */
   private def offered(wid: Int): Option[SavedResult] =
     KeptResults
-      .find(wid, testUid, None, before = Int.MaxValue, Map(storedPort -> someKey))
+      .find(wid, testUid, None, before = None, Map(storedPort -> someKey))
       .get(storedPort)
 
   // Each case below has a workflow of its own: the executions of another case are not among

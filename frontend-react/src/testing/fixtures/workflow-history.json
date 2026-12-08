@@ -4,42 +4,49 @@
   "versions": [
     {
       "vId": 681,
+      "vNo": 7,
       "creationTime": 1795025429635,
       "content": "[{\"op\":\"remove\",\"path\":\"/commentBoxes/0\"}]",
       "importance": true
     },
     {
       "vId": 680,
+      "vNo": 6,
       "creationTime": 1795025183723,
       "content": "[{\"op\":\"remove\",\"path\":\"/operators/4\"},{\"op\":\"remove\",\"path\":\"/operatorPositions/TextInput-operator-9a9fd942-54a6-4f44-acac-ec45c3cfa926\"}]",
       "importance": false
     },
     {
       "vId": 679,
+      "vNo": 5,
       "creationTime": 1795025158888,
       "content": "[{\"op\":\"remove\",\"path\":\"/operators/1\"},{\"op\":\"remove\",\"path\":\"/operatorPositions/Limit-operator-626fbf60-73b5-4599-b902-12cf196c60a2\"}]",
       "importance": false
     },
     {
       "vId": 678,
+      "vNo": 4,
       "creationTime": 1795025130399,
       "content": "[{\"op\":\"remove\",\"path\":\"/operators/1\"},{\"op\":\"remove\",\"path\":\"/operatorPositions/Limit-operator-c545ff50-f711-4a22-8c69-a75d8e4e9be7\"}]",
       "importance": false
     },
     {
       "vId": 677,
+      "vNo": 3,
       "creationTime": 1795025117194,
       "content": "[{\"op\":\"remove\",\"path\":\"/operators/0\"},{\"op\":\"remove\",\"path\":\"/operatorPositions/Limit-operator-162dc7e6-9f7e-4d39-911f-8442b8935a8d\"}]",
       "importance": false
     },
     {
       "vId": 676,
+      "vNo": 2,
       "creationTime": 1795025112735,
       "content": "[{\"op\":\"remove\",\"path\":\"/operators/0\"},{\"op\":\"remove\",\"path\":\"/operatorPositions/TextInput-operator-5e43e84e-0357-4fbf-87a3-158cbaa280a1\"}]",
       "importance": false
     },
     {
       "vId": 675,
+      "vNo": 1,
       "creationTime": 1795025097271,
       "content": "[{\"op\":\"remove\",\"path\":\"/operators\"},{\"op\":\"remove\",\"path\":\"/operatorPositions\"},{\"op\":\"remove\",\"path\":\"/links\"},{\"op\":\"remove\",\"path\":\"/commentBoxes\"},{\"op\":\"remove\",\"path\":\"/settings\"}]",
       "importance": false

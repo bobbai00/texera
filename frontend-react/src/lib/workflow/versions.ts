@@ -29,6 +29,8 @@ import { contentOf, type WorkflowContent } from "./model";
 /** A version as the backend lists it (VersionEntry). Its content is the patch, as JSON in a string. */
 export interface VersionRecord {
   vId: number;
+  /** Its number in the workflow, whose versions are numbered from 1 in the order they were saved. */
+  vNo: number;
   /** In epoch milliseconds. */
   creationTime: number;
   content: string;
@@ -37,6 +39,8 @@ export interface VersionRecord {
 /** What one save of a workflow saved, and when. */
 export interface WorkflowVersion {
   id: number;
+  /** Its number in the workflow, whose versions are numbered from 1 in the order they were saved. */
+  number: number;
   /** In epoch milliseconds. */
   savedAt: number;
   content: WorkflowContent;
@@ -63,7 +67,7 @@ export function historyOf(savedContent: string, records: VersionRecord[]): Workf
   const versions: WorkflowVersion[] = [];
   let saved = JSON.parse(savedContent) as Partial<WorkflowContent>;
   for (const [index, record] of newestFirst.entries()) {
-    versions.push({ id: record.vId, savedAt: record.creationTime, content: contentOf(saved) });
+    versions.push({ id: record.vId, number: record.vNo, savedAt: record.creationTime, content: contentOf(saved) });
     // The oldest patch leads to before the workflow was made, which is no version.
     if (index === newestFirst.length - 1) break;
     try {

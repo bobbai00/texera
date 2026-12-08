@@ -43,6 +43,12 @@ describe("historyOf", () => {
       [2000, second],
       [1000, first],
     ]);
+    // Each is known by its id and by its number in the workflow.
+    expect(versions.map(version => [version.id, version.number])).toEqual([
+      [3, 3],
+      [2, 2],
+      [1, 1],
+    ]);
     expect(complete).toBe(true);
   });
 
@@ -51,6 +57,7 @@ describe("historyOf", () => {
 
     expect(complete).toBe(true);
     expect(versions.map(version => version.id)).toEqual([681, 680, 679, 678, 677, 676, 675]);
+    expect(versions.map(version => version.number)).toEqual([7, 6, 5, 4, 3, 2, 1]);
     expect(versions.map(version => version.content.operators.length)).toEqual([5, 5, 4, 3, 2, 1, 0]);
     expect(versions.map(version => version.content.commentBoxes.length)).toEqual([1, 0, 0, 0, 0, 0, 0]);
     // The first version is the workflow as it was made: empty, with the backend's settings.
@@ -81,7 +88,12 @@ describe("historyOf", () => {
 });
 
 describe("sessionsOf", () => {
-  const at = (minute: number, id = minute): WorkflowVersion => ({ id, savedAt: minute * 60_000, content: first });
+  const at = (minute: number, id = minute): WorkflowVersion => ({
+    id,
+    number: id,
+    savedAt: minute * 60_000,
+    content: first,
+  });
 
   it("puts versions saved close together in one session, newest first", () => {
     const versions = [at(100), at(98), at(90), at(30), at(29), at(5)];

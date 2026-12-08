@@ -19,7 +19,7 @@
 
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
 import { requireUser } from "@/app/require-user";
 import { useMainNavigation } from "@/app/use-main-navigation";
@@ -29,10 +29,12 @@ import { useWorkingProject } from "@/components/resource/working-project";
 import { publicSettingsQuery } from "@/components/settings/api";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
 import { agentName, type OperatorReference } from "@/features/agent/protocol";
+import type { ReplayPoint } from "@/features/agent/replay";
 import { DatasetFilePicker, DatasetVersionPicker } from "@/features/dataset/components/dataset-path-picker";
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
 import { ExecutionPanel, type ResultChoice } from "@/features/execution/components/execution-panel";
+import { useEarlierResults } from "@/features/execution/earlier-results";
 import { useExecution } from "@/features/execution/use-execution";
 import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
 import { operatorMetadataQuery, type Workflow, workflowQuery } from "@/features/workflow/api";
@@ -141,6 +143,13 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
   const execution = useExecution(workflowId);
   const { content, problems, schemas } = editing;
   const executeUpTo = useExecutionUpTo(execution, content, problems);
+  // What is shown of the execution: its own results, and after them, for an operator it has none of, the result an
+  // earlier execution kept, while that one still holds for the workflow as it is.
+  const earlier = useEarlierResults(workflowId, content, problems, execution);
+  const shown = useMemo(
+    () => ({ ...execution.snapshot, results: { ...execution.snapshot.results, ...earlier } }),
+    [earlier, execution.snapshot]
+  );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   // The operator whose result the execution's panel shows, as the user chose it last: in the panel, or with the chip
   // of the result on the canvas.
@@ -149,6 +158,8 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
   // message of the chat is about, which they clicked there to see on the canvas.
   const [about, setAbout] = useState<OperatorReference>();
   const [shownOperator, setShownOperator] = useState<{ operatorId: string }>();
+  // Where a replay of the chat stands, while the chat is replayed: the canvas shows the workflow as it was there.
+  const [replayed, setReplayed] = useState<ReplayPoint>();
   const operatorNames = Object.fromEntries(
     content.operators.map(each => [each.operatorID, operatorName(each, schemas)])
   );
@@ -166,12 +177,13 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
         metadata={metadata}
         editing={editing}
         user={{ id: session.userId, name: session.name }}
-        progress={execution.snapshot.operators}
-        results={execution.snapshot.results}
+        progress={shown.operators}
+        results={shown.results}
         onShowResult={showResult}
         propertyControls={propertyControls}
         executeUpTo={executeUpTo}
         version={version}
+        past={replayed?.workflow}
         onVersion={showVersion}
         executions={
           <ExecutionHistory
@@ -210,12 +222,13 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
             about={about}
             onAbout={setAbout}
             onShowOperator={operatorId => setShownOperator({ operatorId })}
+            onReplay={setReplayed}
           />
         }
         panel={
           <ExecutionPanel
             client={execution.client}
-            snapshot={execution.snapshot}
+            snapshot={shown}
             recorded={execution.recorded}
             operatorNames={operatorNames}
             operatorId={selectedIds.at(0)}

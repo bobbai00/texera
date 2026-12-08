@@ -42,14 +42,24 @@ const CARD_COLUMN_GAP = 320;
 const CARD_ROW_GAP = 176;
 
 /**
- * Puts one operator that was just added on the canvas, and leaves every other where it is, as on a workflow that
- * people have open and arranged: a column to the right of the operators it reads from, level with them, and below
- * whatever is there already; an operator that reads from none goes under the others that read from none.
+ * Puts operators that were just added on the canvas, and leaves every other where it is, as on a workflow that
+ * people have open and arranged. Each goes a column to the right of the operators it reads from, level with them,
+ * and below whatever is there already; an operator that reads from none goes under the others that read from none.
+ * They are put one after another in the order given, each as if the ones after it were not there yet: so an
+ * operator is to come after the added ones it reads from.
  */
-export function placeOperator(workflowState: WorkflowState, operatorId: string): void {
+export function placeOperators(workflowState: WorkflowState, operatorIds: readonly string[]): void {
+  const unplaced = new Set(operatorIds);
+  for (const operatorId of operatorIds) {
+    unplaced.delete(operatorId);
+    placeOperator(workflowState, operatorId, unplaced);
+  }
+}
+
+function placeOperator(workflowState: WorkflowState, operatorId: string, unplaced: ReadonlySet<string>): void {
   const others = workflowState
     .getAllOperators()
-    .filter(operator => operator.operatorID !== operatorId)
+    .filter(operator => operator.operatorID !== operatorId && !unplaced.has(operator.operatorID))
     .flatMap(operator => {
       const position = workflowState.getOperatorPosition(operator.operatorID);
       return position ? [{ id: operator.operatorID, ...position }] : [];

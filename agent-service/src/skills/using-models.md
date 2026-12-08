@@ -37,7 +37,7 @@ A model is versions of files, like a dataset. Its `contract.json` says which col
 A model whose framework is sklearn is a file saved with joblib. Bring the file into the workflow and give it to a two-input Python UDF:
 
 1. Add a `FileScan` whose `fileName` is the path of the model's file, such as `.../model.joblib`, with `attributeType` `"binary"` and `attributeName` `"model"`. It gives one row that holds the file's bytes.
-2. Add a `DualInputPortsPythonUDFV2`. Its input port 0 takes the model and is read completely before port 1, which takes the data. Link them with `inputOperatorIds`: `{"0": ["<the FileScan>"], "1": ["<the data>"]}`.
+2. Add a `DualInputPortsPythonUDFV2`. Its input port 0 takes the model and is read completely before port 1, which takes the data. Say what it reads with `inputs`: `{"0": ["<the FileScan>"], "1": ["<the data>"]}`.
 3. Its code loads the model on port 0 and scores the rows on port 1:
 
 ```python

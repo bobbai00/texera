@@ -89,8 +89,9 @@ export class AgentChat {
   }
 
   /**
-   * The card of a dataset or a model the agent found, or of an external resource it added, in its last answer that
-   * shows one.
+   * The card of a dataset or a model the agent recommended, or of an external resource it added, in its last answer
+   * that shows one: an answer has a card where it links to a resource on a line of its own, and for nothing else it
+   * found.
    */
   card(kind: "Dataset" | "Model" | "External resource", name: string): Locator {
     return this.panel.getByRole("article", { name: `${kind} ${name}`, exact: true }).last();

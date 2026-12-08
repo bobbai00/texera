@@ -33,7 +33,7 @@ import type {
   ExecutionState,
   ExecutionStateAnswer,
 } from "@/lib/execution/protocol";
-import type { LogicalPlan } from "@/lib/workflow/plan";
+import { executablePart, type LogicalPlan } from "@/lib/workflow/plan";
 import { admin } from "../fixtures";
 import { errorResponse, type MockResource, nextRid, privilegeOf, projectOfRequest } from "./access";
 import { signedInUser } from "./auth";
@@ -132,6 +132,11 @@ export interface MockExecutionRecord {
    * its rows name). They outlast the unit's hold on the execution.
    */
   results: Record<string, MockTable>;
+  /**
+   * What each result it kept is found again by: its operator as it was executed, with everything it depended on
+   * (cache_key_hash in operator_port_executions, see resultKeys). A result without one is found by no lookup.
+   */
+  keys: Record<string, string>;
   /** How much of its results, statistics and logs the backend keeps, in bytes. */
   kept: { resultBytes: number; runTimeStatsBytes: number; logBytes: number };
 }
@@ -244,6 +249,7 @@ export function addExecutionRecord(
     bookmarked: false,
     statistics: [],
     results: {},
+    keys: {},
     kept: { resultBytes: 0, runTimeStatsBytes: 0, logBytes: 0 },
     ...seed,
   };
@@ -265,6 +271,23 @@ export function forgetExecution(db: MockDb, wid: number): void {
  */
 export function closeEndedExecutions(db: MockDb): void {
   for (const record of db.executionRecords) if (endedStatuses.has(record.status)) record.closed = true;
+}
+
+/**
+ * The key of each operator's result in a plan, as the backend keys a saved result (CacheKeyUtil.scala): it tells the
+ * operator as it is, with everything it depends on, and nothing else. Two plans give an operator the same key
+ * exactly when executing them gives it the same result.
+ */
+export function resultKeys(plan: LogicalPlan): Record<string, string> {
+  const operators = new Map(plan.operators.map(operator => [operator.operatorID as string, operator]));
+  const keyOf = (id: string, below: string[]): string => {
+    const inputs = plan.links
+      .filter(link => link.toOpId === id && !below.includes(link.fromOpId))
+      .map(link => `${link.toPortId.id}<${link.fromPortId.id}:${keyOf(link.fromOpId, [...below, id])}`)
+      .sort();
+    return JSON.stringify([operators.get(id), inputs]);
+  };
+  return Object.fromEntries([...operators.keys()].map(id => [id, keyOf(id, [])]));
 }
 
 /** Whether a table is a visualization: a page of HTML in the one cell of its last row. */
@@ -410,9 +433,14 @@ export function executionHandlers(db: MockDb) {
     // The engine keeps the output of the operators marked for viewing, and of those nothing reads from.
     const kept = ids.filter(id => plan.opsToViewResult.includes(id) || !plan.links.some(link => link.fromOpId === id));
     record.results = {};
+    record.keys = {};
+    const keys = resultKeys(plan);
     for (const id of kept) {
       const table = outputs[id];
-      if (table) record.results[id] = table;
+      if (table) {
+        record.results[id] = table;
+        record.keys[id] = keys[id];
+      }
     }
     broadcast(wid, {
       type: "WebResultUpdateEvent",
@@ -556,6 +584,11 @@ export function executionHandlers(db: MockDb) {
         return errorResponse(409, `Computing unit ${computingUnitId} is terminated.`);
       const refused = warehouseProblem(db, warehouseId);
       if (refused) return errorResponse(400, refused);
+      // A create looks at the user's executions of the workflow before it, and closes each that has ended: the
+      // results of those are the ones it may reuse (ExecutionCreator's look).
+      for (const earlier of db.executionRecords) {
+        if (earlier.wid === wid && earlier.uid === user.uid && endedStatuses.has(earlier.status)) earlier.closed = true;
+      }
       // The backend records each execution with the newest version of the workflow when it is created.
       const record = addExecutionRecord(db, {
         wid,
@@ -580,6 +613,45 @@ export function executionHandlers(db: MockDb) {
       }
       void execute(wid, logicalPlan, outputs, record);
       return HttpResponse.json({ eid: record.eid }, { status: 201 });
+    }),
+
+    // POST /executions/saved-results {wid, logicalPlan, warehouseId?} -> the results of the user's own executions of
+    // the workflow that still hold for it as the plan has it: for each operator, the newest result a closed
+    // execution keeps under the operator's key, with the execution that keeps it and when that one ended
+    // (SavedResultLookup.find). An operator that does not compile, and each one that depends on it, has none, and
+    // neither has anyone but the user who executed. It reads, and changes nothing.
+    http.post("/api/executions/saved-results", async ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const asked = (await request.json()) as { wid?: number; logicalPlan?: LogicalPlan } | null;
+      if (!(Number(asked?.wid) >= 1)) return errorResponse(400, "The request names no workflow.");
+      const { wid, logicalPlan } = asked as { wid: number; logicalPlan?: LogicalPlan };
+      if (typeof logicalPlan !== "object" || logicalPlan === null || Array.isArray(logicalPlan))
+        return errorResponse(400, "The request has no logical plan.");
+      if (!mayRead(wid, user.uid)) return errorResponse(403, `You do not have access to workflow ${wid}.`);
+      const keys = resultKeys(executablePart(logicalPlan, evaluate(logicalPlan, db.files).errors));
+      const own = db.executionRecords
+        .filter(each => each.wid === wid && each.uid === user.uid && each.closed)
+        .sort((a, b) => b.eid - a.eid);
+      return HttpResponse.json(
+        Object.keys(keys)
+          .sort()
+          .flatMap(operatorId => {
+            const record = own.find(each => operatorId in each.results && each.keys[operatorId] === keys[operatorId]);
+            if (!record) return [];
+            const table = record.results[operatorId];
+            return [
+              {
+                operatorId,
+                portIndex: 0,
+                executionId: record.eid,
+                endedAtMs: record.lastUpdateTime,
+                outputMode: isVisualization(table) ? "SINGLE_SNAPSHOT" : "SET_SNAPSHOT",
+                rowCount: table.rows.length,
+              },
+            ];
+          })
+      );
     }),
 
     // GET /executions/{wid} -> the workflow's executions, newest first, to whoever may see it; nobody else is told

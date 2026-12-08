@@ -134,6 +134,7 @@ export function recordsOf(saves: [time: number, content: WorkflowContent][]): Ve
   return saves
     .map(([time, content], index) => ({
       vId: index + 1,
+      vNo: index + 1,
       creationTime: time,
       content: JSON.stringify(compare(content, index === 0 ? {} : saves[index - 1][1])),
     }))

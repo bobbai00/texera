@@ -43,11 +43,11 @@ Before you build, plan the steps and say them in a few lines: for each step, the
 - When the person's data already holds what the repository computes from other inputs, such as each cell's brain region where the repository looks regions up in an atlas, use that column, and say so at the end.
 - Keep the repository's names where they still fit: what the function does, in its words, as the operator's summary, and the names of the columns it makes.
 - Give `derivedFrom` on every operator that does a step of the repository's code, a Texera operator as well as a UDF: `[{"resource": <its rid>, "path": "<the file's path>", "symbol": "<the function>"}]`. An operator that does the work of two functions names both. One that only loads the person's data has none.
-- Add the operators one at a time, in the order the data flows, as the `texera-workflows` skill says. Each is executed as it is added: read its result and check it before you add the next, such as that the counts add up to the rows that went in.
+- Write the operators in batches, as the `texera-workflows` skill says: a batch up to where you can check what the code gives, then the next. A batch is executed once it is written: read the line of each operator and the records of the last, and check them before you write on, such as that the counts add up to the rows that went in.
 
 ## Answering
 
-End with what the workflow gives, with the numbers that matter. Then say, in a few lines:
+End with what the workflow gives, with the numbers that matter, and the repository's link alone on a line, `[<its name>](/external-resources/<its rid>)`: the chat draws that line as the repository's card. Then say, in a few lines:
 
 - what was carried over, step by step, with the function each step comes from;
 - what could not be carried over, and why, such as what needs a package or data the workflow does not have;

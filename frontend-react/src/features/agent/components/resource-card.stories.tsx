@@ -26,6 +26,7 @@ const meta = {
   component: AddedResourceCard,
   args: {
     resource: {
+      kind: "external-resource",
       id: 21,
       name: "brainglobe-utils",
       description: "Shared general purpose tools for the BrainGlobe project, such as counting cells by brain region.",

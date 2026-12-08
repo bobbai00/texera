@@ -123,8 +123,8 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     await expect(his.chat.panel).toBeVisible();
     await expect(his.chat.panel.getByRole("region", { name: "Models" })).toBeVisible();
 
-    // He asks what is related to a domain: the agent searches the lab's data and models, and the spots and the model
-    // come back as cards. The chat is his alone so far, and its address names it.
+    // He asks what is related to a domain: the agent searches the lab's data and models, and recommends the spots and
+    // the model, each as a card. The chat is his alone so far, and its address names it.
     await his.chat.ask(RELATED);
     await expect(his.chat.card("Dataset", dataset)).toBeVisible();
     await expect(his.chat.card("Model", model)).toBeVisible();

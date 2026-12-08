@@ -146,14 +146,14 @@ describe("callsWithoutResult", () => {
       said("Alice", 3, "go", "s1", "t1"),
       calling("s2", "t1", ["c1", "get_workflow"]),
       answering("s2", "t1", "c1", "get_workflow"),
-      calling("s3", "t1", ["c2", "delete_operator"], ["c3", "execute_operator"]),
-      answering("s3", "t1", "c2", "delete_operator"),
+      calling("s3", "t1", ["c2", "edit_workflow"], ["c3", "execute_workflow"]),
+      answering("s3", "t1", "c2", "edit_workflow"),
     ];
 
     expect(callsWithoutResult(messages)).toEqual({
       step: "s3",
       turn: "t1",
-      calls: [{ toolCallId: "c3", toolName: "execute_operator" }],
+      calls: [{ toolCallId: "c3", toolName: "execute_workflow" }],
     });
     expect(callsWithoutResult(messages.slice(0, 4))?.calls.map(call => call.toolCallId)).toEqual(["c2", "c3"]);
   });

@@ -202,7 +202,7 @@ class KeptResultsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll w
       wid: Int,
       uid: Int = testUid,
       in: Option[String] = None,
-      before: Long = Int.MaxValue.toLong,
+      before: Option[Long] = None,
       keys: Map[GlobalPortIdentity, String] = keys
   ): Map[GlobalPortIdentity, SavedResult] = KeptResults.find(wid, uid, in, before, keys)
 
@@ -218,18 +218,18 @@ class KeptResultsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll w
 
     // The newest before the third: the second's search, though it holds no row, and the scan
     // only the first keeps.
-    find(wid, before = third) shouldBe Map(
+    find(wid, before = Some(third)) shouldBe Map(
       searchPort -> SavedResult(second, searchPort, secondSearch.uri, 0L),
       scanPort -> SavedResult(first, scanPort, firstScan.uri, 40L)
     )
-    find(wid, before = second) shouldBe Map(
+    find(wid, before = Some(second)) shouldBe Map(
       searchPort -> found(firstSearch),
       scanPort -> found(firstScan)
     )
     // An execution reuses nothing of itself, nor of a later one.
-    find(wid, before = first) shouldBe empty
+    find(wid, before = Some(first)) shouldBe empty
     // A port the plan has no key of is not looked for.
-    find(wid, before = third, keys = Map(scanPort -> scanKey)).keySet shouldBe Set(scanPort)
+    find(wid, before = Some(third), keys = Map(scanPort -> scanKey)).keySet shouldBe Set(scanPort)
     find(wid, keys = Map.empty) shouldBe empty
   }
 

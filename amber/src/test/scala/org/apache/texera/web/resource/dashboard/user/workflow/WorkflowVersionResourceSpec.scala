@@ -379,6 +379,9 @@ class WorkflowVersionResourceSpec
     versions should have size 2
     // the latest version is always marked important
     versions.head.importance shouldBe true
+    // newest first, each with its number in the workflow, which counts its saves from 1
+    versions.map(_.vNo.intValue) shouldBe List(2, 1)
+    versions.map(_.vId) shouldBe versionVids().reverse
   }
 
   it should "return an empty list for a user without read access" in {
@@ -509,6 +512,7 @@ class WorkflowVersionResourceSpec
     def version(vid: Int, offsetMillis: Long, content: String): WorkflowVersion = {
       val v = new WorkflowVersion
       v.setVid(vid)
+      v.setVno(vid + 10)
       v.setWid(testWorkflowWid)
       v.setContent(content)
       v.setCreationTime(new Timestamp(base - offsetMillis))
@@ -527,6 +531,7 @@ class WorkflowVersionResourceSpec
     )
 
     encoded.map(_.vId) shouldBe List(3, 2, 1)
+    encoded.map(_.vNo.intValue) shouldBe List(13, 12, 11)
     encoded.map(_.importance) shouldBe List(true, false, true)
   }
 }

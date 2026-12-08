@@ -26,6 +26,7 @@
 // snapshot, and tells its listeners when it changes.
 
 import { api, ApiError } from "@/lib/api-client";
+import { formatTime } from "@/lib/format";
 import { getSession } from "@/lib/session";
 import type { Attribute } from "@/lib/workflow/compilation";
 import type { WorkflowSettings } from "@/lib/workflow/model";
@@ -46,9 +47,29 @@ export interface OperatorProgress {
   outputRows: number;
 }
 
-/** What an operator has put out: rows to page through, or a visualization as a page of HTML. */
-export type OperatorResult =
-  { kind: "table"; totalRows: number; revision: number } | { kind: "visualization"; html: string; revision: number };
+/** The earlier execution a result is read from, when the execution shown has none for the operator. */
+export interface EarlierExecution {
+  /** The execution that keeps the result: the result service reads it as that one's. */
+  executionId: number;
+  /** When the execution that computed it ended, in epoch milliseconds, where its record still says. */
+  endedAt?: number;
+}
+
+/**
+ * What an operator has put out: rows to page through, or a visualization as a page of HTML. One that is `earlier`
+ * is not the execution's that is shown: an earlier execution kept it, and it still holds for the workflow as it is.
+ */
+export type OperatorResult = (
+  { kind: "table"; totalRows: number; revision: number } | { kind: "visualization"; html: string; revision: number }
+) & { earlier?: EarlierExecution };
+
+/** What is said of a result that is an earlier execution's, with when that one ended, where it is known. */
+export function earlierWords({ earlier }: Pick<OperatorResult, "earlier">): string | undefined {
+  if (!earlier) return undefined;
+  return earlier.endedAt === undefined
+    ? "From an earlier execution"
+    : `From an earlier execution · ended ${formatTime(earlier.endedAt)}`;
+}
 
 /** Why an execution failed or did not start. */
 export interface ExecutionError {

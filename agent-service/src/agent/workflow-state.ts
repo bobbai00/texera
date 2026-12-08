@@ -88,8 +88,12 @@ export class WorkflowState {
     return `${operatorType}-operator-${++this.operatorIdCounter}`;
   }
 
+  /** An id for a new link, which no link of the workflow has: one that was read may have ids made this way before. */
   generateLinkId(): string {
-    return `link-${++this.linkIdCounter}`;
+    let linkId: string;
+    do linkId = `link-${++this.linkIdCounter}`;
+    while (this.links.has(linkId));
+    return linkId;
   }
 
   addOperator(operator: OperatorPredicate, position?: Point): void {

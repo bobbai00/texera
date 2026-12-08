@@ -1169,14 +1169,23 @@ class ExecutionClosingJobSpec
 
   private val atWork: Short = WorkflowExecutionStatus.Running
 
-  it should "count the rows of each result the execution keeps whose operator completed, as it closes it with its log's ending" in {
+  it should "count the rows of each result an execution that completed keeps, as it closes it with its log's ending, whatever its statistics say" in {
     val fixture = new Fixture()
+    // As its unit recorded it: the run's end was logged before the search's last statistics,
+    // which were not stored, so they show the search at work still.
     val execution = running()
     val result = withKeptResult(execution, rows = 200)
-    // As its unit recorded them: the search was at work, and then completed.
     withStatistics(execution, "scan" -> atWork, "search" -> atWork)
-    withStatistics(execution, "scan" -> completed, "search" -> completed)
+    withStatistics(execution, "scan" -> completed)
     append(execution, "COMPLETED", 9000L)
+    // No statistics at all.
+    val unrecorded = running()
+    withKeptResult(unrecorded, rows = 7)
+    append(unrecorded, "COMPLETED", 9000L)
+    // The search's table is not there.
+    val tableless = running()
+    withStatistics(tableless, "scan" -> completed, "search" -> completed)
+    append(tableless, "COMPLETED", 9000L)
     KeptResults.of(execution.eid).map(_.rowCount) shouldBe Seq(None)
 
     fixture.tick()
@@ -1185,9 +1194,12 @@ class ExecutionClosingJobSpec
     val Seq(kept) = KeptResults.of(execution.eid)
     kept shouldBe KeptResult(execution.eid, kept.port, result, Some(200L))
     kept.port.opId.logicalOpId shouldBe OperatorIdentity("search")
+    KeptResults.of(unrecorded.eid).map(_.rowCount) shouldBe Seq(Some(7L))
+    closingOf(tableless).map(_.outcome) shouldBe Some(completed)
+    KeptResults.of(tableless.eid).map(_.rowCount) shouldBe Seq(None)
   }
 
-  it should "count the result of an operator that completed in an execution that failed, and of no operator that did not" in {
+  it should "count the result of an operator that completed in an execution that failed, as its statistics say, and of no operator that did not" in {
     val fixture = new Fixture()
     // The search completed, and the execution failed after it.
     val failedLater = running()
@@ -1199,23 +1211,18 @@ class ExecutionClosingJobSpec
     withKeptResult(failedWithin, rows = 7)
     withStatistics(failedWithin, "scan" -> completed, "search" -> atWork)
     append(failedWithin, "FAILED", 9000L, errors = Seq(error("boom")))
-    // The statistics say the search completed, and its table is not there.
-    val tableless = running()
-    withStatistics(tableless, "scan" -> completed, "search" -> completed)
-    append(tableless, "COMPLETED", 9000L)
-    // No statistics at all.
+    // No statistics at all: nothing says the search completed.
     val unrecorded = running()
     withKeptResult(unrecorded, rows = 7)
-    append(unrecorded, "COMPLETED", 9000L)
+    append(unrecorded, "FAILED", 9000L, errors = Seq(error("boom")))
 
     fixture.tick()
 
-    Seq(failedLater, failedWithin, tableless, unrecorded).foreach { execution =>
-      closingOf(execution) should not be empty
+    Seq(failedLater, failedWithin, unrecorded).foreach { execution =>
+      closingOf(execution).map(_.outcome) shouldBe Some(failed)
     }
     KeptResults.of(failedLater.eid).map(_.rowCount) shouldBe Seq(Some(7L))
     KeptResults.of(failedWithin.eid).map(_.rowCount) shouldBe Seq(None)
-    KeptResults.of(tableless.eid).map(_.rowCount) shouldBe Seq(None)
     KeptResults.of(unrecorded.eid).map(_.rowCount) shouldBe Seq(None)
   }
 
@@ -1244,13 +1251,14 @@ class ExecutionClosingJobSpec
 
   it should "close an execution whose results cannot be counted, which is logged: none of them is reused" in {
     val fixture = new Fixture(completed = _ => throw new Outage)
+    // One that failed, whose statistics say which of its results are whole, and cannot be read.
     val execution = running()
     withKeptResult(execution, rows = 3)
-    append(execution, "COMPLETED", 9000L)
+    append(execution, "FAILED", 9000L, errors = Seq(error("boom")))
 
     val lines = logged { fixture.tick() }
 
-    closingOf(execution).map(_.outcome) shouldBe Some(completed)
+    closingOf(execution).map(_.outcome) shouldBe Some(failed)
     KeptResults.of(execution.eid).map(_.rowCount) shouldBe Seq(None)
     lines.collect { case (Level.WARN, line) => line } shouldBe Seq(
       s"The results execution ${execution.eid} keeps could not be counted, so no later " +
@@ -1387,15 +1395,16 @@ class ExecutionClosingJobSpec
     val unit = freshUnit()
     val first = running(unit)
     val result = withKeptResult(first, rows = 200)
+    // The next execution is created while the first is at work, so it reuses nothing of it, and
+    // its unit executes it.
+    val second = running(unit)
+    val secondResult = withKeptResult(second, rows = 20)
     append(first, "COMPLETED", 9000L)
     fixture.tick()
     row(first).getStoredBytes.longValue() shouldBe
       Seq(first.logUri, result).map(ExecutionTables.storedBytes).sum
 
-    // The next execution is created, and its unit executes it: the first keeps its result.
-    val second = running(unit)
-    val secondResult = withKeptResult(second, rows = 20)
-    fixture.tick()
+    // The first keeps its result while the next one is open.
     ExecutionTables.exists(result) shouldBe true
     KeptResults.of(first.eid).map(_.uri) shouldBe Seq(result)
 

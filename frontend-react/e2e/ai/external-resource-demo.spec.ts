@@ -140,9 +140,8 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     await expect(page).toHaveURL(/[?&]chat=\d+/, { timeout: 60_000 });
     chatId = Number(new URL(page.url()).searchParams.get("chat"));
 
-    // The agent adds the repository, whose card shows in the chat, starts the workflow, and the page moves to it, the
-    // chat with it on the right of the canvas.
-    await expect(chat.card("External resource", repository)).toBeVisible({ timeout: 600_000 });
+    // The agent adds the repository, starts the workflow, and the page moves to it, the chat with it on the right of the
+    // canvas. Its answer gives the repository as a card, which links to the repository's page.
     await expect(page).toHaveURL(/\/workflows\/\d+\?chat=/, { timeout: 600_000 });
     await expect(editor.canvas).toBeVisible({ timeout: 20_000 });
     workflow = await asBob.workflow(Number(/workflows\/(\d+)/.exec(page.url())![1]));
@@ -151,6 +150,7 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     const added = (await asBob.externalResources()).find(each => each.name === repository && !hadBefore.has(each.rid));
     const utils = added ?? (await asBob.externalResources()).find(each => each.name === repository);
     expect(utils).toBeDefined();
+    await expect(chat.card("External resource", repository)).toBeVisible();
     await expect(chat.card("External resource", repository).getByRole("link", { name: repository })).toHaveAttribute(
       "href",
       new RegExp(`/external-resources/${utils!.rid}$`)

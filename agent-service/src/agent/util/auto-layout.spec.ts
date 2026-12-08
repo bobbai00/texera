@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { autoLayoutWorkflow, placeOperator } from "./auto-layout";
+import { autoLayoutWorkflow, placeOperators } from "./auto-layout";
 import { WorkflowState } from "../workflow-state";
 import type { CommentBox, OperatorPredicate, OperatorLink } from "../../types/workflow";
 
@@ -231,7 +231,7 @@ describe("autoLayoutWorkflow", () => {
   });
 });
 
-describe("placeOperator", () => {
+describe("placeOperators", () => {
   /** A workflow whose operators are where people put them. */
   function arranged(places: Record<string, { x: number; y: number }>, links: [string, string][] = []) {
     const state = new WorkflowState();
@@ -248,7 +248,7 @@ describe("placeOperator", () => {
     const state = arranged({});
     state.addOperator(makeOperator("op1"));
 
-    placeOperator(state, "op1");
+    placeOperators(state, ["op1"]);
 
     expect(state.getOperatorPosition("op1")).toEqual({ x: 80, y: 80 });
   });
@@ -258,7 +258,7 @@ describe("placeOperator", () => {
     state.addOperator(makeOperator("filter"));
     state.addLink(makeLink("l", "scan", "filter"));
 
-    placeOperator(state, "filter");
+    placeOperators(state, ["filter"]);
 
     expect(placesOf(state)).toEqual({
       scan: { x: 100, y: 240 },
@@ -273,7 +273,7 @@ describe("placeOperator", () => {
     state.addLink(makeLink("l1", "model", "apply"));
     state.addLink(makeLink("l2", "data", "apply"));
 
-    placeOperator(state, "apply");
+    placeOperators(state, ["apply"]);
 
     expect(state.getOperatorPosition("apply")).toEqual({ x: 720, y: 256 });
   });
@@ -283,16 +283,33 @@ describe("placeOperator", () => {
     state.addOperator(makeOperator("second"));
     state.addLink(makeLink("l", "scan", "second"));
 
-    placeOperator(state, "second");
+    placeOperators(state, ["second"]);
 
     expect(state.getOperatorPosition("second")).toEqual({ x: 400, y: 256 });
+  });
+
+  test("puts a batch one after another, each to the right of the one it reads from, as if added one at a time", () => {
+    const state = arranged({ other: { x: 80, y: 80 } });
+    for (const id of ["scan", "filter", "chart"]) state.addOperator(makeOperator(id));
+    state.addLink(makeLink("l1", "scan", "filter"));
+    state.addLink(makeLink("l2", "filter", "chart"));
+
+    placeOperators(state, ["scan", "filter", "chart"]);
+
+    // Where an operator of the batch was put by default until its turn decides nothing for the ones before it.
+    expect(placesOf(state)).toEqual({
+      other: { x: 80, y: 80 },
+      scan: { x: 80, y: 256 },
+      filter: { x: 400, y: 256 },
+      chart: { x: 720, y: 256 },
+    });
   });
 
   test("puts an operator that reads from none under the others that read from none", () => {
     const state = arranged({ scan: { x: 80, y: 80 }, filter: { x: 400, y: 80 } }, [["scan", "filter"]]);
     state.addOperator(makeOperator("model"));
 
-    placeOperator(state, "model");
+    placeOperators(state, ["model"]);
 
     expect(state.getOperatorPosition("model")).toEqual({ x: 80, y: 256 });
   });

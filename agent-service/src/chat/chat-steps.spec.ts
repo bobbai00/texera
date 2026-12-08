@@ -62,8 +62,8 @@ describe("a chat's steps, from its messages as they are kept", () => {
       message: {
         role: "assistant",
         content: [
-          call("c2", "delete_operator"),
-          call("c3", "execute_operator"),
+          call("c2", "edit_workflow"),
+          call("c3", "execute_workflow"),
           call("q1", "ask_user", { question: "Which?" }),
         ],
       },
@@ -75,8 +75,11 @@ describe("a chat's steps, from its messages as they are kept", () => {
       message: {
         role: "tool",
         content: [
-          result("c2", "delete_operator", { type: "text", value: "[ERROR] Operator ghost not found" }),
-          result("c3", "execute_operator", { type: "error-text", value: "the unit is away" }),
+          result("c2", "edit_workflow", {
+            type: "text",
+            value: "[ERROR] The batch is empty: give operators to write, operators to delete, or both.",
+          }),
+          result("c3", "execute_workflow", { type: "error-text", value: "the unit is away" }),
         ],
       },
       sentAt: 30,
@@ -128,13 +131,17 @@ describe("a chat's steps, from its messages as they are kept", () => {
         timestamp: 30,
         isEnd: true,
         toolCalls: [
-          { toolName: "delete_operator", toolCallId: "c2", input: {} },
-          { toolName: "execute_operator", toolCallId: "c3", input: {} },
+          { toolName: "edit_workflow", toolCallId: "c2", input: {} },
+          { toolName: "execute_workflow", toolCallId: "c3", input: {} },
           { toolName: "ask_user", toolCallId: "q1", input: { question: "Which?" } },
         ],
         // A tool's own refusal and a call that failed are errors; what only the model reads is no result here.
         toolResults: [
-          { toolCallId: "c2", output: "[ERROR] Operator ghost not found", isError: true },
+          {
+            toolCallId: "c2",
+            output: "[ERROR] The batch is empty: give operators to write, operators to delete, or both.",
+            isError: true,
+          },
           { toolCallId: "c3", output: "the unit is away", isError: true },
         ],
       },

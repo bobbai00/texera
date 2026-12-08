@@ -75,6 +75,31 @@ export function logicalPlan(content: WorkflowContent, targetOperatorId?: string)
   };
 }
 
+/**
+ * The part of a plan that can be executed as it is: without each operator that cannot be, which `problems` names,
+ * and without every operator that depends on one, which cannot be either.
+ */
+export function executablePart(plan: LogicalPlan, problems: Record<string, unknown>): LogicalPlan {
+  const out = new Set(plan.operators.map(operator => operator.operatorID as string).filter(id => id in problems));
+  let grew = out.size > 0;
+  while (grew) {
+    grew = false;
+    for (const { fromOpId, toOpId } of plan.links) {
+      if (out.has(fromOpId) && !out.has(toOpId)) {
+        out.add(toOpId);
+        grew = true;
+      }
+    }
+  }
+  if (out.size === 0) return plan;
+  return {
+    operators: plan.operators.filter(operator => !out.has(operator.operatorID as string)),
+    links: plan.links.filter(link => !out.has(link.fromOpId) && !out.has(link.toOpId)),
+    opsToViewResult: plan.opsToViewResult.filter(id => !out.has(id)),
+    opsToReuseResult: plan.opsToReuseResult.filter(id => !out.has(id)),
+  };
+}
+
 function withBothEnds(links: Link[], operators: Operator[]): Link[] {
   const ids = new Set(operators.map(operator => operator.operatorID));
   return links.filter(link => ids.has(link.source.operatorID) && ids.has(link.target.operatorID));

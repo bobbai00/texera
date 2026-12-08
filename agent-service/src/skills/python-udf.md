@@ -93,4 +93,4 @@ class ProcessTableOperator(UDFTableOperator):
 - Do not cast types.
 - One UDF does one task. Split work that has several steps into several operators, so that each result can be looked at.
 - The columns the code adds are declared in the operator's properties, each with its name and type, as the schema of the operator type says. Whether the input's columns are kept is a property too.
-- When the code fails, the execution's error has the Python traceback. Read its last lines, then change the code with `modify_operator`.
+- When the code fails, the execution's error has the Python traceback. Read its last lines, then change the code with `edit_workflow`.

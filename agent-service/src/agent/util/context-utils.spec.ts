@@ -22,8 +22,8 @@ import { endedWith, messageFrom, picked, unexecutedToolCallsMessage } from "./co
 
 describe("unexecutedToolCallsMessage", () => {
   const calls = [
-    { toolCallId: "c1", toolName: "delete_operator" },
-    { toolCallId: "c2", toolName: "execute_operator" },
+    { toolCallId: "c1", toolName: "edit_workflow" },
+    { toolCallId: "c2", toolName: "execute_workflow" },
   ];
 
   test("gives a failed result to each call that has none, and says why", () => {
@@ -33,7 +33,7 @@ describe("unexecutedToolCallsMessage", () => {
         {
           type: "tool-result",
           toolCallId: "c2",
-          toolName: "execute_operator",
+          toolName: "execute_workflow",
           output: {
             type: "error-text",
             value: 'This call was not executed: the response that made it ended with finish reason "length".',
@@ -63,7 +63,7 @@ describe("unexecutedToolCallsMessage", () => {
         {
           type: "tool-result",
           toolCallId: "c1",
-          toolName: "delete_operator",
+          toolName: "edit_workflow",
           output: {
             type: "error-text",
             value: 'This call was not executed: the response that made it ended with finish reason "tool-calls".',

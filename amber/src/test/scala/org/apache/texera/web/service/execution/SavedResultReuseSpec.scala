@@ -51,6 +51,7 @@ import org.apache.texera.amber.engine.architecture.scheduling.ResultReuse
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.loop.{LoopEndOpDesc, LoopStartOpDesc}
+import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
 import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
@@ -69,7 +70,11 @@ import org.apache.texera.dao.jooq.generated.enums.{
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
-import org.apache.texera.web.model.http.request.execution.CreateExecutionRequest
+import org.apache.texera.web.model.http.request.execution.{
+  CreateExecutionRequest,
+  SavedResultsRequest
+}
+import org.apache.texera.web.model.http.response.execution.SavedOperatorResult
 import org.apache.texera.web.service.WorkflowEmailNotifier
 import org.apache.texera.web.service.execution.ComputingUnitClient.Refused
 import org.apache.texera.web.service.execution.ExecutionClosing.Ending
@@ -98,6 +103,9 @@ import scala.util.Try
   * that completed, its results, its statistics and its log's ending, and the next create
   * closes that execution as it would any that ended, which counts its results.
   *
+  * The last cases ask the Dashboard service which of those results hold for a workflow as it
+  * is ([[SavedResultLookup]]): the same rule, from the side of an editor that shows them.
+  *
   * Each case has a workflow and a computing unit of its own.
   */
 class SavedResultReuseSpec
@@ -109,8 +117,10 @@ class SavedResultReuseSpec
   private val ownerUid = 9841
   private val readerUid = 9842
   private val firstCreatedEid = 984000
+  // A workflow and a unit are both resources, and share their ids: the units start past the
+  // last workflow a case takes.
   private val nextWid = new AtomicInteger(9850)
-  private val nextCuid = new AtomicInteger(9870)
+  private val nextCuid = new AtomicInteger(9900)
 
   private val catalogAccess = new RecordingCatalogAccess()
   private val handedOver = new RecordingComputingUnits()
@@ -458,6 +468,30 @@ class SavedResultReuseSpec
 
   private def tableGrantsOf(execution: CreatedExecution): Map[String, Seq[String]] =
     catalogAccess.management.tableGrantsOf(ExecutionCatalogAccess.userOf(execution.eid))
+
+  // --- lookups ---
+
+  /** The Dashboard service's lookup, compiling as [[creator]] does. */
+  private val lookup =
+    new SavedResultLookup(compiling = new FixtureCompilingService(), warehousesEnabled = false)
+
+  /** The saved results that hold for `plan` of `wid`, as `uid` is answered them. */
+  private def savedFor(
+      wid: Int,
+      plan: LogicalPlanPojo = searchPlan(),
+      uid: Int = ownerUid
+  ): Seq[SavedOperatorResult] =
+    lookup.find(
+      SavedResultsRequest(wid, TestUtils.sentPlan(plan), None),
+      user(uid),
+      FixtureCompilingService.authorizationOf(uid)
+    )
+
+  /** The status and the message a lookup is refused with. */
+  private def refusalOf(lookedUp: => Any): (Int, String) = {
+    val refused = intercept[WebApplicationException](lookedUp)
+    (refused.getResponse.getStatus, refused.getMessage)
+  }
 
   // --- an unchanged workflow ---
 
@@ -914,5 +948,154 @@ class SavedResultReuseSpec
     KeptResults.of(first.eid) shouldBe Seq(saved.copy(rowCount = Some(5L)))
     ExecutionTables.exists(saved.uri) shouldBe true
     readBy(created(wid, cuid)).keySet shouldBe Set(searchPort)
+  }
+
+  // --- the saved results that hold for a workflow as it is ---
+
+  "A lookup" should "answer the result an operator of the workflow has saved, with the execution that keeps it and when the one that computed it ended" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val first = created(wid, cuid)
+    ran(wid, first, rows = 5)
+    // The first is not closed yet: its result is not counted, and nothing is saved.
+    savedFor(wid) shouldBe empty
+
+    val second = created(wid, cuid)
+
+    val ended = closingOf(first).map(_.endedAtMs)
+    ended should not be empty
+    // The second keeps the result the first computed: it is read as the second's, and it is
+    // as old as the first.
+    val saved = SavedOperatorResult("search", 0, second.eid, ended, "SET_SNAPSHOT", 5L)
+    savedFor(wid) shouldBe Seq(saved)
+    // The lookup made no execution and closed none: the second is still the newest, and open.
+    closingOf(second) shouldBe empty
+    KeptResults.of(second.eid).map(_.writer) shouldBe Seq(first.eid)
+    savedFor(wid) shouldBe Seq(saved)
+  }
+
+  it should "leave out an operator that changed and each one downstream of it, and keep what is upstream" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    val plan = limitedPlan(viewed = List("search"))
+    val first = created(wid, cuid, plan)
+    ran(wid, first, rows = 4, completed = Seq("scan", "search", "limit"))
+    // The search alone, executed after it: it keeps the search's result, and not the limit's.
+    val second = created(wid, cuid)
+    val ended = closingOf(first).map(_.endedAtMs)
+    KeptResults.of(second.eid).map(_.port) shouldBe Seq(searchPort)
+
+    // Each operator has the result it saved last: the limit's is the first's to this day.
+    savedFor(wid, plan) shouldBe Seq(
+      SavedOperatorResult("limit", 0, first.eid, ended, "SET_SNAPSHOT", 4L),
+      SavedOperatorResult("search", 0, second.eid, ended, "SET_SNAPSHOT", 4L)
+    )
+    // Which results a workflow asks to keep is nothing of what holds for it.
+    savedFor(wid, limitedPlan()) shouldBe savedFor(wid, plan)
+
+    // Another limit: its result holds no more, and the search's, upstream of it, does.
+    val changed = limitedPlan()
+    changed.operators.foreach {
+      case limit: LimitOpDesc => limit.limit = 3
+      case _                  =>
+    }
+    savedFor(wid, changed).map(_.operatorId) shouldBe Seq("search")
+    // Another search: neither holds.
+    savedFor(wid, searchPlan(keyword = "Europe")) shouldBe empty
+  }
+
+  it should "answer a user nothing of what another user of the workflow saved" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    ran(wid, created(wid, cuid), rows = 5)
+    created(wid, cuid)
+    savedFor(wid).map(_.operatorId) shouldBe Seq("search")
+
+    // The reader may read the workflow, and would compute its results anew.
+    savedFor(wid, uid = readerUid) shouldBe empty
+  }
+
+  it should "answer nothing for a workflow with a loop, whose results no execution reuses" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    ran(
+      wid,
+      created(wid, cuid, loopPlan()),
+      rows = 2,
+      completed = Seq("lines", "start", "limit", "end")
+    )
+    created(wid, cuid, loopPlan())
+
+    savedFor(wid, loopPlan()) shouldBe empty
+  }
+
+  it should "answer for the part of a workflow that compiles, leaving out an operator that does not and each one downstream of it" in {
+    val (wid, cuid) = (freshWorkflow(), freshUnit())
+    ran(wid, created(wid, cuid), rows = 5)
+    created(wid, cuid)
+    // A scan with no file chosen, and a search of what it would read: neither compiles.
+    val unfinished = Seq(
+      named(new CSVScanSourceOpDesc(), "unfinished"),
+      named(TestOperators.keywordSearchOpDesc("Region", "Asia"), "after")
+    )
+    val compiling = new FixtureCompilingService()
+    val lookup = new SavedResultLookup(compiling, warehousesEnabled = false)
+    def savedOf(plan: LogicalPlanPojo): Seq[String] =
+      lookup
+        .find(
+          SavedResultsRequest(wid, TestUtils.sentPlan(plan), None),
+          user(ownerUid),
+          FixtureCompilingService.authorizationOf(ownerUid)
+        )
+        .map(_.operatorId)
+
+    // Beside the search that saved its result: that one still holds.
+    val both = searchPlan()
+    savedOf(
+      both.copy(
+        operators = both.operators ++ unfinished,
+        links = both.links :+ link("unfinished", "after"),
+        opsToViewResult = List("after")
+      )
+    ) shouldBe Seq("search")
+    // The plan was made of the scan and the search alone, once the two were found not to compile.
+    compiling.plansAsked.map {
+      case (asked, _) =>
+        val plan = asked.logicalPlan
+        (
+          plan.get("operators").elements().asScala.map(_.get("operatorID").asText()).toList,
+          plan.get("links").size(),
+          plan.get("opsToViewResult").size()
+        )
+    } shouldBe Seq(
+      (List("scan", "search", "unfinished", "after"), 2, 1),
+      (List("scan", "search"), 1, 0)
+    )
+    // Alone, nothing of the workflow compiles, and nothing holds for it.
+    savedOf(chain(unfinished)) shouldBe empty
+  }
+
+  it should "refuse a user who may not read the workflow, a request without a plan, and a workflow the compiler cannot read" in {
+    val wid = freshWorkflow()
+    val strangerUid = 9843
+
+    refusalOf(savedFor(wid, uid = strangerUid)) shouldBe
+      ((403, s"You do not have access to workflow $wid."))
+    refusalOf(
+      lookup.find(
+        SavedResultsRequest(wid, null, None),
+        user(ownerUid),
+        FixtureCompilingService.authorizationOf(ownerUid)
+      )
+    ) shouldBe ((400, "The request has no logical plan."))
+    refusalOf(
+      lookup.find(
+        SavedResultsRequest(0, TestUtils.sentPlan(searchPlan()), None),
+        user(ownerUid),
+        FixtureCompilingService.authorizationOf(ownerUid)
+      )
+    ) shouldBe ((400, "The request names no workflow."))
+    // The search twice: no plan is made of a workflow that is no graph of operators.
+    val twice = searchPlan()
+    refusalOf(
+      savedFor(wid, twice.copy(operators = twice.operators :+ twice.operators.last))
+    ) shouldBe
+      ((400, "Operator search is in the workflow twice."))
   }
 }

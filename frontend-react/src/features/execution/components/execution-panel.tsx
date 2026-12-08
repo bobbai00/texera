@@ -30,6 +30,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   activeStates,
+  earlierWords,
   type ExecutionClient,
   type ExecutionSnapshot,
   type OperatorResult,
@@ -47,6 +48,10 @@ export interface ResultChoice {
 export interface ExecutionPanelProps {
   /** The connection the results are asked through. */
   client: ExecutionClient | undefined;
+  /**
+   * The execution shown. Among its results may be ones an earlier execution kept, which still hold for the workflow
+   * as it is: each says which execution it is read from, and the panel says of it that it is an earlier one's.
+   */
   snapshot: ExecutionSnapshot;
   /**
    * The last execution the user started, as it is recorded, when the snapshot is of that one, because no unit shows
@@ -83,10 +88,6 @@ export function ExecutionPanel({
   onChoose,
 }: ExecutionPanelProps) {
   const { state, results, errors, console: printed } = snapshot;
-  // A recorded execution's pages come from the result service, and those of one on a unit from the unit.
-  const readPage: PageReader | undefined = recorded
-    ? (id, pageIndex) => keptResultPage(recorded.id, id, pageIndex, pageSize)
-    : client && ((id, pageIndex) => client.page(id, pageIndex, pageSize));
   const panel = useFloatingPanel({ id: "workflow-execution", dock: "bottom", size: { width: 720, height: 300 } });
   const active = activeStates.has(state);
   const { setMinimized } = panel;
@@ -112,6 +113,14 @@ export function ExecutionPanel({
   const withResult = Object.keys(results);
   // The operator whose result was chosen, or the one selected on the canvas, or else the first with a result.
   const shown = [chosen?.operatorId, operatorId].find(id => id !== undefined && id in results) ?? withResult.at(0);
+  // The execution the result shown is read from, where that is not the one shown: an earlier one, which keeps it.
+  const earlier = shown === undefined ? undefined : results[shown].earlier;
+  const kept = earlier?.executionId ?? recorded?.id;
+  // A result an execution keeps is read from the result service, and one of an execution on a unit from the unit.
+  const readPage: PageReader | undefined =
+    kept !== undefined
+      ? (id, pageIndex) => keptResultPage(kept, id, pageIndex, pageSize)
+      : client && ((id, pageIndex) => client.page(id, pageIndex, pageSize));
   const lines = Object.entries(printed).flatMap(([id, messages]) => messages.map(message => ({ id, ...message })));
   const name = (id: string) => operatorNames[id] ?? id;
 
@@ -133,11 +142,16 @@ export function ExecutionPanel({
             <TabsTrigger value="console">Console{lines.length > 0 && ` (${lines.length})`}</TabsTrigger>
             <TabsTrigger value="errors">Errors{errors.length > 0 && ` (${errors.length})`}</TabsTrigger>
           </TabsList>
-          {recorded && (
-            // Which execution this is, since no unit shows it.
-            <p className="min-w-0 truncate text-xs text-muted-foreground">
-              Your last execution · ended {formatTime(recorded.endedAt)}
-            </p>
+          {earlier ? (
+            // The result shown is not this execution's: an earlier one kept it, and it still holds.
+            <p className="min-w-0 truncate text-xs text-muted-foreground">{earlierWords({ earlier })}</p>
+          ) : (
+            recorded && (
+              // Which execution this is, since no unit shows it.
+              <p className="min-w-0 truncate text-xs text-muted-foreground">
+                Your last execution · ended {formatTime(recorded.endedAt)}
+              </p>
+            )
           )}
           {shown && (
             <Select
@@ -156,6 +170,7 @@ export function ExecutionPanel({
                     key={id}
                     value={id}>
                     {name(id)}
+                    {results[id].earlier && <span className="text-muted-foreground"> · earlier</span>}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -167,13 +182,13 @@ export function ExecutionPanel({
           className="min-h-0 overflow-auto">
           {shown && readPage ? (
             <OperatorResultView
-              // Another operator's result, a newer one of the same operator, or the same operator's in a recorded
-              // execution in place of the unit's, starts on its first page.
-              key={`${recorded ? recorded.id : "unit"}/${shown}/${results[shown].revision}`}
+              // Another operator's result, a newer one of the same operator, or the same operator's as an execution
+              // keeps it in place of the unit's, starts on its first page.
+              key={`${kept ?? "unit"}/${shown}/${results[shown].revision}`}
               readPage={readPage}
-              // A recorded execution's pages are tried again as any call to a service is, and a unit's are not.
-              retried={recorded !== undefined}
-              executionId={recorded ? recorded.id : snapshot.executionId}
+              // The pages an execution keeps are tried again as any call to a service is, and a unit's are not.
+              retried={kept !== undefined}
+              executionId={kept ?? snapshot.executionId}
               operatorId={shown}
               result={results[shown]}
             />
@@ -219,8 +234,8 @@ export function ExecutionPanel({
 }
 
 /**
- * Why there is no result to show. A recorded execution keeps its results for a time, and until its unit executes the
- * workflow again: after that it keeps none.
+ * Why there is no result to show. A recorded execution keeps a result for a time, and until a later execution keeps
+ * one of the same operator: after that it keeps none.
  */
 function noResult(state: ExecutionSnapshot["state"], recorded: RecordedExecution | undefined): string {
   if (recorded) return recorded.kept === "unreadable" ? "Its results could not be read" : "None of its results is kept";

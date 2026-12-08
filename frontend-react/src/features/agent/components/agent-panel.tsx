@@ -25,6 +25,7 @@ import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { OperatorReference, ResourceReference } from "../protocol";
+import type { ReplayPoint } from "../replay";
 import { useAgentChat } from "../use-agent-chat";
 import { ChatBody } from "./chat-body";
 import { ModelChoice } from "./model-choice";
@@ -60,6 +61,10 @@ export interface AgentPanelProps {
   onAbout?: (about: OperatorReference | undefined) => void;
   /** Selects an operator of the workflow on the canvas, as one a message is about, by its id. */
   onShowOperator?: (operatorId: string) => void;
+  /**
+   * Told where a replay of the chat stands, and that it is over, for the page to show the workflow as it was there.
+   */
+  onReplay?: (point: ReplayPoint | undefined) => void;
 }
 
 /**
@@ -68,7 +73,8 @@ export interface AgentPanelProps {
  * A chat is its starter's own until they share it, from here or from the list of chats: the people it is shared with
  * read it, or write in it too, and the agent answers each message in the name of whoever wrote it. The panel opens
  * the chat about the workflow that was written in last, of those the user may read. It is maximized over the canvas,
- * to read the chat at length, and restored beside it.
+ * to read the chat at length, and restored beside it. An answer that is over is replayed from the chat, step by step,
+ * and the page is told each step, to show the workflow as it was then.
  */
 export function AgentPanel({
   workflowId,
@@ -80,6 +86,7 @@ export function AgentPanel({
   about,
   onAbout,
   onShowOperator,
+  onReplay,
 }: AgentPanelProps) {
   const panel = useFloatingPanel({
     id: "workflow-agent",
@@ -140,6 +147,7 @@ export function AgentPanel({
           attach={attach}
           about={about}
           onAbout={onAbout}
+          onReplay={onReplay}
           size={panel.maximized ? "page" : "panel"}
           // Only an operator of this workflow is on this canvas, which a maximized chat covers: it is restored first,
           // for the operator to be seen.

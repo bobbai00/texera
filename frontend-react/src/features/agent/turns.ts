@@ -19,15 +19,18 @@
 
 // A chat as it is read: turn by turn, each a person's message with the agent's answer to it. An answer is told as
 // steps, each with what the agent said and the tools it called; here they become what the chat draws: what the agent
-// did, in a line each, the datasets and models it found and the external resources it added, as cards, the question
-// it asked, with its choices, and its answer in words.
+// did, in a line each that opens to what the tool was given and what it answered, the question it asked, with its
+// choices, and its answer in words. What a tool found is never drawn by itself: a resource is drawn as a card where the
+// answer links to it, from what the chat's tools said of it (resourcesOf, answerParts).
 
 import {
   addExternalTool,
   askTool,
   type ChatStep,
-  keepTool,
-  listTool,
+  editTool,
+  executeTool,
+  linkedResource,
+  resourceLink,
   type ResourceReference,
   type ToolCall,
   type ToolResult,
@@ -44,10 +47,21 @@ export interface Activity {
   state: "running" | "done" | "failed";
   /** What the tool said when it failed. */
   problem?: string;
+  /** What the tool was given, as the agent wrote it: what the line opens to, above what it answered. */
+  given?: string;
+  /** What the tool answered, in the words the agent read: what the line opens to. None while it is under way. */
+  answered?: string;
+  /** The step of the chat it was done in, by its id: where a replay of the chat stops for it. */
+  step: string;
+  /** The version of the chat's workflow that it saved, by its number there, if it changed the workflow. */
+  version?: number;
+  /** The execution it started, by its id, if it executed the workflow. */
+  execution?: number;
 }
 
 /** An external resource the agent added, as its card says it, with the page it links to by its id. */
 export interface AddedResource {
+  kind: "external-resource";
   id: number;
   name: string;
   description?: string;
@@ -70,10 +84,6 @@ export interface Turn {
   message?: ChatStep;
   /** What the agent did, first to last. */
   activities: Activity[];
-  /** The datasets and models to show as cards: those the agent found and names in its answer, or all it found. */
-  cards: ResourceReference[];
-  /** The external resources the agent added, each once, as cards that open their pages. */
-  added: AddedResource[];
   /** The question the answer ends on, if it ends on one. */
   question?: Question;
   /** What the agent said along the way, before its last step. */
@@ -84,23 +94,23 @@ export interface Turn {
   done: boolean;
 }
 
-/** The most cards one answer shows: a search may find every dataset there is. */
-const mostCards = 12;
-/** The tools whose results the chat shows as cards: what a search found, and a dataset that was kept. */
-const cardTools = new Set([listTool, keepTool]);
-
-/** The turns of a chat, first to last. */
-export function turnsOf(steps: ChatStep[]): Turn[] {
+/**
+ * The turns of a chat, first to last.
+ *
+ * @param still whether nothing is under way in the chat, as in a replay of it: what no tool answered then did not go
+ *   through, and is not waited for
+ */
+export function turnsOf(steps: ChatStep[], still = false): Turn[] {
   const byMessage = new Map<string, ChatStep[]>();
   for (const step of steps) {
     const of = byMessage.get(step.messageId);
     if (of) of.push(step);
     else byMessage.set(step.messageId, [step]);
   }
-  return [...byMessage].map(([id, of]) => turnOf(id, of));
+  return [...byMessage].map(([id, of]) => turnOf(id, of, still));
 }
 
-function turnOf(id: string, steps: ChatStep[]): Turn {
+function turnOf(id: string, steps: ChatStep[], still: boolean): Turn {
   const message = steps.find(step => step.role === "user");
   const answering = steps.filter(step => step.role === "agent");
   const last = answering.at(-1);
@@ -109,6 +119,7 @@ function turnOf(id: string, steps: ChatStep[]): Turn {
     (step.toolCalls ?? []).map(call => ({
       call,
       result: step.toolResults?.find(result => result.toolCallId === call.toolCallId),
+      step: step.id,
     }))
   );
   const asked = calls.findLast(({ call }) => call.toolName === askTool);
@@ -120,9 +131,7 @@ function turnOf(id: string, steps: ChatStep[]): Turn {
     ...(message && { message }),
     activities: calls
       .filter(({ call }) => call.toolName !== askTool)
-      .map(({ call, result }) => activityOf(call, result, done)),
-    cards: cardsOf(calls, answer),
-    added: addedOf(calls),
+      .map(({ call, result, step }) => activityOf(call, result, step, done || still)),
     ...(asked && isQuestion(asked.call.input) && { question: asked.call.input }),
     thoughts: done && answer ? said.slice(0, -1) : said,
     answer,
@@ -144,32 +153,75 @@ function textOf(output: unknown): string {
   return typeof text === "string" ? text : "";
 }
 
-function cardsOf(calls: { call: ToolCall; result?: ToolResult }[], answer: string): ReferenceList {
-  const found = new Map<string, ResourceReference>();
-  for (const { call, result } of calls) {
-    if (!cardTools.has(call.toolName) || result?.isError) continue;
-    const { resources } = (result?.output ?? {}) as { resources?: ResourceReference[] };
-    for (const resource of Array.isArray(resources) ? resources : []) {
-      found.set(`${resource.kind}/${resource.id}`, resource);
+/** A resource a card can be drawn of: a dataset or a model a tool found, or an external resource the agent added. */
+export type LinkedResource = ResourceReference | AddedResource;
+
+/**
+ * What the chat's tools said of each resource, by its link (resourceLink): the last word on each, whichever answer it
+ * was said in, since an answer may link to what an earlier one found. A card is drawn from it where an answer links to
+ * the resource.
+ */
+export function resourcesOf(steps: ChatStep[]): Map<string, LinkedResource> {
+  const known = new Map<string, LinkedResource>();
+  for (const step of steps) {
+    for (const call of step.toolCalls ?? []) {
+      const result = step.toolResults?.find(each => each.toolCallId === call.toolCallId);
+      if (!result || result.isError) continue;
+      if (call.toolName === addExternalTool) {
+        const added = addedIn(result.output);
+        if (added) known.set(resourceLink(added.kind, added.id), added);
+        continue;
+      }
+      for (const resource of foundIn(result.output)) known.set(resourceLink(resource.kind, resource.id), resource);
     }
   }
-  const all = [...found.values()];
-  // The ones the answer names are the ones it is about; an answer that names none is about all it found.
-  const named = all.filter(resource => answer.includes(resource.name));
-  return (named.length > 0 ? named : all).slice(0, mostCards);
+  return known;
 }
 
-type ReferenceList = ResourceReference[];
+/** Whether a tool's result lists resources beside its words, as the agent's own tools that find or make them do. */
+function listsResources(output: unknown): output is { resources: unknown[] } {
+  return Array.isArray((output as { resources?: unknown } | null | undefined)?.resources);
+}
 
-/** The external resources the agent added in an answer, each once, in the order it added them. */
-function addedOf(calls: { call: ToolCall; result?: ToolResult }[]): AddedResource[] {
-  const added = new Map<number, AddedResource>();
-  for (const { call, result } of calls) {
-    if (call.toolName !== addExternalTool || !result || result.isError) continue;
-    const resource = addedIn(result.output);
-    if (resource && !added.has(resource.id)) added.set(resource.id, resource);
+/** The datasets and models a tool's result names, as the agent's own tools give them beside their words. */
+function foundIn(output: unknown): ResourceReference[] {
+  if (!listsResources(output)) return [];
+  return output.resources.filter((each): each is ResourceReference => {
+    const { kind, id, name } = (each ?? {}) as Partial<ResourceReference>;
+    return (kind === "dataset" || kind === "model") && Number.isInteger(id) && typeof name === "string";
+  });
+}
+
+/** A part of an answer: words, or the resources it links to on lines of their own, which are drawn as cards. */
+export type AnswerPart = { type: "words"; text: string } | { type: "cards"; links: string[] };
+
+/** A line that is one link and nothing more, as a list's item too: the link's words, and where it leads. */
+const linkAlone = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?\[[^\]]*\]\(([^()\s]+)\)\s*$/;
+const fence = /^\s*(```|~~~)/;
+
+/**
+ * An answer in parts, in the order it was written: its words, and the cards it asks for. A line that is a link to a
+ * resource the chat knows (`known`), and nothing more, is that resource's card, and lines of them one after another
+ * are one run of cards. Every other link stays among the words, as does a line of code that looks like one.
+ */
+export function answerParts(text: string, known: (link: string) => boolean): AnswerPart[] {
+  const parts: AnswerPart[] = [];
+  let fenced = false;
+  for (const line of text.split("\n")) {
+    if (fence.test(line)) fenced = !fenced;
+    const link = fenced ? undefined : linkAlone.exec(line)?.[1];
+    const last = parts.at(-1);
+    if (link !== undefined && linkedResource(link) && known(link)) {
+      if (last?.type === "cards") last.links.push(link);
+      else parts.push({ type: "cards", links: [link] });
+    } else if (line.trim() === "" && last?.type === "cards") {
+      // An empty line between two cards keeps them one run; before words, it is theirs to lose.
+    } else if (last?.type === "words") last.text += `\n${line}`;
+    else parts.push({ type: "words", text: line });
   }
-  return [...added.values()];
+  return parts.flatMap((part): AnswerPart[] =>
+    part.type === "cards" ? [{ ...part, links: [...new Set(part.links)] }] : part.text.trim() ? [part] : []
+  );
 }
 
 /**
@@ -187,6 +239,7 @@ function addedIn(output: unknown): AddedResource | undefined {
     return undefined;
   }
   return {
+    kind: "external-resource",
     id: rid as number,
     name,
     ...(typeof description === "string" && description && { description }),
@@ -213,40 +266,70 @@ const fileOf = (path: unknown) => (typeof path === "string" ? (path.split("/").f
 /** The names a tool was given, in a list: the operator types it asked about. */
 const namesOf = (value: unknown) => (Array.isArray(value) ? value.map(word).filter(Boolean).join(", ") : word(value));
 
-/** What each tool's call is called in the chat, and what it was done to. */
-const labels: Record<string, (input: Record<string, unknown>) => { label: string; detail?: string }> = {
-  list_resources: input => ({
-    label: `Looked for ${input.kind === "model" ? "models" : "datasets"}`,
-    ...(typeof input.query === "string" && input.query && { detail: input.query }),
-  }),
-  describe_resource: input => ({ label: `Read about the ${word(input.kind)}`, detail: word(input.name) }),
-  read_file: input => ({ label: "Read a file", detail: fileOf(input.path) }),
-  keep_as_dataset: input => ({ label: "Kept a dataset", detail: word(input.newName) }),
-  start_workflow: input => ({ label: "Started a workflow", detail: word(input.name) }),
-  get_workflow: () => ({ label: "Read the workflow" }),
-  list_operator_types: () => ({ label: "Looked up the operator types" }),
-  get_operator_schema: input => ({ label: "Read about operator types", detail: namesOf(input.operatorTypes) }),
-  add_operator: input => ({ label: "Added an operator", detail: summaryOf(input) }),
-  modify_operator: input => ({ label: "Changed an operator", detail: summaryOf(input) }),
-  delete_operator: input => ({ label: "Removed an operator", detail: word(input.operatorId) }),
-  execute_operator: input => ({ label: "Executed the workflow", detail: `up to ${word(input.operatorId)}` }),
-  get_operator_result: input => ({ label: "Read a result", detail: `of ${word(input.operatorId)}` }),
-  list_computing_units: () => ({ label: "Looked for computing units" }),
-  use_computing_unit: () => ({ label: "Chose a computing unit" }),
-  create_computing_unit: input => ({ label: "Made a computing unit", detail: word(input.name) }),
-  // How to do a kind of task, which the agent reads before it does one.
-  load_skill: input => ({ label: "Read how to do it", detail: word(input.name) }),
-  // A repository on GitHub, which the agent adds at the commit it is at, and reads the code of.
-  add_external_resource: input => ({ label: "Added an external resource", detail: word(input.url) }),
-  list_external_resource_files: input => ({
-    label: "Listed the files of an external resource",
-    ...(word(input.prefix) && { detail: word(input.prefix) }),
-  }),
-  read_external_resource_file: input => ({ label: "Read a file of an external resource", detail: fileOf(input.path) }),
-  // What the agent looks up outside Texera, on a server the deployment gives it.
-  search_pubmed: input => ({ label: "Searched PubMed", detail: word(input.query) }),
-  get_publication_details: input => ({ label: "Read a publication", detail: word(input.pmid) }),
-};
+/** The operators a batch writes, as the agent names each: what it is for, or else its type. */
+const writtenOf = (operators: unknown) =>
+  (Array.isArray(operators) ? operators : []).map(each => summaryOf((each ?? {}) as Record<string, unknown>));
+
+/** So many of something, in words: "1 operator", "4 operators". */
+const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+
+/**
+ * What each tool's call is called in the chat, and what it was done to, from what the tool was given and, once it
+ * answered, what it found.
+ */
+const labels: Record<string, (input: Record<string, unknown>, output: unknown) => { label: string; detail?: string }> =
+  {
+    // A search is one line, with how many it found: what it found is the agent's to recommend from, in its answer.
+    list_resources: (input, output) => {
+      const asked = typeof input.query === "string" ? input.query.trim() : "";
+      const found = listsResources(output) ? `${foundIn(output).length} found` : undefined;
+      const detail = [asked, found].filter(Boolean).join(" · ");
+      return { label: `Looked for ${input.kind === "model" ? "models" : "datasets"}`, ...(detail && { detail }) };
+    },
+    describe_resource: input => ({ label: `Read about the ${word(input.kind)}`, detail: word(input.name) }),
+    read_file: input => ({ label: "Read a file", detail: fileOf(input.path) }),
+    keep_as_dataset: input => ({ label: "Kept a dataset", detail: word(input.newName) }),
+    start_workflow: input => ({ label: "Started a workflow", detail: word(input.name) }),
+    get_workflow: () => ({ label: "Read the workflow" }),
+    list_operator_types: () => ({ label: "Looked up the operator types" }),
+    get_operator_schema: input => ({ label: "Read about operator types", detail: namesOf(input.operatorTypes) }),
+    // One batch: the operators it writes, new or changed, and those it removes.
+    [editTool]: input => {
+      const written = writtenOf(input.operators);
+      const removed = Array.isArray(input.delete) ? input.delete.length : 0;
+      const label = [
+        written.length > 0 && `Wrote ${counted(written.length, "operator")}`,
+        removed > 0 && `${written.length > 0 ? "removed" : "Removed"} ${counted(removed, "operator")}`,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const detail = written.length > 0 ? written.join(", ") : namesOf(input.delete);
+      return { label: label || "Changed the workflow", ...(detail && { detail }) };
+    },
+    [executeTool]: input => {
+      const upTo = namesOf(input.operatorIds);
+      return { label: "Executed the workflow", ...(upTo && { detail: `up to ${upTo}` }) };
+    },
+    get_operator_result: input => ({ label: "Read a result", detail: `of ${word(input.operatorId)}` }),
+    list_computing_units: () => ({ label: "Looked for computing units" }),
+    use_computing_unit: () => ({ label: "Chose a computing unit" }),
+    create_computing_unit: input => ({ label: "Made a computing unit", detail: word(input.name) }),
+    // How to do a kind of task, which the agent reads before it does one.
+    load_skill: input => ({ label: "Read how to do it", detail: word(input.name) }),
+    // A repository on GitHub, which the agent adds at the commit it is at, and reads the code of.
+    add_external_resource: input => ({ label: "Added an external resource", detail: word(input.url) }),
+    list_external_resource_files: input => ({
+      label: "Listed the files of an external resource",
+      ...(word(input.prefix) && { detail: word(input.prefix) }),
+    }),
+    read_external_resource_file: input => ({
+      label: "Read a file of an external resource",
+      detail: fileOf(input.path),
+    }),
+    // What the agent looks up outside Texera, on a server the deployment gives it.
+    search_pubmed: input => ({ label: "Searched PubMed", detail: word(input.query) }),
+    get_publication_details: input => ({ label: "Read a publication", detail: word(input.pmid) }),
+  };
 
 /** A tool the chat has no words for, by its own name made readable: "get_gene_info" is "Get gene info". */
 function readable(toolName: string): string {
@@ -258,23 +341,51 @@ function readable(toolName: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** What an operator is for, as the agent said when it added or changed it, with its id. */
+/** What an operator is for, as the agent said when it wrote it, or else its type or its id. */
 function summaryOf({ summary, operatorId, operatorType }: Record<string, unknown>): string {
-  const what = word(summary) || word(operatorType);
-  return [what, word(operatorId) && `(${word(operatorId)})`].filter(Boolean).join(" ");
+  return word(summary) || word(operatorType) || word(operatorId);
 }
 
-function activityOf(call: ToolCall, result: ToolResult | undefined, done: boolean): Activity {
+/** The most of what a tool was given or answered that a line opens to: a batch, a file or a result's rows run long. */
+const mostShown = 6000;
+
+/** Text as a line opens to it: whole, or cut where it runs long. */
+const shown = (text: string) => (text.length > mostShown ? `${text.slice(0, mostShown)}\n…` : text);
+
+/** What a tool was given, as the agent wrote it, laid out to be read. Nothing for a tool given nothing. */
+function givenOf(input: unknown): string | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input === "object" && Object.keys(input).length === 0) return undefined;
+  return typeof input === "string" ? input : JSON.stringify(input, null, 2);
+}
+
+/** A whole number a tool's result names under `key` of `part`, as the version an edit saved under `workflow`. */
+function numberIn(output: unknown, part: string, key: string): number | undefined {
+  const value = ((output ?? {}) as Record<string, Record<string, unknown> | undefined>)[part]?.[key];
+  return typeof value === "number" && Number.isInteger(value) ? value : undefined;
+}
+
+function activityOf(call: ToolCall, result: ToolResult | undefined, step: string, over: boolean): Activity {
   const input = (call.input ?? {}) as Record<string, unknown>;
-  const { label, detail } = labels[call.toolName]?.(input) ?? { label: readable(call.toolName) };
-  // A call that was never answered by the time the answer is over did not go through.
-  const state = result ? (result.isError ? "failed" : "done") : done ? "failed" : "running";
+  const output = result && !result.isError ? result.output : undefined;
+  const { label, detail } = labels[call.toolName]?.(input, output) ?? { label: readable(call.toolName) };
+  // A call that was never answered by the time the answer is over, or nothing is under way, did not go through.
+  const state = result ? (result.isError ? "failed" : "done") : over ? "failed" : "running";
+  const given = givenOf(call.input);
+  const answered = result ? textOf(result.output).trim() : "";
+  const version = numberIn(output, "workflow", "version");
+  const execution = numberIn(output, "execution", "id");
   return {
     id: call.toolCallId,
     label,
     ...(detail && { detail }),
     state,
-    ...(result?.isError && { problem: textOf(result.output).replace(/^\[ERROR\]\s*/, "") }),
+    ...(result?.isError && { problem: answered.replace(/^\[ERROR\]\s*/, "") }),
+    ...(given && { given: shown(given) }),
+    ...(answered && { answered: shown(answered) }),
+    step,
+    ...(version !== undefined && { version }),
+    ...(execution !== undefined && { execution }),
   };
 }
 

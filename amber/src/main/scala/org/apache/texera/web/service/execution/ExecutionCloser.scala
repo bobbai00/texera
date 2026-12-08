@@ -90,12 +90,15 @@ object ExecutionCloser {
   * records what the execution's tables hold and logs a line. The time an execution ended at
   * comes from its unit's clock, so it is kept between the execution's creation and now.
   *
-  * A result is counted once its operator has completed, as the execution's statistics say: its
-  * table is whole then, whatever became of the rest of the execution, as of one that failed further
-  * down or that was stopped once the operators it was asked for had finished. The count makes
-  * the result one a later execution may reuse ([[KeptResults.find]]). Only an execution closed
-  * with the ending its log holds is counted: until its unit has written an ending, the unit may
-  * still be writing its statistics and its tables.
+  * A result is counted once its operator has completed: its table is whole then, whatever became
+  * of the rest of the execution. In an execution that completed, every operator has. In one that
+  * failed or was stopped, the operators its statistics say completed have, as in one that failed
+  * further down or that was stopped once the operators it was asked for had finished. The
+  * statistics of an execution that completed are not read: its unit can log the run's end before
+  * an operator's last statistics, which are then not stored, and show the operator at work still.
+  * The count makes the result one a later execution may reuse ([[KeptResults.find]]). Only an
+  * execution closed with the ending its log holds is counted: until its unit has written an
+  * ending, the unit may still be writing its statistics and its tables.
   *
   * An execution is emailed about once, after the UPDATE that closed it and by the replica
   * that made it: a service that stops in between sends none, where the other order could send
@@ -141,18 +144,21 @@ class ExecutionCloser(
 
   /**
     * Counts the rows of each result `execution` keeps, has not counted yet and wrote itself,
-    * whose operator completed. A result it reuses was counted when it was created.
+    * whose operator completed in it, as it ended with `outcome`. A result it reuses was counted
+    * when it was created.
     */
-  private def count(execution: ExecutionRecord): Unit =
+  private def count(execution: ExecutionRecord, outcome: Short): Unit =
     try {
       val uncounted =
         KeptResults.of(execution.eid).filter(result => result.rowCount.isEmpty && !result.isReused)
       if (uncounted.nonEmpty) {
-        val done = completed(execution.statisticsUri)
-        val counts = uncounted
-          .filter(result => done.contains(result.port.opId.logicalOpId.id))
-          .flatMap(result => rowCount(result.uri).map(result.port -> _))
-          .toMap
+        val whole =
+          if (outcome == WorkflowExecutionStatus.Completed) uncounted
+          else {
+            val done = completed(execution.statisticsUri)
+            uncounted.filter(result => done.contains(result.port.opId.logicalOpId.id))
+          }
+        val counts = whole.flatMap(result => rowCount(result.uri).map(result.port -> _)).toMap
         KeptResults.count(execution.eid, counts)
       }
     } catch {
@@ -248,7 +254,7 @@ class ExecutionCloser(
           ending.copy(endedAtMs = endedAtMs),
           corrects = execution.closing.map(was => Corrected(was.outcome, was.reason))
         )
-        count(execution)
+        count(execution, ending.outcome)
         measure(execution)
       }
       revised
@@ -276,7 +282,7 @@ class ExecutionCloser(
           describe(ending.outcome, ending.reason) + (if (fromLog) ", as its log says." else ".")
       )
       if (emailed) email(execution, ending.copy(endedAtMs = endedAtMs), corrects = None)
-      if (fromLog) count(execution)
+      if (fromLog) count(execution, ending.outcome)
       if (measured) measure(execution)
     }
     closed

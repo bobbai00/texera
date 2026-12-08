@@ -22,12 +22,12 @@ import { ws } from "msw";
 import { useState, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { FloatingArea } from "@/components/floating/floating-area";
-import { ExecutionClient } from "@/lib/execution/client";
+import { earlierWords, ExecutionClient, type OperatorResult } from "@/lib/execution/client";
 import { defaultSettings } from "@/lib/workflow/model";
 import { logicalPlan } from "@/lib/workflow/plan";
 import { admin } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
-import { addComputingUnit } from "@/testing/mock-api/execution";
+import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
@@ -76,11 +76,13 @@ const bothKept = logicalPlan(
 );
 
 /**
- * The panel of what a client follows, as a page shows it: over a canvas, as its snapshot says. The result chosen is
- * the page's to keep, and is chosen beside the panel too, as a chip on the canvas does.
+ * The panel of what a client follows, as a page shows it: over a canvas, as its snapshot says, with the results
+ * earlier executions kept for the operators it has none of. The result chosen is the page's to keep, and is chosen
+ * beside the panel too, as a chip on the canvas does.
  */
-function Watched({ client }: { client: ExecutionClient }) {
-  const snapshot = useSyncExternalStore(client.subscribe, client.snapshot);
+function Watched({ client, earlier = {} }: { client: ExecutionClient; earlier?: Record<string, OperatorResult> }) {
+  const onUnit = useSyncExternalStore(client.subscribe, client.snapshot);
+  const snapshot = { ...onUnit, results: { ...onUnit.results, ...earlier } };
   const [chosen, setChosen] = useState<ResultChoice>();
   return (
     <FloatingArea
@@ -214,5 +216,42 @@ describe("ExecutionPanel", () => {
 
     await vi.waitFor(() => expect(within(execution).getByRole("status")).toHaveTextContent("Uninitialized"));
     expect(rowsIn(execution)).toEqual(["species stringmass integer", "Gentoo5000"]);
+  });
+
+  it("reads a result an earlier execution kept from where that one keeps it, and says that it is an earlier one's", async () => {
+    const client = await connected();
+    // An execution before the one shown, whose filter kept all three penguins.
+    const endedAt = Date.UTC(2026, 10, 18, 10, 0, 12);
+    const before = addExecutionRecord(db, { wid: 1, results: { filter: penguins }, lastUpdateTime: endedAt });
+    const earlier = { executionId: before.eid, endedAt };
+    const { user } = renderWithProviders(
+      <Watched
+        client={client}
+        earlier={{ filter: { kind: "table", totalRows: 3, revision: 0, earlier } }}
+      />
+    );
+    // The execution shown keeps the limit's row alone.
+    await client.start(heavierThan("4000"), defaultSettings);
+    const execution = await screen.findByRole("region", { name: "Execution" });
+    await within(execution).findByText("1 row · page 1 of 1");
+    const words = earlierWords({ earlier })!;
+    expect(words).toMatch(/^From an earlier execution · ended /);
+    expect(within(execution).queryByText(words)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Show the result of Filter" }));
+
+    // Its rows are the earlier execution's, read from the result service, and the panel says whose they are.
+    expect(await within(execution).findByText("3 rows · page 1 of 1")).toBeInTheDocument();
+    expect(rowsIn(execution)).toEqual(["species stringmass integer", "Adelie3750", "Gentoo5000", "Chinstrap3500"]);
+    expect(within(execution).getByText(words)).toBeVisible();
+    // Among the results to choose from, it is marked.
+    await user.click(within(execution).getByRole("combobox", { name: "Result of" }));
+    expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["Limit", "Filter · earlier"]);
+
+    // The execution's own result is shown as before, with nothing said of an earlier one.
+    await user.click(screen.getByRole("option", { name: "Limit" }));
+    expect(await within(execution).findByText("1 row · page 1 of 1")).toBeInTheDocument();
+    expect(rowsIn(execution)).toEqual(["species stringmass integer", "Gentoo5000"]);
+    expect(within(execution).queryByText(words)).not.toBeInTheDocument();
   });
 });

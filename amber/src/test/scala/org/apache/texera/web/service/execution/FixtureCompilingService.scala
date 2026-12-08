@@ -57,8 +57,9 @@ object FixtureCompilingService {
   * Stands in, in specs, for the workflow compiling service: it compiles in this JVM what the
   * service compiles, with the code the service runs ([[PlanToRun]], [[UpdateToRun]]), for the
   * user the request's `Authorization` header names, and refuses as the service's answers read
-  * ([[CompileRefused]] with the status the service answers). A failure that is no refusal is a
-  * 500 of the service's, which says nothing of what failed.
+  * ([[CompileRefused]] with the status the service answers), a plan asked for no workflow or no
+  * execution among them. A failure that is no refusal is a 500 of the service's, which says
+  * nothing of what failed.
   *
   * @param bindingsFor     what a plan is bound to, for a user: the fixtures', unless a spec
   *                        gives others
@@ -83,9 +84,13 @@ class FixtureCompilingService(
       request: PlanRequest,
       authorization: String,
       deadline: FiniteDuration
-  ): String =
+  ): String = {
+    plansAsked += ((request, authorization))
+    // What the service refuses before it compiles: a plan is made of a workflow, to run as an
+    // execution of it.
+    if (request.workflowId < 1) throw new CompileRefused(400, "The request names no workflow.")
+    if (request.executionId < 1) throw new CompileRefused(400, "The request names no execution.")
     answering {
-      plansAsked += ((request, authorization))
       PlanToRun.make(
         new WorkflowContext(
           WorkflowIdentity(request.workflowId),
@@ -98,6 +103,7 @@ class FixtureCompilingService(
         request.targetOperatorId
       )
     }
+  }
 
   override def updateToRun(
       request: UpdateRequest,

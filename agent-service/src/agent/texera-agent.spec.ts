@@ -63,12 +63,29 @@ function setHead(agent: TexeraAgent, id: string): void {
 }
 
 /** A step whose tool call reported a result, as the LLM loop would record it. */
-function toolStep(id: string, toolName: string, output: unknown, isError = false): ReActStep {
+function toolStep(id: string, toolName: string, input: unknown, output: unknown, isError = false): ReActStep {
   return makeStep(id, INITIAL_STEP_ID, {
-    toolCalls: [{ toolName, toolCallId: "call-1", input: {} }],
+    toolCalls: [{ toolName, toolCallId: "call-1", input }],
     toolResults: [{ toolCallId: "call-1", output, isError }],
   });
 }
+
+/** A step whose batch wrote the operators `written`, and deleted `deleted`. */
+function editStep(id: string, written: string[], deleted: string[] = [], isError = false): ReActStep {
+  return toolStep(
+    id,
+    "edit_workflow",
+    { operators: written.map(operatorId => ({ operatorId })), delete: deleted },
+    isError ? "[ERROR] Nothing was changed: the batch has 1 mistake." : "Changed the workflow:",
+    isError
+  );
+}
+
+/** What a batch that deletes an operator the workflow does not have is answered with. */
+const GHOST_NOT_DELETED =
+  "[ERROR] Nothing was changed: the batch has 1 mistake.\n" +
+  "- ghost: cannot be deleted: there is no such operator.\n" +
+  "Fix it and send the whole batch again.";
 
 /** An engine-style Tuple (all-string schema) built from a column->value record. */
 function recordToTuple(row: Record<string, unknown>): Tuple {
@@ -174,65 +191,50 @@ describe("TexeraAgent", () => {
   });
 
   describe("getReActStepsByOperatorIds", () => {
+    const stepsFor = (...operatorIds: string[]) => agent.getReActStepsByOperatorIds(operatorIds).map(s => s.id);
+
     test("returns every step when no operator is named", () => {
       // An empty filter means "no filter", not "match nothing" — the opposite reading would make
       // the UI show an empty history whenever no operator is selected.
-      addStep(agent, toolStep("s1", "add_operator", "Added operator op-7"));
+      addStep(agent, editStep("s1", ["op-7"]));
 
-      expect(agent.getReActStepsByOperatorIds([]).map(s => s.id)).toEqual(["s1"]);
+      expect(stepsFor()).toEqual(["s1"]);
     });
 
-    test("matches an operator added through the tool's text output", () => {
-      addStep(agent, toolStep("s1", "add_operator", "Added operator op-7"));
-      addStep(agent, toolStep("s2", "add_operator", "Added operator op-8"));
+    test("matches the steps whose batch wrote the operator, a new one or a change to one that is there", () => {
+      addStep(agent, editStep("s1", ["op-7", "op-8"]));
+      addStep(agent, editStep("s2", ["op-9"]));
+      addStep(agent, editStep("s3", ["op-8"]));
 
-      expect(agent.getReActStepsByOperatorIds(["op-7"]).map(s => s.id)).toEqual(["s1"]);
+      expect(stepsFor("op-7")).toEqual(["s1"]);
+      expect(stepsFor("op-8")).toEqual(["s1", "s3"]);
+      expect(stepsFor("op-9", "op-7")).toEqual(["s1", "s2"]);
     });
 
-    test("matches an operator modified through the tool's text output", () => {
-      addStep(agent, toolStep("s1", "modify_operator", "Operator op-8 modified"));
+    test("ignores a batch that was refused", () => {
+      addStep(agent, editStep("s1", ["op-7"], [], true));
 
-      expect(agent.getReActStepsByOperatorIds(["op-8"]).map(s => s.id)).toEqual(["s1"]);
+      expect(stepsFor("op-7")).toEqual([]);
     });
 
-    test("matches an operator reported as structured JSON", () => {
-      addStep(agent, toolStep("s1", "add_operator", JSON.stringify({ operatorId: "op-9" })));
+    test("ignores an operator a batch only deleted", () => {
+      addStep(agent, editStep("s1", ["op-7"], ["op-8"]));
 
-      expect(agent.getReActStepsByOperatorIds(["op-9"]).map(s => s.id)).toEqual(["s1"]);
+      expect(stepsFor("op-8")).toEqual([]);
     });
 
-    test("ignores a tool result that failed", () => {
-      addStep(agent, toolStep("s1", "add_operator", "Added operator op-7", true));
+    test("ignores an operator another tool named", () => {
+      // Only a batch writes operators: executing or reading one names it and changes nothing.
+      addStep(agent, toolStep("s1", "execute_workflow", { operatorIds: ["op-7"] }, "Executed operator op-7:"));
+      addStep(agent, toolStep("s2", "get_operator_result", { operators: [{ operatorId: "op-7" }] }, "Latest result"));
 
-      expect(agent.getReActStepsByOperatorIds(["op-7"])).toEqual([]);
-    });
-
-    test("ignores an add message produced by a tool that does not add", () => {
-      // The operator id is only trusted when the tool name agrees with the message, so a delete
-      // tool echoing "Added operator" in its output cannot claim that operator.
-      addStep(agent, toolStep("s1", "delete_operator", "Added operator op-7"));
-
-      expect(agent.getReActStepsByOperatorIds(["op-7"])).toEqual([]);
-    });
-
-    test("ignores a modify message produced by a tool that does not modify", () => {
-      addStep(agent, toolStep("s1", "delete_operator", "Operator op-8 modified"));
-
-      expect(agent.getReActStepsByOperatorIds(["op-8"])).toEqual([]);
-    });
-
-    test("accepts JSON only from the exactly-named add and modify tools", () => {
-      // The text path accepts any tool whose name contains "add", but the JSON path requires an
-      // exact name. Pinning the asymmetry so that narrowing or widening one path is a visible change.
-      addStep(agent, toolStep("s1", "addSomethingElse", JSON.stringify({ operatorId: "op-9" })));
-
-      expect(agent.getReActStepsByOperatorIds(["op-9"])).toEqual([]);
+      expect(stepsFor("op-7")).toEqual([]);
     });
 
     test("skips a step with no tool results at all", () => {
       addStep(agent, makeStep("s1", INITIAL_STEP_ID, { content: "just talking" }));
 
-      expect(agent.getReActStepsByOperatorIds(["op-7"])).toEqual([]);
+      expect(stepsFor("op-7")).toEqual([]);
     });
   });
 
@@ -266,9 +268,9 @@ describe("TexeraAgent", () => {
     });
 
     test("a disabled tool is reported as disabled in the system info", () => {
-      agent.updateSettings({ disabledTools: new Set(["delete_operator"]) });
+      agent.updateSettings({ disabledTools: new Set(["edit_workflow"]) });
 
-      const info = agent.getSystemInfo().tools.find(t => t.name === "delete_operator");
+      const info = agent.getSystemInfo().tools.find(t => t.name === "edit_workflow");
       expect(info?.enabled).toBe(false);
     });
 
@@ -550,7 +552,7 @@ afterEach(() => {
  * accounting, its branch bookkeeping and its failure paths can all be driven directly.
  *
  * One shape to know when adding tests here: a tool call's `input` must be a JSON *string*, e.g.
- * `{ type: "tool-call", toolCallId: "c1", toolName: "modify_operator", input: JSON.stringify(...) }`.
+ * `{ type: "tool-call", toolCallId: "c1", toolName: "edit_workflow", input: JSON.stringify(...) }`.
  */
 describe("sendMessage", () => {
   test("records the turn as a linear two-step branch", async () => {
@@ -587,11 +589,8 @@ describe("sendMessage", () => {
     await agent.sendMessage("raw-user-text");
     const call = (model as any).doGenerateCalls[0];
     expect(call.temperature).toBe(0.2);
-    expect(call.providerOptions).toEqual({
-      openai: { parallelToolCalls: false },
-      anthropic: { disableParallelToolUse: true },
-      mistral: { parallelToolCalls: false },
-    });
+    // The model may write several tool calls in one step: it is reached as an OpenAI chat model, through the proxy.
+    expect(call.providerOptions).toEqual({ openai: { parallelToolCalls: true } });
     expect(call.abortSignal).toBeInstanceOf(AbortSignal);
     expect(call.abortSignal.aborted).toBe(false);
     expect(call.tools.map((t: any) => t.name)).toEqual([
@@ -600,24 +599,22 @@ describe("sendMessage", () => {
       "get_operator_result",
       "list_operator_types",
       "get_operator_schema",
-      "delete_operator",
-      "add_operator",
-      "modify_operator",
+      "edit_workflow",
     ]);
     expect(promptOf(call)).toEqual([{ system: "SYS-XYZ" }, { user: "raw-user-text" }]);
     expect(agent.getAllSteps()[1].inputMessages).toEqual([{ role: "user", content: "raw-user-text" }]);
   });
 
   test("keeps a tool call and its whole result as native messages for the next step", async () => {
-    const model = scriptedModel([{ call: "delete_operator", input: { operatorId: "ghost" } }, "done"]);
+    const model = scriptedModel([{ call: "edit_workflow", input: { delete: ["ghost"] } }, "done"]);
     const agent = makeAgentWith(model);
     await agent.sendMessage("delete it");
     expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
       { system: "SYS-XYZ" },
       { user: "delete it" },
-      { assistant: [{ call: "delete_operator", input: { operatorId: "ghost" } }] },
+      { assistant: [{ call: "edit_workflow", input: { delete: ["ghost"] } }] },
       {
-        tool: [{ result: "delete_operator", output: { type: "text", value: "[ERROR] Operator ghost not found" } }],
+        tool: [{ result: "edit_workflow", output: { type: "text", value: GHOST_NOT_DELETED } }],
       },
     ]);
     // What the step detail shows is what the model received.
@@ -625,7 +622,7 @@ describe("sendMessage", () => {
       { role: "user", content: "delete it" },
       {
         role: "assistant",
-        content: [{ type: "tool-call", toolCallId: "c1", toolName: "delete_operator", input: { operatorId: "ghost" } }],
+        content: [{ type: "tool-call", toolCallId: "c1", toolName: "edit_workflow", input: { delete: ["ghost"] } }],
       },
       {
         role: "tool",
@@ -633,8 +630,8 @@ describe("sendMessage", () => {
           {
             type: "tool-result",
             toolCallId: "c1",
-            toolName: "delete_operator",
-            output: { type: "text", value: "[ERROR] Operator ghost not found" },
+            toolName: "edit_workflow",
+            output: { type: "text", value: GHOST_NOT_DELETED },
           },
         ],
       },
@@ -648,7 +645,7 @@ describe("sendMessage", () => {
     try {
       const model = scriptedModel([
         { call: "get_workflow", input: {} },
-        { call: "modify_operator", input: { operatorId: "op1", summary: "renamed" } },
+        { call: "edit_workflow", input: { operators: [{ operatorId: "op1", summary: "renamed" }] } },
         "done",
         "again",
       ]);
@@ -709,8 +706,8 @@ describe("sendMessage", () => {
               {
                 type: "tool-call",
                 toolCallId: "c1",
-                toolName: "delete_operator",
-                input: JSON.stringify({ operatorId: "ghost" }),
+                toolName: "edit_workflow",
+                input: JSON.stringify({ delete: ["ghost"] }),
               },
             ],
             finishReason: finish("tool-calls"),
@@ -732,12 +729,8 @@ describe("sendMessage", () => {
     expect(res.response).toBe("done");
     expect(steps[1].usage).toEqual({ inputTokens: 100, outputTokens: 10, totalTokens: 110 });
     expect(steps[2].usage).toEqual({ inputTokens: 200, outputTokens: 20, totalTokens: 220 });
-    expect(steps[1].toolCalls).toEqual([
-      { toolName: "delete_operator", toolCallId: "c1", input: { operatorId: "ghost" } },
-    ]);
-    expect(steps[1].toolResults).toEqual([
-      { toolCallId: "c1", output: "[ERROR] Operator ghost not found", isError: true },
-    ]);
+    expect(steps[1].toolCalls).toEqual([{ toolName: "edit_workflow", toolCallId: "c1", input: { delete: ["ghost"] } }]);
+    expect(steps[1].toolResults).toEqual([{ toolCallId: "c1", output: GHOST_NOT_DELETED, isError: true }]);
     expect(steps[1].content).toBe("");
     expect(steps.map(s => [s.stepId, s.isBegin, s.isEnd])).toEqual([
       [0, true, true],
@@ -746,7 +739,7 @@ describe("sendMessage", () => {
     ]);
     expect(steps[2].parentId).toBe(steps[1].id);
     expect(toolOutputsOf(steps[2].inputMessages)).toEqual([
-      ["delete_operator", { type: "text", value: "[ERROR] Operator ghost not found" }],
+      ["edit_workflow", { type: "text", value: GHOST_NOT_DELETED }],
     ]);
     expect(urls).toEqual([]);
   });
@@ -762,8 +755,8 @@ describe("sendMessage", () => {
               {
                 type: "tool-call",
                 toolCallId: "c1",
-                toolName: "delete_operator",
-                input: JSON.stringify({ operatorId: "op1" }),
+                toolName: "edit_workflow",
+                input: JSON.stringify({ delete: ["op1"] }),
               },
             ],
             finishReason: finish("tool-calls"),
@@ -796,9 +789,11 @@ describe("sendMessage", () => {
       ["agent", 1, 0],
       ["agent", 0, 0],
     ]);
-    expect(steps[1].toolResults).toEqual([{ toolCallId: "c1", output: "Deleted operator: op1", isError: false }]);
+    expect(steps[1].toolResults).toEqual([
+      { toolCallId: "c1", output: "Changed the workflow:\n- op1: deleted", isError: false },
+    ]);
     expect(toolOutputsOf(steps[2].inputMessages)).toEqual([
-      ["delete_operator", { type: "text", value: "Deleted operator: op1" }],
+      ["edit_workflow", { type: "text", value: "Changed the workflow:\n- op1: deleted" }],
     ]);
   });
 
@@ -819,8 +814,8 @@ describe("sendMessage", () => {
                   {
                     type: "tool-call",
                     toolCallId: "c1",
-                    toolName: "delete_operator",
-                    input: JSON.stringify({ operatorId: "ghost" }),
+                    toolName: "edit_workflow",
+                    input: JSON.stringify({ delete: ["ghost"] }),
                   },
                 ]
               : [{ type: "text", text: "done" }],
@@ -831,7 +826,7 @@ describe("sendMessage", () => {
       },
     });
     const agent = makeAgentWith(model);
-    const throwingTool = spyOn((agent as any).tools.delete_operator, "execute").mockImplementation(async () => {
+    const throwingTool = spyOn((agent as any).tools.edit_workflow, "execute").mockImplementation(async () => {
       throw thrown;
     });
     try {
@@ -841,7 +836,7 @@ describe("sendMessage", () => {
       expect(steps[1].toolResults).toEqual([{ toolCallId: "c1", output: expected, isError: true }]);
       expect(JSON.parse(JSON.stringify(steps))[1].toolResults[0].output).toBe(expected);
       expect(toolOutputsOf(steps[2].inputMessages)).toEqual([
-        ["delete_operator", { type: "error-text", value: readByModel }],
+        ["edit_workflow", { type: "error-text", value: readByModel }],
       ]);
     } finally {
       throwingTool.mockRestore();
@@ -860,8 +855,8 @@ describe("sendMessage", () => {
                   {
                     type: "tool-call",
                     toolCallId: "c1",
-                    toolName: "delete_operator",
-                    input: JSON.stringify({ operatorId: "ghost" }),
+                    toolName: "edit_workflow",
+                    input: JSON.stringify({ delete: ["ghost"] }),
                   },
                 ]
               : [{ type: "text", text: "done" }],
@@ -872,7 +867,7 @@ describe("sendMessage", () => {
       },
     });
     const agent = makeAgentWith(model);
-    const execute = spyOn((agent as any).tools.delete_operator, "execute");
+    const execute = spyOn((agent as any).tools.edit_workflow, "execute");
     try {
       await agent.sendMessage("delete it");
       expect(execute).not.toHaveBeenCalled();
@@ -884,11 +879,11 @@ describe("sendMessage", () => {
       expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
         { system: "SYS-XYZ" },
         { user: "delete it" },
-        { assistant: [{ call: "delete_operator", input: { operatorId: "ghost" } }] },
+        { assistant: [{ call: "edit_workflow", input: { delete: ["ghost"] } }] },
         {
           tool: [
             {
-              result: "delete_operator",
+              result: "edit_workflow",
               output: {
                 type: "error-text",
                 value: 'This call was not executed: the response that made it ended with finish reason "length".',
@@ -906,7 +901,7 @@ describe("sendMessage", () => {
   test("leaves disabled tools out of the model call but still lists them", async () => {
     const model = textModel("ok");
     const agent = makeAgentWith(model);
-    agent.updateSettings({ disabledTools: new Set(["modify_operator", "get_workflow", "get_operator_result"]) });
+    agent.updateSettings({ disabledTools: new Set(["edit_workflow", "get_workflow", "get_operator_result"]) });
     await agent.sendMessage("go");
     const call = (model as any).doGenerateCalls[0];
     expect(call.tools.map((t: any) => t.name)).toEqual([
@@ -915,8 +910,6 @@ describe("sendMessage", () => {
       "get_operator_result",
       "list_operator_types",
       "get_operator_schema",
-      "delete_operator",
-      "add_operator",
     ]);
     expect(agent.getSystemInfo().tools.map(t => [t.name, t.enabled])).toEqual([
       ["load_skill", true],
@@ -924,9 +917,7 @@ describe("sendMessage", () => {
       ["get_operator_result", true],
       ["list_operator_types", true],
       ["get_operator_schema", true],
-      ["delete_operator", true],
-      ["add_operator", true],
-      ["modify_operator", false],
+      ["edit_workflow", false],
     ]);
   });
 
@@ -941,8 +932,8 @@ describe("sendMessage", () => {
               {
                 type: "tool-call",
                 toolCallId: "c1",
-                toolName: "delete_operator",
-                input: JSON.stringify({ operatorId: "op1" }),
+                toolName: "edit_workflow",
+                input: JSON.stringify({ delete: ["op1"] }),
               },
             ],
             finishReason: finish("tool-calls"),
@@ -958,7 +949,7 @@ describe("sendMessage", () => {
       },
     });
     const agent = makeAgentWith(model);
-    agent.updateSettings({ disabledTools: new Set(["delete_operator"]) });
+    agent.updateSettings({ disabledTools: new Set(["edit_workflow"]) });
     agent.getWorkflowState().addOperator(srcOp("op1") as any);
     fetchSpy.mockImplementation((async (u: any) => {
       urls.push(String(u));
@@ -999,8 +990,8 @@ describe("sendMessage", () => {
                   {
                     type: "tool-call",
                     toolCallId: "c" + n,
-                    toolName: "delete_operator",
-                    input: JSON.stringify({ operatorId: "ghost" }),
+                    toolName: "edit_workflow",
+                    input: JSON.stringify({ delete: ["ghost"] }),
                   },
                 ]
               : [{ type: "text", text: "done" }],
@@ -1140,7 +1131,7 @@ describe("sendMessage", () => {
     // The prompt sends the model to them, and nothing else describes an operator type.
     const model = textModel("ok");
     const agent = makeAgentWith(model);
-    agent.updateSettings({ disabledTools: new Set(["list_operator_types", "get_operator_schema", "add_operator"]) });
+    agent.updateSettings({ disabledTools: new Set(["list_operator_types", "get_operator_schema", "edit_workflow"]) });
     await agent.sendMessage("go");
     const call = (model as any).doGenerateCalls[0];
     expect(call.tools.map((t: any) => t.name)).toEqual([
@@ -1149,15 +1140,13 @@ describe("sendMessage", () => {
       "get_operator_result",
       "list_operator_types",
       "get_operator_schema",
-      "delete_operator",
-      "modify_operator",
     ]);
     expect(
       agent
         .getSystemInfo()
         .tools.filter(t => !t.enabled)
         .map(t => t.name)
-    ).toEqual(["add_operator"]);
+    ).toEqual(["edit_workflow"]);
   });
 
   describe("operator types", () => {
@@ -1185,13 +1174,16 @@ describe("sendMessage", () => {
       (WorkflowSystemMetadata as any).instance = saved;
     });
 
-    test("an agent with default settings lists the types, then looks up and adds any of them", async () => {
+    test("an agent with default settings lists the types, then looks up and writes any of them", async () => {
       // No list of allowed types stands between the agent and the metadata.
       const agent = makeAgentWith(
         scriptedModel([
           { call: "list_operator_types", input: {} },
           { call: "get_operator_schema", input: { operatorTypes: ["Split"] } },
-          { call: "add_operator", input: { operatorId: "op1", operatorType: "Split", properties: {}, summary: "s" } },
+          {
+            call: "edit_workflow",
+            input: { operators: [{ operatorId: "op1", operatorType: "Split", properties: {}, summary: "s" }] },
+          },
           "done",
         ])
       );
@@ -1213,11 +1205,14 @@ describe("sendMessage", () => {
       ).toEqual(["Split"]);
     });
 
-    test("the lookup and the add tool refuse a type that does not exist", async () => {
+    test("the lookup and a batch refuse a type that does not exist", async () => {
       const agent = makeAgentWith(
         scriptedModel([
           { call: "get_operator_schema", input: { operatorTypes: ["Pivot"] } },
-          { call: "add_operator", input: { operatorId: "op1", operatorType: "Pivot", properties: {}, summary: "s" } },
+          {
+            call: "edit_workflow",
+            input: { operators: [{ operatorId: "op1", operatorType: "Pivot", properties: {}, summary: "s" }] },
+          },
           "done",
         ])
       );
@@ -1229,8 +1224,8 @@ describe("sendMessage", () => {
         output: "[ERROR] No such operator types: Pivot. list_operator_types names the types that exist.",
       });
       expect(added.toolResults?.[0]?.isError).toBe(true);
-      expect(String(added.toolResults?.[0]?.output)).toStartWith(
-        '[ERROR] Unknown operator type: "Pivot". list_operator_types names the types that exist.'
+      expect(String(added.toolResults?.[0]?.output)).toContain(
+        '- op1: unknown operator type "Pivot". list_operator_types names the types that exist.'
       );
       expect(agent.getWorkflowState().getAllOperators()).toEqual([]);
     });
@@ -1251,6 +1246,196 @@ describe("sendMessage", () => {
       const nextPrompt = JSON.stringify(promptOf((model as any).doGenerateCalls[1]));
       expect(nextPrompt).toContain("Ask for at most 20 operator types in one call, then call again for the rest.");
       expect(nextPrompt).not.toContain("Split data to two different ports");
+    });
+  });
+
+  // The model may write several tool calls in one step. The SDK starts them together, and the agent executes each
+  // in its turn: lookups at the same time, a change alone and in the place it was written.
+  describe("several tool calls in one step", () => {
+    const type = (operatorType: string) => ({
+      operatorType,
+      jsonSchema: { type: "object", properties: {} },
+      additionalMetadata: {
+        userFriendlyName: operatorType,
+        operatorDescription: operatorType,
+        inputPorts: [],
+        outputPorts: [{}],
+      },
+    });
+    let saved: unknown;
+
+    beforeEach(() => {
+      saved = (WorkflowSystemMetadata as any).instance;
+      (WorkflowSystemMetadata as any).instance = undefined;
+      WorkflowSystemMetadata.getInstance().loadFromMetadata({ operators: [type("CSVFileScan")] } as any);
+    });
+
+    afterEach(() => {
+      (WorkflowSystemMetadata as any).instance = saved;
+    });
+
+    /** A model whose first answer writes the given calls in one step, and whose second is a text. */
+    function writingAtOnce(calls: Array<{ call: string; input: Record<string, unknown> }>) {
+      let n = 0;
+      return new MockLanguageModelV4({
+        doGenerate: async () =>
+          ({
+            content:
+              n++ === 0
+                ? calls.map((each, index) => ({
+                    type: "tool-call",
+                    toolCallId: `c${index + 1}`,
+                    toolName: each.call,
+                    input: JSON.stringify(each.input),
+                  }))
+                : [{ type: "text", text: "done" }],
+            finishReason: finish(n === 1 ? "tool-calls" : "stop"),
+            usage: usage(1, 1),
+            warnings: [],
+          }) as any,
+      });
+    }
+
+    /**
+     * Lets the workflow compile, as reading it asks, slowly enough that requests made at the same time overlap, and
+     * says how many were under way at once at the most.
+     */
+    function compilingSlowly(): { most: () => number } {
+      let underWay = 0;
+      let most = 0;
+      fetchSpy.mockImplementation((async (u: any) => {
+        urls.push(String(u));
+        most = Math.max(most, ++underWay);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        underWay--;
+        return { ok: true, json: async () => ({ operatorOutputSchemas: {}, operatorErrors: {} }) } as any;
+      }) as any);
+      return { most: () => most };
+    }
+
+    const write = (operatorId: string, summary: string) => ({
+      call: "edit_workflow",
+      input: { operators: [{ operatorId, operatorType: "CSVFileScan", summary }] },
+    });
+    const read = { call: "get_workflow", input: {} };
+    const operatorsListed = (listing: unknown) =>
+      [...String(listing).matchAll(/### Operator `(\w+)`/g)].map(match => match[1]);
+
+    test("allows the model several calls in a step, and limits how many are executed at once by nothing but their order", async () => {
+      const model = writingAtOnce([read]);
+      const agent = makeAgentWith(model);
+      agent.getWorkflowState().addOperator(srcOp("op1") as any);
+      compilingSlowly();
+
+      await agent.sendMessage("go");
+
+      expect((model as any).doGenerateCalls[0].providerOptions).toEqual({ openai: { parallelToolCalls: true } });
+    });
+
+    test("executes the lookups of a step at the same time", async () => {
+      const agent = makeAgentWith(writingAtOnce([read, read, read]));
+      agent.getWorkflowState().addOperator(srcOp("op1") as any);
+      const compiles = compilingSlowly();
+
+      await agent.sendMessage("read it three times");
+
+      const step = agent.getAllSteps()[1];
+      expect(step.toolResults?.map(result => [result.toolCallId, result.isError])).toEqual([
+        ["c1", false],
+        ["c2", false],
+        ["c3", false],
+      ]);
+      // Three compilations were under way together: none of the lookups waited for another.
+      expect(compiles.most()).toBe(3);
+    });
+
+    test("executes a change alone and in its place: a lookup after it reads what it made, one before it does not", async () => {
+      const model = writingAtOnce([read, write("op2", "Load sales"), read]);
+      const agent = makeAgentWith(model);
+      agent.getWorkflowState().addOperator(srcOp("op1") as any);
+      const compiles = compilingSlowly();
+
+      await agent.sendMessage("read, write, read");
+
+      const [before, written, after] = agent.getAllSteps()[1].toolResults!;
+      expect(operatorsListed(before.output)).toEqual(["op1"]);
+      expect(written.output).toBe("Changed the workflow:\n- op2 (CSVFileScan): added, 0 input ports, 1 output port");
+      expect(operatorsListed(after.output)).toEqual(["op1", "op2"]);
+      // The change waited for the lookup before it, and the lookup after it for the change.
+      expect(compiles.most()).toBe(1);
+      // The conversation holds the results in the order of their calls.
+      expect(toolOutputsOf(agent.getAllSteps()[2].inputMessages).map(([name]) => name)).toEqual([
+        "get_workflow",
+        "edit_workflow",
+        "get_workflow",
+      ]);
+    });
+
+    test("makes two batches of a step one after the other, in the order they were written", async () => {
+      const agent = makeAgentWith(
+        writingAtOnce([
+          write("op1", "Load sales"),
+          // A change to the operator the batch before it adds: it is one only once that batch is made.
+          { call: "edit_workflow", input: { operators: [{ operatorId: "op1", summary: "Load fruit sales" }] } },
+        ])
+      );
+      compilingSlowly();
+
+      await agent.sendMessage("write, then rename");
+
+      expect(agent.getAllSteps()[1].toolResults?.map(result => result.output)).toEqual([
+        "Changed the workflow:\n- op1 (CSVFileScan): added, 0 input ports, 1 output port",
+        "Changed the workflow:\n- op1 (CSVFileScan): changed",
+      ]);
+      expect(agent.getWorkflowState().getOperator("op1")?.customDisplayName).toBe("Load fruit sales");
+    });
+
+    test("goes on after a call of the step failed", async () => {
+      const agent = makeAgentWith(
+        writingAtOnce([{ call: "edit_workflow", input: { delete: ["ghost"] } }, write("op1", "Load sales"), read])
+      );
+      compilingSlowly();
+
+      await agent.sendMessage("delete, write, read");
+
+      const [refused, written, listed] = agent.getAllSteps()[1].toolResults!;
+      expect(refused).toMatchObject({ output: GHOST_NOT_DELETED, isError: true });
+      expect(written.isError).toBe(false);
+      expect(operatorsListed(listed.output)).toEqual(["op1"]);
+    });
+
+    test("is not kept waiting by the calls of a step before it that were never executed", async () => {
+      // The first response is cut off at the output limit: the SDK tells the agent of its call, and executes none.
+      let n = 0;
+      const model = new MockLanguageModelV4({
+        doGenerate: async () => {
+          n++;
+          const calling = (toolCallId: string) => [
+            {
+              type: "tool-call",
+              toolCallId,
+              toolName: "edit_workflow",
+              input: JSON.stringify(write("op1", "x").input),
+            },
+          ];
+          return {
+            content: n === 1 ? calling("cut-off") : n === 2 ? calling("c2") : [{ type: "text", text: "done" }],
+            finishReason: finish(n === 1 ? "length" : n === 2 ? "tool-calls" : "stop"),
+            usage: usage(1, 1),
+            warnings: [],
+          } as any;
+        },
+      });
+      const agent = makeAgentWith(model);
+      compilingSlowly();
+
+      await agent.sendMessage("write it");
+      expect(agent.getWorkflowState().getAllOperators()).toEqual([]);
+      const res = await agent.sendMessage("again");
+
+      // The call of the next turn had its turn at once: the one that was cut off holds no place.
+      expect(res.error).toBeUndefined();
+      expect(agent.getWorkflowState().getOperator("op1")).toBeDefined();
     });
   });
 
@@ -1355,8 +1540,8 @@ describe("sendMessage", () => {
             {
               type: "tool-call",
               toolCallId: "c" + n,
-              toolName: "delete_operator",
-              input: JSON.stringify({ operatorId: "ghost" }),
+              toolName: "edit_workflow",
+              input: JSON.stringify({ delete: ["ghost"] }),
             },
           ],
           finishReason: finish("tool-calls"),
@@ -1423,8 +1608,8 @@ describe("sendMessage", () => {
               {
                 type: "tool-call",
                 toolCallId: "c1",
-                toolName: "delete_operator",
-                input: JSON.stringify({ operatorId: "ghost" }),
+                toolName: "edit_workflow",
+                input: JSON.stringify({ delete: ["ghost"] }),
               },
             ],
             finishReason: finish("tool-calls"),
@@ -1446,9 +1631,18 @@ describe("sendMessage", () => {
     expect(promptOf((model as any).doGenerateCalls[1])).toEqual([
       { system: "SYS-XYZ" },
       { user: "go" },
-      { assistant: [{ call: "delete_operator", input: { operatorId: "ghost" } }] },
+      { assistant: [{ call: "edit_workflow", input: { delete: ["ghost"] } }] },
       {
-        tool: [{ result: "delete_operator", output: { type: "text", value: "[ERROR] Operator ghost not found" } }],
+        // The stop came before the call's turn: it was not executed, and the next turn reads that it was not.
+        tool: [
+          {
+            result: "edit_workflow",
+            output: {
+              type: "error-text",
+              value: "AbortError: This call was not executed: the answer was stopped before its turn came.",
+            },
+          },
+        ],
       },
       { assistant: ["Generation stopped by user."] },
       { user: "next" },
@@ -1664,8 +1858,8 @@ describe("sendMessage", () => {
             {
               type: "tool-call",
               toolCallId: "c" + n,
-              toolName: "delete_operator",
-              input: JSON.stringify({ operatorId: "ghost" }),
+              toolName: "edit_workflow",
+              input: JSON.stringify({ delete: ["ghost"] }),
             },
           ],
           finishReason: finish("tool-calls"),
@@ -1874,14 +2068,14 @@ describe("delegate mode", () => {
     ).toEqual(["local-op"]);
   });
 
-  test("modify_operator executes the operator inside the call, so a later turn still reads the result", async () => {
+  test("a batch executes what it wrote inside the call, so a later turn still reads the result", async () => {
     dispatch(okExec);
     const vSpy = spyOn(WorkflowSystemMetadata.getInstance(), "validateOperatorProperties").mockReturnValue({
       isValid: true,
     } as any);
     try {
       const model = scriptedModel([
-        { call: "modify_operator", input: { operatorId: "op-1", summary: "renamed" } },
+        { call: "edit_workflow", input: { operators: [{ operatorId: "op-1", summary: "renamed" }] } },
         "d",
       ]);
       const agent = makeAgentWith(model);
@@ -1898,11 +2092,16 @@ describe("delegate mode", () => {
       expect(entry?.operatorInfo.resultSummary?.totalTuplesCount).toBe(1);
       // The execution's result is part of the tool result, and a later turn finds it there;
       // get_workflow only says that the operator has a result and how big it is.
-      const result = "Operator op-1 modified\nExecuted operator op-1\nOutput table shape: (1, 1)\n\tz\n0\t9";
-      expect(steps[1].toolResults).toEqual([{ toolCallId: "c1", output: result, isError: false }]);
+      const result =
+        "Changed the workflow:\n- op-1 (CSVFileScan): changed\n\n" +
+        "Executed operator op-1:\n- op-1: 1 row, 1 column (z)\n\nRecords of op-1:\n\tz\n0\t9";
+      // The chat is told which execution it was, beside the words, which are all the model reads.
+      expect(steps[1].toolResults).toEqual([
+        { toolCallId: "c1", output: { text: result, execution: { id: 21 } }, isError: false },
+      ]);
       await agent.sendMessage("and now?");
       expect(toolOutputsOf(agent.getAllSteps().at(-1)?.inputMessages)).toEqual([
-        ["modify_operator", { type: "text", value: result }],
+        ["edit_workflow", { type: "text", value: result }],
       ]);
     } finally {
       // A leaked always-valid stub would let the rejected-modification test below pass validation
@@ -1918,7 +2117,7 @@ describe("delegate mode", () => {
     } as any);
     try {
       const model = scriptedModel([
-        { call: "modify_operator", input: { operatorId: "op-1", summary: "renamed" } },
+        { call: "edit_workflow", input: { operators: [{ operatorId: "op-1", summary: "renamed" }] } },
         { call: "get_workflow", input: {} },
         "done",
         "again",
@@ -1931,7 +2130,7 @@ describe("delegate mode", () => {
       expect(calls).toHaveLength(4);
       for (let i = 1; i < calls.length; i++) expect(calls[i].slice(0, calls[i - 1].length)).toEqual(calls[i - 1]);
       expect(calls[3].filter((m: any) => "user" in m).map((m: any) => m.user)).toEqual(["modify it", "and now?"]);
-      // The modify executed op-1, and renaming it does not make that result outdated.
+      // The batch executed op-1, and renaming it does not make that result outdated.
       const listing = lastOf(calls[2]).tool[0].output.value;
       expect(listing).toContain("### Operator `op-1` (CSVFileScan)\nSummary: renamed");
       expect(listing).toContain("Result: 1 row, 1 column");
@@ -1953,7 +2152,7 @@ describe("delegate mode", () => {
     );
   });
 
-  test("a turn stopped while the changed operator executes keeps the change and ends as stopped", async () => {
+  test("a turn stopped while what a batch wrote executes keeps the change and ends as stopped", async () => {
     let agent!: TexeraAgent;
     dispatch(okExec);
     const routed = fetchSpy.getMockImplementation()!;
@@ -1967,7 +2166,10 @@ describe("delegate mode", () => {
     } as any);
     try {
       agent = makeAgentWith(
-        scriptedModel([{ call: "modify_operator", input: { operatorId: "op-1", summary: "renamed" } }, "d"])
+        scriptedModel([
+          { call: "edit_workflow", input: { operators: [{ operatorId: "op-1", summary: "renamed" }] } },
+          "d",
+        ])
       );
       agent.setDelegateConfig({ userToken, workflowId: 7, workflowName: "w" });
       const res = await agent.sendMessage("modify it");
@@ -1977,7 +2179,9 @@ describe("delegate mode", () => {
       expect(steps[1].toolResults).toEqual([
         {
           toolCallId: "c1",
-          output: "Operator op-1 modified\n[ERROR] Execution did not finish: The operation was aborted.",
+          output:
+            "Changed the workflow:\n- op-1 (CSVFileScan): changed\n\n" +
+            "[ERROR] Execution did not finish: The operation was aborted.",
           isError: false,
         },
       ]);
@@ -1988,9 +2192,9 @@ describe("delegate mode", () => {
     }
   });
 
-  test("execute_operator tool keys its result at the current head (the user step)", async () => {
-    // The contrast with the modify_operator test above is the point: an explicit execute_operator call
-    // changes nothing, so its result already holds at the head the step started from.
+  test("execute_workflow keys its results at the current head (the user step)", async () => {
+    // The contrast with the batch above is the point: an explicit execute_workflow call changes nothing, so its
+    // results already hold at the head the step started from.
     dispatch(okExec);
     const vSpy = spyOn(WorkflowSystemMetadata.getInstance(), "validateOperatorProperties").mockReturnValue({
       isValid: true,
@@ -2006,8 +2210,8 @@ describe("delegate mode", () => {
                 {
                   type: "tool-call",
                   toolCallId: "c1",
-                  toolName: "execute_operator",
-                  input: JSON.stringify({ operatorId: "op-1" }),
+                  toolName: "execute_workflow",
+                  input: JSON.stringify({ operatorIds: ["op-1"] }),
                 },
               ],
               finishReason: finish("tool-calls"),
@@ -2033,7 +2237,7 @@ describe("delegate mode", () => {
     }
   });
 
-  test("an SDK-rejected modify_operator is recorded as failed and is not executed", async () => {
+  test("a batch the SDK rejects is recorded as failed and is not executed", async () => {
     dispatch(okExec);
     let n = 0;
     const model = new MockLanguageModelV4({
@@ -2041,7 +2245,15 @@ describe("delegate mode", () => {
         n++;
         if (n === 1)
           return {
-            content: [{ type: "tool-call", toolCallId: "c1", toolName: "modify_operator", input: JSON.stringify({}) }],
+            content: [
+              {
+                type: "tool-call",
+                toolCallId: "c1",
+                toolName: "edit_workflow",
+                // The operators are a list: the SDK refuses the call before the tool sees it.
+                input: JSON.stringify({ operators: "op-1" }),
+              },
+            ],
             finishReason: finish("tool-calls"),
             usage: usage(1, 1),
             warnings: [],
@@ -2061,18 +2273,15 @@ describe("delegate mode", () => {
     expect(step.toolResults).toHaveLength(1);
     expect(step.toolResults?.[0]).toMatchObject({ toolCallId: "c1", isError: true });
     expect(toolOutputsOf(agent.getAllSteps()[2].inputMessages)).toEqual([
-      [
-        "modify_operator",
-        { type: "error-text", value: expect.stringContaining("Invalid input for tool modify_operator") },
-      ],
+      ["edit_workflow", { type: "error-text", value: expect.stringContaining("Invalid input for tool edit_workflow") }],
     ]);
     // Neither created nor executed.
     expect(executionPaths()).toEqual([]);
   });
 
-  test("a rejected modification suppresses the follow-up execution", async () => {
-    // A modification the validator rejected did not change anything, so executing afterwards would run
-    // the old workflow and report it as the result of the change.
+  test("a batch that is refused is not followed by an execution", async () => {
+    // A batch the validator refused changed nothing, so executing afterwards would execute the old workflow and
+    // report it as the result of the change.
     dispatch(okExec, srcOp("op-1", { fileName: "a.csv" }));
     const saved = (WorkflowSystemMetadata as any).instance;
     (WorkflowSystemMetadata as any).instance = undefined;
@@ -2096,8 +2305,10 @@ describe("delegate mode", () => {
                 {
                   type: "tool-call",
                   toolCallId: "c1",
-                  toolName: "modify_operator",
-                  input: JSON.stringify({ operatorId: "op-1", properties: { fileName: 123 }, summary: "s" }),
+                  toolName: "edit_workflow",
+                  input: JSON.stringify({
+                    operators: [{ operatorId: "op-1", properties: { fileName: 123 }, summary: "s" }],
+                  }),
                 },
               ],
               finishReason: finish("tool-calls"),

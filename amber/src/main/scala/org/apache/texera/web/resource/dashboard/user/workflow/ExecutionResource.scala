@@ -23,18 +23,21 @@ import io.dropwizard.auth.Auth
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
-  OperatorUpdateRequestBody
+  OperatorUpdateRequestBody,
+  SavedResultsRequest
 }
 import org.apache.texera.web.model.http.response.execution.{
   CreateExecutionFailure,
   ExecutionConsoleResponse,
   ExecutionLogResponse,
-  ExecutionStateResponse
+  ExecutionStateResponse,
+  SavedOperatorResult
 }
 import org.apache.texera.web.service.execution.{
   ExecutionCreator,
   ExecutionRecordReader,
   OperatorUpdates,
+  SavedResultLookup,
   WorkflowNotCompiled
 }
 
@@ -58,19 +61,20 @@ object ExecutionResource {
   private lazy val creator = new ExecutionCreator()
   private lazy val updates = new OperatorUpdates()
   private lazy val records = new ExecutionRecordReader()
+  private lazy val savedResults = new SavedResultLookup()
 }
 
 /**
   * Executions as the Dashboard service creates them and starts them on their computing units,
-  * the changes it makes to their operators while they are paused, and what each one recorded:
-  * its state, its log and its console output, which are answered whether or not its computing
-  * unit is still there.
+  * the changes it makes to their operators while they are paused, the results of earlier ones
+  * that still hold for a workflow, and what each one recorded: its state, its log and its
+  * console output, which are answered whether or not its computing unit is still there.
   *
   * Registered only by the Dashboard, as is [[WorkflowExecutionsResource]], whose path it
   * shares; Jersey merges the two, and none of their methods share a path and a method. The
   * first path segment after `/executions` is a workflow's id in that resource's routes and an
   * execution's id in this one's, whose last segments (`updates`, `state`, `log`, `console`) are
-  * none of that resource's.
+  * none of that resource's; `saved-results` is no id of either.
   *
   * A request that is not served is answered `{code, message}`, whatever its status.
   */
@@ -80,12 +84,18 @@ object ExecutionResource {
 class ExecutionResource(
     creator: ExecutionCreator,
     updates: OperatorUpdates,
-    records: ExecutionRecordReader = new ExecutionRecordReader()
+    records: ExecutionRecordReader = new ExecutionRecordReader(),
+    savedResults: SavedResultLookup = new SavedResultLookup()
 ) {
 
   // No-arg constructor for Jersey reflection. Tests use the param-ful form.
   def this() =
-    this(ExecutionResource.creator, ExecutionResource.updates, ExecutionResource.records)
+    this(
+      ExecutionResource.creator,
+      ExecutionResource.updates,
+      ExecutionResource.records,
+      ExecutionResource.savedResults
+    )
 
   /**
     * Creates an execution of a workflow and starts it on a computing unit (see
@@ -124,6 +134,29 @@ class ExecutionResource(
           )
           .build()
     }
+
+  /**
+    * The saved results that hold for a workflow as its editor holds it now: for each output
+    * port, the newest result of the caller's executions of the workflow that their next
+    * execution would read in place of computing it (see [[SavedResultLookup]]). An operator
+    * that does not compile, and each one downstream of it, has none. It reads, and changes
+    * nothing.
+    *
+    * @return 200 with a [[SavedOperatorResult]] for each. Otherwise 400 when the request is
+    *         malformed or names a warehouse it may not, and when the workflow is not one the
+    *         compiler can read, with why; 403 without the right to read the workflow; 503 when
+    *         the compiling service cannot be reached or too many compiles wait, and 504 when the
+    *         compile takes longer than its deadline.
+    */
+  @POST
+  @Path("/saved-results")
+  @RolesAllowed(Array("REGULAR", "ADMIN"))
+  def findSavedResults(
+      request: SavedResultsRequest,
+      @Auth user: SessionUser,
+      @HeaderParam(HttpHeaders.AUTHORIZATION) authorization: String
+  ): List[SavedOperatorResult] =
+    savedResults.find(request, user.getUser, authorization).toList
 
   /**
     * Makes a change to an operator of paused execution `eid` to run and hands it to the

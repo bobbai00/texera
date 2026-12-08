@@ -233,7 +233,7 @@ class CatalogApiSpec
     val rid = newChat(bob)
     // More keys than a small map holds in order by chance, and not in the order of the alphabet.
     val call =
-      """{"type":"tool-call","toolCallId":"t1","toolName":"add_operator","input":{"operatorType":"Filter","zeta":1,"properties":{"predicates":[{"value":"1","attribute":"kind","condition":"="}],"b":2,"a":1},"alpha":2,"mid":3,"beta":4,"omega":5}}"""
+      """{"type":"tool-call","toolCallId":"t1","toolName":"edit_workflow","input":{"operators":[{"operatorId":"op2","operatorType":"Filter","summary":"Keep kind 1","inputs":{"0":["op1"]},"properties":{"predicates":[{"value":"1","attribute":"kind","condition":"="}],"b":2,"a":1},"derivedFrom":[]}],"delete":["op9"]}}"""
     ok(
       as(bob, s"/v1/conversations/$rid/messages")
         .post(json(s"""{"messages":[{"role":"assistant","content":[$call]}]}"""))

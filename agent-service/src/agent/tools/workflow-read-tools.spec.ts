@@ -342,9 +342,7 @@ describe("get_operator_result", () => {
 
   test("returns the latest result within the result size limit, without claiming an execution now", () => {
     const result = operatorResult(context, "op1");
-    const executed = formatOperatorOutput("op1", completed(rows), 300);
-    expect(executed).toStartWith("Executed operator op1\n");
-    expect(result).toBe(executed.replace("Executed operator op1\n", "Latest result of operator op1:\n"));
+    expect(result).toBe(`Latest result of operator op1:\n${formatOperatorOutput(completed(rows), 300)}`);
     expect(result).toStartWith("Latest result of operator op1:\nOutput table shape: (30, 2)");
   });
 

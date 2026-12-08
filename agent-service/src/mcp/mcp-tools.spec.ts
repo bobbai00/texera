@@ -37,7 +37,7 @@ const search = {
 
 /** A server with these tools, which answers each call with what `answer` says. */
 function server(
-  tools: (typeof search)[],
+  tools: (typeof search & { annotations?: { readOnlyHint?: boolean } })[],
   answer: (call: { name: string; arguments: Record<string, unknown> }) => { content?: unknown; isError?: boolean }
 ): McpConnection & { calls: { name: string; arguments: Record<string, unknown> }[] } {
   const calls: { name: string; arguments: Record<string, unknown> }[] = [];
@@ -142,6 +142,23 @@ describe("loadOutsideTools", () => {
     expect(whole).toBe(module);
     expect(cut).toEndWith("\n… (cut here: the answer was longer. Ask for less at a time.)");
     expect(cut.length).toBeLessThan(huge.length + 100);
+  });
+
+  test("knows which tools only look something up: the ones their server says change nothing", async () => {
+    const marked = server(
+      [
+        { ...search, annotations: { readOnlyHint: true } },
+        { ...search, name: "save_search", annotations: { readOnlyHint: false } },
+        // A tool its server says nothing of is taken to change something.
+        { ...search, name: "lookup_variant" },
+      ],
+      () => ({ content: [] })
+    );
+
+    const outside = await loadOutsideTools({ biomcp: { url: "http://bio/mcp" } }, [], async () => marked);
+
+    expect(Object.keys(outside.tools)).toEqual(["search_pubmed", "save_search", "lookup_variant"]);
+    expect([...outside.lookups]).toEqual(["search_pubmed"]);
   });
 
   test("leaves out a server that cannot be reached, and says which, so that the agent works without it", async () => {
@@ -253,6 +270,26 @@ describe("the Texera MCP Server, as an agent connects to it", () => {
       "read_external_resource_file",
     ]);
     expect(outside.tools.find_user.description).toBe("What find_user does.");
+    await outside.close();
+  });
+
+  test("is told by the server which of its tools change nothing: those are the agent's lookups", async () => {
+    // As the server lists them: each with whether it only reads, from the API's contract.
+    const reading = new Set(listed.filter(name => !/^(add|share|unshare)_/.test(name)));
+    const texera = stub(listed.map(name => stubTool(name, undefined, reading.has(name))));
+
+    const outside = await loadOutsideTools({
+      texera: texeraMcpServer(texera.url, () => ({ Authorization: "Bearer alice" })),
+    });
+
+    expect([...outside.lookups].sort()).toEqual([
+      "find_user",
+      "get_conversation_resources",
+      "list_access",
+      "list_external_resource_files",
+      "list_versions",
+      "read_external_resource_file",
+    ]);
     await outside.close();
   });
 

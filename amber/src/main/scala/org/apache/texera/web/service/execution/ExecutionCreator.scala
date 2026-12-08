@@ -23,7 +23,6 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.typesafe.scalalogging.LazyLogging
 import org.apache.texera.amber.core.storage.{ExecutionTables, InputLinker, LakeFSInputLinker}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
-import org.apache.texera.amber.core.workflow.cache.CacheKeyUtil
 import org.apache.texera.amber.core.workflow.{
   CostHints,
   ExecutionPlan,
@@ -229,7 +228,7 @@ final class WorkflowNotCompiled(
   *  1. The saved results are those the user's earlier executions of the workflow keep for
   *     output ports of the plan whose key is unchanged ([[KeptResults.find]]): the key of a
   *     port is a hash of its operator and everything upstream of it, with the files they read
-  *     ([[CacheKeyUtil]]). Of those found, the plan holds the ones the execution reads
+  *     ([[KeptResults.keysOf]]). Of those found, the plan holds the ones the execution reads
   *     ([[ResultReuse]]), each of which must still be in the lake. None is looked for in a
   *     plan with a loop, nor for an execution that replays or writes a replay log: such an
   *     execution computes every result itself.
@@ -649,12 +648,12 @@ class ExecutionCreator(
     }
     context.costHints = hints
     val keys: Map[GlobalPortIdentity, String] =
-      if (unlinked.plan.hasLoop || replay.isDefined || replayLog.isDefined) Map.empty
-      else CacheKeyUtil.computeCacheKeys(unlinked.plan).map { case (port, key) => port -> key.hash }
+      if (replay.isDefined || replayLog.isDefined) Map.empty
+      else KeptResults.keysOf(unlinked.plan)
 
     def attempt(left: Int): Planned = {
       val found =
-        if (left > 1) KeptResults.find(wid.id, uid, warehouse, eid.id, keys)
+        if (left > 1) KeptResults.find(wid.id, uid, warehouse, Some(eid.id), keys)
         else Map.empty[GlobalPortIdentity, SavedResult]
       val reuse = ResultReuse.of(
         context,

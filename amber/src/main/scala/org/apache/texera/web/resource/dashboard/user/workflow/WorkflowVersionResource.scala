@@ -208,6 +208,7 @@ object WorkflowVersionResource {
     var lastVersionTime = lastVersion.getCreationTime
     impEncodedVersions = impEncodedVersions :+ VersionEntry(
       lastVersion.getVid,
+      lastVersion.getVno,
       lastVersion.getCreationTime,
       lastVersion.getContent,
       true
@@ -230,6 +231,7 @@ object WorkflowVersionResource {
       }
       impEncodedVersions = impEncodedVersions :+ VersionEntry(
         version.getVid,
+        version.getVno,
         version.getCreationTime,
         version.getContent,
         versionImportance
@@ -320,12 +322,15 @@ object WorkflowVersionResource {
     * This class is to add version importance encoding to the existing `VersionEntry` from DB
     *
     * @param vId
+    * @param vNo          the version's number in its workflow, whose versions are numbered from 1 in
+    *                     the order they were saved: what a change to the workflow is told it saved
     * @param creationTime
     * @param content
     * @param importance false is not an important version and true is an important version
     */
   case class VersionEntry(
       vId: Integer,
+      vNo: Integer,
       creationTime: Timestamp,
       content: String,
       importance: Boolean
@@ -356,7 +361,12 @@ class WorkflowVersionResource {
     } else {
       encodeVersionImportance(
         context
-          .select(WORKFLOW_VERSION.VID, WORKFLOW_VERSION.CREATION_TIME, WORKFLOW_VERSION.CONTENT)
+          .select(
+            WORKFLOW_VERSION.VID,
+            WORKFLOW_VERSION.VNO,
+            WORKFLOW_VERSION.CREATION_TIME,
+            WORKFLOW_VERSION.CONTENT
+          )
           .from(WORKFLOW_VERSION)
           .where(WORKFLOW_VERSION.WID.eq(wid))
           .orderBy(WORKFLOW_VERSION.CREATION_TIME.desc())

@@ -35,20 +35,19 @@ import {
 import { buildSystemPrompt } from "./prompts";
 import { skillsFor, type Skill } from "./skills";
 import {
-  createAddOperatorTool,
-  createModifyOperatorTool,
-  createDeleteOperatorTool,
-  TOOL_NAME_ADD_OPERATOR,
-  TOOL_NAME_MODIFY_OPERATOR,
-  TOOL_NAME_DELETE_OPERATOR,
+  createEditWorkflowTool,
+  TOOL_NAME_EDIT_WORKFLOW,
+  type SavedWorkflow,
   type ToolContext,
-} from "./tools/workflow-crud-tools";
+} from "./tools/workflow-edit-tools";
 import {
-  createExecuteOperatorTool,
-  executeOperatorAndFormat,
-  TOOL_NAME_EXECUTE_OPERATOR,
+  createExecuteWorkflowTool,
+  executeAndFormat,
+  requestAfterEdit,
+  TOOL_NAME_EXECUTE_WORKFLOW,
   type ExecutionConfig,
 } from "./tools/workflow-execution-tools";
+import { CallOrder } from "./tools/call-order";
 import {
   createGetOperatorResultTool,
   createGetWorkflowTool,
@@ -70,7 +69,12 @@ import {
   TOOL_NAME_START_WORKFLOW,
   TOOL_NAME_USE_COMPUTING_UNIT,
 } from "./tools/conversation-tools";
-import { createResourceTools } from "./tools/resource-tools";
+import {
+  createResourceTools,
+  TOOL_NAME_DESCRIBE_RESOURCE,
+  TOOL_NAME_LIST_RESOURCES,
+  TOOL_NAME_READ_FILE,
+} from "./tools/resource-tools";
 import { endedWith, unexecutedToolCallsMessage } from "./util/context-utils";
 import {
   asRead,
@@ -93,7 +97,7 @@ import { createErrorResult, isErrorResult } from "./tools/tools-utility";
 import { changeRoom, readRoom, roomsInUse, tellPresence } from "../api/room-api";
 import { listComputingUnits, warehouseFor } from "../api/resource-api";
 import { readExternalResource } from "../api/external-resource-api";
-import { createWorkflow } from "../api/workflow-api";
+import { createWorkflow, newestVersion } from "../api/workflow-api";
 import type { WorkflowContent } from "../types/workflow";
 import type { Reference } from "../types/chat";
 import type { ChatMessage } from "../chat/chat-store";
@@ -118,15 +122,29 @@ const NO_COMPUTING_UNIT =
   `with ${TOOL_NAME_USE_COMPUTING_UNIT}, or make one with ${TOOL_NAME_CREATE_COMPUTING_UNIT}.`;
 
 /** What an agent in a chat is told when it changes or executes a workflow before the chat has one. */
-const NO_WORKFLOW = `This chat has no workflow yet. Call ${TOOL_NAME_START_WORKFLOW} with a short name for it first, then add its operators.`;
+const NO_WORKFLOW = `This chat has no workflow yet. Call ${TOOL_NAME_START_WORKFLOW} with a short name for it first, then write its operators.`;
 
 /** What it is told when it reads the workflow before the chat has one: reading fails nothing. */
 const NO_WORKFLOW_TO_READ =
   "This chat has no workflow yet, so there is nothing to read. Start one with " +
   `${TOOL_NAME_START_WORKFLOW} when the person asks you to build something.`;
 
-/** The tools that change the workflow, whose changes are made in its room where a deployment edits in rooms. */
-const WORKFLOW_CHANGING_TOOLS = new Set([TOOL_NAME_ADD_OPERATOR, TOOL_NAME_MODIFY_OPERATOR, TOOL_NAME_DELETE_OPERATOR]);
+/**
+ * The agent's own tools that change nothing: lookups, which are executed at the same time when the model writes
+ * several calls in one step (CallOrder). Every other tool of its own is a change, executed alone. A tool of an MCP
+ * server is a lookup when its server says that it changes nothing.
+ */
+const LOOKUP_TOOLS: ReadonlySet<string> = new Set([
+  TOOL_NAME_LOAD_SKILL,
+  TOOL_NAME_GET_WORKFLOW,
+  TOOL_NAME_GET_OPERATOR_RESULT,
+  TOOL_NAME_LIST_OPERATOR_TYPES,
+  TOOL_NAME_GET_OPERATOR_SCHEMA,
+  TOOL_NAME_LIST_RESOURCES,
+  TOOL_NAME_DESCRIBE_RESOURCE,
+  TOOL_NAME_READ_FILE,
+  TOOL_NAME_LIST_COMPUTING_UNITS,
+]);
 
 /** Who the agent works for, and on what: the workflow, which a chat may not have yet, and where it executes. */
 export interface DelegateConfig {
@@ -247,8 +265,8 @@ export class TexeraAgent {
   private readonly unitOf = new Map<number, number>();
   /** The computing unit chosen last in the chat, by anyone. */
   private lastUnit: number | undefined;
-  /** The tools the agent has from outside Texera, by name: those of the MCP servers the deployment names. */
-  private outside: Record<string, any> = {};
+  /** The tools the agent has from outside Texera: those of the MCP servers the deployment names. */
+  private outside: OutsideTools | undefined;
   /**
    * Texera's own tools as the Texera MCP Server gives them, generated from the contract of its API: for a chat's
    * agent, where the deployment says where that server is. Each call is made as whoever the agent works for then.
@@ -267,10 +285,13 @@ export class TexeraAgent {
   private readonly ownConversation?: OwnConversation;
 
   /**
-   * The id the agent step now being generated will take. A step is recorded when it ends, but an
-   * add or modify call executes its operator before that, and the result is filed under this step.
+   * The id the agent step now being generated will take. A step is recorded when it ends, but a call that changes
+   * the workflow executes what it wrote before that, and the results are filed under this step.
    */
   private stepInProgress: string | undefined = undefined;
+
+  /** The order in which a step's tool calls are executed, when the model writes several in one step. */
+  private readonly callOrder = new CallOrder();
 
   private currentMessageId: string | undefined = undefined;
 
@@ -343,7 +364,7 @@ export class TexeraAgent {
     if (this.conversational) {
       const own = Object.keys(this.createTools());
       try {
-        this.outside = (await outsideTools(env.AGENT_MCP_SERVERS, own)).tools;
+        this.outside = await outsideTools(env.AGENT_MCP_SERVERS, own);
       } catch (error) {
         this.log.error({ err: error }, "failed to load the tools from outside");
       }
@@ -370,7 +391,7 @@ export class TexeraAgent {
       skills: this.skills,
       conversational: this.conversational,
       // A tool from outside that has the name of one of Texera's is not the one the agent has under that name.
-      outsideTools: Object.keys(this.outside).filter(name => !(name in texera)),
+      outsideTools: Object.keys(this.outside?.tools ?? {}).filter(name => !(name in texera)),
       // Only an agent that has tools which take a conversation is told which one its own chat is.
       ...(Object.keys(texera).length > 0 && { conversation: this.conversation.rid }),
     });
@@ -431,10 +452,14 @@ export class TexeraAgent {
    * Makes in the workflow's room what a tool call just changed, before the call answers, and shows the people there
    * where the agent is at work. A change the room refuses, as one by a user who may only look at the workflow, is
    * undone here and thrown, for the tool to tell the model in place of its own word that the change was made.
-   * Nothing to do where the workflow is not edited in a room: it is then saved as it changes.
+   * Nothing to do where the workflow is not edited in a room: it is then saved a moment after it changes.
+   *
+   * @returns the workflow and the number of the version it has since: the room saves a change before it answers,
+   *          so the newest version is the one this change made. None where the catalog does not say.
    */
-  private async commitChange(operatorIds: string[] = []): Promise<void> {
-    if (!this.inRoom) return;
+  private async commitChange(operatorIds: string[] = []): Promise<SavedWorkflow | undefined> {
+    const room = this.room;
+    if (!room) return undefined;
     try {
       await this.writeToRoom();
     } catch (error) {
@@ -443,6 +468,14 @@ export class TexeraAgent {
       throw error;
     }
     if (operatorIds.length > 0) void this.showInRoom(operatorIds);
+    try {
+      const version = await newestVersion(room.token, room.workflowId);
+      return version === undefined ? undefined : { id: room.workflowId, version };
+    } catch (error) {
+      // The change stands: only which version it made is not known.
+      this.log.warn({ err: error }, "could not read the version a change was saved as");
+      return undefined;
+    }
   }
 
   /** Shows the people in the room where the agent is at work: on the operators it just added or changed. */
@@ -482,15 +515,6 @@ export class TexeraAgent {
   }
 
   private createTools(): Record<string, any> {
-    const operatorSchemas = new Map<string, any>();
-    for (const type of Object.keys(this.metadataStore.getAllOperatorTypes())) {
-      const jsonSchema = this.metadataStore.getSchema(type);
-      const additionalMetadata = this.metadataStore.getAdditionalMetadata(type);
-      if (jsonSchema) {
-        operatorSchemas.set(type, { jsonSchema, additionalMetadata });
-      }
-    }
-
     const getExecutionConfig = this.delegateConfig ? () => this.buildExecutionConfig()! : undefined;
     // An agent that chooses its computing unit executes nothing before it has chosen one.
     const noUnit = () =>
@@ -499,24 +523,24 @@ export class TexeraAgent {
     const context: ToolContext = {
       metadataStore: this.metadataStore,
       placeOnlyNew: this.conversational,
-      settings: {
-        maxOperatorResultCharLimit: this.settings.maxOperatorResultCharLimit,
-        toolTimeoutMs: this.settings.toolTimeoutMs,
-        executionTimeoutMs: this.settings.executionTimeoutMs,
-      },
-      // An add or modify call changes the workflow, so the result of executing the changed operator
-      // holds from the step that made the call on, not from the head that step started at.
-      executeOperator: getExecutionConfig
-        ? async (operatorId, options) => {
+      // A batch changes the workflow, so the results of executing what it wrote hold from the step that made the
+      // call on, not from the head that step started at.
+      executeWritten: getExecutionConfig
+        ? async (operatorIds, options) => {
             // The change stands, and its result says why no execution follows it, and what to do first.
             const why = noUnit();
-            if (why !== undefined) return `Not executed. ${why}`;
-            return await executeOperatorAndFormat(this.workflowState, getExecutionConfig(), operatorId, {
-              ...options,
-              onResult: (opId, operatorInfo) => {
-                this.recordResult(opId, this.stepInProgress ?? this.head, operatorInfo);
-              },
-            });
+            if (why !== undefined) return { text: `Not executed. ${why}` };
+            return await executeAndFormat(
+              this.workflowState,
+              getExecutionConfig(),
+              requestAfterEdit(this.workflowState, operatorIds),
+              {
+                ...options,
+                onResult: (opId, operatorInfo) => {
+                  this.recordResult(opId, this.stepInProgress ?? this.head, operatorInfo);
+                },
+              }
+            );
           }
         : undefined,
       commitChange: operatorIds => this.commitChange(operatorIds),
@@ -552,13 +576,11 @@ export class TexeraAgent {
       [TOOL_NAME_GET_OPERATOR_RESULT]: createGetOperatorResultTool(readContext),
       [TOOL_NAME_LIST_OPERATOR_TYPES]: createListOperatorTypesTool(this.metadataStore),
       [TOOL_NAME_GET_OPERATOR_SCHEMA]: createGetOperatorSchemaTool(this.metadataStore),
-      [TOOL_NAME_DELETE_OPERATOR]: createDeleteOperatorTool(this.workflowState, context),
-      [TOOL_NAME_ADD_OPERATOR]: createAddOperatorTool(this.workflowState, operatorSchemas, context),
-      [TOOL_NAME_MODIFY_OPERATOR]: createModifyOperatorTool(this.workflowState, context),
+      [TOOL_NAME_EDIT_WORKFLOW]: createEditWorkflowTool(this.workflowState, context),
     };
 
     if (getExecutionConfig) {
-      tools[TOOL_NAME_EXECUTE_OPERATOR] = createExecuteOperatorTool(
+      tools[TOOL_NAME_EXECUTE_WORKFLOW] = createExecuteWorkflowTool(
         this.workflowState,
         getExecutionConfig,
         (opId, operatorInfo) => {
@@ -587,8 +609,8 @@ export class TexeraAgent {
       };
       const hasNoWorkflow = () => this.delegateConfig?.workflowId === undefined;
       const noWorkflow = () => (hasNoWorkflow() ? NO_WORKFLOW : undefined);
-      for (const name of WORKFLOW_CHANGING_TOOLS) answeredWhile(name, noWorkflow, createErrorResult);
-      answeredWhile(TOOL_NAME_EXECUTE_OPERATOR, () => noWorkflow() ?? noUnit(), createErrorResult);
+      answeredWhile(TOOL_NAME_EDIT_WORKFLOW, noWorkflow, createErrorResult);
+      answeredWhile(TOOL_NAME_EXECUTE_WORKFLOW, () => noWorkflow() ?? noUnit(), createErrorResult);
       // Reading a workflow that is not there fails nothing: the answer says there is none yet.
       for (const name of [TOOL_NAME_GET_WORKFLOW, TOOL_NAME_GET_OPERATOR_RESULT]) {
         answeredWhile(
@@ -629,13 +651,44 @@ export class TexeraAgent {
           startWorkflow: name => this.startWorkflow(name),
         }),
         { [TOOL_NAME_ASK_USER]: createAskUserTool() },
-        this.outside,
+        this.outside?.tools ?? {},
         // Texera's own tools last: one of them is not replaced by a tool from outside that has its name.
         this.texera?.tools ?? {}
       );
     }
 
-    return tools;
+    return this.inOrder(tools);
+  }
+
+  /**
+   * The tools, each executed in its turn when the model writes several calls in one step: lookups at the same time,
+   * a change alone and in the place it was written (CallOrder). A tool that is not executed, as a question to the
+   * person, has no turn to wait for.
+   */
+  private inOrder(tools: Record<string, any>): Record<string, any> {
+    const texera = this.texera?.tools ?? {};
+    const isLookup = (name: string) =>
+      // A tool has the name of one of Texera's where both a server from outside and Texera's own list it.
+      name in texera
+        ? this.texera!.lookups.has(name)
+        : LOOKUP_TOOLS.has(name) || (this.outside?.lookups.has(name) ?? false);
+    return Object.fromEntries(
+      Object.entries(tools).map(([name, each]) => {
+        if (typeof each.execute !== "function") return [name, each];
+        const alone = !isLookup(name);
+        return [
+          name,
+          {
+            ...each,
+            // The SDK tells a step's calls here one after another, in the order the model wrote them, before it
+            // executes any: that is when each takes its place.
+            onInputAvailable: ({ toolCallId }: { toolCallId: string }) => this.callOrder.arrive(toolCallId, alone),
+            execute: (args: unknown, options?: { toolCallId?: string; abortSignal?: AbortSignal }) =>
+              this.callOrder.run(options?.toolCallId, alone, () => each.execute(args, options), options?.abortSignal),
+          },
+        ];
+      })
+    );
   }
 
   /** Makes the agent's tools anew, as after its settings changed, and takes the skills that are of use with them. */
@@ -1181,8 +1234,6 @@ export class TexeraAgent {
           instructions: this.systemPrompt,
           tools: this.getEnabledTools(),
           temperature: 0.2,
-          // The tools change one workflow, the agent's copy of it and its room: one call at a time.
-          toolCallConcurrency: 1,
           stopWhen: ({ steps }) => {
             if (stepFailure) return true;
             stoppedAtStepLimit = steps.length >= maxSteps;
@@ -1201,16 +1252,18 @@ export class TexeraAgent {
               }
             }
             this.stepInProgress = this.generateStepId();
+            // No call of a step before this one still holds a place: one that was never executed would keep this
+            // step's calls waiting.
+            this.callOrder.clear();
             lastPreparedMessages = messages;
             return undefined;
           },
+          // The model may write several tool calls in one step, as three lookups, or a lookup beside a change: the
+          // SDK starts them together, and each is executed in its turn (CallOrder). The model is reached through
+          // the LiteLLM proxy as an OpenAI chat model, whatever provider is behind it, so this one option says it.
           // reasoning_effort is configured per-model in litellm-config.yaml via extra_body
           // to bypass LiteLLM's param validation — do not pass it here.
-          providerOptions: {
-            openai: { parallelToolCalls: false },
-            anthropic: { disableParallelToolUse: true },
-            mistral: { parallelToolCalls: false },
-          },
+          providerOptions: { openai: { parallelToolCalls: true } },
         });
 
         const result = await loop.generate({
@@ -1360,6 +1413,7 @@ export class TexeraAgent {
     } finally {
       this.abortController = null;
       this.stepInProgress = undefined;
+      this.callOrder.clear();
       this.currentMessageId = undefined;
       this.state = AgentStateEnum.AVAILABLE;
       void this.leaveRoom();
@@ -1397,69 +1451,28 @@ export class TexeraAgent {
     this.stepsById.set(INITIAL_STEP_ID, initialStep);
   }
 
-  private getOperatorIdsFromStep(step: ReActStep): { added: string[]; modified: string[] } {
-    const added: string[] = [];
-    const modified: string[] = [];
-
-    if (!step.toolResults) {
-      return { added, modified };
-    }
-
-    for (const result of step.toolResults) {
-      if (result.isError || !result.output) continue;
-
-      const toolCall = step.toolCalls?.find(tc => tc.toolCallId === result.toolCallId);
-      const toolName = toolCall?.toolName || "";
-
-      const outputStr = typeof result.output === "string" ? result.output : JSON.stringify(result.output);
-
-      const addedMatch = outputStr.match(/Added operator ([a-zA-Z0-9_-]+)/);
-      if (addedMatch && (toolName === TOOL_NAME_ADD_OPERATOR || toolName.toLowerCase().includes("add"))) {
-        added.push(addedMatch[1]);
-        continue;
+  /** The operators a step wrote: those of its batches that changed the workflow. */
+  private operatorsWrittenIn(step: ReActStep): string[] {
+    const written: string[] = [];
+    for (const call of step.toolCalls ?? []) {
+      if (call.toolName !== TOOL_NAME_EDIT_WORKFLOW) continue;
+      const result = step.toolResults?.find(each => each.toolCallId === call.toolCallId);
+      if (!result || result.isError) continue;
+      for (const operator of (call.input as { operators?: { operatorId?: unknown }[] })?.operators ?? []) {
+        if (typeof operator?.operatorId === "string") written.push(operator.operatorId);
       }
-
-      const modifiedMatch = outputStr.match(/Operator ([a-zA-Z0-9_-]+) modified/);
-      if (modifiedMatch && (toolName === TOOL_NAME_MODIFY_OPERATOR || toolName.toLowerCase().includes("modify"))) {
-        modified.push(modifiedMatch[1]);
-        continue;
-      }
-
-      try {
-        const output = JSON.parse(outputStr);
-        if (output.operatorId) {
-          if (toolName === TOOL_NAME_ADD_OPERATOR) {
-            added.push(output.operatorId);
-          } else if (toolName === TOOL_NAME_MODIFY_OPERATOR) {
-            modified.push(output.operatorId);
-          }
-        }
-      } catch {}
     }
-
-    return { added, modified };
+    return written;
   }
 
+  /** The steps that wrote one of the operators, or every step when none is named. */
   public getReActStepsByOperatorIds(operatorIds: string[]): ReActStep[] {
     const allSteps = this.getReActSteps();
     if (!operatorIds || operatorIds.length === 0) {
       return allSteps;
     }
-
-    const operatorIdSet = new Set(operatorIds);
-    const relevantSteps: ReActStep[] = [];
-
-    for (const step of allSteps) {
-      const { added, modified } = this.getOperatorIdsFromStep(step);
-
-      const affectsOperator = [...added, ...modified].some(id => operatorIdSet.has(id));
-
-      if (affectsOperator) {
-        relevantSteps.push(step);
-      }
-    }
-
-    return relevantSteps;
+    const asked = new Set(operatorIds);
+    return allSteps.filter(step => this.operatorsWrittenIn(step).some(id => asked.has(id)));
   }
 
   destroy(): void {

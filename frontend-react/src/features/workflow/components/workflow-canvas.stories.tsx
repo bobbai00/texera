@@ -633,6 +633,50 @@ export const KeptResults: Story = {
   },
 };
 
+/**
+ * Beside what the execution shown kept, the results an earlier execution kept of operators it left out, which still
+ * hold for the workflow as it is: the same chip, drawn quieter, with a dashed outline and a clock. Its title says
+ * that it is an earlier execution's, and when that one ended. A click shows it like any result.
+ */
+export const EarlierResults: Story = {
+  args: {
+    content: sorted,
+    progress: {
+      scan: { state: "Completed", inputRows: 0, outputRows: 5265 },
+      filter: { state: "Completed", inputRows: 5265, outputRows: 3 },
+    },
+    results: {
+      filter: { kind: "table", totalRows: 3, revision: 1 },
+      limit: {
+        kind: "table",
+        totalRows: 3,
+        revision: 0,
+        earlier: { executionId: 4, endedAt: Date.UTC(2026, 10, 18, 10, 0, 12) },
+      },
+      sort: { kind: "visualization", html: "<p>Bars</p>", revision: 0, earlier: { executionId: 4 } },
+    },
+    onShowResult: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
+    const flow = await drawnCanvas(canvasElement);
+    const own = within(flow).getByRole("button", { name: "Result of Filter: 3 rows" });
+    const earlier = within(flow).getByRole("button", { name: "Earlier result of Limit: 3 rows" });
+
+    await expect(getComputedStyle(own).borderStyle).toBe("solid");
+    await expect(getComputedStyle(earlier).borderStyle).toBe("dashed");
+    await expect(getComputedStyle(earlier).color).not.toBe(getComputedStyle(own).color);
+    // No word on it is smaller than the app's smallest.
+    await expect(parseFloat(getComputedStyle(earlier).fontSize)).toBeGreaterThanOrEqual(12);
+    await expect(earlier.title).toMatch(/^Show the result of Limit: 3 rows\. From an earlier execution · ended /);
+    // One whose execution's record is gone says no time.
+    await expect(within(flow).getByRole("button", { name: "Earlier result of Sort: Visualization" }).title).toBe(
+      "Show the result of Sort: Visualization. From an earlier execution"
+    );
+    await userEvent.click(earlier);
+    await expect(args.onShowResult).toHaveBeenCalledWith("limit");
+  },
+};
+
 /** A ring 2px wide, in a color at its full strength, as a box's shadow says it. */
 const fullRing = /oklch\([^/)]+\) 0px 0px 0px 2px/;
 

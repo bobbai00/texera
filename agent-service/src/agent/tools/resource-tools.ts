@@ -33,7 +33,7 @@ import {
   type ListedResource,
   type ResourceKind,
 } from "../../api/resource-api";
-import type { ResourceReference } from "../../types/chat";
+import { resourceLink, type ResourceReference } from "../../types/chat";
 import type { WorkflowState } from "../workflow-state";
 import { createErrorResult, wordsForModel, type RichToolResult } from "./tools-utility";
 
@@ -51,7 +51,7 @@ export interface ResourceToolContext {
    * Makes a change to the workflow where it is kept besides the agent's own copy of it, such as its room. It throws
    * when the change is refused there, having undone it in the copy.
    */
-  commitChange?: () => Promise<void>;
+  commitChange?: () => Promise<unknown>;
   /**
    * Told when the agent opens a dataset or a model, by its id, for whoever keeps what a chat read. It is to fail
    * nothing: what it cannot record, it leaves unrecorded.
@@ -73,12 +73,17 @@ function referenceOf({ repositoryName: _repositoryName, ...reference }: ListedRe
   return reference;
 }
 
+/**
+ * A resource as a tool's words give it to the agent: its name, what it is, the path of its newest version, which a
+ * workflow reads it by, and its link, which an answer recommends it by.
+ */
 function line(resource: ListedResource): string {
   const made = [resource.framework, resource.format].filter(Boolean).join(", ");
   return (
     `- ${resource.name}${made ? ` [${made}]` : ""} (id ${resource.id}, owner: ${resource.ownerEmail})` +
     (resource.description ? `\n  ${resource.description}` : "") +
-    (resource.path ? `\n  newest version: ${resource.path}` : "\n  no version yet")
+    (resource.path ? `\n  newest version: ${resource.path}` : "\n  no version yet") +
+    `\n  link: ${resourceLink(resource.kind, resource.id)}`
   );
 }
 
