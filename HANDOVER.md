@@ -27,8 +27,8 @@ one access rule, a Resource Catalog Service and a Texera MCP Server generated fr
 shared as resources, the agent on native messages and skills, and a result cache. See
 [Unified Resources, Shared Chats And The Result Cache](#unified-resources-shared-chats-and-the-result-cache); `git log
 --first-parent e7faefd22..t20/catalog` lists its commits. Unlike `feat/texera-2-0`, it takes apache main directly:
-main at `93d2f1e27` was merged on December 3, 2026 (`9de171877`), whose message says what of main was taken and what
-the branch kept.
+main at `93d2f1e27` was merged on December 3, 2026 (`9de171877`), and main at `7744677e3` on December 11
+(`1e4dc2b12`). Each merge's message says what of main was taken and what the branch kept.
 
 ## What This Branch Is
 
@@ -792,8 +792,11 @@ the port"; operator names and descriptions "are all one line, so they're never s
    panel without results and minimized unless an execution failed; the buttons on the card's top edge; every setting
    in the summary, not the first two; a size kept per kind of result.
 8. To do:
-   1. The end-to-end page object and specs are changed to open a result by its chip (`openResult`, `result`,
-      `executionState` for the minimized panel) and were not run.
+   1. Done on December 11, after the merge of main: the end-to-end page object and specs that open a result by its
+      chip (`openResult`, `result`, `executionState` for the minimized panel) were run, and two of their expectations
+      were wrong. The minimized panel's button is named "Execution" alone, because a status inside a button is not
+      part of its name. And a Projection after a Limit of 1 keeps "1 row". With both fixed, on the stack of
+      `t20/*:m1`, 34 passed and the 4 that need a model were skipped.
    2. A wide table scrolls sideways inside the table, whose scrollbar is under its last row: the card's own
       scrolling shows it only at the bottom of a page. As it was in the panel.
    3. That an execution's results could not be read is said only in the Execution panel's header, which is minimized.

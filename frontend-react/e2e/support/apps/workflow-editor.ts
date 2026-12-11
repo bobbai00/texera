@@ -47,8 +47,9 @@ export class WorkflowEditor {
     this.canvas = page.getByLabel("Workflow canvas");
     this.toolbar = page.getByRole("toolbar", { name: "Workflow" });
     this.execution = this.panel("Execution");
+    // The minimized panel's button is named by its title alone: a status inside it is not part of its name.
     this.executionState = page
-      .getByRole("button", { name: /^Execution / })
+      .getByRole("button", { name: "Execution", exact: true })
       .or(this.execution)
       .getByRole("status");
     this.result = page.getByRole("region", { name: /^(Earlier result|Result) of / });
