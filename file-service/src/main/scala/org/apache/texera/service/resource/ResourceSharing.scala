@@ -165,9 +165,9 @@ object ResourceSharing {
       requesterUid: Integer
   ): Response = {
     requireWriteAccess(ctx, kind, id, requesterUid)
-    val granteeUid = Option(
-      ctx.select(USER.UID).from(USER).where(USER.EMAIL.eq(email)).fetchOne(USER.UID)
-    ).getOrElse(throw new BadRequestException(s"No user with email $email"))
+    val granteeUid = OwnerAccess
+      .registeredUid(ctx, email)
+      .getOrElse(throw new BadRequestException(s"No registered user with email $email"))
     requireNotOwner(ctx, kind, id, granteeUid)
 
     ResourceAccess.revoke(ctx, id, granteeUid)

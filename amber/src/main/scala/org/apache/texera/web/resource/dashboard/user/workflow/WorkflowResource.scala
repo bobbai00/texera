@@ -596,7 +596,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
     *
     * @param workflowIDs The IDs of workflows to delete
     * @param sessionUser Current authenticated user
-    * @return Unit, with appropriate HTTP status: 200 if deleted, 400 if not exists
+    * @return Unit, with 204 if all were deleted, or 403 (nothing deleted) if the user does not own one
     */
   @POST
   @RolesAllowed(Array("REGULAR", "ADMIN"))
@@ -605,6 +605,12 @@ class WorkflowResource(expiry: ExecutionExpiry) {
     val user = sessionUser.getUser
 
     try {
+      // Check every workflow first, so a selection with one the user does not own deletes
+      // nothing and drops no table
+      if (!workflowIDs.wids.forall(wid => Workflows.levelOf(wid, user.getUid) == AccessLevel.Own)) {
+        throw new ForbiddenException("Only the owner can delete a workflow.")
+      }
+
       // Find all execution IDs related to these workflows
       val eids = context
         .select(WORKFLOW_EXECUTIONS.EID)
@@ -616,12 +622,6 @@ class WorkflowResource(expiry: ExecutionExpiry) {
         .asScala
         .toList
 
-      // Checked for every workflow before anything goes: a refused request drops no table.
-      for (wid <- workflowIDs.wids) {
-        if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Own) {
-          throw new BadRequestException("The workflow does not exist.")
-        }
-      }
       eids.foreach(eid => expiry.dropAll(eid.longValue()))
 
       // Delete workflows in a transaction
@@ -631,8 +631,8 @@ class WorkflowResource(expiry: ExecutionExpiry) {
         }
       }
     } catch {
-      case _: BadRequestException =>
-      case NonFatal(exception)    => throw new WebApplicationException(exception)
+      case e: ForbiddenException => throw e
+      case NonFatal(exception)   => throw new WebApplicationException(exception)
     }
   }
 

@@ -303,7 +303,7 @@ check() {
       v24.*) ;;
       *) problem "Node 24 on the PATH, for the Angular app (or --skip-angular)" ;;
     esac
-    ls "$ROOT"/frontend/.yarn/releases/yarn-*.cjs >/dev/null 2>&1 || problem "frontend/.yarn/releases/yarn-*.cjs, the Angular app's yarn"
+    need corepack "it comes with Node 24 and runs the yarn that frontend/package.json names"
   fi
   for name in $with_dockerfile; do
     pair=$(dockerfile_of "$name")
@@ -349,13 +349,12 @@ build_dists() {
     || die "sbt could not generate the jOOQ classes from $(database), and compiled against the ones an earlier build left: see $log, and check the address, the user and the password"
 }
 
-# The Angular app, which the dashboard serves from /frontend/dist.
+# The Angular app, which the dashboard serves from /frontend/dist. Corepack runs the yarn that the
+# packageManager field of frontend/package.json names.
 build_angular() {
-  local yarn
-  yarn=$(ls "$ROOT"/frontend/.yarn/releases/yarn-*.cjs 2>/dev/null | head -1 || true)
   say "the Angular app, for the image of $DASHBOARD"
-  step_in "$ROOT/frontend" node "${yarn:-.yarn/releases/yarn-<version>.cjs}" install --immutable
-  step_in "$ROOT/frontend" node "${yarn:-.yarn/releases/yarn-<version>.cjs}" build
+  step_in "$ROOT/frontend" corepack yarn install --immutable
+  step_in "$ROOT/frontend" corepack yarn build
   if $dry; then return 0; fi
   [ -f "$ROOT/frontend/dist/index.html" ] || die "the Angular build left no frontend/dist/index.html"
 }

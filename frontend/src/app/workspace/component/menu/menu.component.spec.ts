@@ -29,11 +29,7 @@ import { WorkflowResultExportService } from "../../service/workflow-result-expor
 
 import { HANDOVER_DRAIN_TIMEOUT_MS, MenuComponent } from "./menu.component";
 import { WorkflowWebsocketService } from "../../service/workflow-websocket/workflow-websocket.service";
-import type {
-  ExecutionDurationUpdateEvent,
-  TexeraWebsocketEvent,
-  WorkflowFatalError,
-} from "../../types/workflow-websocket.interface";
+import type { TexeraWebsocketEvent, WorkflowFatalError } from "../../types/workflow-websocket.interface";
 import { OperatorMetadataService } from "../../service/operator-metadata/operator-metadata.service";
 import { StubOperatorMetadataService } from "../../service/operator-metadata/stub-operator-metadata.service";
 import { ComputingUnitStatusService } from "../../../common/service/computing-unit/computing-unit-status/computing-unit-status.service";
@@ -1005,7 +1001,7 @@ describe("MenuComponent", () => {
       const convert = vi
         .spyOn(component["workflowToPythonService"], "convertToPython")
         .mockReturnValue(of({ type: "success", pythonCode: "print(1)" } as any));
-      const validSubgraph = vi.spyOn(validationWorkflowService, "getValidTexeraGraph");
+      const validSubgraph = vi.spyOn(validationWorkflowService, "getValidOperatorIDs");
       workflowActionService.addOperator(mockScanPredicate, mockPoint);
       validationStream$.next({ errors: {}, workflowEmpty: false });
 

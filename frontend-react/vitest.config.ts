@@ -26,6 +26,21 @@ export default mergeConfig(
   viteConfig,
   defineConfig({
     test: {
+      // `yarn test:ci` measures the app's own code; CI uploads coverage/lcov.info.
+      coverage: {
+        provider: "v8",
+        reporter: ["text", "lcovonly"],
+        include: ["src/**"],
+        // Generated code, test helpers and stories are not the app's own code.
+        exclude: [
+          "src/routeTree.gen.ts",
+          "src/components/ui/**",
+          "src/components/resource/gen/**",
+          "src/testing/**",
+          "src/**/*.test.{ts,tsx}",
+          "src/**/*.stories.tsx",
+        ],
+      },
       projects: [
         {
           // `yarn test`: unit and component tests on jsdom, with MSW as the backend.

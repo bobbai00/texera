@@ -192,7 +192,7 @@ export interface TexeraAgentConfig {
   model: LanguageModel;
   modelType: string;
   agentId: string;
-  agentName?: string;
+  agentName: string;
   systemPrompt?: string;
   /** JWT of the user the agent acts for, sent on backend calls that are not tied to a workflow. */
   userToken?: string;
@@ -341,6 +341,9 @@ export class TexeraAgent {
   private tools: Record<string, any> = {};
 
   private abortController: AbortController | null = null;
+  // Set by destroy(). A run still unwinding after it must not write steps, results or workflow
+  // content back into the state destroy() cleared.
+  private destroyed = false;
 
   private workflowChangeSubscription: Subscription | null = null;
 
@@ -348,7 +351,7 @@ export class TexeraAgent {
 
   constructor(config: TexeraAgentConfig) {
     this.agentId = config.agentId;
-    this.agentName = config.agentName || `Agent-${config.agentId}`;
+    this.agentName = config.agentName;
     this.modelType = config.modelType;
     this.createdAt = new Date();
     this.ownerUid = config.ownerUid;
@@ -610,7 +613,8 @@ export class TexeraAgent {
       compileWorkflow: async () =>
         await compileWorkflowAsync(
           this.workflowState.toLogicalPlan(),
-          this.delegateConfig?.userToken ?? this.userToken
+          this.delegateConfig?.userToken ?? this.userToken,
+          this.abortController?.signal
         ),
       getResult: operatorId => {
         const entry = this.workflowResultState.get(operatorId);
@@ -798,6 +802,7 @@ export class TexeraAgent {
 
   /** Files an execution's result with what it depended on, so a later change marks it outdated. */
   private recordResult(operatorId: string, stepId: string, operatorInfo: OperatorExecutionSummary): void {
+    if (this.destroyed) return;
     this.workflowResultState.set(operatorId, stepId, operatorInfo, this.workflowState.executionFingerprint(operatorId));
   }
 
@@ -807,7 +812,27 @@ export class TexeraAgent {
   }
 
   private getEnabledTools(): Record<string, any> {
-    return Object.fromEntries(Object.entries(this.tools).filter(([name]) => this.isToolEnabled(name)));
+    return Object.fromEntries(
+      Object.entries(this.tools)
+        .filter(([name]) => this.isToolEnabled(name))
+        .map(([name, tool]) => [name, this.skipOnceDestroyed(tool)])
+    );
+  }
+
+  /**
+   * The AI SDK runs a step's tool calls before it checks the abort signal again, so a destroy() that
+   * lands while the model answers would still let those calls write into the cleared workflow.
+   */
+  private skipOnceDestroyed(tool: any): any {
+    if (typeof tool?.execute !== "function") return tool;
+    const execute = tool.execute;
+    return {
+      ...tool,
+      execute: (...args: any[]) => {
+        if (this.destroyed) throw new DOMException("The agent was deleted.", "AbortError");
+        return execute(...args);
+      },
+    };
   }
 
   getState(): AgentStateEnum {
@@ -884,6 +909,7 @@ export class TexeraAgent {
 
   /** Takes a step among the agent's steps, and tells of it. */
   private addStep(step: ReActStep, messages: ChatMessage[] = []): void {
+    if (this.destroyed) return;
     let steps = this.reActStepsByMessageId.get(step.messageId);
     if (!steps) {
       steps = [];
@@ -1052,7 +1078,12 @@ export class TexeraAgent {
 
     try {
       const { retrieveWorkflow } = await import("../api/workflow-api");
-      const workflow = await retrieveWorkflow(this.delegateConfig.userToken, this.delegateConfig.workflowId);
+      const workflow = await retrieveWorkflow(
+        this.delegateConfig.userToken,
+        this.delegateConfig.workflowId,
+        this.abortController?.signal
+      );
+      if (this.destroyed) return;
       this.workflowState.setWorkflowContent(workflow.content);
       // The workflow's own name is the one the agent saves it under, where the agent was not told it: an agent
       // made anew for a chat is told only which workflow the chat builds.
@@ -1309,6 +1340,9 @@ export class TexeraAgent {
         }
 
         await this.refreshWorkflowFromBackend();
+        // The refresh swallows its own errors, an abort among them, and the AI SDK does not check the signal before
+        // its first model call. A stop or delete during the refresh ends the turn here.
+        this.abortController?.signal.throwIfAborted();
         void this.showInRoom();
 
         let beforeStepContent = this.workflowState.getWorkflowContent();
@@ -1577,6 +1611,12 @@ export class TexeraAgent {
   }
 
   destroy(): void {
+    // Abort a run in flight, or it goes on calling the model and executing operators with the
+    // user's token after the agent is gone. The steps it records as it winds down reach no one.
+    this.destroyed = true;
+    this.stop();
+    this.stepCallback = null;
+
     if (this.workflowChangeSubscription) {
       this.workflowChangeSubscription.unsubscribe();
       this.workflowChangeSubscription = null;
@@ -1590,6 +1630,7 @@ export class TexeraAgent {
     this.reActStepsByMessageId.clear();
     this.stepsById.clear();
     this.ownConversation?.clear();
+    this.workflowResultState.clear();
     this.currentMessageId = undefined;
   }
 }

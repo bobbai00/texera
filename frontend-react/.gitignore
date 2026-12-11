@@ -5,6 +5,7 @@
 
 # test output
 /coverage
+/junit.xml
 /test-results
 /playwright-report
 /blob-report

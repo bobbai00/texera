@@ -118,6 +118,10 @@ class WorkflowAccessResourceSpec extends WorkflowAccessDatabaseSpec(withTargetUs
     assertOwnerRevocationRejected(owner)
   }
 
+  it should "revoke access when the email's casing differs from the account's" in {
+    assertAccessRevoked(userWithWrite, targetUserUid, "Target@Test.com")
+  }
+
   it should "throw BadRequestException when email does not exist" in {
     val sessionUser = new SessionUser(userWithWrite)
 
@@ -239,6 +243,14 @@ class WorkflowAccessResourceSpec extends WorkflowAccessDatabaseSpec(withTargetUs
     assert(Workflows.levelOf(testWorkflowWid, newGranteeUid) == AccessLevel.Read)
   }
 
+  it should "grant access when the email's casing differs from the account's (issue #9738)" in {
+    seedUserWithoutAccess("new_grantee", "newgrantee@test.com")
+
+    grant("NewGrantee@Test.com", "READ", new SessionUser(userWithWrite))
+
+    assert(Workflows.levelOf(testWorkflowWid, newGranteeUid) == AccessLevel.Read)
+  }
+
   it should "change an existing grantee's privilege on re-grant (READ -> WRITE)" in {
     grant("read@test.com", "WRITE", new SessionUser(userWithWrite))
 
@@ -272,6 +284,14 @@ class WorkflowAccessResourceSpec extends WorkflowAccessDatabaseSpec(withTargetUs
 
     assertThrows[BadRequestException] {
       grant("noaccess@test.com", "READ", new SessionUser(noAccessUser))
+    }
+  }
+
+  it should "recognise the caller's own email however it is cased or padded" in {
+    val noAccessUser = seedUserWithoutAccess("no_access", "noaccess@test.com")
+
+    assertThrows[BadRequestException] {
+      grant(" NoAccess@Test.com ", "READ", new SessionUser(noAccessUser))
     }
   }
 }

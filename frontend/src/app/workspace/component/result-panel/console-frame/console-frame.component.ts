@@ -36,8 +36,7 @@ import { NotificationService } from "../../../../common/service/notification/not
 import { UdfDebugService } from "../../../service/operator-debug/udf-debug.service";
 import { ComputingUnitStatusService } from "../../../../common/service/computing-unit/computing-unit-status/computing-unit-status.service";
 import { NzDropdownDirective, NzDropdownMenuComponent } from "ng-zorro-antd/dropdown";
-import { ɵNzTransitionPatchDirective } from "ng-zorro-antd/core/transition-patch";
-import { NzIconDirective } from "ng-zorro-antd/icon";
+import { iconImports, buttonWaveImports } from "../../../../common/component/ng-zorro-imports";
 import { NzMenuDirective, NzMenuDividerDirective, NzMenuItemComponent } from "ng-zorro-antd/menu";
 import { NzCheckboxComponent } from "ng-zorro-antd/checkbox";
 import { NzSwitchComponent } from "ng-zorro-antd/switch";
@@ -50,8 +49,6 @@ import { NzCollapseComponent, NzCollapsePanelComponent } from "ng-zorro-antd/col
 import { NzTagComponent } from "ng-zorro-antd/tag";
 import { NzSpaceCompactItemDirective } from "ng-zorro-antd/space";
 import { NzInputGroupComponent, NzInputDirective } from "ng-zorro-antd/input";
-import { NzButtonComponent } from "ng-zorro-antd/button";
-import { NzWaveDirective } from "ng-zorro-antd/core/wave";
 import { NzTooltipDirective } from "ng-zorro-antd/tooltip";
 import { NzSelectComponent, NzOptionComponent } from "ng-zorro-antd/select";
 
@@ -62,8 +59,7 @@ import { NzSelectComponent, NzOptionComponent } from "ng-zorro-antd/select";
   styleUrls: ["./console-frame.component.scss"],
   imports: [
     NzDropdownDirective,
-    ɵNzTransitionPatchDirective,
-    NzIconDirective,
+    ...iconImports,
     NzDropdownMenuComponent,
     NzMenuDirective,
     NzMenuItemComponent,
@@ -83,8 +79,7 @@ import { NzSelectComponent, NzOptionComponent } from "ng-zorro-antd/select";
     NzTagComponent,
     NzSpaceCompactItemDirective,
     NzInputGroupComponent,
-    NzButtonComponent,
-    NzWaveDirective,
+    ...buttonWaveImports,
     NzTooltipDirective,
     NzInputDirective,
     NzSelectComponent,

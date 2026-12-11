@@ -159,7 +159,7 @@ object DatasetResource {
   private def contributorEmail(contributor: Contributor): Option[String] =
     Option(contributor.email).map(EmailUtil.normalize).filter(_.nonEmpty)
 
-  def insertContributors(ctx: DSLContext, did: Integer, contributors: List[Contributor]): Unit = {
+  def validateContributors(contributors: List[Contributor]): Unit = {
     contributors.foreach { contributor =>
       if (contributor == null || contributor.name == null || contributor.name.trim.isEmpty) {
         throw new BadRequestException("Each contributor must have a name")
@@ -182,7 +182,10 @@ object DatasetResource {
     if (emails.distinct.size != emails.size) {
       throw new BadRequestException("Each contributor of a dataset must have a distinct email")
     }
+  }
 
+  def insertContributors(ctx: DSLContext, did: Integer, contributors: List[Contributor]): Unit = {
+    validateContributors(contributors)
     val records = contributors.map { contributor =>
       val record = ctx.newRecord(DATASET_CONTRIBUTOR)
       record.setDid(did)
@@ -333,6 +336,9 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
 
       validateDatasetName(datasetName)
       ResourceNaming.requireNameAvailable(ctx, Datasets, uid, datasetName, excludingId = None)
+      // Checked before anything is created, so a bad contributor leaves no row or repository behind.
+      val savedContributors = request.contributors.getOrElse(Nil)
+      DatasetResource.validateContributors(savedContributors)
 
       // The dataset's resource row and its own row; its owner is not on its access list. A
       // conversation or a project the caller may not write in is refused here, before anything
@@ -369,25 +375,26 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
           }
       }
 
-      // After the LakeFS call so placeholder inserts don't hold user-table locks across it.
-      val savedContributors = request.contributors.getOrElse(Nil)
-      DatasetResource.insertContributors(ctx, did, savedContributors)
+      LakeFSStorageClient.withRepoRollback(repositoryName) {
+        // After the LakeFS call so placeholder inserts don't hold user-table locks across it.
+        DatasetResource.insertContributors(ctx, did, savedContributors)
 
-      // update repository name of the created dataset
-      ctx
-        .update(DATASET)
-        .set(DATASET.REPOSITORY_NAME, repositoryName)
-        .where(DATASET.DID.eq(did))
-        .execute()
+        // update repository name of the created dataset
+        ctx
+          .update(DATASET)
+          .set(DATASET.REPOSITORY_NAME, repositoryName)
+          .where(DATASET.DID.eq(did))
+          .execute()
 
-      DashboardDataset(
-        getDatasetByID(ctx, did),
-        user.getEmail,
-        AccessLevel.Own.privilege,
-        isOwner = true,
-        0,
-        savedContributors
-      )
+        DashboardDataset(
+          getDatasetByID(ctx, did),
+          user.getEmail,
+          AccessLevel.Own.privilege,
+          isOwner = true,
+          0,
+          savedContributors
+        )
+      }
     }
   }
 

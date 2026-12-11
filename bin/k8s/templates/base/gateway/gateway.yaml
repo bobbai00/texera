@@ -36,12 +36,19 @@ metadata:
     {{- end }}
 spec:
   gatewayClassName: eg
-  {{- with .Values.gatewayConfig.infrastructure }}
-  # How the gateway's proxy is deployed, where a deployment says: gatewayConfig.infrastructure, the Gateway's
-  # own field of that name, such as a parametersRef to an EnvoyProxy.
+  # How the gateway's proxy is deployed: gatewayConfig.infrastructure, the Gateway's own field of that
+  # name, where a deployment sets it, such as a parametersRef to an EnvoyProxy of its own; else the
+  # chart's EnvoyProxy (gateway-envoy-proxy.yaml), which annotates the proxy's pods.
   infrastructure:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
+    {{- $infrastructure := .Values.gatewayConfig.infrastructure }}
+    {{- if $infrastructure }}
+    {{- toYaml $infrastructure | nindent 4 }}
+    {{- else }}
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: {{ .Release.Name }}-envoy-proxy-config
+    {{- end }}
   listeners:
     - name: http
       protocol: HTTP

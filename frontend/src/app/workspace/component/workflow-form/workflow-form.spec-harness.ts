@@ -346,6 +346,8 @@ export function setupHarness() {
     hasPaginatedResult: (_id: string) => false,
     getResultService: (id: string) => ({ getCurrentResultSnapshot: () => snapshotById.get(id) }),
   };
+  // Restores the latest finished run's results when a workflow opens; here there is none to restore.
+  const resultRestoreService = { restoreLatestResults: vi.fn() };
   const panelResizeService = { changePanelSize: vi.fn() };
   const notificationService = { error: vi.fn() };
   // Not logged in by default so opening a workflow does not save; the save tests log in.
@@ -400,6 +402,7 @@ export function setupHarness() {
     formBindingService,
     executeWorkflowService,
     workflowResultService,
+    resultRestoreService,
     notificationService,
     userService,
     markdownService,

@@ -38,13 +38,13 @@ import org.apache.texera.dao.jooq.generated.tables.daos.{
   WorkflowExecutionsDao
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.{
-  User,
   WorkflowComputingUnit,
   WorkflowExecutions,
   WorkflowVersion
 }
 import org.apache.texera.resource.ComputingUnitEntry
 import org.apache.texera.service.resource.ComputingUnitManagingResource.TerminatedComputingUnitInfo
+import org.apache.texera.service.resource.ComputingUnitManagingResourceSpec.testUser
 import org.apache.texera.service.util.KubernetesClient
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.Mockito.{doThrow, mock, never, verify, verifyNoInteractions}
@@ -69,11 +69,14 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
     workflowComputingUnitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
     workflowExecutionsDao = new WorkflowExecutionsDao(getDSLContext.configuration())
 
-    val user = new User
-    user.setUid(testUserId)
-    user.setName("idle-cu-owner")
-    user.setEmail(s"idle-cu-${UUID.randomUUID()}@example.com")
-    userDao.insert(user)
+    userDao.insert(
+      testUser(
+        "idle-cu-owner",
+        s"idle-cu-${UUID.randomUUID()}@example.com",
+        role = null,
+        uid = testUserId
+      )
+    )
 
     val twoDaysAgo = new Timestamp(now.getTime - TimeUnit.DAYS.toMillis(2))
     ResourceFixtures.workflow(
@@ -162,12 +165,8 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
   private def sessionUser(
       uid: Integer = testUserId,
       name: String = "idle-cu-owner"
-  ): SessionUser = {
-    val user = new User
-    user.setUid(uid)
-    user.setName(name)
-    new SessionUser(user)
-  }
+  ): SessionUser =
+    new SessionUser(testUser(name, email = null, role = null, uid = uid))
 
   // The sweep drives the Kubernetes client through the same by-name seam ComputingUnitHelpers
   // uses, so a stub stands in for the production singleton.

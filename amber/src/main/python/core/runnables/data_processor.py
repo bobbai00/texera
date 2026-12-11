@@ -77,6 +77,9 @@ class DataProcessor(Runnable, Stoppable):
             if isinstance(internal_marker, StartChannel):
                 self._set_output_state(executor.produce_state_on_start(port_id))
             elif isinstance(internal_marker, EndChannel):
+                # The operator finishes the port: bind its loop variables, in
+                # case no tuple did (a port with no rows, or a source).
+                executor.bind_loop_variables()
                 self._set_output_state(executor.produce_state_on_finish(port_id))
                 # Flush the state to MainLoop before producing tuples so the
                 # state and the tuple stream don't share a single switch.
@@ -135,6 +138,11 @@ class DataProcessor(Runnable, Stoppable):
                 handed_over = tpm.get_input_tuple()
                 if handed_over is not None:
                     tpm.input_tuple_in_process = handed_over
+                # The operator sees data: bind its loop variables (only the
+                # first tuple, on any port, does). A tuple processed again,
+                # after a binding failed on it, tries again, and an executor
+                # put in place meanwhile binds its own.
+                executor.bind_loop_variables()
                 self._set_output_tuple(
                     require_yielded(
                         executor.process_tuple(tpm.input_tuple_in_process, port_id),

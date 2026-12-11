@@ -20,18 +20,16 @@
 import { DebugElement } from "@angular/core";
 import { ComponentFixture, inject, TestBed } from "@angular/core/testing";
 import { By } from "@angular/platform-browser";
-import { AdminExecutionComponent } from "./admin-execution.component";
+import { AdminExecutionComponent, NO_SORT } from "./admin-execution.component";
 import { AdminExecutionService } from "../../../service/admin/execution/admin-execution.service";
 import { HttpClientTestingModule, HttpTestingController } from "@angular/common/http/testing";
 import { NzDropDownModule } from "ng-zorro-antd/dropdown";
-import { NzModalModule } from "ng-zorro-antd/modal";
+import { NzModalModule, NzModalService } from "ng-zorro-antd/modal";
 import { commonTestProviders } from "../../../../common/testing/test-utils";
 import { Execution } from "../../../../common/type/execution";
 import { NzTableComponent, NzTableQueryParams, NzThAddOnComponent } from "ng-zorro-antd/table";
-import { NzModalService } from "ng-zorro-antd/modal";
 import { NzTooltipDirective } from "ng-zorro-antd/tooltip";
 import { WorkflowWebsocketService } from "../../../../workspace/service/workflow-websocket/workflow-websocket.service";
-import { NO_SORT } from "./admin-execution.component";
 import { of } from "rxjs";
 
 const DEFAULT_NOW = 1_700_000_000_000;

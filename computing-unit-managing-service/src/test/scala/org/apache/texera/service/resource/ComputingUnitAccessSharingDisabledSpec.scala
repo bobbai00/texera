@@ -22,9 +22,11 @@ package org.apache.texera.service.resource
 import jakarta.ws.rs.ForbiddenException
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.config.ComputingUnitConfig
-import org.apache.texera.dao.MockTexeraDB
+import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
+import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.resource.{AccessLevel, ComputingUnits}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -94,5 +96,42 @@ class ComputingUnitAccessSharingDisabledSpec
 
   "getOwner" should "be forbidden (403) when sharing is disabled" in {
     expectForbidden(accessResource.getOwner(session, cuid))
+  }
+
+  // A unit shared with WRITE before sharing was turned off: the grant row stays, but must not work.
+  private lazy val (owner, grantee, sharedCuid) = {
+    def insertUser(uid: Int, name: String): User = {
+      val u = new User
+      u.setUid(uid)
+      u.setName(name)
+      u.setEmail(s"$name@test.com")
+      u.setRole(UserRoleEnum.REGULAR)
+      new UserDao(getDSLContext.configuration()).insert(u)
+      u
+    }
+    val owner = insertUser(9601, "cu_owner")
+    val grantee = insertUser(9602, "cu_grantee")
+    val cuid = ResourceFixtures.computingUnit(
+      getDSLContext,
+      owner.getUid,
+      "shared-before-disable",
+      cuid = 9601
+    )
+    ResourceFixtures.share(getDSLContext, cuid, grantee.getUid, PrivilegeEnum.WRITE)
+    (owner, grantee, cuid)
+  }
+
+  "an existing grant" should "give no access while sharing is disabled" in {
+    ComputingUnits.levelOf(getDSLContext, sharedCuid, grantee.getUid) shouldBe AccessLevel.None
+  }
+
+  it should "not let the grantee rename the unit" in {
+    new ComputingUnitManagingResource((_, _) => ())
+      .renameComputingUnit(sharedCuid, "renamed", new SessionUser(grantee))
+      .getStatus shouldBe 403
+  }
+
+  it should "leave the owner's access intact" in {
+    ComputingUnits.levelOf(getDSLContext, sharedCuid, owner.getUid) shouldBe AccessLevel.Own
   }
 }

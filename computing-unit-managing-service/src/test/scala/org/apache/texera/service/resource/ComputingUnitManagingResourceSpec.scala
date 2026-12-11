@@ -29,7 +29,7 @@ import jakarta.ws.rs.core.Response
 import org.apache.texera.common.config.{EnvironmentalVariable, StorageConfig}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.config.KubernetesConfig.maxNumOfRunningComputingUnitsPerUser
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, WORKFLOW_COMPUTING_UNIT}
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
@@ -44,43 +44,24 @@ import org.apache.texera.service.resource.ComputingUnitManagingResource.{
   WorkflowComputingUnitMetrics,
   WorkflowComputingUnitResourceLimit
 }
-import org.scalatest.BeforeAndAfterAll
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import scala.collection.mutable.ListBuffer
 
 // Drives the per-user computing-unit endpoints against the embedded database using
 // local units (so no Kubernetes calls are made).
-class ComputingUnitManagingResourceSpec
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll
-    with MockTexeraDB {
+class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
+
+  import ComputingUnitManagingResourceSpec.testUser
 
   private val uid = 800
-  private lazy val user: SessionUser = {
-    val u = new User()
-    u.setUid(uid)
-    u.setName("owner")
-    u.setEmail("owner@example.com")
-    u.setRole(UserRoleEnum.REGULAR)
-    u.setAvatar("owner-avatar")
-    new SessionUser(u)
-  }
+  private lazy val user: SessionUser =
+    new SessionUser(testUser("owner", "owner@example.com", uid = uid, avatar = "owner-avatar"))
 
   // Fixtures for the terminate tests. The units acted on are owned by "victim" (uid 901), not by
   // `user` (uid 800), so they never show up in listComputingUnits(user)'s exact-set assertion.
-  private def makeUser(id: Int, name: String, role: UserRoleEnum): User = {
-    val u = new User()
-    u.setUid(id)
-    u.setName(name)
-    u.setEmail(s"$name@example.com")
-    u.setRole(role)
-    // Credentials live in auth_provider now, and this spec exercises computing-unit ownership
-    // rather than login, so the user needs none.
-    u
-  }
+  private def makeUser(id: Int, name: String, role: UserRoleEnum): User =
+    testUser(name, s"$name@example.com", role, id)
+
   private lazy val adminUser: SessionUser =
     new SessionUser(makeUser(900, "admin", UserRoleEnum.ADMIN))
   private lazy val strangerUser: SessionUser =
@@ -144,9 +125,7 @@ class ComputingUnitManagingResourceSpec
       uri = uri
     )
 
-  override protected def beforeAll(): Unit = {
-    super.beforeAll()
-    initializeDBAndReplaceDSLContext()
+  override protected def onBeforeAll(): Unit = {
     val userDao = new UserDao(getDSLContext.configuration())
     userDao.insert(user.getUser)
     userDao.insert(adminUser.getUser)
@@ -156,10 +135,6 @@ class ComputingUnitManagingResourceSpec
     insertLocalUnit(800, uid, "cu-a")
     insertLocalUnit(801, uid, "cu-b")
   }
-
-  override protected def afterAll(): Unit =
-    try shutdownDB()
-    finally super.afterAll()
 
   // A no-op notifier, so these tests never send real mail when SMTP is configured.
   private val resource = new ComputingUnitManagingResource((_, _) => ())
@@ -247,6 +222,14 @@ class ComputingUnitManagingResourceSpec
     )
   }
 
+  private def checkTermination(cuid: Int, caller: SessionUser)(
+      status: Int,
+      terminated: Boolean
+  ): Unit = {
+    resource.terminateComputingUnit(cuid, caller).getStatus shouldBe status
+    isTerminated(cuid) shouldBe terminated
+  }
+
   "terminateComputingUnit" should "throw NotFoundException when terminating a missing unit" in {
     a[NotFoundException] should be thrownBy resource.terminateComputingUnit(99999, strangerUser)
     a[NotFoundException] should be thrownBy resource.terminateComputingUnit(99999, adminUser)
@@ -255,28 +238,19 @@ class ComputingUnitManagingResourceSpec
   it should "let an admin terminate a unit it does not own" in {
     insertLocalUnit(cuid = 910, ownerUid = 901, name = "victim-cu")
 
-    val response = resource.terminateComputingUnit(910, adminUser)
-
-    response.getStatus shouldBe 200
-    isTerminated(910) shouldBe true
+    checkTermination(910, adminUser)(200, terminated = true)
   }
 
   it should "reject a non-admin acting on a unit it does not own with 400 and not terminate it" in {
     insertLocalUnit(cuid = 911, ownerUid = 901, name = "victim-cu-2")
 
-    val response = resource.terminateComputingUnit(911, strangerUser)
-
-    response.getStatus shouldBe 400
-    isTerminated(911) shouldBe false
+    checkTermination(911, strangerUser)(400, terminated = false)
   }
 
   it should "let an owner terminate its own unit" in {
     insertLocalUnit(cuid = 912, ownerUid = 902, name = "stranger-own-cu")
 
-    val response = resource.terminateComputingUnit(912, strangerUser)
-
-    response.getStatus shouldBe 200
-    isTerminated(912) shouldBe true
+    checkTermination(912, strangerUser)(200, terminated = true)
   }
 
   it should "reject a WRITE grantee with 400 and not terminate the unit" in {
@@ -285,10 +259,7 @@ class ComputingUnitManagingResourceSpec
     insertLocalUnit(cuid = 913, ownerUid = 901, name = "grantee-cannot-terminate")
     grantAccess(913, granteeUid = 902, PrivilegeEnum.WRITE)
 
-    val response = resource.terminateComputingUnit(913, strangerUser)
-
-    response.getStatus shouldBe 400
-    isTerminated(913) shouldBe false
+    checkTermination(913, strangerUser)(400, terminated = false)
   }
 
   it should "return 404 when an admin terminates a nonexistent unit" in {
@@ -367,6 +338,15 @@ class ComputingUnitManagingResourceSpec
   // gate. The kubernetes-only validation behind that gate (cpu/memory/gpu limit options, shm
   // parsing and bounds, JVM-heap bound, and the running-unit quota throw) is unreachable here.
 
+  private def checkCreationRejected(
+      params: WorkflowComputingUnitCreationParams,
+      message: String
+  ): Unit = {
+    val ex = the[ForbiddenException] thrownBy
+      resource.createWorkflowComputingUnit(params, creatorUser)
+    ex.getMessage should include(message)
+  }
+
   "createWorkflowComputingUnit" should "create a local unit and report it as owned, Running and writable" in {
     val uri = "http://localhost:8085"
 
@@ -395,14 +375,10 @@ class ComputingUnitManagingResourceSpec
 
   it should "reject a whitespace-only name with ForbiddenException and store nothing" in {
     val before = runningUnitCountOwnedBy(903)
-
-    val ex = the[ForbiddenException] thrownBy
-      resource.createWorkflowComputingUnit(
-        localCreationParams("   ", Some("http://localhost:8085")),
-        creatorUser
-      )
-
-    ex.getMessage should include("name cannot be empty")
+    checkCreationRejected(
+      localCreationParams("   ", Some("http://localhost:8085")),
+      "name cannot be empty"
+    )
     runningUnitCountOwnedBy(903) shouldBe before
   }
 
@@ -410,36 +386,21 @@ class ComputingUnitManagingResourceSpec
     val params = localCreationParams("unknown-type-cu", Some("http://localhost:8085"))
       .copy(unitType = "quantum")
 
-    val ex = the[ForbiddenException] thrownBy
-      resource.createWorkflowComputingUnit(params, creatorUser)
-
-    ex.getMessage should include("Unit type 'quantum' is not allowed")
+    checkCreationRejected(params, "Unit type 'quantum' is not allowed")
   }
 
   it should "reject the kubernetes type while it is disabled in the configuration" in {
     val params = localCreationParams("k8s-cu", None).copy(unitType = "kubernetes")
 
-    val ex = the[ForbiddenException] thrownBy
-      resource.createWorkflowComputingUnit(params, creatorUser)
-
-    ex.getMessage should include("Unit type 'kubernetes' is not allowed")
+    checkCreationRejected(params, "Unit type 'kubernetes' is not allowed")
   }
 
   it should "reject a local unit without a URI" in {
-    val ex = the[ForbiddenException] thrownBy
-      resource.createWorkflowComputingUnit(localCreationParams("no-uri-cu", None), creatorUser)
-
-    ex.getMessage should include("URI is required")
+    checkCreationRejected(localCreationParams("no-uri-cu", None), "URI is required")
   }
 
   it should "reject a local unit whose URI is blank" in {
-    val ex = the[ForbiddenException] thrownBy
-      resource.createWorkflowComputingUnit(
-        localCreationParams("blank-uri-cu", Some("   ")),
-        creatorUser
-      )
-
-    ex.getMessage should include("URI is required")
+    checkCreationRejected(localCreationParams("blank-uri-cu", Some("   ")), "URI is required")
   }
 
   it should "not apply the kubernetes running-unit quota to local units" in {
@@ -462,61 +423,51 @@ class ComputingUnitManagingResourceSpec
   // Fixtures for the rename tests live in the 920s and are owned by "victim" (901) or
   // "stranger" (902), so they never show up in listComputingUnits(user)'s exact-set assertion.
 
+  private def checkRename(cuid: Int, requestedName: String, caller: SessionUser)(
+      status: Int,
+      storedName: String
+  ): Unit = {
+    resource.renameComputingUnit(cuid, requestedName, caller).getStatus shouldBe status
+    unitName(cuid) shouldBe storedName
+  }
+
   "renameComputingUnit" should "let the owner rename its unit" in {
     insertLocalUnit(cuid = 920, ownerUid = 902, name = "before-rename")
 
-    val response = resource.renameComputingUnit(920, "after-rename", strangerUser)
-
-    response.getStatus shouldBe 200
-    unitName(920) shouldBe "after-rename"
+    checkRename(920, "after-rename", strangerUser)(200, "after-rename")
   }
 
   it should "reject a non-owner without granted access with 403 and keep the name" in {
     insertLocalUnit(cuid = 921, ownerUid = 901, name = "victim-name")
 
-    val response = resource.renameComputingUnit(921, "hijacked", strangerUser)
-
-    response.getStatus shouldBe 403
-    unitName(921) shouldBe "victim-name"
+    checkRename(921, "hijacked", strangerUser)(403, "victim-name")
   }
 
   it should "reject a grantee holding only READ access with 403 and keep the name" in {
     insertLocalUnit(cuid = 922, ownerUid = 901, name = "read-only-name")
     grantAccess(922, granteeUid = 902, PrivilegeEnum.READ)
 
-    val response = resource.renameComputingUnit(922, "hijacked", strangerUser)
-
-    response.getStatus shouldBe 403
-    unitName(922) shouldBe "read-only-name"
+    checkRename(922, "hijacked", strangerUser)(403, "read-only-name")
   }
 
   it should "let a grantee holding WRITE access rename the unit" in {
     insertLocalUnit(cuid = 923, ownerUid = 901, name = "shared-name")
     grantAccess(923, granteeUid = 902, PrivilegeEnum.WRITE)
 
-    val response = resource.renameComputingUnit(923, "renamed-by-grantee", strangerUser)
-
-    response.getStatus shouldBe 200
-    unitName(923) shouldBe "renamed-by-grantee"
+    checkRename(923, "renamed-by-grantee", strangerUser)(200, "renamed-by-grantee")
   }
 
   it should "reject a blank name with 400 and keep the name" in {
     insertLocalUnit(cuid = 924, ownerUid = 902, name = "keep-me")
 
-    val response = resource.renameComputingUnit(924, "   ", strangerUser)
-
-    response.getStatus shouldBe 400
-    unitName(924) shouldBe "keep-me"
+    checkRename(924, "   ", strangerUser)(400, "keep-me")
   }
 
   it should "reject an admin who neither owns nor was granted access with 403" in {
     // Unlike terminate, rename has no ADMIN bypass: the role is never consulted.
     insertLocalUnit(cuid = 951, ownerUid = 901, name = "admin-cannot-rename")
 
-    val response = resource.renameComputingUnit(951, "hijacked", adminUser)
-
-    response.getStatus shouldBe 403
-    unitName(951) shouldBe "admin-cannot-rename"
+    checkRename(951, "hijacked", adminUser)(403, "admin-cannot-rename")
   }
 
   it should "return 404 for a nonexistent unit" in {
@@ -807,4 +758,25 @@ class ComputingUnitManagingResourceSpec
     ComputingUnitManagingResource.observabilityComputingUnitEnv(1, blankEndpoint.get) shouldBe empty
   }
 
+}
+
+object ComputingUnitManagingResourceSpec {
+
+  // No credentials: they live in auth_provider now, and these specs exercise computing units
+  // rather than login, so the users need none.
+  private[service] def testUser(
+      name: String,
+      email: String,
+      role: UserRoleEnum = UserRoleEnum.REGULAR,
+      uid: Integer = null,
+      avatar: String = null
+  ): User = {
+    val user = new User()
+    user.setUid(uid)
+    user.setName(name)
+    user.setEmail(email)
+    user.setRole(role)
+    user.setAvatar(avatar)
+    user
+  }
 }

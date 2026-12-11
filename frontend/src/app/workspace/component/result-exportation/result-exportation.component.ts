@@ -42,9 +42,7 @@ import {
   NzAutocompleteComponent,
   NzAutocompleteOptionComponent,
 } from "ng-zorro-antd/auto-complete";
-import { NzButtonComponent } from "ng-zorro-antd/button";
-import { NzWaveDirective } from "ng-zorro-antd/core/wave";
-import { ɵNzTransitionPatchDirective } from "ng-zorro-antd/core/transition-patch";
+import { buttonImports } from "../../../common/component/ng-zorro-imports";
 import { NzDividerComponent } from "ng-zorro-antd/divider";
 import { NzIconDirective } from "ng-zorro-antd/icon";
 
@@ -71,9 +69,7 @@ import { NzIconDirective } from "ng-zorro-antd/icon";
     NzAutocompleteComponent,
     NgFor,
     NzAutocompleteOptionComponent,
-    NzButtonComponent,
-    NzWaveDirective,
-    ɵNzTransitionPatchDirective,
+    ...buttonImports,
     NzDividerComponent,
     NzIconDirective,
   ],

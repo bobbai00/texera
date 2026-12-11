@@ -114,13 +114,14 @@ export async function createWorkflow(
   return workflow;
 }
 
-export async function retrieveWorkflow(token: string, wid: number): Promise<Workflow> {
+export async function retrieveWorkflow(token: string, wid: number, signal?: AbortSignal): Promise<Workflow> {
   const config = getBackendConfig();
   const url = `${config.apiEndpoint}/api/${WORKFLOW_BASE_URL}/${wid}`;
 
   const response = await fetch(url, {
     method: "GET",
     headers: createAuthHeaders(token),
+    signal,
   });
 
   if (!response.ok) {

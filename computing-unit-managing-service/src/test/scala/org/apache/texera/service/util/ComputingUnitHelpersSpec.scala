@@ -22,17 +22,16 @@ package org.apache.texera.service.util
 import io.fabric8.kubernetes.api.model.{Pod, PodBuilder}
 import io.fabric8.kubernetes.client.KubernetesClientException
 import jakarta.ws.rs.NotFoundException
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
+import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{
   PrivilegeEnum,
-  UserRoleEnum,
   WorkflowComputingUnitTerminationReasonEnum,
   WorkflowComputingUnitTypeEnum
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
-import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.resource.ComputingUnitEntry
 import org.apache.texera.service.resource.ComputingUnitManagingResource.WorkflowComputingUnitMetrics
+import org.apache.texera.service.resource.ComputingUnitManagingResourceSpec.testUser
 import org.apache.texera.service.resource.ComputingUnitState.{
   ComputingUnitState,
   Failed,
@@ -42,37 +41,13 @@ import org.apache.texera.service.resource.ComputingUnitState.{
   Unknown
 }
 import org.mockito.Mockito.{mock, when}
-import org.scalatest.BeforeAndAfterAll
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
-class ComputingUnitHelpersSpec
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll
-    with MockTexeraDB {
+class ComputingUnitHelpersSpec extends DatabaseFlatSpec() {
 
-  override protected def beforeAll(): Unit = {
-    super.beforeAll()
-    initializeDBAndReplaceDSLContext()
-  }
-
-  override protected def afterAll(): Unit =
-    try shutdownDB()
-    finally super.afterAll()
+  import ComputingUnitHelpersSpec.{podWithContainers, terminatingPod}
 
   private lazy val userDao = new UserDao(getDSLContext.configuration())
   private lazy val computingUnitDao = new WorkflowComputingUnitDao(getDSLContext.configuration())
-
-  private def makeUser(uid: Int, name: String, email: String, avatar: String): User = {
-    val u = new User()
-    u.setUid(uid)
-    u.setName(name)
-    u.setEmail(email)
-    u.setRole(UserRoleEnum.REGULAR)
-    u.setAvatar(avatar)
-    u
-  }
 
   private def makeUnit(
       cuid: Int,
@@ -90,8 +65,7 @@ class ComputingUnitHelpersSpec
   // A null-type unit (the enum has only local/kubernetes) exercises the "unknown" branch.
   private def untypedUnit(): ComputingUnitEntry = ComputingUnitEntry()
 
-  private def podWithPhase(phase: String): Pod =
-    new PodBuilder().withNewStatus().withPhase(phase).endStatus().build()
+  private def podWithPhase(phase: String): Pod = podWithContainers(phase)
 
   // A pod whose status has not been populated yet (getStatus == null).
   private def statuslessPod(): Pod = new PodBuilder().build()
@@ -116,43 +90,12 @@ class ComputingUnitHelpersSpec
   private def clusterEvictionReason(detail: String): String =
     s"The computing unit was evicted by the cluster ($detail). Consider recreating it."
 
-  /** `pod`, being deleted. */
-  private def terminatingPod(pod: Pod): Pod =
-    new PodBuilder(pod)
-      .editOrNewMetadata()
-      .withDeletionTimestamp("2026-08-20T00:00:00Z")
-      .endMetadata()
-      .build()
-
-  /** A pod with one container per (restart count, waiting reason, last terminated reason). */
-  private def podWithContainers(
-      phase: String,
+  private def evictedPod(
+      message: String,
       containers: (Int, Option[String], Option[String])*
-  ): Pod = {
-    val withContainers = containers.foldLeft(new PodBuilder().withNewStatus().withPhase(phase)) {
-      case (status, (restarts, waitingReason, lastTerminatedReason)) =>
-        val container = status.addNewContainerStatus().withRestartCount(restarts)
-        val withState = waitingReason.fold(container)(reason =>
-          container.withNewState().withNewWaiting().withReason(reason).endWaiting().endState()
-        )
-        lastTerminatedReason
-          .fold(withState)(reason =>
-            withState
-              .withNewLastState()
-              .withNewTerminated()
-              .withReason(reason)
-              .endTerminated()
-              .endLastState()
-          )
-          .endContainerStatus()
-    }
-    withContainers.endStatus().build()
-  }
-
-  private def evictedPod(message: String): Pod =
-    new PodBuilder()
-      .withNewStatus()
-      .withPhase("Failed")
+  ): Pod =
+    new PodBuilder(podWithContainers("Failed", containers: _*))
+      .editStatus()
       .withReason("Evicted")
       .withMessage(message)
       .endStatus()
@@ -327,21 +270,7 @@ class ComputingUnitHelpersSpec
   it should "let the eviction wording win over a crash-looping container" in {
     // An evicted pod may still report a crash-looping container from before the eviction;
     // the eviction is the root cause, so its wording must take precedence.
-    val pod = new PodBuilder()
-      .withNewStatus()
-      .withPhase("Failed")
-      .withReason("Evicted")
-      .withMessage(diskEvictionMessage)
-      .addNewContainerStatus()
-      .withRestartCount(5)
-      .withNewState()
-      .withNewWaiting()
-      .withReason("CrashLoopBackOff")
-      .endWaiting()
-      .endState()
-      .endContainerStatus()
-      .endStatus()
-      .build()
+    val pod = evictedPod(diskEvictionMessage, (5, Some("CrashLoopBackOff"), None))
 
     statusAndReasonOf(pod) shouldBe ((Failed, Some(diskEvictionReason)))
   }
@@ -685,8 +614,8 @@ class ComputingUnitHelpersSpec
   // ── resolveOwnerInfo (backed by the embedded database) ───────────────
 
   "resolveOwnerInfo" should "resolve avatar/name and collapse blank values to null" in {
-    userDao.insert(makeUser(500, "alice", "alice@example.com", "alice-avatar"))
-    userDao.insert(makeUser(501, "", "bob@example.com", ""))
+    userDao.insert(testUser("alice", "alice@example.com", uid = 500, avatar = "alice-avatar"))
+    userDao.insert(testUser("", "bob@example.com", uid = 501, avatar = ""))
 
     val info = ComputingUnitHelpers.resolveOwnerInfo(userDao, Seq[Integer](500, 501))
     info(500) shouldBe (("alice-avatar", "alice"))
@@ -706,7 +635,7 @@ class ComputingUnitHelpersSpec
   }
 
   "reconcileVanishedKubernetesUnits" should "terminate vanished kubernetes units and return the live ones" in {
-    userDao.insert(makeUser(600, "carol", "carol@example.com", null))
+    userDao.insert(testUser("carol", "carol@example.com", uid = 600, avatar = null))
 
     val present = stored(600, 600, "present", WorkflowComputingUnitTypeEnum.kubernetes)
     val gone = stored(601, 600, "gone", WorkflowComputingUnitTypeEnum.kubernetes)
@@ -731,7 +660,7 @@ class ComputingUnitHelpersSpec
   }
 
   it should "not terminate a unit whose pod is present but in a failure state" in {
-    userDao.insert(makeUser(610, "dave", "dave@example.com", null))
+    userDao.insert(testUser("dave", "dave@example.com", uid = 610, avatar = null))
 
     val failed = stored(611, 610, "failed", WorkflowComputingUnitTypeEnum.kubernetes)
 
@@ -746,5 +675,41 @@ class ComputingUnitHelpersSpec
 
     live.map(_.cuid) shouldBe List(611)
     computingUnitDao.fetchOneByCuid(611).getTerminateTime shouldBe null
+  }
+}
+
+object ComputingUnitHelpersSpec {
+
+  /** `pod`, being deleted. */
+  private[util] def terminatingPod(pod: Pod): Pod =
+    new PodBuilder(pod)
+      .editOrNewMetadata()
+      .withDeletionTimestamp("2026-08-20T00:00:00Z")
+      .endMetadata()
+      .build()
+
+  /** A pod with one container per (restart count, waiting reason, last terminated reason). */
+  private[util] def podWithContainers(
+      phase: String,
+      containers: (Int, Option[String], Option[String])*
+  ): Pod = {
+    val withContainers = containers.foldLeft(new PodBuilder().withNewStatus().withPhase(phase)) {
+      case (status, (restarts, waitingReason, lastTerminatedReason)) =>
+        val container = status.addNewContainerStatus().withRestartCount(restarts)
+        val withState = waitingReason.fold(container)(reason =>
+          container.withNewState().withNewWaiting().withReason(reason).endWaiting().endState()
+        )
+        lastTerminatedReason
+          .fold(withState)(reason =>
+            withState
+              .withNewLastState()
+              .withNewTerminated()
+              .withReason(reason)
+              .endTerminated()
+              .endLastState()
+          )
+          .endContainerStatus()
+    }
+    withContainers.endStatus().build()
   }
 }

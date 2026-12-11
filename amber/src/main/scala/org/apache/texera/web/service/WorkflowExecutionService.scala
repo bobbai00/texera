@@ -254,6 +254,7 @@ class WorkflowExecutionService(
   private def start(run: RunServices): Unit = {
     logger.info("Starting the workflow execution.")
     resultService.attachToExecution(
+      workflowContext.executionId,
       executionStateStore,
       run.workflow.physicalPlan,
       run.client

@@ -286,20 +286,22 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
           }
       }
 
-      // update repository name of the created model
-      ctx
-        .update(MODEL)
-        .set(MODEL.REPOSITORY_NAME, repositoryName)
-        .where(MODEL.MID.eq(mid))
-        .execute()
+      LakeFSStorageClient.withRepoRollback(repositoryName) {
+        // update repository name of the created model
+        ctx
+          .update(MODEL)
+          .set(MODEL.REPOSITORY_NAME, repositoryName)
+          .where(MODEL.MID.eq(mid))
+          .execute()
 
-      DashboardModel(
-        getModelByID(ctx, mid),
-        user.getEmail,
-        AccessLevel.Own.privilege,
-        isOwner = true,
-        0
-      )
+        DashboardModel(
+          getModelByID(ctx, mid),
+          user.getEmail,
+          AccessLevel.Own.privilege,
+          isOwner = true,
+          0
+        )
+      }
     }
   }
 

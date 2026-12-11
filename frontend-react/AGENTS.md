@@ -175,7 +175,8 @@ for the layout and the commands.
 - **`src/routeTree.gen.ts`** is written by the router plugin when `yarn dev`, `yarn test` or `yarn build` runs, so
   after adding a route, run one of them before `yarn typecheck`. Commit it; never edit it.
 - **Dependencies** have exact versions, with no `^` or `~` (re-pin what `yarn shadcn add` adds), and a license the
-  ASF allows in a release, such as MIT, BSD, ISC or Apache-2.0.
+  ASF allows in a release, such as MIT, BSD, ISC or Apache-2.0. `LICENSE-binary` lists every package `yarn build`
+  bundles, under its license: when that changes, the license check in Before Finishing names what to add or update.
 
 ## Tests First
 
@@ -220,6 +221,7 @@ Run from `frontend-react/`, and fix everything they report:
 yarn test && yarn typecheck && yarn lint && yarn format && yarn build
 yarn build-storybook && yarn test:stories   # when a story or a component with a story changed
 yarn test:e2e                               # with the backend of `yarn stack:up` running
+../bin/licensing/check_binary_deps.py react-npm dist/3rdpartylicenses.json   # after yarn build
 ```
 
 Every new text file starts with the Apache license header; check them from the repository root with

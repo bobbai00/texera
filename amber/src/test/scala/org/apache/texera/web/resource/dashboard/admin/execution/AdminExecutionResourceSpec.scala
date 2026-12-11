@@ -35,8 +35,7 @@ import java.util.UUID
 import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, TimeUnit}
 import scala.jdk.CollectionConverters._
 
-class AdminExecutionResourceSpec
-    extends DatabaseFlatSpec(cleanupAfterEach = true) {
+class AdminExecutionResourceSpec extends DatabaseFlatSpec(cleanupAfterEach = true) {
 
   // MockTexeraDB's embedded Postgres is a JVM singleton shared by all suites, which
   // run sequentially. Random ids keep this suite's rows from colliding with data other

@@ -28,6 +28,8 @@ import org.apache.texera.resource.{AccessLevel, ComputingUnits, ResourceAccess}
 import org.jooq.impl.DSL
 import org.jooq.{Condition, DSLContext}
 
+import java.util.Locale
+
 import scala.jdk.CollectionConverters._
 
 /** What the catalog reads across kinds: the resources a user reaches, and the names that go with them. */
@@ -148,15 +150,25 @@ object Catalog {
         .toMap
   }
 
-  /** The person with this email, when it is the email of an account that can be shared with. */
-  def personByEmail(ctx: DSLContext, email: String): Option[Person] =
+  /**
+    * The person with this email, when it is the email of an account that can be shared with.
+    * Matched ignoring case, as every share endpoint matches it: if two accounts differ only in
+    * case, the exact match wins.
+    */
+  def personByEmail(ctx: DSLContext, email: String): Option[Person] = {
+    val typed = email.trim
     Option(
       ctx
         .select(USER.UID, USER.NAME, USER.EMAIL)
         .from(USER)
-        .where(DSL.lower(USER.EMAIL).eq(email.trim.toLowerCase).and(USER.IS_PLACEHOLDER.isFalse))
+        .where(
+          DSL.lower(USER.EMAIL).eq(typed.toLowerCase(Locale.ROOT)).and(USER.IS_PLACEHOLDER.isFalse)
+        )
+        .orderBy(DSL.when(USER.EMAIL.eq(typed), 0).otherwise(1))
+        .limit(1)
         .fetchOne()
     ).map(row => Person(row.value1(), row.value2(), row.value3()))
+  }
 
   /** The shared rows of these resources, by rid. */
   def resources(ctx: DSLContext, rids: Iterable[Integer]): Map[Integer, ResourceRecord] = {

@@ -176,7 +176,9 @@ object PythonWorkflowWorker {
       catalogToken: CatalogToken
   ): ProcessBuilder = {
     val process =
-      new ProcessBuilder(Seq(pythonBin, "-u", entryScript, encodeStartupConfig(startupConfig)).asJava)
+      new ProcessBuilder(
+        Seq(pythonBin, "-u", entryScript, encodeStartupConfig(startupConfig)).asJava
+      )
     process.environment().put(CatalogTokenVariable, catalogToken.value)
     process
   }

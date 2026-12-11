@@ -128,10 +128,10 @@ class AccessControlResourceSpec
       "   "
     )
 
-  // A routable computing unit of testUser2's that is shared with testUser1 at READ. Units are
-  // not shared in this suite's JVM (COMPUTING_UNIT_SHARING_ENABLED is unset), so the share
-  // gives testUser1 nothing, and only its owner is routed to it, to an address no other fixture
-  // records.
+  // A routable computing unit of testUser2's that is shared with testUser1 at READ, at an address
+  // no other fixture records. Units are shared in this suite's JVM (build.sbt sets
+  // COMPUTING_UNIT_SHARING_ENABLED); AccessControlSharingDisabledSpec covers a share while they
+  // are not.
   private val testCUReadOnly = UnitFixture(
     5,
     testUser2.getUid,
@@ -479,14 +479,17 @@ class AccessControlResourceSpec
       }
   }
 
-  it should "refuse a user a unit is shared with while units are not shared" in {
+  it should "route a user a unit is shared with to it, with the privilege the share gives" in {
     val (uri, headers) = mockRequest(testPath, Some(testCUReadOnly.getCuid.toString))
     val response = new AccessControlResource().authorizeGet(uri, headers)
 
-    // testUser1 holds READ on this routable unit, which gives them nothing here.
-    response.getStatus shouldBe Response.Status.FORBIDDEN.getStatusCode
-    response.getHeaderString("Host") shouldBe null
-    response.getHeaderString(HeaderField.UserComputingUnitAccess) shouldBe null
+    // testUser1 holds READ (not WRITE) on this unit, whose recorded address differs from every
+    // other fixture's, so both headers are answered from the row actually looked up.
+    response.getStatus shouldBe Response.Status.OK.getStatusCode
+    response.getHeaderString(
+      HeaderField.UserComputingUnitAccess
+    ) shouldBe PrivilegeEnum.READ.toString
+    response.getHeaderString("Host") shouldBe testReadOnlyRecordedUri
   }
 
   it should "refuse the id of another kind as a computing unit, though the user owns what it names" in {
@@ -507,8 +510,8 @@ class AccessControlResourceSpec
   it should "resolve the privilege and identity of the authenticated user, not a fixed one" in {
     // testUser2 owns testCUReadOnly, so the lookup gives it WRITE and routes it to the address
     // that unit records, while testUser1 — the identity every other test authenticates as —
-    // is refused that same unit. Answering for the wrong user is therefore visible in the
-    // status, the privilege header and the forwarded identity headers.
+    // only holds READ on that same unit. Answering for the wrong user is therefore visible in
+    // the privilege header and the forwarded identity headers.
     val (uri, headers) = mockRequest(
       testPath,
       Some(testCUReadOnly.getCuid.toString),

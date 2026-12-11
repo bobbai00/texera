@@ -262,18 +262,22 @@ class ComputingUnitMountResourceSpec
     jwt should not be empty
   }
 
-  // Units are not shared in this suite's JVM (COMPUTING_UNIT_SHARING_ENABLED is unset), so a
-  // share of the unit, at READ or at WRITE, lets no one but its owner mount on it.
-  it should "refuse whoever the unit is shared with while units are not shared" in {
+  // Units are shared in this suite's JVM (build.sbt sets COMPUTING_UNIT_SHARING_ENABLED): a
+  // read-only sharee may use the unit but not change what it sees, and a sharee at WRITE may.
+  // While units are not shared, no sharee reaches the unit at all (AccessControlSharingDisabledSpec).
+  it should "refuse whoever the unit is shared with at READ, and mount for a sharee at WRITE" in {
     val mounter = new RecordingMounter
     a[ForbiddenException] should be thrownBy
       resource(mounter).mount(7, MountRequest("dataset-1", "abc123"), sessionOf(reader))
+    mounter.mounts shouldBe empty
+
     ResourceFixtures.share(getDSLContext, unitCuid, reader.getUid, PrivilegeEnum.WRITE)
     try {
-      a[ForbiddenException] should be thrownBy
-        resource(mounter).mount(7, MountRequest("dataset-1", "abc123"), sessionOf(reader))
+      resource(mounter)
+        .mount(7, MountRequest("dataset-1", "abc123"), sessionOf(reader))
+        .mountPath shouldBe "/var/lib/texera-mounts/7/dataset-1/abc123"
+      mounter.mounts.map(_._4) shouldBe Seq("dataset-1")
     } finally ResourceFixtures.share(getDSLContext, unitCuid, reader.getUid, PrivilegeEnum.READ)
-    mounter.mounts shouldBe empty
   }
 
   it should "refuse a repository the user cannot read" in {

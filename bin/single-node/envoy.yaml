@@ -138,6 +138,10 @@ static_resources:
                         # without a byte.
                         - match: { prefix: /api/agents }
                           route: { cluster: agent-service, timeout: 0s, idle_timeout: 86400s }
+                        # The operators the agent service suggests to add next: plain requests,
+                        # matched by whole path segments as the chart's route is.
+                        - match: { path_separated_prefix: /api/operator-recommendations }
+                          route: { cluster: agent-service, timeout: 0s, idle_timeout: 60s }
 
                         - match: { prefix: /api/notebook-migration/ }
                           route: { cluster: notebook-migration-service, timeout: 0s, idle_timeout: 60s }

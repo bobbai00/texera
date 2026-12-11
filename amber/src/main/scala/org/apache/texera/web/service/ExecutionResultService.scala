@@ -29,7 +29,11 @@ import org.apache.texera.common.config.ApplicationConfig
 import org.apache.texera.amber.core.storage.model.VirtualDocument
 import org.apache.texera.amber.core.storage.result._
 import org.apache.texera.amber.core.tuple.Tuple
-import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, WorkflowIdentity}
+import org.apache.texera.amber.core.virtualidentity.{
+  ExecutionIdentity,
+  OperatorIdentity,
+  WorkflowIdentity
+}
 import org.apache.texera.amber.core.workflow.OutputPort.OutputMode
 import org.apache.texera.amber.core.workflow.{PhysicalOp, PhysicalPlan, PortIdentity}
 import org.apache.texera.amber.engine.architecture.coordinator.{
@@ -218,6 +222,7 @@ class ExecutionResultService(
   @volatile private var attachedResultUris: Option[ResultUris] = None
 
   def attachToExecution(
+      executionId: ExecutionIdentity,
       stateStore: ExecutionStateStore,
       physicalPlan: PhysicalPlan,
       client: AmberClient
@@ -322,6 +327,7 @@ class ExecutionResultService(
           }
         Iterable(
           WebResultUpdateEvent(
+            executionId.id,
             buf.toMap,
             allTableStats.toMap
           )

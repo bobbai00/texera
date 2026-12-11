@@ -31,6 +31,7 @@ function chatAgentTools(): string[] {
     model: {} as any,
     modelType: "test-model",
     agentId: "skills",
+    agentName: "Agent 1",
     userToken: "token",
     conversational: true,
   });

@@ -99,6 +99,8 @@ export default defineConfig({
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,
+      // No HMR wrapper under Vitest, where it would skew coverage.
+      codeSplittingOptions: { addHmr: !process.env.VITEST },
       // A route's tests sit beside it and are not routes.
       routeFileIgnorePattern: "\\.test\\.tsx?$",
       routeTreeFileHeader,
@@ -109,4 +111,6 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   // The operator icons are read from the Angular app's assets, one folder up.
   server: { proxy, fs: { allow: [".."] } },
+  // List the bundled packages in dist/3rdpartylicenses.json, which CI checks against LICENSE-binary.
+  build: { license: { fileName: "3rdpartylicenses.json" } },
 });
