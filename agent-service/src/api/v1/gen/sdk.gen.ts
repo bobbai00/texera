@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddExternalResourceData, AddExternalResourceErrors, AddExternalResourceResponses, AppendMessagesData, AppendMessagesErrors, AppendMessagesResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateProjectData, CreateProjectErrors, CreateProjectResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteExternalResourceData, DeleteExternalResourceErrors, DeleteExternalResourceResponses, DeleteResourceData, DeleteResourceErrors, DeleteResourceResponses, EvaluateAccessData, EvaluateAccessErrors, EvaluateAccessResponses, FindUserData, FindUserErrors, FindUserResponses, GetConversationData, GetConversationErrors, GetConversationResourcesData, GetConversationResourcesErrors, GetConversationResourcesResponses, GetConversationResponses, GetCurrentUserData, GetCurrentUserErrors, GetCurrentUserResponses, GetExternalResourceData, GetExternalResourceErrors, GetExternalResourceResponses, GetLineageData, GetLineageErrors, GetLineageResponses, GetResourceData, GetResourceErrors, GetResourceOfKindData, GetResourceOfKindErrors, GetResourceOfKindResponses, GetResourceResponses, GetVersionData, GetVersionErrors, GetVersionResponses, GrantAccessData, GrantAccessErrors, GrantAccessResponses, ListAccessData, ListAccessErrors, ListAccessResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListExternalResourceFilesData, ListExternalResourceFilesErrors, ListExternalResourceFilesResponses, ListExternalResourcesData, ListExternalResourcesErrors, ListExternalResourcesResponses, ListMessagesData, ListMessagesErrors, ListMessagesResponses, ListProjectsData, ListProjectsErrors, ListProjectsResponses, ListResourcesData, ListResourcesErrors, ListResourcesResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, MoveToProjectData, MoveToProjectErrors, MoveToProjectResponses, ReadExternalResourceFileData, ReadExternalResourceFileErrors, ReadExternalResourceFileResponses, RecordReadData, RecordReadErrors, RecordReadResponses, RemoveFromProjectData, RemoveFromProjectErrors, RemoveFromProjectResponses, RevokeAccessData, RevokeAccessErrors, RevokeAccessResponses, SearchResourcesData, SearchResourcesErrors, SearchResourcesResponses, UpdateConversationData, UpdateConversationErrors, UpdateConversationResponses, UpdateExternalResourceData, UpdateExternalResourceErrors, UpdateExternalResourceResponses, UpdateResourceData, UpdateResourceErrors, UpdateResourceResponses } from './types.gen';
+import type { AddExternalResourceData, AddExternalResourceErrors, AddExternalResourceResponses, AppendMessagesData, AppendMessagesErrors, AppendMessagesResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateProjectData, CreateProjectErrors, CreateProjectResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteExternalResourceData, DeleteExternalResourceErrors, DeleteExternalResourceResponses, DeleteResourceData, DeleteResourceErrors, DeleteResourceResponses, EvaluateAccessData, EvaluateAccessErrors, EvaluateAccessResponses, ExecuteWorkflowData, ExecuteWorkflowErrors, ExecuteWorkflowResponses, FindUserData, FindUserErrors, FindUserResponses, GetConversationData, GetConversationErrors, GetConversationResourcesData, GetConversationResourcesErrors, GetConversationResourcesResponses, GetConversationResponses, GetCurrentUserData, GetCurrentUserErrors, GetCurrentUserResponses, GetExecutionData, GetExecutionErrors, GetExecutionResponses, GetExternalResourceData, GetExternalResourceErrors, GetExternalResourceResponses, GetLineageData, GetLineageErrors, GetLineageResponses, GetResourceData, GetResourceErrors, GetResourceOfKindData, GetResourceOfKindErrors, GetResourceOfKindResponses, GetResourceResponses, GetVersionData, GetVersionErrors, GetVersionResponses, GrantAccessData, GrantAccessErrors, GrantAccessResponses, ListAccessData, ListAccessErrors, ListAccessResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListExternalResourceFilesData, ListExternalResourceFilesErrors, ListExternalResourceFilesResponses, ListExternalResourcesData, ListExternalResourcesErrors, ListExternalResourcesResponses, ListMessagesData, ListMessagesErrors, ListMessagesResponses, ListProjectsData, ListProjectsErrors, ListProjectsResponses, ListResourcesData, ListResourcesErrors, ListResourcesResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, MoveToProjectData, MoveToProjectErrors, MoveToProjectResponses, ReadExecutionResultData, ReadExecutionResultErrors, ReadExecutionResultResponses, ReadExternalResourceFileData, ReadExternalResourceFileErrors, ReadExternalResourceFileResponses, RecordReadData, RecordReadErrors, RecordReadResponses, RemoveFromProjectData, RemoveFromProjectErrors, RemoveFromProjectResponses, RevokeAccessData, RevokeAccessErrors, RevokeAccessResponses, SearchResourcesData, SearchResourcesErrors, SearchResourcesResponses, UpdateConversationData, UpdateConversationErrors, UpdateConversationResponses, UpdateExternalResourceData, UpdateExternalResourceErrors, UpdateExternalResourceResponses, UpdateResourceData, UpdateResourceErrors, UpdateResourceResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -263,6 +263,37 @@ export const findUser = <ThrowOnError extends boolean = false>(options: Options<
 export const getCurrentUser = <ThrowOnError extends boolean = false>(options?: Options<GetCurrentUserData, ThrowOnError>): RequestResult<GetCurrentUserResponses, GetCurrentUserErrors, ThrowOnError> => (options?.client ?? client).get<GetCurrentUserResponses, GetCurrentUserErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/v1/users/me',
+    ...options
+});
+
+/**
+ * Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit.
+ */
+export const executeWorkflow = <ThrowOnError extends boolean = false>(options: Options<ExecuteWorkflowData, ThrowOnError>): RequestResult<ExecuteWorkflowResponses, ExecuteWorkflowErrors, ThrowOnError> => (options.client ?? client).post<ExecuteWorkflowResponses, ExecuteWorkflowErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/workflows/{rid}/executions',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Read an execution of a workflow as it stands, waiting a while for it to end where the request asks for that.
+ */
+export const getExecution = <ThrowOnError extends boolean = false>(options: Options<GetExecutionData, ThrowOnError>): RequestResult<GetExecutionResponses, GetExecutionErrors, ThrowOnError> => (options.client ?? client).get<GetExecutionResponses, GetExecutionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/workflows/{rid}/executions/{eid}',
+    ...options
+});
+
+/**
+ * Read a page of the result an operator kept in an execution. The caller must have started the execution, or be able to use the computing unit it was executed on.
+ */
+export const readExecutionResult = <ThrowOnError extends boolean = false>(options: Options<ReadExecutionResultData, ThrowOnError>): RequestResult<ReadExecutionResultResponses, ReadExecutionResultErrors, ThrowOnError> => (options.client ?? client).get<ReadExecutionResultResponses, ReadExecutionResultErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/result',
     ...options
 });
 

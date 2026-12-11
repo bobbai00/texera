@@ -195,6 +195,9 @@ describe("a tool call", () => {
       privilege: "READ",
       url: "https://github.com/brainglobe/brainglobe-utils",
       path: "brainglobe_utils/brainmapper/analysis.py",
+      computingUnit: 9,
+      eid: 4,
+      operatorId: "Limit-operator-1",
     };
 
     for (const tool of TOOLS) {

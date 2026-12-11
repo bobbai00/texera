@@ -8,6 +8,7 @@ tags:
   - name: Access
   - name: Users
   - name: Conversations
+  - name: Executions
   - name: External resources
   - name: Projects
   - name: Lineage
@@ -691,6 +692,129 @@ paths:
       tags:
         - Users
       x-texera-permission: self
+  /v1/workflows/{rid}/executions:
+    post:
+      operationId: executeWorkflow
+      description: Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit.
+      parameters:
+        - name: rid
+          in: path
+          required: true
+          description: The rid of the workflow.
+          schema:
+            $ref: '#/components/schemas/Rid'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Execution'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Executions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecuteWorkflow'
+      x-mcp:
+        tool: execute_workflow
+        description: "Execute a workflow as it stands now on a computing unit, and get the execution back: its eid, its state and what each operator did. It waits up to waitSeconds for the execution to end. An execution that is still initializing or running by then goes on: read it again with get_execution. While an execution of the workflow is under way no second one starts, and the answer is the one under way, which says who started it. A result that an earlier execution of the caller's kept, and that would come out the same, is not computed again: its operator then counts no rows in, and the operators before it count none at all."
+        readOnlyHint: false
+        destructiveHint: false
+        idempotentHint: false
+      x-texera-permission: read
+  /v1/workflows/{rid}/executions/{eid}:
+    get:
+      operationId: getExecution
+      description: Read an execution of a workflow as it stands, waiting a while for it to end where the request asks for that.
+      parameters:
+        - $ref: '#/components/parameters/ExecutionPath.rid'
+        - $ref: '#/components/parameters/ExecutionPath.eid'
+        - name: waitSeconds
+          in: query
+          required: false
+          description: How many seconds to wait for the execution to end or to be paused before answering, from 0 to 50. Left out, it answers at once.
+          schema:
+            type: integer
+            format: int32
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Execution'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Executions
+      x-mcp:
+        tool: get_execution
+        description: 'Read an execution of a workflow: its state, why it failed, who started it, and how many rows each operator took in and put out. With waitSeconds it first waits, up to that long, for an execution that is initializing or running to end or to be paused. A paused execution goes on only once someone resumes it in Texera. An operator that counts no rows in may have its result from an earlier execution, which kept it.'
+        readOnlyHint: true
+      x-texera-permission: read
+  /v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/result:
+    get:
+      operationId: readExecutionResult
+      description: Read a page of the result an operator kept in an execution. The caller must have started the execution, or be able to use the computing unit it was executed on.
+      parameters:
+        - $ref: '#/components/parameters/ExecutionPath.rid'
+        - $ref: '#/components/parameters/ExecutionPath.eid'
+        - name: operatorId
+          in: path
+          required: true
+          description: The operator's id in the workflow, as an execution names it.
+          schema:
+            type: string
+        - name: page
+          in: query
+          required: false
+          description: Which page of the rows, from 1. Left out, the first.
+          schema:
+            type: integer
+            format: int32
+          explode: false
+        - name: limit
+          in: query
+          required: false
+          description: How many rows a page has, at most 200. Left out, 20.
+          schema:
+            type: integer
+            format: int32
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionResult'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Executions
+      x-mcp:
+        tool: read_execution_result
+        description: 'Read rows of the result an operator kept in an execution: its columns, one page of its rows, and how many rows it has in all. An execution keeps the result of each operator that no other operator reads from, and of each operator that is marked on the canvas to keep its result. A visualization has no rows to read: it is looked at in Texera.'
+        readOnlyHint: true
+      x-texera-permission: read
   /v1/{kind}:
     get:
       operationId: listResources
@@ -1005,6 +1129,21 @@ components:
       description: The rid of the conversation.
       schema:
         $ref: '#/components/schemas/Rid'
+    ExecutionPath.eid:
+      name: eid
+      in: path
+      required: true
+      description: The id of the execution.
+      schema:
+        type: integer
+        format: int32
+    ExecutionPath.rid:
+      name: rid
+      in: path
+      required: true
+      description: The rid of the workflow.
+      schema:
+        $ref: '#/components/schemas/Rid'
     ExternalResourcePath:
       name: rid
       in: path
@@ -1290,6 +1429,122 @@ components:
           type: string
           description: What went wrong, for a person to read.
       description: What a request that failed is answered with, whatever its status.
+    ExecuteWorkflow:
+      type: object
+      required:
+        - computingUnit
+      properties:
+        computingUnit:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: 'The rid of the computing unit to execute the workflow on: one that is running and that the caller may use.'
+        waitSeconds:
+          type: integer
+          format: int32
+          description: How many seconds to wait for the execution to end before answering, from 0 to 50. Left out, 30.
+      description: What executing a workflow asks for.
+    Execution:
+      type: object
+      required:
+        - eid
+        - workflow
+        - state
+        - startedAt
+        - operators
+      properties:
+        eid:
+          type: integer
+          format: int32
+        workflow:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The workflow it executes.
+        state:
+          $ref: '#/components/schemas/ExecutionState'
+        error:
+          type: string
+          description: Why it failed or was killed, where there is a reason to give.
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          description: When it ended; absent while it is under way.
+        startedBy:
+          type: string
+          description: Who started it, by name.
+        computingUnit:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The computing unit it is executed on.
+        operators:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExecutionOperator'
+          description: What each operator did so far, for the operators that have started. Where the workflow cannot be executed as it is, the operators that are wrong, each with what is wrong with it.
+      description: An execution of a workflow, as it stands when it is read.
+    ExecutionOperator:
+      type: object
+      required:
+        - operatorId
+        - name
+        - state
+        - inputRows
+        - outputRows
+      properties:
+        operatorId:
+          type: string
+          description: The operator's id in the workflow.
+        name:
+          type: string
+          description: The operator's name on the canvas.
+        state:
+          $ref: '#/components/schemas/ExecutionState'
+        inputRows:
+          type: integer
+          format: int64
+          description: How many rows it has taken in. None where its result was taken from an earlier execution, which kept it, and not computed again.
+        outputRows:
+          type: integer
+          format: int64
+          description: How many rows it has put out. None where it was not computed, because the result of an operator after it was taken from an earlier execution.
+        error:
+          type: string
+          description: What is wrong with the operator, where the workflow cannot be executed as it is because of it.
+      description: What one operator did in an execution, as it was last recorded.
+    ExecutionResult:
+      type: object
+      required:
+        - columns
+        - rows
+        - totalRows
+      properties:
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResultColumn'
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          description: The rows of the page, each with its values by the columns' names. A long value is cut to a preview.
+        totalRows:
+          type: integer
+          format: int64
+          description: How many rows the whole result has.
+      description: A page of the result an operator kept in an execution.
+    ExecutionState:
+      type: string
+      enum:
+        - initializing
+        - running
+        - paused
+        - completed
+        - failed
+        - killed
+      description: How an execution, or an operator in it, stands. It is under way while initializing, running or paused, and it has ended once completed, failed or killed, which is what stopping it does.
     ExternalFile:
       type: object
       required:
@@ -1895,6 +2150,18 @@ components:
         name:
           type: string
       description: 'A resource by its rid, with its kind and its name: enough to show it and to link to it.'
+    ResultColumn:
+      type: object
+      required:
+        - name
+        - type
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          description: The type of its values, such as string, integer or double.
+      description: A column of a result.
     Rid:
       type: integer
       format: int32

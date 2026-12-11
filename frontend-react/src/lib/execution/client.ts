@@ -30,7 +30,7 @@ import { formatTime } from "@/lib/format";
 import { getSession } from "@/lib/session";
 import type { Attribute } from "@/lib/workflow/compilation";
 import type { WorkflowSettings } from "@/lib/workflow/model";
-import type { LogicalPlan } from "@/lib/workflow/plan";
+import { type LogicalPlan, upstreamFirst } from "@/lib/workflow/plan";
 import type {
   CreateExecutionRequest,
   ExecutionEvent,
@@ -632,21 +632,6 @@ function failureMessage(error: unknown): string {
   if (error.status === 0) return "The Dashboard service could not be reached.";
   if (error.status === 413) return "The workflow is larger than this deployment accepts in one request.";
   return `The Dashboard service answered ${error.status}.`;
-}
-
-/** The ids of a plan's operators, each after the operators it reads from, and otherwise in the plan's order. */
-function upstreamFirst(plan: LogicalPlan): string[] {
-  const ordered: string[] = [];
-  const visiting = new Set<string>();
-  const place = (id: string) => {
-    if (ordered.includes(id) || visiting.has(id)) return;
-    visiting.add(id);
-    for (const link of plan.links) if (link.toOpId === id) place(link.fromOpId);
-    visiting.delete(id);
-    ordered.push(id);
-  };
-  for (const operator of plan.operators) place(operator.operatorID as string);
-  return ordered;
 }
 
 /** Whether an answer of the service is where it has an execution stand: a status, and whether it is open. */

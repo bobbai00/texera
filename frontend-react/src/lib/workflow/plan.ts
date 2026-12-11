@@ -100,6 +100,21 @@ export function executablePart(plan: LogicalPlan, problems: Record<string, unkno
   };
 }
 
+/** The ids of a plan's operators, each after the operators it reads from, and otherwise in the plan's order. */
+export function upstreamFirst(plan: LogicalPlan): string[] {
+  const ordered: string[] = [];
+  const visiting = new Set<string>();
+  const place = (id: string) => {
+    if (ordered.includes(id) || visiting.has(id)) return;
+    visiting.add(id);
+    for (const link of plan.links) if (link.toOpId === id) place(link.fromOpId);
+    visiting.delete(id);
+    ordered.push(id);
+  };
+  for (const operator of plan.operators) place(operator.operatorID as string);
+  return ordered;
+}
+
 function withBothEnds(links: Link[], operators: Operator[]): Link[] {
   const ids = new Set(operators.map(operator => operator.operatorID));
   return links.filter(link => ids.has(link.source.operatorID) && ids.has(link.target.operatorID));

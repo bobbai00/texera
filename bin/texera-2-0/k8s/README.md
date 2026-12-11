@@ -63,7 +63,9 @@ a port of this machine.
 
 1. Resource Catalog Service: `templates/resource-catalog-service.yaml`, on port 9097, with the switch
    `resourceCatalogService.enabled`. It is given the chart's Postgres and the chart's settings
-   (`texeraEnvVars`), the key tokens are signed with among them, as the config service is.
+   (`texeraEnvVars`), the key tokens are signed with among them, as the config service is. Where the shared
+   editing service is on, it is also told that service's address (`SHARED_EDITING_ENDPOINT`): it hands a
+   workflow's executions there, for someone who is not at the workflow's canvas.
 2. Its tables: They are in `sql/texera_ddl.sql`, which Postgres applies only to a new volume. A deployment
    made before them needs the new statements alone: the whole file starts by dropping the database.
 3. Texera MCP Server: `templates/mcp-service.yaml`, on port 9099 at `/mcp`, with the switch
@@ -73,7 +75,9 @@ a port of this machine.
 4. Routes: `templates/routes.yaml` sends `/api/v1` to the catalog, and `/api/mcp` to the MCP server as `/mcp`,
    with five minutes for a request: a tool call lasts as long as the Texera API takes to answer it, and the
    server itself waits 255 seconds. A longer path outranks the chart's `/api`, which would otherwise hand
-   both to the Dashboard Service.
+   both to the Dashboard Service. A workflow's executions (`/api/v1/workflows/<rid>/executions…`) go to the
+   catalog like the rest of `/api/v1`, with three minutes for a request, which may wait for the execution to
+   end.
 5. Agent service: `agentService.extraEnv` names the MCP server's own address, `TEXERA_MCP_ENDPOINT`
    (`http://mcp-service-svc:9099/mcp`). Leave the entry out where `mcpService.enabled` is off.
 

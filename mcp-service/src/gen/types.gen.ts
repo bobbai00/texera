@@ -178,6 +178,102 @@ export type Error = {
 };
 
 /**
+ * What executing a workflow asks for.
+ */
+export type ExecuteWorkflow = {
+    /**
+     * The rid of the computing unit to execute the workflow on: one that is running and that the caller may use.
+     */
+    computingUnit: Rid;
+    /**
+     * How many seconds to wait for the execution to end before answering, from 0 to 50. Left out, 30.
+     */
+    waitSeconds?: number;
+};
+
+/**
+ * An execution of a workflow, as it stands when it is read.
+ */
+export type Execution = {
+    eid: number;
+    /**
+     * The workflow it executes.
+     */
+    workflow: Rid;
+    state: ExecutionState;
+    /**
+     * Why it failed or was killed, where there is a reason to give.
+     */
+    error?: string;
+    startedAt: string;
+    /**
+     * When it ended; absent while it is under way.
+     */
+    endedAt?: string;
+    /**
+     * Who started it, by name.
+     */
+    startedBy?: string;
+    /**
+     * The computing unit it is executed on.
+     */
+    computingUnit?: Rid;
+    /**
+     * What each operator did so far, for the operators that have started. Where the workflow cannot be executed as it is, the operators that are wrong, each with what is wrong with it.
+     */
+    operators: Array<ExecutionOperator>;
+};
+
+/**
+ * What one operator did in an execution, as it was last recorded.
+ */
+export type ExecutionOperator = {
+    /**
+     * The operator's id in the workflow.
+     */
+    operatorId: string;
+    /**
+     * The operator's name on the canvas.
+     */
+    name: string;
+    state: ExecutionState;
+    /**
+     * How many rows it has taken in. None where its result was taken from an earlier execution, which kept it, and not computed again.
+     */
+    inputRows: number;
+    /**
+     * How many rows it has put out. None where it was not computed, because the result of an operator after it was taken from an earlier execution.
+     */
+    outputRows: number;
+    /**
+     * What is wrong with the operator, where the workflow cannot be executed as it is because of it.
+     */
+    error?: string;
+};
+
+/**
+ * A page of the result an operator kept in an execution.
+ */
+export type ExecutionResult = {
+    columns: Array<ResultColumn>;
+    /**
+     * The rows of the page, each with its values by the columns' names. A long value is cut to a preview.
+     */
+    rows: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * How many rows the whole result has.
+     */
+    totalRows: number;
+};
+
+/**
+ * How an execution, or an operator in it, stands. It is under way while initializing, running or paused, and it has ended once completed, failed or killed, which is what stopping it does.
+ */
+export type ExecutionState = 'initializing' | 'running' | 'paused' | 'completed' | 'failed' | 'killed';
+
+/**
  * A file of an external resource at its revision.
  */
 export type ExternalFile = {
@@ -654,6 +750,17 @@ export type ResourceRef = {
 };
 
 /**
+ * A column of a result.
+ */
+export type ResultColumn = {
+    name: string;
+    /**
+     * The type of its values, such as string, integer or double.
+     */
+    type: string;
+};
+
+/**
  * The id of a resource. One sequence numbers the resources of every kind, so a rid names one resource whatever its kind.
  */
 export type Rid = number;
@@ -740,6 +847,16 @@ export type ConversationContext = Rid;
  * The rid of the conversation.
  */
 export type ConversationPath = Rid;
+
+/**
+ * The id of the execution.
+ */
+export type ExecutionPathEid = number;
+
+/**
+ * The rid of the workflow.
+ */
+export type ExecutionPathRid = Rid;
 
 /**
  * The rid of the external resource.
@@ -1638,6 +1755,122 @@ export type GetCurrentUserResponses = {
 };
 
 export type GetCurrentUserResponse = GetCurrentUserResponses[keyof GetCurrentUserResponses];
+
+export type ExecuteWorkflowData = {
+    body: ExecuteWorkflow;
+    path: {
+        /**
+         * The rid of the workflow.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/workflows/{rid}/executions';
+};
+
+export type ExecuteWorkflowErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ExecuteWorkflowError = ExecuteWorkflowErrors[keyof ExecuteWorkflowErrors];
+
+export type ExecuteWorkflowResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Execution;
+};
+
+export type ExecuteWorkflowResponse = ExecuteWorkflowResponses[keyof ExecuteWorkflowResponses];
+
+export type GetExecutionData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the workflow.
+         */
+        rid: Rid;
+        /**
+         * The id of the execution.
+         */
+        eid: number;
+    };
+    query?: {
+        /**
+         * How many seconds to wait for the execution to end or to be paused before answering, from 0 to 50. Left out, it answers at once.
+         */
+        waitSeconds?: number;
+    };
+    url: '/v1/workflows/{rid}/executions/{eid}';
+};
+
+export type GetExecutionErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetExecutionError = GetExecutionErrors[keyof GetExecutionErrors];
+
+export type GetExecutionResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Execution;
+};
+
+export type GetExecutionResponse = GetExecutionResponses[keyof GetExecutionResponses];
+
+export type ReadExecutionResultData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the workflow.
+         */
+        rid: Rid;
+        /**
+         * The id of the execution.
+         */
+        eid: number;
+        /**
+         * The operator's id in the workflow, as an execution names it.
+         */
+        operatorId: string;
+    };
+    query?: {
+        /**
+         * Which page of the rows, from 1. Left out, the first.
+         */
+        page?: number;
+        /**
+         * How many rows a page has, at most 200. Left out, 20.
+         */
+        limit?: number;
+    };
+    url: '/v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/result';
+};
+
+export type ReadExecutionResultErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ReadExecutionResultError = ReadExecutionResultErrors[keyof ReadExecutionResultErrors];
+
+export type ReadExecutionResultResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ExecutionResult;
+};
+
+export type ReadExecutionResultResponse = ReadExecutionResultResponses[keyof ReadExecutionResultResponses];
 
 export type ListResourcesData = {
     body?: never;

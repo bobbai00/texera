@@ -30,6 +30,7 @@ import org.apache.texera.catalog.resource.{
   AccessResource,
   ConversationsResource,
   ErrorMapper,
+  ExecutionsResource,
   ExternalResourcesResource,
   ProjectsResource,
   LineagesResource,
@@ -37,6 +38,7 @@ import org.apache.texera.catalog.resource.{
   ResourcesResource,
   UsersResource
 }
+import org.apache.texera.catalog.model.ExecutionResult
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.service.resource.HealthCheckResource
@@ -49,8 +51,9 @@ class ResourceCatalogServiceConfiguration extends Configuration {}
   * The Resource Catalog Service: answers the unified resource API (the contract in `api/`) for
   * every kind of resource: lists and search, a resource's shared fields, its versions, its
   * access list, its lineage, the access check, conversations with their messages, and external
-  * resources with their files. What is specific to another kind beyond that stays with the
-  * kind's own service.
+  * resources with their files. A workflow's executions come in here too: the caller is checked
+  * here, and the work is handed to the shared editing service, which holds the workflow as it
+  * is being edited. What else is specific to another kind stays with the kind's own service.
   */
 class ResourceCatalogService
     extends Application[ResourceCatalogServiceConfiguration]
@@ -67,6 +70,8 @@ class ResourceCatalogService
     // The contract's date-times are strings, and a field that is absent is left out.
     bootstrap.getObjectMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
     bootstrap.getObjectMapper.setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
+    bootstrap.getObjectMapper
+      .addMixIn(classOf[ExecutionResult], classOf[ExecutionsResource.KeepsEmptyCells])
 
     SqlServer.initConnection(
       StorageConfig.jdbcUrl,
@@ -97,6 +102,7 @@ class ResourceCatalogService
     environment.jersey.register(classOf[ExternalResourcesResource])
     environment.jersey.register(classOf[ProjectsResource])
     environment.jersey.register(classOf[LineagesResource])
+    environment.jersey.register(classOf[ExecutionsResource])
 
     RequestLoggingFilter.register(environment.getApplicationContext)
   }

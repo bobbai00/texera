@@ -122,6 +122,11 @@ class Api:
         return json.loads(body) if body[:1] in (b"{", b"[") else body.decode(errors="replace")
 
 
+def password_of(login: str, who: dict) -> str:
+    """What someone signs in with: the deployment's own password for them where it has one, else their example's."""
+    return os.environ.get(f"TEXERA_{login.upper()}_PASSWORD") or who["password"]
+
+
 def sign_in(gw: str, login: str, password: str) -> Api | None:
     """The API as someone, or None where the deployment knows no such login and password."""
     status, body = Api(gw).call("POST", "/auth/login", json_body={"username": login, "password": password})
@@ -386,7 +391,7 @@ def sign_team_in(args: argparse.Namespace, people: dict) -> dict:
         admin = None
     # A deployment others can reach gives the people passwords of its own, which are not in the example's file.
     for login, who in people.items():
-        who["password"] = os.environ.get(f"TEXERA_{login.upper()}_PASSWORD") or who["password"]
+        who["password"] = password_of(login, who)
     print("== people" + ("" if admin else f" (no administrator signed in as {args.admin_user})"))
     return {login: person(gw, admin, login, who) for login, who in people.items()}
 

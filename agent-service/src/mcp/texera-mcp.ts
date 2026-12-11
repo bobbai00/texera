@@ -32,7 +32,9 @@ import type { McpServerConfig } from "./mcp-tools";
  *
  * The server also lists `search_resources` and `get_resource`. Those two are not offered, for one reason: the agent's
  * own `list_resources` and `describe_resource` answer more (a dataset's or a model's files, its README and its
- * contract), and two ways to do one thing confuse the model.
+ * contract), and two ways to do one thing confuse the model. For the same reason it is not offered the server's
+ * `execute_workflow`, `get_execution` and `read_execution_result`, which are for an agent outside Texera: its own
+ * `execute_workflow` asks the user first where they want that, and answers with the results.
  */
 export const TEXERA_MCP_TOOLS = [
   "list_versions",

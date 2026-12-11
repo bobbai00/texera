@@ -21,8 +21,12 @@
 
 `mcp-service` is a standalone Bun service that gives agents the Texera API as tools, over the Model Context
 Protocol's streamable HTTP transport. Its tools are the operations that the contract in [`api/`](../api) marks with
-`x-mcp`: `search_resources`, `get_resource`, `list_versions`, `list_access`, `share_resource`, `unshare_resource`,
-`find_user` and `get_conversation_resources` today. It is laid out as [`bio-mcp-service/`](../bio-mcp-service) is.
+`x-mcp`. Today those find and read resources (`search_resources`, `get_resource`, `list_versions`), share them
+(`list_access`, `share_resource`, `unshare_resource`, `find_user`), read what a chat made and read
+(`get_conversation_resources`), add and read external resources (`add_external_resource`,
+`list_external_resource_files`, `read_external_resource_file`), and execute a workflow and read how it went
+(`execute_workflow`, `get_execution`, `read_execution_result`). It is laid out as
+[`bio-mcp-service/`](../bio-mcp-service) is.
 
 ## How A Call Is Made
 
@@ -82,6 +86,54 @@ The answer names the tools the service has. It needs no token.
 An MCP client connects to `http://<host>:9099/mcp` and sends two headers with every request: `Authorization`, the
 token of the user it works for, and in a chat `Texera-Conversation`, the rid of that chat's conversation. The Texera
 API checks the user's access by the token, and takes the conversation as the one the call is made for.
+
+## An Agent Outside Texera
+
+An MCP client that can send a header with its requests, such as Claude Code, uses the server as one person's own
+agent: it may do what that person may do. On a deployment the endpoint is the gateway's `/api/mcp`.
+
+1. **A token**: sign in as that person, and take `accessToken` from the answer.
+
+   ```bash
+   curl -s http://<host>/api/auth/login -H 'Content-Type: application/json' -d '{"username": "<login>", "password": "<password>"}'
+   ```
+
+2. **The client's configuration**: for Claude Code a file such as `texera.mcp.json`, kept out of the repository
+   because it holds the token.
+
+   ```json
+   {
+     "mcpServers": {
+       "texera": {
+         "type": "http",
+         "url": "http://<host>/api/mcp",
+         "headers": { "Authorization": "Bearer <token>" }
+       }
+     }
+   }
+   ```
+
+3. **The client**: Claude Code takes the file with `--mcp-config`, and names each tool `mcp__texera__<tool>`.
+
+   ```bash
+   claude --mcp-config texera.mcp.json
+   ```
+
+Claude Code can also keep the server, for every folder, with no token in its settings: the server's entry names a
+command that signs in each time Claude Code connects (`headersHelper`), so the sign-in does not run out. For one of
+the examples' people that command is `bin/texera-2-0/examples/mcp_headers.py`, here for bob. Both paths are
+absolute.
+
+```bash
+claude mcp add-json --scope user texera '{"type": "http", "url": "http://<host>/api/mcp", "headersHelper": "<python3> <repository>/bin/texera-2-0/examples/mcp_headers.py bob"}'
+```
+
+`claude mcp get texera` says whether it connects, a session started after that has the tools, and
+`claude mcp remove texera -s user` takes the server out again.
+
+To execute a workflow such an agent calls `execute_workflow` with the workflow and a computing unit. The call
+answers once the execution has ended, or after the wait it was given with the execution still under way, which
+`get_execution` then reads again. `read_execution_result` reads the rows an operator kept.
 
 ## Tests
 

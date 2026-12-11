@@ -42,6 +42,20 @@ spec:
       backendRefs:
         - name: resource-catalog-service-svc
           port: 9097
+    # A workflow's executions for someone who is not at its canvas (api/catalog/kinds/execution.tsp): the same
+    # service, given longer to answer. Such a request lasts as long as creating the execution takes and then
+    # up to 50 s more, while it waits for the execution to end: far past Envoy's 15s default. The catalog gives
+    # the shared editing service, which it hands the request to, 120 s, so what ends a request is the catalog,
+    # in its own words, and not the gateway.
+    - matches:
+        - path:
+            type: RegularExpression
+            value: ^/api/v1/workflows/\d+/executions(/.*)?$
+      timeouts:
+        request: "180s"
+      backendRefs:
+        - name: resource-catalog-service-svc
+          port: 9097
     {{- end }}
     {{- if .Values.mcpService.enabled }}
     # The Texera MCP Server, whose endpoint is /mcp: /api/mcp is sent on as /mcp, and /api/mcp/<rest> as

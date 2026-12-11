@@ -833,6 +833,129 @@ placeholders to make it look more interesting".
 6. To do: the user's word on putting the eleven into the project; the owner's name in the search's answer, so
    that a public resource says whose it is by name.
 
+## Executing A Workflow From An Agent Outside Texera
+
+On branch `t20/catalog`, built December 8, 2026. From the user's thought of "another sort of demo to show
+how you can plug in Claude to Texera resources", with "whatever else accepts the MCP protocol", and the shape agreed
+for a long call: one call that executes and waits a short while, and one that reads the execution and may wait.
+
+1. Three operations in the contract (`api/catalog/kinds/execution.tsp`, tag `Executions`), each a tool of the Texera
+   MCP Server, which now has 14:
+   1. `execute_workflow` (`POST /api/v1/workflows/{rid}/executions`, with `computingUnit` and `waitSeconds`, from 0
+      to 50, 30 when left out) answers the execution: its eid, its state, who started it, and what each operator
+      did, in flow order. It waits for the execution to end, and answers one that is still under way as it stands.
+      A workflow that does not compile is answered as its failed execution, whose operators say what is wrong.
+   2. `get_execution` (`GET …/executions/{eid}`, with `waitSeconds`) reads it again, at once or after waiting.
+   3. `read_execution_result` (`GET …/executions/{eid}/operators/{operatorId}/result`, with `page` and `limit`, 20
+      rows when left out and 200 at most) reads the rows an operator kept. A visualization is refused with 409.
+2. No second execution: while an execution of the workflow is under way (created, initializing, running or paused),
+   `execute_workflow` creates none and answers that one, whoever started it. A unit has one place per workflow and
+   gives it to the newer execution, so a second start would kill the first. This also makes a start that is sent
+   again harmless. The check and the create are two requests: two starts in the same instant can both create.
+3. Who answers them: the Resource Catalog Service, as it answers every route of the contract. The user, December
+   8: the catalog "should be supporting all the resource-related semantics". It checks the caller and hands the
+   request to the shared editing service, inside the cluster, which does the work.
+   1. The catalog's handler (`resource/ExecutionsResource.scala`) implements the generated `ExecutionsApi`. The
+      permission filter has checked that the caller may read the resource, and the handler checks that it is a
+      workflow. `backend/SharedEditingService.scala` makes the call:
+      1. As the caller, with the caller's token, which the Dashboard Service and the result service still check.
+      2. To `SHARED_EDITING_ENDPOINT`, with 120 seconds for the answer, and over HTTP/1.1 alone: the service takes
+         an offer to switch protocols, which Java's client makes by default, as the opening of a room's socket.
+      3. It answers what the service answers, read into the contract's shapes. A refusal keeps the service's
+         status and words. A service that cannot be reached, or that answers something else, is 502, and one that
+         does not answer in time is 504.
+      4. A row keeps a cell that holds nothing (`KeepsEmptyCells`), where the catalog otherwise leaves out what is
+         absent.
+   2. The shared editing service (`frontend-react/shared-editing-service/execution-api.ts`) does the work at
+      `/rooms/{workflow}/executions…`, beside its rooms' API. The gateway sends it nothing but the rooms' sockets.
+      It holds the workflow as it stands in its room, saved or not, and makes the plan with the app's own
+      `logicalPlan`, so the tool executes what the Run button would. It cannot tell the catalog from another
+      caller inside the cluster, so it still opens the workflow as the person whose token the request carries.
+   3. Behind it, the Dashboard Service creates the execution, sends its plan to the computing unit, which executes
+      it, and says how it stands. The result service reads what it kept.
+   4. The gateway has one rule for these paths (`routes.yaml`): to the catalog, with 180 seconds to answer where
+      Envoy gives 15.
+   5. The service takes the contract's shapes from types generated for it (`shared-editing-service/gen/`, types
+      alone): it may import from the app only what `lib/` holds. `api/README.md` has the steps ("An Operation
+      Another Service Does The Work Of").
+   6. `http.ts` holds what the room API and the execution API share, and `api.ts` sends a request to the one it is
+      for. `upstreamFirst` moved to `lib/workflow/plan.ts`, for the service and the app's execution client alike.
+   7. The service reaches the backend through the gateway (`TEXERA_GATEWAY=http://gateway-svc`, in the chart and on
+      the cluster): the Dashboard Service's own address has no result service behind it.
+   8. Not done: the design has the catalog send an execution's plan to the computing unit. On the branch the
+      Dashboard Service still makes the execution and sends the plan (`ExecutionCreator`), so a request goes
+      catalog, shared editing service, Dashboard Service, unit. Moving that into the catalog is "What Is Left"
+      9.1, for executions.
+4. Warehouses (my choice): where the deployment keeps results in warehouses, the execution keeps them in the first
+   of the caller's, as the app's Run does where none was chosen, and a caller with none is refused with 409. The
+   request names no warehouse: a warehouse is not a resource of the catalog, so a caller could not find one to name.
+5. Texera's own agent is not offered the three (`TEXERA_MCP_TOOLS` is an allow-list): it executes through its
+   session with the canvas.
+6. Claude Code, hooked up: a configuration file with the endpoint (`<gateway>/api/mcp`) and a person's token as
+   the `Authorization` header, then `claude --mcp-config <file>`; `mcp-service/README.md` has the steps ("An Agent
+   Outside Texera"). Tried headless as charlie against the local cluster (`claude -p … --mcp-config <file>
+   --strict-mcp-config --allowedTools …`, Haiku, a throwaway file outside the repository, so that no setting of the
+   user's Claude Code changed):
+   1. "Which models do I have": his two models, from `search_resources`.
+   2. "Execute it on my computing unit and tell me which rows come out at the end", of a trial workflow by name: it
+      found the workflow and the unit with `search_resources`, called `execute_workflow` and
+      `read_execution_result`, and answered the three rows, in 7 seconds.
+   3. "Start an execution without waiting, then check on it until it has ended": `execute_workflow` with
+      `waitSeconds` 0 answered it initializing, `get_execution` with `waitSeconds` 50 answered it completed, and
+      `read_execution_result` its rows.
+   4. A connection Claude Code keeps: its entry for the server names a command that signs in each time it connects
+      (`headersHelper`), so no token is stored and none runs out. `bin/texera-2-0/examples/mcp_headers.py <login>`
+      is that command for one of the examples' people; the README has the `claude mcp add-json` line. On
+      December 8, at the user's word, their Claude Code on this Mac was given the server so, as `texera`, for every
+      folder (user scope), signed in as bob: `claude mcp get texera` answered connected, and a headless question
+      without `--mcp-config` was answered from `search_resources`. `claude mcp remove texera -s user` undoes it.
+7. Checked: the catalog's nine tests of the routes against a stand-in for the shared editing service
+   (`ExecutionsSpec`), with its other specs (62 tests in all); the service's nine tests
+   (`execution-api.test.ts`) among the React app's 1,524, with `tsc`, ESLint and Prettier clean; the contract's 19
+   tests, its format, types and drift check; the Texera MCP Server's 25 tests, types and format; the agent
+   service's types and format. Live through `/api/mcp` as charlie, by way of the catalog:
+   1. The three tools, and Claude Code headless once more with the request of item 6.2.
+   2. A wait of 36 seconds for an execution of 45 (a Sleep operator), which neither the gateway nor the catalog cut
+      short.
+   3. The refusals: a resource that is not a workflow, another workflow's execution, an operator that kept
+      nothing, a unit he may not use.
+   4. From outside, the service's own paths answer nothing of an execution.
+   5. Before the catalog was put in front, with the same code in the service: three starts in a row answered with
+      the one execution, and a change made in a room was still saved with the service behind the gateway.
+   6. No end-to-end suite was run. Everything made for the trials was removed: the workflows with their
+      executions, the warehouses and the units.
+8. Found on the way:
+   1. An operator whose result an earlier execution kept counts no rows in, and the operators before it count
+      none. Claude called those counts odd, so the tools' descriptions say it now, and on the next try it read them
+      as a reused result.
+   2. An execution keeps the result of an operator that nothing reads from, and of one marked to keep it: the
+      trial's source kept none, which the description of `read_execution_result` says.
+   3. A unit that was ended keeps its catalog row: `DELETE /api/v1/computing-units/{rid}` answers that a unit is
+      deleted through its own service, and that service only ends one. The trial's row was removed in the database.
+   4. A body the catalog cannot read, such as one without a field the contract requires, is answered by
+      Dropwizard's own mapper: `{"code": 400, "message": "Unable to process JSON"}`, which is not the contract's
+      shape and does not say what is wrong. It is so for every route with a body. The Texera MCP Server checks a
+      tool's arguments first, so an agent does not meet it.
+9. On the local cluster: the Resource Catalog Service at `t20/*:u11`, the shared editing service at `u17` and the
+   Texera MCP Server at `u14`. The route's rule, the catalog's `SHARED_EDITING_ENDPOINT` and the service's
+   `TEXERA_GATEWAY` were set with kubectl, as the chart has them.
+10. To do:
+    1. The user's word on the warehouse choice (item 4).
+    2. The catalog sends an execution's plan to the computing unit itself (item 3.8). Not now: on December 8 the
+       steps for it were listed for the user (the execution code out of the Dashboard Service's module, the
+       catalog making the execution, the shared editing service answering only what the workflow is, then the
+       apps' Run and the agent), who answered "i think we are fine".
+    3. A caller cannot choose the warehouse, or stop, pause or resume an execution.
+    4. An outside agent signs in with a person's token, which lasts a week; Claude Code can be given a command
+       that signs in afresh instead (item 6.4), which needs the person's password where it runs. An app that is not
+       on the user's machine, such as claude.ai or ChatGPT, would need the endpoint on a public address and a
+       sign-in of its own (not looked into).
+    5. The end-to-end stack (`frontend-react/e2e/stack/compose.yml`) does not tell its catalog where the shared
+       editing service is, and its shared editing service has the Dashboard Service's address, where no result
+       service answers: the three tools do not work there.
+    6. A way to remove an ended unit from the catalog (item 8.3).
+    7. A body the catalog cannot read is refused in the contract's shape, saying what is wrong (item 8.4).
+
 ## Kubernetes And AWS
 
 Until November 30, 2026, only the Docker Compose test stack ran everything of this branch. It now runs on
@@ -1069,3 +1192,5 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    9. The editor asks again which earlier results hold when the workflow or the execution shown changes, and not when
       the Dashboard closes an earlier execution later, as one whose log had not ended when the next was created: the
       closing job closes it within half a minute, and its results show from the next change on.
+   10. The execution tools for an agent outside Texera: their to-dos are in
+       [their section](#executing-a-workflow-from-an-agent-outside-texera).

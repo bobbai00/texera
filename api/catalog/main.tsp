@@ -23,6 +23,7 @@ import "./resources.tsp";
 import "./access.tsp";
 import "./users.tsp";
 import "./kinds/conversation.tsp";
+import "./kinds/execution.tsp";
 import "./kinds/external-resource.tsp";
 import "./kinds/project.tsp";
 import "./lineage.tsp";

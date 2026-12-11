@@ -63,6 +63,46 @@ export const TOOLS: Tool[] = [
     }
   },
   {
+    "name": "execute_workflow",
+    "description": "Execute a workflow as it stands now on a computing unit, and get the execution back: its eid, its state and what each operator did. It waits up to waitSeconds for the execution to end. An execution that is still initializing or running by then goes on: read it again with get_execution. While an execution of the workflow is under way no second one starts, and the answer is the one under way, which says who started it. A result that an earlier execution of the caller's kept, and that would come out the same, is not computed again: its operator then counts no rows in, and the operators before it count none at all.",
+    "readOnly": false,
+    "destructive": false,
+    "idempotent": false,
+    "operationId": "executeWorkflow",
+    "method": "POST",
+    "path": "/v1/workflows/{rid}/executions",
+    "pathParams": [
+      "rid"
+    ],
+    "queryParams": [],
+    "bodyParams": [
+      "computingUnit",
+      "waitSeconds"
+    ],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the workflow."
+        },
+        "computingUnit": {
+          "type": "integer",
+          "description": "The rid of the computing unit to execute the workflow on: one that is running and that the caller may use."
+        },
+        "waitSeconds": {
+          "type": "integer",
+          "description": "How many seconds to wait for the execution to end before answering, from 0 to 50. Left out, 30."
+        }
+      },
+      "required": [
+        "rid",
+        "computingUnit"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "find_user",
     "description": "Find a user by their exact email address, to share a resource with them.",
     "readOnly": true,
@@ -110,6 +150,44 @@ export const TOOLS: Tool[] = [
       },
       "required": [
         "rid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_execution",
+    "description": "Read an execution of a workflow: its state, why it failed, who started it, and how many rows each operator took in and put out. With waitSeconds it first waits, up to that long, for an execution that is initializing or running to end or to be paused. A paused execution goes on only once someone resumes it in Texera. An operator that counts no rows in may have its result from an earlier execution, which kept it.",
+    "readOnly": true,
+    "operationId": "getExecution",
+    "method": "GET",
+    "path": "/v1/workflows/{rid}/executions/{eid}",
+    "pathParams": [
+      "rid",
+      "eid"
+    ],
+    "queryParams": [
+      "waitSeconds"
+    ],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the workflow."
+        },
+        "eid": {
+          "type": "integer",
+          "description": "The id of the execution."
+        },
+        "waitSeconds": {
+          "type": "integer",
+          "description": "How many seconds to wait for the execution to end or to be paused before answering, from 0 to 50. Left out, it answers at once."
+        }
+      },
+      "required": [
+        "rid",
+        "eid"
       ],
       "additionalProperties": false
     }
@@ -256,6 +334,55 @@ export const TOOLS: Tool[] = [
       "required": [
         "kind",
         "rid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "read_execution_result",
+    "description": "Read rows of the result an operator kept in an execution: its columns, one page of its rows, and how many rows it has in all. An execution keeps the result of each operator that no other operator reads from, and of each operator that is marked on the canvas to keep its result. A visualization has no rows to read: it is looked at in Texera.",
+    "readOnly": true,
+    "operationId": "readExecutionResult",
+    "method": "GET",
+    "path": "/v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/result",
+    "pathParams": [
+      "rid",
+      "eid",
+      "operatorId"
+    ],
+    "queryParams": [
+      "page",
+      "limit"
+    ],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the workflow."
+        },
+        "eid": {
+          "type": "integer",
+          "description": "The id of the execution."
+        },
+        "operatorId": {
+          "type": "string",
+          "description": "The operator's id in the workflow, as an execution names it."
+        },
+        "page": {
+          "type": "integer",
+          "description": "Which page of the rows, from 1. Left out, the first."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "How many rows a page has, at most 200. Left out, 20."
+        }
+      },
+      "required": [
+        "rid",
+        "eid",
+        "operatorId"
       ],
       "additionalProperties": false
     }

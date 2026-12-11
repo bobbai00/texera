@@ -27,6 +27,7 @@ blob-report
 src/routeTree.gen.ts
 src/components/ui
 src/components/resource/gen
+shared-editing-service/gen
 
 # one line per service, which is wider than Prettier allows
 e2e/stack/compose.yml
