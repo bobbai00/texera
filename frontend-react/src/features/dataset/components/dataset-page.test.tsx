@@ -293,6 +293,8 @@ describe("DatasetPage", () => {
     addIris();
     const { user, router } = renderApp("/datasets", { session: sessionFor(admin) });
     await user.click(await screen.findByRole("link", { name: "iris" }));
+    // The list has its own "More actions for iris": wait for the dataset's page before opening its menu.
+    await screen.findByRole("heading", { level: 1, name: "iris" });
 
     const dialog = await chooseDelete(user);
     expect(dialog).toHaveTextContent("Its versions and files are deleted too. This cannot be undone.");
