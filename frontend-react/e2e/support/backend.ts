@@ -283,6 +283,16 @@ export class Backend {
     return { wid, name };
   }
 
+  /** This user's own workflows of these names, in the order of the names: those a loader made, for one. */
+  async workflowsNamed(names: string[]): Promise<Workflow[]> {
+    const response = await this.api.get("/api/workflow/list");
+    const listed = (await response.json()) as { workflow: Workflow; isOwner: boolean }[];
+    return names.flatMap(name => {
+      const found = listed.find(({ workflow, isOwner }) => isOwner && workflow.name === name);
+      return found ? [{ wid: found.workflow.wid, name: found.workflow.name }] : [];
+    });
+  }
+
   /** What is saved of a workflow. */
   async workflowContent({ wid }: Workflow): Promise<WorkflowContent> {
     const response = await this.api.get(`/api/workflow/${wid}`);
