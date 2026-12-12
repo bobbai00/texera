@@ -32,8 +32,9 @@
 #      computing unit's gets the Python engine with its generated protobuf modules.
 #   2. The services with a Dockerfile of their own: agent-service
 #      (bin/dockerfiles/agent-service.dockerfile), bio-mcp-service and mcp-service (<service>/Dockerfile),
-#      shared-editing-service (frontend-react/shared-editing-service/Dockerfile) and react-frontend
-#      (frontend-react/Dockerfile).
+#      shared-editing-service (frontend-react/shared-editing-service/Dockerfile), react-frontend
+#      (frontend-react/Dockerfile) and environment-builder (bin/dockerfiles/environment-builder.dockerfile),
+#      which makes the builds of Python environments.
 #   3. The two images this branch changes nothing of, notebook-migration-service and jupyter: the
 #      published ones under the new name, so that one registry and one tag name the whole set.
 #
@@ -63,7 +64,7 @@ BUILD=$HERE/.build/images
 PROTO_VENV=$HERE/.build/proto-venv
 
 SCALA_IMAGES="dashboard-service workflow-execution-coordinator file-service config-service access-control-service workflow-compiling-service workflow-computing-unit-managing-service result-service resource-catalog-service"
-DOCKERFILE_IMAGES="agent-service bio-mcp-service mcp-service shared-editing-service react-frontend"
+DOCKERFILE_IMAGES="agent-service bio-mcp-service mcp-service shared-editing-service react-frontend environment-builder"
 RETAGGED_IMAGES="notebook-migration-service jupyter"
 ALL_IMAGES="$SCALA_IMAGES $DOCKERFILE_IMAGES $RETAGGED_IMAGES"
 DASHBOARD=dashboard-service
@@ -149,6 +150,7 @@ dockerfile_of() {
     mcp-service) echo "mcp-service/Dockerfile:." ;;
     shared-editing-service) echo "frontend-react/shared-editing-service/Dockerfile:frontend-react" ;;
     react-frontend) echo "frontend-react/Dockerfile:." ;;
+    environment-builder) echo "bin/dockerfiles/environment-builder.dockerfile:." ;;
   esac
 }
 base_image() { echo "$BASE_REGISTRY/texera-$1:$BASE_TAG"; }

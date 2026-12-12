@@ -37,6 +37,7 @@ networks:
   default: { name: texera-react }
   unit: { name: texera-react-unit }
   authz: { name: texera-react-authz }
+  builder: { name: texera-react-builder }
 services:
   # The host names bin/single-node/.env uses stay as aliases, on each network a caller uses them on.
   postgres:
@@ -44,7 +45,10 @@ services:
     networks: { default: { aliases: [texera-postgres] }, authz: { aliases: [texera-postgres] } }
   rustfs:
     container_name: texera-react-rustfs
-    networks: { default: { aliases: [texera-rustfs] }, unit: { aliases: [texera-rustfs] } }
+    networks:
+      default: { aliases: [texera-rustfs] }
+      unit: { aliases: [texera-rustfs] }
+      builder: { aliases: [texera-rustfs] }
     # The browser downloads files through presigned URLs that point here.
     ports: !override ["127.0.0.1:${REACT_S3_PORT:-19000}:9000"]
   rustfs-init: { container_name: texera-react-rustfs-init }
@@ -67,6 +71,7 @@ services:
   config-service: { container_name: texera-react-config-service }
   access-control-service: { container_name: texera-react-access-control-service }
   workflow-computing-unit-managing-service: { container_name: texera-react-workflow-computing-unit-managing-service }
+  environment-builder: { container_name: texera-react-environment-builder }
   workflow-compiling-service: { container_name: texera-react-workflow-compiling-service }
   workflow-runtime-coordinator-service:
     container_name: texera-react-workflow-runtime-coordinator-service

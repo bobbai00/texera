@@ -21,7 +21,7 @@
 # people's code, with the key of another that reaches the large binaries only. The keys are in this
 # module's state and in a Secret of the cluster.
 resource "aws_s3_bucket" "store" {
-  for_each      = toset(["datasets", "lake", "large-binaries"])
+  for_each      = toset(["datasets", "lake", "large-binaries", "environments"])
   bucket        = "${var.name}-${each.key}-${data.aws_caller_identity.this.account_id}"
   force_destroy = true
 }
@@ -58,6 +58,12 @@ data "aws_iam_policy_document" "units" {
     actions   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads"]
     resources = [aws_s3_bucket.store["large-binaries"].arn]
   }
+  # The builds of Python environments, which units only read: builders upload through links the
+  # unit manager signs with the services' keys.
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.store["environments"].arn}/*"]
+  }
 }
 
 resource "aws_iam_user" "store" {
@@ -72,7 +78,7 @@ resource "aws_iam_user_policy" "services" {
 }
 
 resource "aws_iam_user_policy" "units" {
-  name   = "large-binaries"
+  name   = "large-binaries-and-environments"
   user   = aws_iam_user.store["units"].name
   policy = data.aws_iam_policy_document.units.json
 }

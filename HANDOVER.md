@@ -865,7 +865,7 @@ placeholders to make it look more interesting".
 4. Done:
    1. The tables, the contract and the catalog's routes (`EnvironmentsResource`), with the logic in `common/resource`
       (`Environments`), for the compiler and the unit manager to share. Making a version asks for its builds: rows
-      that wait as PENDING, which nothing takes yet.
+      that wait as PENDING until the unit manager makes them (5 below).
    2. The permission filter also reads the kind from a kind's own routes (`/v1/environments/{rid}`), so a rid of
       another kind is not found there.
    3. The Dashboard's `/api/environments`, each user's `virtual_environments`, is gone. Until runs use builds, a
@@ -873,23 +873,60 @@ placeholders to make it look more interesting".
       name, else a built-in one, else one shared with them. The unit installs what its versions add, as before.
    4. The requirement grammar and the built-in lists are in `common/util` (`org.apache.texera.common.python`); the
       build copies the lists onto the classpath.
+   5. Builds are made:
+      1. The builder (`environment-builder/build.py`, image `bin/dockerfiles/environment-builder.dockerfile`) makes
+         one build in its directory under `/var/lib/texera/environments`, the path every machine unpacks it at. For
+         Default: `uv python install` and a venv on that Python with pyamber's packages. For any other: a venv on
+         Default's Python whose `_texera_bases.pth` lists the site-packages of every build under it, nearest first
+         (Python reads no `.pth` in a directory another `.pth` added, so all are in the one file). The packages of
+         the build under it are the constraints of `uv pip compile`, so only what the version adds is installed. It
+         packs the build with zstd, PUTs it to a presigned link and says on its last line what it holds, or why it
+         failed. `serve.py` runs builds behind HTTP, for Docker.
+      2. The unit manager (`computing-unit-managing-service/.../environment/`) takes a round every 5 seconds
+         (`EnvironmentBuilds`): it records what each build that ran came to (READY with its Python, its packages and
+         its archive's digest and size, or FAILED with the builder's reason); fails each build that stacks on a
+         failed one; starts again one its builder lost, twice in all; fails one that runs past its hour; and starts
+         the oldest builds of its runtime and processor whose base is READY, two at a time. Starting is serialized by
+         an advisory lock, so any number of managers may take rounds.
+      3. Where a build runs: on Docker, the `environment-builder` service (`TEXERA_ENVIRONMENT_BUILDER_URL`), on a
+         network of its own with the manager and the object store. On Kubernetes, a Job each in the units'
+         namespace: not root, a read-only root filesystem, no capabilities, no service-account token, out of the
+         Linkerd mesh, and a network policy (`environment-builder-network-policy.yaml`) that lets it reach DNS, the
+         object store, and ports 80 and 443 anywhere but the cluster's networks and the metadata endpoint. Installing a
+         package runs its code, so the builder holds no key: its links are signed by the manager.
+      4. The bucket `texera-environments` is made by `rustfs-init`, the chart's init job and `storage.tf` on AWS.
+         The units' S3 user reads it and nothing more; RustFS gives a user one policy, so the units' is now
+         `texera-unit`, with the large-binaries bucket in it too.
+      5. Settings: `environments.builds` in `common/config/src/main/resources/environments.conf`, each with its
+         `TEXERA_ENVIRONMENT_*` variable. A GPU build takes torch from PyTorch's CUDA 12.9 index (`cu129`), which
+         has torch 2.13.0; its CUDA 12.8 index does not.
+      6. Checked on December 12, 2026, on the Docker test stack made fresh with the branch's images: the builds of
+         the five built-ins became READY in 5 to 15 seconds each (Default 147 MB, Hugging Face 235 MB, Plotting
+         73 MB, Scikit-learn 47 MB, Reddit 0.5 MB), and Hugging Face's CUDA build in 2 minutes 21 seconds
+         (3.2 GB). An environment made through `/api/v1/environments` on Plotting with `nltk==3.9.1` was READY
+         seconds later, its archive 4.2 MB with nltk and its four dependencies only. The units' S3 user read a
+         build and could not write one. On kind, Jobs with the runner's security settings built Default and a
+         build on it through the pool's name of the object store.
 5. Next, in order:
-   1. The builder: a sandboxed Kubernetes Job, and a compose service on Docker, that builds a PENDING build with uv
-      and uploads it to the bucket `texera-environments`. The unit manager claims builds (`FOR UPDATE SKIP LOCKED`),
-      starts the builder, and records READY or FAILED.
-   2. React: environment pages on the generated client, in place of `features/environment/api.ts`, which still
+   1. React: environment pages on the generated client, in place of `features/environment/api.ts`, which still
       calls the old route.
-   3. Runs use builds: images without Python; each Python operator names the environment it needs; the unit fetches
-      the builds of the chain and runs the top one's interpreter.
-   4. Executions record each Python operator's version and build (`execution_environment`), and their history shows
+   2. Runs use builds: images without Python; each Python operator names the environment it needs; the unit fetches
+      the builds of the chain and runs the top one's interpreter. `bin/local-dev`, whose manager runs on the host,
+      needs a builder by then: it runs none, so its builds wait.
+   3. Executions record each Python operator's version and build (`execution_environment`), and their history shows
       them.
-   5. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
-   6. A cache of builds on each machine, and warm nodes.
-   7. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
+   4. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
+   5. A cache of builds on each machine, and warm nodes.
+   6. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
       `/v1/{kind}/{rid}/{verb}`, and the gateway checking tokens with a public key and asking the access check before
       a verb.
 6. Known limits: an environment others are based on cannot be deleted, even when its owner cannot see theirs; a
-   built-in that an administrator removed comes back only when the setting is cleared.
+   built-in that an administrator removed comes back only when the setting is cleared. On Docker, builds that run at
+   once share the builder's container and its user; on Kubernetes each has a pod of its own. Archives that nothing
+   uses are not deleted yet. A build that failed stays FAILED: building it again, after a failure that was not its
+   own such as the package index being down, is a verb to add with the protocol's verbs; until then a new version
+   is the way. An archive goes up in one PUT, which S3 takes up to 5 GiB: Hugging Face's CUDA build is 3.2 GB, and a
+   bigger one needs a multipart upload.
 
 ## Kubernetes And AWS
 
@@ -929,8 +966,8 @@ Kubernetes too, and one deployment is up on AWS.
 5. Images: The deployment's are the thin layers of `b376ac928`, tagged again, since nothing of the backend
    changed until the catalog; the unit's has the changed `iceberg_utils.py` copied in.
    `bin/texera-2-0/build-images.sh <registry>/<tag>` now builds the whole set from this checkout in one
-   step ([How To Run And Check](#how-to-run-and-check)). It has only printed what it would do
-   (`--dry-run`): no image has been built with it yet.
+   step ([How To Run And Check](#how-to-run-and-check)), the environment builder's image included; the Docker
+   test stack has run on images it built.
 6. The catalog's two services: The Resource Catalog Service (`/api/v1`, port 9097) and the Texera MCP
    Server (`/api/mcp`, port 9099) are in the layer as `templates/resource-catalog-service.yaml` and
    `templates/mcp-service.yaml`, each with a switch in `values.yaml` (`resourceCatalogService`,

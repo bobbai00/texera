@@ -145,7 +145,34 @@ class PresignedLinkObjectStoreSpec
     readFully(document(signed.url)) shouldBe content
   }
 
-  it should "be answered 404 when it is of an object the store does not have" in {
+  "A link signed to write an object" should
+    "write that object, as an environment builder uploads a build, and nothing else" in {
+    val presigner = presignerFor(unitsEndpoint)
+    val build = "dataset-12/builds/0123abcd.tar.zst"
+    val bytes = ("a build " * 70000).getBytes(StandardCharsets.UTF_8)
+    val upload = presigner.presignPut(bucket, build, Duration.ofHours(1))
+
+    val connection = new URL(upload).openConnection().asInstanceOf[HttpURLConnection]
+    try {
+      connection.setRequestMethod("PUT")
+      connection.setDoOutput(true)
+      connection.setFixedLengthStreamingMode(bytes.length.toLong)
+      val out = connection.getOutputStream
+      try out.write(bytes)
+      finally out.close()
+      connection.getResponseCode shouldBe 200
+    } finally connection.disconnect()
+
+    val read = presigner.presignGet(bucket, build, Duration.ofHours(1)).url
+    val stream = new URL(read).openStream()
+    try stream.readAllBytes() shouldBe bytes
+    finally stream.close()
+    // It reads nothing, nor writes elsewhere: the method and the object are signed.
+    statusOf("GET", upload) shouldBe 403
+    statusOf("PUT", upload.replace("0123abcd", "4567cdef")) shouldBe 403
+  }
+
+  "A link signed for an object the store does not have" should "be answered 404" in {
     // Signing asks the store nothing, so a link is made for an object that is not there.
     val signed =
       presignerFor(unitsEndpoint).presignGet(bucket, "dataset-12/gone.csv", Duration.ofHours(1))

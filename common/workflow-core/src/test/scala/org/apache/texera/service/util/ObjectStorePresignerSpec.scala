@@ -120,6 +120,22 @@ class ObjectStorePresignerSpec extends AnyFlatSpec with Matchers {
     secondsSignedFor(ObjectStorePresigner.MaxLifetime) shouldBe 604800
   }
 
+  it should "sign a path-style PUT of one object, for a lifetime in the same bounds" in {
+    val signed =
+      presigner.presignPut("texera-environments", "builds/abc.tar.zst", Duration.ofHours(2))
+
+    val url = new URI(signed)
+    (url.getScheme, url.getHost, url.getPort) shouldBe (("http", "texera-rustfs", 9000))
+    url.getPath shouldBe "/texera-environments/builds/abc.tar.zst"
+    val query = queryOf(signed)
+    query("X-Amz-Expires") shouldBe "7200"
+    // Only the host is signed: the uploader sends its body with whatever length it has.
+    query("X-Amz-SignedHeaders") shouldBe "host"
+    signed should not include "password"
+    queryOf(presigner.presignPut("bucket", "key", Duration.ofDays(30)))("X-Amz-Expires") shouldBe
+      "604800"
+  }
+
   it should "bring a lifetime no link can have to the nearest one it can" in {
     // A store refuses a link signed for more than seven days.
     secondsSignedFor(Duration.ofDays(30)) shouldBe 604800

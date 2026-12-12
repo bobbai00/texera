@@ -520,6 +520,21 @@ curatedImages:
     # pre-pulls already made.
     enabled: true
 
+# The builds of Python environments (environment-builder/): the unit manager runs each as a Job
+# of its own in the computing units' namespace, from this image, as the catalog asks for them.
+environmentBuilds:
+  enabled: true
+  imageName: texera-environment-builder
+  # What a build may not reach (environment-builder-network-policy.yaml): the cluster's own
+  # networks, for its pods, services and nodes, and the nodes' metadata endpoint, which hands out
+  # the nodes' cloud credentials. Add a cluster's ranges that are not among these.
+  blockedNetworks:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+
 # headless service for the access of computing units
 workflowComputingUnitPool:
   createNamespaces: true

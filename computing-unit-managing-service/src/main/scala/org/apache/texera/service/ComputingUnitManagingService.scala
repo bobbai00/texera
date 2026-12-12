@@ -33,6 +33,7 @@ import org.apache.texera.service.resource.{
   CuratedImageResource,
   HealthCheckResource
 }
+import org.apache.texera.service.environment.EnvironmentBuildJob
 import org.apache.texera.service.util.IdleComputingUnitCleanupJob
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
@@ -105,6 +106,9 @@ class ComputingUnitManagingService extends Application[ComputingUnitManagingServ
     environment.jersey().register(new ComputingUnitAccessResource)
     environment.jersey().register(new AdminComputingUnitResource)
     environment.jersey().register(new CuratedImageResource)
+
+    // The builds of Python environments that the catalog asks for.
+    EnvironmentBuildJob.register(environment)
 
     RoleAnnotationEnforcer.enforce(
       environment.jersey.getResourceConfig,

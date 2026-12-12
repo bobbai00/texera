@@ -80,20 +80,28 @@ spec:
               rc bucket create --ignore-existing "local/${STORAGE_ICEBERG_CATALOG_REST_S3_BUCKET}"
               echo "Bucket '${STORAGE_ICEBERG_CATALOG_REST_S3_BUCKET}' is ready."
 
-              # The computing units' own user, which reaches only the large-binaries bucket
-              # (storage.s3.large-binaries-bucket in the services' configuration): a unit reads
-              # and writes the lake's tables only through the catalog. Each command leaves what
-              # is there as it is, so the job may run again.
+              # The builds of Python environments, which builders upload through links the unit
+              # manager signs (environments.builds.bucket in the services' configuration).
+              ENVIRONMENTS=texera-environments
+              rc bucket create --ignore-existing "local/${ENVIRONMENTS}"
+              echo "Bucket '${ENVIRONMENTS}' is ready."
+
+              # The computing units' own user, which reaches the large-binaries bucket
+              # (storage.s3.large-binaries-bucket in the services' configuration) and reads the
+              # builds of environments, and nothing else: a unit reads and writes the lake's
+              # tables only through the catalog. RustFS gives a user one policy, so both are in
+              # it. Each command leaves what is there as it is or replaces it, so the job may
+              # run again.
               if [ -n "${STORAGE_S3_UNIT_AUTH_USERNAME}" ]; then
                 BINARIES=texera-large-binaries
                 rc bucket create --ignore-existing "local/${BINARIES}"
-                printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]}]}' \
-                  "${BINARIES}" "${BINARIES}" > /tmp/unit-policy.json
-                rc admin policy create local texera-unit-large-binaries /tmp/unit-policy.json
+                printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]},{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::%s/*"]}]}' \
+                  "${BINARIES}" "${BINARIES}" "${ENVIRONMENTS}" > /tmp/unit-policy.json
+                rc admin policy create local texera-unit /tmp/unit-policy.json
                 rc admin user add local "${STORAGE_S3_UNIT_AUTH_USERNAME}" \
                   "${STORAGE_S3_UNIT_AUTH_PASSWORD}"
-                rc admin policy attach local texera-unit-large-binaries \
+                rc admin policy attach local texera-unit \
                   --user "${STORAGE_S3_UNIT_AUTH_USERNAME}"
-                echo "User '${STORAGE_S3_UNIT_AUTH_USERNAME}' reaches only bucket '${BINARIES}'."
+                echo "User '${STORAGE_S3_UNIT_AUTH_USERNAME}' reaches bucket '${BINARIES}' and reads '${ENVIRONMENTS}'."
               fi
 {{- end }}

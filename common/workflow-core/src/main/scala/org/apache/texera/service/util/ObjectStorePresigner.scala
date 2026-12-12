@@ -28,11 +28,12 @@ import org.apache.texera.service.util.ObjectStorePresigner.{
 import software.amazon.awssdk.auth.credentials.{AwsBasicCredentials, StaticCredentialsProvider}
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.s3.S3Configuration
-import software.amazon.awssdk.services.s3.model.GetObjectRequest
+import software.amazon.awssdk.services.s3.model.{GetObjectRequest, PutObjectRequest}
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
 import software.amazon.awssdk.services.s3.presigner.model.{
   GetObjectPresignRequest,
-  PresignedGetObjectRequest
+  PresignedGetObjectRequest,
+  PutObjectPresignRequest
 }
 
 import java.net.URI
@@ -103,6 +104,23 @@ class ObjectStorePresigner(endpoint: URI, region: String, accessKey: String, sec
     )
     SignedGet(signed.url().toString, expiryOf(signed))
   }
+
+  /**
+    * Signs a PUT of object `key` of `bucket` that works for `lifetime` from now, brought into
+    * the same bounds as a GET's: whoever holds it writes that one object, with no credentials of
+    * their own, as the environment builder uploads a build.
+    */
+  def presignPut(bucket: String, key: String, lifetime: Duration): String =
+    presigner
+      .presignPutObject(
+        PutObjectPresignRequest
+          .builder()
+          .signatureDuration(Duration.ofSeconds(lifetimeInBounds(lifetime).getSeconds))
+          .putObjectRequest(PutObjectRequest.builder().bucket(bucket).key(key).build())
+          .build()
+      )
+      .url()
+      .toString
 
   private def lifetimeInBounds(lifetime: Duration): Duration =
     if (lifetime.compareTo(MinLifetime) < 0) MinLifetime

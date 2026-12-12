@@ -43,9 +43,11 @@ services:
     volumes:
       - rustfs_data:/data
     # Also on the computing unit's network: a unit reads its input and writes its results here.
+    # And on the environment builder's, which reads and writes builds of environments here.
     networks:
       - default
       - unit
+      - builder
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:9000/health"]
       interval: 5s
@@ -72,17 +74,24 @@ services:
           --region "$$STORAGE_S3_REGION" --bucket-lookup path
         rc bucket create --ignore-existing "local/$$STORAGE_ICEBERG_CATALOG_REST_S3_BUCKET"
         echo "RustFS bucket '$$STORAGE_ICEBERG_CATALOG_REST_S3_BUCKET' is ready."
-        # A computing unit's own user, which reaches only the large-binaries bucket: a unit
-        # reads and writes the lake's tables only through the catalog. Each command leaves
-        # what is there as it is, so this job may run again on a kept volume.
+        # The builds of Python environments, which the environment builder uploads through links
+        # the unit manager signs, and which units only read.
+        ENVIRONMENTS="$${TEXERA_ENVIRONMENT_BUILDS_BUCKET:-texera-environments}"
+        rc bucket create --ignore-existing "local/$$ENVIRONMENTS"
+        echo "RustFS bucket '$$ENVIRONMENTS' is ready."
+        # A computing unit's own user, which reaches the large-binaries bucket and reads the
+        # builds of environments, and nothing else: a unit reads and writes the lake's tables
+        # only through the catalog. RustFS gives a user one policy, so both are in it. Each
+        # command leaves what is there as it is or replaces it, so this job may run again on a
+        # kept volume.
         BINARIES="$${STORAGE_S3_LARGE_BINARIES_BUCKET:-texera-large-binaries}"
         rc bucket create --ignore-existing "local/$$BINARIES"
-        printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]}]}' \
-          "$$BINARIES" "$$BINARIES" > /tmp/unit-policy.json
-        rc admin policy create local texera-unit-large-binaries /tmp/unit-policy.json
+        printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]},{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::%s/*"]}]}' \
+          "$$BINARIES" "$$BINARIES" "$$ENVIRONMENTS" > /tmp/unit-policy.json
+        rc admin policy create local texera-unit /tmp/unit-policy.json
         rc admin user add local "$$STORAGE_S3_UNIT_AUTH_USERNAME" "$$STORAGE_S3_UNIT_AUTH_PASSWORD"
-        rc admin policy attach local texera-unit-large-binaries --user "$$STORAGE_S3_UNIT_AUTH_USERNAME"
-        echo "RustFS user '$$STORAGE_S3_UNIT_AUTH_USERNAME' reaches only bucket '$$BINARIES'."
+        rc admin policy attach local texera-unit --user "$$STORAGE_S3_UNIT_AUTH_USERNAME"
+        echo "RustFS user '$$STORAGE_S3_UNIT_AUTH_USERNAME' reaches bucket '$$BINARIES' and reads '$$ENVIRONMENTS'."
 
   # PostgreSQL with PGroonga extension for full-text search.
   # Used by lakeFS and Texera's metadata storage.
@@ -292,14 +301,44 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      environment-builder:
+        condition: service_healthy
     env_file:
       - .env
+    environment:
+      # It makes the builds of environments the catalog asks for in the builder below.
+      - TEXERA_ENVIRONMENT_BUILDER_URL=http://environment-builder:8090
+    networks:
+      - default
+      - builder
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8888/api/healthcheck"]
       interval: 5s
       timeout: 3s
       retries: 10
       start_period: 120s
+
+  # Makes the builds of Python environments, as the unit manager asks it to: each build installs
+  # an environment's packages into a Python of its own, packs it and uploads it to the object
+  # store (environment-builder/build.py). Installing a package can run the package's code, so
+  # the builder holds no credential: it reads the builds under a build and uploads it through
+  # links the manager signs. Its network reaches the manager, the object store and the package
+  # index, and nothing else of the stack. Each build has a folder and a uv cache of its own,
+  # though builds that run at once run as the same user; Kubernetes runs each in a pod of its own.
+  environment-builder:
+    image: ${IMAGE_REGISTRY:-ghcr.io/apache}/texera-environment-builder:${IMAGE_TAG:-latest}
+    container_name: texera-environment-builder
+    restart: unless-stopped
+    environment:
+      # As many at once as the manager starts.
+      - TEXERA_BUILDER_CONCURRENCY=${TEXERA_ENVIRONMENT_BUILDS_MAX_RUNNING:-2}
+    networks:
+      - builder
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/healthz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   # WorkflowCompilingService provides endpoints for sanity check and schema propagation while workflows are being edited,
   # and makes the plan of each execution the DashboardService creates
@@ -896,6 +935,9 @@ networks:
   # can write any grant, so it is on no other network. Postgres is on it for OpenFGA's data.
   authz:
     name: texera-single-node-authz
+  # The environment builder's: see environment-builder.
+  builder:
+    name: texera-single-node-builder
 
 # persistent volumes
 volumes:

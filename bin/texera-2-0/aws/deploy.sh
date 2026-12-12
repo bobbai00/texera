@@ -117,7 +117,8 @@ values() {
           AUTH_JWT_SECRET: $o.app_secrets.value.token_key,
           USER_SYS_ADMIN_PASSWORD: $o.app_secrets.value.administrator,
           STORAGE_LAKEFS_BLOCK_STORAGE_BUCKET_NAME: $o.buckets.value.datasets,
-          STORAGE_S3_LARGE_BINARIES_BUCKET: $o.buckets.value["large-binaries"]
+          STORAGE_S3_LARGE_BINARIES_BUCKET: $o.buckets.value["large-binaries"],
+          TEXERA_ENVIRONMENT_BUILDS_BUCKET: $o.buckets.value.environments
         }
       }
     # The Angular editor'"'"'s Python language server is published for x86 only.

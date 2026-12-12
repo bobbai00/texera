@@ -282,6 +282,9 @@ jobs:
                 "agent-service")
                   image_name="texera-agent-service"
                   ;;
+                "environment-builder")
+                  image_name="texera-environment-builder"
+                  ;;
                 "notebook-migration-service")
                   image_name="texera-notebook-migration-service"
                   ;;

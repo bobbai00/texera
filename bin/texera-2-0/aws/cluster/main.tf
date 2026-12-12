@@ -56,6 +56,7 @@ locals {
     "texera-react-frontend",
     "texera-shared-editing-service",
     "texera-bio-mcp-service",
+    "texera-environment-builder",
   ]
 
   public_url = "https://${var.domain_name}"
