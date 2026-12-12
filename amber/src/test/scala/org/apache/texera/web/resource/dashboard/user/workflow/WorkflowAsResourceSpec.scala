@@ -365,7 +365,8 @@ class WorkflowAsResourceSpec
 
     // Bob owns the resource, and it is no workflow.
     a[ForbiddenException] should be thrownBy workflows.retrieveWorkflow(dataset, asBob)
-    workflows.deleteWorkflow(WorkflowIDs(List(dataset)), asBob)
+    a[ForbiddenException] should be thrownBy
+      workflows.deleteWorkflow(WorkflowIDs(List(dataset)), asBob)
     Resources.find(ctx, dataset).map(_.getName) shouldBe Some("bob's data")
     a[ForbiddenException] should be thrownBy
       workflows.updateWorkflowName(WorkflowEntry(dataset, "renamed"), asBob)
@@ -425,9 +426,11 @@ class WorkflowAsResourceSpec
     val byEndpoint = workflows.createWorkflow(named("deleted by the endpoint"), asBob).workflow.wid
     val byResource = workflows.createWorkflow(named("deleted as a resource"), asBob).workflow.wid
 
-    // Whoever does not own it deletes nothing.
-    workflows.deleteWorkflow(WorkflowIDs(List(byEndpoint)), asAlice)
+    // Whoever does not own one of them is refused, and deletes nothing.
+    a[ForbiddenException] should be thrownBy
+      workflows.deleteWorkflow(WorkflowIDs(List(byResource, byEndpoint)), asAlice)
     Workflows.exists(byEndpoint) shouldBe true
+    Workflows.exists(byResource) shouldBe true
 
     workflows.deleteWorkflow(WorkflowIDs(List(byEndpoint)), asBob)
     Resources.find(ctx, byEndpoint) shouldBe None
