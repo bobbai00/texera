@@ -386,6 +386,13 @@ export class Backend {
     }
   }
 
+  /** The id of the environment that comes with Texera of this key, such as `scikit-learn`, if this Texera has it. */
+  async builtinEnvironment(key: string): Promise<number | undefined> {
+    const response = await this.api.get("/api/v1/environments", { params: { limit: 200 } });
+    const { items } = (await response.json()) as { items: (Environment & { builtinKey?: string })[] };
+    return items.find(({ builtinKey }) => builtinKey === key)?.rid;
+  }
+
   /** The user's own environment of that name, if they have one. */
   async environmentNamed(name: string): Promise<Environment | undefined> {
     return (await this.ownEnvironments()).find(environment => environment.name === name);

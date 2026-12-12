@@ -160,6 +160,10 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     expect(fileOf("CSVFileScan")).toEqual(expect.stringContaining(`/dataset/${bob.email}/${dataset}/`));
     expect(fileOf("FileScan")).toEqual(expect.stringContaining(`/model/${bob.email}/${model}/`));
     expect(built.operators.map(operator => operator.operatorType)).toContain("DualInputPortsPythonUDFV2");
+    // The model loads with joblib and scikit-learn, which Default does not hold: the agent gives the code the
+    // Scikit-learn environment, or it fails with ModuleNotFoundError.
+    const python = built.operators.find(operator => operator.operatorType === "DualInputPortsPythonUDFV2");
+    expect(Number(python?.operatorProperties.environment)).toBe(await lab.builtinEnvironment("scikit-learn"));
     const names = built.operators.map(operator => operator.customDisplayName ?? operator.operatorType);
     for (const name of names) await expect(his.editor.operator(name).first()).toBeVisible();
     await expect(his.editor.canvas.getByRole("button", { name: new RegExp(`^${dataset} v1`) })).toBeVisible();
