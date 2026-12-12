@@ -972,7 +972,52 @@ placeholders to make it look more interesting".
          amber's 3287 and `PythonEnvironmentIntegrationSpec` (on the unit's own Python), React's 1533, and the Angular
          specs of the environment picker, the property panel and the formly configuration. Two fail whatever the
          branch, on a machine whose git configuration says `gpg.format=ssh`, which JGit cannot read
-         (`OPVersionSpec`). Not run: the kind cluster, which still has images from before environments.
+         (`OPVersionSpec`).
+      9. Checked again on December 12, 2026, on the kind cluster (`bin/texera-2-0/k8s/local/up.sh`) and on the
+         Docker test stack, each made again from nothing, a fresh database included:
+         1. The builder made the seven builds on both, in 5 seconds to 3 minutes 20 seconds each on kind, where
+            Hugging Face's CUDA build (3.2 GB) has a builder of 2 CPUs. A builder's pod on kind has no
+            service-account token, is not root, has a read-only root filesystem, no capabilities and no key, and is
+            out of the mesh. Its network policy holds, as kind's network enforces policies: a pod with the
+            builder's label reaches PyPI and the object store, and not Postgres, the unit manager, the catalog, a
+            unit's engine or the metadata endpoint. On Docker the builder's network holds only the manager and the
+            object store, and the builder reaches nothing else of the stack.
+         2. A unit has no Python and fetches what it executes in: a new unit's pod fetched Default's build (148 MB)
+            in 1.3 to 1.9 seconds and Plotting's (89 MB) in 0.8, from the cluster's own object store, which is what
+            the first execution on a new unit costs; later ones fetch nothing. The units' S3 user reads and lists
+            the bucket of builds, and cannot write, overwrite or delete in it, on both.
+         3. All 37 end-to-end tests but those that ask the model passed on both, in 1.5 minutes on Docker and 1.6
+            on kind (`E2E_UNIT=kubernetes`, every execution on a unit's pod), each app skipping the other's
+            environment scenario. With the three demos loaded by their `load.py`,
+            `workflow/demo-workflows.spec.ts` executed every workflow of the brain-imaging and diabetes demos on
+            its owner's unit, on both: 3 workflows in 12 to 17 seconds, and 15 in about a minute. With Neuron-finder's
+            workflow as it was before the fix below, it fails at that workflow, on `No module named 'joblib'`. A
+            second run completes from the results the first kept, whose key names the build each Python operator
+            ran in: it executes the code again only after a change.
+            Both units log Iceberg's `CommitFailedException` "Branch or tag `main` already exists", which is not
+            about environments; the executions complete.
+         4. Found there and fixed:
+            1. Plotting lacked networkx, which the network graph imports, and scikit-image, without which plotly
+               draws no ternary contour: the images had both because `amber/operator-requirements.txt` installs
+               scikit-image, which brings networkx. Plotting adds them, and `RunsInEnvironmentSpec` checks it. In
+               Plotting's build on kind, both import and the ternary contour draws.
+            2. The brain-imaging demo's Neuron-finder workflow loads a model saved with joblib, in a UDF that named
+               no environment, so it executed in Default and failed at `import joblib`. `load.py` replaces
+               `"{{environment:<key>}}"` with the id of the built-in of that key, and that UDF names Scikit-learn.
+               A deployment that loaded the demo before has the old workflow until `load.py --replace`.
+            3. The chat agent's using-models skill writes that same UDF, and the agent could not pick an
+               environment: it was not offered the catalog's environment tools. It has `list_environments`,
+               `get_environment_version` and `create_environment` now; using-models gives the UDF Scikit-learn,
+               and python-udf says what Default holds and how to pick or make an environment. Not run: the
+               end-to-end tests that ask the model, which would show the agent picking it.
+            4. `workflow/demo-workflows.spec.ts`, above: nothing executed the demos' workflows without the model.
+            5. Postgres ran out of connections on both after one run of the tests, and refused any new one (only
+               psql's, so far): each service keeps the connections of its pool, and OpenFGA's 30, lakeFS's 25,
+               Lakekeeper's 15 and Texera's services' took all 100. It now allows 250 on both (the compose file's
+               command, and `postgresql.primary.args` in `bin/k8s/values.yaml`). Made again with it, the Docker
+               stack went up to 102 connections in the same tests, with none refused; kind, upgraded with it,
+               passed them again, the demos' workflows among them.
+            6. A unit logs how long each fetch of a build took.
 5. Next, in order:
    1. Executions record each Python operator's version and build (`execution_environment`), and their history shows
       them.
@@ -987,7 +1032,16 @@ placeholders to make it look more interesting".
    uses are not deleted yet. A build that failed stays FAILED: building it again, after a failure that was not its
    own such as the package index being down, is a verb to add with the protocol's verbs; until then a new version
    is the way. An archive goes up in one PUT, which S3 takes up to 5 GiB: Hugging Face's CUDA build is 3.2 GB, and a
-   bigger one needs a multipart upload.
+   bigger one needs a multipart upload. Code a UDF executes runs as the unit's user, who owns the builds the unit
+   fetched and pyamber's code in the image: a build is read-only by its mode alone, which that user can change, and
+   pyamber's code is writable as it is, so a UDF can change what later executions on that unit run. Mounts the unit
+   cannot write would close it: the builds from Stage 5's agent on each machine, or from a container beside the
+   unit that fetches for it, and pyamber's code owned by root. On Docker the builder reaches what the host serves on
+   all its interfaces, such as its SSH server; a builder's pod on Kubernetes reaches only the internet's addresses,
+   the object store and DNS. On kind a builder reaches the Kubernetes API, which listens on the node's own network,
+   where policies do not apply; without a token, only `/version` answers. On kind and AWS every service signs in to
+   Postgres as its superuser. `amber/LICENSE-binary-python` still lists the packages the images bundled before
+   builds brought them.
 
 ## Kubernetes And AWS
 
