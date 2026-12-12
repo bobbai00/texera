@@ -151,6 +151,7 @@ final class EnvironmentCache(
       case _                          => made(environment, build, told)
     }
     told.fetching()
+    val started = System.nanoTime()
     Files.createDirectories(root)
     val archive = Files.createTempFile(root, ".fetching-", ".tar.zst")
     try {
@@ -165,7 +166,10 @@ final class EnvironmentCache(
         )
       }
       unpack(archive, build.key)
-      logger.info(s"Fetched build ${build.key} of ${environment.title} ($bytes bytes).")
+      val seconds = (System.nanoTime() - started) / 1e9
+      logger.info(
+        f"Fetched build ${build.key} of ${environment.title} ($bytes bytes, $seconds%.1f s)."
+      )
       bytes
     } finally Files.deleteIfExists(archive)
   }
