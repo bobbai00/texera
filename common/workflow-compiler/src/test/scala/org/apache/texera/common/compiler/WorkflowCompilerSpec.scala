@@ -57,7 +57,7 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalPlanRoundTrip,
   PortIdentity,
   PreferCoordinator,
-  PythonEnvironment,
+  BoundEnvironment,
   PythonEnvironmentRef,
   RepositoryMounts,
   SchemaNotAvailableException,
@@ -89,6 +89,7 @@ import org.apache.texera.amber.operator.udf.python.{
 import org.apache.texera.amber.operator.udf.python.source.PythonUDFSourceOpDescV2
 import org.apache.texera.amber.operator.udf.r.RUDFOpDesc
 import org.apache.texera.amber.operator.union.UnionOpDesc
+import org.apache.texera.amber.operator.visualization.barChart.BarChartOpDesc
 import org.apache.texera.amber.operator.{
   FixtureInputs,
   LogicalOp,
@@ -98,6 +99,7 @@ import org.apache.texera.amber.operator.{
 }
 import org.apache.texera.amber.pybuilder.PythonTemplateBuilder.decoderExpression
 import org.apache.texera.amber.util.JSONUtils.objectMapper
+import org.apache.texera.common.python.BuiltinEnvironments
 import org.scalatest.flatspec.AnyFlatSpec
 
 import java.nio.file.Paths
@@ -145,8 +147,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
       locator: InputFileLocator = FixtureInputs.locator,
       lister: DatasetVersionLister = FixtureInputs.lister,
       repositories: RepositoryVersionResolver = TestOperators.fixtureRepositoryResolver,
-      environments: PythonEnvironmentResolver = name =>
-        throw PythonEnvironmentNotResolved.noSuchEnvironment(name),
+      environments: PythonEnvironmentResolver = TestOperators.fixtureEnvironment(_),
       context: WorkflowContext = newContext()
   ): WorkflowCompiler =
     new WorkflowCompiler(
@@ -1476,8 +1477,9 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
 
   it should "make from a valid workflow the plan the editing compile makes, with its file linked" in {
     // With nothing to pin, the two compiles differ in what they do with errors, and here there
-    // are none, and in the link to the scan's file, which only a plan made to run carries: but
-    // for that, the plan to run is the plan compiled.
+    // are none, in the link to the scan's file, which only a plan made to run carries, and in
+    // the environment version the sort, which runs Python, is bound to: but for those, the plan
+    // to run is the plan compiled.
     val scan = csvOp(TestOperators.CountrySalesSmallCsvPath)
     val ops = List(
       scan,
@@ -1505,11 +1507,16 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
       }
       plan
     }
-    // A plan the editing compile makes names no location for its ports, so it is saved with
-    // those of the plan to run.
+    // A plan the editing compile makes names no location for its ports, and binds no
+    // environment, so it is saved with those of the plan to run.
+    val running = toRun.physicalPlan.get.operators.map(op => op.id -> op).toMap
     val located = edited.copy(physicalPlan =
       edited.physicalPlan.map(plan =>
-        plan.copy(operators = plan.operators.map(_.withStorageLocations(None)))
+        plan.copy(operators = plan.operators.map { op =>
+          op.withStorageLocations(None)
+            .withPythonEnvironment(running(op.id).pythonEnvironment)
+            .withLocationPreference(running(op.id).locationPreference)
+        })
       )
     )
     val (savedToRun, savedEdited) = (assertSavable(toRun), assertSavable(located))
@@ -1817,99 +1824,120 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
 
   // -------------------- Python environments --------------------
 
-  // A plan made to run resolves the environment each UDF names to what its user keeps under
-  // that name, and carries it; the editor's compile leaves the name. These tests
-  // stand in for the user's environments with the two below.
+  // A plan made to run binds every operator that runs Python to an environment version and its
+  // builds: the one its user picked, else the one that comes with Texera it needs, else
+  // Default's. The editor's compile leaves what each asked for. These tests stand in for the
+  // user's environments with the fixtures' (TestOperators.fixtureEnvironment).
 
-  private val mlEnvironment = PythonEnvironment("ml", Seq("numpy>=2.1.0", "tabulate==0.9.0"))
-  private val plotsEnvironment = PythonEnvironment("plots", Seq("tabulate==0.9.0"))
+  // An environment picked that no one may use, and one whose build failed.
+  private val nobodys = 99
+  private val unbuilt = 98
 
-  /**
-    * The user's environments, `ml` and `plots`, recording every name it is asked for. `legacy`
-    * holds a package pip may not read, as a row saved before packages were checked may.
-    */
+  /** The fixtures' environments, recording every request it is asked to bind. */
   private class RecordingEnvironments extends PythonEnvironmentResolver {
-    val asked: mutable.ArrayBuffer[String] = mutable.ArrayBuffer.empty
-    override def resolve(name: String): PythonEnvironment = {
-      asked += name
-      name match {
-        case "ml"    => mlEnvironment
-        case "plots" => plotsEnvironment
-        case "legacy" =>
-          throw PythonEnvironmentNotResolved.notInstallable(
-            name,
-            "Package \"pkg[extra]\" is not valid: it contains '['."
+    val asked: mutable.ArrayBuffer[PythonEnvironmentRef.Requested] = mutable.ArrayBuffer.empty
+    override def resolve(requested: PythonEnvironmentRef.Requested): BoundEnvironment = {
+      asked += requested
+      requested.picked match {
+        case Some(`nobodys`) => throw PythonEnvironmentNotResolved.noSuchPicked(nobodys)
+        case Some(`unbuilt`) =>
+          throw PythonEnvironmentNotResolved.notBuilt(
+            "nlp, version 2",
+            "nosuchpackage was not found in the package registry."
           )
-        case other => throw PythonEnvironmentNotResolved.noSuchEnvironment(other)
+        case _ => TestOperators.fixtureEnvironment(requested)
       }
     }
   }
 
-  /** A source UDF that asks to run in the environment `name`. */
-  private def udfIn(name: String, workers: Int = 1): PythonUDFSourceOpDescV2 = {
+  /** A source UDF that runs in the environment `picked` for it, or in Default's. */
+  private def udfIn(picked: Option[Int], workers: Int = 1): PythonUDFSourceOpDescV2 = {
     val udf = new PythonUDFSourceOpDescV2
     udf.code = sourceUdfCode
     udf.columns = List(new Attribute("a", AttributeType.INTEGER))
     udf.workers = workers
-    udf.defaultEnv = false
-    udf.envName = name
+    picked.foreach(rid => udf.environment = rid)
     udf
   }
 
-  /** A UDF, for downstream of a source, that asks to run in the environment `name`. */
-  private def tupleUdfIn(name: String, workers: Int = 1): PythonUDFOpDescV2 = {
+  /** A UDF, for downstream of a source, that runs in the environment `picked` for it, or Default's. */
+  private def tupleUdfIn(picked: Option[Int], workers: Int = 1): PythonUDFOpDescV2 = {
     val udf = new PythonUDFOpDescV2
     udf.code = tupleUdfCode
     udf.retainInputColumns = true
     udf.workers = workers
-    udf.defaultEnv = false
-    udf.envName = name
+    picked.foreach(rid => udf.environment = rid)
     udf
   }
 
   private def environmentOf(result: WorkflowCompilationResult, op: LogicalOp) =
     physicalOpOf(result, op).pythonEnvironment
 
+  /** What an operator asking for `requested` is bound to by the fixtures. */
+  private def boundBy(requested: PythonEnvironmentRef.Requested): PythonEnvironmentRef =
+    PythonEnvironmentRef.Bound(TestOperators.fixtureEnvironment(requested), requested)
+
   "WorkflowCompiler for a run" should
-    "resolve the environment each UDF names for the plan's user, asking for each name once" in {
+    "bind every operator that runs Python to a version and its builds, asking for each request once" in {
     val environments = new RecordingEnvironments
-    val source = udfIn("ml")
-    val downstream = tupleUdfIn("  ml ", workers = 3)
-    val other = tupleUdfIn("plots")
-    val plain = new PythonUDFOpDescV2
-    plain.code = tupleUdfCode
-    plain.retainInputColumns = true
+    val picked = PythonEnvironmentRef.Requested(picked = Some(12))
+    val source = udfIn(Some(12))
+    val downstream = tupleUdfIn(Some(12), workers = 3)
+    val plain = tupleUdfIn(None)
+    val limit = limitOp(5)
 
     val result = runCompiler(environments = environments).compile(
-      pojo(
-        List(source, downstream, other, plain),
-        chain(source, downstream, other, plain)
-      )
+      pojo(List(source, downstream, plain, limit), chain(source, downstream, plain, limit))
     )
 
-    assert(environmentOf(result, source) == PythonEnvironmentRef.Resolved(mlEnvironment))
-    assert(environmentOf(result, downstream) == PythonEnvironmentRef.Resolved(mlEnvironment))
-    assert(environmentOf(result, other) == PythonEnvironmentRef.Resolved(plotsEnvironment))
-    // An operator that asks for none runs in the engine's own, and nothing is asked for it.
-    assert(environmentOf(result, plain) == PythonEnvironmentRef.EngineDefault)
-    assert(environments.asked.sorted == List("ml", "plots"))
-    // An environment is installed on the coordinator's node alone, so its operators' workers
-    // run there, whatever the operator preferred; any other operator keeps its preference.
+    assert(result.operatorIdToError.isEmpty, s"unexpected errors: ${result.operatorIdToError}")
+    assert(environmentOf(result, source) == boundBy(picked))
+    assert(environmentOf(result, downstream) == boundBy(picked))
+    // An operator that asks for nothing runs in Default's newest version.
+    assert(environmentOf(result, plain) == boundBy(PythonEnvironmentRef.Default))
+    // One that runs no Python is bound to nothing.
+    assert(environmentOf(result, limit) == PythonEnvironmentRef.Default)
+    assert(environments.asked.sortBy(_.picked) == List(PythonEnvironmentRef.Default, picked))
+    // A unit fetches builds to the coordinator's node alone, so the operators' workers run
+    // there, whatever the operator preferred; any other operator keeps its preference.
     assert(physicalOpOf(result, source).locationPreference.contains(PreferCoordinator))
     val parallel = physicalOpOf(result, downstream)
     assert(parallel.locationPreference.contains(PreferCoordinator))
     assert(parallel.parallelizable && parallel.suggestedWorkerNum.contains(3))
-    assert(physicalOpOf(result, plain).locationPreference.isEmpty)
-    // The plan is saved with what each environment holds.
+    assert(physicalOpOf(result, limit).locationPreference.isEmpty)
+    // The plan is saved with each version's builds.
     val saved = assertSavable(result)
-    assert(saved.contains("\"tabulate==0.9.0\""))
+    assert(saved.contains(TestOperators.fixtureDefaultBuild.key))
   }
 
-  it should "report an environment its user does not have as the error of each UDF naming it" in {
+  it should "ask for the environment an operator needs, with the one its user picked" in {
     val environments = new RecordingEnvironments
-    val source = udfIn("ml")
-    val missing = tupleUdfIn("someone-elses")
-    val alsoMissing = tupleUdfIn("someone-elses")
+    val chart = new BarChartOpDesc
+    chart.value = "a"
+    chart.fields = "a"
+    val source = udfIn(None)
+
+    val asked = runCompiler(environments = environments).compile(
+      pojo(List(source, chart), chain(source, chart))
+    )
+
+    val needed = PythonEnvironmentRef.Requested(required = Some(BuiltinEnvironments.Plotting))
+    assert(environmentOf(asked, chart) == boundBy(needed))
+    chart.environment = 12
+    val pickedToo = runCompiler(environments = environments).compile(
+      pojo(List(source, chart), chain(source, chart))
+    )
+    assert(
+      environmentOf(pickedToo, chart) ==
+        boundBy(PythonEnvironmentRef.Requested(Some(12), Some(BuiltinEnvironments.Plotting)))
+    )
+  }
+
+  it should "report an environment an operator cannot run in as the error of each operator asking for it" in {
+    val environments = new RecordingEnvironments
+    val source = udfIn(None)
+    val missing = tupleUdfIn(Some(nobodys))
+    val alsoMissing = tupleUdfIn(Some(nobodys))
 
     val failure = runFailure(
       pojo(List(source, missing, alsoMissing), chain(source, missing, alsoMissing)),
@@ -1924,20 +1952,22 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
         assert(error.`type` == COMPILATION_ERROR)
         assert(error.operatorId == op.id)
         assert(
-          error.message == s"${classOf[PythonEnvironmentNotResolved].getName}: There is no " +
-            "Python environment named 'someone-elses' that you can use: none of yours, none that " +
-            "comes with Texera and none shared with you has that name. To run this workflow, " +
-            "create one with this name, or ask its owner to share theirs."
+          error.message == s"${classOf[PythonEnvironmentNotResolved].getName}: The environment " +
+            s"picked for this operator (id $nobodys) is not one you can use: it was removed, or it " +
+            "is someone else's and is not shared with you. Pick another, or none."
         )
     }
     assert(failure.getCause.isInstanceOf[PythonEnvironmentNotResolved], failure.getCause)
     assert(failure.getMessage == messageListing(failure, 2, List(missing, alsoMissing)))
-    // Asked once, although two operators name it.
-    assert(environments.asked.sorted == List("ml", "someone-elses"))
+    // Asked once, although two operators ask for it.
+    assert(
+      environments.asked.sortBy(_.picked) ==
+        List(PythonEnvironmentRef.Default, PythonEnvironmentRef.Requested(picked = Some(nobodys)))
+    )
   }
 
-  it should "report an environment whose packages pip may not read on the UDF, with the package" in {
-    val udf = udfIn("legacy")
+  it should "report a build that failed on the operator, with the builder's reason" in {
+    val udf = udfIn(Some(unbuilt))
 
     val message = onlyErrorOf(
       runFailure(
@@ -1948,17 +1978,18 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     )
 
     assert(
-      message == s"${classOf[PythonEnvironmentNotResolved].getName}: Python environment " +
-        "'legacy' cannot be installed: Package \"pkg[extra]\" is not valid: it contains '['."
+      message == s"${classOf[PythonEnvironmentNotResolved].getName}: nlp, version 2 could not be " +
+        "built: nosuchpackage was not found in the package registry."
     )
   }
 
-  it should "resolve no environment for a plan that fails otherwise" in {
-    // Resolving is a database lookup per name, so a plan that could not run costs none.
+  it should "bind no environment for a plan that fails otherwise" in {
+    // Binding is a database lookup per request, and may make builds, so a plan that could not
+    // run costs none.
     val environments = new RecordingEnvironments
     val csv = csvOp(TestOperators.CountrySalesSmallCsvPath)
     val badProjection = projectOp(List("DoesNotExist"))
-    val downstream = tupleUdfIn("missing")
+    val downstream = tupleUdfIn(Some(nobodys))
 
     val failure = runFailure(
       pojo(List(csv, badProjection, downstream), chain(csv, badProjection, downstream)),
@@ -1967,12 +1998,12 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
 
     assert(environments.asked.isEmpty)
     val udfError = failure.operatorErrors(downstream.operatorIdentifier).message
-    assert(!udfError.contains("missing"), udfError)
+    assert(!udfError.contains(s"id $nobodys"), udfError)
   }
 
-  it should "report a missing environment and a refused dataset together, each on its UDF" in {
+  it should "report an environment that cannot be used and a refused dataset together, each on its UDF" in {
     val refusing = new RecordingResolver(refused = Set(datasetVersionPath))
-    val source = udfIn("missing")
+    val source = udfIn(Some(nobodys))
     val downstream = resourceTupleUdf()
     val compiler =
       runCompiler(repositories = refusing, environments = new RecordingEnvironments)
@@ -1980,7 +2011,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val failure = runFailure(resourcePlan(source, downstream), compiler)
 
     assert(failure.operatorErrors.keys.toList == List(source, downstream).map(_.operatorIdentifier))
-    assert(failure.operatorErrors(source.operatorIdentifier).message.contains("'missing'"))
+    assert(failure.operatorErrors(source.operatorIdentifier).message.contains(s"id $nobodys"))
     assert(
       failure
         .operatorErrors(downstream.operatorIdentifier)
@@ -1989,29 +2020,29 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     )
   }
 
-  it should "throw, as it is, a failure to resolve an environment that is no error of the UDF's" in {
-    // An environment its user does not have, or one pip may not read, is the error of the UDF
-    // naming it. A database that does not answer is not.
+  it should "throw, as it is, a failure to bind an environment that is no error of the operator's" in {
+    // An environment its user may not use, or whose build failed, is the error of the operator
+    // asking for it. A database that does not answer is not.
     val fault = new RuntimeException("the database did not answer")
 
     val thrown = intercept[RuntimeException] {
       runCompiler(environments = _ => throw fault)
-        .compile(pojo(List(udfIn("ml")), List.empty))
+        .compile(pojo(List(udfIn(Some(12))), List.empty))
     }
 
     assert(thrown eq fault, s"expected the resolver's own failure, got: $thrown")
   }
 
   "WorkflowCompiler" should
-    "leave the environment a UDF names to the plan made to run, when it compiles for editing" in {
-    // The editor compiles on every edit, and resolves no environment: even a name its user has
-    // no environment for is no error there.
-    val udf = udfIn("someone-elses", workers = 2)
+    "leave the environment an operator asks for to the plan made to run, when it compiles for editing" in {
+    // The editor compiles on every edit, and binds no environment: even one its user may not
+    // use is no error there.
+    val udf = udfIn(Some(nobodys), workers = 2)
 
     val result = newCompiler().compile(pojo(List(udf), List.empty))
 
     assert(result.operatorIdToError.isEmpty, s"unexpected errors: ${result.operatorIdToError}")
-    assert(environmentOf(result, udf) == PythonEnvironmentRef.Named("someone-elses"))
+    assert(environmentOf(result, udf) == PythonEnvironmentRef.Requested(picked = Some(nobodys)))
     assert(physicalOpOf(result, udf).locationPreference.isEmpty)
   }
 
@@ -3096,12 +3127,12 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
         |""".stripMargin
     val udf = new PythonUDFOpDescV2
     udf.code = code
-    udf.envName = "$i"
+    udf.outputColumns = List(new Attribute("$i", AttributeType.STRING))
     udf.retainInputColumns = true
     assertOnlyError(
       oneInputLoop(udf),
       udf,
-      s"Python UDF cannot refer to loop variables in /envName yet: $udfReason"
+      s"Python UDF cannot refer to loop variables in /outputColumns/0/attributeName yet: $udfReason"
     )
   }
 

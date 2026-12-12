@@ -607,7 +607,7 @@ CREATE TABLE IF NOT EXISTS environment_build
     UNIQUE (evid, runtime_digest, hardware, arch),
     CHECK (arch IN ('x86_64', 'aarch64')),
     -- A READY build is one a unit can fetch and check.
-    CHECK (status <> 'READY' OR (archive_sha256 IS NOT NULL AND python_full IS NOT NULL AND packages IS NOT NULL)),
+    CHECK (status <> 'READY' OR (archive_sha256 IS NOT NULL AND archive_bytes IS NOT NULL AND python_full IS NOT NULL AND packages IS NOT NULL)),
     FOREIGN KEY (evid) REFERENCES environment_version(evid) ON DELETE CASCADE,
     -- A build others stack on stays, as the version it is of does.
     FOREIGN KEY (base_bid) REFERENCES environment_build(bid) ON DELETE RESTRICT

@@ -31,6 +31,8 @@ import { AgentPanel } from "@/features/agent/components/agent-panel";
 import { agentName, type OperatorReference } from "@/features/agent/protocol";
 import type { ReplayPoint } from "@/features/agent/replay";
 import { DatasetFilePicker, DatasetVersionPicker } from "@/features/dataset/components/dataset-path-picker";
+import { EnvironmentPicker } from "@/features/environment/components/environment-picker";
+import { useMissingEnvironments } from "@/features/environment/use-missing-environments";
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
 import { ExecutionPanel } from "@/features/execution/components/execution-panel";
@@ -84,8 +86,13 @@ export const Route = createFileRoute("/_anyone/workflows/$workflowId")({
   component: WorkflowRoute,
 });
 
-// An operator that reads a file is given one of a dataset's: the editor gets the way to pick it from datasets.
-const propertyControls = { datasetFile: DatasetFilePicker, datasetVersion: DatasetVersionPicker };
+// An operator that reads a file is given one of a dataset's: the editor gets the way to pick it from datasets. One
+// that runs Python runs in an environment, which the editor gets the way to pick from the user's environments.
+const propertyControls = {
+  datasetFile: DatasetFilePicker,
+  datasetVersion: DatasetVersionPicker,
+  environment: EnvironmentPicker,
+};
 
 function WorkflowRoute() {
   const { workflowId } = Route.useParams();
@@ -141,6 +148,8 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
   // The page is three features side by side: editing the workflow, executing it, and the chat with the agent, which
   // does both. Each is given what it needs of the others here, so that none knows another.
   const editing = useWorkflowEditing(workflowId, metadata, session.name);
+  // A type of operator that needs an environment this Texera does not have cannot be added.
+  const missingEnvironments = useMissingEnvironments();
   const execution = useExecution(workflowId);
   const { content, problems, schemas } = editing;
   const executeUpTo = useExecutionUpTo(execution, content, problems);
@@ -190,6 +199,7 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
         results={shown.results}
         result={result}
         propertyControls={propertyControls}
+        operatorUnavailable={missingEnvironments}
         executeUpTo={executeUpTo}
         version={version}
         past={replayed?.workflow}

@@ -1631,7 +1631,11 @@ class WorkflowWebsocketResourceSpec
       // environment the running Limit does not run in.
       val change = unit.updates.head.text
       val inAnotherEnvironment = PhysicalPlanCodec.updateToJson(
-        PhysicalPlanCodec.updateFromJson(change).withPythonEnvironment("ml")
+        PhysicalPlanCodec
+          .updateFromJson(change)
+          .withPythonEnvironment(
+            org.apache.texera.amber.core.storedplan.StoredEnvironmentRequest(picked = Some(12))
+          )
       )
       unit.update(storedCuid, change, otherUid) shouldBe
         Refused(s"Only the user who started execution ${execution.eid} may change its operators.")

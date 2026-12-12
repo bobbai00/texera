@@ -47,7 +47,7 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalPlan,
   PortIdentity,
   PreferCoordinator,
-  PythonEnvironment,
+  BoundEnvironment,
   PythonEnvironmentRef,
   RepositoryMounts,
   WorkflowContext
@@ -408,30 +408,28 @@ class WorkflowCompiler(context: WorkflowContext, purpose: CompileFor) extends La
       }
 
   /**
-    * Resolves the Python environments the operators of `plan` name: each operator that asks for
-    * one by name carries what the plan's user keeps under that name, and prefers the
-    * coordinator's node, the one node of a computing unit that installs environments. A name is
-    * resolved once, however many operators ask for it, so the plan holds one environment under
-    * it.
+    * Binds every operator of `plan` that runs Python to the environment version it runs in and
+    * the builds of that version ([[PythonEnvironmentResolver]]), and has it prefer the
+    * coordinator's node, the one node of a computing unit that makes environments ready. What
+    * operators ask for alike is bound once, so the plan holds one version for it.
     *
-    * An environment the plan's user does not have, or has with packages pip may not read, is the
-    * error of every operator that names it: each is left as it was, and its error appended to
-    * `errors`.
+    * What cannot be bound is the error of every operator that asks for it: each is left as it
+    * was, and its error appended to `errors`.
     */
   private def bindPlanEnvironments(
       plan: PhysicalPlan,
       environments: PythonEnvironmentResolver,
       errors: ArrayBuffer[(OperatorIdentity, Throwable)]
   ): PhysicalPlan = {
-    val resolved = mutable.Map.empty[String, Try[PythonEnvironment]]
+    val bound = mutable.Map.empty[PythonEnvironmentRef.Requested, Try[BoundEnvironment]]
     plan.operators.foldLeft(plan) { (boundPlan, op) =>
       op.pythonEnvironment match {
-        case PythonEnvironmentRef.Named(name) =>
-          resolved.getOrElseUpdate(name, Try(environments.resolve(name))) match {
+        case requested: PythonEnvironmentRef.Requested if op.isPythonBased =>
+          bound.getOrElseUpdate(requested, Try(environments.resolve(requested))) match {
             case Success(environment) =>
               boundPlan.setOperator(
                 op.copy(
-                  pythonEnvironment = PythonEnvironmentRef.Resolved(environment),
+                  pythonEnvironment = PythonEnvironmentRef.Bound(environment, requested),
                   locationPreference = Some(PreferCoordinator)
                 )
               )
@@ -655,7 +653,7 @@ class WorkflowCompiler(context: WorkflowContext, purpose: CompileFor) extends La
         expandedPlan
       case run: CompileFor.Run =>
         if (errors.nonEmpty) failWith(logicalPlan, errors)
-        // 5. a plan made to run resolves the Python environments its operators name, pins
+        // 5. a plan made to run binds its Python operators to environment versions, pins
         // their datasets and models and names where its output ports are stored, last, once the
         // plan is otherwise valid.
         val boundPlan = locateOutputPorts(

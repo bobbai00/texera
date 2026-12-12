@@ -30,7 +30,7 @@ import org.apache.texera.amber.engine.architecture.messaginglayer.{
   NetworkInputGateway,
   NetworkOutputGateway
 }
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironmentInstaller
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments
 import org.apache.texera.amber.engine.architecture.pythonworker.WorkerBatchInternalQueue.{
   DataElement,
   EmbeddedControlMessageElement
@@ -44,7 +44,7 @@ import org.apache.texera.amber.engine.common.{CheckpointState, Utils}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Path, Paths}
+import java.nio.file.Path
 import java.util.Base64
 import java.util.concurrent.{ExecutorService, Executors, TimeUnit}
 import scala.jdk.CollectionConverters._
@@ -82,20 +82,8 @@ object PythonWorkflowWorker {
       s"Python worker process for $workerName exited with code $exitCode$hint before connecting to the engine"
   }
 
-  /**
-    * @param environmentsRoot the directory the worker finds its operator's Python environment
-    *                         installed under
-    */
-  def props(
-      workerConfig: WorkerConfig,
-      environmentsRoot: String = UdfConfig.pythonEnvironmentsRoot
-  ): Props =
-    Props(
-      new PythonWorkflowWorker(
-        workerConfig,
-        PythonEnvironmentInstaller.forThisUnit.under(Paths.get(environmentsRoot))
-      )
-    )
+  def props(workerConfig: WorkerConfig): Props =
+    Props(new PythonWorkflowWorker(workerConfig))
 
   /**
     * Serialize the Python worker startup configuration to a JSON object keyed by
@@ -185,11 +173,11 @@ object PythonWorkflowWorker {
 }
 
 /**
-  * @param environments where this unit keeps the Python environments it installed
+  * @param environments where this unit has the Python of its operators' environment versions
   */
 class PythonWorkflowWorker(
     workerConfig: WorkerConfig,
-    environments: PythonEnvironmentInstaller = PythonEnvironmentInstaller.forThisUnit
+    environments: PythonEnvironments = PythonEnvironments.forThisUnit
 ) extends WorkflowActor(replayLogConfOpt = None, actorId = workerConfig.workerId) {
   // As a JVM worker does: what is asked of the lake's catalog in this JVM about the worker's
   // execution carries the execution's token. The Python process is handed it too.
@@ -354,8 +342,8 @@ class PythonWorkflowWorker(
     })
   }
 
-  // The interpreter of the environment this worker's operator runs in. The worker fails to start
-  // if that environment is not installed here: it runs in no other.
+  // The Python of the environment version this worker's operator runs in. The worker fails to
+  // start if that version is not on this unit: it runs in no other.
   private def choosePythonBin(): String =
     environments.interpreterFor(workerConfig.pythonEnvironment)
 

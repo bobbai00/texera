@@ -381,6 +381,30 @@ export class Backend {
     return (await this.ownEnvironments()).find(environment => environment.name === name);
   }
 
+  /**
+   * Makes an environment of the user's on Default's newest version that adds `requirements`, and waits until it is
+   * built for this Texera's Python runtime: the first one based on Default waits for Default's, minutes on a new stack.
+   */
+  async createBuiltEnvironment(name: string, requirements: string[]): Promise<Environment> {
+    const created = await this.api.post("/api/v1/environments", {
+      data: { name, requirements, gpu: false },
+      failOnStatusCode: false,
+    });
+    if (!created.ok()) throw new Error(`Could not make an environment: ${created.status()} ${await created.text()}`);
+    const { rid } = (await created.json()) as Environment;
+    const deadline = Date.now() + 8 * 60_000;
+    for (;;) {
+      const environment = (await (await this.api.get(`/api/v1/environments/${rid}`)).json()) as Environment & {
+        latest: { builds: { current: boolean; hardware: string; status: string; error?: string }[] };
+      };
+      const build = environment.latest.builds.find(each => each.current && each.hardware === "CPU");
+      if (build?.status === "READY") return environment;
+      if (build?.status === "FAILED") throw new Error(`${name} could not be built: ${build.error}`);
+      if (Date.now() > deadline) throw new Error(`${name} was not built within eight minutes: ${build?.status}`);
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  }
+
   /** Deletes every environment of this user's that a test made, as its name tells. */
   async deleteTestEnvironments(): Promise<void> {
     for (const { rid, name } of await this.ownEnvironments()) {

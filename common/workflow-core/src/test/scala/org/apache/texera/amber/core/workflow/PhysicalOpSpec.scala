@@ -176,20 +176,25 @@ class PhysicalOpSpec extends AnyFlatSpec {
 
   // ----- the Python environment -----
 
-  private val environment = PythonEnvironment("ml", Seq("tabulate==0.9.0"))
+  private val requested =
+    PythonEnvironmentRef.Requested(picked = Some(12), required = Some("hugging-face"))
+  private val bound = PythonEnvironmentRef.Bound(
+    BoundEnvironment("nlp", 12, 3, Seq(EnvironmentBuild("e" * 64, None, None))),
+    requested
+  )
 
-  "PhysicalOp" should "run in the engine's own Python environment by default" in {
-    assert(newOp("a").pythonEnvironment == PythonEnvironmentRef.EngineDefault)
+  "PhysicalOp" should "ask for Default's environment by default" in {
+    assert(newOp("a").pythonEnvironment == PythonEnvironmentRef.Default)
   }
 
   "PhysicalOp.withPythonEnvironment" should "copy the environment the operator runs in" in {
     val op = newOp("a")
-    val named = op.withPythonEnvironment(PythonEnvironmentRef.Named("ml"))
-    assert(named.pythonEnvironment == PythonEnvironmentRef.Named("ml"))
-    val resolved = named.withPythonEnvironment(PythonEnvironmentRef.Resolved(environment))
-    assert(resolved.pythonEnvironment == PythonEnvironmentRef.Resolved(environment))
+    val asked = op.withPythonEnvironment(requested)
+    assert(asked.pythonEnvironment == requested)
+    val resolved = asked.withPythonEnvironment(bound)
+    assert(resolved.pythonEnvironment == bound)
     // Nothing else of the operator changes.
-    assert(resolved.withPythonEnvironment(PythonEnvironmentRef.EngineDefault) == op)
+    assert(resolved.withPythonEnvironment(PythonEnvironmentRef.Default) == op)
   }
 
   // ----- datasets and models -----
@@ -365,11 +370,7 @@ class PhysicalOpSpec extends AnyFlatSpec {
   }
 
   it should "leave the Python environment out, whichever it is" in {
-    Seq(
-      PythonEnvironmentRef.EngineDefault,
-      PythonEnvironmentRef.Named("ml"),
-      PythonEnvironmentRef.Resolved(environment)
-    ).foreach { ref =>
+    Seq(PythonEnvironmentRef.Default, requested, bound).foreach { ref =>
       val json =
         objectMapper.readTree(
           objectMapper.writeValueAsString(newOp("a").withPythonEnvironment(ref))

@@ -22,7 +22,12 @@ package org.apache.texera.web.service
 import com.typesafe.scalalogging.LazyLogging
 import org.apache.texera.amber.core.storage.RepositoryMountManager
 import org.apache.texera.amber.core.virtualidentity.{ActorVirtualIdentity, PhysicalOpIdentity}
-import org.apache.texera.amber.core.workflow.{OperatorUpdate, PhysicalOp, PhysicalPlanCodec}
+import org.apache.texera.amber.core.workflow.{
+  OperatorUpdate,
+  PhysicalOp,
+  PhysicalPlanCodec,
+  PythonEnvironmentRef
+}
 import org.apache.texera.amber.engine.architecture.coordinator.{UpdateExecutorCompleted, Workflow}
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
   UpdateExecutorRequest,
@@ -121,11 +126,11 @@ class ExecutionReconfigurationService(
           .find(_.id == update.opId)
           .toRight(s"Operator ${show(update.opId)} is not in the running plan.")
       // An update gives the running operator a new executor and what its code reads; its workers
-      // keep the interpreter they run in, so a change of environment would never take effect.
-      // The running operator's environment is as its plan resolved it, whatever its user keeps
-      // under its name now: only asking for another is a change of it.
+      // keep the Python they run, so a change of environment would never take effect. The
+      // running operator runs the version its plan bound, whatever versions were added since:
+      // only asking for another environment is a change of it.
       _ <- Either.cond(
-        update.pythonEnvironment == running.pythonEnvironment.environmentName,
+        update.pythonEnvironment == requestOf(running),
         (),
         "The operator's Python environment cannot change while the run is paused."
       )
@@ -144,6 +149,13 @@ class ExecutionReconfigurationService(
     } yield changed
 
   private def show(id: PhysicalOpIdentity): String = s"${id.logicalOpId.id}-${id.layerName}"
+
+  /** What `op` asked for, before or after a compile for its run bound it. */
+  private def requestOf(op: PhysicalOp): PythonEnvironmentRef.Requested =
+    op.pythonEnvironment match {
+      case PythonEnvironmentRef.Bound(_, requested)  => requested
+      case requested: PythonEnvironmentRef.Requested => requested
+    }
 
   // actually performs all reconfiguration requests the user made during pause
   // sends ModifyLogic messages to operators and workers,

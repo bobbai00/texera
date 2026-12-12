@@ -86,8 +86,9 @@ services:
         # kept volume.
         BINARIES="$${STORAGE_S3_LARGE_BINARIES_BUCKET:-texera-large-binaries}"
         rc bucket create --ignore-existing "local/$$BINARIES"
-        printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]},{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::%s/*"]}]}' \
-          "$$BINARIES" "$$BINARIES" "$$ENVIRONMENTS" > /tmp/unit-policy.json
+        # A unit lists the builds too, so that one not made yet is answered as not there.
+        printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]},{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::%s/*"]},{"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::%s"]}]}' \
+          "$$BINARIES" "$$BINARIES" "$$ENVIRONMENTS" "$$ENVIRONMENTS" > /tmp/unit-policy.json
         rc admin policy create local texera-unit /tmp/unit-policy.json
         rc admin user add local "$$STORAGE_S3_UNIT_AUTH_USERNAME" "$$STORAGE_S3_UNIT_AUTH_PASSWORD"
         rc admin policy attach local texera-unit --user "$$STORAGE_S3_UNIT_AUTH_USERNAME"
@@ -386,8 +387,8 @@ services:
       - STORAGE_ICEBERG_CATALOG_TYPE
       - STORAGE_ICEBERG_CATALOG_REST_URI
       - STORAGE_ICEBERG_CATALOG_REST_WAREHOUSE_NAME
-      # The object store, with the unit's own user, which reaches only the large-binaries
-      # bucket (rustfs-init makes it).
+      # The object store, with the unit's own user, which reaches the large-binaries bucket and
+      # reads the builds of environments (rustfs-init makes both).
       - STORAGE_S3_ENDPOINT
       - STORAGE_S3_REGION
       - STORAGE_S3_AUTH_USERNAME=${STORAGE_S3_UNIT_AUTH_USERNAME}
@@ -396,8 +397,8 @@ services:
       # Overrides, each with a default in the unit's own configuration.
       - MAX_WORKFLOW_WEBSOCKET_REQUEST_PAYLOAD_SIZE_KB
       - STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS
-      - UDF_PYTHON_ENVIRONMENTS_ROOT
-      - UDF_PYTHON_ENVIRONMENTS_INSTALL_TIMEOUT_MINUTES
+      - TEXERA_ENVIRONMENT_BUILDS_BUCKET
+      - TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES
       - STORAGE_ICEBERG_CATALOG_REST_CONNECTION_TIMEOUT_MS
       - STORAGE_ICEBERG_CATALOG_REST_SOCKET_TIMEOUT_MS
       - STORAGE_ICEBERG_TABLE_COMMIT_INTERVAL_MS
@@ -413,6 +414,9 @@ services:
       - unit
     volumes:
       - workflow_result_data:/amber/user-resources
+      # The builds of the environments its runs used, which its image's Python is: kept across
+      # restarts, so a build is fetched once.
+      - environment_builds:/var/lib/texera/environments
 
   # DashboardService provides endpoints for community resource (e.g. workflows, users) management
   dashboard-service:
@@ -944,6 +948,7 @@ volumes:
   rustfs_data:
   postgres_data:
   workflow_result_data:
+  environment_builds:
   # Observability storage. Each backend gets its own named volume so
   # an operator can drop one signal's history (e.g. logs) without
   # touching the others.

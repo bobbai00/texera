@@ -19,123 +19,82 @@
 
 package org.apache.texera.amber.core.workflow
 
-import org.apache.texera.common.python.PythonRequirements
+import org.apache.texera.amber.core.workflow.PythonEnvironmentRef.{Bound, Default, Requested}
 import org.scalatest.flatspec.AnyFlatSpec
 
 class PythonEnvironmentSpec extends AnyFlatSpec {
 
-  private def refusal(name: String, requirements: Seq[String]): String =
-    intercept[IllegalArgumentException](PythonEnvironment(name, requirements)).getMessage
+  private val defaultKey = "d" * 64
+  private val nlpKey = "e" * 64
+  private val digest = "a" * 64
 
-  "PythonEnvironment" should "hold its name and the canonical lines it is given" in {
-    val lines = Seq("numpy>=2.1.0", "requests", "tabulate==0.9.0")
-    val environment = PythonEnvironment("ml", lines)
-    assert(environment.name == "ml")
-    assert(environment.requirements == lines)
+  private def refused(make: => Any): String =
+    intercept[IllegalArgumentException](make).getMessage
+
+  "EnvironmentBuild" should "hold a made build's digest and size, and none for one being made" in {
+    val made = EnvironmentBuild(defaultKey, Some(digest), Some(61234567L))
+    assert(made.sha256.contains(digest) && made.bytes.contains(61234567L))
+    val beingMade = EnvironmentBuild(nlpKey, None, None)
+    assert(beingMade.sha256.isEmpty && beingMade.bytes.isEmpty)
   }
 
-  it should "hold what PythonRequirements makes of a user's packages" in {
-    val lines = PythonRequirements
-      .canonicalLines(Seq("Tabulate==0.9.0", "typing_extensions", "numpy>=2.1"))
-      .getOrElse(fail("the packages are not ones pip may read"))
+  it should "refuse a key or a digest that is not 64 lowercase hex digits" in {
+    // A key names a directory on every unit: nothing in it may climb out of the root.
+    Seq("", "../" + "a" * 61, "A" * 64, "a" * 63, "a" * 65, null).foreach { key =>
+      assert(refused(EnvironmentBuild(key, None, None)).contains("64 lowercase hex digits"))
+    }
     assert(
-      PythonEnvironment("ml", lines).requirements ==
-        Seq("numpy>=2.1", "tabulate==0.9.0", "typing-extensions")
+      refused(EnvironmentBuild(defaultKey, Some("F" * 64), Some(1L)))
+        .contains("SHA-256 of build")
     )
   }
 
-  it should "install nothing when it lists no package" in {
-    assert(PythonEnvironment("bare", Seq.empty).requirements.isEmpty)
+  it should "hold a digest and a size together, or neither, and no negative size" in {
+    assert(refused(EnvironmentBuild(defaultKey, Some(digest), None)).contains("or neither"))
+    assert(refused(EnvironmentBuild(defaultKey, None, Some(5L))).contains("or neither"))
+    assert(refused(EnvironmentBuild(defaultKey, Some(digest), Some(-1L))).contains("negative"))
   }
 
-  it should "name its package list by the digest of its lines, whatever it is called" in {
-    val lines = Seq("requests", "tabulate==0.9.0")
-    val environment = PythonEnvironment("ml", lines)
-    assert(environment.digest == PythonRequirements.digest(lines))
-    // The lowercase hex SHA-256 of "requests\ntabulate==0.9.0".
-    assert(
-      environment.digest == "9c9800b3003381e75ed6c0a3ac983d703b5494bcaf2b8938139c204148683879"
+  "BoundEnvironment" should "run the version's own build, with Default's last" in {
+    val environment = BoundEnvironment(
+      "nlp",
+      rid = 12,
+      version = 3,
+      Seq(
+        EnvironmentBuild(nlpKey, None, None),
+        EnvironmentBuild(defaultKey, Some(digest), Some(9L))
+      )
     )
-    assert(PythonEnvironment("another-name", lines).digest == environment.digest)
-    assert(PythonEnvironment("ml", lines :+ "zstandard").digest != environment.digest)
-    assert(PythonEnvironment("ml", Seq.empty).digest == PythonRequirements.digest(Seq.empty))
+    assert(environment.top.key == nlpKey)
+    assert(environment.title == "nlp, version 3")
   }
 
-  it should "equal an environment of the same name and lines only" in {
-    val environment = PythonEnvironment("ml", Seq("tabulate==0.9.0"))
-    assert(environment == PythonEnvironment("ml", Seq("tabulate==0.9.0")))
-    assert(environment != PythonEnvironment("ml", Seq("tabulate==0.8.10")))
-    assert(environment != PythonEnvironment("ml2", Seq("tabulate==0.9.0")))
+  it should "refuse a blank name, an id or version that is not positive, and no or doubled builds" in {
+    val build = EnvironmentBuild(defaultKey, None, None)
+    assert(refused(BoundEnvironment(" ", 1, 1, Seq(build))).contains("needs a name"))
+    assert(refused(BoundEnvironment("nlp", 0, 1, Seq(build))).contains("no id 0"))
+    assert(refused(BoundEnvironment("nlp", 1, 0, Seq(build))).contains("no version 0"))
+    assert(refused(BoundEnvironment("nlp", 1, 1, Nil)).contains("no build"))
+    assert(refused(BoundEnvironment("nlp", 1, 1, Seq(build, build))).contains("a build twice"))
   }
 
-  it should "refuse a line pip would read as more than a package and a version bound" in {
-    Seq(
-      "-r requirements.txt",
-      "--index-url=https://example.com/simple",
-      "pkg @ https://example.com/pkg.whl",
-      "pkg[extra]",
-      "pkg==1.0,<2",
-      "pkg; python_version < '3'",
-      "pkg ==1.0",
-      ""
-    ).foreach { line =>
-      withClue(s"[$line]: ") {
-        val message = refusal("ml", Seq(line))
-        assert(message.startsWith("Python environment 'ml' cannot be installed: "), message)
-      }
+  "Requested" should "ask for Default when it names neither a picked environment nor a needed one" in {
+    assert(Default == Requested(None, None))
+    assert(Requested(picked = Some(7), required = Some("hugging-face")).picked.contains(7))
+  }
+
+  it should "refuse an id that is not positive and a key that is not one of a built-in" in {
+    assert(refused(Requested(picked = Some(0))).contains("No environment has the id 0"))
+    Seq("Plotting", "scikit_learn", "-reddit", "a--b", "../default", "").foreach { key =>
+      assert(refused(Requested(required = Some(key))).contains("comes with Texera"), key)
     }
   }
 
-  it should "refuse a line that is not in canonical form, naming the form expected" in {
-    val message = refusal("ml", Seq("Typing_Extensions==4.14.1"))
-    assert(message.contains("\"Typing_Extensions==4.14.1\""), message)
-    assert(message.contains("\"typing-extensions==4.14.1\""), message)
-  }
-
-  it should "refuse lines that are not sorted, or that list a requirement twice" in {
-    assert(
-      refusal("ml", Seq("tabulate==0.9.0", "requests")) ==
-        "The requirements of Python environment 'ml' are not sorted, each once: " +
-          "tabulate==0.9.0, requests"
-    )
-    assert(
-      refusal("ml", Seq("requests", "requests")) ==
-        "The requirements of Python environment 'ml' are not sorted, each once: requests, requests"
-    )
-  }
-
-  it should "refuse a blank name, and none" in {
-    Seq("", "   ", null).foreach { name =>
-      withClue(s"[$name]: ") {
-        assert(refusal(name, Seq("requests")) == "A Python environment needs a name.")
-      }
-    }
-  }
-
-  "PythonEnvironmentRef" should "tell the engine's own environment, a name and a resolved one apart" in {
-    val environment = PythonEnvironment("ml", Seq("tabulate==0.9.0"))
-    val refs: Seq[PythonEnvironmentRef] = Seq(
-      PythonEnvironmentRef.EngineDefault,
-      PythonEnvironmentRef.Named("ml"),
-      PythonEnvironmentRef.Resolved(environment)
-    )
-    assert(refs.distinct.size == 3)
-    assert(PythonEnvironmentRef.Named("ml") == PythonEnvironmentRef.Named("ml"))
-    assert(PythonEnvironmentRef.Named("ml") != PythonEnvironmentRef.Named("ML"))
-    assert(
-      PythonEnvironmentRef.Resolved(environment) ==
-        PythonEnvironmentRef.Resolved(PythonEnvironment("ml", Seq("tabulate==0.9.0")))
-    )
-  }
-
-  it should "say the name an operator asks for its environment by, resolved or not" in {
-    assert(PythonEnvironmentRef.EngineDefault.environmentName.isEmpty)
-    assert(PythonEnvironmentRef.Named("ml").environmentName.contains("ml"))
-    assert(
-      PythonEnvironmentRef
-        .Resolved(PythonEnvironment("ml", Seq("tabulate==0.9.0")))
-        .environmentName
-        .contains("ml")
-    )
+  "Bound" should "keep what the operator asked for, so a change while paused cannot ask for another" in {
+    val environment =
+      BoundEnvironment("Plotting", 3, 2, Seq(EnvironmentBuild(defaultKey, None, None)))
+    val requested = Requested(required = Some("plotting"))
+    assert(Bound(environment, requested).requested == requested)
+    assert(Bound(environment).requested == Default)
   }
 }

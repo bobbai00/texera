@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.huggingFace
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{JsonProperty, JsonPropertyDescription}
 import com.kjetland.jackson.jsonSchema.annotations.JsonSchemaInject
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
@@ -47,6 +48,9 @@ import org.apache.texera.amber.pybuilder.PythonTemplateBuilder.pyStringLiteral
 class HuggingFaceIrisLogisticRegressionOpDesc
     extends PythonOperatorDescriptor
     with StandaloneCodeGenerator {
+
+  // Its model runs on torch.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.HuggingFace)
 
   @JsonProperty(value = "petalLengthCmAttribute", required = true)
   @JsonPropertyDescription("attribute in your dataset corresponding to PetalLengthCm")

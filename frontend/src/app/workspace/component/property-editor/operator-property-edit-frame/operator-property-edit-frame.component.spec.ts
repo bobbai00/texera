@@ -66,11 +66,10 @@ import { DynamicSchemaService } from "../../../service/dynamic-schema/dynamic-sc
 import { NotificationService } from "../../../../common/service/notification/notification.service";
 import { WorkflowGraph } from "../../../service/workflow-graph/model/workflow-graph";
 import { UiUdfParametersSyncService } from "../../../service/code-editor/ui-udf-parameters-sync.service";
-import { PythonEnvironmentService } from "../../../service/python-environment/python-environment.service";
 import { WorkflowWebsocketService } from "../../../service/workflow-websocket/workflow-websocket.service";
 import { OperatorState } from "../../../types/execute-workflow.interface";
 import { TexeraWebsocketEvent } from "../../../types/workflow-websocket.interface";
-import { of, Subject, throwError } from "rxjs";
+import { of, Subject } from "rxjs";
 import { WorkflowVersionService } from "../../../../dashboard/service/user/workflow-version/workflow-version.service";
 import { GuiConfigService } from "../../../../common/service/gui-config.service";
 import { PresetWrapperComponent } from "src/app/common/formly/preset-wrapper/preset-wrapper.component";
@@ -2561,29 +2560,6 @@ describe("OperatorPropertyEditFrameComponent", () => {
   });
 
   // ──────────────────────────────────────────────────────────────────────────
-  // Python UDF environment schema patching
-  // ──────────────────────────────────────────────────────────────────────────
-  describe("Python UDF environment schema patching", () => {
-    it("injects the environment list into the envName enum without mutating the original schema", () => {
-      const schema = { type: "object", properties: { envName: { type: "string" } } } as CustomJSONSchema7;
-      const patched = (component as any).patchPythonUdfEnvironmentSchema(schema, ["env-a", "env-b"]);
-      expect((patched.properties.envName as CustomJSONSchema7).enum).toEqual(["env-a", "env-b"]);
-      expect((schema.properties!.envName as CustomJSONSchema7).enum).toBeUndefined();
-    });
-
-    it("hides envName and makes it optional when the default environment is checked", () => {
-      component.setFormlyFormBinding({
-        type: "object",
-        properties: { envName: { type: "string" }, defaultEnv: { type: "boolean" } },
-      });
-      (component as any).hideEnvNameWhenDefaultEnvChecked();
-      const envField = component.formlyFields?.[0]?.fieldGroup?.find(f => f.key === "envName");
-      expect((envField?.expressions as any).hide).toBe("!!field.parent.model.defaultEnv");
-      expect((envField?.expressions as any)["props.required"]).toBe("!field.parent.model.defaultEnv");
-    });
-  });
-
-  // ──────────────────────────────────────────────────────────────────────────
   // registerOperatorPropertyChangeHandler — program-driven property changes
   // refresh formData, guarded by listeningToChange to avoid an echo loop.
   // ──────────────────────────────────────────────────────────────────────────
@@ -3092,170 +3068,52 @@ describe("OperatorPropertyEditFrameComponent", () => {
   });
 
   // ──────────────────────────────────────────────────────────────────────────
-  // Python UDF virtual-environment loading (rerenderEditorForm)
+  // The environment a Python operator runs in
   //
-  // The branch only runs for a Python UDF operator and the mock metadata has
-  // none, so the dynamic schema is stubbed rather than adding a fixture operator
-  // type. The stubbed list emits synchronously, so nothing here waits on a
-  // timer or reaches a backend.
+  // The mock metadata has no Python operator, so the dynamic schema is stubbed with one whose type
+  // needs Plotting, as the bar chart's does.
   // ──────────────────────────────────────────────────────────────────────────
-  describe("Python UDF environment loading", () => {
-    const udfSchema = () =>
+  describe("the environment a Python operator runs in", () => {
+    const chartSchema = () =>
       ({
-        operatorType: "PythonUDFV2",
+        operatorType: "BarChart",
         additionalMetadata: {
-          userFriendlyName: "Python UDF",
-          operatorDescription: "runs python",
-          operatorGroupName: "Python",
-          inputPorts: [],
+          userFriendlyName: "Bar Chart",
+          operatorDescription: "draws bars",
+          operatorGroupName: "Visualization",
+          inputPorts: [{}],
           outputPorts: [{}],
+          requiredEnvironment: "plotting",
         },
         jsonSchema: {
           type: "object",
           properties: {
-            code: { type: "string" },
-            envName: { type: "string" },
-            defaultEnv: { type: "boolean" },
+            value: { type: "string" },
+            environment: {
+              type: "integer",
+              nullable: true,
+              title: "Environment",
+              widget: { formlyConfig: { type: "environment" } },
+            },
           },
         },
-        operatorVersion: "udf-1",
+        operatorVersion: "chart-1",
       }) as any;
 
-    /**
-     * Points the frame at a Python UDF operator and returns the stubbed collaborators. The user
-     * may use `environments` of the catalog: two, unless a case gives others.
-     */
-    function selectUdfOperator(opts: { environments?: unknown; predicate?: typeof mockScanPredicate } = {}): {
-      list: ReturnType<typeof vi.fn>;
-      notificationError: ReturnType<typeof vi.fn>;
-    } {
-      const predicate = opts.predicate ?? mockScanPredicate;
-      vi.spyOn(TestBed.inject(DynamicSchemaService), "getDynamicSchema").mockReturnValue(udfSchema());
-      const list = vi.spyOn(TestBed.inject(PythonEnvironmentService), "list").mockReturnValue(
-        (opts.environments ??
-          of([
-            { rid: 1, name: "env-a", packages: {}, own: true },
-            { rid: 2, name: "env-b", packages: { tabulate: "==0.9.0" }, own: false },
-          ])) as any
-      );
-      const notificationError = vi
-        .spyOn(TestBed.inject(NotificationService), "error")
-        .mockImplementation(() => undefined as any);
+    // What renders the type is TEXERA_FORMLY_CONFIG's to say (formly-config.spec.ts): this suite stubs
+    // the frame's template.
+    it("is of the environment type, and told the environment the operator's type needs", () => {
+      vi.spyOn(TestBed.inject(DynamicSchemaService), "getDynamicSchema").mockReturnValue(chartSchema());
 
-      workflowActionService.addOperator(predicate, mockPoint);
+      workflowActionService.addOperator(mockScanPredicate, mockPoint);
       component.ngOnChanges({
-        currentOperatorId: new SimpleChange(undefined, predicate.operatorID, true),
+        currentOperatorId: new SimpleChange(undefined, mockScanPredicate.operatorID, true),
       });
       fixture.detectChanges();
-      return { list: list as any, notificationError: notificationError as any };
-    }
 
-    const envField = () => component.formlyFields?.[0]?.fieldGroup?.find(f => f.key === "envName");
-
-    it("seeds defaultEnv when the operator's properties do not carry it", () => {
-      selectUdfOperator();
-      expect(component.formData.defaultEnv).toBe(true);
-    });
-
-    it("leaves an explicit defaultEnv alone", () => {
-      selectUdfOperator({
-        predicate: {
-          ...mockScanPredicate,
-          operatorID: "udf-explicit-default",
-          operatorProperties: { defaultEnv: false },
-        },
-      });
-      expect(component.formData.defaultEnv).toBe(false);
-    });
-
-    it("lists the catalog's environments the user may use as envName options, by name", () => {
-      const { list } = selectUdfOperator();
-
-      expect(list).toHaveBeenCalled();
-      expect((envField()?.props as any).options).toEqual([
-        { value: "env-a", label: "env-a" },
-        { value: "env-b", label: "env-b" },
-      ]);
-      // hideEnvNameWhenDefaultEnvChecked also ran on the success path.
-      expect((envField()?.expressions as any).hide).toBe("!!field.parent.model.defaultEnv");
-    });
-
-    it("lists a name once, though the user's own environment and one that comes with Texera share it", () => {
-      selectUdfOperator({
-        environments: of([
-          { rid: 1, name: "Plotting", packages: {}, own: false },
-          { rid: 5, name: "nlp", packages: { nltk: "==3.9.1" }, own: true },
-          { rid: 6, name: "Plotting", packages: { plotly: "==6.0.0" }, own: true },
-        ]),
-      });
-
-      expect((envField()?.props as any).options).toEqual([
-        { value: "Plotting", label: "Plotting" },
-        { value: "nlp", label: "nlp" },
-      ]);
-    });
-
-    it("lists them without looking at the computing unit that is selected, or whether one is", () => {
-      // The environments are the user's, not a unit's.
-      const selectedUnit = vi
-        .spyOn(TestBed.inject(ComputingUnitStatusService), "getSelectedComputingUnit")
-        .mockReturnValue(of(null) as any);
-
-      selectUdfOperator();
-
-      expect(selectedUnit).not.toHaveBeenCalled();
-      expect((envField()?.props as any).options).toEqual([
-        { value: "env-a", label: "env-a" },
-        { value: "env-b", label: "env-b" },
-      ]);
-    });
-
-    it("binds no option for a user who keeps no environment", () => {
-      selectUdfOperator({ environments: of([]) });
-
-      expect((envField()?.props as any).options).toEqual([]);
-      expect((envField()?.expressions as any).hide).toBe("!!field.parent.model.defaultEnv");
-    });
-
-    it("reports an Error failure and still binds the form with no environments", () => {
-      const { notificationError } = selectUdfOperator({ environments: throwError(() => new Error("pve down")) });
-
-      expect(notificationError).toHaveBeenCalledWith("Could not load Python virtual environments: pve down");
-      expect((envField()?.props as any).options).toEqual([]);
-      // The fallback binding runs hideEnvNameWhenDefaultEnvChecked too.
-      expect((envField()?.expressions as any).hide).toBe("!!field.parent.model.defaultEnv");
-    });
-
-    it("stringifies a non-Error failure", () => {
-      const { notificationError } = selectUdfOperator({ environments: throwError(() => "plain string failure") });
-
-      expect(notificationError).toHaveBeenCalledWith(
-        "Could not load Python virtual environments: plain string failure"
-      );
-      expect((envField()?.props as any).options).toEqual([]);
-    });
-
-    it("patches nothing when the schema's properties are absent or not an object", () => {
-      // Both take the guard's false side, so the clone comes back unchanged
-      // instead of dereferencing a missing envName property.
-      const noProps = (component as any).patchPythonUdfEnvironmentSchema({ type: "object" }, ["env-a"]);
-      expect(noProps).toEqual({ type: "object" });
-
-      const booleanProps = (component as any).patchPythonUdfEnvironmentSchema({ type: "object", properties: true }, [
-        "env-a",
-      ]);
-      expect(booleanProps).toEqual({ type: "object", properties: true });
-    });
-
-    it("hideEnvNameWhenDefaultEnvChecked is a no-op when the form has no envName field", () => {
-      component.setFormlyFormBinding({ type: "object", properties: { code: { type: "string" } } });
-
-      expect(() => (component as any).hideEnvNameWhenDefaultEnvChecked()).not.toThrow();
-
-      expect(component.formlyFields?.[0]?.fieldGroup?.find(f => f.key === "envName")).toBeUndefined();
-      // No other field picked up the defaultEnv hide rule either.
-      const codeExpressions = component.formlyFields?.[0]?.fieldGroup?.find(f => f.key === "code")?.expressions as any;
-      expect(codeExpressions?.hide).toBeUndefined();
+      const field = component.formlyFields?.[0]?.fieldGroup?.find(f => f.key === "environment");
+      expect(field?.type).toBe("environment");
+      expect((field?.props as any).requiredEnvironment).toBe("plotting");
     });
   });
 

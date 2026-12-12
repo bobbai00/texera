@@ -40,7 +40,8 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalOp,
   PhysicalPlan,
   PortIdentity,
-  PythonEnvironment,
+  BoundEnvironment,
+  EnvironmentBuild,
   PythonEnvironmentRef,
   RepositoryMounts
 }
@@ -283,25 +284,45 @@ class CacheKeyUtilSpec extends AnyFlatSpec with Matchers {
       mounting("model-2:m0d3l", "dataset-1:c0mm1t")
   }
 
-  it should "change with the packages of the Python environment an upstream operator executes in, not with its name" in {
-    def keyIn(environment: PythonEnvironment): String =
+  it should "change with the build an upstream operator runs in, not with its environment's name or version" in {
+    // The build's key names everything its Python is made from; two versions that build alike
+    // share a build, and so a result.
+    def keyIn(environment: BoundEnvironment): String =
       keyOf(
         planOf(
           eid = 41,
-          change = _.copy(pythonEnvironment = PythonEnvironmentRef.Resolved(environment))
+          change = _.copy(pythonEnvironment = PythonEnvironmentRef.Bound(environment))
         ),
         "b"
       ).hash
-    val ml = PythonEnvironment("ml", Seq("numpy>=2.1.0", "tabulate==0.9.0"))
-    keyIn(ml) should not equal keyOf(planOf(eid = 41), "b").hash
-    keyIn(ml) should not equal keyIn(ml.copy(requirements = Seq("numpy>=2.2.0")))
-    keyIn(ml) shouldEqual keyIn(ml.copy(name = "renamed"))
+    def build(key: Char) = EnvironmentBuild(key.toString * 64, None, None)
+    val nlp = BoundEnvironment("nlp", 12, 3, Seq(build('e'), build('d')))
+    keyIn(nlp) should not equal keyOf(planOf(eid = 41), "b").hash
+    keyIn(nlp) should not equal keyIn(nlp.copy(builds = Seq(build('f'), build('d'))))
+    keyIn(nlp) shouldEqual keyIn(nlp.copy(name = "renamed", version = 4))
+  }
+
+  it should "change with the environment an upstream operator asks for, before it is bound" in {
+    def keyAsking(requested: PythonEnvironmentRef.Requested): String =
+      keyOf(planOf(eid = 41, change = _.copy(pythonEnvironment = requested)), "b").hash
+    keyAsking(PythonEnvironmentRef.Default) shouldEqual keyOf(planOf(eid = 41), "b").hash
+    keyAsking(PythonEnvironmentRef.Requested(picked = Some(12))) should not equal
+      keyAsking(PythonEnvironmentRef.Default)
+    keyAsking(PythonEnvironmentRef.Requested(required = Some("plotting"))) should not equal
+      keyAsking(PythonEnvironmentRef.Requested(required = Some("reddit")))
   }
 
   it should "hash an operator that reads nothing from outside the execution by its executor and its schemas alone" in {
     // None of these operators has inputs, mounts or an environment.
     val json = keyOf(linearPlan(), "c").json
-    Seq("inputs", "repositoryMounts", "pythonRequirements", "pythonEnvironment").foreach { field =>
+    Seq(
+      "inputs",
+      "repositoryMounts",
+      "pythonRequirements",
+      "environmentBuild",
+      "pickedEnvironment",
+      "requiredEnvironment"
+    ).foreach { field =>
       json should not include s""""$field""""
     }
   }

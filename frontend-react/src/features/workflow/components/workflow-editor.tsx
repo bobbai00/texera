@@ -44,7 +44,7 @@ import { codeLanguage, codeLanguageNames } from "@/lib/workflow/code";
 import { heldByOthers } from "@/lib/workflow/holds";
 import { layout } from "@/lib/workflow/layout";
 import type { Operator, Point } from "@/lib/workflow/model";
-import { newOperator, type OperatorMetadata } from "@/lib/workflow/operator-schema";
+import { newOperator, type OperatorMetadata, type OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
 import { parameterDeclaration, type ParameterType, udfParametersProperty } from "@/lib/workflow/udf-parameters";
 import type { WorkflowVersion } from "@/lib/workflow/versions";
@@ -106,6 +106,11 @@ export interface WorkflowEditorProps {
   guide?: string;
   /** The controls of an operator's properties that come from another feature, such as picking a dataset's file. */
   propertyControls?: PropertyControls;
+  /**
+   * Why an operator type cannot be added, for one that cannot, as one that needs an environment this Texera does not
+   * have: the operator menu shows it greyed, with why. Every type can be added, without it.
+   */
+  operatorUnavailable?: (type: OperatorSchema) => string | undefined;
   /**
    * Whether the workflow can be executed up to an operator now, and how, from the feature that executes it: an
    * operator's card and the canvas's menu offer it. Without it, nothing does.
@@ -172,6 +177,7 @@ export function WorkflowEditor({
   agent,
   guide,
   propertyControls,
+  operatorUnavailable,
   executeUpTo,
   executions,
   version,
@@ -610,6 +616,7 @@ export function WorkflowEditor({
         return (
           <OperatorMenu
             metadata={metadata}
+            unavailable={operatorUnavailable}
             onAdd={addOperator}
           />
         );

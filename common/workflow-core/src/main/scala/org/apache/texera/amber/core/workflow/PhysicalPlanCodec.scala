@@ -64,9 +64,9 @@ import scala.util.control.NonFatal
   * finds its own links in. Each operator read back iterates its ports, and each port its links,
   * in the order the saved plan did.
   *
-  * Only a plan made to run can be saved: no operator still holds a resource binding or names a
-  * Python environment that was never resolved, every port has its schema, every output port its
-  * storage location, and the links form no cycle. A plan read back can be run but not compiled
+  * Only a plan made to run can be saved: no operator still holds a resource binding, every
+  * operator that runs Python is bound to an environment version and its builds, every port has
+  * its schema, every output port its storage location, and the links form no cycle. A plan read back can be run but not compiled
   * again ([[ReadBackSchemaPropagation]]).
   *
   * A plan is saved in the same format before its files are linked ([[encodeUnlinked]],
@@ -78,7 +78,7 @@ import scala.util.control.NonFatal
 object PhysicalPlanCodec {
 
   /** The version of the format this codec writes, and the only one it reads. */
-  val FormatVersion: Int = 2
+  val FormatVersion: Int = 3
 
   /**
     * The most bytes of UTF-8 a plan's text may be, and an update's: 16 MiB. A plan holds a link
@@ -298,7 +298,10 @@ object PhysicalPlanCodec {
       opId = Some(op.id),
       opExecInitInfo = op.opExecInitInfo,
       repositoryMounts = encodeMounts(op.repositoryMounts),
-      pythonEnvironment = op.pythonEnvironment.environmentName.getOrElse("")
+      pythonEnvironment = encodeRequest(op.pythonEnvironment match {
+        case PythonEnvironmentRef.Bound(_, requested)  => requested
+        case requested: PythonEnvironmentRef.Requested => requested
+      })
     )
   }
 
@@ -318,7 +321,9 @@ object PhysicalPlanCodec {
       opId = opId,
       opExecInitInfo = stored.opExecInitInfo,
       repositoryMounts = decodeMounts(name, stored.repositoryMounts),
-      pythonEnvironment = Option(stored.pythonEnvironment).filter(_.nonEmpty)
+      pythonEnvironment = stored.pythonEnvironment
+        .map(decodeRequest(name))
+        .getOrElse(PythonEnvironmentRef.Default)
     )
   }
 
@@ -345,10 +350,10 @@ object PhysicalPlanCodec {
       )
     }
     op.pythonEnvironment match {
-      case PythonEnvironmentRef.Named(environment) =>
+      case _: PythonEnvironmentRef.Requested if op.isPythonBased =>
         refuse(
-          s"Operator $name names the Python environment '$environment', which was never " +
-            "resolved: only a plan made to run can be saved."
+          s"Operator $name runs Python, but was never bound to an environment version: only a " +
+            "plan made to run can be saved."
         )
       case _ =>
     }
@@ -521,10 +526,20 @@ object PhysicalPlanCodec {
       isLoopStart = op.isLoopStart,
       suggestedWorkerNum = op.suggestedWorkerNum,
       repositoryMounts = encodeMounts(op.repositoryMounts),
-      // a name never resolved is not saved: requireRunnableUnder refused the plan
+      // an operator that runs Python is bound: requireRunnableUnder refused the plan otherwise
       pythonEnvironment = op.pythonEnvironment match {
-        case PythonEnvironmentRef.Resolved(environment) =>
-          Some(StoredPythonEnvironment(environment.name, environment.requirements))
+        case PythonEnvironmentRef.Bound(environment, requested) =>
+          Some(
+            StoredPythonEnvironment(
+              name = environment.name,
+              rid = environment.rid,
+              version = environment.version,
+              builds = environment.builds.map(build =>
+                StoredEnvironmentBuild(build.key, build.sha256, build.bytes)
+              ),
+              requested = encodeRequest(requested)
+            )
+          )
         case _ => None
       },
       inputs = Option.when(op.inputs != OperatorInputs.defaultInstance)(op.inputs)
@@ -684,7 +699,7 @@ object PhysicalPlanCodec {
     }.toMap
     val inputs = stored.inputs.getOrElse(OperatorInputs.defaultInstance)
     requireInputs(name, inputs, linked)
-    PhysicalOp(
+    val op = PhysicalOp(
       id = id,
       workflowId = workflowId,
       executionId = executionId,
@@ -705,22 +720,52 @@ object PhysicalPlanCodec {
       suggestedWorkerNum = stored.suggestedWorkerNum,
       pythonEnvironment = stored.pythonEnvironment
         .map(decodeEnvironment(name))
-        .getOrElse(PythonEnvironmentRef.EngineDefault),
+        .getOrElse(PythonEnvironmentRef.Default),
       repositoryMounts = decodeMounts(name, stored.repositoryMounts),
       inputs = inputs,
       storageLocations = storageLocations
     )
+    // A worker runs Python in its operator's environment or not at all.
+    if (op.isPythonBased && !op.pythonEnvironment.isInstanceOf[PythonEnvironmentRef.Bound]) {
+      refuse(s"Operator $name runs Python, but names no environment version to run it in.")
+    }
+    op
   }
 
-  /** The environment operator `operator` runs in, as [[PythonEnvironment]] takes it. */
+  /** The environment version operator `operator` runs in, as [[BoundEnvironment]] takes it. */
   private def decodeEnvironment(
       operator: String
-  )(stored: StoredPythonEnvironment): PythonEnvironmentRef =
-    try PythonEnvironmentRef.Resolved(PythonEnvironment(stored.name, stored.requirements))
-    catch {
+  )(stored: StoredPythonEnvironment): PythonEnvironmentRef = {
+    val requested =
+      stored.requested.map(decodeRequest(operator)).getOrElse(PythonEnvironmentRef.Default)
+    try {
+      val builds =
+        stored.builds.map(build => EnvironmentBuild(build.key, build.sha256, build.bytes))
+      PythonEnvironmentRef.Bound(
+        BoundEnvironment(stored.name, stored.rid, stored.version, builds),
+        requested
+      )
+    } catch {
       case e: IllegalArgumentException =>
         refuse(s"Operator $operator cannot run in the environment it names: ${e.getMessage}", e)
     }
+  }
+
+  /** What operator `operator` asks for, as [[PythonEnvironmentRef.Requested]] takes it. */
+  private def decodeRequest(operator: String)(stored: StoredEnvironmentRequest) =
+    try PythonEnvironmentRef.Requested(stored.picked, stored.required)
+    catch {
+      case e: IllegalArgumentException =>
+        refuse(s"Operator $operator asks for an environment in a way it cannot: ${e.getMessage}", e)
+    }
+
+  /** What an operator asks for, as a plan saves it: nothing for Default. */
+  private def encodeRequest(
+      requested: PythonEnvironmentRef.Requested
+  ): Option[StoredEnvironmentRequest] =
+    Option.when(requested != PythonEnvironmentRef.Default)(
+      StoredEnvironmentRequest(requested.picked, requested.required)
+    )
 
   /** The mounts of operator `operator`, as [[RepositoryMounts]] takes them; none for no locator. */
   private def decodeMounts(operator: String, locators: Seq[String]): Option[RepositoryMounts] = {

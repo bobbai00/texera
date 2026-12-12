@@ -45,6 +45,7 @@ import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
   UpdateExecutorRequest,
   WorkflowReconfigureRequest
 }
+import org.apache.texera.amber.operator.TestOperators
 import org.apache.texera.amber.operator.udf.UiUDFParameter
 import org.apache.texera.amber.operator.udf.python.PythonUdfUiParameterInjector
 import org.apache.texera.web.model.websocket.event.TexeraWebSocketEvent
@@ -377,7 +378,7 @@ class ExecutionReconfigurationServiceSpec
         Left("Operator filter-z-main is not in the running plan."),
       // A change that asks for an environment the running operator does not run in: its workers
       // would keep the interpreter they have.
-      changeOf(changedLimit.withPythonEnvironment(PythonEnvironmentRef.Named("ml"))) ->
+      changeOf(changedLimit.withPythonEnvironment(PythonEnvironmentRef.Requested(Some(12)))) ->
         Left("The operator's Python environment cannot change while the run is paused.")
     )
 
@@ -456,13 +457,18 @@ class ExecutionReconfigurationServiceSpec
   }
 
   it should "take a change that asks for the environment the running operator runs in" in {
-    val inMl = runningUdf.withPythonEnvironment(PythonEnvironmentRef.Named("ml"))
-    val service = new ChangeService(new ExecutionStateStore, physicalOps = Set(inMl))
+    // The running operator is bound to the version its plan bound; the change, compiled since,
+    // only asks, as a newer version may be there by then.
+    val picked = PythonEnvironmentRef.Requested(Some(12))
+    val running = runningUdf.withPythonEnvironment(
+      PythonEnvironmentRef.Bound(TestOperators.fixtureEnvironment(picked), picked)
+    )
+    val service = new ChangeService(new ExecutionStateStore, physicalOps = Set(running))
 
-    service.applyUpdate(
-      changeOf(changedUdf.withPythonEnvironment(PythonEnvironmentRef.Named("ml"))),
-      asStarter
-    ) shouldBe Right("udf-a")
+    service.applyUpdate(changeOf(changedUdf.withPythonEnvironment(picked)), asStarter) shouldBe
+      Right("udf-a")
+    service.applyUpdate(changeOf(changedUdf), asStarter) shouldBe
+      Left("The operator's Python environment cannot change while the run is paused.")
   }
 
   "performReconfigurationOnResume" should

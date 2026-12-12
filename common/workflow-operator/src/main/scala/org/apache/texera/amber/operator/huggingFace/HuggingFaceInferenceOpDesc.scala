@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.huggingFace
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{JsonProperty, JsonPropertyDescription}
 import com.kjetland.jackson.jsonSchema.annotations.{JsonSchemaInject, JsonSchemaTitle}
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
@@ -60,6 +61,9 @@ import org.apache.texera.amber.pybuilder.PyStringTypes.EncodableString
   */
 @SerialVersionUID(-3887825915400170939L)
 class HuggingFaceInferenceOpDesc extends PythonOperatorDescriptor {
+
+  // It calls Hugging Face's inference service, and draws what it gets with plotly.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.Plotting)
 
   @JsonProperty(value = "hfApiToken", required = true)
   @JsonSchemaTitle("HF API Token")

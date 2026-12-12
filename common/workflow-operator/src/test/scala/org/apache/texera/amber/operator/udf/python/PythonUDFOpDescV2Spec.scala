@@ -51,7 +51,7 @@ class PythonUDFOpDescV2Spec extends AnyFlatSpec with UdfDescriptorSpecSupport {
     d.code shouldBe ""
     d.workers shouldBe 1
     d.retainInputColumns shouldBe false
-    d.defaultEnv shouldBe true
+    d.environment shouldBe null
   }
 
   "PythonUDFOpDescV2.getPhysicalOp" should
@@ -113,13 +113,6 @@ class PythonUDFOpDescV2Spec extends AnyFlatSpec with UdfDescriptorSpecSupport {
     failure.getMessage should include("No dataset selected for the parameter 'DS'")
   }
 
-  it should "reject a blank virtual-environment name when the default env is disabled" in {
-    val d = new PythonUDFOpDescV2
-    d.defaultEnv = false
-    d.envName = "   "
-    intercept[RuntimeException] { buildPhysicalOp(d) }
-  }
-
   "PythonUDFOpDescV2 schema propagation" should
     "emit only the output columns when input columns are not retained (default)" in {
     val d = new PythonUDFOpDescV2
@@ -149,16 +142,14 @@ class PythonUDFOpDescV2Spec extends AnyFlatSpec with UdfDescriptorSpecSupport {
     d.code = "print(1)"
     d.workers = 3
     d.retainInputColumns = true
-    d.defaultEnv = false
-    d.envName = "myenv"
+    d.environment = 12
     d.outputColumns = List(new Attribute("res", AttributeType.INTEGER))
     d.uiParameters = List(uiParameter("count", "7"))
     val p = roundTrip(d)
     p.code shouldBe "print(1)"
     p.workers shouldBe 3
     p.retainInputColumns shouldBe true
-    p.defaultEnv shouldBe false
-    p.envName shouldBe "myenv"
+    p.environment shouldBe 12
     p.outputColumns shouldBe List(new Attribute("res", AttributeType.INTEGER))
     p.uiParameters.map(_.attribute) shouldBe List(new Attribute("count", AttributeType.INTEGER))
     p.uiParameters.map(_.value) shouldBe List("7")
@@ -175,17 +166,16 @@ class PythonUDFOpDescV2Spec extends AnyFlatSpec with UdfDescriptorSpecSupport {
     physical.opExecInitInfo shouldBe OpExecWithCode("yield t", "python")
   }
 
-  it should "name the trimmed virtual environment when the default env is disabled" in {
+  it should "ask for the environment its user picked, by its id" in {
     val d = new PythonUDFOpDescV2
-    d.defaultEnv = false
-    d.envName = "  myenv  "
-    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.Named("myenv")
+    d.environment = 12
+    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.Requested(picked = Some(12))
   }
 
-  it should "run in the engine's own environment by default, whatever name is left in the field" in {
+  it should "ask for Default's environment when its user picked none, as it needs none" in {
     val d = new PythonUDFOpDescV2
-    d.envName = "myenv"
-    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.EngineDefault
+    d.requiredEnvironment shouldBe None
+    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.Default
   }
 
   it should "map each custom input port's partitionRequirement into the physical op" in {

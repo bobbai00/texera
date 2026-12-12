@@ -623,9 +623,10 @@ texeraEnvVars:
   #   STORAGE_INPUT_LINKS_TTL_SECONDS  how long a link works: 60 to 604800 (7 days, the default).
   #   CONSTANTS_MAX_LISTED_FILES  the most files of dataset versions one operator may list,
   #     which the compiling service holds a run's workflow to.
-  #   UDF_PYTHON_ENVIRONMENTS_ROOT  the directory a unit installs a run's Python environments
-  #     under (default /tmp/texera-python-environments).
-  #   UDF_PYTHON_ENVIRONMENTS_INSTALL_TIMEOUT_MINUTES  how long one install may take (default 30).
+  #   TEXERA_ENVIRONMENT_BUILDS_BUCKET  the bucket the builds of environments are kept in, which
+  #     the unit manager writes and units read (default texera-environments).
+  #   TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES  how long a run waits for a build of its environments
+  #     still being made (default 60).
   #   STORAGE_ICEBERG_TABLE_COMMIT_INTERVAL_MS  how often a unit commits the statistics and the
   #     console output of an execution it runs, and shows in the execution's log that it is
   #     alive, in milliseconds (default 30000).

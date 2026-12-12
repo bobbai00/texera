@@ -34,6 +34,7 @@ import {
   TEXERA_FORMLY_CONFIG,
 } from "./formly-config";
 import { SearchableSelectTypeComponent } from "./searchable-select.type";
+import { EnvironmentSelectorComponent } from "../../workspace/component/environment-selector/environment-selector.component";
 
 // the `err` argument is unused by every message builder, so any value is fine
 const err = {} as any;
@@ -47,6 +48,18 @@ describe("formly enum type", () => {
       name: "enum",
       extends: "select",
       component: SearchableSelectTypeComponent,
+    });
+  });
+});
+
+describe("formly environment type", () => {
+  it("picks the environment an operator runs its Python in with the environment selector", () => {
+    const environmentType = TEXERA_FORMLY_CONFIG.types.find(type => type.name === "environment");
+
+    expect(environmentType).toEqual({
+      name: "environment",
+      component: EnvironmentSelectorComponent,
+      wrappers: ["form-field"],
     });
   });
 });

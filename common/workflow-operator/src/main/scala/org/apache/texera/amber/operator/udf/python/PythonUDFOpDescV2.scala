@@ -27,11 +27,16 @@ import org.apache.texera.amber.core.tuple.{Attribute, Schema}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow._
 import org.apache.texera.amber.operator.metadata.{OperatorGroupConstants, OperatorInfo}
-import org.apache.texera.amber.operator.{LogicalOp, PortDescription, StateTransferFunc}
+import org.apache.texera.amber.operator.{
+  LogicalOp,
+  PortDescription,
+  RunsInEnvironment,
+  StateTransferFunc
+}
 
 import scala.util.{Success, Try}
 
-class PythonUDFOpDescV2 extends LogicalOp with PythonUdfUiParameterSupport {
+class PythonUDFOpDescV2 extends LogicalOp with PythonUdfUiParameterSupport with RunsInEnvironment {
   @JsonProperty(
     required = true,
     defaultValue =
@@ -81,18 +86,6 @@ class PythonUDFOpDescV2 extends LogicalOp with PythonUdfUiParameterSupport {
   @JsonSchemaTitle("Retain input columns")
   @JsonPropertyDescription("Keep the original input columns?")
   var retainInputColumns: Boolean = Boolean.box(false)
-
-  @JsonProperty(required = true, defaultValue = "true")
-  @JsonSchemaTitle("Default Python Environment")
-  @JsonPropertyDescription("Use Default Python Environment")
-  var defaultEnv: Boolean = Boolean.box(true)
-
-  @JsonProperty()
-  @JsonSchemaTitle("Virtual Environment")
-  @JsonPropertyDescription(
-    "Python Environment you would like this UDF to be executed within"
-  )
-  var envName: String = ""
 
   @JsonProperty
   @JsonSchemaTitle("Extra output column(s)")
@@ -156,17 +149,6 @@ class PythonUDFOpDescV2 extends LogicalOp with PythonUdfUiParameterSupport {
         .withParallelizable(false)
     }
 
-    val pythonEnvironment =
-      if (defaultEnv) PythonEnvironmentRef.EngineDefault
-      else {
-        val trimmed = envName.trim
-        if (trimmed.isEmpty)
-          throw new RuntimeException(
-            "Virtual Environment name is required when not using the default Python environment."
-          )
-        PythonEnvironmentRef.Named(trimmed)
-      }
-
     physicalOp
       .withOutputPartitionRule(PartitionRule.Fixed(UnknownPartition()))
       .withInputPorts(operatorInfo.inputPorts)
@@ -174,7 +156,7 @@ class PythonUDFOpDescV2 extends LogicalOp with PythonUdfUiParameterSupport {
       .withPartitionRequirement(partitionRequirement)
       .withIsOneToManyOp(true)
       .withPropagateSchema(SchemaPropagationFunc(propagateSchema))
-      .withPythonEnvironment(pythonEnvironment)
+      .withPythonEnvironment(requestedEnvironment)
       .withResourceBinding(resourceBinding(code))
   }
 

@@ -18,38 +18,125 @@
  */
 package org.apache.texera.common.compiler
 
-import org.apache.texera.amber.core.workflow.PythonEnvironment
-import org.apache.texera.common.python.PythonRequirements
+import org.apache.texera.amber.core.workflow.{
+  BoundEnvironment,
+  EnvironmentBuild,
+  PythonEnvironmentRef
+}
+import org.apache.texera.common.python.{BuiltinEnvironments, PythonRuntime}
 import org.apache.texera.dao.SqlServer
-import org.apache.texera.resource.Environments
+import org.apache.texera.dao.jooq.generated.enums.{
+  EnvironmentBuildStatusEnum,
+  EnvironmentHardwareEnum,
+  ResourceKindEnum
+}
+import org.apache.texera.dao.jooq.generated.tables.records.{
+  EnvironmentRecord,
+  EnvironmentVersionRecord
+}
+import org.apache.texera.resource.{AccessLevel, Environments, ResourceAccess}
+import org.jooq.DSLContext
 
 /**
-  * Resolves the name an operator gives its Python environment to an environment of the catalog
-  * that user `uid` may read ([[Environments.named]]): their own of that name, else a built-in
-  * one, else one shared with them. What the plan carries is what the environment's newest
-  * version adds, with what the versions under it add, short of Default, whose packages a
-  * computing unit's Python already has.
+  * Binds what an operator asks for to an environment version of the catalog that user `uid` may
+  * use, and to the builds of it a computing unit runs: on CPUs, for this release's pyamber and
+  * this cluster's processor.
   *
-  * A computing unit installs those packages when the run starts, until runs use the
-  * environment's build instead.
+  *  - An environment picked for the operator runs its newest version, if `uid` may read it and
+  *    it is based on the environment that comes with Texera the operator needs, if it needs one.
+  *  - Else the operator runs the newest version of the one it needs.
+  *  - Else it runs Default's newest version.
+  *
+  * A build that is not there is asked for, with the builds under it: a release that changes
+  * pyamber's packages builds a version again the first time a run needs it. The run's computing
+  * unit waits for a build that is being made; a build that failed is the error of every operator
+  * bound to it.
   */
 final class CatalogEnvironmentResolver(uid: Integer) extends PythonEnvironmentResolver {
 
-  override def resolve(name: String): PythonEnvironment = {
+  override def resolve(requested: PythonEnvironmentRef.Requested): BoundEnvironment = {
     val ctx = SqlServer.getInstance().createDSLContext()
-    val newest = Environments
-      .named(ctx, uid, name)
-      .flatMap(environment => Environments.newest(ctx, environment.getRid))
-      .getOrElse(throw PythonEnvironmentNotResolved.noSuchEnvironment(name))
-    // Base first; Default's versions, which are based on none, add nothing here.
-    val added = Environments
-      .chain(ctx, newest.getEvid)
-      .filter(_.getBaseEvid != null)
-      .reverse
-      .flatMap(_.getRequirements.toSeq)
-    PythonRequirements.canonicalLines(added) match {
-      case Right(lines)  => PythonEnvironment(name, lines)
-      case Left(problem) => throw PythonEnvironmentNotResolved.notInstallable(name, problem)
+    val needed = requested.required.map(key =>
+      Environments
+        .builtin(ctx, key)
+        .getOrElse(throw PythonEnvironmentNotResolved.noSuchBuiltin(builtinName(key)))
+    )
+    val (envid, version) = requested.picked match {
+      case Some(rid) => picked(ctx, rid, needed)
+      case None =>
+        val builtin = needed
+          .orElse(Environments.builtin(ctx, BuiltinEnvironments.Default))
+          .getOrElse(throw PythonEnvironmentNotResolved.noDefault)
+        (builtin.getEnvid, newestOf(ctx, builtin.getEnvid))
     }
+    val name = nameOf(ctx, envid)
+    val title = s"$name, version ${version.getVno}"
+    val top = Environments.build(
+      ctx,
+      version.getEvid,
+      EnvironmentHardwareEnum.CPU,
+      PythonRuntime.digest,
+      PythonRuntime.arch
+    )
+    val builds = Environments.buildChain(ctx, top).map { build =>
+      build.getStatus match {
+        case EnvironmentBuildStatusEnum.READY =>
+          EnvironmentBuild(
+            build.getBuildKey,
+            Some(build.getArchiveSha256),
+            Some(build.getArchiveBytes.longValue)
+          )
+        case EnvironmentBuildStatusEnum.FAILED =>
+          throw PythonEnvironmentNotResolved.notBuilt(
+            title,
+            Option(build.getError).filter(_.nonEmpty).getOrElse("its build failed.")
+          )
+        case _ => EnvironmentBuild(build.getBuildKey, None, None)
+      }
+    }
+    BoundEnvironment(name, envid.intValue, version.getVno.intValue, builds)
   }
+
+  /**
+    * Environment `rid`, which was picked for an operator, and its newest version.
+    *
+    * @param needed the built-in environment the operator needs, which the picked one must be
+    *               based on
+    */
+  private def picked(
+      ctx: DSLContext,
+      rid: Int,
+      needed: Option[EnvironmentRecord]
+  ): (Integer, EnvironmentVersionRecord) = {
+    val envid = Integer.valueOf(rid)
+    if (ResourceAccess.levelOf(ctx, envid, uid, ResourceKindEnum.ENVIRONMENT) < AccessLevel.Read) {
+      throw PythonEnvironmentNotResolved.noSuchPicked(rid)
+    }
+    val newest = newestOf(ctx, envid)
+    needed.foreach { builtin =>
+      if (!Environments.chain(ctx, newest.getEvid).exists(_.getEnvid == builtin.getEnvid)) {
+        throw PythonEnvironmentNotResolved.notBasedOn(
+          nameOf(ctx, envid),
+          nameOf(ctx, builtin.getEnvid)
+        )
+      }
+    }
+    (envid, newest)
+  }
+
+  // Every environment has a version: it is made with its first.
+  private def newestOf(ctx: DSLContext, envid: Integer): EnvironmentVersionRecord =
+    Environments
+      .newest(ctx, envid)
+      .getOrElse(throw new IllegalStateException(s"Environment $envid has no version."))
+
+  private def nameOf(ctx: DSLContext, envid: Integer): String =
+    ResourceAccess
+      .find(ctx, envid, uid)
+      .map(_._1.getName)
+      .getOrElse(throw new IllegalStateException(s"Environment $envid is not a resource."))
+
+  // What Texera's list calls a built-in environment, which may be gone from the catalog.
+  private def builtinName(key: String): String =
+    BuiltinEnvironments.get(key).map(_.name).getOrElse(key)
 }

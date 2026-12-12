@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.visualization
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
 import org.apache.texera.amber.core.workflow.PortIdentity
 import org.apache.texera.amber.operator.{PythonOperatorDescriptor, StandaloneCodeGenerator}
@@ -33,6 +34,9 @@ import org.apache.texera.amber.operator.{PythonOperatorDescriptor, StandaloneCod
   * members are final, so a chart cannot opt out of either.
   */
 trait PythonVisualizationOpDesc extends PythonOperatorDescriptor with StandaloneCodeGenerator {
+
+  // Its charts are drawn with plotly; some with wordcloud, pillow or scipy.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.Plotting)
 
   final override def getOutputSchemas(
       inputSchemas: Map[PortIdentity, Schema]

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "workflowId": {
     "id": "7"
   },
@@ -235,7 +235,8 @@
         "files": [
           {
             "name": "dataset:///ds-1/d4t4/a.csv",
-            "physicalAddress": "s3://texera-dataset/dataset-1/data/gdm5/a"
+            "url": "http://texera-rustfs:9000/texera-dataset/a?X-Amz-Signature=5ecr3t",
+            "expiresAtMs": "1763856000000"
           }
         ],
         "listing": {
@@ -403,11 +404,23 @@
         "model-2:m0d3l"
       ],
       "pythonEnvironment": {
-        "name": "ml",
-        "requirements": [
-          "numpy>=2.1.0",
-          "tabulate==0.9.0"
-        ]
+        "name": "nlp ünï",
+        "rid": 12,
+        "version": 3,
+        "builds": [
+          {
+            "key": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          {
+            "key": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "bytes": "61234567"
+          }
+        ],
+        "requested": {
+          "picked": 12,
+          "required": "hugging-face"
+        }
       }
     }
   ],
@@ -459,6 +472,39 @@
         },
         "layerName": "main"
       }
+    }
+  ],
+  "replay": {
+    "sourceExecutionId": "40",
+    "logLocation": "file:///var/texera/logs/7/40/",
+    "interaction": "replay-to"
+  },
+  "replayLogLocation": "file:///var/texera/logs/7/42/",
+  "costHints": {
+    "sourceExecutionId": "41",
+    "operators": [
+      {
+        "logicalOperatorId": "join",
+        "seconds": 12.5
+      },
+      {
+        "logicalOperatorId": "udf",
+        "seconds": 3.0
+      }
+    ]
+  },
+  "matchedResults": [
+    {
+      "port": {
+        "opId": {
+          "logicalOpId": {
+            "id": "scan"
+          },
+          "layerName": "main"
+        }
+      },
+      "storageLocation": "vfs:///wh/wh-1/wid/7/eid/41/globalportid/(logicalOpId=scan,layerName=main,portId=0,isInternal=false,isInput=false)",
+      "rowCount": "3"
     }
   ]
 }

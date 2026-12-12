@@ -38,7 +38,7 @@ import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.IteratorHasAsScala
 import scala.util.Try
 
-trait PythonOperatorDescriptor extends LogicalOp {
+trait PythonOperatorDescriptor extends LogicalOp with RunsInEnvironment {
   private def generatePythonCodeForRaisingException(ex: Throwable): String = {
     // An exception with no message or an empty one is reported by its type instead of "null".
     val message = Option(ex.getMessage).filter(_.nonEmpty).getOrElse(ex.getClass.getName)
@@ -97,6 +97,7 @@ trait PythonOperatorDescriptor extends LogicalOp {
       .withOutputPorts(operatorInfo.outputPorts)
       .withParallelizable(parallelizable())
       .withPropagateSchema(SchemaPropagationFunc(inputSchemas => getOutputSchemas(inputSchemas)))
+      .withPythonEnvironment(requestedEnvironment)
   }
 
   def parallelizable(): Boolean = false

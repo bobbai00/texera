@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.sklearn
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{
   JsonFormat,
   JsonIgnore,
@@ -73,6 +74,9 @@ import org.apache.texera.amber.operator.metadata.annotations.{
 }
 """)
 abstract class SklearnModelOpDesc extends PythonOperatorDescriptor with SklearnFittableColumns {
+
+  // Its model is a scikit-learn one.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.ScikitLearn)
 
   // The label the estimator fits against. Test-only steering: without it the
   // first column wins, which on a feature/label table is a feature.

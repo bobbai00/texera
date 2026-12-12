@@ -222,7 +222,7 @@ case class PhysicalOp(
     // hint for number of workers
     suggestedWorkerNum: Option[Int] = None,
     // the Python environment the operator's workers run in (see PythonEnvironmentRef)
-    pythonEnvironment: PythonEnvironmentRef = PythonEnvironmentRef.EngineDefault,
+    pythonEnvironment: PythonEnvironmentRef = PythonEnvironmentRef.Default,
     // the repositories opExecInitInfo's code reads (see RepositoryMounts)
     repositoryMounts: Option[RepositoryMounts] = None,
     // what the operator reads from outside the run (see ExecutorInputs)

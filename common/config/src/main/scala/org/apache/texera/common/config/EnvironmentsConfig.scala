@@ -57,6 +57,26 @@ object EnvironmentsConfig {
   val builderEphemeralStorage: String =
     conf.getString("environments.builds.builder.ephemeral-storage")
 
+  /**
+    * Whether a computing unit runs the Python of environments' builds (true), or its own Python
+    * for every environment (false).
+    */
+  val unitRunsBuilds: Boolean = conf.getString("environments.unit.python").trim match {
+    case "builds" => true
+    case "local"  => false
+    case other =>
+      throw new IllegalStateException(
+        s"environments.unit.python is 'builds' or 'local', not '$other'."
+      )
+  }
+  val unitWaitMinutes: Int = conf.getInt("environments.unit.wait-minutes")
+
   /** Where a build's archive is kept in [[bucket]]. */
   def archiveKey(buildKey: String): String = s"builds/${buildKey.trim}.tar.zst"
+
+  /**
+    * Where the manager keeps, beside a build's archive, what came of the build: its digest once
+    * it is made, or why it failed.
+    */
+  def manifestKey(buildKey: String): String = s"builds/${buildKey.trim}.json"
 }

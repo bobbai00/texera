@@ -93,14 +93,14 @@ final case class CostHints(
   * links included, stays as the running plan has it.
   *
   * @param repositoryMounts  the datasets and models the new code reads; None when it reads none
-  * @param pythonEnvironment the name of the Python environment the changed operator asks to run
-  *                          in; None for the engine's own. Its workers keep the interpreter they
-  *                          run in, so the engine refuses a change that asks for another.
+  * @param pythonEnvironment the environment the changed operator asks for. Its workers keep the
+  *                          interpreter they run, so the engine refuses a change that asks for
+  *                          another than the running operator did.
   */
 final case class OperatorUpdate(
     executionId: ExecutionIdentity,
     opId: PhysicalOpIdentity,
     opExecInitInfo: OpExecInitInfo,
     repositoryMounts: Option[RepositoryMounts],
-    pythonEnvironment: Option[String]
+    pythonEnvironment: PythonEnvironmentRef.Requested = PythonEnvironmentRef.Default
 )

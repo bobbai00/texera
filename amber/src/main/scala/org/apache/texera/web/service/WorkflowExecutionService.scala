@@ -26,7 +26,7 @@ import org.apache.texera.amber.core.workflow.{ExecutionPlan, PhysicalPlan, Workf
 import org.apache.texera.amber.core.workflowruntimestate.FatalErrorType.EXECUTION_FAILURE
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
 import org.apache.texera.amber.engine.architecture.coordinator.{CoordinatorConfig, Workflow}
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironmentInstaller
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.EmptyRequest
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState._
@@ -43,7 +43,7 @@ import org.apache.texera.web.model.websocket.event.{
   WorkflowErrorEvent,
   WorkflowStateEvent
 }
-import org.apache.texera.web.service.ExecutionEnvironmentService.EnvironmentNotInstalled
+import org.apache.texera.web.service.ExecutionEnvironmentService.EnvironmentNotReady
 import org.apache.texera.web.service.WorkflowExecutionService.RunServices
 import org.apache.texera.web.storage.ExecutionStateStore
 import org.apache.texera.web.{ComputingUnitMaster, SubscriptionManager, WebsocketInput}
@@ -107,7 +107,8 @@ object WorkflowExecutionService {
   * @param mountRoot            the directory this computing unit mounts datasets and models
   *                             under; None on a unit that mounts none. A parameter so that a test
   *                             can name one.
-  * @param environmentInstaller the run's workers are told the root it installs environments under
+  * @param environments         where the run's environment versions are made ready before its
+  *                             engine starts
   * @param createAmberRuntime   hands a plan to the engine and returns the engine's client, which
   *                             reports what fails to the handler it is given
   */
@@ -117,7 +118,7 @@ class WorkflowExecutionService(
     val executionStateStore: ExecutionStateStore,
     errorHandler: Throwable => Unit,
     mountRoot: Option[Path],
-    environmentInstaller: PythonEnvironmentInstaller = PythonEnvironmentInstaller.forThisUnit,
+    environments: PythonEnvironments = PythonEnvironments.forThisUnit,
     createAmberRuntime: (
         WorkflowContext,
         PhysicalPlan,
@@ -178,11 +179,12 @@ class WorkflowExecutionService(
     * ([[WorkflowExecutionService.mountedUnder]]). The engine and every service around the run are
     * built on the plan, and the run is READY.
     *
-    * The engine is asked to start once the Python environments the plan names are ready on this
-    * unit: at once when it names none, and otherwise on a thread of the unit's installer, after
-    * this has returned, and only if the run still waits for it then. A run that was killed or
-    * superseded meanwhile is left as it ended, while its installs go on for the runs after it; a
-    * run whose environment cannot be installed ends FAILED, with pip's words as its error.
+    * The engine is asked to start once the environment versions the plan's operators run in are
+    * ready on this unit: at once when none runs Python, and otherwise on a thread of the unit's
+    * environments, after this has returned, and only if the run still waits for them then. A run
+    * that was killed or superseded meanwhile is left as it ended, while the fetches of its builds
+    * go on for the runs after it; a run whose environment cannot be made ready ends FAILED, with
+    * why as its error.
     *
     * @param startedBy the user who asked to start it: only they may change its operators
     * @return Some(failure) when the run could not be set up, once reported through the error
@@ -212,10 +214,7 @@ class WorkflowExecutionService(
       workflowContext,
       WorkflowExecutionService.mountedUnder(executionPlan.plan, mountRoot)
     )
-    // The run's workers find its Python environments where this service installs them.
-    val coordinatorConfig = WorkflowExecutionService
-      .coordinatorConfigOf(executionPlan)
-      .copy(pythonEnvironmentsRoot = environmentInstaller.root.toString)
+    val coordinatorConfig = WorkflowExecutionService.coordinatorConfigOf(executionPlan)
     val client =
       createAmberRuntime(workflowContext, workflow.physicalPlan, coordinatorConfig, errorHandler)
     try {
@@ -248,8 +247,8 @@ class WorkflowExecutionService(
   }
 
   /**
-    * Makes the run READY, and asks its engine to start once the Python environments its plan
-    * names are ready.
+    * Makes the run READY, and asks its engine to start once the environment versions its plan
+    * binds its Python operators to are ready.
     */
   private def start(run: RunServices): Unit = {
     logger.info("Starting the workflow execution.")
@@ -263,18 +262,18 @@ class WorkflowExecutionService(
     executionStateStore.statsStore.updateState(stats =>
       stats.withStartTimeStamp(System.currentTimeMillis())
     )
-    val environments = new ExecutionEnvironmentService(
+    val preparing = new ExecutionEnvironmentService(
       run.workflow.physicalPlan,
       run.console,
-      environmentInstaller,
+      environments,
       () => awaitsStart(run)
     )
-    environments.prepare().whenComplete { (_, failure) =>
+    preparing.prepare().whenComplete { (_, failure) =>
       try {
         if (awaitsStart(run)) failure match {
-          case null                                  => startEngine(run)
-          case notInstalled: EnvironmentNotInstalled => failBeforeStart(notInstalled)
-          case other                                 => errorHandler(other)
+          case null                          => startEngine(run)
+          case notReady: EnvironmentNotReady => failBeforeStart(notReady)
+          case other                         => errorHandler(other)
         }
       } catch {
         case NonFatal(err) => errorHandler(err)
@@ -298,23 +297,22 @@ class WorkflowExecutionService(
       .onSuccess(resp => executionStateStore.transitionTo(resp.workflowState))
 
   /**
-    * Ends the run before its engine starts, as one of its Python environments could not be
-    * installed: FAILED, with why as its error, which names the first operator that runs in the
-    * environment and holds what the install wrote. A run that ended meanwhile keeps the state
-    * it ended in.
+    * Ends the run before its engine starts, as one of its environment versions cannot be made
+    * ready here: FAILED, with why as its error, which names the first operator that runs in the
+    * environment. A run that ended meanwhile keeps the state it ended in.
     */
-  private def failBeforeStart(notInstalled: EnvironmentNotInstalled): Unit = {
+  private def failBeforeStart(notReady: EnvironmentNotReady): Unit = {
     val error = WorkflowFatalError(
       EXECUTION_FAILURE,
       Timestamp(Instant.now),
-      notInstalled.getMessage,
-      notInstalled.details,
-      notInstalled.operators.head.id
+      notReady.getMessage,
+      "",
+      notReady.operators.head.id
     )
     if (end(FAILED, errors = Seq(error))) {
       logger.info(
         s"Execution ${workflowContext.executionId.id} fails before its engine starts: " +
-          notInstalled.getMessage
+          notReady.getMessage
       )
     }
   }

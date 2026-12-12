@@ -868,9 +868,7 @@ placeholders to make it look more interesting".
       that wait as PENDING until the unit manager makes them (5 below).
    2. The permission filter also reads the kind from a kind's own routes (`/v1/environments/{rid}`), so a rid of
       another kind is not found there.
-   3. The Dashboard's `/api/environments`, each user's `virtual_environments`, is gone. Until runs use builds, a
-      Python UDF's environment is resolved from the catalog (`CatalogEnvironmentResolver`): the caller's own of that
-      name, else a built-in one, else one shared with them. The unit installs what its versions add, as before.
+   3. The Dashboard's `/api/environments`, each user's `virtual_environments`, is gone.
    4. The requirement grammar and the built-in lists are in `common/util` (`org.apache.texera.common.python`); the
       build copies the lists onto the classpath.
    5. Builds are made:
@@ -918,8 +916,7 @@ placeholders to make it look more interesting".
          what the newest version is based on has a newer version, Move to version N makes a version on it. A
          built-in reads "Comes with Texera", and nobody shares it or puts it in a project.
       2. The Angular app (`python-environment.service.ts`): its Environments page (`/user/python-venv`) lists the
-         user's own and saves a change of packages as a new version, and a Python UDF's environment list offers
-         each name of every environment the user may use once, as a run resolves a name (3 above).
+         user's own and saves a change of packages as a new version.
       3. Checked on December 12, 2026: the React app's 1,524 unit tests, and the Angular specs of the service, the
          page and the property editor (338). On the Docker test stack, with the dashboard's image built again for its
          Angular app, `e2e/environment/environments.spec.ts` passes on both apps: in React an environment made on
@@ -927,15 +924,61 @@ placeholders to make it look more interesting".
          one was made, changed into a second version and deleted, all in the catalog. With every other end-to-end
          test but those that ask the model (`ai/` and `project/`), 35 pass on the two apps, and each app skips the
          other's environment scenario.
+   7. Runs use builds:
+      1. The computing unit's image has no Python and no Python packages
+         (`bin/dockerfiles/computing-unit-master.dockerfile`, and the worker's): it sets
+         `TEXERA_ENVIRONMENTS_UNIT_PYTHON=builds`, and its Python workers run the interpreter of a build it fetched.
+         Outside the image, as in tests and `bin/local-dev`, the unit runs the Python `udf.conf` names for every
+         version (`local`, the default), which needs pyamber's packages and those of every environment a run uses.
+         `build-images.sh` layers the unit over the plain JDK image of the Dockerfile's runtime stage.
+      2. An operator that runs Python is `RunsInEnvironment`: its `environment` property picks an environment by its
+         id, and its type may need one that comes with Texera (`requiredEnvironment`): Plotting for the
+         visualizations that import plotly or wordcloud, and Scikit-learn, Hugging Face and Reddit for theirs. The
+         operator metadata says it. The Python UDFs no longer have `defaultEnv` or `envName`, nor do the examples.
+      3. Compiling binds each Python operator to a version and its builds (`CatalogEnvironmentResolver`): the newest
+         version of the environment picked, which the user must be able to read and which must be the one the type
+         needs or be based on it at any depth; without a pick, the newest version of the one the type needs, or of
+         Default. A built-in an administrator removed, an environment not based on the one needed, or one the user
+         cannot read is a compile error that says so. The plan carries the version and its builds for this runtime,
+         hardware and processor, top first (`StoredPythonEnvironment` in `storedplan.proto`).
+      4. The unit fetches them (`EnvironmentCache`, behind `PythonEnvironments`): before a run starts, each build of
+         the chain that is not under `/var/lib/texera/environments` is fetched from the bucket, bottom first, checked
+         against the digest in the manifest the manager wrote beside it (`builds/<key>.json`), unpacked with tar and
+         zstd, and made read-only. A worker runs the top build's `venv/bin/python`: the builder makes each build a
+         virtual environment at `<key>/venv`, whose `.pth` file puts the builds under it after its own, and whose
+         interpreter links to the Python in Default's build. One fetch of a build runs at a time and the others
+         wait for it; a build still being made is waited for, up to `environments.unit.wait-minutes`. The console
+         says "Waiting for nlp, version 2 to be built", "Fetching nlp, version 2 (4.2 MB)" and "nlp, version 2 is
+         ready (1.5 s)". A build that failed, that is not what was built, or that cannot be fetched fails the run,
+         with the operator's error.
+      5. The manager writes each build's manifest to the bucket before its row: what it holds (its archive's digest
+         and size, its Python and its packages), or why it failed. A unit reads the manifests, never Postgres.
+      6. Where a unit keeps its builds: in a pod, an emptyDir of `kubernetes.computing-unit-environment-cache-size`
+         (20 Gi), which the pod requests as ephemeral storage; on Docker, the volume `environment_builds`.
+      7. The pages: in React, an operator's card picks its environment among those based on the one it needs
+         (`EnvironmentPicker`), and the operator menu greys out a type whose built-in this Texera does not have. The
+         Angular app's property panel has the same picker (`EnvironmentSelectorComponent`).
+      8. Checked on December 12, 2026. The unit's image has no `python3` or `python`. On the Docker test stack
+         made fresh with the branch's images, the builder made the seven builds of the five built-ins in 15 seconds
+         to 1 minute 50 seconds each (Hugging Face's CUDA build, 3.2 GB), each with its manifest beside its archive.
+         The first end-to-end run failed every Python run: the unit looked for a build's interpreter at
+         `<key>/bin/python`, where the builder makes `<key>/venv/bin/python`, and the specs' fake builds had the
+         unit's layout; they now have the builder's. Then all 37 end-to-end tests but those that ask the model passed
+         on the two apps in one run, each app skipping the other's environment scenario. Among them,
+         `workflow/python-environments.spec.ts`: a UDF that imports tabulate fails in Default, and runs in an
+         environment with tabulate picked on its card; a bar chart runs in Plotting, which its card offers as the
+         environment it needs. Every other test that runs Python now runs it from a build the unit fetched. The unit
+         tests pass: workflow-core's 1314, the operators' 3079, the compiler's 257, the compiling service's 352,
+         amber's 3287 and `PythonEnvironmentIntegrationSpec` (on the unit's own Python), React's 1533, and the Angular
+         specs of the environment picker, the property panel and the formly configuration. Two fail whatever the
+         branch, on a machine whose git configuration says `gpg.format=ssh`, which JGit cannot read
+         (`OPVersionSpec`). Not run: the kind cluster, which still has images from before environments.
 5. Next, in order:
-   1. Runs use builds: images without Python; each Python operator names the environment it needs; the unit fetches
-      the builds of the chain and runs the top one's interpreter. `bin/local-dev`, whose manager runs on the host,
-      needs a builder by then: it runs none, so its builds wait.
-   2. Executions record each Python operator's version and build (`execution_environment`), and their history shows
+   1. Executions record each Python operator's version and build (`execution_environment`), and their history shows
       them.
-   3. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
-   4. A cache of builds on each machine, and warm nodes.
-   5. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
+   2. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
+   3. A cache of builds on each machine, and warm nodes.
+   4. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
       `/v1/{kind}/{rid}/{verb}`, and the gateway checking tokens with a public key and asking the access check before
       a verb.
 6. Known limits: an environment others are based on cannot be deleted, even when its owner cannot see theirs; a

@@ -42,6 +42,7 @@ import {
   closeEndedExecutions,
   forgetExecution,
 } from "@/testing/mock-api/execution";
+import { addBuiltinEnvironments, addEnvironment, systemUid } from "@/testing/mock-api/environment";
 import { cutSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
@@ -298,6 +299,57 @@ describe("the workflow editor", () => {
     expect(operatorsOnCanvas()).toContain("Distinct");
     // Its card went with it, and comes back closed, taking the keyboard from nothing this user does.
     expect(screen.queryByRole("region", { name: "Properties of Distinct" })).not.toBeInTheDocument();
+  });
+
+  it("greys out an operator type that needs an environment this Texera does not have, and does not add it", async () => {
+    // Texera comes with Plotting, which the bar chart needs, but an administrator removed it: Default is left.
+    addEnvironment(db, { name: "Default", builtinKey: "default", ownerUid: systemUid, isPublic: true });
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+
+    await user.type(screen.getByRole("searchbox", { name: "Search operators" }), "bar");
+    const barChart = screen.getByRole("button", { name: "Bar Chart" });
+    await waitFor(() => expect(barChart).toHaveAttribute("aria-disabled", "true"));
+    expect(barChart).toHaveAccessibleDescription(
+      "This operator needs the Plotting environment, which this Texera does not have: an administrator removed it."
+    );
+    expect(barChart).toHaveAttribute("draggable", "false");
+
+    await user.click(barChart);
+    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+  });
+
+  it("runs a Python operator in an environment picked on its card among those based on the one it needs", async () => {
+    const { plotting } = addBuiltinEnvironments(db);
+    const nlp = addEnvironment(db, { name: "nlp", base: plotting.rid, requirements: ["nltk==3.9.1"] });
+    addEnvironment(db, { name: "stats", requirements: ["statsmodels==0.14.4"] });
+    addComputingUnit(db, { name: "Small unit" });
+    const { wid } = addWorkflow(db, {
+      name: "Heavy penguins",
+      content: workflowContent(
+        [
+          operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
+          operator("BarChart", "chart", { value: "mass", fields: "species" }),
+        ],
+        [link("scan", "chart")]
+      ),
+    });
+    const { user } = await openEditor(wid);
+
+    const properties = await select(user, "Bar Chart");
+    const picker = within(properties).getByRole("combobox", { name: "Environment" });
+    expect(picker).toHaveTextContent("Plotting, which it needs");
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "nlp" }));
+    // stats is based on Default alone, so a bar chart cannot run in it.
+    expect(screen.queryByRole("option", { name: "stats" })).not.toBeInTheDocument();
+
+    await waitFor(
+      () => expect(savedOperator(wid, "chart")?.operatorProperties).toHaveProperty("environment", nlp.rid),
+      {
+        timeout: 4000,
+      }
+    );
   });
 
   it("says what is wrong with an operator that cannot be executed, and does not execute until it is put right", async () => {

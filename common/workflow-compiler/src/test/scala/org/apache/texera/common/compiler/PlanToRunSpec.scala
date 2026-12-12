@@ -74,7 +74,7 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
     locator = FixtureInputs.locator,
     lister = FixtureInputs.lister,
     repositories = TestOperators.fixtureRepositoryResolver,
-    environments = name => throw PythonEnvironmentNotResolved.noSuchEnvironment(name)
+    environments = TestOperators.fixtureEnvironment(_)
   )
 
   private def newCompiler(context: WorkflowContext): WorkflowCompiler =
@@ -126,8 +126,8 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
     PlanToRun.bindingsFor(7).lister shouldBe a[LakeFSDatasetVersionLister]
   }
 
-  it should "bind a plan to the Python environments its user keeps at the Dashboard" in {
-    // That it is the plan's user whose environments are found is `CatalogEnvironmentResolverSpec`'s.
+  it should "bind a plan to the environments of the catalog its user may run in" in {
+    // What each operator is bound to, for which user, is `CatalogEnvironmentResolverSpec`'s.
     PlanToRun.bindingsFor(7).environments shouldBe a[CatalogEnvironmentResolver]
   }
 

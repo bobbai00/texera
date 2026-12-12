@@ -49,7 +49,6 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalPlan,
   PhysicalPlanCodec,
   PortIdentity,
-  PythonEnvironment,
   PythonEnvironmentRef,
   ReplaySource,
   RepositoryMounts,
@@ -63,9 +62,14 @@ import org.apache.texera.amber.engine.architecture.coordinator.{
   Workflow => EngineWorkflow
 }
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
-  FakePython,
-  ProcessOutcome,
-  PythonEnvironmentInstaller
+  FakeEnvironments,
+  PythonEnvironments
+}
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.{
+  Building,
+  Fetched,
+  Fetching,
+  Present
 }
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
   ConsoleMessage,
@@ -91,6 +95,7 @@ import org.apache.texera.amber.engine.common.executionrecord.RecordingExecutionR
   Console,
   StateChange
 }
+import org.apache.texera.amber.operator.TestOperators
 import org.apache.texera.amber.operator.udf.UiUDFParameter
 import org.apache.texera.amber.operator.udf.python.PythonUdfUiParameterInjector
 import org.apache.texera.common.config.StorageConfig
@@ -112,15 +117,12 @@ import org.scalatest.time.{Millis, Seconds, Span}
 
 import java.lang.reflect.{InvocationHandler, Method, Proxy}
 import java.net.URI
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Path, Paths}
 import java.time.Instant
-import java.util.concurrent.{CountDownLatch, ExecutorService, Executors, TimeUnit}
-import java.util.Comparator
 import scala.collection.concurrent.TrieMap
 import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
 import scala.reflect.ClassTag
-import scala.util.Using
 
 /**
   * Regression guard for the consolidated init-error reporting path (#5921):
@@ -149,9 +151,9 @@ import scala.util.Using
   *     back a client on this suite's actor system that answers nothing unless a test answers it:
   *     every service is built around the plan, and nothing starts. They read nothing from the
   *     lake. What a real engine does with the
-  *     plan is exercised by the integration suites. The runs of plans that name Python
-  *     environments install them on a `FakePython`, under a directory of this suite's: no
-  *     interpreter and no pip runs. A run's record keeps what it is told and writes nothing, so
+  *     plan is exercised by the integration suites. The runs of plans whose operators run in
+  *     environment versions make them ready on a unit's environments that the suite makes
+  *     ready (`FakeEnvironments`): no build is fetched. A run's record keeps what it is told and writes nothing, so
   *     the runs leave no statistics and no console in the lake.
   *
   * Two further gaps are deliberately described and NOT pinned, because a test that
@@ -214,10 +216,6 @@ class WorkflowExecutionServiceSpec
 
   override protected def afterAll(): Unit = {
     try {
-      installerThreads.shutdownNow()
-      Using.resource(Files.walk(environmentsScratch)) { paths =>
-        paths.sorted(Comparator.reverseOrder[Path]()).forEach(path => Files.deleteIfExists(path))
-      }
       TestKit.shutdownActorSystem(system)
     } finally super.afterAll()
   }
@@ -528,13 +526,13 @@ class WorkflowExecutionServiceSpec
     * A run built as a computing unit builds one to start it: on the context its plan was read
     * back with, for this unit. Only the engine is an `UnansweredClient`, so nothing starts.
     *
-    * @param installer installs the plan's Python environments; the unit's own when not given,
-    *                  which a plan that names no environment asks nothing of
+    * @param environments makes the plan's environment versions ready; the unit's own when not
+    *                     given, which a plan whose operators run no Python asks nothing of
     * @param newEngine makes the engine the run is given
     */
   private final class UnitRun(
       executionPlan: ExecutionPlan,
-      installer: Option[PythonEnvironmentInstaller] = None,
+      environments: Option[PythonEnvironments] = None,
       mountRoot: Option[Path] = Some(unitMountRoot),
       newEngine: () => UnansweredClient = () => new UnansweredClient
   ) {
@@ -554,7 +552,7 @@ class WorkflowExecutionServiceSpec
       store,
       errors += _,
       mountRoot,
-      installer.getOrElse(PythonEnvironmentInstaller.forThisUnit),
+      environments.getOrElse(PythonEnvironments.forThisUnit),
       createAmberRuntime = (context, plan, config, _) => {
         engineWorkflow = Some(EngineWorkflow(context, plan))
         coordinatorConfig = Some(config)
@@ -638,11 +636,14 @@ class WorkflowExecutionServiceSpec
     } finally run.close()
   }
 
-  /** A plan of `storedSource` alone, a UDF whose code reads the dataset version. */
+  /** A plan of `storedSource` alone, a UDF in Default whose code reads the dataset version. */
   private def datasetReadingPlan(): ExecutionPlan = {
     val reading = storedSource.copy(
       opExecInitInfo = udfReading(datasetLocator),
-      repositoryMounts = Some(RepositoryMounts(Set(datasetLocator)))
+      repositoryMounts = Some(RepositoryMounts(Set(datasetLocator))),
+      pythonEnvironment = PythonEnvironmentRef.Bound(
+        TestOperators.fixtureEnvironment(PythonEnvironmentRef.Default)
+      )
     )
     readBack(ExecutionPlan(sourcePlanContext(), PhysicalPlan(Set(reading), Set.empty)))
   }
@@ -845,15 +846,15 @@ class WorkflowExecutionServiceSpec
 
   // ----- the plan's Python environments -----
 
-  private val environmentsScratch: Path =
-    Files.createTempDirectory("workflow-execution-service-spec")
-  private val installerThreads: ExecutorService = Executors.newCachedThreadPool()
+  private val picked = PythonEnvironmentRef.Requested(picked = Some(12))
+  private val nlp = TestOperators.fixtureEnvironment(picked)
 
-  private val ml = PythonEnvironment("ml", Seq("tabulate==0.9.0"))
-
-  /** A unit's installer on `python`, under a root of its own, on threads that are not a test's. */
-  private def installerOn(python: FakePython): PythonEnvironmentInstaller =
-    python.installer(Files.createTempDirectory(environmentsScratch, "root"), installerThreads)
+  /** A unit's environments that hold `nlp` until a case makes it ready. */
+  private def holdingNlp(): FakeEnvironments = {
+    val environments = new FakeEnvironments()
+    environments.hold(nlp)
+    environments
+  }
 
   /**
     * A plan of the fixture execution in which `<name>-first` feeds `<name>-second`, both running
@@ -861,7 +862,7 @@ class WorkflowExecutionServiceSpec
     */
   private def environmentPlan(
       name: String,
-      environment: PythonEnvironmentRef = PythonEnvironmentRef.Resolved(ml)
+      environment: PythonEnvironmentRef = PythonEnvironmentRef.Bound(nlp, picked)
   ): ExecutionPlan = {
     val (workflowId, executionId) =
       (WorkflowIdentity(testWid.longValue()), ExecutionIdentity(testEid.longValue()))
@@ -908,86 +909,76 @@ class WorkflowExecutionServiceSpec
   private def startWorkflowAsked(run: UnitRun): Boolean =
     run.engine.getOrElse(fail("no engine")).answers.contains("startWorkflow")
 
-  it should "install its plan's Python environment before its engine starts, off the thread that asks" in {
-    val python = new FakePython()
-    val held = python.holdPipInstalls()
-    val executionPlan = readBack(environmentPlan("installs"))
-    val installer = installerOn(python)
-    val run = new UnitRun(executionPlan, Some(installer))
+  /** The prepare of `nlp` on `environments`, once the run asked for it. */
+  private def preparingNlp(environments: FakeEnvironments): FakeEnvironments#Preparing =
+    eventually(environments.preparing(nlp).getOrElse(fail("nlp was not asked for")))
+
+  it should "make its plan's environment ready before its engine starts, off the thread that asks" in {
+    val environments = holdingNlp()
+    val executionPlan = readBack(environmentPlan("fetches"))
+    val run = new UnitRun(executionPlan, Some(environments))
     try {
-      // The start returns while pip is still at work, on a thread of the installer's: the run is
-      // set up and READY, its engine built and not started.
-      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe
-        None
-      // The engine's workers are to find the environment where this installer installs it.
-      run.coordinatorConfig.map(_.pythonEnvironmentsRoot) shouldBe Some(installer.root.toString)
-      held.awaitBegun() shouldBe true
+      // The start returns while the builds are fetched: the run is set up and READY, its engine
+      // built and not started.
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
+      val fetching = preparingNlp(environments)
       run.store.metadataStore.getState.state shouldBe READY
       startWorkflowAsked(run) shouldBe false
-      python.runs.map(_.thread) should not contain Thread.currentThread()
+      fetching.waits(Fetching(Some(2048L)))
       eventually(
-        titlesOn(run, "installs-first") shouldBe
-          Seq("Installing Python environment 'ml' (1 package)")
+        titlesOn(run, "fetches-first") shouldBe Seq("Fetching environment 12, version 1 (2.0 kB)")
       )
 
-      held.letGo()
+      fetching.done(Fetched(2048L, 1.5))
 
-      // Once the environment is ready the engine is asked to start, on that thread too.
+      // Once the environment is ready the engine is asked to start, on a thread of the unit's.
       eventually(startWorkflowAsked(run) shouldBe true)
       run.engine.get.askedOn("startWorkflow") should not be Thread.currentThread()
-      Seq("installs-first", "installs-second").foreach { operator =>
-        val told = consoleOf(run, operator)
-        told.map(_.title).head shouldBe "Installing Python environment 'ml' (1 package)"
-        told should have size 2
-        told(1).title should startWith("Python environment 'ml' is ready (")
-        told(1).message should include("tabulate==0.9.0")
-        told(1).message should include("Successfully installed tabulate==0.9.0")
+      Seq("fetches-first", "fetches-second").foreach { operator =>
+        titlesOn(run, operator) shouldBe Seq(
+          "Fetching environment 12, version 1 (2.0 kB)",
+          "environment 12, version 1 is ready (1.5 s)"
+        )
       }
+      environments.prepared.map(_.environment) shouldBe Seq(nlp)
       run.errors shouldBe empty
       run.store.metadataStore.getState.fatalErrors shouldBe empty
       run.store.metadataStore.getState.state shouldBe READY
     } finally run.close()
   }
 
-  it should "start a run whose environment is installed already, telling its operators so" in {
-    val python = new FakePython()
-    val installer = installerOn(python)
-    installer.ensure(ml, _ => ()).get(30, TimeUnit.SECONDS)
-    val executionPlan = readBack(environmentPlan("reuses"))
-    val run = new UnitRun(executionPlan, Some(installer))
+  it should "start a run whose environment is on the unit already, telling its operators nothing of it" in {
+    val environments = new FakeEnvironments()
+    val executionPlan = readBack(environmentPlan("present"))
+    val run = new UnitRun(executionPlan, Some(environments))
     try {
-      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe
-        None
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
 
       eventually(startWorkflowAsked(run) shouldBe true)
-      Seq("reuses-first", "reuses-second").foreach { operator =>
-        titlesOn(run, operator) shouldBe Seq("Python environment 'ml' reused")
-      }
-      python.pipInstalls should have size 1
+      Seq("present-first", "present-second").foreach(operator =>
+        titlesOn(run, operator) shouldBe empty
+      )
+      environments.prepared.map(_.environment) shouldBe Seq(nlp)
       run.errors shouldBe empty
     } finally run.close()
   }
 
-  it should "fail a run whose environment cannot be installed, before its engine starts, with pip's words" in {
-    val python = new FakePython()
-    val pipSaid = Seq(
-      "Collecting tabulate==0.9.0",
-      "ERROR: Could not find a version that satisfies the requirement tabulate==0.9.0 (from " +
-        "versions: none)",
-      "ERROR: No matching distribution found for tabulate==0.9.0"
-    )
-    python.pipInstall = _ => ProcessOutcome(Some(1), pipSaid)
+  it should "fail a run whose environment cannot be made ready, before its engine starts, with why" in {
+    val environments = holdingNlp()
     val executionPlan = readBack(environmentPlan("fails"))
-    val run = new UnitRun(executionPlan, Some(installerOn(python)))
+    val run = new UnitRun(executionPlan, Some(environments))
+    val waiting = "Waiting for environment 12, version 1 to be built"
+    val why = "environment 12, version 1 could not be built: Because nosuchpackage was not found."
     try {
       val before = System.currentTimeMillis()
-      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe
-        None
-      val installing = Seq("Installing Python environment 'ml' (1 package)")
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
+      val building = preparingNlp(environments)
+      building.waits(Building)
+      building.fails(why)
       eventually(run.store.metadataStore.getState.state shouldBe FAILED)
       val after = System.currentTimeMillis()
 
-      // The run ends FAILED, when the install did. Its one error is pip's, of the first
+      // The run ends FAILED, when its environment did. Its one error is why, of the first
       // operator that runs in the environment.
       val state = run.store.metadataStore.getState
       state.state shouldBe FAILED
@@ -995,11 +986,8 @@ class WorkflowExecutionServiceSpec
       state.fatalErrors should have size 1
       val error = state.fatalErrors.head
       error.`type` shouldBe EXECUTION_FAILURE
-      error.message shouldBe
-        "Python environment 'ml' could not be installed: Could not find a version that " +
-          "satisfies the requirement tabulate==0.9.0 (from versions: none) No matching " +
-          "distribution found for tabulate==0.9.0"
-      error.details shouldBe pipSaid.mkString("\n")
+      error.message shouldBe why
+      error.details shouldBe ""
       error.operatorId shouldBe "fails-first"
       error.workerId shouldBe ""
       // Its engine, built, was shut down without being asked to start. The workflow's own
@@ -1013,82 +1001,59 @@ class WorkflowExecutionServiceSpec
       // The failure is reported once, as the run's error: no console repeats it.
       Seq("fails-first", "fails-second").foreach { operator =>
         consoleOf(run, operator).map(message => (message.msgType, message.title)) shouldBe
-          installing.map((ConsoleMessageType.PRINT, _))
+          Seq((ConsoleMessageType.PRINT, waiting))
       }
-      // The record was told what the consoles were told of the install before it was told of
-      // the run's end, so it stores them with that end, although no engine reports it.
+      // The record was told what the consoles were told of the wait before it was told of the
+      // run's end, so it stores them with that end, although no engine reports it.
       val toldInOrder = run.recorder.told
       toldInOrder.last shouldBe StateChange("FAILED", Seq(error), None)
       toldInOrder.init.collect {
         case Console(operator, message) => (operator, message.title)
-      } should contain theSameElementsAs
-        Seq("fails-first", "fails-second").map((_, installing.head))
+      } should contain theSameElementsAs Seq("fails-first", "fails-second").map((_, waiting))
     } finally run.close()
   }
 
-  it should "leave a run that is killed while its environment installs as it ended, and let the install go on" in {
-    val python = new FakePython()
-    val held = python.holdPipInstalls()
-    val installer = installerOn(python)
+  it should "leave a run that is killed while its environment is fetched as it ended" in {
+    val environments = holdingNlp()
     val executionPlan = readBack(environmentPlan("killed"))
-    val run = new UnitRun(executionPlan, Some(installer))
+    val run = new UnitRun(executionPlan, Some(environments))
     try {
-      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe
-        None
-      held.awaitBegun() shouldBe true
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
+      val fetching = preparingNlp(environments)
+      fetching.waits(Fetching(None))
       eventually(titlesOn(run, "killed-first") should have size 1)
 
-      // Stop, while pip is at work.
+      // Stop, while the builds are fetched.
       run.service.wsInput.onNext(WorkflowKillRequest(executionPlan.context.executionId.id), None)
       run.store.metadataStore.getState.state shouldBe KILLED
       run.recorder.states shouldBe Seq(("READY", None), ("KILLED", Some("killed by the user")))
-      held.letGo()
+      fetching.done(Fetched(4096L, 2.0))
 
-      // The install is the unit's, and goes on to its end.
-      eventually(installer.interpreterFor(Some(ml)) should not be empty)
-      // The run stays as it was killed: its engine is never asked to start, nothing of the
-      // install is its failure, and its consoles are told nothing more.
+      // The run stays as it was killed: its engine is never asked to start, and its consoles
+      // are told nothing more.
       Thread.sleep(300)
       run.store.metadataStore.getState.state shouldBe KILLED
       run.store.metadataStore.getState.fatalErrors shouldBe empty
       run.recorder.changes should have size 2
       startWorkflowAsked(run) shouldBe false
       run.errors shouldBe empty
-      titlesOn(run, "killed-first") shouldBe Seq("Installing Python environment 'ml' (1 package)")
+      titlesOn(run, "killed-first") shouldBe Seq("Fetching environment 12, version 1")
     } finally run.close()
-
-    // The next run of the plan finds the environment installed, and starts.
-    val nextPlan = readBack(environmentPlan("after-kill"))
-    val next = new UnitRun(nextPlan, Some(installer))
-    try {
-      next.service.startPlan(nextPlan, testUid.intValue()) shouldBe None
-      eventually(startWorkflowAsked(next) shouldBe true)
-      titlesOn(next, "after-kill-first") shouldBe Seq("Python environment 'ml' reused")
-      python.pipInstalls should have size 1
-    } finally next.close()
   }
 
-  it should "leave a run whose environment fails to install after it was killed as it was killed" in {
-    val python = new FakePython()
-    val begun = new CountDownLatch(1)
-    val release = new CountDownLatch(1)
-    python.pipInstall = _ => {
-      begun.countDown()
-      release.await(30, TimeUnit.SECONDS)
-      ProcessOutcome(Some(1), Seq("ERROR: No matching distribution found for tabulate==0.9.0"))
-    }
-    val installer = installerOn(python)
+  it should "leave a run whose environment cannot be made ready after it was killed as it was killed" in {
+    val environments = holdingNlp()
     val executionPlan = readBack(environmentPlan("killed-then-failed"))
-    val run = new UnitRun(executionPlan, Some(installer))
+    val run = new UnitRun(executionPlan, Some(environments))
     try {
-      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe
-        None
-      begun.await(30, TimeUnit.SECONDS) shouldBe true
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
+      val building = preparingNlp(environments)
+      building.waits(Building)
       eventually(titlesOn(run, "killed-then-failed-first") should have size 1)
       run.service.wsInput.onNext(WorkflowKillRequest(executionPlan.context.executionId.id), None)
-      release.countDown()
+      building.fails("environment 12, version 1 could not be built: no wheels today.")
 
-      // The install fails once the run no longer waits for it: nothing of it reaches the run.
+      // It fails once the run no longer waits for it: nothing of it reaches the run.
       Thread.sleep(300)
       run.store.metadataStore.getState.state shouldBe KILLED
       run.store.metadataStore.getState.fatalErrors shouldBe empty
@@ -1098,22 +1063,18 @@ class WorkflowExecutionServiceSpec
     } finally run.close()
   }
 
-  it should "start nothing for a run that is let go of while its environment installs" in {
-    val python = new FakePython()
-    val held = python.holdPipInstalls()
-    val installer = installerOn(python)
+  it should "start nothing for a run that is let go of while its environment is made ready" in {
+    val environments = holdingNlp()
     val executionPlan = readBack(environmentPlan("superseded"))
-    val run = new UnitRun(executionPlan, Some(installer))
+    val run = new UnitRun(executionPlan, Some(environments))
     try {
-      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe
-        None
-      held.awaitBegun() shouldBe true
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
+      val fetching = preparingNlp(environments)
 
       // As the start of the workflow's next run lets go of it.
       run.service.unsubscribeAll()
-      held.letGo()
+      fetching.done(Present)
 
-      eventually(installer.interpreterFor(Some(ml)) should not be empty)
       Thread.sleep(300)
       startWorkflowAsked(run) shouldBe false
       run.errors shouldBe empty
@@ -1121,24 +1082,20 @@ class WorkflowExecutionServiceSpec
     } finally run.close()
   }
 
-  it should "start nothing for a run that failed while its environment installs, though its engine is still there" in {
-    val python = new FakePython()
-    val held = python.holdPipInstalls()
-    val installer = installerOn(python)
+  it should "start nothing for a run that failed while its environment is made ready, though its engine is still there" in {
+    val environments = holdingNlp()
     val executionPlan = readBack(environmentPlan("failed-meanwhile"))
-    val run = new UnitRun(executionPlan, Some(installer))
+    val run = new UnitRun(executionPlan, Some(environments))
     try {
-      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe
-        None
-      held.awaitBegun() shouldBe true
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
+      val fetching = preparingNlp(environments)
 
       // As the workflow's error handler records what fails in a run: the run ends FAILED, and
       // its engine is left to whoever lets go of the run.
       run.store.transitionTo(FAILED) shouldBe true
       run.engine.getOrElse(fail("no engine")).isActive shouldBe true
-      held.letGo()
+      fetching.done(Present)
 
-      eventually(installer.interpreterFor(Some(ml)) should not be empty)
       Thread.sleep(300)
       startWorkflowAsked(run) shouldBe false
       run.store.metadataStore.getState.state shouldBe FAILED

@@ -19,38 +19,55 @@
 
 package org.apache.texera.common.compiler
 
-import org.apache.texera.amber.core.workflow.PythonEnvironment
+import org.apache.texera.amber.core.workflow.{BoundEnvironment, PythonEnvironmentRef}
 
 /**
-  * Resolves the name of a Python environment, as an operator asks for one, to the environment
-  * the plan's user means by it: the packages a computing unit is to install.
+  * Binds what a Python operator asks for to the environment version the plan's user runs it in,
+  * and to the builds of that version a computing unit runs.
   */
 trait PythonEnvironmentResolver {
 
   /**
-    * @throws PythonEnvironmentNotResolved if the plan's user may use no environment of that
-    *                                      name, or one whose packages pip may not read
+    * @throws PythonEnvironmentNotResolved if the operator cannot run in what it asks for: why,
+    *                                      for the user who runs the workflow
     */
-  def resolve(name: String): PythonEnvironment
+  def resolve(requested: PythonEnvironmentRef.Requested): BoundEnvironment
 }
 
 /**
-  * Why the Python environment an operator names cannot be made part of a plan to run: the error of
-  * that operator, in words for the user who runs the workflow.
+  * Why what a Python operator asks for cannot be made part of a plan to run: the error of that
+  * operator, in words for the user who runs the workflow.
   */
 final class PythonEnvironmentNotResolved(message: String) extends RuntimeException(message)
 
 object PythonEnvironmentNotResolved {
 
-  /** The plan's user may use no environment called `name`. */
-  def noSuchEnvironment(name: String): PythonEnvironmentNotResolved =
+  /** The operator needs the built-in environment `name`, which this Texera does not have. */
+  def noSuchBuiltin(name: String): PythonEnvironmentNotResolved =
     new PythonEnvironmentNotResolved(
-      s"There is no Python environment named '$name' that you can use: none of yours, none " +
-        "that comes with Texera and none shared with you has that name. To run this workflow, " +
-        "create one with this name, or ask its owner to share theirs."
+      s"This operator needs the $name environment, which this Texera does not have: an " +
+        "administrator removed it."
     )
 
-  /** The environment the plan's user means by `name` holds packages pip may not read. */
-  def notInstallable(name: String, problem: String): PythonEnvironmentNotResolved =
-    new PythonEnvironmentNotResolved(s"Python environment '$name' cannot be installed: $problem")
+  /** The environment picked for the operator is none the plan's user may use. */
+  def noSuchPicked(rid: Int): PythonEnvironmentNotResolved =
+    new PythonEnvironmentNotResolved(
+      s"The environment picked for this operator (id $rid) is not one you can use: it was " +
+        "removed, or it is someone else's and is not shared with you. Pick another, or none."
+    )
+
+  /** The environment picked for the operator is not based on the one it needs. */
+  def notBasedOn(picked: String, needed: String): PythonEnvironmentNotResolved =
+    new PythonEnvironmentNotResolved(
+      s"$picked is not based on $needed, which this operator needs. Pick an environment based " +
+        s"on $needed, or none."
+    )
+
+  /** There is no Default yet, which every environment is based on. */
+  val noDefault: PythonEnvironmentNotResolved =
+    new PythonEnvironmentNotResolved("Default is not there yet, so no Python can run.")
+
+  /** A build of the version the operator is bound to failed. */
+  def notBuilt(title: String, error: String): PythonEnvironmentNotResolved =
+    new PythonEnvironmentNotResolved(s"$title could not be built: $error")
 }

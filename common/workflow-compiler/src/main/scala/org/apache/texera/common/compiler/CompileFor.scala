@@ -52,13 +52,16 @@ object CompileFor {
 
   /**
     * To make the plan of a run ([[PlanToRun]]). The errors are thrown together, as a
-    * [[WorkflowCompilationFailed]], so a plan made to run has none. A file, a dataset version or
-    * a Python environment that an operator names and that cannot be found is that operator's
-    * error. Nothing here takes a secret: the links are signed later, from the addresses the plan
-    * gives ([[PlanToRun]]).
+    * [[WorkflowCompilationFailed]], so a plan made to run has none. A file or a dataset version
+    * that an operator names and that cannot be found is that operator's error, and so is an
+    * environment it cannot run in. Nothing here takes a secret: the links are signed later, from
+    * the addresses the plan gives ([[PlanToRun]]).
     *
-    * @param locator says where the files `files` resolved are kept
-    * @param lister  lists the dataset versions File Listers name, with where each file is kept
+    * @param locator      says where the files `files` resolved are kept
+    * @param lister       lists the dataset versions File Listers name, with where each file is
+    *                     kept
+    * @param environments binds each operator that runs Python to an environment version, and to
+    *                     its builds
     */
   final case class Run(
       files: ScanFileResolver,

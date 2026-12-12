@@ -65,7 +65,7 @@ class DualInputPortsPythonUDFOpDescV2Spec extends AnyFlatSpec with UdfDescriptor
     physical.opExecInitInfo shouldBe OpExecWithCode("yield t", "python")
     physical.parallelizable shouldBe false
     physical.suggestedWorkerNum shouldBe None
-    physical.pythonEnvironment shouldBe PythonEnvironmentRef.EngineDefault
+    physical.pythonEnvironment shouldBe PythonEnvironmentRef.Default
     physical.inputPorts.keySet shouldBe d.operatorInfo.inputPorts.map(_.id).toSet
     physical.outputPorts.keySet shouldBe d.operatorInfo.outputPorts.map(_.id).toSet
     physical.outputPartitionRule shouldBe PartitionRule.Fixed(UnknownPartition())
@@ -99,28 +99,16 @@ class DualInputPortsPythonUDFOpDescV2Spec extends AnyFlatSpec with UdfDescriptor
     expectResourceLeftToPlan(d, tupleUdfCode, "python", PythonUdfUiParameterInjector.inject)
   }
 
-  it should "reject a blank virtual-environment name when the default env is disabled" in {
+  it should "ask for the environment its user picked, by its id" in {
     val d = new DualInputPortsPythonUDFOpDescV2
-    d.defaultEnv = false
-    d.envName = "   "
-    val ex = intercept[RuntimeException] {
-      buildPhysicalOp(d)
-    }
-    ex.getMessage shouldBe
-      "Virtual Environment name is required when not using the default Python environment."
+    d.environment = 12
+    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.Requested(picked = Some(12))
   }
 
-  it should "name the trimmed virtual environment when the default env is disabled" in {
+  it should "ask for Default's environment when its user picked none, as it needs none" in {
     val d = new DualInputPortsPythonUDFOpDescV2
-    d.defaultEnv = false
-    d.envName = "  myenv  "
-    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.Named("myenv")
-  }
-
-  it should "run in the engine's own environment by default, whatever name is left in the field" in {
-    val d = new DualInputPortsPythonUDFOpDescV2
-    d.envName = "myenv"
-    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.EngineDefault
+    d.requiredEnvironment shouldBe None
+    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.Default
   }
 
   "DualInputPortsPythonUDFOpDescV2 schema propagation" should
@@ -155,16 +143,14 @@ class DualInputPortsPythonUDFOpDescV2Spec extends AnyFlatSpec with UdfDescriptor
     d.code = "print(1)"
     d.workers = 3
     d.retainInputColumns = true
-    d.defaultEnv = false
-    d.envName = "myenv"
+    d.environment = 12
     d.outputColumns = List(new Attribute("res", AttributeType.INTEGER))
     d.uiParameters = List(uiParameter("count", "7"))
     val r = roundTrip(d)
     r.code shouldBe "print(1)"
     r.workers shouldBe 3
     r.retainInputColumns shouldBe true
-    r.defaultEnv shouldBe false
-    r.envName shouldBe "myenv"
+    r.environment shouldBe 12
     r.outputColumns shouldBe List(new Attribute("res", AttributeType.INTEGER))
     r.uiParameters.map(_.attribute) shouldBe List(new Attribute("count", AttributeType.INTEGER))
     r.uiParameters.map(_.value) shouldBe List("7")

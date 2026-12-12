@@ -116,10 +116,10 @@ object EnvironmentalVariable {
   // The object-store endpoints a computing unit reads a plan's input links from
   val ENV_INPUT_LINKS_ALLOWED_ENDPOINTS = "STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS"
 
-  // The Python environments a computing unit installs (see udf.conf)
-  val ENV_PYTHON_ENVIRONMENTS_ROOT = "UDF_PYTHON_ENVIRONMENTS_ROOT"
-  val ENV_PYTHON_ENVIRONMENTS_INSTALL_TIMEOUT_MINUTES =
-    "UDF_PYTHON_ENVIRONMENTS_INSTALL_TIMEOUT_MINUTES"
+  // Where a computing unit fetches the builds of environments from, and how long a run waits
+  // for one being made (see environments.conf)
+  val ENV_ENVIRONMENT_BUILDS_BUCKET = "TEXERA_ENVIRONMENT_BUILDS_BUCKET"
+  val ENV_ENVIRONMENTS_UNIT_WAIT_MINUTES = "TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES"
 
   /**
     * Variables in application.conf that code also refers to by name

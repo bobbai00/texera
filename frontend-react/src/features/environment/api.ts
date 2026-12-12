@@ -168,3 +168,37 @@ export function versionStatus(version: Pick<EnvironmentVersion, "builds">): Envi
   if (current.size === 0) return undefined;
   return (["FAILED", "BUILDING", "PENDING"] as const).find(status => current.has(status)) ?? "READY";
 }
+
+/** The names of the environments that come with Texera, by their keys (amber/environments/*.txt). */
+const builtinNames: Record<string, string> = {
+  default: "Default",
+  plotting: "Plotting",
+  "scikit-learn": "Scikit-learn",
+  "hugging-face": "Hugging Face",
+  reddit: "Reddit",
+};
+
+/** The name of the environment that comes with Texera under `key`, for when it is not there to say it itself. */
+export function builtinName(key: string): string {
+  return builtinNames[key] ?? key;
+}
+
+/**
+ * Whether `environment`, at its newest version, is the one that comes with Texera under `key` or is based on it at any
+ * depth, as far as `all`, the environments the user may use, tell: what an environment picked for an operator that
+ * needs that one must be. Every environment is based on Default. Compiling the workflow decides it from the versions
+ * themselves, which an environment's newest version here stands for.
+ */
+export function isBasedOn(environment: Environment, key: string, all: readonly Environment[]): boolean {
+  if (key === "default") return true;
+  const byId = new Map(all.map(each => [each.id, each]));
+  const seen = new Set<number>();
+  for (let current: Environment | undefined = environment; current && !seen.has(current.id);) {
+    if (current.builtinKey === key) return true;
+    seen.add(current.id);
+    const base: EnvironmentVersion["base"] = current.latest.base;
+    if (base?.builtinKey === key) return true;
+    current = base && byId.get(base.id);
+  }
+  return false;
+}

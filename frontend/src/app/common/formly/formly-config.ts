@@ -42,6 +42,7 @@ import { HuggingFaceComponent } from "../../workspace/component/hugging-face/hug
 import { HuggingFaceAudioUploadComponent } from "../../workspace/component/hugging-face-audio-upload/hugging-face-audio-upload.component";
 import { LoopVariableInputComponent } from "../../workspace/component/loop-variable-input/loop-variable-input.component";
 import { LOOP_VARIABLE_INPUT_TYPE } from "../../workspace/util/loop-variable-field.util";
+import { EnvironmentSelectorComponent } from "../../workspace/component/environment-selector/environment-selector.component";
 
 /**
  * Configuration for using Json Schema with Formly.
@@ -101,6 +102,8 @@ export const TEXERA_FORMLY_CONFIG = {
     { name: "ui-udf-parameters", component: UiUdfParametersComponent, wrappers: ["form-field"] },
     { name: "constrainedvalue", component: ConstrainedValueComponent, wrappers: ["form-field"] },
     { name: "resourcevalue", component: ResourceValueSelectorComponent },
+    // The environment an operator runs its Python in (UIWidget.UIWidgetEnvironment).
+    { name: "environment", component: EnvironmentSelectorComponent, wrappers: ["form-field"] },
     {
       name: "delimiter",
       component: DelimiterTypeComponent,

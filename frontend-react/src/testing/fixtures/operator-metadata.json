@@ -2180,6 +2180,18 @@
             },
             "description": "column to perform sorting on",
             "title": "Attributes"
+          },
+          "environment": {
+            "propertyOrder": 8,
+            "nullable": true,
+            "type": "integer",
+            "description": "The Python environment to run in. Without one, it runs in the one it needs, or in Default",
+            "title": "Environment",
+            "widget": {
+              "formlyConfig": {
+                "type": "environment"
+              }
+            }
           }
         },
         "required": ["attributes"],
@@ -2485,12 +2497,12 @@
             "blocking": true,
             "mode": {
               "value": 0,
+              "setSnapshot": true,
               "index": 0,
               "name": "SET_SNAPSHOT",
-              "setSnapshot": true,
-              "singleSnapshot": false,
+              "setDelta": false,
               "unrecognized": false,
-              "setDelta": false
+              "singleSnapshot": false
             },
             "reuseStorage": false
           }
@@ -3274,7 +3286,7 @@
           "code": {
             "propertyOrder": 4,
             "type": "string",
-            "default": "# Choose from the following templates:\n# \n# Define UiParameter inside open() of ProcessTupleOperator, ProcessBatchOperator, or ProcessTableOperator.\n# Example: self.count = self.UiParameter(\"count\", AttributeType.INT).value\n# Add value=Resource.MODEL or Resource.DATASET to pick a version; the value is its mount directory.\n# See the Python UDF operator documentation for supported types and behavior.\n# \n# from pytexera import *\n# \n# class ProcessTupleOperator(UDFOperatorV2):\n#     \n#     @overrides\n#     def process_tuple(self, tuple_: Tuple, port: int) -> Iterator[Optional[TupleLike]]:\n#         yield tuple_\n# \n# class ProcessBatchOperator(UDFBatchOperator):\n#     BATCH_SIZE = 10 # must be a positive integer\n# \n#     @overrides\n#     def process_batch(self, batch: Batch, port: int) -> Iterator[Optional[BatchLike]]:\n#         yield batch\n# \n# class ProcessTableOperator(UDFTableOperator):\n# \n#     @overrides\n#     def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n#         yield table\n",
+            "default": "# Keep exactly ONE class below: uncomment it and delete the others.\n# Its method must match its base class:\n#   UDFOperatorV2 -> process_tuple, UDFBatchOperator -> process_batch,\n#   UDFTableOperator -> process_table\n# Always `yield` results (never `return` a value). Put setup code in open();\n# if you override __init__, call super().__init__() first.\n# \n# Define UiParameter inside open() of ProcessTupleOperator, ProcessBatchOperator, or ProcessTableOperator.\n# Example: self.count = self.UiParameter(\"count\", AttributeType.INT).value\n# Add value=Resource.MODEL or Resource.DATASET to pick a version; the value is its mount directory.\n# See the Python UDF operator documentation for supported types and behavior.\n\nfrom pytexera import *\n\n# class ProcessTupleOperator(UDFOperatorV2):\n#     \n#     @overrides\n#     def process_tuple(self, tuple_: Tuple, port: int) -> Iterator[Optional[TupleLike]]:\n#         yield tuple_\n# \n# class ProcessBatchOperator(UDFBatchOperator):\n#     BATCH_SIZE = 10 # must be a positive integer\n# \n#     @overrides\n#     def process_batch(self, batch: Batch, port: int) -> Iterator[Optional[BatchLike]]:\n#         yield batch\n# \n# class ProcessTableOperator(UDFTableOperator):\n# \n#     @overrides\n#     def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n#         yield table\n",
             "description": "Input your code here",
             "title": "Python script"
           },
@@ -3292,22 +3304,8 @@
             "description": "Keep the original input columns?",
             "title": "Retain input columns"
           },
-          "defaultEnv": {
-            "propertyOrder": 7,
-            "type": "boolean",
-            "default": true,
-            "description": "Use Default Python Environment",
-            "title": "Default Python Environment"
-          },
-          "envName": {
-            "propertyOrder": 8,
-            "nullable": true,
-            "type": "string",
-            "description": "Python Environment you would like this UDF to be executed within",
-            "title": "Virtual Environment"
-          },
           "outputColumns": {
-            "propertyOrder": 9,
+            "propertyOrder": 7,
             "nullable": true,
             "type": "array",
             "items": {
@@ -3317,17 +3315,29 @@
             "title": "Extra output column(s)"
           },
           "uiParameters": {
-            "propertyOrder": 10,
+            "propertyOrder": 8,
             "nullable": true,
             "type": "array",
             "items": {
               "$ref": "#/definitions/UiUDFParameter"
             },
-            "description": "Parameters inferred from active self.UiParameter(...) calls in the Python script",
+            "description": "Parameters inferred from active UiParameter declarations in the UDF script",
             "title": "Parameters"
+          },
+          "environment": {
+            "propertyOrder": 12,
+            "nullable": true,
+            "type": "integer",
+            "description": "The Python environment to run in. Without one, it runs in the one it needs, or in Default",
+            "title": "Environment",
+            "widget": {
+              "formlyConfig": {
+                "type": "environment"
+              }
+            }
           }
         },
-        "required": ["code", "workers", "retainInputColumns", "defaultEnv"],
+        "required": ["code", "workers", "retainInputColumns"],
         "options": {
           "multiple_editor_select_via_property": {
             "property": "operatorType",
@@ -3653,12 +3663,12 @@
             "blocking": false,
             "mode": {
               "value": 0,
+              "setSnapshot": true,
               "index": 0,
               "name": "SET_SNAPSHOT",
-              "setSnapshot": true,
-              "singleSnapshot": false,
+              "setDelta": false,
               "unrecognized": false,
-              "setDelta": false
+              "singleSnapshot": false
             },
             "reuseStorage": false
           }
@@ -3728,13 +3738,25 @@
             "autofillAttributeOnPort": 0
           },
           "value": {
-            "propertyOrder": 10,
+            "propertyOrder": 11,
             "type": "string",
             "minLength": 1,
             "description": "The value associated with each category",
             "title": "Value Column",
             "autofill": "attributeName",
             "autofillAttributeOnPort": 0
+          },
+          "environment": {
+            "propertyOrder": 12,
+            "nullable": true,
+            "type": "integer",
+            "description": "The Python environment to run in. Without one, it runs in the one it needs, or in Default",
+            "title": "Environment",
+            "widget": {
+              "formlyConfig": {
+                "type": "environment"
+              }
+            }
           }
         },
         "required": ["fields", "horizontalOrientation", "value"],
@@ -4018,12 +4040,12 @@
             "blocking": false,
             "mode": {
               "value": 2,
+              "singleSnapshot": true,
               "index": 2,
               "name": "SINGLE_SNAPSHOT",
-              "singleSnapshot": true,
               "setSnapshot": false,
-              "unrecognized": false,
-              "setDelta": false
+              "setDelta": false,
+              "unrecognized": false
             },
             "reuseStorage": false
           }
@@ -4031,7 +4053,8 @@
         "dynamicInputPorts": false,
         "dynamicOutputPorts": false,
         "supportReconfiguration": false,
-        "allowPortCustomization": false
+        "allowPortCustomization": false,
+        "requiredEnvironment": "plotting"
       },
       "operatorVersion": "N/A"
     },

@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.sklearn.testing
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{JsonProperty, JsonPropertyDescription}
 import com.kjetland.jackson.jsonSchema.annotations.JsonSchemaTitle
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
@@ -40,6 +41,10 @@ class SklearnTestingOpDesc
     extends PythonOperatorDescriptor
     with StandaloneCodeGenerator
     with SklearnFittableColumns {
+
+  // It scores with scikit-learn's metrics.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.ScikitLearn)
+
   @JsonProperty(required = true, defaultValue = "false")
   @JsonSchemaTitle("Regression")
   @JsonPropertyDescription(

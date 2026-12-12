@@ -79,40 +79,21 @@ RUN sbt clean WorkflowExecutionService/dist
 # Unzip the texera binary
 RUN unzip amber/target/universal/amber-*.zip -d amber/target/
 
-# Merge per-aspect LICENSE-binary files (java jars + python packages) into
-# a single LICENSE-binary-combined keyed by license group, for the runtime
-# image. Per-license-group merge keeps Scala/Java jars and Python packages
-# inside the same Apache-2.0 / MIT / BSD / ... section instead of stacking
-# the inputs end-to-end.
+# The runtime image's LICENSE-binary, keyed by license group: its jars' only,
+# as it holds no Python packages (the builds of environments bring them, each
+# with its own license files).
 RUN python3 bin/licensing/concat_license_binary.py amber/LICENSE-binary-combined \
-        amber/LICENSE-binary-java \
-        amber/LICENSE-binary-python
+        amber/LICENSE-binary-java
 
-# Ubuntu 24.04 rather than the 22.04 of the other images: Python workers run
-# this image's python3, and 24.04's is 3.12, a version pyamber's CI tests.
+# No Python and no Python packages: the builds of the environments its runs use bring them, fetched
+# from the object store to /var/lib/texera/environments (environments.conf), each at the path it was
+# built at. Ubuntu 24.04, as a build's Python is its own and needs only the C library.
 FROM docker.io/library/eclipse-temurin:17-jre-noble@sha256:42ffa997e9aa15aa80d1a1046a30f581ea4ad080180cf1aaefa2c0c78e8d18d2 AS runtime
 
 WORKDIR /texera/amber
 
-COPY --from=build /texera/amber/requirements.txt /tmp/requirements.txt
-COPY --from=build /texera/amber/operator-requirements.txt /tmp/operator-requirements.txt
-
-# Install Python runtime dependencies
-ARG PACKAGE_SNAPSHOT
-RUN --mount=type=bind,source=bin/dockerfiles/snapshot,target=/snapshot \
-    bash /snapshot/install.sh apt python3-pip python3-dev python3-venv libpq-dev
-
-# Install Python packages into a venv, as 24.04's python3 is externally managed
-# (PEP 668). Its bin/ leads PATH, so the venv's is the `python3` that runs
-# Python workers and creates PVEs when python.path in udf.conf (UDF_PYTHON_PATH)
-# is unset. It is created in this layer so the pip upgrade removes the pip it
-# is seeded with, whose .pyc files are not byte-compiled reproducibly.
-ENV PATH=/opt/venv/bin:$PATH
-RUN --mount=type=bind,source=bin/dockerfiles/snapshot,target=/snapshot \
-    /usr/bin/python3 -m venv /opt/venv \
- && bash /snapshot/install.sh pip --upgrade setuptools wheel \
- && bash /snapshot/install.sh pip-requirements /tmp/requirements.txt \
- && bash /snapshot/install.sh pip-requirements /tmp/operator-requirements.txt
+# Its Python workers run in builds, never in a Python of the image's.
+ENV TEXERA_ENVIRONMENTS_UNIT_PYTHON=builds
 
 # Copy the built texera binary from the build phase
 COPY --from=build /texera/amber/target/amber-* /texera/amber/
@@ -133,7 +114,8 @@ COPY --from=build /texera/DISCLAIMER /texera/
 ARG SOURCE_DATE_EPOCH
 RUN groupadd --system --gid 1001 texera \
  && useradd --system --uid 1001 --gid texera --home-dir /texera --no-create-home texera \
- && chown -R texera:texera /texera
+ && mkdir -p /var/lib/texera/environments \
+ && chown -R texera:texera /texera /var/lib/texera
 USER texera
 
 CMD ["bin/computing-unit-worker"]

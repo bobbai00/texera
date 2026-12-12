@@ -196,9 +196,29 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     outputs = Seq(OutputPort(PortIdentity(0), "rows") -> everyType)
   )
 
-  // What the plan's user keeps under a name of more than ASCII: only its lines are pip's to read.
-  private val fullEnvironment =
-    PythonEnvironment("ml ünï", Seq("numpy>=2.1.0", "tabulate==0.9.0", "typing-extensions"))
+  // The digest of a made build's archive.
+  private val madeDigest = "0123456789abcdef" * 4
+
+  // A version of an environment the plan's user calls by a name of more than ASCII, based on one
+  // that comes with Texera: its own build, being made when the plan was compiled, and Default's,
+  // made. The operator asked for the user's environment, and needs the built-in one.
+  private val fullEnvironment = PythonEnvironmentRef.Bound(
+    BoundEnvironment(
+      "nlp ünï",
+      rid = 12,
+      version = 3,
+      Seq(
+        EnvironmentBuild("e" * 64, None, None),
+        EnvironmentBuild("d" * 64, Some(madeDigest), Some(61234567L))
+      )
+    ),
+    PythonEnvironmentRef.Requested(picked = Some(12), required = Some("hugging-face"))
+  )
+
+  // Default's newest version, which an operator that asks for nothing runs in.
+  private val defaultEnvironment = PythonEnvironmentRef.Bound(
+    BoundEnvironment("Default", 1, 1, Seq(EnvironmentBuild("d" * 64, Some(madeDigest), Some(1L))))
+  )
 
   private val udf = withPorts(
     operator("udf", executor = OpExecWithCode("print('héllo')\nyield {'k': 1}\n", "python")).copy(
@@ -208,7 +228,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
         PartitionRule.Fixed(new RangePartition(List("k", "Value"), Long.MinValue, Long.MaxValue)),
       isOneToManyOp = true,
       suggestedWorkerNum = Some(3),
-      pythonEnvironment = PythonEnvironmentRef.Resolved(fullEnvironment),
+      pythonEnvironment = fullEnvironment,
       repositoryMounts = Some(RepositoryMounts(Set("dataset-1:d4t4", "model-1:m0d3l")))
     ),
     inputs = Seq(
@@ -505,23 +525,22 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       OpExecWithCode("", "")
     ).foreach { executor =>
       withClue(s"$executor: ") {
-        assertRoundTrips(contextOf(), planOf(Seq(operator("op", executor = executor)), Nil))
+        // An operator that runs Python or R is saved with the environment it runs in.
+        val op = operator("op", executor = executor)
+        val runnable = if (op.isPythonBased) op.withPythonEnvironment(defaultEnvironment) else op
+        assertRoundTrips(contextOf(), planOf(Seq(runnable), Nil))
       }
     }
   }
 
-  it should "save and read back a worker count, a Python environment and mounts, or none of them" in {
+  it should "save and read back a worker count, an environment version and mounts, or none of them" in {
     Seq(
       operator("op"),
       // proto3 would leave a 0 out; an optional field keeps it apart from "no worker count"
       operator("op").withSuggestedWorkerNum(0),
-      operator("op")
-        .withSuggestedWorkerNum(16)
-        .withPythonEnvironment(PythonEnvironmentRef.Resolved(fullEnvironment)),
-      // an environment that installs nothing is still one, apart from the engine's own
-      operator("op").withPythonEnvironment(
-        PythonEnvironmentRef.Resolved(PythonEnvironment("bare", Seq.empty))
-      ),
+      operator("op").withSuggestedWorkerNum(16).withPythonEnvironment(fullEnvironment),
+      // a version that asked for nothing, with one build, made
+      operator("op").withPythonEnvironment(defaultEnvironment),
       operator("op").copy(repositoryMounts = Some(RepositoryMounts(Set("r:c"))))
     ).foreach { op =>
       withClue(s"$op: ") {
@@ -550,21 +569,32 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     }
   }
 
-  it should "read an operator's Python environment back as it was saved, or the engine's own" in {
+  it should "read an operator's environment version back as it was saved, and none for one that runs no Python" in {
     val read = PhysicalPlanCodec.decode(save(fullContext, fullPlan)).plan
-    assert(
-      read.getOperator(udf.id).pythonEnvironment == PythonEnvironmentRef.Resolved(fullEnvironment)
-    )
-    assert(read.getOperator(scan.id).pythonEnvironment == PythonEnvironmentRef.EngineDefault)
-    // Saved as its name and its lines: a unit derives the digest it installs them under.
+    assert(read.getOperator(udf.id).pythonEnvironment == fullEnvironment)
+    assert(read.getOperator(scan.id).pythonEnvironment == PythonEnvironmentRef.Default)
+    // Saved as the version, its builds from its own down, and what the operator asked for.
     val stored = save(fullContext, fullPlan).operators.find(_.id.contains(udf.id)).get
     assert(
       stored.pythonEnvironment.contains(
         StoredPythonEnvironment(
-          "ml ünï",
-          Seq("numpy>=2.1.0", "tabulate==0.9.0", "typing-extensions")
+          "nlp ünï",
+          12,
+          3,
+          Seq(
+            StoredEnvironmentBuild("e" * 64),
+            StoredEnvironmentBuild("d" * 64, Some(madeDigest), Some(61234567L))
+          ),
+          Some(StoredEnvironmentRequest(Some(12), Some("hugging-face")))
         )
       )
+    )
+    assert(
+      save(fullContext, fullPlan).operators
+        .find(_.id.contains(scan.id))
+        .get
+        .pythonEnvironment
+        .isEmpty
     )
   }
 
@@ -1010,8 +1040,18 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   }
 
   it should "save every field of what a run needs besides its plan, and of a change to an operator" in {
-    val update = OperatorUpdate(executionId, udf.id, udf.opExecInitInfo, None, Some("ml"))
+    val update = OperatorUpdate(
+      executionId,
+      udf.id,
+      udf.opExecInitInfo,
+      None,
+      PythonEnvironmentRef.Requested(picked = Some(12))
+    )
     Seq[(String, Product, Set[String])](
+      ("Bound", fullEnvironment, Set("environment", "requested")),
+      ("BoundEnvironment", fullEnvironment.environment, Set("name", "rid", "version", "builds")),
+      ("EnvironmentBuild", fullEnvironment.environment.top, Set("key", "sha256", "bytes")),
+      ("Requested", fullEnvironment.requested, Set("picked", "required")),
       ("ExecutionPlan", fullExecutionPlan, Set("context", "plan", "replay", "replayLog")),
       ("ReplaySource", fullReplay, Set("sourceExecutionId", "logLocation", "interaction")),
       (
@@ -1100,9 +1140,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       partitionRequirement = List(Some(HashPartition(List("id"))), None),
       outputPartitionRule = PartitionRule.Fixed(UnknownPartition()),
       suggestedWorkerNum = Some(2),
-      pythonEnvironment = PythonEnvironmentRef.Resolved(
-        PythonEnvironment("ml", Seq("numpy>=2.1.0", "tabulate==0.9.0"))
-      ),
+      pythonEnvironment = fullEnvironment,
       repositoryMounts = Some(RepositoryMounts(Set("dataset-1:d4t4", "model-2:m0d3l")))
     ),
     inputs = Seq(
@@ -1174,8 +1212,14 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     replayLog = Some(new URI("file:///var/texera/logs/7/42/"))
   )
 
+  // In Default's version 1, whose one build was being made: the fewest fields an environment has.
   private val goldenSource = withPorts(
-    operator("source", executor = OpExecWithCode("yield {'id': 1}", "python")),
+    operator("source", executor = OpExecWithCode("yield {'id': 1}", "python"))
+      .withPythonEnvironment(
+        PythonEnvironmentRef.Bound(
+          BoundEnvironment("Default", 1, 1, Seq(EnvironmentBuild("d" * 64, None, None)))
+        )
+      ),
     outputs = Seq(OutputPort(PortIdentity(0)) -> goldenIds)
   )
   private val goldenMaterializedContext = contextOf(
@@ -1187,14 +1231,14 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   private val goldenPlans: Seq[(String, ExecutionPlan)] = Seq(
-    "physical-plan-v2.json" -> goldenExecutionPlan,
-    "physical-plan-v2-materialized.json" ->
+    "physical-plan-v3.json" -> goldenExecutionPlan,
+    "physical-plan-v3-materialized.json" ->
       ExecutionPlan(goldenMaterializedContext, planOf(Seq(goldenSource), Nil))
   )
 
   // The first plan as the compile that made it hands it on, before its files are linked: its
   // scan's file where it is kept, and none of what the service that creates the execution adds.
-  private val goldenUnlinkedFile = "physical-plan-v2-unlinked.json"
+  private val goldenUnlinkedFile = "physical-plan-v3-unlinked.json"
   private val goldenUnlinkedPlan = ExecutionPlan(
     contextOf(goldenContext.workflowSettings, goldenContext.warehouse),
     PhysicalPlan(
@@ -1208,7 +1252,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   // The UDF's code changed while the run is paused; it reads the same datasets and models.
-  private val goldenUpdateFile = "operator-update-v2.json"
+  private val goldenUpdateFile = "operator-update-v3.json"
   private val goldenChangedUdf =
     goldenUdf.copy(opExecInitInfo = OpExecWithCode("yield tuple_  # changed", "python"))
   private val goldenUpdate = OperatorUpdate(
@@ -1216,7 +1260,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     goldenUdf.id,
     goldenChangedUdf.opExecInitInfo,
     goldenUdf.repositoryMounts,
-    Some("ml")
+    PythonEnvironmentRef.Requested(picked = Some(12), required = Some("hugging-face"))
   )
 
   /** The golden file's text, with no newline at its end; empty if there is no such file. */
@@ -1351,16 +1395,18 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )("udf-main", "never resolved")
   }
 
-  it should "refuse to save an operator that names a Python environment no plan resolved" in {
-    assertRefused(
-      save(
-        fullContext,
-        fullPlanWithUdf(_.withPythonEnvironment(PythonEnvironmentRef.Named("ml")))
-      )
-    )(
-      "Operator udf-main names the Python environment 'ml', which was never resolved: only a " +
-        "plan made to run can be saved."
-    )
+  it should "refuse to save an operator that runs Python but was never bound to an environment version" in {
+    Seq(
+      PythonEnvironmentRef.Default,
+      PythonEnvironmentRef.Requested(picked = Some(12), required = Some("hugging-face"))
+    ).foreach { requested =>
+      withClue(s"$requested: ") {
+        assertRefused(save(fullContext, fullPlanWithUdf(_.withPythonEnvironment(requested))))(
+          "Operator udf-main runs Python, but was never bound to an environment version: only " +
+            "a plan made to run can be saved."
+        )
+      }
+    }
   }
 
   it should "refuse to save an operator of another workflow or execution" in {
@@ -2021,48 +2067,45 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     assert(none.plan.getOperator(udf.id).repositoryMounts.isEmpty)
   }
 
-  it should "refuse a Python environment pip may not read" in {
+  it should "refuse an environment version a unit could not fetch or run" in {
     def environment(f: StoredPythonEnvironment => StoredPythonEnvironment): StoredPhysicalPlan =
       withStoredOp(udf.id)(op => op.withPythonEnvironment(f(op.getPythonEnvironment)))
-    // What a line may not be, each an option, a URL or more than one bound to pip.
-    Seq(
-      "--index-url=https://example.com/simple",
-      "-r /etc/passwd",
-      "pkg @ https://example.com/pkg.whl",
-      "pkg[extra]",
-      "pkg>=1,<2",
-      ""
-    ).foreach { line =>
-      withClue(s"[$line]: ") {
-        assertUnreadable(environment(_.withRequirements(Seq(line))))(
-          "Operator udf-main cannot run in the environment it names: Python environment " +
-            "'ml ünï' cannot be installed: "
+    val cannotRun = "Operator udf-main cannot run in the environment it names: "
+    // A key names a directory on the unit, and a digest what its archive must be.
+    Seq("../" + "e" * 61, "E" * 64, "e" * 63, "").foreach { key =>
+      withClue(s"[$key]: ") {
+        assertUnreadable(environment(_.withBuilds(Seq(StoredEnvironmentBuild(key)))))(
+          cannotRun + s"The key of a build is 64 lowercase hex digits, not '$key'."
         )
       }
     }
-    assertUnreadable(environment(_.withRequirements(Seq("Tabulate==0.9.0"))))(
-      "udf-main cannot run in the environment it names",
-      "is not in canonical form; expected \"tabulate==0.9.0\""
+    assertUnreadable(
+      environment(_.withBuilds(Seq(StoredEnvironmentBuild("e" * 64, Some("e" * 63), Some(1L)))))
+    )(cannotRun, "SHA-256 of build")
+    assertUnreadable(
+      environment(_.withBuilds(Seq(StoredEnvironmentBuild("e" * 64, Some(madeDigest), None))))
+    )(cannotRun, "or neither")
+    assertUnreadable(environment(_.withBuilds(Nil)))(cannotRun, "is bound to no build")
+    assertUnreadable(environment(_.withName(" ")))(cannotRun + "A bound environment needs a name.")
+    assertUnreadable(environment(_.withRid(0)))(cannotRun, "has no id 0")
+    assertUnreadable(environment(_.withVersion(0)))(cannotRun, "has no version 0")
+    assertUnreadable(
+      environment(_.withRequested(StoredEnvironmentRequest(required = Some("Hugging Face"))))
+    )(
+      "Operator udf-main asks for an environment in a way it cannot: 'Hugging Face' is not the " +
+        "key of an environment that comes with Texera."
     )
-    assertUnreadable(environment(_.withRequirements(Seq("tabulate==0.9.0", "numpy>=2.1.0"))))(
-      "udf-main cannot run in the environment it names",
-      "are not sorted, each once: tabulate==0.9.0, numpy>=2.1.0"
+    // A worker runs Python in its operator's environment version or not at all.
+    assertUnreadable(withStoredOp(udf.id)(_.clearPythonEnvironment))(
+      "Operator udf-main runs Python, but names no environment version to run it in."
     )
-    assertUnreadable(environment(_.withRequirements(Seq("numpy>=2.1.0", "numpy>=2.1.0"))))(
-      "are not sorted, each once: numpy>=2.1.0, numpy>=2.1.0"
-    )
-    assertUnreadable(environment(_.withName(" ")))(
-      "udf-main cannot run in the environment it names: A Python environment needs a name."
-    )
-    // The digest a unit installs an environment under is the one its lines have.
+    // What it asked for is kept, and nothing when it asked for nothing.
     val read = PhysicalPlanCodec
-      .decode(environment(_.withRequirements(Seq("tabulate==0.9.0"))))
+      .decode(environment(_.clearRequested))
       .plan
       .getOperator(udf.id)
       .pythonEnvironment
-    assert(
-      read == PythonEnvironmentRef.Resolved(PythonEnvironment("ml ünï", Seq("tabulate==0.9.0")))
-    )
+    assert(read == fullEnvironment.copy(requested = PythonEnvironmentRef.Default))
   }
 
   it should "refuse a replay of no execution, from a log at no absolute URI, or up to no interaction" in {
@@ -2229,7 +2272,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   it should "write each field but one at its default" in {
     val written = compact(parse(validJson))
     Seq(
-      "\"formatVersion\":2",
+      "\"formatVersion\":3",
       // port 0 of an operator is the default of a port's id, and is left out
       "{\"fromOpId\":{\"logicalOpId\":{\"id\":\"scan\"},\"layerName\":\"main\"}," +
         "\"toOpId\":{\"logicalOpId\":{\"id\":\"udf\"},\"layerName\":\"main\"}}",
@@ -2242,8 +2285,9 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       "\"warehouse\":\"lake-wh\"",
       "\"suggestedWorkerNum\":3",
       "\"repositoryMounts\":[\"dataset-1:d4t4\",\"model-1:m0d3l\"]",
-      "\"pythonEnvironment\":{\"name\":\"ml ünï\",\"requirements\":[\"numpy>=2.1.0\"," +
-        "\"tabulate==0.9.0\",\"typing-extensions\"]}",
+      "\"pythonEnvironment\":{\"name\":\"nlp ünï\",\"rid\":12,\"version\":3,\"builds\":[{\"key\":\"" +
+        "e" * 64 + "\"},{\"key\":\"" + "d" * 64 + "\",\"sha256\":\"" + madeDigest +
+        "\",\"bytes\":\"61234567\"}],\"requested\":{\"picked\":12,\"required\":\"hugging-face\"}}",
       "\"replay\":{\"sourceExecutionId\":\"40\",\"logLocation\":\"file:///var/texera/logs/7/40/\"," +
         "\"interaction\":\"interaction-3\"}",
       "\"replayLogLocation\":\"hdfs://namenode:8020/texera/logs/7/42/\"",
@@ -2261,7 +2305,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       save(contextOf(), planOf(Seq(operator("op")), Nil))
     )
     assert(
-      compact(parse(noneOfThem)) == "{\"formatVersion\":2,\"workflowId\":{\"id\":\"7\"}," +
+      compact(parse(noneOfThem)) == "{\"formatVersion\":3,\"workflowId\":{\"id\":\"7\"}," +
         "\"executionId\":{\"id\":\"42\"},\"settings\":{\"dataTransferBatchSize\":400," +
         "\"executionMode\":\"PIPELINED\"},\"operators\":[{\"id\":{\"logicalOpId\":{\"id\":\"op\"}," +
         "\"layerName\":\"main\"},\"opExecInitInfo\":{\"opExecWithClassName\":{\"className\":" +
@@ -2300,8 +2344,8 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       case ("isLoopStart", flag) => Some("isLoopStarts" -> flag)
     }))("isLoopStarts")
     assertRefused(PhysicalPlanCodec.fromJson(editedJson(validJson) {
-      case ("requirements", lines) => Some("packages" -> lines)
-    }))("packages")
+      case ("sha256", digest) => Some("sha512" -> digest)
+    }))("sha512")
     assertRefused(PhysicalPlanCodec.fromJson(editedJson(validJson) {
       case ("toPortId", port) => Some("toPort" -> port)
     }))("toPort")
@@ -2331,34 +2375,41 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     assert(repeated != validJson)
     assertRefused(PhysicalPlanCodec.fromJson(repeated))("not JSON", "Duplicate field 'isLoopStart'")
     // the version too, which is read before anything else
-    assertRefused(PhysicalPlanCodec.fromJson("{\"formatVersion\": 2, " + validJson.drop(1)))(
+    assertRefused(PhysicalPlanCodec.fromJson("{\"formatVersion\": 3, " + validJson.drop(1)))(
       "Duplicate field 'formatVersion'"
     )
   }
 
   it should "refuse JSON in another format version before looking at its fields" in {
     val laterVersion = editedJson(validJson) {
-      case ("formatVersion", _)  => Some("formatVersion" -> JInt(3))
-      case ("isLoopStart", flag) => Some("aFieldOfVersion3" -> flag)
+      case ("formatVersion", _)  => Some("formatVersion" -> JInt(4))
+      case ("isLoopStart", flag) => Some("aFieldOfVersion4" -> flag)
     }
     assert(
       refusal(PhysicalPlanCodec.fromJson(laterVersion)) ==
-        "The plan is in format version 3, but this reader reads version 2."
+        "The plan is in format version 4, but this reader reads version 3."
     )
-    // The version before, which had no saved results, among them.
-    Seq(JInt(0) -> "0", JInt(1) -> "1", JString("2") -> "\"2\"", JDouble(2.0) -> "2.0").foreach {
+    // The versions before: one with no saved results, and one whose environments were package
+    // lists a unit installed.
+    Seq(
+      JInt(0) -> "0",
+      JInt(1) -> "1",
+      JInt(2) -> "2",
+      JString("3") -> "\"3\"",
+      JDouble(3.0) -> "3.0"
+    ).foreach {
       case (version, written) =>
         val json = editedJson(validJson) {
           case ("formatVersion", _) => Some("formatVersion" -> version)
         }
         assertRefused(PhysicalPlanCodec.fromJson(json))(
-          s"The plan is in format version $written, but this reader reads version 2."
+          s"The plan is in format version $written, but this reader reads version 3."
         )
     }
     val noVersion = editedJson(validJson) { case ("formatVersion", _) => None }
     assert(
       refusal(PhysicalPlanCodec.fromJson(noVersion)) ==
-        "The plan names no format version; this reader reads version 2."
+        "The plan names no format version; this reader reads version 3."
     )
   }
 
@@ -2441,7 +2492,10 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       op.id,
       op.opExecInitInfo,
       op.repositoryMounts,
-      op.pythonEnvironment.environmentName
+      op.pythonEnvironment match {
+        case PythonEnvironmentRef.Bound(_, requested)  => requested
+        case requested: PythonEnvironmentRef.Requested => requested
+      }
     )
     assert(PhysicalPlanCodec.decodeUpdate(stored) == expected)
     assert(PhysicalPlanCodec.decodeUpdate(PhysicalPlanCodec.updateFromJson(json)) == expected)
@@ -2456,9 +2510,11 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
         opExecInitInfo = OpExecWithClassName("org.example.FilterOpExec", """{"value":"é"}"""),
         repositoryMounts = None
       ),
-      // A change saves the environment the operator as changed asks for, by name.
-      "an operator that asks for its environment by name" ->
-        changedUdf.withPythonEnvironment(PythonEnvironmentRef.Named("ml ünï")),
+      // A change saves the environment the operator as changed asks for, not one it is bound to.
+      "an operator that asks for an environment it picked" ->
+        changedUdf.withPythonEnvironment(PythonEnvironmentRef.Requested(picked = Some(12))),
+      "an operator that asks for nothing" ->
+        changedUdf.withPythonEnvironment(PythonEnvironmentRef.Default),
       "an executor with empty strings" -> udf.copy(opExecInitInfo = OpExecWithCode("", "")),
       "an operator of an internal layer" -> localAgg
     ).foreach {
@@ -2482,8 +2538,9 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
           "executionId",
           "opId",
           "opExecInitInfo",
-          "repositoryMounts"
-        ) ++ changedUdf.pythonEnvironment.environmentName.map(_ => "pythonEnvironment")
+          "repositoryMounts",
+          "pythonEnvironment"
+        )
     )
     assert(fields("formatVersion") == JInt(PhysicalPlanCodec.FormatVersion))
     assert(compact(fields("opId")) == """{"logicalOpId":{"id":"udf"},"layerName":"main"}""")
@@ -2494,11 +2551,13 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     // mounts that are none are left out
     val noMounts = assertUpdateRoundTrips(changedUdf.copy(repositoryMounts = None))
     assert(!noMounts.contains("\"repositoryMounts\""))
-    // the environment it asks for, by name only, and nothing when it asks for the engine's own
-    val named = assertUpdateRoundTrips(
-      changedUdf.withPythonEnvironment(PythonEnvironmentRef.Named("ml"))
-    )
-    assert(named.contains("\"pythonEnvironment\": \"ml\""))
+    // what it asks for, never the version it is bound to, and nothing when it asks for nothing
+    val asked = assertUpdateRoundTrips(changedUdf)
+    assert(asked.contains("\"picked\": 12") && asked.contains("\"required\": \"hugging-face\""))
+    assert(!asked.contains("\"builds\"") && !asked.contains("\"rid\""))
+    val nothing =
+      assertUpdateRoundTrips(changedUdf.withPythonEnvironment(PythonEnvironmentRef.Default))
+    assert(!nothing.contains("\"pythonEnvironment\""))
   }
 
   it should "refuse to save a change to an operator that holds a resource binding, has no executor or belongs to another execution" in {
@@ -2565,16 +2624,16 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )("The operator update names no operator.")
     // another version, or none, before anything else
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JInt(3))
-      case ("opId", id)         => Some("aFieldOfVersion3" -> id)
-    })("The operator update is in format version 3, but this reader reads version 2.")
+      case ("formatVersion", _) => Some("formatVersion" -> JInt(4))
+      case ("opId", id)         => Some("aFieldOfVersion4" -> id)
+    })("The operator update is in format version 4, but this reader reads version 3.")
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JString("2"))
+      case ("formatVersion", _) => Some("formatVersion" -> JString("3"))
     })(
-      "The operator update is in format version \"2\", but this reader reads version 2."
+      "The operator update is in format version \"3\", but this reader reads version 3."
     )
     refused(editedJson(json) { case ("formatVersion", _) => None })(
-      "The operator update names no format version; this reader reads version 2."
+      "The operator update names no format version; this reader reads version 3."
     )
     // not one JSON object
     refused(json.take(json.length / 2))("The operator update is not JSON")

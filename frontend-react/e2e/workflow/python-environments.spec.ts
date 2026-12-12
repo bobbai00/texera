@@ -1,0 +1,104 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import type { WorkflowEditor } from "../support/apps/workflow-editor.ts";
+import { expect, test } from "../support/fixtures.ts";
+
+// A UDF that adds the version of a package that Default does not bring.
+const tabulating = `from pytexera import *
+import tabulate
+
+class ProcessTupleOperator(UDFOperatorV2):
+    @overrides
+    def process_tuple(self, tuple_: Tuple, port: int) -> Iterator[Optional[TupleLike]]:
+        tuple_["tabulate"] = tabulate.__version__
+        yield tuple_
+`;
+
+// A UDF that adds how many letters each line has.
+const counting = `from pytexera import *
+
+class ProcessTupleOperator(UDFOperatorV2):
+    @overrides
+    def process_tuple(self, tuple_: Tuple, port: int) -> Iterator[Optional[TupleLike]]:
+        tuple_["letters"] = len(tuple_["line"])
+        yield tuple_
+`;
+
+/** Puts lines of text, then a Python UDF with `code` that adds `column` of `type`, on the canvas. */
+async function addUdf(editor: WorkflowEditor, lines: string, code: string, column: string, type: string) {
+  await editor.addOperator("Text Input");
+  await (await editor.select("Text Input")).getByLabel("Text *").fill(lines);
+  await editor.addOperator("Python UDF");
+  await editor.link("Text Input", "Python UDF");
+  const udf = await editor.select("Python UDF");
+  await editor.openCode("Python UDF");
+  await editor.replaceCode("Python UDF", code);
+  await editor.closeCode("Python UDF");
+  const columns = udf.getByRole("list", { name: "Extra output column(s)" });
+  await columns.locator("xpath=..").getByRole("button", { name: "Add" }).click();
+  await columns.getByLabel("Attribute Name *").fill(column);
+  await editor.choose(columns.getByRole("combobox", { name: "Attribute Type *" }), type);
+  return udf;
+}
+
+test.describe("Python environments", () => {
+  // The computing unit has no Python of its own: it fetches the builds of the environment each operator runs in, and
+  // the first run on a new stack waits for Default's build.
+  test.describe.configure({ timeout: 10 * 60_000 });
+
+  test("a Python UDF runs in the environment picked on its card, which brings the package it imports", async ({
+    editor,
+    backend,
+  }) => {
+    const environment = await backend.createBuiltEnvironment(backend.datasetName("tabulate"), ["tabulate==0.9.0"]);
+    const workflow = await backend.createWorkflow(backend.workflowName("environment"));
+    await editor.open(workflow);
+    const udf = await addUdf(editor, "ada", tabulating, "tabulate", "string");
+
+    // Without a pick it runs in Default, which has no tabulate.
+    const picker = udf.getByRole("combobox", { name: "Environment" });
+    await expect(picker).toHaveText("Default");
+    await editor.execute("Failed");
+
+    await editor.select("Python UDF");
+    await editor.choose(picker, environment.name);
+    await editor.keepResult("Python UDF");
+    await editor.execute();
+    await expect(editor.operator("Python UDF")).toContainText(/Completed1 → 1 row/);
+    await editor.openResult("Python UDF", "1 row");
+    await expect(editor.resultCell("0.9.0")).toBeVisible();
+  });
+
+  test("a bar chart runs in Plotting, the environment it needs", async ({ editor, backend }) => {
+    const workflow = await backend.createWorkflow(backend.workflowName("plotting"));
+    await editor.open(workflow);
+    await addUdf(editor, "ada\ngrace", counting, "letters", "integer");
+    await editor.addOperator("Bar Chart");
+    await editor.link("Python UDF", "Bar Chart");
+
+    const chart = await editor.select("Bar Chart");
+    await editor.choose(chart.getByRole("combobox", { name: "Value Column *" }), "letters");
+    await editor.choose(chart.getByRole("combobox", { name: "Fields *" }), "line");
+    await expect(chart.getByRole("combobox", { name: "Environment" })).toHaveText("Plotting, which it needs");
+
+    await editor.execute();
+    await expect(editor.operator("Bar Chart")).toContainText(/Completed2 → 1 row/);
+  });
+});

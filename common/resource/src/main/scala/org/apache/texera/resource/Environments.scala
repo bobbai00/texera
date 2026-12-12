@@ -316,6 +316,19 @@ object Environments {
       )
     )
 
+  /** Build `top` and the builds under it, one on another, down to a build of Default. */
+  def buildChain(ctx: DSLContext, top: EnvironmentBuildRecord): Seq[EnvironmentBuildRecord] =
+    Iterator
+      .iterate(Option(top))(
+        _.flatMap(build =>
+          Option(build.getBaseBid).map(bid => ctx.selectFrom(B).where(B.BID.eq(bid)).fetchOne())
+        )
+      )
+      .takeWhile(_.isDefined)
+      .take(MaxChainLength + 1)
+      .flatten
+      .toSeq
+
   /** Whether `build` is one this Texera runs: for its runtime and its processor. */
   def isCurrent(build: EnvironmentBuildRecord): Boolean =
     build.getRuntimeDigest == PythonRuntime.digest && build.getArch == PythonRuntime.arch

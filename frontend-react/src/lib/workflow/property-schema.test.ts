@@ -136,12 +136,12 @@ describe("what a schema says in Texera's own keywords", () => {
     expect(required({ aggFunction: "sum" })).toEqual(["aggFunction", "attribute", "result attribute"]);
   });
 
-  it("asks for a UDF's own Python environment only when it does not use the default one", () => {
+  it("has the environment a Python operator runs in picked, not its id typed, and lets it be left to the operator", () => {
     const udf = schemaOf("PythonUDFV2").jsonSchema;
-    const keys = (values: Record<string, unknown>) => visibleFields(udf, udf, values).map(field => field.key);
+    const environment = visibleFields(udf, udf, {}).find(field => field.key === "environment");
 
-    expect(keys({ defaultEnv: true })).not.toContain("envName");
-    expect(keys({ defaultEnv: false })).toContain("envName");
+    expect(environment && fieldKind(environment)).toBe("environment");
+    expect(environment?.required).toBe(false);
   });
 
   it("tells a delimiter from other text, and whether it is a character or an expression", () => {

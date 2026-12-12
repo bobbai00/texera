@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.sklearn
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{JsonProperty, JsonPropertyDescription}
 import com.kjetland.jackson.jsonSchema.annotations.JsonSchemaTitle
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
@@ -34,6 +35,9 @@ class SklearnLinearRegressionOpDesc
     extends PythonOperatorDescriptor
     with StandaloneCodeGenerator
     with SklearnFittableColumns {
+
+  // Its model is a scikit-learn one.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.ScikitLearn)
 
   @JsonSchemaTitle("Target Attribute")
   @JsonPropertyDescription("Attribute in your dataset corresponding to target.")

@@ -19,6 +19,8 @@
 
 package org.apache.texera.service.environment
 
+import org.apache.texera.amber.core.workflow.EnvironmentBuildManifest
+import org.apache.texera.amber.core.workflow.EnvironmentBuildManifest.{Failed, Made}
 import org.apache.texera.common.python.{BuiltinEnvironment, PythonRuntime}
 import org.apache.texera.dao.DatabaseFlatSpec
 import org.apache.texera.dao.jooq.generated.Tables.{ENVIRONMENT_BUILD, USER}
@@ -86,7 +88,28 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     override def write(buildKey: String): String = s"https://store/write/$buildKey"
   }
 
+  /**
+    * The bucket of builds, as the manager writes what came of each build in it: what is written,
+    * with what the build's row said when it was. It cannot be reached while `reachable` is not.
+    */
+  private class FakeManifests extends BuildManifests {
+    val written = mutable.LinkedHashMap.empty[String, EnvironmentBuildManifest]
+    val rowWhenWritten = mutable.Map.empty[String, EnvironmentBuildStatusEnum]
+    var reachable = true
+
+    override def write(buildKey: String, manifest: EnvironmentBuildManifest): Unit = {
+      if (!reachable) throw new IllegalStateException("Connection refused")
+      rowWhenWritten(buildKey) = getDSLContext
+        .selectFrom(ENVIRONMENT_BUILD)
+        .where(ENVIRONMENT_BUILD.BUILD_KEY.eq(buildKey))
+        .fetchOne()
+        .getStatus
+      written(buildKey) = manifest
+    }
+  }
+
   private var runner: FakeRunner = _
+  private var manifests: FakeManifests = _
   private var now: Instant = _
   private var builds: EnvironmentBuilds = _
   private var owner: Integer = _
@@ -95,6 +118,7 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     new EnvironmentBuilds(
       runner,
       Links,
+      manifests,
       EnvironmentBuilds.Settings(
         maxRunning = maxRunning,
         timeout = Duration.ofMinutes(30),
@@ -134,6 +158,7 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
       .foreach(_ => ())
     Environments.syncBuiltins(ctx, Seq(Default, Plotting, Torch))
     runner = new FakeRunner
+    manifests = new FakeManifests
     now = Instant.parse("2026-12-12T10:00:00Z")
     builds = buildsWith(maxRunning = 2)
   }
@@ -191,6 +216,17 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     default.getArchiveSha256 shouldBe "e" * 64
     default.getArchiveBytes shouldBe 1234L
     runner.released should contain((default.getBid.intValue, 1))
+    // What came of it is written beside its archive, for the units that wait for it, before
+    // its row says so.
+    manifests.written.toMap shouldBe Map(
+      default.getBuildKey -> Made(
+        "e" * 64,
+        1234L,
+        "3.12.11",
+        Seq("numpy==2.1.0", "pandas==2.2.3", "pytz==2025.2")
+      )
+    )
+    manifests.rowWhenWritten(default.getBuildKey) shouldBe BUILDING
     // Default's GPU build still runs, so one more starts: the oldest that waits on Default's CPU one.
     val next = runner.started.last
     Set(bidOf("plotting", CPU), bidOf("torch", CPU)) should contain(next.bid)
@@ -249,6 +285,44 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     buildOf("torch", GPU).getError shouldBe EnvironmentBuilds.StacksOnFailed
     buildOf("torch", CPU).getStatus shouldBe PENDING
     runner.released should contain((bidOf("default", GPU), 1))
+    // Units are told of the build that failed, which they stop at: one stacked on it they never
+    // reach is told of nothing.
+    manifests.written.toMap shouldBe Map(
+      buildOf("default", GPU).getBuildKey -> Failed("Installing Python failed:\nno network")
+    )
+    manifests.rowWhenWritten(buildOf("default", GPU).getBuildKey) shouldBe BUILDING
+  }
+
+  it should "leave a build being made while what came of it cannot be written, and record it once it can be" in {
+    builds.tick()
+    succeed("default", CPU, Runtime)
+    runner.states((bidOf("default", GPU), 1)) = RunState.Failed("no network")
+    manifests.reachable = false
+
+    builds.tick()
+
+    // A unit that waits for them would never hear of them: their rows wait too, and they stay
+    // where they ran.
+    for (hardware <- Seq(CPU, GPU)) {
+      buildOf("default", hardware).getStatus shouldBe BUILDING
+      buildOf("default", hardware).getFinishedAt shouldBe null
+    }
+    buildOf("default", CPU).getArchiveSha256 shouldBe null
+    runner.released shouldBe empty
+    manifests.written shouldBe empty
+    building shouldBe 2
+
+    manifests.reachable = true
+    builds.tick()
+
+    buildOf("default", CPU).getStatus shouldBe READY
+    buildOf("default", GPU).getStatus shouldBe FAILED
+    buildOf("default", GPU).getError shouldBe "no network"
+    manifests.written.toMap shouldBe Map(
+      buildOf("default", CPU).getBuildKey -> Made("e" * 64, 1234L, "3.12.11", Runtime),
+      buildOf("default", GPU).getBuildKey -> Failed("no network")
+    )
+    runner.released.toSet shouldBe Set((bidOf("default", CPU), 1), (bidOf("default", GPU), 1))
   }
 
   it should "start again a build its builder lost, after a grace, and give it up after its attempts" in {
@@ -269,6 +343,8 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     builds.tick()
     buildOf("default", CPU).getStatus shouldBe FAILED
     buildOf("default", CPU).getError shouldBe EnvironmentBuilds.lost(2)
+    manifests.written.get(buildOf("default", CPU).getBuildKey) shouldBe
+      Some(Failed(EnvironmentBuilds.lost(2)))
   }
 
   it should "stop and fail a build that takes longer than its timeout" in {
@@ -280,6 +356,8 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     buildOf("default", CPU).getStatus shouldBe FAILED
     buildOf("default", CPU).getError shouldBe EnvironmentBuilds.tookTooLong(Duration.ofMinutes(30))
     runner.released should contain((bidOf("default", CPU), 1))
+    manifests.written.get(buildOf("default", CPU).getBuildKey) shouldBe
+      Some(Failed(EnvironmentBuilds.tookTooLong(Duration.ofMinutes(30))))
   }
 
   it should "put back what it could not start, try no more, and start nothing for a while after" in {
@@ -334,6 +412,7 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     val asking = new EnvironmentBuilds(
       silent,
       Links,
+      manifests,
       EnvironmentBuilds.Settings(
         maxRunning = 2,
         timeout = Duration.ofMinutes(30),

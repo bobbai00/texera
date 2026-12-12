@@ -22,7 +22,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { schemaOf } from "@/testing/workflow";
-import { PropertyForm, type PropertyFormProps } from "./property-form";
+import { type EnvironmentControl, PropertyForm, type PropertyFormProps } from "./property-form";
 
 const penguinColumns = [
   { attributeName: "species", attributeType: "string" },
@@ -223,5 +223,41 @@ describe("PropertyForm", () => {
 
     renderForm("CSVFileScan", { fileName: picked });
     expect(screen.getByRole("textbox", { name: "File *" })).toHaveValue(picked);
+  });
+
+  it("has the environment a Python operator runs in picked with the control it is given, told what the operator needs", async () => {
+    // A stand-in for the picker: it says what it was given, and picks environment 7.
+    const environment: EnvironmentControl = ({ id, value, required, onChange }) => (
+      <button
+        id={id}
+        type="button"
+        onClick={() => onChange(7)}>
+        {`${value ?? "none"} of ${required ?? "any"}`}
+      </button>
+    );
+    const { user, onChange } = renderForm(
+      "BarChart",
+      { value: "mass", fields: "species" },
+      { controls: { environment }, requiredEnvironment: "plotting" }
+    );
+
+    const control = screen.getByRole("button", { name: "Environment" });
+    expect(control).toHaveTextContent("none of plotting");
+    expect(screen.getByText(/Without one, it runs in the one it needs/)).toBeInTheDocument();
+
+    await user.click(control);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ environment: 7 }));
+    expect(control).toHaveTextContent("7 of plotting");
+  });
+
+  it("takes an environment's id as a number without the control, and clears it when it is emptied", async () => {
+    const { user, onChange } = renderForm("Sort", { environment: 4 });
+
+    const field = screen.getByRole("spinbutton", { name: "Environment" });
+    expect(field).toHaveValue(4);
+    await user.clear(field);
+    expect(onChange.mock.lastCall?.[0]).not.toHaveProperty("environment");
+    await user.type(field, "12");
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ environment: 12 }));
   });
 });

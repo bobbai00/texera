@@ -36,6 +36,7 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalOp,
   PhysicalPlanCodec,
   PortIdentity,
+  PythonEnvironmentRef,
   RepositoryMounts
 }
 import org.apache.texera.amber.engine.e2e.TestUtils
@@ -353,15 +354,12 @@ class OperatorUpdatesSpec
   private def udf(
       id: String = "udf",
       code: String = udfCode,
-      environment: Option[String] = None,
+      environment: Option[Int] = None,
       parameters: List[UiUDFParameter] = Nil
   ): PythonUDFOpDescV2 = {
     val op = named(TestOperators.pythonOpDesc(), id)
     op.code = code
-    environment.foreach { name =>
-      op.defaultEnv = false
-      op.envName = name
-    }
+    environment.foreach(rid => op.environment = rid)
     op.uiParameters = parameters
     op
   }
@@ -373,7 +371,7 @@ class OperatorUpdatesSpec
   }
 
   /** A scan of a fixture file, then a Python UDF on what it reads, then a Limit. */
-  private def udfPlan(environment: Option[String] = None): LogicalPlanPojo =
+  private def udfPlan(environment: Option[Int] = None): LogicalPlanPojo =
     LogicalPlanPojo(
       List(
         named(TestOperators.smallCsvScanOpDesc(), "scan"),
@@ -587,7 +585,7 @@ class OperatorUpdatesSpec
       udfOpId,
       OpExecWithCode(changedCode("v2"), "python"),
       None,
-      None
+      PythonEnvironmentRef.Default
     )
     // Bound as the creator may read.
     updates.resolverUsers.toSet shouldBe Set(Integer.valueOf(creatorUid))
@@ -628,21 +626,21 @@ class OperatorUpdatesSpec
     // The unit refuses a change of the environment its operator runs in: the Dashboard does not
     // hold the plan to tell.
     val inDefault = created()
-    val inMl = created(plan = udfPlan(environment = Some("ml")))
+    val picked = created(plan = udfPlan(environment = Some(12)))
 
-    decoded(made(post(inDefault.eid, udf()))).pythonEnvironment shouldBe None
-    decoded(made(post(inDefault.eid, udf(environment = Some("ml"))))).pythonEnvironment shouldBe
-      Some("ml")
-    // Written as the editor may, it is named as the operator names it.
+    decoded(made(post(inDefault.eid, udf()))).pythonEnvironment shouldBe
+      PythonEnvironmentRef.Default
+    decoded(made(post(inDefault.eid, udf(environment = Some(12))))).pythonEnvironment shouldBe
+      PythonEnvironmentRef.Requested(picked = Some(12))
     decoded(
       made(
         post(
-          inMl.eid,
-          udf(code = changedCode("v2"), environment = Some("  ml  ")),
-          workflow = udfPlan(environment = Some("ml"))
+          picked.eid,
+          udf(code = changedCode("v2"), environment = Some(12)),
+          workflow = udfPlan(environment = Some(12))
         )
       )
-    ).pythonEnvironment shouldBe Some("ml")
+    ).pythonEnvironment shouldBe PythonEnvironmentRef.Requested(picked = Some(12))
   }
 
   it should "change an operator inside a loop block that refers to no loop variable, and a '$x' literal outside every block" in {
@@ -814,12 +812,11 @@ class OperatorUpdatesSpec
   }
 
   it should "refuse a change the operator cannot be built from" in {
-    val execution = created(plan = udfPlan(environment = Some("ml")))
-    val blank = udf(code = changedCode("v2"), environment = Some("ml"))
-    blank.envName = "  "
+    val execution = created()
+    val blank = udf(code = changedCode("v2"), parameters = List(datasetParameter("  ")))
 
-    refused(400)(post(execution.eid, blank, workflow = udfPlan(environment = Some("ml")))) shouldBe
-      "Virtual Environment name is required when not using the default Python environment."
+    refused(400)(post(execution.eid, blank)) should
+      include("No dataset selected for the parameter 'DATA'")
   }
 
   it should "refuse a change that makes an operator one of another type" in {

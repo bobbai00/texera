@@ -45,7 +45,6 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalPlanCodec,
   PortIdentity,
   PreferCoordinator,
-  PythonEnvironment,
   PythonEnvironmentRef,
   RepositoryMounts
 }
@@ -128,15 +127,17 @@ class RunCompilationResourceSpec
 
   private val resources: ResourceExtension = resourcesFor(resourceWith())
 
+  /** The owner's environment `ml`, based on Default, which is not shared with the other user. */
+  private var ml: Int = _
+
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
     insertUsersAndPrivateDataset()
-    // The owner has a Python environment called `ml`, based on Default; the other user has none
-    // of that name, and the owner's is not shared with them.
     Environments.syncBuiltins(getDSLContext)
-    Environments
+    ml = Environments
       .create(getDSLContext, owner.getUid, "ml", None, None, Seq("Tabulate==0.9.0"), gpu = false)
       .fold(refusal => fail(refusal.message), identity)
+      .intValue
     resources.before()
   }
 
@@ -192,19 +193,16 @@ class RunCompilationResourceSpec
     LogicalPlanPojo(List(scan), List.empty, List.empty, List.empty)
   }
 
-  /** Lines of text into a Python UDF, `udf`, that asks to run in the environment `name`. */
-  private def udfPlanIn(name: Option[String]): LogicalPlanPojo =
-    LogicalPlanPojo(List(text(), udf(name)), List(link("text", "udf")), List.empty, List.empty)
+  /** Lines of text into a Python UDF, `udf`, that runs in the environment picked for it. */
+  private def udfPlanIn(picked: Option[Int]): LogicalPlanPojo =
+    LogicalPlanPojo(List(text(), udf(picked)), List(link("text", "udf")), List.empty, List.empty)
 
   private def udf(
-      environment: Option[String] = None,
+      environment: Option[Int] = None,
       parameters: List[UiUDFParameter] = Nil
   ): PythonUDFOpDescV2 = {
     val op = named(TestOperators.pythonOpDesc(), "udf")
-    environment.foreach { name =>
-      op.defaultEnv = false
-      op.envName = name
-    }
+    environment.foreach(rid => op.environment = rid)
     op.uiParameters = parameters
     op
   }
@@ -381,27 +379,30 @@ class RunCompilationResourceSpec
     error.get("operatorId").asText() shouldBe "scan"
   }
 
-  it should "resolve the Python environment a UDF names to one the caller may use, and refuse one they may not as the UDF's error" in {
-    val (plan, _) = planOf(post("/compile/run", runBody(udfPlanIn(Some("ml")))))
+  it should "bind the environment picked for a UDF, which the caller may use, and refuse one they may not as the UDF's error" in {
+    val (plan, _) = planOf(post("/compile/run", runBody(udfPlanIn(Some(ml)))))
 
     val udfOp = plan.plan.getOperator(PhysicalOpIdentity(OperatorIdentity("udf"), "main"))
-    // The owner's, as canonical lines: what the unit that runs the plan installs.
-    udfOp.pythonEnvironment shouldBe
-      PythonEnvironmentRef.Resolved(PythonEnvironment("ml", Seq("tabulate==0.9.0")))
+    // The owner's newest version, on its builds and Default's under them: asked for, as none is
+    // made yet, so the unit that runs the plan waits for them.
+    val PythonEnvironmentRef.Bound(environment, requested) = udfOp.pythonEnvironment
+    requested shouldBe PythonEnvironmentRef.Requested(picked = Some(ml))
+    (environment.name, environment.rid, environment.version) shouldBe (("ml", ml, 1))
+    environment.builds should have size 2
+    environment.builds.map(_.sha256) shouldBe Seq(None, None)
     udfOp.locationPreference shouldBe Some(PreferCoordinator)
 
-    // The other user may use no environment of that name: the owner's is not shared with them.
+    // The other user may not use it: the owner's is not shared with them.
     val refusal = refusalOf(
-      post("/compile/run", runBody(udfPlanIn(Some("ml"))), as = otherUser),
+      post("/compile/run", runBody(udfPlanIn(Some(ml))), as = otherUser),
       400,
       "operatorErrors"
     )
     refusal.get("operatorErrors").fieldNames().asScala.toList shouldBe List("udf")
     refusal.get("operatorErrors").get("udf").get("message").asText() shouldBe
-      "org.apache.texera.common.compiler.PythonEnvironmentNotResolved: There is no Python " +
-        "environment named 'ml' that you can use: none of yours, none that comes with Texera " +
-        "and none shared with you has that name. To run this workflow, create one with this " +
-        "name, or ask its owner to share theirs."
+      "org.apache.texera.common.compiler.PythonEnvironmentNotResolved: The environment picked " +
+        s"for this operator (id $ml) is not one you can use: it was removed, or it is someone " +
+        "else's and is not shared with you. Pick another, or none."
   }
 
   it should "pin the dataset a UDF names for the caller, and refuse one the caller may not read" in {
@@ -656,7 +657,7 @@ class RunCompilationResourceSpec
     update.opId shouldBe PhysicalOpIdentity(OperatorIdentity("udf"), "main")
     update shouldBe a[OperatorUpdate]
     update.repositoryMounts shouldBe None
-    update.pythonEnvironment shouldBe None
+    update.pythonEnvironment shouldBe PythonEnvironmentRef.Default
     update.opExecInitInfo.asInstanceOf[OpExecWithCode].code should include("yield None")
   }
 
@@ -711,13 +712,13 @@ class RunCompilationResourceSpec
     val body = jsonOf(
       post(
         "/compile/update",
-        updateBody(udf(environment = Some("ml")), workflow = udfPlanIn(Some("ml")))
+        updateBody(udf(environment = Some(ml)), workflow = udfPlanIn(Some(ml)))
       )
     )
 
     PhysicalPlanCodec
       .decodeUpdate(PhysicalPlanCodec.updateFromJson(body.get("update").asText()))
-      .pythonEnvironment shouldBe Some("ml")
+      .pythonEnvironment shouldBe PythonEnvironmentRef.Requested(picked = Some(ml))
   }
 
   it should "answer 404 for a change to an operator the execution's workflow does not have" in {

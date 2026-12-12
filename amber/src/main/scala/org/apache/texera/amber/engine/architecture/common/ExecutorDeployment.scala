@@ -42,8 +42,7 @@ object ExecutorDeployment {
       operatorExecution: OperatorExecution,
       operatorConfig: OperatorConfig,
       stateRestoreConfig: Option[StateRestoreConfig],
-      replayLoggingConfig: Option[FaultToleranceConfig],
-      pythonEnvironmentsRoot: String
+      replayLoggingConfig: Option[FaultToleranceConfig]
   ): Unit = {
 
     val addressInfo = AddressInfo(
@@ -76,7 +75,7 @@ object ExecutorDeployment {
       val preferredAddress = preferredAddressFor(workerIndex)
 
       val workflowWorker = if (isPythonBased) {
-        PythonWorkflowWorker.props(workerConfig, pythonEnvironmentsRoot)
+        PythonWorkflowWorker.props(workerConfig)
       } else {
         WorkflowWorker.props(workerConfig, replayInit)
       }

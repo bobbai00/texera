@@ -81,8 +81,6 @@ import { NzIconDirective } from "ng-zorro-antd/icon";
 import { NzPopoverDirective } from "ng-zorro-antd/popover";
 import { NzFormDirective } from "ng-zorro-antd/form";
 import { NzWaveDirective } from "ng-zorro-antd/core/wave";
-import { PythonEnvironmentService } from "../../../service/python-environment/python-environment.service";
-import { map } from "rxjs/operators";
 import { UiUdfParametersSyncService } from "../../../service/code-editor/ui-udf-parameters-sync.service";
 
 Quill.register("modules/cursors", QuillCursors);
@@ -525,31 +523,8 @@ export class OperatorPropertyEditFrameComponent implements OnInit, OnChanges {
     private workflowVersionService: WorkflowVersionService,
     private workflowStatusSerivce: WorkflowStatusService,
     private config: GuiConfigService,
-    private pythonEnvironmentService: PythonEnvironmentService,
     private uiUdfParametersSyncService: UiUdfParametersSyncService
   ) {}
-
-  private patchPythonUdfEnvironmentSchema(schema: CustomJSONSchema7, environments: string[]): CustomJSONSchema7 {
-    const patchedSchema = cloneDeep(schema);
-
-    if (patchedSchema.properties && typeof patchedSchema.properties !== "boolean") {
-      const envProperty = patchedSchema.properties["envName"] as CustomJSONSchema7;
-      envProperty.enum = environments;
-    }
-
-    return patchedSchema;
-  }
-
-  private hideEnvNameWhenDefaultEnvChecked(): void {
-    const envField = this.formlyFields?.[0]?.fieldGroup?.find(f => f.key === "envName");
-    if (envField) {
-      envField.expressions = {
-        ...envField.expressions,
-        hide: "!!field.parent.model.defaultEnv",
-        "props.required": "!field.parent.model.defaultEnv",
-      };
-    }
-  }
 
   ngOnChanges(changes: SimpleChanges): void {
     this.currentOperatorId = changes.currentOperatorId?.currentValue;
@@ -671,46 +646,7 @@ export class OperatorPropertyEditFrameComponent implements OnInit, OnChanges {
      */
     this.formData = cloneDeep(operator.operatorProperties);
 
-    const isPythonUdf =
-      this.currentOperatorSchema.operatorType === "PythonUDFV2" ||
-      this.currentOperatorSchema.operatorType === "DualInputPortsPythonUDFV2" ||
-      this.currentOperatorSchema.operatorType === "PythonUDFSourceV2";
-    if (isPythonUdf && this.formData.defaultEnv === undefined) {
-      this.formData.defaultEnv = true;
-    }
-
-    const baseSchema = cloneDeep(this.currentOperatorSchema.jsonSchema);
-
-    if (isPythonUdf) {
-      // The environments a UDF can name are the catalog's that its user may use, whichever
-      // computing unit the workflow runs on: their own, those shared with them and those that
-      // come with Texera. Each name is listed once: a run takes the user's own of a name first,
-      // then one that comes with Texera, then one shared with them (CatalogEnvironmentResolver).
-      this.pythonEnvironmentService
-        .list()
-        .pipe(
-          map(environments => [...new Set(environments.map(environment => environment.name))]),
-          untilDestroyed(this)
-        )
-        .subscribe({
-          next: (environments: string[]) => {
-            const patchedSchema = this.patchPythonUdfEnvironmentSchema(baseSchema, environments);
-            this.setFormlyFormBinding(patchedSchema);
-            this.hideEnvNameWhenDefaultEnvChecked();
-          },
-          error: (err: unknown) => {
-            console.error("Failed to load Python virtual environments:", err);
-            this.notificationService.error(
-              `Could not load Python virtual environments: ${err instanceof Error ? err.message : String(err)}`
-            );
-            const patchedSchema = this.patchPythonUdfEnvironmentSchema(baseSchema, []);
-            this.setFormlyFormBinding(patchedSchema);
-            this.hideEnvNameWhenDefaultEnvChecked();
-          },
-        });
-    } else {
-      this.setFormlyFormBinding(baseSchema);
-    }
+    this.setFormlyFormBinding(cloneDeep(this.currentOperatorSchema.jsonSchema));
 
     // use ajv to initialize the default value to data according to schema, see https://ajv.js.org/#assigning-defaults
     // WorkflowUtil service also makes sure that the default values are filled in when operator is added from the UI
@@ -994,6 +930,15 @@ export class OperatorPropertyEditFrameComponent implements OnInit, OnChanges {
       });
       if (customType) {
         mappedField.type = customType;
+      }
+
+      // The environment a Python operator runs in is picked among those based on the one its
+      // type needs, if it needs one.
+      if (mappedField.type === "environment") {
+        mappedField.props = {
+          ...mappedField.props,
+          requiredEnvironment: this.currentOperatorSchema?.additionalMetadata.requiredEnvironment,
+        };
       }
 
       // Inside a control block a primitive property may hold a loop-variable reference ("$K"), which the

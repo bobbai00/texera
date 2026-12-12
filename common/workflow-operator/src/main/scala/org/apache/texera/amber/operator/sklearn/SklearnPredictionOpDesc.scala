@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.sklearn
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{JsonProperty, JsonPropertyDescription}
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
 import org.apache.texera.amber.pybuilder.PythonTemplateBuilder.PythonTemplateBuilderStringContext
@@ -33,6 +34,10 @@ import org.apache.texera.amber.operator.metadata.{OperatorGroupConstants, Operat
 import org.apache.texera.amber.pybuilder.PythonTemplateBuilder.pyStringLiteral
 
 class SklearnPredictionOpDesc extends PythonOperatorDescriptor with StandaloneCodeGenerator {
+
+  // It predicts with a scikit-learn model.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.ScikitLearn)
+
   @JsonProperty(value = "Model Attribute", required = true, defaultValue = "model")
   @JsonPropertyDescription("attribute corresponding to ML model")
   @AutofillAttributeName

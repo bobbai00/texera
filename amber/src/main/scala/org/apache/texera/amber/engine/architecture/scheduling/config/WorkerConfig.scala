@@ -24,7 +24,7 @@ import org.apache.texera.amber.core.storage.CatalogIdentity
 import org.apache.texera.amber.core.virtualidentity.{ActorVirtualIdentity, ExecutionIdentity}
 import org.apache.texera.amber.core.workflow.{
   PhysicalOp,
-  PythonEnvironment,
+  BoundEnvironment,
   PythonEnvironmentRef,
   WorkflowContext
 }
@@ -56,7 +56,7 @@ case object WorkerConfig {
       WorkerConfig(
         VirtualIdentityUtils.createWorkerIdentity(physicalOp.workflowId, physicalOp.id, idx),
         pythonEnvironment = physicalOp.pythonEnvironment match {
-          case PythonEnvironmentRef.Resolved(environment) => Some(environment)
+          case PythonEnvironmentRef.Bound(environment, _) => Some(environment)
           case _                                          => None
         },
         largeBinaryBaseUri = largeBinaryBaseUri,
@@ -70,8 +70,9 @@ case object WorkerConfig {
 
 case class WorkerConfig(
     workerId: ActorVirtualIdentity,
-    // The Python environment a Python worker runs in: its operator's. None: the engine's own.
-    pythonEnvironment: Option[PythonEnvironment] = None,
+    // The environment version a Python worker runs in: its operator's. None for a worker that
+    // runs no Python.
+    pythonEnvironment: Option[BoundEnvironment] = None,
     // Coordinator-named, execution-scoped base URI under which this worker's large binaries
     // live; create() appends a unique suffix. Empty when large binaries are unconfigured.
     largeBinaryBaseUri: String = "",

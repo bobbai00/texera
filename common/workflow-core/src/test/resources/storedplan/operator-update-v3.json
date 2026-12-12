@@ -1,5 +1,5 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "executionId": {
     "id": "42"
   },
@@ -19,5 +19,8 @@
     "dataset-1:d4t4",
     "model-2:m0d3l"
   ],
-  "pythonEnvironment": "ml"
+  "pythonEnvironment": {
+    "picked": 12,
+    "required": "hugging-face"
+  }
 }

@@ -29,7 +29,6 @@ import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.{
   CompileFor,
   CompileSettings,
-  PythonEnvironmentNotResolved,
   WorkflowCompilationFailed,
   WorkflowCompiler
 }
@@ -224,7 +223,7 @@ class LogicalPlanPojoSpec extends AnyFlatSpec with Matchers {
             locator = FixtureInputs.locator,
             lister = FixtureInputs.lister,
             repositories = TestOperators.fixtureRepositoryResolver,
-            environments = name => throw PythonEnvironmentNotResolved.noSuchEnvironment(name)
+            environments = TestOperators.fixtureEnvironment(_)
           )
         ).compile(pojo)
         Right(())

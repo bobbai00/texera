@@ -32,6 +32,7 @@ import org.apache.texera.amber.core.virtualidentity.{
 }
 import org.apache.texera.amber.core.workflow._
 import org.apache.texera.amber.engine.architecture.sendsemantics.partitionings._
+import org.apache.texera.amber.operator.TestOperators
 import org.apache.texera.service.util.LargeBinaryManager
 import org.scalatest.flatspec.AnyFlatSpec
 
@@ -333,15 +334,15 @@ class SchedulingConfigsSpec extends AnyFlatSpec {
     assert(configs.forall(_.largeBinaryBaseUri == expected))
   }
 
-  it should "give every worker the Python environment of its operator" in {
-    val environment = PythonEnvironment("ml", Seq("tabulate==0.9.0"))
+  it should "give every worker the environment version its operator is bound to" in {
+    val environment = TestOperators.fixtureEnvironment(PythonEnvironmentRef.Requested(Some(12)))
     val op = physicalOp(parallelizable = true, suggested = Some(3))
 
     val inEnvironment = WorkerConfig.generateWorkerConfigs(
-      op.withPythonEnvironment(PythonEnvironmentRef.Resolved(environment))
+      op.withPythonEnvironment(PythonEnvironmentRef.Bound(environment))
     )
     assert(inEnvironment.map(_.pythonEnvironment) == List.fill(3)(Some(environment)))
-    // An operator that asks for none runs its workers in the engine's own.
+    // An operator bound to none, which runs no Python, gives its workers none.
     assert(WorkerConfig.generateWorkerConfigs(op).map(_.pythonEnvironment) == List.fill(3)(None))
     assert(WorkerConfig(actor("w")).pythonEnvironment.isEmpty)
   }

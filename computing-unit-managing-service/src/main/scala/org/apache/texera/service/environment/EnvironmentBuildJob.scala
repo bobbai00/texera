@@ -22,10 +22,12 @@ package org.apache.texera.service.environment
 import com.typesafe.scalalogging.LazyLogging
 import io.dropwizard.core.setup.Environment
 import io.dropwizard.lifecycle.Managed
+import org.apache.texera.amber.core.workflow.EnvironmentBuildManifest
 import org.apache.texera.common.config.{EnvironmentsConfig, KubernetesConfig, StorageConfig}
-import org.apache.texera.service.util.ObjectStorePresigner
+import org.apache.texera.service.util.{ObjectStorePresigner, S3StorageClient}
 
 import java.net.URI
+import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
 
@@ -36,6 +38,17 @@ class PresignedBuildLinks(presigner: ObjectStorePresigner, bucket: String, lifet
     presigner.presignGet(bucket, EnvironmentsConfig.archiveKey(buildKey), lifetime).url
   override def write(buildKey: String): String =
     presigner.presignPut(bucket, EnvironmentsConfig.archiveKey(buildKey), lifetime)
+}
+
+/** What came of builds, kept in the environments' bucket beside their archives. */
+class BucketBuildManifests(bucket: String) extends BuildManifests {
+  override def write(buildKey: String, manifest: EnvironmentBuildManifest): Unit =
+    S3StorageClient.putObject(
+      bucket,
+      EnvironmentsConfig.manifestKey(buildKey),
+      EnvironmentBuildManifest.toJson(manifest).getBytes(StandardCharsets.UTF_8),
+      "application/json"
+    )
 }
 
 /** Takes a round of [[EnvironmentBuilds]] every `interval`, for as long as the service runs. */
@@ -96,6 +109,7 @@ object EnvironmentBuildJob extends LazyLogging {
           val builds = new EnvironmentBuilds(
             chosen,
             links,
+            new BucketBuildManifests(EnvironmentsConfig.bucket),
             EnvironmentBuilds.Settings(
               maxRunning = EnvironmentsConfig.buildsMaxRunning,
               timeout = timeout,

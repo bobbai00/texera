@@ -173,7 +173,7 @@ To change these ports, open the `.env` file and update the corresponding variabl
 - For the JupyterLab port (9100): change `JUPYTER_PORT=9100` to your desired port, e.g., `JUPYTER_PORT=9101`.
 
 ### Change how runs read files and install Python environments
-When Texera creates an execution, the compiling service makes its plan and finds where each dataset file the run reads is kept, the Dashboard service signs a link to each, and the computing unit reads the file through the link. A run's Python environments are installed on the computing unit the first time a run needs them. Each of the following has a default, so add a line to the `.env` file only to override one:
+When Texera creates an execution, the compiling service makes its plan and finds where each dataset file the run reads is kept, the Dashboard service signs a link to each, and the computing unit reads the file through the link. A computing unit fetches the builds of a run's Python environments from the object store the first time a run needs them, and keeps them in a volume of its own. Each of the following has a default, so add a line to the `.env` file only to override one:
 
 | Variable | What it sets | Default |
 | --- | --- | --- |
@@ -181,8 +181,8 @@ When Texera creates an execution, the compiling service makes its plan and finds
 | `STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS` | The object-store addresses a computing unit reads links from, separated by commas. It must include the address the links are signed for. | `STORAGE_S3_ENDPOINT` |
 | `STORAGE_INPUT_LINKS_TTL_SECONDS` | How long a link works, in seconds, from 60 to 604800. A run that opens a file after its link expired fails and has to be run again. | `604800` (7 days) |
 | `CONSTANTS_MAX_LISTED_FILES` | The most files of dataset versions that one operator of a run may list. A workflow that lists more does not compile. A run that lists more than about 18,000 is refused however high this is set: its plan would be larger than the 16 MiB a plan may be. | `10000` |
-| `UDF_PYTHON_ENVIRONMENTS_ROOT` | The directory a computing unit installs Python environments under. | `/tmp/texera-python-environments` |
-| `UDF_PYTHON_ENVIRONMENTS_INSTALL_TIMEOUT_MINUTES` | How long one install may take, in minutes. | `30` |
+| `TEXERA_ENVIRONMENT_BUILDS_BUCKET` | The bucket the builds of environments are kept in. The unit manager writes them; computing units read them. | `texera-environments` |
+| `TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES` | How long a run waits for a build of its environments that is still being made, in minutes. | `60` |
 
 ### Give a computing unit another setting
 A computing unit runs users' code, so it is not given the whole `.env`: it gets only the variables listed under `environment` of `workflow-runtime-coordinator-service` in `docker-compose.yml`, each with the value `.env` gives it. To pass it another variable, add the variable's name to that list.

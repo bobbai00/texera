@@ -28,7 +28,7 @@ import com.kjetland.jackson.jsonSchema.{JsonSchemaConfig, JsonSchemaDraft, JsonS
 import org.apache.texera.amber.core.state.StateReferencing
 import org.apache.texera.amber.core.workflow.OutputPort.OutputMode
 import org.apache.texera.amber.core.workflow.{InputPort, OutputPort}
-import org.apache.texera.amber.operator.LogicalOp
+import org.apache.texera.amber.operator.{LogicalOp, RunsInEnvironment}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 
 import java.util
@@ -43,7 +43,11 @@ case class OperatorInfo(
     dynamicInputPorts: Boolean = false,
     dynamicOutputPorts: Boolean = false,
     supportReconfiguration: Boolean = false,
-    allowPortCustomization: Boolean = false
+    allowPortCustomization: Boolean = false,
+    // The key of the environment that comes with Texera the operator needs, if it runs Python
+    // and needs one: an environment picked for it must be based on that one. The generator fills
+    // it in from the operator (RunsInEnvironment.requiredEnvironment).
+    requiredEnvironment: Option[String] = None
 )
 
 object OperatorInfo {
@@ -176,12 +180,12 @@ object OperatorMetadataGenerator {
     val jsonSchema = generateOperatorJsonSchema(opDescClass)
 
     // generate texera operator info
-    val texeraOperatorInfo = opDescClass.getConstructor().newInstance().operatorInfo
-    OperatorMetadata(
-      operatorType,
-      jsonSchema,
-      texeraOperatorInfo,
-      opDescClass.getConstructor().newInstance().operatorVersion
-    )
+    val descriptor = opDescClass.getConstructor().newInstance()
+    val texeraOperatorInfo = descriptor match {
+      case python: RunsInEnvironment =>
+        descriptor.operatorInfo.copy(requiredEnvironment = python.requiredEnvironment)
+      case _ => descriptor.operatorInfo
+    }
+    OperatorMetadata(operatorType, jsonSchema, texeraOperatorInfo, descriptor.operatorVersion)
   }
 }

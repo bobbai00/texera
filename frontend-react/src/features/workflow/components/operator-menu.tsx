@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { cn } from "cn";
 import { SearchIcon } from "lucide-react";
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
@@ -26,12 +27,14 @@ import { operatorImage } from "../operator-images";
 
 export interface OperatorMenuProps {
   metadata: OperatorMetadata;
+  /** Why a type cannot be added, for one that cannot: it is shown, greyed, with why. All can be, without it. */
+  unavailable?: (type: OperatorSchema) => string | undefined;
   /** An operator type was chosen with a click or the keyboard. Dragging one onto the canvas is the canvas's to handle. */
   onAdd: (operatorType: string) => void;
 }
 
 /** Every operator type the backend offers, in its groups, with a search box. A type is dragged onto the canvas or clicked. */
-export function OperatorMenu({ metadata, onAdd }: OperatorMenuProps) {
+export function OperatorMenu({ metadata, unavailable = available, onAdd }: OperatorMenuProps) {
   const [search, setSearch] = useState("");
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const found = metadata.operators
@@ -60,6 +63,7 @@ export function OperatorMenu({ metadata, onAdd }: OperatorMenuProps) {
         <OperatorList
           label="Operators found"
           operators={found}
+          unavailable={unavailable}
           onAdd={onAdd}
         />
       ) : (
@@ -68,6 +72,7 @@ export function OperatorMenu({ metadata, onAdd }: OperatorMenuProps) {
             key={group.groupName}
             group={group}
             operators={found}
+            unavailable={unavailable}
             onAdd={onAdd}
           />
         ))
@@ -79,14 +84,19 @@ export function OperatorMenu({ metadata, onAdd }: OperatorMenuProps) {
   );
 }
 
+/** Every type can be added. */
+const available = () => undefined;
+
 /** A group of the menu with the groups inside it. A group that holds no operator at any depth is left out. */
 function Group({
   group,
   operators,
+  unavailable,
   onAdd,
 }: {
   group: OperatorGroup;
   operators: OperatorSchema[];
+  unavailable: NonNullable<OperatorMenuProps["unavailable"]>;
   onAdd: OperatorMenuProps["onAdd"];
 }) {
   const own = operators.filter(operator => operator.additionalMetadata.operatorGroupName === group.groupName);
@@ -103,6 +113,7 @@ function Group({
         <OperatorList
           label={group.groupName}
           operators={own}
+          unavailable={unavailable}
           onAdd={onAdd}
         />
       )}
@@ -112,6 +123,7 @@ function Group({
             key={child.groupName}
             group={child}
             operators={operators}
+            unavailable={unavailable}
             onAdd={onAdd}
           />
         ))}
@@ -130,35 +142,52 @@ function holdsAny(group: OperatorGroup, operators: OperatorSchema[]): boolean {
 function OperatorList({
   label,
   operators,
+  unavailable,
   onAdd,
 }: {
   label: string;
   operators: OperatorSchema[];
+  unavailable: NonNullable<OperatorMenuProps["unavailable"]>;
   onAdd: OperatorMenuProps["onAdd"];
 }) {
   return (
     <ul aria-label={label}>
-      {operators.map(({ operatorType, additionalMetadata: { userFriendlyName, operatorDescription } }) => (
-        <li key={operatorType}>
-          <button
-            type="button"
-            draggable
-            title={operatorDescription}
-            onDragStart={event => {
-              event.dataTransfer.setData(operatorDragType, operatorType);
-              event.dataTransfer.effectAllowed = "copy";
-            }}
-            onClick={() => onAdd(operatorType)}
-            className="flex w-full cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground">
-            <img
-              src={operatorImage(operatorType)}
-              alt=""
-              className="size-5 shrink-0 dark:invert"
-            />
-            <span className="truncate">{userFriendlyName}</span>
-          </button>
-        </li>
-      ))}
+      {operators.map(type => {
+        const {
+          operatorType,
+          additionalMetadata: { userFriendlyName, operatorDescription },
+        } = type;
+        const why = unavailable(type);
+        // A type that cannot be added stays where it is looked for, greyed, and says why, on hover and to a screen
+        // reader: a disabled button would say nothing.
+        return (
+          <li key={operatorType}>
+            <button
+              type="button"
+              draggable={!why}
+              title={why ?? operatorDescription}
+              aria-disabled={why ? true : undefined}
+              onDragStart={event => {
+                event.dataTransfer.setData(operatorDragType, operatorType);
+                event.dataTransfer.effectAllowed = "copy";
+              }}
+              onClick={() => {
+                if (!why) onAdd(operatorType);
+              }}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm",
+                why ? "cursor-not-allowed opacity-50" : "cursor-grab hover:bg-accent hover:text-accent-foreground"
+              )}>
+              <img
+                src={operatorImage(operatorType)}
+                alt=""
+                className="size-5 shrink-0 dark:invert"
+              />
+              <span className="truncate">{userFriendlyName}</span>
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

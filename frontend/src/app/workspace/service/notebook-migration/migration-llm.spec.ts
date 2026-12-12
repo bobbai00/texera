@@ -87,7 +87,7 @@ describe("NotebookMigrationLLM", () => {
         operatorID: `${operatorType}-${opIdCounter++}`,
         operatorType,
         operatorVersion: "test-version",
-        operatorProperties: { workers: 1, defaultEnv: true, envName: "" },
+        operatorProperties: { workers: 1 },
         inputPorts: [{ portID: "input-0", disallowMultiInputs: false }],
         outputPorts: [{ portID: "output-0" }],
         showAdvanced: false,
@@ -500,8 +500,6 @@ describe("NotebookMigrationLLM", () => {
       expect(workflowJSON.operators.map((op: any) => op.operatorType)).toEqual(["RUDF", "RUDF"]);
       expect(workflowJSON.operators[0].operatorProperties).toEqual({
         workers: 1,
-        defaultEnv: true,
-        envName: "",
         useTupleAPI: false,
         code: "# UDF1",
         retainInputColumns: false,

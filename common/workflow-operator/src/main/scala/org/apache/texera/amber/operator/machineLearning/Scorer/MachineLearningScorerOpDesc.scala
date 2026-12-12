@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.machineLearning.Scorer
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{JsonProperty, JsonPropertyDescription}
 import com.kjetland.jackson.jsonSchema.annotations.{
   JsonSchemaInject,
@@ -74,6 +75,10 @@ object MachineLearningScorerOpDesc {
 }
 """)
 class MachineLearningScorerOpDesc extends PythonOperatorDescriptor with StandaloneCodeGenerator {
+
+  // It scores with scikit-learn's metrics.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.ScikitLearn)
+
   @JsonProperty(required = true, defaultValue = "false")
   @JsonSchemaTitle("Regression")
   @JsonPropertyDescription(

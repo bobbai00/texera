@@ -521,8 +521,7 @@ class RegionExecutionManager(
       operatorExecution,
       operatorConfig,
       coordinatorConfig.stateRestoreConfOpt,
-      coordinatorConfig.faultToleranceConfOpt,
-      coordinatorConfig.pythonEnvironmentsRoot
+      coordinatorConfig.faultToleranceConfOpt
     )
   }
 

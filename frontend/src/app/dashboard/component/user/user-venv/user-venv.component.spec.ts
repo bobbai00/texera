@@ -932,8 +932,8 @@ describe("UserVenvComponent", () => {
      * defence, which is the correct behaviour; it deliberately does NOT assert the
      * TypeError, which would cement the defect.
      *
-     * The state it needs is unreachable through the product: `virtual_environments.name`
-     * is `VARCHAR(128) NOT NULL` (sql/texera_ddl.sql:279) and `PythonEnvironment.name` is typed
+     * The state it needs is unreachable through the product: an environment's name is its
+     * resource's, `VARCHAR(256) NOT NULL` (sql/texera_ddl.sql:193), and `PythonEnvironment.name` is typed
      * `string`, hence the off-type cast below. So the branch arm this reaches is an
      * unreachable partial -- a null guard on a non-nullable value -- and the line and
      * arm it moves are excluded from this bundle's claimed coverage gain. Everything

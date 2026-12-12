@@ -157,6 +157,23 @@ object S3StorageClient {
     }
   }
 
+  /** Writes `bytes` to `objectKey` in one request, replacing what is there: for small objects. */
+  def putObject(
+      bucketName: String,
+      objectKey: String,
+      bytes: Array[Byte],
+      contentType: String
+  ): Unit =
+    s3Client.putObject(
+      PutObjectRequest
+        .builder()
+        .bucket(bucketName)
+        .key(objectKey)
+        .contentType(contentType)
+        .build(),
+      RequestBody.fromBytes(bytes)
+    )
+
   /**
     * Uploads an object to S3 using multipart upload.
     * Handles streams of any size without loading into memory.

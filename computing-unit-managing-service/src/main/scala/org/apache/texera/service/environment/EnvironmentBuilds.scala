@@ -20,6 +20,7 @@
 package org.apache.texera.service.environment
 
 import com.typesafe.scalalogging.LazyLogging
+import org.apache.texera.amber.core.workflow.EnvironmentBuildManifest
 import org.apache.texera.common.python.PythonRuntime
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.{ENVIRONMENT_BUILD, ENVIRONMENT_VERSION}
@@ -43,11 +44,21 @@ trait BuildLinks {
 }
 
 /**
+  * Writes what came of a build beside its archive ([[EnvironmentBuildManifest]]), where a
+  * computing unit that waits for the build reads it: units read no database.
+  */
+trait BuildManifests {
+  def write(buildKey: String, manifest: EnvironmentBuildManifest): Unit
+}
+
+/**
   * Makes the builds the catalog asks for (environment_build), one round at a time:
   *
   *  1. each build that is being made is looked at where it runs: one that succeeded is READY,
   *     with what it holds; one that failed is FAILED, with why; one its builder lost is started
-  *     again, up to `attempts` times in all; one that runs past `timeout` is stopped and failed;
+  *     again, up to `attempts` times in all; one that runs past `timeout` is stopped and failed.
+  *     What came of a build is written beside its archive first, for the units that wait for it,
+  *     and a build whose manifest cannot be written is looked at again in the next round;
   *  2. a build that waits on a build that failed fails too, as it cannot be made;
   *  3. builds of this runtime and processor that wait, and whose base is READY, are started,
   *     oldest first, while fewer than `maxRunning` are being made.
@@ -59,6 +70,7 @@ trait BuildLinks {
 class EnvironmentBuilds(
     runner: BuildRunner,
     links: BuildLinks,
+    manifests: BuildManifests,
     settings: EnvironmentBuilds.Settings,
     context: () => DSLContext = () => SqlServer.getInstance().createDSLContext(),
     clock: () => Instant = () => Instant.now()
@@ -256,7 +268,10 @@ class EnvironmentBuilds(
       .execute()
 
   private def recordReady(ctx: DSLContext, build: EnvironmentBuildRecord, made: BuildResult) =
-    ctx
+    wrote(
+      build,
+      EnvironmentBuildManifest.Made(made.sha256, made.bytes, made.python, made.packages)
+    ) && ctx
       .update(B)
       .set(B.STATUS, EnvironmentBuildStatusEnum.READY)
       .set(B.PYTHON_FULL, made.python)
@@ -270,7 +285,7 @@ class EnvironmentBuilds(
 
   private def recordFailed(ctx: DSLContext, build: EnvironmentBuildRecord, reason: String) = {
     logger.info(s"Build ${build.getBid} failed: ${reason.linesIterator.toSeq.lastOption.orNull}")
-    ctx
+    wrote(build, EnvironmentBuildManifest.Failed(reason)) && ctx
       .update(B)
       .set(B.STATUS, EnvironmentBuildStatusEnum.FAILED)
       .set(B.ERROR, reason)
@@ -278,6 +293,18 @@ class EnvironmentBuilds(
       .where(current(build))
       .execute() == 1
   }
+
+  // Whether what came of `build` is written where units read it. A build stacked on one that
+  // failed gets none: a unit fetches a build's chain from Default up, and stops at the failure.
+  private def wrote(build: EnvironmentBuildRecord, manifest: EnvironmentBuildManifest): Boolean =
+    try {
+      manifests.write(build.getBuildKey.trim, manifest)
+      true
+    } catch {
+      case NonFatal(e) =>
+        logger.warn(s"Could not write what came of build ${build.getBid}: ${e.getMessage}")
+        false
+    }
 
   private def requeue(ctx: DSLContext, build: EnvironmentBuildRecord): Unit =
     ctx

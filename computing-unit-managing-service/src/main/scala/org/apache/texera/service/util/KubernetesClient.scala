@@ -22,7 +22,7 @@ package org.apache.texera.service.util
 import io.fabric8.kubernetes.api.model._
 import io.fabric8.kubernetes.api.model.metrics.v1beta1.PodMetrics
 import io.fabric8.kubernetes.client.KubernetesClientBuilder
-import org.apache.texera.common.config.{EnvironmentalVariable, KubernetesConfig}
+import org.apache.texera.common.config.{EnvironmentalVariable, EnvironmentsConfig, KubernetesConfig}
 
 import scala.jdk.CollectionConverters._
 
@@ -50,6 +50,9 @@ class KubernetesClient(
   // The unit's own container. A pod can carry others, such as a Linkerd proxy sidecar, so
   // usage and limits are read from this one by name.
   val ComputeUnitContainerName: String = "computing-unit-master"
+
+  // The volume a unit's pod keeps the builds of environments on.
+  val EnvironmentBuildsVolume: String = "environment-builds"
 
   def generatePodURI(cuid: Int): String = {
     s"${generatePodName(cuid)}.${KubernetesConfig.computeUnitServiceName}.$namespace.svc.cluster.local:${KubernetesConfig.computeUnitPortNumber}"
@@ -192,10 +195,14 @@ class KubernetesClient(
 
     val envList = (baseEnv ++ mounterEnv).asJava
 
-    // Setup the resource requirements
+    // Setup the resource requirements. The disk is for the builds of environments (below).
     val resourceBuilder = new ResourceRequirementsBuilder()
       .addToLimits("cpu", new Quantity(cpuLimit))
       .addToLimits("memory", new Quantity(memoryLimit))
+      .addToRequests(
+        "ephemeral-storage",
+        new Quantity(KubernetesConfig.computingUnitEnvironmentCacheSize)
+      )
 
     // Only add GPU resources if the requested amount is greater than 0
     if (gpuLimit != "0") {
@@ -267,6 +274,14 @@ class KubernetesClient(
         .endVolumeMount()
     }
 
+    // The builds of the environments its runs use, which are its Python: fetched from the
+    // object store, at the path they were built at.
+    containerBuilder
+      .addNewVolumeMount()
+      .withName(EnvironmentBuildsVolume)
+      .withMountPath(EnvironmentsConfig.root)
+      .endVolumeMount()
+
     // If shmSize requested, mount /dev/shm
     shmSize.foreach { _ =>
       containerBuilder
@@ -277,6 +292,18 @@ class KubernetesClient(
     }
 
     containerBuilder.endContainer()
+
+    // On the pod's own disk, for as long as the pod lives. A machine's own cache, shared by the
+    // units on it, would fetch each build once per machine rather than once per unit.
+    specBuilder
+      .addNewVolume()
+      .withName(EnvironmentBuildsVolume)
+      .withEmptyDir(
+        new EmptyDirVolumeSourceBuilder()
+          .withSizeLimit(new Quantity(KubernetesConfig.computingUnitEnvironmentCacheSize))
+          .build()
+      )
+      .endVolume()
 
     // Add tmpfs volume if needed
     shmSize.foreach { size =>

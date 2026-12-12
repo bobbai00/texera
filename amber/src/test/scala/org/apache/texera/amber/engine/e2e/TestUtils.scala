@@ -47,7 +47,6 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalPlan,
   PhysicalPlanCodec,
   PortIdentity,
-  PythonEnvironment,
   ReplaySource,
   WorkflowContext,
   WorkflowSettings
@@ -78,13 +77,7 @@ import org.apache.texera.web.service.WorkflowExecutionService
 import org.apache.texera.web.service.execution.FixtureCompilingService
 import org.apache.texera.web.storage.ResultUris
 import org.apache.texera.common.compiler.model.LogicalLink
-import org.apache.texera.common.compiler.{
-  CompileFor,
-  CompileSettings,
-  PlanToRun,
-  PythonEnvironmentNotResolved,
-  WorkflowCompiler
-}
+import org.apache.texera.common.compiler.{CompileFor, CompileSettings, PlanToRun, WorkflowCompiler}
 import org.scalatest.Assertions
 
 import java.net.URI
@@ -127,16 +120,14 @@ object TestUtils {
   def dropExecutionNamespace(eid: Long, warehouse: Option[String] = None): Unit =
     ExecutionTables.dropNamespace(eid, warehouse)
 
-  /** The one Python environment the user of the fixtures keeps, under the name `ml`. */
-  val fixtureEnvironment: PythonEnvironment = PythonEnvironment("ml", Seq("tabulate==0.9.0"))
-
   /**
     * What a plan compiled in a spec is bound to: its scan sources read fixture files, kept on
     * the local disk, as a run reads a dataset's files kept in the object store; its File Listers
     * list the fixture dataset version, whose files are kept there too; a UDF's datasets and
-    * models are the fixture versions; the site's settings are the defaults; and a UDF's Python
-    * environment is the fixture's, the only one there is. A plan made is linked to the fixture
-    * server ([[planText]]), as the Dashboard service links one to the object store.
+    * models are the fixture versions; the site's settings are the defaults; and each operator
+    * that runs Python is bound to a fixture environment version, which a spec's unit, running
+    * Python locally, runs in its one Python. A plan made is linked to the fixture server
+    * ([[planText]]), as the Dashboard service links one to the object store.
     */
   val fixtureBindings: CompileFor.Run = CompileFor.Run(
     files = TestOperators.fixtureFileResolver,
@@ -144,9 +135,7 @@ object TestUtils {
     locator = FixtureInputs.locator,
     lister = FixtureInputs.lister,
     repositories = TestOperators.fixtureRepositoryResolver,
-    environments = name =>
-      if (name == fixtureEnvironment.name) fixtureEnvironment
-      else throw PythonEnvironmentNotResolved.noSuchEnvironment(name)
+    environments = TestOperators.fixtureEnvironment(_)
   )
 
   /** The compiling service of a spec that binds its plans to the fixtures. */

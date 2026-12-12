@@ -41,7 +41,12 @@ import org.apache.texera.amber.core.virtualidentity.{
   ChannelIdentity,
   ExecutionIdentity
 }
-import org.apache.texera.amber.core.workflow.{PortIdentity, PythonEnvironment, WorkflowContext}
+import org.apache.texera.amber.core.workflow.{
+  BoundEnvironment,
+  EnvironmentBuild,
+  PortIdentity,
+  WorkflowContext
+}
 import org.apache.texera.amber.engine.architecture.common.WorkflowActor
 import org.apache.texera.amber.engine.architecture.coordinator.{
   Coordinator,
@@ -50,8 +55,10 @@ import org.apache.texera.amber.engine.architecture.coordinator.{
 }
 import org.apache.texera.amber.engine.architecture.common.WorkflowActor.{NetworkAck, NetworkMessage}
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
-  FakePython,
-  PythonEnvironmentInstaller
+  BuildStore,
+  EnvironmentCache,
+  LocalPython,
+  PythonEnvironments
 }
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
   AsyncRPCContext,
@@ -76,6 +83,8 @@ import java.lang.reflect.InvocationTargetException
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.{ExecutorService, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.concurrent.duration._
@@ -96,13 +105,12 @@ import scala.util.Using
   * assertions need. Reflection into `private` members is an established pattern in this module's
   * specs.
   *
-  * The worker's unit keeps its Python environments where a [[FakePython]]'s installer does, under
-  * a directory of this suite's: no interpreter and no pip runs.
+  * The worker's unit keeps the builds of environment versions under a directory of this suite's,
+  * where the suite puts each build itself: the unit fetches none, and no Python runs.
   *
   * The failure-reporting tests at the end are the exception: they need a real child process, so
   * they run `startProxyServer` and `startPythonProcess` with a stand-in interpreter, a two-line
-  * shell script installed as the interpreter of an environment of the unit's. No Python is
-  * involved. Those workers run under [[FailureCapturingParent]], which supervises them the way
+  * shell script put as the interpreter of a build of the unit's. No Python is involved. Those workers run under [[FailureCapturingParent]], which supervises them the way
   * the coordinator does, so a failure is observed exactly where the engine would observe it.
   */
 class PythonWorkflowWorkerSpec
@@ -112,18 +120,27 @@ class PythonWorkflowWorkerSpec
     with Matchers
     with BeforeAndAfterAll {
 
-  /** Where the unit of the workers below installs its environments. */
+  /** Where the unit of the workers below keeps the builds of environment versions. */
   private val environmentsRoot: Path = Files.createTempDirectory("python-workflow-worker-spec")
-  private val python = new FakePython()
-  private val unitEnvironments: PythonEnvironmentInstaller =
-    python.installer(environmentsRoot, FakePython.SameThread)
 
-  /** An environment installed on the unit, and one that is not. */
-  private val installed = PythonEnvironment("installed", Seq("tabulate==0.9.0"))
-  private val absent = PythonEnvironment("absent", Seq("requests"))
+  /** The unit's builds, which the suite puts under the root: it fetches none. */
+  private val unitEnvironments: PythonEnvironments = new EnvironmentCache(
+    environmentsRoot,
+    new BuildStore {
+      override def manifest(key: String): Option[Nothing] = None
+      override def archive(key: String): InputStream =
+        throw new NoSuchElementException(s"This suite's bucket holds no build $key.")
+    },
+    _.run(),
+    1.minute
+  )
+
+  /** A version whose build is on the unit, and one whose build is not. */
+  private val installed = standInEnvironment("installed")
+  private val absent = standInEnvironment("absent")
 
   override def beforeAll(): Unit = {
-    unitEnvironments.ensure(installed, _ => ()).get(30, TimeUnit.SECONDS)
+    putInterpreter(installed, "exit 0")
     // A real coordinator, used by one test below, looks this listener up.
     system.actorOf(Props[SingleNodeListener](), "cluster-info")
   }
@@ -134,8 +151,10 @@ class PythonWorkflowWorkerSpec
   }
 
   /** The worker with its process/socket startup removed; see the class comment. */
-  private class InertPythonWorkflowWorker(config: WorkerConfig)
-      extends PythonWorkflowWorker(config, unitEnvironments) {
+  private class InertPythonWorkflowWorker(
+      config: WorkerConfig,
+      environments: PythonEnvironments = unitEnvironments
+  ) extends PythonWorkflowWorker(config, environments) {
     override def initState(): Unit = ()
   }
 
@@ -161,7 +180,7 @@ class PythonWorkflowWorkerSpec
   private def newWorker(config: WorkerConfig): TestActorRef[InertPythonWorkflowWorker] =
     TestActorRef[InertPythonWorkflowWorker](new InertPythonWorkflowWorker(config))
 
-  private def config(environment: Option[PythonEnvironment] = None): WorkerConfig =
+  private def config(environment: Option[BoundEnvironment] = None): WorkerConfig =
     WorkerConfig(ActorVirtualIdentity("python-worker-spec"), pythonEnvironment = environment)
 
   private def readPrivate[T](actor: PythonWorkflowWorker, name: String): T = {
@@ -399,21 +418,37 @@ class PythonWorkflowWorkerSpec
       probe.expectTerminated(s.worker, 15.seconds)
     } catch { case _: Throwable => () }
 
-  /** The environment of the unit's that a stand-in interpreter named `name` is installed as. */
-  private def standInEnvironment(name: String): PythonEnvironment =
-    PythonEnvironment(name, Seq(s"$name==0"))
+  /** Version 1 of environment `name`, on one build, whose key is `name`'s digest. */
+  private def standInEnvironment(name: String): BoundEnvironment = {
+    val key = HexFormat
+      .of()
+      .formatHex(MessageDigest.getInstance("SHA-256").digest(name.getBytes(StandardCharsets.UTF_8)))
+    BoundEnvironment(name, 1, 1, Seq(EnvironmentBuild(key, None, None)))
+  }
 
   /**
-    * Installs an environment on the unit whose interpreter is an executable shell script running
-    * `body`, so `startPythonProcess` runs it instead of Python.
+    * Puts the build of `environment` on the unit, as a fetch would, with an interpreter that is an
+    * executable shell script running `body`, where the builder puts it: in the build's virtual
+    * environment.
+    *
+    * @return the interpreter
+    */
+  private def putInterpreter(environment: BoundEnvironment, body: String): Path = {
+    val python =
+      environmentsRoot.resolve(environment.top.key).resolve("venv").resolve("bin").resolve("python")
+    Files.createDirectories(python.getParent)
+    Files.write(python, s"#!/bin/sh\n$body\n".getBytes(StandardCharsets.UTF_8))
+    python.toFile.setExecutable(true)
+    python
+  }
+
+  /**
+    * Puts a build on the unit whose interpreter is an executable shell script running `body`, so
+    * `startPythonProcess` runs it instead of Python.
     */
   private def standInInterpreter(name: String, body: String): Unit = {
     assume(!SystemUtils.IS_OS_WINDOWS, "the stand-in interpreter is a POSIX shell script")
-    val environment = standInEnvironment(name)
-    unitEnvironments.ensure(environment, _ => ()).get(30, TimeUnit.SECONDS)
-    val python = Path.of(unitEnvironments.interpreterFor(Some(environment)))
-    Files.write(python, s"#!/bin/sh\n$body\n".getBytes(StandardCharsets.UTF_8))
-    python.toFile.setExecutable(true)
+    val python = putInterpreter(standInEnvironment(name), body)
     assume(Files.isExecutable(python), "the stand-in interpreter is not executable here")
   }
 
@@ -470,31 +505,47 @@ class PythonWorkflowWorkerSpec
     worker.underlyingActor.RENVPath shouldBe worker.underlyingActor.RENVPath.trim
   }
 
-  it should "run the engine's interpreter when its operator asks for no environment" in {
-    val worker = newWorker(config())
+  it should "run the unit's one Python, outside a unit's image, whatever version its operator is bound to" in {
+    val local = new LocalPython("/opt/python-of-this-unit/bin/python")
 
-    chosenPythonBin(worker.underlyingActor) shouldBe python.executable
+    Seq(config(), config(Some(installed)), config(Some(absent))).foreach { workerConfig =>
+      val worker = TestActorRef[InertPythonWorkflowWorker](
+        new InertPythonWorkflowWorker(workerConfig, local)
+      )
+      chosenPythonBin(worker.underlyingActor) shouldBe "/opt/python-of-this-unit/bin/python"
+    }
   }
 
-  it should "run the interpreter of its operator's environment, as the unit installed it" in {
+  it should "run the Python of the top build of its operator's version, as the unit fetched it" in {
     val worker = newWorker(config(Some(installed)))
 
     val interpreter = chosenPythonBin(worker.underlyingActor)
 
-    interpreter shouldBe unitEnvironments.interpreterFor(Some(installed))
-    interpreter should not be python.executable
+    interpreter shouldBe
+      environmentsRoot
+        .resolve(installed.top.key)
+        .resolve("venv")
+        .resolve("bin")
+        .resolve("python")
+        .toString
     Files.isExecutable(Path.of(interpreter)) shouldBe true
-    Path.of(interpreter).startsWith(environmentsRoot) shouldBe true
   }
 
-  it should "fail, rather than run another interpreter, when its operator's environment is not installed on the unit" in {
+  it should "fail, rather than run another Python, when the build of its operator's version is not on the unit" in {
     val worker = newWorker(config(Some(absent)))
 
     val failure = failureOf(chosenPythonBin(worker.underlyingActor))
 
     failure shouldBe an[IllegalStateException]
+    failure.getMessage shouldBe "absent, version 1 is not on this computing unit."
+  }
+
+  it should "fail when its operator is bound to no version, on a unit that runs builds" in {
+    val failure = failureOf(chosenPythonBin(newWorker(config()).underlyingActor))
+
+    failure shouldBe an[IllegalStateException]
     failure.getMessage shouldBe
-      "Python environment 'absent' is not installed on this computing unit."
+      "The worker's operator names no environment version to run its Python in."
   }
 
   it should "start no process when it has no interpreter to run" in {
@@ -503,8 +554,7 @@ class PythonWorkflowWorkerSpec
 
     val failure = failureOf(readPrivate[Unit](actor, "startPythonProcess"))
 
-    failure.getMessage shouldBe
-      "Python environment 'absent' is not installed on this computing unit."
+    failure.getMessage shouldBe "absent, version 1 is not on this computing unit."
     readPrivate[Process](actor, "pythonServerProcess") shouldBe null
   }
 

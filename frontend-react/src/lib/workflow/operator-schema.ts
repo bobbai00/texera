@@ -50,6 +50,11 @@ export interface OperatorInfo {
   dynamicOutputPorts?: boolean;
   supportReconfiguration?: boolean;
   allowPortCustomization?: boolean;
+  /**
+   * The key of the environment that comes with Texera the type runs its Python in, such as "plotting", for a type that
+   * needs one: an environment picked for one of its operators must be based on it.
+   */
+  requiredEnvironment?: string;
 }
 
 /** A JSON schema as the backend writes it. Only what the app reads is typed; the rest passes through. */

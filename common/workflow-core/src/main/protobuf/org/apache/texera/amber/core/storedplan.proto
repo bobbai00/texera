@@ -114,7 +114,8 @@ message StoredPhysicalOp {
   // "<repositoryName>:<commitHash>". The code names each by this locator: see
   // UdfRepositoryDirectories.
   repeated string repositoryMounts = 13;
-  // Absent: the operator's workers run in the engine's own interpreter.
+  // The environment version the operator's workers run in. Every operator that runs Python has
+  // one; absent: the operator runs none.
   StoredPythonEnvironment pythonEnvironment = 14;
   // Absent: the operator reads nothing from outside the run.
   OperatorInputs inputs = 15;
@@ -196,13 +197,40 @@ message StoredAttribute {
   AttributeType attributeType = 2;
 }
 
-// A Python environment (PythonEnvironment): what a computing unit installs beside the engine's own.
+// The environment version a Python operator's workers run in, as a compile for a run bound it
+// (PythonEnvironmentRef.Bound): which version of which environment of the catalog, its builds,
+// and what the operator asked for.
 message StoredPythonEnvironment {
-  // What the plan's user calls the environment, which the operator asked for it by; not blank.
+  // What the plan's user calls the environment; not blank.
   string name = 1;
-  // The packages, as the canonical requirement lines of PythonRequirements ("tabulate==0.9.0").
-  // Sorted, each once.
-  repeated string requirements = 2;
+  // The environment's id in the catalog; at least 1.
+  int32 rid = 2;
+  // The version's number; at least 1.
+  int32 version = 3;
+  // The builds a worker runs on, the version's own first and Default's last: at least one, each
+  // once.
+  repeated StoredEnvironmentBuild builds = 4;
+  // What the operator asked for. Absent: nothing, so Default.
+  StoredEnvironmentRequest requested = 5;
+}
+
+// A build of an environment version (EnvironmentBuild).
+message StoredEnvironmentBuild {
+  // What names the build, its directory and its archive: 64 lowercase hex digits.
+  string key = 1;
+  // The archive's SHA-256, as 64 lowercase hex digits, and its size in bytes: both absent for a
+  // build that was being made when the plan was compiled, which the unit waits for.
+  optional string sha256 = 2;
+  optional int64 bytes = 3;
+}
+
+// The environment an operator asks for (PythonEnvironmentRef.Requested).
+message StoredEnvironmentRequest {
+  // The environment the operator's user picked, by its id in the catalog. Absent: none.
+  optional int32 picked = 1;
+  // The key of the environment that comes with Texera the operator needs ("plotting"). Absent:
+  // none.
+  optional string required = 2;
 }
 
 // An earlier execution's replay log, read up to one interaction.
@@ -244,8 +272,8 @@ message StoredMatchedResult {
 }
 
 // A change to one operator of a paused run (OperatorUpdate): the operator's new executor, what
-// its new code reads, and the Python environment it asks for. Written and read in the plan's
-// format version, as its own text.
+// its new code reads, and the environment it asks for. Written and read in the plan's format
+// version, as its own text.
 message StoredOperatorUpdate {
   // The version of this format the change is written in; a reader refuses another.
   int32 formatVersion = 1;
@@ -255,7 +283,6 @@ message StoredOperatorUpdate {
   OpExecInitInfo opExecInitInfo = 4;
   // The datasets and models the new code reads, as StoredPhysicalOp.repositoryMounts has them.
   repeated string repositoryMounts = 5;
-  // The name of the Python environment the changed operator asks to run in; empty for the
-  // engine's own.
-  string pythonEnvironment = 6;
+  // The environment the changed operator asks for. Absent: nothing, so Default.
+  StoredEnvironmentRequest pythonEnvironment = 6;
 }

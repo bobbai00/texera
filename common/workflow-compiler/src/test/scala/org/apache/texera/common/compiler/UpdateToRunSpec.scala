@@ -33,6 +33,7 @@ import org.apache.texera.amber.core.workflow.{
   OperatorUpdate,
   PhysicalOp,
   PhysicalPlanCodec,
+  PythonEnvironmentRef,
   PortIdentity,
   RepositoryMounts
 }
@@ -94,15 +95,12 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
   private def udf(
       id: String = "udf",
       code: String = udfCode,
-      environment: Option[String] = None,
+      environment: Option[Int] = None,
       parameters: List[UiUDFParameter] = Nil
   ): PythonUDFOpDescV2 = {
     val op = named(TestOperators.pythonOpDesc(), id)
     op.code = code
-    environment.foreach { name =>
-      op.defaultEnv = false
-      op.envName = name
-    }
+    environment.foreach(rid => op.environment = rid)
     op.uiParameters = parameters
     op
   }
@@ -114,7 +112,7 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
   }
 
   /** A scan of a fixture file, then a Python UDF on what it reads, then a Limit. */
-  private def udfPlan(environment: Option[String] = None): LogicalPlanPojo =
+  private def udfPlan(environment: Option[Int] = None): LogicalPlanPojo =
     LogicalPlanPojo(
       List(
         named(TestOperators.smallCsvScanOpDesc(), "scan"),
@@ -236,7 +234,7 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
       udfOpId,
       OpExecWithCode(changedCode("v2"), "python"),
       None,
-      None
+      PythonEnvironmentRef.Default
     )
   }
 
@@ -352,11 +350,9 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
   }
 
   it should "refuse a change the operator cannot be built from" in {
-    val blank = udf(code = changedCode("v2"), environment = Some("ml"))
-    blank.envName = "  "
+    val blank = udf(code = changedCode("v2"), parameters = List(datasetParameter("  ")))
 
-    refused(make(blank, workflow = udfPlan(environment = Some("ml")))) shouldBe
-      "Virtual Environment name is required when not using the default Python environment."
+    refused(make(blank)) should include("No dataset selected for the parameter 'DATA'")
   }
 
   it should "refuse a change that makes an operator one of another type" in {
@@ -364,16 +360,15 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
       "Operator udf is a Python UDF; a change cannot make it a Limit."
   }
 
-  it should "carry the Python environment the changed operator asks for, by name, for the unit to check" in {
-    decoded(make(udf(code = changedCode("v2")))).pythonEnvironment shouldBe None
-    Seq(Some("ml"), Some("  ml  ")).foreach { asked =>
-      withClue(s"$asked: ") {
-        decoded(
-          make(udf(environment = asked), workflow = udfPlan(environment = Some("ml")))
-        ).pythonEnvironment shouldBe Some("ml")
-      }
-    }
-    decoded(make(udf(environment = Some("other")))).pythonEnvironment shouldBe Some("other")
+  it should "carry the environment the changed operator asks for, for the unit to check" in {
+    // The unit refuses a change that asks for another than the running operator's workers run.
+    decoded(make(udf(code = changedCode("v2")))).pythonEnvironment shouldBe
+      PythonEnvironmentRef.Default
+    decoded(
+      make(udf(environment = Some(12)), workflow = udfPlan(environment = Some(12)))
+    ).pythonEnvironment shouldBe PythonEnvironmentRef.Requested(picked = Some(12))
+    decoded(make(udf(environment = Some(13)))).pythonEnvironment shouldBe
+      PythonEnvironmentRef.Requested(picked = Some(13))
   }
 
   it should "refuse a dataset version the execution's creator cannot read" in {

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "workflowId": {
     "id": "7"
   },
@@ -52,7 +52,17 @@
           },
           "storageLocation": "vfs:///wid/7/eid/42/globalportid/(logicalOpId=source,layerName=main,portId=0,isInternal=false,isInput=false)"
         }
-      ]
+      ],
+      "pythonEnvironment": {
+        "name": "Default",
+        "rid": 1,
+        "version": 1,
+        "builds": [
+          {
+            "key": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ]
+      }
     }
   ]
 }

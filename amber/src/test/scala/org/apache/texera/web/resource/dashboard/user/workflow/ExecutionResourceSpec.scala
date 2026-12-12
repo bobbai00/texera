@@ -63,7 +63,6 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalPlanCodec,
   PortIdentity,
   PreferCoordinator,
-  PythonEnvironment,
   PythonEnvironmentRef,
   ReplaySource,
   ResultTable,
@@ -88,7 +87,7 @@ import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SiteSettings, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
-  ENVIRONMENT_VERSION,
+  ENVIRONMENT_BUILD,
   OPERATOR_PORT_EXECUTIONS,
   RESOURCE,
   RESOURCE_ACCESS,
@@ -98,6 +97,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.{
+  EnvironmentBuildStatusEnum,
   PrivilegeEnum,
   UserRoleEnum,
   UserWarehouseFlavorEnum
@@ -1067,41 +1067,26 @@ class ExecutionResourceSpec
   // --- Python environments ---
 
   /** Makes user `uid`'s environment `name`, based on Default, adding `requirements`. */
-  private def saveEnvironment(uid: Int, name: String, requirements: Seq[String]): Integer = {
+  private def saveEnvironment(uid: Int, name: String, requirements: Seq[String]): Int = {
     Environments.syncBuiltins(getDSLContext)
     Environments
       .create(getDSLContext, Integer.valueOf(uid), name, None, None, requirements, gpu = false)
       .fold(refusal => fail(refusal.message), identity)
+      .intValue
   }
 
-  /**
-    * Makes user `uid`'s environment `name` with a second version written by hand, as no request
-    * could write it: adding `requirements` unchecked.
-    */
-  private def saveUncheckedEnvironment(uid: Int, name: String, requirements: Seq[String]): Unit = {
-    val rid = saveEnvironment(uid, name, Seq.empty)
-    getDSLContext
-      .insertInto(ENVIRONMENT_VERSION)
-      .set(ENVIRONMENT_VERSION.ENVID, rid)
-      .set(ENVIRONMENT_VERSION.VNO, Integer.valueOf(2))
-      .set(ENVIRONMENT_VERSION.BASE_EVID, Environments.newest(getDSLContext, rid).get.getBaseEvid)
-      .set(ENVIRONMENT_VERSION.REQUIREMENTS, requirements.toArray)
-      .execute()
-  }
-
-  /** A text source, then a Python UDF, `udf`, that asks to run in the environment `name`. */
-  private def udfPlanIn(name: String): LogicalPlanPojo = {
+  /** A text source, then a Python UDF, `udf`, that runs in the environment `picked`, or Default's. */
+  private def udfPlanIn(picked: Option[Int]): LogicalPlanPojo = {
     val text = named(new TextInputSourceOpDesc(), "text")
     text.textInput = "one\ntwo"
     val udf = named(TestOperators.pythonOpDesc(), "udf")
-    udf.defaultEnv = false
-    udf.envName = name
+    picked.foreach(rid => udf.environment = rid)
     LogicalPlanPojo(List(text, udf), List(link("text", "udf")), List.empty, List.empty)
   }
 
   /**
-    * A creator bound to the fixtures, but for the environments, which are resolved as the
-    * deployment resolves them for its user: from the environments the user may use.
+    * A creator bound to the fixtures, but for the environments, which are bound as the
+    * deployment binds them for its user: to the catalog's environments the user may use.
     */
   private def creatorOfOwnEnvironments(): FixtureCreator =
     new FixtureCreator(
@@ -1114,42 +1099,36 @@ class ExecutionResourceSpec
       .getOperator(PhysicalOpIdentity(OperatorIdentity("udf"), "main"))
       .pythonEnvironment
 
-  it should "resolve the Python environment a UDF names to its creator's own, and store what it holds in the plan" in {
-    // Two users have an environment of one name, each with their own packages.
-    saveEnvironment(creatorUid, "shared-name", Seq("Tabulate==0.9.0", "typing_extensions"))
-    saveEnvironment(readerUid, "shared-name", Seq("requests>=2.0"))
+  it should "bind a UDF to the newest version of the environment its creator picked, in the plan" in {
+    val nlp = saveEnvironment(creatorUid, "nlp", Seq("Tabulate==0.9.0"))
     val creator = creatorOfOwnEnvironments()
 
-    val execution = created(post(request(plan = udfPlanIn("shared-name")), creator = creator))
+    val execution = created(post(request(plan = udfPlanIn(Some(nlp))), creator = creator))
 
-    // The creator's, as canonical lines: what the unit that runs the plan installs.
-    val creators = PythonEnvironment("shared-name", Seq("tabulate==0.9.0", "typing-extensions"))
-    environmentOf(execution) shouldBe PythonEnvironmentRef.Resolved(creators)
-    val plan = planOf(execution)
-    // Its workers run where the unit installs environments.
-    plan.plan
+    // The creator's newest version, on its build and Default's under it: asked for, as none is
+    // made yet, so the unit that runs the plan waits for them.
+    val PythonEnvironmentRef.Bound(environment, requested) = environmentOf(execution)
+    requested shouldBe PythonEnvironmentRef.Requested(picked = Some(nlp))
+    (environment.name, environment.rid, environment.version) shouldBe (("nlp", nlp, 1))
+    environment.builds.map(_.sha256) shouldBe Seq(None, None)
+    // Its workers run where the unit fetches builds.
+    planOf(execution).plan
       .getOperator(PhysicalOpIdentity(OperatorIdentity("udf"), "main"))
       .locationPreference shouldBe Some(PreferCoordinator)
-    // The reader, who may run the workflow on a unit of their own, gets their own environment
-    // of that name.
-    val readers = created(
-      post(request(plan = udfPlanIn("shared-name"), cuid = readerCuid), readerUid, creator)
-    )
-    environmentOf(readers) shouldBe
-      PythonEnvironmentRef.Resolved(PythonEnvironment("shared-name", Seq("requests>=2.0")))
-    creator.resolvedFor.toList shouldBe List(
-      Integer.valueOf(creatorUid),
-      Integer.valueOf(readerUid)
-    )
+    // A UDF that picks none runs in Default's newest version.
+    val inDefault = created(post(request(plan = udfPlanIn(None)), creator = creator))
+    val PythonEnvironmentRef.Bound(default, _) = environmentOf(inDefault)
+    (default.name, default.builds) shouldBe (("Default", environment.builds.tail))
+    creator.resolvedFor.toList shouldBe List.fill(2)(Integer.valueOf(creatorUid))
   }
 
   it should "refuse an environment its creator may not use as the UDF's error, another user's private one included" in {
-    saveEnvironment(strangerUid, "strangers-own", Seq("tabulate==0.9.0"))
+    val strangers = saveEnvironment(strangerUid, "strangers-own", Seq("tabulate==0.9.0"))
 
-    Seq("strangers-own", "kept-by-nobody").foreach { name =>
-      withClue(s"$name: ") {
+    Seq(strangers, strangers + 1000).foreach { rid =>
+      withClue(s"$rid: ") {
         val failure = compileFailure(
-          post(request(plan = udfPlanIn(name)), creator = creatorOfOwnEnvironments())
+          post(request(plan = udfPlanIn(Some(rid))), creator = creatorOfOwnEnvironments())
         )
 
         failure.operatorErrors.keySet shouldBe Set("udf")
@@ -1157,33 +1136,32 @@ class ExecutionResourceSpec
         error.`type` shouldBe COMPILATION_ERROR
         error.operatorId shouldBe "udf"
         error.message shouldBe "org.apache.texera.common.compiler.PythonEnvironmentNotResolved: " +
-          s"There is no Python environment named '$name' that you can use: none of yours, none " +
-          "that comes with Texera and none shared with you has that name. To run this " +
-          "workflow, create one with this name, or ask its owner to share theirs."
+          s"The environment picked for this operator (id $rid) is not one you can use: it was " +
+          "removed, or it is someone else's and is not shared with you. Pick another, or none."
         // No plan is made to run in another environment, or in none.
         row(failure.eid).getOutcome shouldBe 4
       }
     }
   }
 
-  it should "refuse an environment with packages pip may not read as the UDF's error" in {
-    // Versions written by hand: a request could not write them.
-    saveUncheckedEnvironment(creatorUid, "with-an-extra", Seq("tabulate==0.9.0", "pkg[extra]"))
-    saveUncheckedEnvironment(creatorUid, "with-an-option", Seq("--index-url=https://example.com"))
+  it should "refuse a UDF bound to a version whose build failed as the UDF's error, with the builder's reason" in {
+    val broken = saveEnvironment(creatorUid, "broken", Seq("nosuchpackage==1"))
+    // The unit manager's builder could not make it.
+    getDSLContext
+      .update(ENVIRONMENT_BUILD)
+      .set(ENVIRONMENT_BUILD.STATUS, EnvironmentBuildStatusEnum.FAILED)
+      .set(ENVIRONMENT_BUILD.ERROR, "Because nosuchpackage was not found in the package registry.")
+      .where(ENVIRONMENT_BUILD.EVID.eq(Environments.newest(getDSLContext, broken).get.getEvid))
+      .execute()
 
-    def errorOf(name: String): String =
-      compileFailure(post(request(plan = udfPlanIn(name)), creator = creatorOfOwnEnvironments()))
-        .operatorErrors("udf")
-        .message
+    val failure = compileFailure(
+      post(request(plan = udfPlanIn(Some(broken))), creator = creatorOfOwnEnvironments())
+    )
 
-    errorOf("with-an-extra") should endWith(
-      "Python environment 'with-an-extra' cannot be installed: Package \"pkg[extra]\" is not " +
-        "valid: it contains '['."
-    )
-    errorOf("with-an-option") should endWith(
-      "Python environment 'with-an-option' cannot be installed: Package \"--index-url\" is not " +
-        "valid: it starts with '-'."
-    )
+    failure.operatorErrors("udf").message shouldBe
+      "org.apache.texera.common.compiler.PythonEnvironmentNotResolved: broken, version 1 could " +
+        "not be built: Because nosuchpackage was not found in the package registry."
+    row(failure.eid).getOutcome shouldBe 4
   }
 
   it should "answer 500, not the UDF's error, when an environment cannot be resolved for a reason not the workflow's" in {
@@ -1193,7 +1171,7 @@ class ExecutionResourceSpec
     )
 
     val failure = intercept[InternalServerErrorException] {
-      post(request(plan = udfPlanIn("ml")), creator = creator)
+      post(request(plan = udfPlanIn(None)), creator = creator)
     }
 
     failure.getResponse.getStatus shouldBe 500

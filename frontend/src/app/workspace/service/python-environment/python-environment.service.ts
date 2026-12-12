@@ -34,20 +34,31 @@ export interface PythonEnvironment {
   packages: Record<string, string>;
   /** Whether it is the user's own, neither shared with them nor one that comes with Texera. */
   own: boolean;
+  /** The name of its owner. */
+  ownerName?: string;
+  /** The key it comes with Texera under, such as "plotting", for one that does. */
+  builtinKey?: string;
+  /** What its newest version is based on: the environment, by its id, and its key if it comes with Texera. */
+  base?: { rid: number; builtinKey?: string };
 }
 
 /** What this service reads of the catalog's environment (api/catalog/kinds/environment.tsp). */
 interface CatalogEnvironment {
   rid: number;
   name: string;
-  owner: { uid: number };
+  owner: { uid: number; name?: string };
   accessLevel: "NONE" | "READ" | "WRITE" | "OWN";
+  builtinKey?: string;
   latest: CatalogEnvironmentVersion;
 }
 
-/** What this service reads of a version of an environment: the lines of the packages it adds. */
+/**
+ * What this service reads of a version of an environment: the lines of the packages it adds, and
+ * the version it is based on.
+ */
 interface CatalogEnvironmentVersion {
   requirements: string[];
+  base?: { rid: number; builtinKey?: string };
 }
 
 /** A page of a list of the catalog. */
@@ -119,12 +130,50 @@ export class PythonEnvironmentService {
 }
 
 function fromCatalog(environment: CatalogEnvironment): PythonEnvironment {
+  const base = environment.latest.base;
   return {
     rid: environment.rid,
     name: environment.name,
     packages: Object.fromEntries(environment.latest.requirements.map(split)),
     own: environment.accessLevel === "OWN" && environment.owner.uid !== SYSTEM_UID,
+    ...(environment.owner.name !== undefined && { ownerName: environment.owner.name }),
+    ...(environment.builtinKey !== undefined && { builtinKey: environment.builtinKey }),
+    ...(base && { base: { rid: base.rid, ...(base.builtinKey !== undefined && { builtinKey: base.builtinKey }) } }),
   };
+}
+
+/** The names of the environments that come with Texera, by their keys (amber/environments/*.txt). */
+const BUILTIN_NAMES: Record<string, string> = {
+  default: "Default",
+  plotting: "Plotting",
+  "scikit-learn": "Scikit-learn",
+  "hugging-face": "Hugging Face",
+  reddit: "Reddit",
+};
+
+/** The name of the environment that comes with Texera under `key`, for when it is not there to say it itself. */
+export function builtinName(key: string): string {
+  return BUILTIN_NAMES[key] ?? key;
+}
+
+/**
+ * Whether `environment`, at its newest version, is the one that comes with Texera under `key` or is
+ * based on it at any depth, as far as `all`, the environments the user may use, tell: what an
+ * environment picked for an operator that needs that one must be. Every environment is based on
+ * Default. Compiling the workflow decides it from the versions themselves.
+ */
+export function isBasedOn(environment: PythonEnvironment, key: string, all: readonly PythonEnvironment[]): boolean {
+  if (key === "default") return true;
+  const byId = new Map(all.map(each => [each.rid, each]));
+  const seen = new Set<number>();
+  for (let current: PythonEnvironment | undefined = environment; current && !seen.has(current.rid); ) {
+    if (current.builtinKey === key) return true;
+    seen.add(current.rid);
+    const base: PythonEnvironment["base"] = current.base;
+    if (base?.builtinKey === key) return true;
+    current = base && byId.get(base.rid);
+  }
+  return false;
 }
 
 /** One requirement line for each package: its name, then its bound. */

@@ -26,6 +26,11 @@ import org.apache.texera.amber.core.storage.{
   ScanFileResolver
 }
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
+import org.apache.texera.amber.core.workflow.{
+  BoundEnvironment,
+  EnvironmentBuild,
+  PythonEnvironmentRef
+}
 import org.apache.texera.amber.operator.aggregate.{
   AggregateOpDesc,
   AggregationFunction,
@@ -37,9 +42,13 @@ import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.json.JSONLScanSourceOpDesc
 import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
 import org.apache.texera.amber.operator.udf.python.source.PythonUDFSourceOpDescV2
+import org.apache.texera.common.python.BuiltinEnvironments
 
 import java.net.URI
+import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
+import java.security.MessageDigest
+import java.util.HexFormat
 
 object TestOperators {
 
@@ -80,6 +89,46 @@ object TestOperators {
       versionPath,
       throw new FileNotFoundException(s"Version $versionPath not found.")
     )
+
+  /** The build of Default's version 1 that `fixtureEnvironment` binds every operator on. */
+  val fixtureDefaultBuild: EnvironmentBuild = fixtureBuild("default")
+
+  /**
+    * Binds what a Python operator asks for as a user's resolver does, which needs a database:
+    * to a version 1 of the environment its user picked, of the one that comes with Texera it
+    * needs, or of Default, each with a made build of its own on Default's. Tests hand it to the
+    * compiler; a unit that runs Python locally (environments.unit.python = "local") runs its one
+    * Python for each.
+    */
+  def fixtureEnvironment(requested: PythonEnvironmentRef.Requested): BoundEnvironment =
+    requested match {
+      case PythonEnvironmentRef.Requested(Some(rid), _) =>
+        BoundEnvironment(
+          s"environment $rid",
+          rid,
+          1,
+          Seq(fixtureBuild(s"picked-$rid"), fixtureDefaultBuild)
+        )
+      case PythonEnvironmentRef.Requested(None, Some(key)) if key != BuiltinEnvironments.Default =>
+        BoundEnvironment(
+          BuiltinEnvironments.get(key).fold(key)(_.name),
+          // Default's is 1, as the catalog makes Default first.
+          BuiltinEnvironments.all.indexWhere(_.key == key) + 2,
+          1,
+          Seq(fixtureBuild(key), fixtureDefaultBuild)
+        )
+      case _ => BoundEnvironment("Default", 1, 1, Seq(fixtureDefaultBuild))
+    }
+
+  // A made build whose key and digest are those of `label`.
+  private def fixtureBuild(label: String): EnvironmentBuild = {
+    val hex = HexFormat
+      .of()
+      .formatHex(
+        MessageDigest.getInstance("SHA-256").digest(label.getBytes(StandardCharsets.UTF_8))
+      )
+    EnvironmentBuild(hex, Some(hex), Some(label.length.toLong))
+  }
 
   val parentDir = Path
     .of(sys.env.getOrElse("TEXERA_HOME", "."))

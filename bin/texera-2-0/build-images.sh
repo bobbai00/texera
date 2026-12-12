@@ -28,8 +28,11 @@
 #      on this machine makes their dists, and each dist becomes a thin layer over the published image
 #      of the same name (--base). The result service has no published image and is layered over the
 #      file service's; the resource catalog service is layered over the config service's. The
-#      dashboard's image also gets the Angular app (frontend/), built here with Node 24, and the
-#      computing unit's gets the Python engine with its generated protobuf modules.
+#      dashboard's image also gets the Angular app (frontend/), built here with Node 24. The computing
+#      unit's is layered over the plain JDK image of its Dockerfile's runtime stage instead
+#      (bin/dockerfiles/computing-unit-master.dockerfile), as the published one carries Python: a unit
+#      has none, the builds of the environments its runs use bring it. It gets the Python engine's
+#      source, with its generated protobuf modules.
 #   2. The services with a Dockerfile of their own: agent-service
 #      (bin/dockerfiles/agent-service.dockerfile), bio-mcp-service and mcp-service (<service>/Dockerfile),
 #      shared-editing-service (frontend-react/shared-editing-service/Dockerfile), react-frontend
@@ -70,6 +73,7 @@ ALL_IMAGES="$SCALA_IMAGES $DOCKERFILE_IMAGES $RETAGGED_IMAGES"
 DASHBOARD=dashboard-service
 UNIT=workflow-execution-coordinator
 UNIT_PYTHON=/texera/amber/src/main/python
+UNIT_DOCKERFILE=bin/dockerfiles/computing-unit-master.dockerfile
 
 say() { echo "== $*"; }
 die() { echo "build-images.sh: $*" >&2; exit 1; }
@@ -153,7 +157,15 @@ dockerfile_of() {
     environment-builder) echo "bin/dockerfiles/environment-builder.dockerfile:." ;;
   esac
 }
-base_image() { echo "$BASE_REGISTRY/texera-$1:$BASE_TAG"; }
+# The image a thin layer goes over. The computing unit's is the runtime stage's of its Dockerfile, which
+# holds no Python, rather than the published image, which does.
+base_image() {
+  if [ "$1" = "$UNIT" ]; then
+    awk '$1 == "FROM" && $NF == "runtime" { print $2 }' "$ROOT/$UNIT_DOCKERFILE"
+  else
+    echo "$BASE_REGISTRY/texera-$1:$BASE_TAG"
+  fi
+}
 out_image() { echo "$REGISTRY/texera-$1:$TAG"; }
 
 # ------------------------------------------------------------------------------------------- arguments
@@ -298,7 +310,7 @@ check() {
     for file in amber/src/main/python amber/src/main/protobuf common/workflow-core/src/main/protobuf; do
       [ -d "$ROOT/$file" ] || problem "$file, for the Python engine of $UNIT"
     done
-    [ -f "$ROOT/amber/operator-requirements.txt" ] || problem "amber/operator-requirements.txt"
+    [ -n "$(base_image "$UNIT")" ] || problem "the runtime stage of $UNIT_DOCKERFILE, the image $UNIT goes over"
   fi
   if $angular; then
     case $(node --version 2>/dev/null || true) in
@@ -399,18 +411,21 @@ thin_dockerfile() {
   echo "FROM $(base_image "$(base_of "$name")")"
   echo "USER root"
   if [ "$name" = "$UNIT" ]; then
-    cat <<'EOF'
-# The Python packages are the base image's. A requirements file of the checkout that differs from the base
-# image's copy in /tmp is installed, and becomes the copy.
-COPY requirements/ /tmp/checkout-requirements/
-RUN for f in requirements.txt operator-requirements.txt; do \
-      cmp -s "/tmp/checkout-requirements/$f" "/tmp/$f" \
-        || { python3 -m pip install --no-cache-dir -r "/tmp/checkout-requirements/$f" && cp "/tmp/checkout-requirements/$f" "/tmp/$f"; } \
-        || exit 1; \
-    done; rm -rf /tmp/checkout-requirements
+    # As the runtime stage of its Dockerfile makes it.
+    cat <<EOF
+# No Python and no Python packages: the builds of the environments its runs use bring them, fetched to
+# /var/lib/texera/environments (environments.conf), which the account it runs as owns.
+RUN groupadd --system --gid 1001 texera \\
+ && useradd --system --uid 1001 --gid texera --home-dir /texera --no-create-home texera \\
+ && mkdir -p $root /var/lib/texera/environments \\
+ && chown -R texera:texera /texera /var/lib/texera
+ENV TEXERA_ENVIRONMENTS_UNIT_PYTHON=builds
+WORKDIR $root
+COPY --chown=1001:1001 legal/ /texera/
 EOF
+  else
+    echo "RUN rm -rf $gone"
   fi
-  echo "RUN rm -rf $gone"
   echo "COPY --chown=1001:1001 app/ $root/"
   for pair in $(resources_of "$name"); do
     echo "COPY --chown=1001:1001 res/$number/ ${pair#*:}/"
@@ -422,6 +437,10 @@ EOF
   if [ "$(base_of "$name")" != "$name" ]; then
     echo "EXPOSE $(port_of "$name")"
     echo "CMD [\"bin/$(module_of "$name")\"]"
+  fi
+  if [ "$name" = "$UNIT" ]; then
+    echo "EXPOSE 8085"
+    echo "CMD [\"bin/computing-unit-master\"]"
   fi
 }
 
@@ -463,8 +482,9 @@ thin_context() {
       --exclude .ipynb_checkpoints/ --exclude .pytype/ --exclude .pytest_cache/ --exclude .ruff_cache/ \
       --exclude .mypy_cache/ --exclude /proto/ "$ROOT/amber/src/main/python/" "$context/python/"
     generate_protos "$context/python/proto"
-    mkdir -p "$context/requirements"
-    cp "$ROOT/amber/requirements.txt" "$ROOT/amber/operator-requirements.txt" "$context/requirements/"
+    # Its license files, which the published image would otherwise have given it: those of the dist.
+    mkdir -p "$context/legal"
+    cp "$dist/LICENSE" "$dist/NOTICE" "$dist/DISCLAIMER" "$context/legal/"
   fi
   if [ "$name" = "$DASHBOARD" ] && $angular; then rsync -a "$ROOT/frontend/dist/" "$context/frontend-dist/"; fi
   thin_dockerfile "$name" >"$context/Dockerfile"

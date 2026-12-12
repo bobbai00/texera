@@ -52,7 +52,7 @@ import io.fabric8.kubernetes.client.dsl.{
   Resource
 }
 import io.fabric8.kubernetes.client.{KubernetesClient => Fabric8Client}
-import org.apache.texera.common.config.KubernetesConfig
+import org.apache.texera.common.config.{EnvironmentsConfig, KubernetesConfig}
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.{mock, times, verify, when}
@@ -466,6 +466,26 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     // `restricted` on the pool namespace still admits the pod.
     volumeNames(built) should not contain "texera-mounts"
     mountNames(container) should not contain "texera-mounts"
+  }
+
+  it should "give the unit a disk of its own for the builds of environments, where they were built" in {
+    // A build's virtual environment names its own path, so it must be unpacked at the root the
+    // builder built it at; the pod asks for the disk, so it lands on a machine that has it.
+    val built = captureCreatedPod(6) { (client, cuid) =>
+      new KubernetesClient(client).createPod(cuid, "1", "2Gi", "0", Map.empty)
+    }
+    val size = KubernetesConfig.computingUnitEnvironmentCacheSize
+    val container = built.getSpec.getContainers.asScala.head
+    val mount = container.getVolumeMounts.asScala
+      .find(_.getName == KubernetesClient.EnvironmentBuildsVolume)
+      .getOrElse(fail("no mount of the builds of environments"))
+    mount.getMountPath shouldBe EnvironmentsConfig.root
+    val volume = built.getSpec.getVolumes.asScala
+      .find(_.getName == KubernetesClient.EnvironmentBuildsVolume)
+      .getOrElse(fail("no volume for the builds of environments"))
+    volume.getEmptyDir.getSizeLimit.toString shouldBe size
+    volume.getHostPath shouldBe null
+    container.getResources.getRequests.asScala("ephemeral-storage").toString shouldBe size
   }
 
   it should "wire the mount contract into the pod only when mounting is enabled" in {

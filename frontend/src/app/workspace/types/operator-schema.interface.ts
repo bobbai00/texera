@@ -51,6 +51,12 @@ export interface OperatorAdditionalMetadata
     dynamicOutputPorts?: boolean;
     supportReconfiguration?: boolean;
     allowPortCustomization?: boolean;
+    /**
+     * The key of the environment that comes with Texera the type runs its Python in, such as
+     * "plotting", for a type that needs one: an environment picked for one of its operators must
+     * be based on it.
+     */
+    requiredEnvironment?: string;
   }> {}
 
 export interface OperatorSchema
@@ -92,7 +98,8 @@ export function areOperatorSchemasEqual(schema1: OperatorSchema, schema2: Operat
     meta1.operatorGroupName !== meta2.operatorGroupName ||
     meta1.operatorDescription !== meta2.operatorDescription ||
     meta1.supportReconfiguration !== meta2.supportReconfiguration ||
-    meta1.allowPortCustomization !== meta2.allowPortCustomization
+    meta1.allowPortCustomization !== meta2.allowPortCustomization ||
+    meta1.requiredEnvironment !== meta2.requiredEnvironment
   ) {
     return false;
   }

@@ -59,15 +59,29 @@ export type TextControl = ComponentType<{
   onChange: (value: string) => void;
 }>;
 
+/** A control that picks the environment an operator runs its Python in, by the environment's id. */
+export type EnvironmentControl = ComponentType<{
+  /** The id that the field's label points to. */
+  id: string;
+  /** The id of the environment picked; undefined while none is, and the operator runs in the one it needs. */
+  value: number | undefined;
+  /** The key of the environment that comes with Texera the operator needs, such as "plotting", if it needs one. */
+  required?: string;
+  disabled?: boolean;
+  onChange: (value: number | undefined) => void;
+}>;
+
 /**
  * The controls that come from another feature, by the kind of field each edits. A field whose control is not
- * given is edited as text.
+ * given is edited as text, or as a number for an environment's id.
  */
 export interface PropertyControls {
   /** Picks a file of a dataset. */
   datasetFile?: TextControl;
   /** Picks a version of a dataset. */
   datasetVersion?: TextControl;
+  /** Picks the environment an operator runs its Python in. */
+  environment?: EnvironmentControl;
 }
 
 export interface PropertyFormProps {
@@ -79,6 +93,8 @@ export interface PropertyFormProps {
   /** Properties that are edited somewhere else, such as an operator's code. */
   omit?: readonly string[];
   controls?: PropertyControls;
+  /** The key of the environment that comes with Texera the operator needs, for the field that picks one. */
+  requiredEnvironment?: string;
   disabled?: boolean;
   /** A property was given a value, or cleared: then the value is undefined. */
   onChange: (key: string, value: unknown) => void;
@@ -89,6 +105,7 @@ interface FormContext {
   root: JsonSchema;
   inputSchemas: (Attribute[] | undefined)[];
   controls: PropertyControls;
+  requiredEnvironment?: string;
   disabled: boolean;
 }
 
@@ -101,6 +118,7 @@ export function PropertyForm({
   inputSchemas,
   omit,
   controls = noControls,
+  requiredEnvironment,
   disabled = false,
   onChange,
 }: PropertyFormProps) {
@@ -109,7 +127,7 @@ export function PropertyForm({
       schema={schema}
       values={values}
       omit={omit}
-      context={{ root: schema, inputSchemas, controls, disabled }}
+      context={{ root: schema, inputSchemas, controls, requiredEnvironment, disabled }}
       onChange={onChange}
     />
   );
@@ -186,6 +204,7 @@ function PropertyControl({ field, value, warning, context, onChange }: ControlPr
   );
   // A text field that is emptied is cleared, unless the operator needs it: then it is empty text.
   const setText = (next: string) => onChange(next === "" && !required ? undefined : next);
+  const numeric = kind === "number" || kind === "environment";
 
   switch (kind) {
     case "switch":
@@ -316,6 +335,24 @@ function PropertyControl({ field, value, warning, context, onChange }: ControlPr
         </Field>
       );
     }
+    case "environment": {
+      const Control = context.controls.environment;
+      // Without the control, the id is typed like any number.
+      if (!Control) break;
+      return (
+        <Field>
+          <FieldLabel htmlFor={id}>{label}</FieldLabel>
+          <Control
+            id={id}
+            value={typeof value === "number" ? value : undefined}
+            required={context.requiredEnvironment}
+            disabled={disabled}
+            onChange={onChange}
+          />
+          {description}
+        </Field>
+      );
+    }
     case "delimiter":
       return (
         <DelimiterField
@@ -359,12 +396,12 @@ function PropertyControl({ field, value, warning, context, onChange }: ControlPr
       ) : (
         <Input
           id={id}
-          type={kind === "number" ? "number" : kind === "password" ? "password" : "text"}
+          type={numeric ? "number" : kind === "password" ? "password" : "text"}
           value={text}
           placeholder={kind === "column" ? "Column name" : undefined}
           disabled={disabled}
           onChange={event =>
-            kind === "number"
+            numeric
               ? onChange(event.target.value === "" ? undefined : Number(event.target.value))
               : setText(event.target.value)
           }

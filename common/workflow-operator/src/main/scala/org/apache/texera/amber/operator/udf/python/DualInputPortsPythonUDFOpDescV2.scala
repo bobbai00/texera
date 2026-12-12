@@ -26,10 +26,13 @@ import org.apache.texera.amber.core.executor.OpExecWithCode
 import org.apache.texera.amber.core.tuple.{Attribute, Schema}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow._
-import org.apache.texera.amber.operator.LogicalOp
+import org.apache.texera.amber.operator.{LogicalOp, RunsInEnvironment}
 import org.apache.texera.amber.operator.metadata.{OperatorGroupConstants, OperatorInfo}
 
-class DualInputPortsPythonUDFOpDescV2 extends LogicalOp with PythonUdfUiParameterSupport {
+class DualInputPortsPythonUDFOpDescV2
+    extends LogicalOp
+    with PythonUdfUiParameterSupport
+    with RunsInEnvironment {
   @JsonProperty(
     required = true,
     defaultValue =
@@ -83,18 +86,6 @@ class DualInputPortsPythonUDFOpDescV2 extends LogicalOp with PythonUdfUiParamete
   @JsonPropertyDescription("Keep the original input columns?")
   var retainInputColumns: Boolean = Boolean.box(false)
 
-  @JsonProperty(required = true, defaultValue = "true")
-  @JsonSchemaTitle("Default Python Environment")
-  @JsonPropertyDescription("Use Default Python Environment")
-  var defaultEnv: Boolean = Boolean.box(true)
-
-  @JsonProperty()
-  @JsonSchemaTitle("Virtual Environment")
-  @JsonPropertyDescription(
-    "Python Environment you would like this UDF to be executed within"
-  )
-  var envName: String = ""
-
   @JsonProperty
   @JsonSchemaTitle("Extra output column(s)")
   @JsonPropertyDescription(
@@ -108,16 +99,6 @@ class DualInputPortsPythonUDFOpDescV2 extends LogicalOp with PythonUdfUiParamete
   ): PhysicalOp = {
     Preconditions.checkArgument(workers >= 1, "Need at least 1 worker.", Array())
 
-    val pythonEnvironment =
-      if (defaultEnv) PythonEnvironmentRef.EngineDefault
-      else {
-        val trimmed = envName.trim
-        if (trimmed.isEmpty)
-          throw new RuntimeException(
-            "Virtual Environment name is required when not using the default Python environment."
-          )
-        PythonEnvironmentRef.Named(trimmed)
-      }
     val codeWithParameters = injectUiParameters(code)
 
     val physicalOp = if (workers > 1) {
@@ -167,7 +148,7 @@ class DualInputPortsPythonUDFOpDescV2 extends LogicalOp with PythonUdfUiParamete
           Map(operatorInfo.outputPorts.head.id -> outputSchema)
         })
       )
-      .withPythonEnvironment(pythonEnvironment)
+      .withPythonEnvironment(requestedEnvironment)
       .withResourceBinding(resourceBinding(code))
   }
 

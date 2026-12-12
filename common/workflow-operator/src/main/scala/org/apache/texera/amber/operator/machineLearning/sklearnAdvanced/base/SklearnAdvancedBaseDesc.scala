@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.machineLearning.sklearnAdvanced.base
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{JsonIgnore, JsonProperty, JsonPropertyDescription}
 import com.kjetland.jackson.jsonSchema.annotations.{JsonSchemaInject, JsonSchemaTitle}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType, Schema}
@@ -140,6 +141,10 @@ abstract class SklearnMLOperatorDescriptor[T <: ParamClass]
     extends PythonOperatorDescriptor
     with StandaloneCodeGenerator
     with JsonSchemaCustomizer {
+
+  // Its model is a scikit-learn one.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.ScikitLearn)
+
   @JsonIgnore
   def getImportStatements: String
 

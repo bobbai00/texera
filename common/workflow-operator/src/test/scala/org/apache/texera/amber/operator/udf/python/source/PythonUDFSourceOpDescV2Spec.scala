@@ -86,29 +86,18 @@ class PythonUDFSourceOpDescV2Spec extends AnyFlatSpec with UdfDescriptorSpecSupp
     expectResourceLeftToPlan(d, sourceUdfCode, "python", PythonUdfUiParameterInjector.inject)
   }
 
-  it should "reject a blank virtual-environment name when the default env is disabled" in {
+  it should "ask for the environment its user picked, by its id" in {
     val d = new PythonUDFSourceOpDescV2
     d.code = "yield"
-    d.defaultEnv = false
-    d.envName = "   "
-    val ex = intercept[RuntimeException] { buildPhysicalOp(d) }
-    ex.getMessage shouldBe
-      "Virtual Environment name is required when not using the default Python environment."
+    d.environment = 12
+    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.Requested(picked = Some(12))
   }
 
-  it should "name the trimmed virtual environment when the default env is disabled" in {
+  it should "ask for Default's environment when its user picked none, as it needs none" in {
     val d = new PythonUDFSourceOpDescV2
     d.code = "yield"
-    d.defaultEnv = false
-    d.envName = "  my-venv  "
-    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.Named("my-venv")
-  }
-
-  it should "run in the engine's own environment by default, whatever name is left in the field" in {
-    val d = new PythonUDFSourceOpDescV2
-    d.code = "yield"
-    d.envName = "my-venv"
-    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.EngineDefault
+    d.requiredEnvironment shouldBe None
+    buildPhysicalOp(d).pythonEnvironment shouldBe PythonEnvironmentRef.Default
   }
 
   it should "mark the op parallelizable with the requested worker count when workers > 1" in {
@@ -124,15 +113,13 @@ class PythonUDFSourceOpDescV2Spec extends AnyFlatSpec with UdfDescriptorSpecSupp
     val d = new PythonUDFSourceOpDescV2
     d.code = "yield"
     d.workers = 2
-    d.defaultEnv = false
-    d.envName = "venv"
+    d.environment = 12
     d.columns = List(new Attribute("a", AttributeType.STRING))
     d.uiParameters = List(uiParameter("count", "7"))
     val p = roundTrip(d)
     p.code shouldBe "yield"
     p.workers shouldBe 2
-    p.defaultEnv shouldBe false
-    p.envName shouldBe "venv"
+    p.environment shouldBe 12
     p.columns shouldBe List(new Attribute("a", AttributeType.STRING))
     p.uiParameters.map(_.attribute) shouldBe List(new Attribute("count", AttributeType.INTEGER))
     p.uiParameters.map(_.value) shouldBe List("7")

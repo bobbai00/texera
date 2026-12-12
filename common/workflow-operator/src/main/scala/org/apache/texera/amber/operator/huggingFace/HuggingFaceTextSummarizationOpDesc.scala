@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.huggingFace
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{JsonProperty, JsonPropertyDescription}
 import com.kjetland.jackson.jsonSchema.annotations.JsonSchemaInject
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
@@ -47,6 +48,10 @@ import org.apache.texera.amber.pybuilder.PythonTemplateBuilder.{
 class HuggingFaceTextSummarizationOpDesc
     extends PythonOperatorDescriptor
     with StandaloneCodeGenerator {
+
+  // Its model runs on transformers and torch.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.HuggingFace)
+
   @JsonProperty(value = "attribute", required = true)
   @JsonPropertyDescription("attribute to perform text summarization on")
   @AutofillAttributeName

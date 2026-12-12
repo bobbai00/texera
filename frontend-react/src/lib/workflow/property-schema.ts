@@ -22,12 +22,11 @@
 //   autofill, autofillAttributeOnPort   the value is a column of an input port, or a list of columns
 //   hideTarget, hideType, hideExpectedValue, hideOnNull   a field is hidden by the value of a sibling
 //   toggleHidden   a switch that hides the siblings it names while it is off
-//   widget.formlyConfig   a long text, a password, or a delimiter
+//   widget.formlyConfig   a long text, a password, a delimiter, or the environment an operator runs its Python in
 //   allOf, if, then, else   a property is needed only while another has some value
 //   attributeTypeRules   the types that the column a property names is expected to have
 //   additionalEnumValue   one more choice beside the columns, such as "Add New Column"
-// A few properties are something their schema does not say, and are known by their name: see kindsByName and
-// amendments.
+// A few properties are something their schema does not say, and are known by their name: see kindsByName.
 // A hidden field's rule looks at the values beside it, so in a list of rows each row decides for itself.
 
 import type { Attribute } from "./compilation";
@@ -58,6 +57,7 @@ export type FieldKind =
   | "datasetFile"
   | "datasetVersion"
   | "delimiter"
+  | "environment"
   | "unknown";
 
 /**
@@ -69,12 +69,6 @@ const kindsByName = new Map<string, FieldKind>([
   ["fileName", "datasetFile"],
   // The path of a version of a dataset, as a whole.
   ["datasetVersionPath", "datasetVersion"],
-]);
-
-/** What a property's schema leaves out, by the property's name, said in the schema's own keywords. */
-const amendments = new Map<string, JsonSchema>([
-  // A UDF names a Python environment of its own only when it does not use the default one.
-  ["envName", { hideTarget: "defaultEnv", hideType: "equals", hideExpectedValue: "true" }],
 ]);
 
 /** A property that is needed only while others have certain values: {if: {properties: {x: {const}}}, then, else}. */
@@ -99,9 +93,7 @@ export function resolve(schema: JsonSchema, root: JsonSchema): JsonSchema {
 
 /** The fields of an object to show for its current values, in the order the backend gives them. */
 export function visibleFields(schema: JsonSchema, root: JsonSchema, values: Record<string, unknown>): PropertyField[] {
-  const properties = Object.entries(schema.properties ?? {})
-    .filter(([key]) => !hiddenKeys.has(key))
-    .map(([key, property]): [string, JsonSchema] => [key, { ...amendments.get(key), ...property }]);
+  const properties = Object.entries(schema.properties ?? {}).filter(([key]) => !hiddenKeys.has(key));
   const required = requiredFor(schema, values);
   const switchedOff = new Set(
     properties.flatMap(([key, property]) =>
@@ -150,6 +142,8 @@ export function fieldKind({ key, schema }: Pick<PropertyField, "key" | "schema">
   const widget = (
     schema.widget as { formlyConfig?: { type?: string; templateOptions?: { type?: string } } } | undefined
   )?.formlyConfig;
+  // The id of an environment, picked among those the operator can run in.
+  if (widget?.type === "environment") return "environment";
   if (schema.type === "array") {
     if (schema.autofill === "attributeNameList") return "columns";
     const items = schema.items ?? {};

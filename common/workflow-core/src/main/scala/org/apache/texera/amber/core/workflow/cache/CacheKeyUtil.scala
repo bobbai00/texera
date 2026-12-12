@@ -172,10 +172,13 @@ object CacheKeyUtil {
       node.set[JsonNode]("repositoryMounts", locators)
     }
     op.pythonEnvironment match {
-      case PythonEnvironmentRef.Resolved(environment) =>
-        node.put("pythonRequirements", environment.digest)
-      case PythonEnvironmentRef.Named(name)   => node.put("pythonEnvironment", name)
-      case PythonEnvironmentRef.EngineDefault =>
+      // The build a worker runs names all it is made from: the version, every build under it,
+      // and the release's own packages, so a result is reused only where the same Python ran.
+      case PythonEnvironmentRef.Bound(environment, _) =>
+        node.put("environmentBuild", environment.top.key)
+      case PythonEnvironmentRef.Requested(picked, required) =>
+        picked.foreach(rid => node.put("pickedEnvironment", rid))
+        required.foreach(key => node.put("requiredEnvironment", key))
     }
 
     val schemaArray = objectMapper.createArrayNode()

@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.operator.source.apis.reddit
 
+import org.apache.texera.common.python.BuiltinEnvironments
 import com.fasterxml.jackson.annotation.{JsonProperty, JsonPropertyDescription}
 import com.kjetland.jackson.jsonSchema.annotations.JsonSchemaTitle
 import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
@@ -29,6 +30,10 @@ import org.apache.texera.amber.operator.metadata.{OperatorGroupConstants, Operat
 import org.apache.texera.amber.operator.source.PythonSourceOperatorDescriptor
 
 class RedditSearchSourceOpDesc extends PythonSourceOperatorDescriptor {
+
+  // It searches Reddit with praw.
+  override def requiredEnvironment: Option[String] = Some(BuiltinEnvironments.Reddit)
+
   @JsonProperty(required = true)
   @JsonSchemaTitle("Client Id")
   @JsonPropertyDescription("Client id that uses to access Reddit API")

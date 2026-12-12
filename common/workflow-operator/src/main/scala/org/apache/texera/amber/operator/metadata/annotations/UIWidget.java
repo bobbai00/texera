@@ -34,6 +34,9 @@ public class UIWidget {
 
     public static final String UIWidgetRegexDelimiter = "{ \"widget\": {\n          \"formlyConfig\": {\n            \"type\": \"delimiter\",\n            \"props\": {\n              \"delimiterMode\": \"regex\"\n            }\n          }\n        }\n      }";
 
+    // An environment picker: the environments the user may run the operator in, those based on
+    // the one it needs (OperatorInfo's requiredEnvironment) where it needs one, by id.
+    public static final String UIWidgetEnvironment = "{ \"widget\": {\n          \"formlyConfig\": {\n            \"type\": \"environment\"\n          }\n        }\n      }";
     public static final String UIWidgetPassword = "{ \"widget\": {\n          \"formlyConfig\": {\n            \"templateOptions\": {\n              \"type\": \"password\"\n            }\n          }\n        }\n      }";
 
 }

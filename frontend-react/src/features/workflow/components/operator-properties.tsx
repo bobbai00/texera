@@ -103,6 +103,7 @@ export function OperatorProperties({
         // The code and the parameters it declares each have a place of their own, beside the form.
         omit={[...(language ? [codeProperty] : []), ...(declaresParameters ? [udfParametersProperty] : [])]}
         controls={controls}
+        requiredEnvironment={schema.additionalMetadata.requiredEnvironment}
         disabled={disabled}
         onChange={onProperty}
       />

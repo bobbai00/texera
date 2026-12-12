@@ -19,79 +19,118 @@
 
 package org.apache.texera.amber.core.workflow
 
-import org.apache.texera.common.python.PythonRequirements
+/**
+  * A build of an environment version, as a plan made to run names it. A computing unit unpacks
+  * the build's archive, from the bucket of builds, into a directory named by the build's key
+  * under the root every machine shares, the path the build was made at.
+  *
+  * @param key    what names the build, its directory and its archive: 64 lowercase hex digits
+  * @param sha256 the archive's SHA-256, once the build is made; None for a build that was being
+  *               made when the plan was compiled, which the unit waits for
+  * @param bytes  the archive's size, once the build is made
+  * @throws IllegalArgumentException if a part is not in that form
+  */
+final case class EnvironmentBuild(key: String, sha256: Option[String], bytes: Option[Long]) {
+  EnvironmentBuild
+    .problemOf(key, sha256, bytes)
+    .foreach(problem => throw new IllegalArgumentException(problem))
+}
+
+object EnvironmentBuild {
+  private val Hex64 = "[0-9a-f]{64}".r
+
+  private def problemOf(key: String, sha256: Option[String], bytes: Option[Long]): Option[String] =
+    if (key == null || !Hex64.matches(key))
+      Some(s"The key of a build is 64 lowercase hex digits, not '$key'.")
+    else if (sha256.exists(digest => digest == null || !Hex64.matches(digest)))
+      Some(s"The SHA-256 of build $key is 64 lowercase hex digits, not '${sha256.orNull}'.")
+    else if (sha256.isDefined != bytes.isDefined)
+      Some(s"Build $key has an archive's SHA-256 and its size together, or neither.")
+    else if (bytes.exists(_ < 0)) Some(s"The archive of build $key has no negative size.")
+    else None
+}
 
 /**
-  * A Python environment as a plan made to run carries it: the packages a computing unit installs,
-  * beside the engine's own, for the workers of the operators that run in it.
+  * The environment version the workers of a Python operator run in, as a plan made to run
+  * carries it: which version of which environment, and its builds, the version's own first and
+  * Default's last. A worker runs the interpreter of the first, which imports the packages of every
+  * build under it.
   *
-  * It holds only what pip may read: every requirement is a canonical line of
-  * [[PythonRequirements]] ("tabulate==0.9.0"), and the lines are sorted, each once. So a value of
-  * this type is written to a requirements file as it is, wherever it came from.
-  *
-  * @param name what the plan's user calls the environment, which its operators ask for it by
-  * @throws IllegalArgumentException if the name is blank or the requirements are not in that form
+  * @param name    what the plan's user calls the environment, which a console names it by
+  * @param rid     the environment's id in the catalog
+  * @param version the version's number
+  * @throws IllegalArgumentException if a part is not in that form
   */
-final case class PythonEnvironment(name: String, requirements: Seq[String]) {
-  PythonEnvironment
-    .problemOf(name, requirements)
+final case class BoundEnvironment(
+    name: String,
+    rid: Int,
+    version: Int,
+    builds: Seq[EnvironmentBuild]
+) {
+  BoundEnvironment
+    .problemOf(name, rid, version, builds)
     .foreach(problem => throw new IllegalArgumentException(problem))
 
-  /**
-    * Names the package list ([[PythonRequirements.digest]]): two environments that ask for the
-    * same packages have one digest, whatever they are called.
-    */
-  val digest: String = PythonRequirements.digest(requirements)
+  /** The build a worker runs: the version's own. */
+  def top: EnvironmentBuild = builds.head
+
+  /** How a console names it: "nlp, version 3". */
+  def title: String = s"$name, version $version"
 }
 
-object PythonEnvironment {
-
-  /** Why `requirements` under `name` are no environment, if they are none. */
-  private def problemOf(name: String, requirements: Seq[String]): Option[String] =
-    if (name == null || name.trim.isEmpty) Some("A Python environment needs a name.")
-    else
-      requirements.iterator
-        .flatMap(line => PythonRequirements.validateLine(line).left.toOption)
-        .nextOption()
-        .map(problem => s"Python environment '$name' cannot be installed: $problem")
-        .orElse(
-          Option.when(requirements != requirements.distinct.sorted)(
-            s"The requirements of Python environment '$name' are not sorted, each once: " +
-              requirements.mkString(", ")
-          )
-        )
+object BoundEnvironment {
+  private def problemOf(
+      name: String,
+      rid: Int,
+      version: Int,
+      builds: Seq[EnvironmentBuild]
+  ): Option[String] =
+    if (name == null || name.trim.isEmpty) Some("A bound environment needs a name.")
+    else if (rid <= 0) Some(s"The environment '$name' has no id $rid.")
+    else if (version <= 0) Some(s"The environment '$name' has no version $version.")
+    else if (builds == null || builds.isEmpty)
+      Some(s"Version $version of '$name' is bound to no build.")
+    else if (builds.map(_.key).distinct.size != builds.size)
+      Some(s"Version $version of '$name' is bound to a build twice.")
+    else None
 }
 
-/**
-  * The Python environment the workers of an operator run in.
-  *
-  * An operator asks for an environment by its name. The compile that makes a plan to run resolves
-  * the name, for the plan's user, to what the environment holds then, and the plan carries that
-  * ([[ExecutionPlan]]).
-  */
-sealed trait PythonEnvironmentRef extends Product with Serializable {
-
-  /** The name the operator asks for its environment by; None for the engine's own. */
-  def environmentName: Option[String]
-}
+/** The Python environment the workers of an operator run in. */
+sealed trait PythonEnvironmentRef extends Product with Serializable
 
 object PythonEnvironmentRef {
 
-  /** The engine's own interpreter, with the packages the engine has: an operator's by default. */
-  case object EngineDefault extends PythonEnvironmentRef {
-    override val environmentName: Option[String] = None
+  /**
+    * The environment a Python operator asks for, before a compile for a run binds it: the one its
+    * user picked, by its id in the catalog, if one was, and the one that comes with Texera that
+    * the operator needs, by its key, if it needs one. A picked environment must be based on the
+    * one needed. With neither, Default's newest version.
+    */
+  final case class Requested(picked: Option[Int] = None, required: Option[String] = None)
+      extends PythonEnvironmentRef {
+    picked
+      .filter(_ <= 0)
+      .foreach(rid => throw new IllegalArgumentException(s"No environment has the id $rid."))
+    required
+      .filterNot(key => key != null && BuiltinKey.matches(key))
+      .foreach(key =>
+        throw new IllegalArgumentException(
+          s"'$key' is not the key of an environment that comes with Texera."
+        )
+      )
   }
+
+  // The keys of the environments that come with Texera: amber/environments/<key>.txt.
+  private val BuiltinKey = "[a-z0-9]+(-[a-z0-9]+)*".r
+
+  /** What an operator asks for that asks for nothing: Default. */
+  val Default: Requested = Requested()
 
   /**
-    * The environment the plan's user keeps under `name`, not yet resolved: nothing saves or runs
-    * an operator that still names one.
+    * The version and builds a compile for a run bound an operator to, and what the operator asked
+    * for: a change to the operator while its run is paused may not ask for another, as its
+    * workers keep the interpreter they run.
     */
-  final case class Named(name: String) extends PythonEnvironmentRef {
-    override def environmentName: Option[String] = Some(name)
-  }
-
-  /** What an environment held when a plan made to run resolved it. */
-  final case class Resolved(environment: PythonEnvironment) extends PythonEnvironmentRef {
-    override def environmentName: Option[String] = Some(environment.name)
-  }
+  final case class Bound(environment: BoundEnvironment, requested: Requested = Default)
+      extends PythonEnvironmentRef
 }

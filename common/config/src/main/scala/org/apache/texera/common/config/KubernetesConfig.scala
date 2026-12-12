@@ -105,4 +105,8 @@ object KubernetesConfig {
     conf.getBoolean("kubernetes.computing-unit-run-as-non-root")
   val computingUnitRunAsUser: Long = conf.getLong("kubernetes.computing-unit-run-as-user")
 
+  // See kubernetes.conf: the disk a unit's pod keeps the builds of environments on.
+  val computingUnitEnvironmentCacheSize: String =
+    conf.getString("kubernetes.computing-unit-environment-cache-size")
+
 }

@@ -19,28 +19,27 @@
 
 package org.apache.texera.amber.engine.e2e
 
-import com.fasterxml.jackson.databind.JsonNode
 import org.apache.pekko.actor.{ActorSystem, Props}
 import org.apache.pekko.testkit.TestKit
 import org.apache.texera.amber.clustering.SingleNodeListener
 import org.apache.texera.amber.core.storage.{DocumentFactory, VFSURIFactory}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType, Tuple}
+import org.apache.texera.amber.core.workflow.EnvironmentBuildManifest.Failed
 import org.apache.texera.amber.core.workflow.{
+  BoundEnvironment,
+  EnvironmentBuild,
+  EnvironmentBuildManifest,
   GlobalPortIdentity,
   PhysicalPlanCodec,
   PortIdentity,
-  PythonEnvironment
+  PythonEnvironmentRef
 }
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironmentInstaller.InstallFailed
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
-  EngineInterpreter,
-  ProcessRunner,
-  PythonEnvironmentInstaller
+  BuildStore,
+  EnvironmentCache,
+  PythonEnvironments
 }
-import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
-  ConsoleMessage,
-  ConsoleMessageType
-}
+import org.apache.texera.amber.engine.architecture.rpc.controlcommands.ConsoleMessage
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState.{
   COMPLETED,
@@ -59,12 +58,12 @@ import org.apache.texera.amber.engine.e2e.TestUtils.{
   readMaterializedResults,
   workflowContext
 }
+import org.apache.texera.amber.operator.TestOperators
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
 import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
 import org.apache.texera.amber.tags.IntegrationTest
-import org.apache.texera.amber.util.JSONUtils.objectMapper
+import org.apache.texera.common.compiler.CompileFor
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
-import org.apache.texera.common.compiler.PythonEnvironmentNotResolved
 import org.apache.texera.common.config.PythonUtils
 import org.apache.texera.web.service.{
   ExecutionConsoleService,
@@ -72,34 +71,36 @@ import org.apache.texera.web.service.{
   WorkflowExecutionService
 }
 import org.apache.texera.web.storage.{ExecutionStateStore, WorkflowStateStore}
+import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.Eventually
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Minutes, Span}
-import org.scalatest.BeforeAndAfterAll
 
+import java.io.InputStream
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
-import java.security.MessageDigest
-import java.util.concurrent.{CopyOnWriteArrayList, ExecutionException, TimeUnit}
-import java.util.{Comparator, HexFormat}
+import java.util.Comparator
+import java.util.concurrent.{CopyOnWriteArrayList, Executors, TimeUnit}
 import scala.collection.mutable
-import scala.jdk.CollectionConverters.{CollectionHasAsScala, IteratorHasAsScala}
+import scala.concurrent.duration.DurationInt
+import scala.jdk.CollectionConverters.CollectionHasAsScala
 import scala.util.Using
 
 /**
-  * Runs whose Python UDF names an environment, on what a computing unit runs them with: its own
-  * installer, the interpreter its workers run, pip, and the package index pip installs from.
-  * Each run is set up and started as a unit starts one, from its plan saved and read back; only
-  * the engine is of this suite's actor system.
+  * Runs whose Python UDF runs in an environment version, on what a computing unit outside its
+  * image runs them with: its one Python, which its workers run for every version
+  * (environments.unit.python = "local"). Each run is set up and started as a unit starts one,
+  * from its plan saved and read back; only the engine is of this suite's actor system. How a unit
+  * in its image fetches the builds of a version, and its workers run them, is
+  * `EnvironmentCacheSpec`'s and `PythonWorkflowWorkerSpec`'s; that real builds run is the
+  * end-to-end checks'.
   *
-  * The environments are installed under a root of the suite's own, which is removed after it:
-  * the unit's root, and what a developer keeps installed there, is left alone. What the suite's
-  * runs wrote to the lake is cleared after it.
+  * What the suite's runs wrote to the lake is cleared after it.
   *
-  * Tagged @IntegrationTest because it spawns Python workers and installs from the package index;
-  * routed to the `amber-integration` CI job.
+  * Tagged @IntegrationTest because it spawns Python workers; routed to the `amber-integration`
+  * CI job.
   */
 @IntegrationTest
 class PythonEnvironmentIntegrationSpec
@@ -112,24 +113,12 @@ class PythonEnvironmentIntegrationSpec
   // 1 to 8 are the other e2e and integration specs'.
   private val specId = 9
 
-  // An install and a Python worker's start take seconds; a slow index, minutes.
+  // A Python worker's start takes seconds.
   private val patience = timeout(Span(5, Minutes))
 
+  /** Where the unit of the run that fetches builds keeps them: removed after the suite. */
   private val root: Path = Files.createTempDirectory("python-environment-integration-spec")
-  private val installer = PythonEnvironmentInstaller.forThisUnit.under(root)
-  private val engine =
-    new EngineInterpreter(PythonUtils.getPythonExecutable, ProcessRunner.OperatingSystem)
-
-  private val tables = PythonEnvironment("tables", Seq("tabulate==0.9.0"))
-  // A version of tabulate that was never released.
-  private val unreleased = PythonEnvironment("unreleased", Seq("tabulate==0.0.0.dev999"))
-  // Another version of six than the engine's interpreter holds, which holds one for pandas.
-  private lazy val anotherSix: Option[PythonEnvironment] =
-    engine.description.packages.collectFirst {
-      case line if line.startsWith("six==") =>
-        val other = if (line == "six==1.16.0") "1.15.0" else "1.16.0"
-        PythonEnvironment("another-six", Seq(s"six==$other"))
-    }
+  private val threads = Executors.newCachedThreadPool()
 
   /** What the runs below write to the lake: their results. Their record writes nothing. */
   private val written = mutable.Set.empty[URI]
@@ -142,6 +131,7 @@ class PythonEnvironmentIntegrationSpec
 
   override def afterAll(): Unit =
     try {
+      threads.shutdownNow()
       written
         .filter(DocumentFactory.documentExists)
         .foreach(uri => DocumentFactory.openDocument(uri)._1.clear())
@@ -150,59 +140,42 @@ class PythonEnvironmentIntegrationSpec
       }
     } finally TestKit.shutdownActorSystem(system)
 
-  /**
-    * Where the suite's installer installs `environment`: under its root, in a directory named
-    * by the environment's digest and the identity of the engine's interpreter.
-    */
-  private def directoryOf(environment: PythonEnvironment): Path = {
-    val key = MessageDigest
-      .getInstance("SHA-256")
-      .digest(
-        s"${environment.digest}\n${engine.description.identity}".getBytes(StandardCharsets.UTF_8)
-      )
-    root.resolve(HexFormat.of().formatHex(key).take(32))
+  /** Where the unit's one Python is installed, as it says itself. */
+  private lazy val unitPrefix: Path = {
+    val process = new ProcessBuilder(
+      PythonUtils.getPythonExecutable,
+      "-c",
+      "import sys; print(sys.prefix)"
+    ).redirectErrorStream(true).start()
+    val said = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8).trim
+    process.waitFor(1, TimeUnit.MINUTES) shouldBe true
+    Paths.get(said).toRealPath()
   }
 
-  private def lockOf(environment: PythonEnvironment): Path = {
-    val directory = directoryOf(environment)
-    directory.resolveSibling(s"${directory.getFileName}.lock")
-  }
-
-  /** What the marker of `environment`, installed, says of it. */
-  private def markerOf(environment: PythonEnvironment): JsonNode =
-    objectMapper.readTree(
-      Files.readString(directoryOf(environment).resolve("texera-environment.json"))
-    )
-
-  private def strings(values: JsonNode): Seq[String] =
-    values.elements().asScala.map(_.asText()).toList
-
   /**
-    * A run of one line of text through a Python UDF that names `environment`, which the run's
-    * user keeps. The UDF adds, to the line, the version of tabulate it imports and where the
-    * interpreter it runs in is installed.
+    * A run of one line of text through a Python UDF for which its user picked environment
+    * `picked`, bound by `bindings`, on a unit whose environments are `environments`. The UDF adds,
+    * to the line, where the Python it runs in is installed.
     */
-  private final class Run(environment: PythonEnvironment) {
+  private final class Run(
+      picked: Int,
+      environments: PythonEnvironments = PythonEnvironments.forThisUnit,
+      bindings: CompileFor.Run = fixtureBindings
+  ) {
     private val text = new TextInputSourceOpDesc()
     text.setOperatorId("lines")
     text.textInput = "one line"
     private val udf = new PythonUDFOpDescV2()
     udf.setOperatorId("udf")
-    udf.defaultEnv = false
-    udf.envName = environment.name
+    udf.environment = picked
     udf.retainInputColumns = true
-    udf.outputColumns = List(
-      new Attribute("tabulate", AttributeType.STRING),
-      new Attribute("prefix", AttributeType.STRING)
-    )
+    udf.outputColumns = List(new Attribute("prefix", AttributeType.STRING))
     udf.code = """from pytexera import *
         |import sys
-        |import tabulate
         |
         |class ProcessTupleOperator(UDFOperatorV2):
         |    @overrides
         |    def process_tuple(self, tuple_: Tuple, port: int) -> Iterator[Optional[TupleLike]]:
-        |        tuple_["tabulate"] = tabulate.__version__
         |        tuple_["prefix"] = sys.prefix
         |        yield tuple_
         |""".stripMargin
@@ -225,11 +198,7 @@ class PythonEnvironmentIntegrationSpec
         List(),
         List()
       ),
-      fixtureBindings.copy(environments =
-        name =>
-          if (name == environment.name) environment
-          else throw PythonEnvironmentNotResolved.noSuchEnvironment(name)
-      )
+      bindings
     )
     private val executionPlan = PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(planText))
     private val context = executionPlan.context
@@ -244,6 +213,12 @@ class PythonEnvironmentIntegrationSpec
         Seq(VFSURIFactory.resultURI(base), VFSURIFactory.stateURI(base))
       }
     )
+
+    /** What the plan, read back as the unit reads it, binds the UDF to. */
+    val boundTo: PythonEnvironmentRef = executionPlan.plan.operators
+      .find(_.id.logicalOpId == udf.operatorIdentifier)
+      .map(_.pythonEnvironment)
+      .getOrElse(fail("the plan has no UDF"))
 
     /** What the engine failed with, if it did. */
     val errors = new CopyOnWriteArrayList[Throwable]()
@@ -274,7 +249,7 @@ class PythonEnvironmentIntegrationSpec
       store,
       failed,
       Some(fixtureUnitMountRoot),
-      installer,
+      environments,
       createAmberRuntime = new AmberClient(system, _, _, _, _)
     )
 
@@ -293,14 +268,13 @@ class PythonEnvironmentIntegrationSpec
       store.metadataStore.getState
     }
 
-    /** What the unit told the UDF's console, but for its reminders that an install goes on. */
+    /** What the unit told the UDF's console. */
     def told: Seq[ConsoleMessage] =
       store.consoleStore.getState.operatorConsole
         .get(udfId)
         .toSeq
         .flatMap(_.consoleMessages)
         .filter(_.source == ExecutionConsoleService.ComputingUnitSource)
-        .filterNot(_.title.startsWith("Still installing"))
 
     /** The tuples the UDF gave. */
     def results: List[Tuple] =
@@ -315,144 +289,58 @@ class PythonEnvironmentIntegrationSpec
     }
   }
 
-  private def withRun(environment: PythonEnvironment)(body: Run => Unit): Unit = {
-    val run = new Run(environment)
-    try body(run)
-    finally run.close()
+  private def withRun(run: => Run)(body: Run => Unit): Unit = {
+    val made = run
+    try body(made)
+    finally made.close()
   }
 
-  /** Fails unless the UDF of `run` imported tabulate 0.9.0 in the interpreter of `tables`. */
-  private def assertRanInTables(run: Run): Unit = {
-    val results = run.results
-    results.map(_.getField[String]("line")) shouldBe List("one line")
-    results.map(_.getField[String]("tabulate")) shouldBe List("0.9.0")
-    results.map(tuple => Paths.get(tuple.getField[String]("prefix")).toRealPath()) shouldBe
-      List(directoryOf(tables).toRealPath())
-  }
-
-  "The engine's interpreter" should "say where it imports from and what it holds, the same each time" in {
-    val description = engine.description
-
-    description.siteDirectories should not be empty
-    description.siteDirectories.foreach(directory =>
-      withClue(s"$directory: ")(Files.isDirectory(Paths.get(directory)) shouldBe true)
-    )
-    // Each package once, pinned to its version: lines pip takes as constraints.
-    description.packages.foreach(_ should fullyMatch regex "[A-Za-z0-9][A-Za-z0-9._-]*==[^\\s=]+")
-    val names =
-      description.packages.map(_.takeWhile(_ != '=').toLowerCase.replaceAll("[-_.]+", "-"))
-    names.distinct shouldBe names
-    // What a Python worker cannot start without.
-    names should contain("pyarrow")
-    // The identity names every install: one that changed between two askings would have every
-    // environment installed again.
-    description.identity should fullyMatch regex "[0-9a-f]{64}"
-    new EngineInterpreter(
-      PythonUtils.getPythonExecutable,
-      ProcessRunner.OperatingSystem
-    ).description shouldBe
-      description
-  }
-
-  "A run whose UDF names a Python environment" should
-    "install the environment before its engine starts, and run the UDF in it" in {
-    assume(
-      !engine.description.packages.exists(_.toLowerCase.startsWith("tabulate==")),
-      "the engine's interpreter holds tabulate itself"
-    )
-    withRun(tables) { run =>
+  "A run whose UDF runs in an environment version" should
+    "run the UDF to its end in the unit's one Python, outside a unit's image" in {
+    val picked = PythonEnvironmentRef.Requested(picked = Some(21))
+    withRun(new Run(picked = 21)) { run =>
       val ended = run.end()
 
       withClue(s"${ended.fatalErrors} ${run.errors}: ")(ended.state shouldBe COMPLETED)
       run.errors shouldBe empty
-      // The worker ran in the environment, with its package and with the engine's.
-      assertRanInTables(run)
-      // Installed first, and only then started.
+      // The plan the unit read binds it to a version and its builds.
+      run.boundTo shouldBe
+        PythonEnvironmentRef.Bound(TestOperators.fixtureEnvironment(picked), picked)
+      val results = run.results
+      results.map(_.getField[String]("line")) shouldBe List("one line")
+      results.map(tuple => Paths.get(tuple.getField[String]("prefix")).toRealPath()) shouldBe
+        List(unitPrefix)
       run.states.asScala.dropWhile(_ != READY) shouldBe Seq(READY, RUNNING, COMPLETED)
-      val told = run.told
-      told.map(_.msgType).distinct shouldBe Seq(ConsoleMessageType.PRINT)
-      told.map(_.title) should have size 2
-      told.head.title shouldBe "Installing Python environment 'tables' (1 package)"
-      told.head.message shouldBe "tabulate==0.9.0"
-      told(
-        1
-      ).title should fullyMatch regex "Python environment 'tables' is ready \\(\\d+\\.\\d s\\)"
-      told(1).message should startWith(
-        "It holds, beside the engine's packages:\ntabulate==0.9.0\n\nIts install wrote:\n"
-      )
-      told(1).message should include("Successfully installed tabulate-0.9.0")
+      // The unit has every version's Python: there is nothing to say of any.
+      run.told shouldBe empty
     }
-    // What the unit keeps of it: the marker, written last, and its lock beside the directory.
-    val marker = markerOf(tables)
-    marker.get("digest").asText() shouldBe tables.digest
-    marker.get("engineIdentity").asText() shouldBe engine.description.identity
-    strings(marker.get("requirements")) shouldBe Seq("tabulate==0.9.0")
-    strings(marker.get("installed")) shouldBe Seq("tabulate==0.9.0")
-    Files.isRegularFile(lockOf(tables)) shouldBe true
   }
 
-  it should "run in the environment an earlier run installed, and say that it is reused" in {
-    installer.ensure(tables, _ => ()).get(5, TimeUnit.MINUTES)
-    val installedAt = markerOf(tables).get("finishedAt").asText()
-
-    withRun(tables) { run =>
-      val ended = run.end()
-
-      withClue(s"${ended.fatalErrors} ${run.errors}: ")(ended.state shouldBe COMPLETED)
-      assertRanInTables(run)
-      run.told.map(message => (message.msgType, message.title, message.message)) shouldBe Seq(
-        (
-          ConsoleMessageType.PRINT,
-          "Python environment 'tables' reused",
-          "It holds, beside the engine's packages:\ntabulate==0.9.0"
-        )
-      )
+  it should "fail before its engine starts when a build of its version failed after its plan was made, in the builder's words" in {
+    val build = EnvironmentBuild("e" * 64, None, None)
+    val broken = BoundEnvironment("broken", 22, 1, Seq(build))
+    val why = "Because nosuchpackage was not found in the package registry, it cannot be built."
+    // The manager wrote what came of the build after the plan named it, as not yet made.
+    val bucket = new BuildStore {
+      override def manifest(key: String): Option[EnvironmentBuildManifest] =
+        Option.when(key == build.key)(Failed(why))
+      override def archive(key: String): InputStream =
+        throw new NoSuchElementException(s"No archive of $key.")
     }
-    // Nothing was installed again.
-    markerOf(tables).get("finishedAt").asText() shouldBe installedAt
-  }
+    val unit = new EnvironmentCache(root, bucket, threads, 1.minute)
+    val bindings = fixtureBindings.copy(environments = _ => broken)
 
-  it should "fail before its engine starts when pip cannot install the environment, in pip's words" in {
-    withRun(unreleased) { run =>
+    withRun(new Run(picked = 22, unit, bindings)) { run =>
       val ended = run.end()
 
       ended.state shouldBe FAILED
       // No worker started, and nothing failed in the engine.
       run.states.asScala.dropWhile(_ != READY) shouldBe Seq(READY, FAILED)
       run.errors shouldBe empty
-      ended.fatalErrors should have size 1
-      val error = ended.fatalErrors.head
-      error.operatorId shouldBe run.udfId
-      error.message should startWith(
-        "Python environment 'unreleased' could not be installed: Could not find a version that " +
-          "satisfies the requirement tabulate==0.0.0.dev999"
-      )
-      error.message should endWith("No matching distribution found for tabulate==0.0.0.dev999")
-      error.details should include(
-        "ERROR: No matching distribution found for tabulate==0.0.0.dev999"
-      )
-      // The console says that the install began. That it failed is the run's error, said once.
-      run.told.map(message => (message.msgType, message.title)) shouldBe Seq(
-        (ConsoleMessageType.PRINT, "Installing Python environment 'unreleased' (1 package)")
-      )
+      ended.fatalErrors.map(error => (error.operatorId, error.message)) shouldBe
+        Seq((run.udfId, s"broken, version 1 could not be built: $why"))
+      // That it failed is the run's error, said once.
+      run.told shouldBe empty
     }
-    // A failed install leaves no directory to take for an environment.
-    Files.exists(directoryOf(unreleased)) shouldBe false
-  }
-
-  "The unit's installer" should "refuse an environment that asks for another version of a package the engine holds" in {
-    // The engine's packages are pinned for every environment: pip adds to them, and replaces
-    // none.
-    assume(anotherSix.isDefined, "the engine's interpreter holds no six")
-    val environment = anotherSix.get
-
-    val failure = the[ExecutionException] thrownBy
-      installer.ensure(environment, _ => ()).get(5, TimeUnit.MINUTES)
-
-    failure.getCause shouldBe an[InstallFailed]
-    val reason = failure.getCause.asInstanceOf[InstallFailed].reason
-    reason should include(environment.requirements.head)
-    reason should include("conflicting dependencies")
-    Files.exists(directoryOf(environment)) shouldBe false
   }
 }
