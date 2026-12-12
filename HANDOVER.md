@@ -907,17 +907,35 @@ placeholders to make it look more interesting".
          seconds later, its archive 4.2 MB with nltk and its four dependencies only. The units' S3 user read a
          build and could not write one. On kind, Jobs with the runner's security settings built Default and a
          build on it through the pool's name of the object store.
+   6. The pages:
+      1. React (`frontend-react/src/features/environment/`), on the generated client. `/environments` lists the ones
+         that come with Texera, the user's own and those shared with them, or in a project those in it, each with
+         its newest version and how far its builds have come. New environment makes one on Default or on any the
+         user may read. `/environments/{rid}?version=N` shows a version: what it is based on, its Python, the
+         packages it adds, what it is built for, and its builds (waiting, building, ready with every package it runs
+         with, or failed with the builder's reason), asking again every 3 seconds while one is being built. New
+         version starts from the newest version; a version of Default names its Python instead of a base. When
+         what the newest version is based on has a newer version, Move to version N makes a version on it. A
+         built-in reads "Comes with Texera", and nobody shares it or puts it in a project.
+      2. The Angular app (`python-environment.service.ts`): its Environments page (`/user/python-venv`) lists the
+         user's own and saves a change of packages as a new version, and a Python UDF's environment list offers
+         each name of every environment the user may use once, as a run resolves a name (3 above).
+      3. Checked on December 12, 2026: the React app's 1,524 unit tests, and the Angular specs of the service, the
+         page and the property editor (338). On the Docker test stack, with the dashboard's image built again for its
+         Angular app, `e2e/environment/environments.spec.ts` passes on both apps: in React an environment made on
+         Default with tabulate was READY within 20 seconds, its second version too, and it was deleted; in Angular
+         one was made, changed into a second version and deleted, all in the catalog. With every other end-to-end
+         test but those that ask the model (`ai/` and `project/`), 35 pass on the two apps, and each app skips the
+         other's environment scenario.
 5. Next, in order:
-   1. React: environment pages on the generated client, in place of `features/environment/api.ts`, which still
-      calls the old route.
-   2. Runs use builds: images without Python; each Python operator names the environment it needs; the unit fetches
+   1. Runs use builds: images without Python; each Python operator names the environment it needs; the unit fetches
       the builds of the chain and runs the top one's interpreter. `bin/local-dev`, whose manager runs on the host,
       needs a builder by then: it runs none, so its builds wait.
-   3. Executions record each Python operator's version and build (`execution_environment`), and their history shows
+   2. Executions record each Python operator's version and build (`execution_environment`), and their history shows
       them.
-   4. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
-   5. A cache of builds on each machine, and warm nodes.
-   6. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
+   3. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
+   4. A cache of builds on each machine, and warm nodes.
+   5. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
       `/v1/{kind}/{rid}/{verb}`, and the gateway checking tokens with a public key and asking the access check before
       a verb.
 6. Known limits: an environment others are based on cannot be deleted, even when its owner cannot see theirs; a

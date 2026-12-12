@@ -3123,7 +3123,7 @@ describe("OperatorPropertyEditFrameComponent", () => {
 
     /**
      * Points the frame at a Python UDF operator and returns the stubbed collaborators. The user
-     * keeps `environments` at the Dashboard: two, unless a case gives others.
+     * may use `environments` of the catalog: two, unless a case gives others.
      */
     function selectUdfOperator(opts: { environments?: unknown; predicate?: typeof mockScanPredicate } = {}): {
       list: ReturnType<typeof vi.fn>;
@@ -3134,8 +3134,8 @@ describe("OperatorPropertyEditFrameComponent", () => {
       const list = vi.spyOn(TestBed.inject(PythonEnvironmentService), "list").mockReturnValue(
         (opts.environments ??
           of([
-            { veid: 1, name: "env-a", packages: {} },
-            { veid: 2, name: "env-b", packages: { tabulate: "==0.9.0" } },
+            { rid: 1, name: "env-a", packages: {}, own: true },
+            { rid: 2, name: "env-b", packages: { tabulate: "==0.9.0" }, own: false },
           ])) as any
       );
       const notificationError = vi
@@ -3168,7 +3168,7 @@ describe("OperatorPropertyEditFrameComponent", () => {
       expect(component.formData.defaultEnv).toBe(false);
     });
 
-    it("lists the environments the user keeps at the Dashboard as envName options, by name", () => {
+    it("lists the catalog's environments the user may use as envName options, by name", () => {
       const { list } = selectUdfOperator();
 
       expect(list).toHaveBeenCalled();
@@ -3178,6 +3178,21 @@ describe("OperatorPropertyEditFrameComponent", () => {
       ]);
       // hideEnvNameWhenDefaultEnvChecked also ran on the success path.
       expect((envField()?.expressions as any).hide).toBe("!!field.parent.model.defaultEnv");
+    });
+
+    it("lists a name once, though the user's own environment and one that comes with Texera share it", () => {
+      selectUdfOperator({
+        environments: of([
+          { rid: 1, name: "Plotting", packages: {}, own: false },
+          { rid: 5, name: "nlp", packages: { nltk: "==3.9.1" }, own: true },
+          { rid: 6, name: "Plotting", packages: { plotly: "==6.0.0" }, own: true },
+        ]),
+      });
+
+      expect((envField()?.props as any).options).toEqual([
+        { value: "Plotting", label: "Plotting" },
+        { value: "nlp", label: "nlp" },
+      ]);
     });
 
     it("lists them without looking at the computing unit that is selected, or whether one is", () => {

@@ -18,10 +18,15 @@
  */
 
 import { createFileRoute } from "@tanstack/react-router";
-import { environmentListQuery } from "@/features/environment/api";
+import { resourceListQuery } from "@/components/resource/api";
+import { workingProjectQuery } from "@/components/resource/working-project";
 import { EnvironmentListPage } from "@/features/environment/components/environment-list-page";
 
 export const Route = createFileRoute("/_signed-in/_dashboard/environments/")({
-  loader: ({ context: { queryClient } }) => queryClient.ensureQueryData(environmentListQuery()),
+  loader: async ({ context: { queryClient } }) => {
+    // The list opens on what is in the project the user works in.
+    const project = await queryClient.ensureQueryData(workingProjectQuery());
+    return queryClient.fetchInfiniteQuery(resourceListQuery({ kind: "environment", project: project?.id }));
+  },
   component: EnvironmentListPage,
 });

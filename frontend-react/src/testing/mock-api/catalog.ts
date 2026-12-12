@@ -20,9 +20,10 @@
 // The Resource Catalog Service (resource-catalog-service/, whose contract is api/): what every kind of resource
 // shares, under /api/v1. It lists the resources a user reaches, says and changes who each is shared with and the
 // project each is in, and keeps the chats with the agent, which are resources of the kind "conversation", the
-// projects, and the external resources, with their files (./external-resource). Its answers and refusals are written
-// from the service's code (ResourcesResource, AccessResource, ConversationsResource, ProjectsResource, UsersResource,
-// ErrorMapper) and contract, and who may do what is the one rule of ./access.
+// projects, the external resources, with their files (./external-resource), and the Python environments, with their
+// versions and builds (./environment). Its answers and refusals are written from the service's code
+// (ResourcesResource, AccessResource, ConversationsResource, ProjectsResource, EnvironmentsResource, Environments,
+// UsersResource, ErrorMapper) and contract, and who may do what is the one rule of ./access.
 
 import { http, HttpResponse } from "msw/http";
 import { KINDS } from "@/components/resource/gen/kinds.gen";
@@ -38,6 +39,17 @@ import {
   standingOf,
 } from "./access";
 import { signedInUser } from "./auth";
+import {
+  addEnvironment,
+  addVersion,
+  canonicalLines,
+  defaultOf,
+  type MockEnvironment,
+  type MockEnvironmentVersion,
+  newestOf,
+  systemUid,
+  versionOf,
+} from "./environment";
 import { sizeOf } from "./external-resource";
 import type { MockDb } from "./index";
 
@@ -204,12 +216,16 @@ export function catalogHandlers(db: MockDb) {
                 ? db.externalResources.find(each => each.rid === id)
                 : type === "project"
                   ? db.projects.find(each => each.rid === id)
-                  : db.conversations.find(each => each.cid === id);
+                  : type === "environment"
+                    ? db.environments.find(each => each.rid === id)
+                    : db.conversations.find(each => each.cid === id);
     // A test may put a resource among the records with nothing of its kind behind it.
     return record ?? { name: `${kindWord(type)} ${id}`, creationTime: 0 };
   }
 
   function userRef(uid: number) {
+    // The system account, which owns what comes with Texera, signs in as no one.
+    if (uid === systemUid) return { uid, name: "Texera" };
     const user = db.users.find(each => each.uid === uid);
     return user ? { uid, name: user.name, email: user.email } : { uid, name: "Former user" };
   }
@@ -280,6 +296,61 @@ export function catalogHandlers(db: MockDb) {
     };
   }
 
+  /** A version of an environment as the contract answers it, with its builds (EnvironmentViews.versions). */
+  function versionView(environment: MockEnvironment, version: MockEnvironmentVersion) {
+    const base = version.base && db.environments.find(each => each.rid === version.base!.rid);
+    return {
+      rid: environment.rid,
+      vno: version.vno,
+      creationTime: iso(version.creationTime),
+      ...(version.creatorUid !== undefined && { createdBy: userRef(version.creatorUid) }),
+      ...(version.base &&
+        base && {
+          base: {
+            rid: base.rid,
+            name: base.name,
+            vno: version.base.vno,
+            ...(base.builtinKey !== undefined && { builtinKey: base.builtinKey }),
+          },
+        }),
+      python: version.python,
+      requirements: version.requirements,
+      gpu: version.gpu,
+      builds: version.builds.map(({ createdAt, finishedAt, ...build }) => ({
+        ...build,
+        createdAt: iso(createdAt),
+        ...(finishedAt !== undefined && { finishedAt: iso(finishedAt) }),
+      })),
+    };
+  }
+
+  /** An environment as the contract answers it: a resource, with the key of a built-in one and its newest version. */
+  function environmentView(resource: MockResource, uid: number) {
+    const environment = db.environments.find(each => each.rid === resource.id)!;
+    return {
+      ...view(resource, uid),
+      ...(environment.builtinKey !== undefined && { builtinKey: environment.builtinKey }),
+      latest: versionView(environment, newestOf(environment)),
+    };
+  }
+
+  /**
+   * The version a new environment or version is based on: the one asked for, of an environment the user may read, at
+   * its newest version unless a number is given; otherwise the service's refusal (Environments.baseVersion).
+   */
+  function baseFor(user: TestUser, asked: { rid: number; vno?: number }) {
+    const resource = db.resources.find(each => each.id === asked.rid && each.type === "environment");
+    const environment = db.environments.find(each => each.rid === asked.rid);
+    if (!resource || !environment || !atLeast(standingOf(db, resource, user.uid).level, "READ")) {
+      return refusal(404, `No environment ${asked.rid}.`);
+    }
+    const version = asked.vno === undefined ? newestOf(environment) : versionOf(db, asked.rid, asked.vno);
+    if (!version) {
+      return refusal(404, `The environment "${environment.name}" has no version${asked.vno ? ` ${asked.vno}` : ""}.`);
+    }
+    return { environment, version };
+  }
+
   /**
    * The resource a path names and its user, when the user has the level the operation needs on it; otherwise the
    * service's refusal. A resource the user may not even read is not found, as one there is not, and a rid of another
@@ -316,8 +387,11 @@ export function catalogHandlers(db: MockDb) {
     return { items: shown, ...(shown.length >= limit && { nextCursor: String(offset + shown.length) }) };
   }
 
-  /** The resources a user reaches that match, newest first (Catalog.search). */
-  function search(user: TestUser, query: URLSearchParams, kind: string | undefined) {
+  /**
+   * The resources a user reaches that match, newest first (Catalog.search), and, with `withPublic`, the public ones
+   * too, unless only what others shared is asked for, as the environments are listed.
+   */
+  function search(user: TestUser, query: URLSearchParams, kind: string | undefined, withPublic = false) {
     const words = (query.get("q") ?? "").trim().toLowerCase();
     const shared = query.get("shared") === "true";
     const createdIn = query.get("createdIn");
@@ -326,7 +400,7 @@ export function catalogHandlers(db: MockDb) {
       .filter(resource => {
         const { name, description } = sharedOf(resource);
         return (
-          reaches(db, resource, user.uid) &&
+          (reaches(db, resource, user.uid) || (withPublic && resource.isPublic && !shared)) &&
           (kind === undefined || resource.type === kind) &&
           (words === "" || `${name} ${description ?? ""}`.toLowerCase().includes(words)) &&
           (!shared || resource.ownerUid !== user.uid) &&
@@ -571,6 +645,175 @@ export function catalogHandlers(db: MockDb) {
         size: sizeOf(file),
         ...(typeof file === "string" ? { text: file } : { withheld: file.withheld }),
       });
+    }),
+
+    // GET /v1/environments?q=&shared=&createdIn=&project=&limit=&cursor= -> the environments the user may use: the
+    // ones that come with Texera, which are public, their own and those shared with them (EnvironmentsResource.list).
+    http.get("/api/v1/environments", ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const query = new URL(request.url).searchParams;
+      return HttpResponse.json(
+        page(
+          search(user, query, "environment", true).map(resource => environmentView(resource, user.uid)),
+          query
+        )
+      );
+    }),
+
+    // POST /v1/environments {name, description?, base?, requirements, gpu?} -> the environment, which the caller owns,
+    // its first version based on the newest version of `base`, or of Default, and its builds waiting
+    // (Environments.create). The project header puts it in a project.
+    http.post("/api/v1/environments", async ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const asked = (await request.json()) as {
+        name?: string;
+        description?: string;
+        base?: { rid: number; vno?: number };
+        requirements?: string[];
+        gpu?: boolean;
+      } | null;
+      const name = named(asked?.name ?? "");
+      if (name instanceof Response) return name;
+      const lines = canonicalLines(asked?.requirements ?? []);
+      if (typeof lines === "string") return refusal(400, lines);
+      const fallback = defaultOf(db);
+      if (!asked?.base && !fallback) return refusal(409, "Default is not there yet, so nothing can be based on it.");
+      const on = baseFor(user, asked?.base ?? { rid: fallback!.rid });
+      if (on instanceof Response) return on;
+      const taken = db.resources.some(
+        each => each.type === "environment" && each.ownerUid === user.uid && sharedOf(each).name === name
+      );
+      if (taken) return refusal(409, `You already have an environment called "${name}".`);
+      const project = projectFor(db, user.uid, "environment", projectNamed(request));
+      if (typeof project === "object") return refusal(project.status, project.message);
+      const environment = addEnvironment(db, {
+        name,
+        ...(asked?.description && { description: asked.description }),
+        ownerUid: user.uid,
+        ...(project !== undefined && { project }),
+        creationTime: Date.now(),
+        base: on.environment.rid,
+        baseVno: on.version.vno,
+        requirements: lines,
+        gpu: asked?.gpu ?? false,
+        status: "PENDING",
+      });
+      return HttpResponse.json(
+        environmentView(
+          db.resources.find(each => each.id === environment.rid)!,
+          user.uid
+        )
+      );
+    }),
+
+    // GET /v1/environments/{rid} -> one, with its newest version.
+    http.get<{ rid: string }>("/api/v1/environments/:rid", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "environments" }, "READ");
+      if (found instanceof Response) return found;
+      return HttpResponse.json(environmentView(found.resource, found.user.uid));
+    }),
+
+    // DELETE /v1/environments/{rid}: its owner's to do, with its versions and their builds. Default cannot be, nor an
+    // environment others are based on (Environments.delete).
+    http.delete<{ rid: string }>("/api/v1/environments/:rid", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "environments" }, "OWN");
+      if (found instanceof Response) return found;
+      const environment = db.environments.find(each => each.rid === found.resource.id)!;
+      if (environment.builtinKey === "default") {
+        return refusal(409, "Default cannot be removed: every environment is based on it.");
+      }
+      const dependents = db.environments
+        .filter(each => each !== environment)
+        .flatMap(each => each.versions)
+        .filter(version => version.base?.rid === environment.rid).length;
+      if (dependents > 0) {
+        return refusal(
+          409,
+          `${dependents} ${dependents === 1 ? "version" : "versions"} of other environments ${dependents === 1 ? "is" : "are"} based on "${environment.name}", so it cannot be removed while they are.`
+        );
+      }
+      db.resources = db.resources.filter(resource => resource !== found.resource);
+      db.environments = db.environments.filter(each => each !== environment);
+      return new HttpResponse(null, { status: 204 });
+    }),
+
+    // GET /v1/environments/{rid}/versions -> {items}: its versions, newest first, each with its builds.
+    http.get<{ rid: string }>("/api/v1/environments/:rid/versions", ({ request, params }) => {
+      const found = required(request, { ...params, kind: "environments" }, "READ");
+      if (found instanceof Response) return found;
+      const environment = db.environments.find(each => each.rid === found.resource.id)!;
+      return HttpResponse.json({
+        items: environment.versions.toReversed().map(version => versionView(environment, version)),
+      });
+    }),
+
+    // POST /v1/environments/{rid}/versions {base?, requirements?, gpu?, python?} -> the new version, a writer's to
+    // make. What is left out is what the newest version has, but the base, which moves to the newest version of the
+    // environment the newest version is based on. One that would change nothing is refused (Environments.addVersion).
+    http.post<{ rid: string }>("/api/v1/environments/:rid/versions", async ({ request, params }) => {
+      const found = required(request, { ...params, kind: "environments" }, "WRITE");
+      if (found instanceof Response) return found;
+      const environment = db.environments.find(each => each.rid === found.resource.id)!;
+      const latest = newestOf(environment);
+      const asked =
+        ((await request.json()) as {
+          base?: { rid: number; vno?: number };
+          requirements?: string[] | null;
+          gpu?: boolean;
+          python?: string;
+        } | null) ?? {};
+      const isDefault = latest.base === undefined;
+      if (isDefault && asked.base) return refusal(400, "Default is based on no environment: it brings Python itself.");
+      if (!isDefault && asked.python !== undefined) {
+        return refusal(
+          400,
+          "Only a version of Default names its Python: every other version runs the Python of the Default it is based on."
+        );
+      }
+      let base: MockEnvironmentVersion["base"];
+      if (!isDefault) {
+        const on = baseFor(found.user, asked.base ?? { rid: latest.base!.rid });
+        if (on instanceof Response) return on;
+        if (on.environment.rid === environment.rid) return refusal(400, "An environment is not based on itself.");
+        base = { rid: on.environment.rid, vno: on.version.vno };
+      }
+      const lines = asked.requirements == null ? latest.requirements : canonicalLines(asked.requirements);
+      if (typeof lines === "string") return refusal(400, lines);
+      const python = isDefault ? (asked.python ?? latest.python) : versionOf(db, base!.rid, base!.vno)!.python;
+      const gpu = asked.gpu ?? latest.gpu;
+      const unchanged =
+        latest.base?.rid === base?.rid &&
+        latest.base?.vno === base?.vno &&
+        latest.python === python &&
+        latest.gpu === gpu &&
+        latest.requirements.join("\n") === lines.join("\n");
+      if (unchanged) {
+        return refusal(
+          409,
+          `Version ${latest.vno} of "${environment.name}" already has this, so a new version would change nothing.`
+        );
+      }
+      const version = addVersion(db, environment, {
+        base,
+        python,
+        requirements: lines,
+        gpu,
+        creatorUid: found.user.uid,
+        status: "PENDING",
+      });
+      return HttpResponse.json(versionView(environment, version));
+    }),
+
+    // GET /v1/environments/{rid}/versions/{vno} -> one version, with its builds.
+    http.get<{ rid: string; vno: string }>("/api/v1/environments/:rid/versions/:vno", ({ request, params }) => {
+      const found = required(request, { rid: params.rid, kind: "environments" }, "READ");
+      if (found instanceof Response) return found;
+      const environment = db.environments.find(each => each.rid === found.resource.id)!;
+      const version = versionOf(db, environment.rid, Number(params.vno));
+      if (!version) return refusal(404, `The environment "${environment.name}" has no version ${params.vno}.`);
+      return HttpResponse.json(versionView(environment, version));
     }),
 
     // POST /v1/projects {name, description?} -> the project, which the caller owns, private to them until they share

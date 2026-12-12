@@ -123,6 +123,13 @@ export interface ExternalResource {
 }
 
 /** Who a resource is shared with, as the catalog says it for every kind (GET /api/v1/{kind}/{rid}/access). */
+/** An environment of the catalog, with what the tests read of its newest version. */
+export interface Environment {
+  rid: number;
+  name: string;
+  latest: { vno: number; requirements: string[] };
+}
+
 export interface ResourceAccess {
   owner: { uid: number; name: string; email?: string };
   /** The people it is shared with itself. Its owner is not one, nor is whoever has it through a chat. */
@@ -155,7 +162,10 @@ export interface WorkflowContent {
   commentBoxes: { commentBoxID: string; comments: { content: string; creatorName: string }[] }[];
 }
 
-/** Every dataset and workflow a test makes has a name that starts with this, so that the tests can delete them all. */
+/**
+ * Every dataset, workflow, project and environment a test makes has a name that starts with this, so that the tests
+ * can delete them all.
+ */
 const testDatasetPrefix = "e2e-";
 
 /** The computing unit the tests execute on. Its name does not start with the prefix: it is kept, not deleted. */
@@ -364,6 +374,29 @@ export class Backend {
     for (const { dataset, isOwner } of (await response.json()) as DashboardDataset[]) {
       if (isOwner && dataset.name.startsWith(testDatasetPrefix)) await this.api.delete(`/api/dataset/${dataset.did}`);
     }
+  }
+
+  /** The user's own environment of that name, if they have one. */
+  async environmentNamed(name: string): Promise<Environment | undefined> {
+    return (await this.ownEnvironments()).find(environment => environment.name === name);
+  }
+
+  /** Deletes every environment of this user's that a test made, as its name tells. */
+  async deleteTestEnvironments(): Promise<void> {
+    for (const { rid, name } of await this.ownEnvironments()) {
+      if (name.startsWith(testDatasetPrefix)) {
+        await this.api.delete(`/api/v1/environments/${rid}`, { failOnStatusCode: false });
+      }
+    }
+  }
+
+  /** The user's own environments: not those that come with Texera, which the admin may change too. */
+  private async ownEnvironments(): Promise<Environment[]> {
+    const response = await this.api.get("/api/v1/environments", { params: { limit: 200 } });
+    const { items } = (await response.json()) as {
+      items: (Environment & { accessLevel: string; builtinKey?: string })[];
+    };
+    return items.filter(({ accessLevel, builtinKey }) => accessLevel === "OWN" && builtinKey === undefined);
   }
 
   /** The people the dataset is shared with. The owner is not one of them. */

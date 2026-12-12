@@ -55,11 +55,12 @@ describe("UserVenvComponent", () => {
   let capturedConfirmConfig: ModalOptions | undefined;
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 
-  /** A row as the Dashboard answers a save with it: the environment as stored. */
-  const storedRow = (veid: number, name: string, packages: Record<string, string> = {}): PythonEnvironment => ({
-    veid,
+  /** An environment of the user's own, as the service answers a save with it. */
+  const storedRow = (rid: number, name: string, packages: Record<string, string> = {}): PythonEnvironment => ({
+    rid,
     name,
     packages,
+    own: true,
   });
 
   beforeEach(async () => {
@@ -118,9 +119,10 @@ describe("UserVenvComponent", () => {
     it("maps records to drafts, parsing every version-op form, and renders the list", () => {
       const records: PythonEnvironment[] = [
         {
-          veid: 1,
+          rid: 1,
           name: "envA",
           packages: { numpy: "==1.2", pandas: ">=2.0", scipy: "<=3.1", bare: "1.5", empty: "" },
+          own: true,
         },
       ];
       environmentServiceSpy.list.mockReturnValue(of(records));
@@ -146,6 +148,22 @@ describe("UserVenvComponent", () => {
       expect(host.querySelector(".python-env-name")?.textContent).toContain("envA");
     });
 
+    it("lists only the user's own environments, not those shared with them nor those that come with Texera", () => {
+      environmentServiceSpy.list.mockReturnValue(
+        of([
+          { rid: 1, name: "Default", packages: { numpy: "==2.1.3" }, own: false },
+          storedRow(2, "envMine", { nltk: "==3.9.1" }),
+          { rid: 3, name: "envShared", packages: {}, own: false },
+        ])
+      );
+
+      fixture.detectChanges();
+
+      expect(component.pves).toEqual([
+        { rid: 2, name: "envMine", newPackages: [{ name: "nltk", versionOp: "==", version: "3.9.1" }] },
+      ]);
+    });
+
     it("logs and notifies on the error path, leaving the list empty", () => {
       environmentServiceSpy.list.mockReturnValue(throwError(() => new Error("boom")));
 
@@ -157,7 +175,7 @@ describe("UserVenvComponent", () => {
     });
 
     it("treats a record with no packages as an empty package list", () => {
-      environmentServiceSpy.list.mockReturnValue(of([{ veid: 1, name: "envA" } as PythonEnvironment]));
+      environmentServiceSpy.list.mockReturnValue(of([{ rid: 1, name: "envA", own: true } as PythonEnvironment]));
 
       fixture.detectChanges();
 
@@ -168,7 +186,7 @@ describe("UserVenvComponent", () => {
       // distinct from the `empty: ""` case above: "" is not nullish, so only a null
       // value reaches the `?? ""` arm
       environmentServiceSpy.list.mockReturnValue(
-        of([{ veid: 1, name: "envA", packages: { ghost: null } } as unknown as PythonEnvironment])
+        of([{ rid: 1, name: "envA", packages: { ghost: null }, own: true } as unknown as PythonEnvironment])
       );
 
       fixture.detectChanges();
@@ -185,12 +203,12 @@ describe("UserVenvComponent", () => {
     });
 
     it("openExistingPve deep-copies the packages of the selected row", () => {
-      component.pves = [{ veid: 9, name: "envX", newPackages: [{ name: "numpy", versionOp: "==", version: "1.0" }] }];
+      component.pves = [{ rid: 9, name: "envX", newPackages: [{ name: "numpy", versionOp: "==", version: "1.0" }] }];
 
       component.openExistingPve(0);
 
       expect(component.pveModalVisible).toBe(true);
-      expect(component.currentDraft?.veid).toBe(9);
+      expect(component.currentDraft?.rid).toBe(9);
       expect(component.currentDraft?.name).toBe("envX");
       // deep copy: neither the array nor the row objects are shared with the source
       expect(component.currentDraft?.newPackages).not.toBe(component.pves[0].newPackages);
@@ -257,24 +275,10 @@ describe("UserVenvComponent", () => {
       expect(component.saving).toBe(false);
     });
 
-    it("rejects a name outside the Dashboard's name rule without calling the service", () => {
-      const names = ["env 1", "env/1", "env@1", "env:1", "ënv", "a".repeat(129), ".", "..", ".x", "-x", "_x"];
+    it("leaves the rest of a name's rule to the catalog, which takes any name of at most 256 characters, trimmed", () => {
+      const names = ["env 1", "ënv", "Tokenizers (NLP)", "a".repeat(256)];
       for (const name of names) {
-        notificationSpy.error.mockClear();
-        component.currentDraft = { name, newPackages: [] };
-        component.saveEnvironment();
-        expect(notificationSpy.error).toHaveBeenCalledWith(
-          "Environment name must start with a letter or digit and contain only letters, digits, '.', '_' and '-', at most 128 characters."
-        );
-      }
-      expect(environmentServiceSpy.create).not.toHaveBeenCalled();
-      expect(component.saving).toBe(false);
-    });
-
-    it("accepts every name the Dashboard accepts: a letter or digit, then letters, digits, '.', '_' and '-', up to 128", () => {
-      const names = ["ml-env_1.0", "ML", "0.x", "a".repeat(128)];
-      for (const name of names) {
-        component.currentDraft = { name, newPackages: [] };
+        component.currentDraft = { name: ` ${name} `, newPackages: [] };
         component.saveEnvironment();
         expect(environmentServiceSpy.create).toHaveBeenLastCalledWith(name, {});
       }
@@ -283,7 +287,7 @@ describe("UserVenvComponent", () => {
     });
 
     it("rejects a name that duplicates a different environment", () => {
-      component.pves = [{ veid: 1, name: "foo", newPackages: [] }];
+      component.pves = [{ rid: 1, name: "foo", newPackages: [] }];
       component.currentDraft = { name: "foo", newPackages: [] };
       component.saveEnvironment();
       expect(notificationSpy.error).toHaveBeenCalledWith('An environment named "foo" already exists.');
@@ -343,10 +347,10 @@ describe("UserVenvComponent", () => {
       expect(environmentServiceSpy.create).toHaveBeenCalledWith("envNull", { a: "" });
     });
 
-    it("updates an existing environment when the draft carries a veid", () => {
-      component.pves = [{ veid: 7, name: "envU", newPackages: [] }];
+    it("updates an existing environment when the draft carries a rid", () => {
+      component.pves = [{ rid: 7, name: "envU", newPackages: [] }];
       component.currentDraft = {
-        veid: 7,
+        rid: 7,
         name: "envU",
         newPackages: [{ name: "numpy", versionOp: "==", version: "1.2" }],
       };
@@ -355,7 +359,7 @@ describe("UserVenvComponent", () => {
 
       component.saveEnvironment();
 
-      // same name on the same veid is not treated as a conflict
+      // same name on the same rid is not treated as a conflict
       expect(environmentServiceSpy.update).toHaveBeenCalledWith(7, "envU", { numpy: "==1.2" });
       expect(environmentServiceSpy.create).not.toHaveBeenCalled();
       expect(notificationSpy.success).toHaveBeenCalledWith('Saved environment "envU".');
@@ -384,11 +388,11 @@ describe("UserVenvComponent", () => {
       expect(component.saving).toBe(false);
     });
 
-    /** A refusal as the Dashboard sends it: Dropwizard's `{code, message}` body. */
+    /** A refusal as the catalog sends it: a `{code, message}` body. */
     const refusal = (status: number, message: string) =>
-      new HttpErrorResponse({ status, error: { code: status, message }, url: "/api/environments" });
+      new HttpErrorResponse({ status, error: { code: status, message }, url: "/api/v1/environments" });
 
-    it("shows the Dashboard's message when it refuses a package (400), keeping the modal open", () => {
+    it("shows the catalog's message when it refuses a package (400), keeping the modal open", () => {
       const message = "Package \"pkg[extra]\" is not valid: it contains '['.";
       component.currentDraft = {
         name: "envBad",
@@ -407,14 +411,15 @@ describe("UserVenvComponent", () => {
       expect(component.pveModalVisible).toBe(true);
     });
 
-    it("shows the Dashboard's message for a name already in use (409) or an environment gone (404)", () => {
-      component.pves = [{ veid: 7, name: "envU", newPackages: [] }];
+    it("shows the catalog's message for a name already in use or a version that changes nothing (409), or an environment gone (404)", () => {
+      component.pves = [{ rid: 7, name: "envU", newPackages: [] }];
       for (const [status, message] of [
-        [409, 'An environment named "envU" already exists.'],
-        [404, "This environment does not exist or is not yours."],
+        [409, 'You already have an environment called "envU".'],
+        [409, 'Version 2 of "envU" already has this, so a new version would change nothing.'],
+        [404, "No resource 7."],
       ] as const) {
         notificationSpy.error.mockClear();
-        component.currentDraft = { veid: 7, name: "envU", newPackages: [] };
+        component.currentDraft = { rid: 7, name: "envU", newPackages: [] };
         environmentServiceSpy.update.mockReturnValue(throwError(() => refusal(status, message)));
 
         component.saveEnvironment();
@@ -423,7 +428,7 @@ describe("UserVenvComponent", () => {
       }
     });
 
-    it("falls back to the generic message when the failure carries no message of the Dashboard's", () => {
+    it("falls back to the generic message when the failure carries no message of the catalog's", () => {
       const failures = [
         refusal(500, "java.lang.NullPointerException"),
         refusal(403, "User not authorized."),
@@ -445,7 +450,7 @@ describe("UserVenvComponent", () => {
 
   describe("confirmDeletePve", () => {
     it("builds a danger confirm config whose nzOnOk deletes the environment", () => {
-      component.pves = [{ veid: 3, name: "foo", newPackages: [] }];
+      component.pves = [{ rid: 3, name: "foo", newPackages: [] }];
       environmentServiceSpy.delete.mockReturnValue(of(undefined));
       environmentServiceSpy.list.mockReturnValue(of([]));
 
@@ -453,6 +458,9 @@ describe("UserVenvComponent", () => {
 
       expect(confirmSpy).toHaveBeenCalledTimes(1);
       expect(capturedConfirmConfig?.nzTitle).toBe('Delete environment "foo"?');
+      expect(capturedConfirmConfig?.nzContent).toBe(
+        "Its versions and their builds are deleted too. This cannot be undone."
+      );
       expect(capturedConfirmConfig?.nzOkText).toBe("Delete");
       expect(capturedConfirmConfig?.nzOkDanger).toBe(true);
       expect(typeof capturedConfirmConfig?.nzOnOk).toBe("function");
@@ -470,7 +478,7 @@ describe("UserVenvComponent", () => {
     });
 
     it("names an environment with a blank name as (unnamed) in the confirm title", () => {
-      component.pves = [{ veid: 3, name: "", newPackages: [] }];
+      component.pves = [{ rid: 3, name: "", newPackages: [] }];
 
       component.confirmDeletePve(0);
 
@@ -485,14 +493,14 @@ describe("UserVenvComponent", () => {
       expect(environmentServiceSpy.delete).not.toHaveBeenCalled();
     });
 
-    it("does nothing when the target has no veid", () => {
+    it("does nothing when the target has no rid", () => {
       component.pves = [{ name: "x", newPackages: [] }];
       component.deletePve(0);
       expect(environmentServiceSpy.delete).not.toHaveBeenCalled();
     });
 
     it("notifies success and refreshes on a successful delete", () => {
-      component.pves = [{ veid: 7, name: "z", newPackages: [] }];
+      component.pves = [{ rid: 7, name: "z", newPackages: [] }];
       environmentServiceSpy.delete.mockReturnValue(of(undefined));
       environmentServiceSpy.list.mockReturnValue(of([]));
 
@@ -504,7 +512,7 @@ describe("UserVenvComponent", () => {
     });
 
     it("logs and notifies on a failed delete", () => {
-      component.pves = [{ veid: 8, name: "y", newPackages: [] }];
+      component.pves = [{ rid: 8, name: "y", newPackages: [] }];
       environmentServiceSpy.delete.mockReturnValue(throwError(() => new Error("x")));
 
       component.deletePve(0);
@@ -513,8 +521,21 @@ describe("UserVenvComponent", () => {
       expect(notificationSpy.error).toHaveBeenCalledWith("Failed to delete Python environment.");
     });
 
+    it("shows the catalog's message when it keeps an environment another is based on", () => {
+      const message = '1 version of other environments is based on "y", so it cannot be removed while they are.';
+      component.pves = [{ rid: 8, name: "y", newPackages: [] }];
+      environmentServiceSpy.delete.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 409, error: { code: 409, message } }))
+      );
+
+      component.deletePve(0);
+
+      expect(notificationSpy.error).toHaveBeenCalledWith(message);
+      expect(notificationSpy.success).not.toHaveBeenCalled();
+    });
+
     it("reports a blank-named environment as (unnamed) on success", () => {
-      component.pves = [{ veid: 9, name: "", newPackages: [] }];
+      component.pves = [{ rid: 9, name: "", newPackages: [] }];
       environmentServiceSpy.delete.mockReturnValue(of(undefined));
       environmentServiceSpy.list.mockReturnValue(of([]));
 
@@ -524,10 +545,10 @@ describe("UserVenvComponent", () => {
     });
   });
 
-  describe("trackByVeid", () => {
-    it("returns the veid, or undefined when absent", () => {
-      expect(component.trackByVeid(0, { veid: 42, name: "", newPackages: [] })).toBe(42);
-      expect(component.trackByVeid(1, { name: "", newPackages: [] })).toBeUndefined();
+  describe("trackByRid", () => {
+    it("returns the rid, or undefined when absent", () => {
+      expect(component.trackByRid(0, { rid: 42, name: "", newPackages: [] })).toBe(42);
+      expect(component.trackByRid(1, { name: "", newPackages: [] })).toBeUndefined();
     });
   });
 
@@ -622,8 +643,8 @@ describe("UserVenvComponent", () => {
 
     it("renders a row per environment (with the unnamed fallback) and opens the row on click", () => {
       seedList([
-        { veid: 1, name: "envA", packages: {} },
-        { veid: 2, name: "", packages: {} },
+        { rid: 1, name: "envA", packages: {}, own: true },
+        { rid: 2, name: "", packages: {}, own: true },
       ] as PythonEnvironment[]);
 
       const rows = fixture.debugElement.queryAll(By.css("li.python-env-page-item"));
@@ -639,7 +660,7 @@ describe("UserVenvComponent", () => {
     });
 
     it("fires confirmDeletePve from the row delete icon and stops row-open propagation", () => {
-      seedList([{ veid: 3, name: "envDel", packages: {} }] as PythonEnvironment[]);
+      seedList([{ rid: 3, name: "envDel", packages: {}, own: true }] as PythonEnvironment[]);
       const stopPropagation = vi.fn();
       fixture.debugElement.query(By.css(".python-env-delete-icon")).triggerEventHandler("click", { stopPropagation });
       expect(stopPropagation).toHaveBeenCalled();
@@ -808,15 +829,15 @@ describe("UserVenvComponent", () => {
 
     it("opens and deletes the row that was clicked, not the first one", () => {
       seedList([
-        { veid: 1, name: "envFirst", packages: {} },
-        { veid: 2, name: "envSecond", packages: { numpy: "==1.0" } },
+        { rid: 1, name: "envFirst", packages: {}, own: true },
+        { rid: 2, name: "envSecond", packages: { numpy: "==1.0" }, own: true },
       ] as PythonEnvironment[]);
       const rows = fixture.debugElement.queryAll(By.css("li.python-env-page-item"));
       expect(rows.length).toBe(2);
 
       // Clicking the second row must open the second environment, not index 0.
       rows[1].triggerEventHandler("click", {});
-      expect(component.currentDraft?.veid).toBe(2);
+      expect(component.currentDraft?.rid).toBe(2);
       expect(component.currentDraft?.name).toBe("envSecond");
       component.closePveModal();
       flushOverlay();
@@ -830,19 +851,19 @@ describe("UserVenvComponent", () => {
       expect(environmentServiceSpy.delete).toHaveBeenCalledWith(2);
     });
 
-    it("reuses the row element for an unchanged veid across a refresh (trackBy)", () => {
+    it("reuses the row element for an unchanged rid across a refresh (trackBy)", () => {
       const feed = new BehaviorSubject<PythonEnvironment[]>([
-        { veid: 1, name: "envKeep", packages: {} },
-        { veid: 2, name: "envAlso", packages: {} },
+        { rid: 1, name: "envKeep", packages: {}, own: true },
+        { rid: 2, name: "envAlso", packages: {}, own: true },
       ] as PythonEnvironment[]);
       environmentServiceSpy.list.mockReturnValue(feed);
       fixture.detectChanges();
       const before = fixture.debugElement.queryAll(By.css("li.python-env-page-item"))[0].nativeElement;
 
-      // Fresh record objects, same veids: trackByVeid must keep the existing DOM node.
+      // Fresh record objects, same veids: trackByRid must keep the existing DOM node.
       feed.next([
-        { veid: 1, name: "envKeep", packages: {} },
-        { veid: 2, name: "envAlso", packages: {} },
+        { rid: 1, name: "envKeep", packages: {}, own: true },
+        { rid: 2, name: "envAlso", packages: {}, own: true },
       ] as PythonEnvironment[]);
       flushOverlay();
       const after = fixture.debugElement.queryAll(By.css("li.python-env-page-item"))[0].nativeElement;
@@ -920,7 +941,7 @@ describe("UserVenvComponent", () => {
      * whitespace-name test above.
      */
     it("keeps Save disabled when the stored environment name is null", () => {
-      seedList([{ veid: 1, name: null, packages: {} } as unknown as PythonEnvironment]);
+      seedList([{ rid: 1, name: null, packages: {}, own: true } as unknown as PythonEnvironment]);
       fixture.debugElement.query(By.css("li.python-env-page-item")).triggerEventHandler("click", {});
       flushOverlay();
 

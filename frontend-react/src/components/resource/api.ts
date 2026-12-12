@@ -21,9 +21,9 @@
 // dataset or a model, their versions, who a resource is shared with, where it came from, and the project it is in. The
 // answers are turned into the app's own shapes here, so the backend's words stop at this file: its privilege, READ or
 // WRITE, is the app's access level, "view" or "edit", and its rid, did, mid, wid, cuid, dvid and mvid are an id. Lists
-// and versions are still read from each kind's own service, but for the external resources and the projects, which
-// only the catalog keeps; who a resource is shared with, the chat it came from and its project are the catalog's to
-// say for every kind (catalog.ts).
+// and versions are still read from each kind's own service, but for the external resources, the projects and the
+// environments, which only the catalog keeps; who a resource is shared with, the chat it came from and its project are
+// the catalog's to say for every kind (catalog.ts).
 
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
@@ -43,6 +43,9 @@ import {
 } from "@/lib/resource";
 import {
   type AccessList,
+  type CatalogEnvironment,
+  type CatalogEnvironmentBuild,
+  type CatalogEnvironmentVersion,
   type CatalogExternalResource,
   type CatalogResource,
   type CatalogResourceRef,
@@ -51,6 +54,7 @@ import {
   grantAccess,
   kindPath,
   listAccess,
+  listEnvironments,
   listExternalResources,
   listProjects,
   listResources,
@@ -179,9 +183,9 @@ export type ListedKind = Exclude<ResourceKind, "conversation">;
 
 /**
  * The kinds the Dashboard Service's search finds. Computing units are listed by their own service, and external
- * resources and projects by the catalog, which alone keeps them.
+ * resources, projects and environments by the catalog, which alone keeps them.
  */
-export type SearchableKind = Exclude<ListedKind, "computing-unit" | "external-resource" | "project">;
+export type SearchableKind = Exclude<ListedKind, "computing-unit" | "external-resource" | "project" | "environment">;
 
 /** The kinds whose resources have versions, of files, which workflows read by their paths (resource-path.ts). */
 export type VersionedKind = ResourcePath["kind"];
@@ -217,6 +221,82 @@ export interface ExternalResource extends Resource {
   fileCount: number;
 }
 
+/** How far a build of an environment version has come: waiting, being made, made, or failed. */
+export type EnvironmentBuildStatus = "PENDING" | "BUILDING" | "READY" | "FAILED";
+
+/**
+ * An environment version built for one Python runtime, hardware and processor: what a computing unit fetches, once
+ * for each machine, and runs read-only.
+ */
+export interface EnvironmentBuild {
+  id: number;
+  status: EnvironmentBuildStatus;
+  /** "GPU" for a build with CUDA, "CPU" for one without. */
+  hardware: "CPU" | "GPU";
+  /** The processor it is built for: "x86_64" or "aarch64". */
+  arch: string;
+  /** Whether it is built for the Python runtime this Texera runs. One for an earlier runtime is kept for the runs in it. */
+  current: boolean;
+  /** Why it failed, in the builder's words. */
+  error?: string;
+  /** The exact Python it runs, once it is ready: "3.12.11". */
+  python?: string;
+  /** Every package it runs with, exactly, those of the versions under it included, once it is ready. */
+  packages?: string[];
+  /** What its archive takes, in bytes, once it is ready. */
+  size?: number;
+  /** When it was asked for, in epoch milliseconds. */
+  createdAt: number;
+  /** When it was ready or failed, in epoch milliseconds. */
+  finishedAt?: number;
+}
+
+/** An environment version by its environment and its number: enough to name it and to link to it. */
+export interface EnvironmentVersionRef {
+  /** The id of the environment. */
+  id: number;
+  /** The name of the environment. */
+  name: string;
+  /** The number of the version within the environment. */
+  version: number;
+  /** The key of the environment, when it comes with Texera, such as "plotting". */
+  builtinKey?: string;
+}
+
+/** A version of an environment: what it adds to the version it is based on. It never changes: a change is a new one. */
+export interface EnvironmentVersion {
+  /** Its number within the environment, from 1. */
+  number: number;
+  /** In epoch milliseconds. */
+  createdAt: number;
+  /** The name of who made it, where that is recorded. */
+  createdBy?: string;
+  /** The version it is based on, whose packages come with it. None for a version of Default, which brings Python. */
+  base?: EnvironmentVersionRef;
+  /** The Python it runs, as uv names it: "3.12". Every version runs the Python of the Default it is based on. */
+  python: string;
+  /** What it adds, one requirement each, as pip reads them: "nltk==3.9.1". */
+  requirements: string[];
+  /** Whether it is built for GPUs as well as for CPUs. */
+  gpu: boolean;
+  /** Its builds, for each Python runtime, hardware and processor, the current runtime's first. */
+  builds: EnvironmentBuild[];
+}
+
+/**
+ * A Python environment, which the operators' Python runs with: what every resource has, the key of one that comes
+ * with Texera, and its newest version.
+ */
+export interface Environment extends Resource {
+  kind: "environment";
+  /**
+   * The key of one that comes with Texera: "default", "plotting", "scikit-learn", "hugging-face" or "reddit". Every
+   * signed-in user may use one, and only an administrator adds a version to it. Absent for one a user made.
+   */
+  builtinKey?: string;
+  latest: EnvironmentVersion;
+}
+
 /** What each kind of resource is in the app: workflows and datasets are no more than a resource. */
 interface ResourcesOfKinds {
   workflow: Resource;
@@ -225,6 +305,7 @@ interface ResourcesOfKinds {
   "computing-unit": ComputingUnit;
   "external-resource": ExternalResource;
   project: Resource;
+  environment: Environment;
 }
 
 export type ResourceOf<K extends ListedKind> = ResourcesOfKinds[K];
@@ -291,8 +372,9 @@ const changingIntervalMs = 3_000;
  * time: the user's own, those shared with them and everyone's public ones, in one project or in all, or, for a guest,
  * the public ones alone. Either is narrowed to the public ones, or to the others, where the search says so.
  * Workflows, datasets and models are found by the one search the Dashboard Service has for them
- * (DashboardResource.scala). Computing units are listed by their own service, and external resources and projects by
- * the catalog, all at once, so they are ordered here; none of them can be public. One of the user's list that someone
+ * (DashboardResource.scala). Computing units are listed by their own service, and external resources, projects and
+ * environments by the catalog, all at once, so they are ordered here; none of them can be public. One of the user's
+ * list that someone
  * else owns says its owner's name (`ownerName`), and the chat or the project it reached them through
  * (`sharedThrough`), as the catalog tells them. A list in which a resource is
  * changing, such as a unit that is starting or ending, is read again until none is.
@@ -314,6 +396,7 @@ export function resourceListQuery<K extends ListedKind>({
       // The catalog says itself what reached the user through a chat or a project.
       if (kind === "external-resource") return (await listExternal(search, signal)) as ListedResources<ResourceOf<K>>;
       if (kind === "project") return (await listAllProjects(search, signal)) as ListedResources<ResourceOf<K>>;
+      if (kind === "environment") return (await listAllEnvironments(search, signal)) as ListedResources<ResourceOf<K>>;
       const listed = await (kind === "computing-unit"
         ? listComputingUnits(search)
         : searchResources(kind, reader, search, start));
@@ -466,29 +549,40 @@ export function fromExternalResource(answer: CatalogExternalResource): ExternalR
   };
 }
 
+/** Every item of a list of the catalog, read a page at a time from the cursor each page gives for the next. */
+async function allPages<T>(page: (cursor?: string) => Promise<{ items: T[]; nextCursor?: string }>): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | undefined;
+  do {
+    const answer = await page(cursor);
+    items.push(...answer.items);
+    // It reads no further than a page that brings nothing, whatever the catalog says of more.
+    cursor = answer.items.length > 0 ? answer.nextCursor : undefined;
+  } while (cursor !== undefined);
+  return items;
+}
+
 /** The external resources the user reaches, with the words asked for, all at once, in the order asked for. */
 async function listExternal(
   { keywords, orderBy, project }: ListSearch,
   signal?: AbortSignal
 ): Promise<ListedResources<ExternalResource>> {
-  const resources: ExternalResource[] = [];
-  let cursor: string | undefined;
-  do {
-    const { data } = await listExternalResources({
-      query: {
-        ...(keywords && { q: keywords }),
-        ...(project !== undefined && { project }),
-        limit: catalogPageSize,
-        cursor,
-      },
-      signal,
-      throwOnError: true,
-    });
-    resources.push(...data.items.map(fromExternalResource));
-    // It reads no further than a page that brings nothing, whatever the catalog says of more.
-    cursor = data.items.length > 0 ? data.nextCursor : undefined;
-  } while (cursor !== undefined);
-  return { resources: resources.toSorted(orderings[orderBy]), more: false };
+  const items = await allPages(
+    async cursor =>
+      (
+        await listExternalResources({
+          query: {
+            ...(keywords && { q: keywords }),
+            ...(project !== undefined && { project }),
+            limit: catalogPageSize,
+            cursor,
+          },
+          signal,
+          throwOnError: true,
+        })
+      ).data
+  );
+  return { resources: items.map(fromExternalResource).toSorted(orderings[orderBy]), more: false };
 }
 
 /** The projects the user may read, with the words asked for, all at once, in the order asked for. */
@@ -496,18 +590,100 @@ async function listAllProjects(
   { keywords, orderBy }: ListSearch,
   signal?: AbortSignal
 ): Promise<ListedResources<Resource>> {
-  const resources: Resource[] = [];
-  let cursor: string | undefined;
-  do {
-    const { data } = await listProjects({
-      query: { ...(keywords && { q: keywords }), limit: catalogPageSize, cursor },
-      signal,
-      throwOnError: true,
-    });
-    resources.push(...data.items.map(project => fromCatalogResource({ ...project, kind: "project" })));
-    cursor = data.items.length > 0 ? data.nextCursor : undefined;
-  } while (cursor !== undefined);
+  const items = await allPages(
+    async cursor =>
+      (
+        await listProjects({
+          query: { ...(keywords && { q: keywords }), limit: catalogPageSize, cursor },
+          signal,
+          throwOnError: true,
+        })
+      ).data
+  );
+  const resources = items.map(project => fromCatalogResource({ ...project, kind: "project" }));
   return { resources: resources.toSorted(orderings[orderBy]), more: false };
+}
+
+/**
+ * The environments the user may use, with the words asked for, all at once, in the order asked for: the ones that come
+ * with Texera, their own, and those shared with them, or, in a project, those in it.
+ */
+async function listAllEnvironments(
+  { keywords, orderBy, project }: ListSearch,
+  signal?: AbortSignal
+): Promise<ListedResources<Environment>> {
+  const items = await allPages(
+    async cursor =>
+      (
+        await listEnvironments({
+          query: {
+            ...(keywords && { q: keywords }),
+            ...(project !== undefined && { project }),
+            limit: catalogPageSize,
+            cursor,
+          },
+          signal,
+          throwOnError: true,
+        })
+      ).data
+  );
+  return { resources: items.map(fromEnvironment).toSorted(orderings[orderBy]), more: false };
+}
+
+/** A build of a catalog's answer, as the app's own. */
+function fromEnvironmentBuild(build: CatalogEnvironmentBuild): EnvironmentBuild {
+  const { bid, status, hardware, arch, current, error, pythonFull, packages, archiveBytes, createdAt, finishedAt } =
+    build;
+  return {
+    id: bid,
+    status,
+    hardware,
+    arch,
+    current,
+    ...(error !== undefined && { error }),
+    ...(pythonFull !== undefined && { python: pythonFull }),
+    ...(packages !== undefined && { packages }),
+    ...(archiveBytes !== undefined && { size: archiveBytes }),
+    createdAt: Date.parse(createdAt),
+    ...(finishedAt !== undefined && { finishedAt: Date.parse(finishedAt) }),
+  };
+}
+
+/** An environment version of a catalog's answer, as the app's own. */
+export function fromEnvironmentVersion(answer: CatalogEnvironmentVersion): EnvironmentVersion {
+  const { vno, creationTime, createdBy, base, python, requirements, gpu, builds } = answer;
+  return {
+    number: vno,
+    createdAt: Date.parse(creationTime),
+    ...(createdBy && { createdBy: createdBy.name }),
+    ...(base && {
+      base: {
+        id: base.rid,
+        name: base.name,
+        version: base.vno,
+        ...(base.builtinKey !== undefined && { builtinKey: base.builtinKey }),
+      },
+    }),
+    python,
+    requirements,
+    gpu,
+    builds: builds.map(fromEnvironmentBuild),
+  };
+}
+
+/** An environment of a catalog's answer, as the app's own. */
+export function fromEnvironment(answer: CatalogEnvironment): Environment {
+  return {
+    ...fromCatalogResource({ ...answer, kind: "environment" }),
+    kind: "environment",
+    ...(answer.builtinKey !== undefined && { builtinKey: answer.builtinKey }),
+    latest: fromEnvironmentVersion(answer.latest),
+  };
+}
+
+/** Whether a build of the version for this Texera's Python runtime is still to be made: waiting, or being made. */
+export function isBuilding(version: Pick<EnvironmentVersion, "builds">): boolean {
+  return version.builds.some(build => build.current && (build.status === "PENDING" || build.status === "BUILDING"));
 }
 
 async function listComputingUnits({ keywords, orderBy, project }: ListSearch): Promise<ListedResources<ComputingUnit>> {
@@ -519,8 +695,10 @@ async function listComputingUnits({ keywords, orderBy, project }: ListSearch): P
   return { resources: units.toSorted(orderings[orderBy]), more: false };
 }
 
+/** Whether a resource is on its way to another state: a unit that is starting or ending, an environment being built. */
 const isChanging = (resource: Resource) =>
-  "status" in resource && (resource.status === "Pending" || resource.status === "Terminating");
+  ("status" in resource && (resource.status === "Pending" || resource.status === "Terminating")) ||
+  (resource.kind === "environment" && isBuilding((resource as Environment).latest));
 
 function fromSearchEntry({ workflow, dataset, model }: SearchEntry): ResourceOf<SearchableKind> {
   if (workflow) return fromWorkflowAnswer(workflow);
@@ -551,6 +729,7 @@ const kindTable: Record<ResourceKind, true> = {
   conversation: true,
   "external-resource": true,
   project: true,
+  environment: true,
 };
 
 /** Whether the app knows a kind the catalog names. */
@@ -583,8 +762,12 @@ export function fromCatalogResource(resource: CatalogResource & { kind: Resource
     createdAt: Date.parse(creationTime),
     access: accessLevelOf(accessLevel),
     ...provenanceIn(resource),
+    ...(owner.uid === systemUid && { builtin: true }),
   };
 }
+
+/** The uid of the system account, which owns what comes with Texera (SystemAccount.scala). */
+const systemUid = 0;
 
 /** The most resources the catalog answers at a time. */
 const catalogPageSize = 200;

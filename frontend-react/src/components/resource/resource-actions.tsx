@@ -61,7 +61,8 @@ export function ResourceActions({ resource, deletion, onRename, onDeleted, compa
    */
   const renaming = useRef(false);
   const mayRename = onRename !== undefined && can(resource, "edit");
-  const mayShare = can(resource, "share");
+  // What comes with Texera every signed-in user has already.
+  const mayShare = can(resource, "share") && !resource.builtin;
   const mayDelete = deletion !== undefined && can(resource, "delete");
   const shareInMenu = mayShare && compact;
   if (!mayRename && !mayShare && !mayDelete) return null;

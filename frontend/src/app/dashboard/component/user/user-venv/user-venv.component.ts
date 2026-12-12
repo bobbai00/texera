@@ -34,8 +34,6 @@ import { NzTooltipDirective } from "ng-zorro-antd/tooltip";
 
 import { NotificationService } from "../../../../common/service/notification/notification.service";
 import {
-  ENVIRONMENT_NAME_PATTERN,
-  ENVIRONMENT_NAME_RULE,
   PythonEnvironment,
   PythonEnvironmentService,
 } from "../../../../workspace/service/python-environment/python-environment.service";
@@ -47,14 +45,15 @@ type PveUserPackageRow = {
 };
 
 type PveDraft = {
-  veid?: number;
+  rid?: number;
   name: string;
   newPackages: PveUserPackageRow[];
 };
 
 /**
- * The message the Dashboard gave for refusing a save, if it gave one: 400 for a name or package it
- * cannot install, 404 for an environment that is not the caller's, 409 for a name already in use.
+ * The message the catalog gave for refusing a save or a delete, if it gave one: 400 for a name or
+ * package it cannot take, 404 for an environment that is not the caller's, 409 for a name already
+ * in use, a version that would change nothing, or an environment others are based on.
  */
 function refusalMessage(err: unknown): string | undefined {
   if (!(err instanceof HttpErrorResponse) || ![400, 404, 409].includes(err.status)) {
@@ -86,7 +85,8 @@ function refusalMessage(err: unknown): string | undefined {
   ],
 })
 export class UserVenvComponent implements OnInit {
-  // The user's PVEs (fetched from the DB), rendered as the page list.
+  // The user's own environments in the catalog, rendered as the page list: not those shared with
+  // them, nor those that come with Texera, which they may use but not change here.
   pves: PveDraft[] = [];
 
   // The single PVE currently being edited in the modal. Null when modal is closed.
@@ -111,7 +111,7 @@ export class UserVenvComponent implements OnInit {
     const name = target.name || "(unnamed)";
     this.modalService.confirm({
       nzTitle: `Delete environment "${name}"?`,
-      nzContent: "This permanently removes the environment from the database.",
+      nzContent: "Its versions and their builds are deleted too. This cannot be undone.",
       nzOkText: "Delete",
       nzOkDanger: true,
       nzOnOk: () => this.deletePve(index),
@@ -124,7 +124,7 @@ export class UserVenvComponent implements OnInit {
       .pipe(untilDestroyed(this))
       .subscribe({
         next: records => {
-          this.pves = records.map(record => this.recordToDraft(record));
+          this.pves = records.filter(record => record.own).map(record => this.recordToDraft(record));
         },
         error: (err: unknown) => {
           console.error("Failed to fetch Python environments", err);
@@ -143,7 +143,7 @@ export class UserVenvComponent implements OnInit {
       };
     });
     return {
-      veid: record.veid,
+      rid: record.rid,
       name: record.name,
       newPackages,
     };
@@ -161,7 +161,7 @@ export class UserVenvComponent implements OnInit {
     const source = this.pves[index];
     if (!source) return;
     this.currentDraft = {
-      veid: source.veid,
+      rid: source.rid,
       name: source.name,
       newPackages: source.newPackages.map(p => ({ ...p })),
     };
@@ -191,13 +191,7 @@ export class UserVenvComponent implements OnInit {
       return;
     }
 
-    // The Dashboard checks the name again; checking it here first answers without a round trip.
-    if (!ENVIRONMENT_NAME_PATTERN.test(trimmedName)) {
-      this.notificationService.error(ENVIRONMENT_NAME_RULE);
-      return;
-    }
-
-    const conflict = this.pves.find(p => p.name.trim() === trimmedName && p.veid !== draft.veid);
+    const conflict = this.pves.find(p => p.name.trim() === trimmedName && p.rid !== draft.rid);
     if (conflict) {
       this.notificationService.error(`An environment named "${trimmedName}" already exists.`);
       return;
@@ -217,9 +211,9 @@ export class UserVenvComponent implements OnInit {
 
     this.saving = true;
     const request$ =
-      draft.veid === undefined
+      draft.rid === undefined
         ? this.pythonEnvironmentService.create(trimmedName, packages)
-        : this.pythonEnvironmentService.update(draft.veid, trimmedName, packages);
+        : this.pythonEnvironmentService.update(draft.rid, trimmedName, packages);
 
     request$.pipe(untilDestroyed(this)).subscribe({
       next: () => {
@@ -236,19 +230,19 @@ export class UserVenvComponent implements OnInit {
     });
   }
 
-  trackByVeid(_: number, pve: PveDraft): number | undefined {
-    return pve.veid;
+  trackByRid(_: number, pve: PveDraft): number | undefined {
+    return pve.rid;
   }
 
   deletePve(index: number): void {
     const target = this.pves[index];
-    if (!target || target.veid === undefined) return;
+    if (!target || target.rid === undefined) return;
 
-    const veid = target.veid;
+    const rid = target.rid;
     const name = target.name || "(unnamed)";
 
     this.pythonEnvironmentService
-      .delete(veid)
+      .delete(rid)
       .pipe(untilDestroyed(this))
       .subscribe({
         next: () => {
@@ -257,7 +251,7 @@ export class UserVenvComponent implements OnInit {
         },
         error: (err: unknown) => {
           console.error("Failed to delete PVE", err);
-          this.notificationService.error("Failed to delete Python environment.");
+          this.notificationService.error(refusalMessage(err) ?? "Failed to delete Python environment.");
         },
       });
   }

@@ -17,93 +17,154 @@
  * under the License.
  */
 
-// The user's Python environments: named lists of packages that a UDF can be executed with, which the Dashboard
-// service keeps (EnvironmentResource.scala, under /environments). Installing one on a computing unit is the unit's
-// business.
+// The calls the app makes about Python environments, which the catalog alone keeps (/api/v1/environments): one of them,
+// its versions, making one, adding a version and deleting one. Listing them, sharing them and the project one is in
+// are what every kind shares (components/resource/api.ts). The catalog's words stop here.
 
 import { queryOptions } from "@tanstack/react-query";
-import { api } from "@/lib/api-client";
+import {
+  type Environment,
+  type EnvironmentBuildStatus,
+  type EnvironmentVersion,
+  fromEnvironment,
+  fromEnvironmentVersion,
+  isBuilding,
+  resourceKey,
+} from "@/components/resource/api";
+import {
+  createEnvironment as createInCatalog,
+  createEnvironmentVersion,
+  deleteEnvironment,
+  getEnvironment,
+  listEnvironmentVersions,
+} from "@/components/resource/catalog";
+import type { ResourceDeletion } from "@/lib/resource";
 
-/**
- * A package and the versions it may be: "==" one version, or ">=" or "<=" a bound. Without a version, any version
- * does, and the operator says nothing.
- */
-export interface PackageRequirement {
-  name: string;
-  operator: "==" | ">=" | "<=";
-  version: string;
-}
+/** The key every query about one environment starts with. */
+const keyOf = (id: number) => resourceKey({ kind: "environment", id });
 
-/** A package as the user reads it: its name, and its operator and version when it has one. */
-export function requirementText({ name, operator, version }: PackageRequirement): string {
-  return version ? `${name}${operator}${version}` : name;
-}
+/** How often a page reads an environment again while one of its builds is being made. */
+const buildingIntervalMs = 3_000;
 
-export interface Environment {
-  id: number;
-  name: string;
-  packages: PackageRequirement[];
-}
-
-/**
- * An environment as the server sends it: its packages by name, each with its operator and version as one text, or
- * an empty text for any version.
- */
-interface EnvironmentAnswer {
-  veid: number;
-  name: string;
-  packages: Record<string, string>;
-}
-
-export const environmentsKey = ["environments"] as const;
-
-/**
- * The names an environment may have, as the service allows them (PythonRequirements.validateName): a letter or a
- * digit, then up to 127 letters, digits, dots, dashes and underscores.
- */
-export const environmentNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-/** The user's environments, the oldest first. */
-export function environmentListQuery() {
+/** One environment, as the signed-in user sees it, with its newest version and that version's builds. */
+export function environmentQuery(id: number) {
   return queryOptions({
-    queryKey: environmentsKey,
-    queryFn: async (): Promise<Environment[]> =>
-      (await api<EnvironmentAnswer[]>("/environments")).map(({ veid, name, packages }) => ({
-        id: veid,
-        name,
-        packages: Object.entries(packages).map(([packageName, requirement]) => {
-          const [, operator = "==", version = ""] = /^(==|>=|<=)?(.*)$/.exec(requirement) ?? [];
-          return { name: packageName, operator: operator as PackageRequirement["operator"], version };
-        }),
-      })),
+    queryKey: keyOf(id),
+    queryFn: async ({ signal }): Promise<Environment> =>
+      fromEnvironment((await getEnvironment({ path: { rid: id }, signal, throwOnError: true })).data),
+    refetchInterval: query => (query.state.data && isBuilding(query.state.data.latest) ? buildingIntervalMs : false),
+  });
+}
+
+/** Every version of an environment, newest first, each with its builds. */
+export function environmentVersionsQuery(id: number) {
+  return queryOptions({
+    queryKey: [...keyOf(id), "versions"],
+    queryFn: async ({ signal }): Promise<EnvironmentVersion[]> =>
+      (await listEnvironmentVersions({ path: { rid: id }, signal, throwOnError: true })).data.items.map(
+        fromEnvironmentVersion
+      ),
+    // A version never changes, but its builds do, until each is made or has failed.
+    refetchInterval: query => (query.state.data?.some(isBuilding) ? buildingIntervalMs : false),
   });
 }
 
 /**
- * The packages as the server takes them (PythonRequirements.canonicalLines): each name with its operator and its
- * version, or with an empty text for one without a version, which is any version. The server refuses an operator
- * with nothing after it, and spaces anywhere.
+ * The requirements a text holds, one a line as in a requirements file, each without the spaces around it, and without
+ * the lines that are empty. The catalog says what is wrong with the first it may not take.
  */
-function packagesOf(packages: PackageRequirement[]): Record<string, string> {
-  return Object.fromEntries(
-    packages.map(({ name, operator, version }) => [name, version.trim() ? `${operator}${version.trim()}` : ""])
-  );
+export function requirementsIn(text: string): string[] {
+  return text
+    .split("\n")
+    .map(line => line.trim())
+    .filter(line => line !== "");
 }
 
-/** Saves a new environment. The server refuses a name the user has given another environment already. */
-export function createEnvironment(name: string, packages: PackageRequirement[]): Promise<void> {
-  return api("/environments", { method: "POST", json: { name, packages: packagesOf(packages) }, responseType: "void" });
+/** An environment to make, with its first version. */
+export interface NewEnvironment {
+  name: string;
+  description: string;
+  /** The id of the environment its first version is based on, at that one's newest version: Default, if none. */
+  base?: number;
+  /** What its first version adds, one requirement each, as pip reads them: "nltk==3.9.1". */
+  requirements: string[];
+  /** Whether to build it for GPUs as well as for CPUs. */
+  gpu: boolean;
+  /** The id of the project it goes into, for one that goes into a project. */
+  project?: number;
 }
 
-/** Renames an environment and replaces its packages. The server refuses the name of another of the user's. */
-export function updateEnvironment({ id, name, packages }: Environment): Promise<void> {
-  return api(`/environments/${id}`, {
-    method: "PUT",
-    json: { name, packages: packagesOf(packages) },
-    responseType: "void",
+/** Makes an environment, which the catalog then builds. It refuses a name the user has given another environment. */
+export async function createEnvironment({
+  name,
+  description,
+  base,
+  requirements,
+  gpu,
+  project,
+}: NewEnvironment): Promise<Environment> {
+  const { data } = await createInCatalog({
+    body: {
+      name,
+      ...(description && { description }),
+      ...(base !== undefined && { base: { rid: base } }),
+      requirements,
+      gpu,
+    },
+    headers: project === undefined ? {} : { "Texera-Project": project },
+    throwOnError: true,
   });
+  return fromEnvironment(data);
 }
 
-export function deleteEnvironment(id: number): Promise<void> {
-  return api(`/environments/${id}`, { method: "DELETE", responseType: "void" });
+/**
+ * A new version of an environment: what is left out is what its newest version has, but the base, which moves to the
+ * newest version of the environment it is based on, or of the one given.
+ */
+export interface NewVersion {
+  /** The id of the environment to base it on, at that one's newest version. */
+  base?: number;
+  requirements?: string[];
+  gpu?: boolean;
+  /** For a version of Default only: the Python it brings, as uv names it, such as "3.12". */
+  python?: string;
+}
+
+/** Adds a version to an environment, which the catalog then builds. It refuses one that would change nothing. */
+export async function addEnvironmentVersion(
+  id: number,
+  { base, requirements, gpu, python }: NewVersion
+): Promise<EnvironmentVersion> {
+  const { data } = await createEnvironmentVersion({
+    path: { rid: id },
+    body: {
+      ...(base !== undefined && { base: { rid: base } }),
+      ...(requirements !== undefined && { requirements }),
+      ...(gpu !== undefined && { gpu }),
+      ...(python !== undefined && { python }),
+    },
+    throwOnError: true,
+  });
+  return fromEnvironmentVersion(data);
+}
+
+/**
+ * Deleting an environment, which only its owner may. The catalog refuses Default, which every environment is based on,
+ * and one that another environment is based on.
+ */
+export const environmentDeletion: ResourceDeletion = {
+  run: async id => {
+    await deleteEnvironment({ path: { rid: id }, throwOnError: true });
+  },
+  consequence: "Its versions and their builds are deleted too.",
+};
+
+/**
+ * How far the builds of a version for this Texera's Python runtime have come, as one status: failed if one has, else
+ * being built or waiting while one is, else ready. None, for a version that has no build for this runtime.
+ */
+export function versionStatus(version: Pick<EnvironmentVersion, "builds">): EnvironmentBuildStatus | undefined {
+  const current = new Set(version.builds.filter(build => build.current).map(build => build.status));
+  if (current.size === 0) return undefined;
+  return (["FAILED", "BUILDING", "PENDING"] as const).find(status => current.has(status)) ?? "READY";
 }

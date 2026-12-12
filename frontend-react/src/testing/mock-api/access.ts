@@ -60,9 +60,16 @@ export function nextRid(db: MockDb): number {
   return Math.max(0, ...db.resources.map(resource => resource.id)) + 1;
 }
 
-/** What the resource alone gives a user: its owner owns it, its access list gives what it says, and anyone reads a public one. */
-function directLevel(resource: MockResource, uid: number): MockLevel {
+/** The uid of the system account, which owns what comes with Texera, and for which an administrator acts. */
+const systemUid = 0;
+
+/**
+ * What the resource alone gives a user: its owner owns it, and so does an administrator what the system account owns,
+ * its access list gives what it says, and anyone reads a public one (ResourceAccess.rank, systemRank).
+ */
+function directLevel(db: MockDb, resource: MockResource, uid: number): MockLevel {
   if (resource.ownerUid === uid) return "OWN";
+  if (resource.ownerUid === systemUid && db.users.some(user => user.uid === uid && user.role === "ADMIN")) return "OWN";
   return resource.grants.find(grant => grant.uid === uid)?.privilege ?? (resource.isPublic ? "READ" : "NONE");
 }
 
@@ -88,11 +95,11 @@ const upToWrite = (level: MockLevel): MockLevel => (atLeast(level, "WRITE") ? "W
  * (ResourceAccess.standingIn).
  */
 export function standingOf(db: MockDb, resource: MockResource, uid: number): { level: MockLevel; through?: number } {
-  const direct = directLevel(resource, uid);
+  const direct = directLevel(db, resource, uid);
   const chat = madeIn(db, resource);
-  const onChat = chat ? upToWrite(directLevel(chat, uid)) : "NONE";
+  const onChat = chat ? upToWrite(directLevel(db, chat, uid)) : "NONE";
   const project = inProject(db, resource);
-  const onProject = project ? upToWrite(directLevel(project, uid)) : "NONE";
+  const onProject = project ? upToWrite(directLevel(db, project, uid)) : "NONE";
   if (chat && ranks[onChat] > ranks[direct] && ranks[onChat] >= ranks[onProject])
     return { level: onChat, through: chat.id };
   if (project && ranks[onProject] > ranks[direct]) return { level: onProject, through: project.id };

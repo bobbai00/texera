@@ -35,7 +35,7 @@ import { moveResource, resourceKey, resourceListKey, resourceListQuery } from ".
 import { ResourceLink } from "./resource-origin";
 
 export interface ResourceProjectProps {
-  resource: Pick<Resource, "kind" | "id" | "project" | "access">;
+  resource: Pick<Resource, "kind" | "id" | "project" | "access" | "builtin">;
   /** What goes before it on its line, such as a separator, which shows only when it does. */
   prefix?: ReactNode;
   /** The class of what holds it, where it stands apart, as in a header of its own. */
@@ -48,10 +48,11 @@ const none = "No project";
 /**
  * The project a resource is in, beside its owner on its page, which opens the project. Its owner moves it there, in
  * place, into another project they may edit in or out of any: whoever the project is shared with has what is in it.
- * Nothing, for a resource in no project that the user may not move, or has no project to move into, and for a project.
+ * Nothing, for a resource in no project that the user may not move, or has no project to move into, for a project, and
+ * for what comes with Texera, which is in none.
  */
 export function ResourceProject({ resource, prefix, className }: ResourceProjectProps) {
-  if (resource.kind === "project") return null;
+  if (resource.kind === "project" || resource.builtin) return null;
   if (can(resource, "move"))
     return (
       <ProjectMenu

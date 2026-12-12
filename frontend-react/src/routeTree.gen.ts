@@ -47,6 +47,7 @@ import { Route as SignedInDashboardAdminUsersRouteImport } from './routes/_signe
 import { Route as SignedInDashboardComputingUnitsIndexRouteImport } from './routes/_signed-in/_dashboard/computing-units/index'
 import { Route as SignedInDashboardDatasetsDatasetIdRouteImport } from './routes/_signed-in/_dashboard/datasets/$datasetId'
 import { Route as SignedInDashboardEnvironmentsIndexRouteImport } from './routes/_signed-in/_dashboard/environments/index'
+import { Route as SignedInDashboardEnvironmentsEnvironmentIdRouteImport } from './routes/_signed-in/_dashboard/environments/$environmentId'
 import { Route as SignedInDashboardExternalResourcesIndexRouteImport } from './routes/_signed-in/_dashboard/external-resources/index'
 import { Route as SignedInDashboardExternalResourcesResourceIdRouteImport } from './routes/_signed-in/_dashboard/external-resources/$resourceId'
 import { Route as SignedInDashboardModelsModelIdRouteImport } from './routes/_signed-in/_dashboard/models/$modelId'
@@ -160,6 +161,12 @@ const SignedInDashboardEnvironmentsIndexRoute =
     path: '/environments/',
     getParentRoute: () => SignedInDashboardRoute,
   } as any)
+const SignedInDashboardEnvironmentsEnvironmentIdRoute =
+  SignedInDashboardEnvironmentsEnvironmentIdRouteImport.update({
+    id: '/environments/$environmentId',
+    path: '/environments/$environmentId',
+    getParentRoute: () => SignedInDashboardRoute,
+  } as any)
 const SignedInDashboardExternalResourcesIndexRoute =
   SignedInDashboardExternalResourcesIndexRouteImport.update({
     id: '/external-resources/',
@@ -232,6 +239,7 @@ export interface FileRoutesByFullPath {
   '/admin/settings': typeof SignedInDashboardAdminSettingsRoute
   '/admin/users': typeof SignedInDashboardAdminUsersRoute
   '/datasets/$datasetId': typeof SignedInDashboardDatasetsDatasetIdRoute
+  '/environments/$environmentId': typeof SignedInDashboardEnvironmentsEnvironmentIdRoute
   '/external-resources/$resourceId': typeof SignedInDashboardExternalResourcesResourceIdRoute
   '/models/$modelId': typeof SignedInDashboardModelsModelIdRoute
   '/projects/$projectId': typeof SignedInDashboardProjectsProjectIdRoute
@@ -259,6 +267,7 @@ export interface FileRoutesByTo {
   '/admin/settings': typeof SignedInDashboardAdminSettingsRoute
   '/admin/users': typeof SignedInDashboardAdminUsersRoute
   '/datasets/$datasetId': typeof SignedInDashboardDatasetsDatasetIdRoute
+  '/environments/$environmentId': typeof SignedInDashboardEnvironmentsEnvironmentIdRoute
   '/external-resources/$resourceId': typeof SignedInDashboardExternalResourcesResourceIdRoute
   '/models/$modelId': typeof SignedInDashboardModelsModelIdRoute
   '/projects/$projectId': typeof SignedInDashboardProjectsProjectIdRoute
@@ -291,6 +300,7 @@ export interface FileRoutesById {
   '/_signed-in/_dashboard/admin/settings': typeof SignedInDashboardAdminSettingsRoute
   '/_signed-in/_dashboard/admin/users': typeof SignedInDashboardAdminUsersRoute
   '/_signed-in/_dashboard/datasets/$datasetId': typeof SignedInDashboardDatasetsDatasetIdRoute
+  '/_signed-in/_dashboard/environments/$environmentId': typeof SignedInDashboardEnvironmentsEnvironmentIdRoute
   '/_signed-in/_dashboard/external-resources/$resourceId': typeof SignedInDashboardExternalResourcesResourceIdRoute
   '/_signed-in/_dashboard/models/$modelId': typeof SignedInDashboardModelsModelIdRoute
   '/_signed-in/_dashboard/projects/$projectId': typeof SignedInDashboardProjectsProjectIdRoute
@@ -320,6 +330,7 @@ export interface FileRouteTypes {
     | '/admin/settings'
     | '/admin/users'
     | '/datasets/$datasetId'
+    | '/environments/$environmentId'
     | '/external-resources/$resourceId'
     | '/models/$modelId'
     | '/projects/$projectId'
@@ -347,6 +358,7 @@ export interface FileRouteTypes {
     | '/admin/settings'
     | '/admin/users'
     | '/datasets/$datasetId'
+    | '/environments/$environmentId'
     | '/external-resources/$resourceId'
     | '/models/$modelId'
     | '/projects/$projectId'
@@ -378,6 +390,7 @@ export interface FileRouteTypes {
     | '/_signed-in/_dashboard/admin/settings'
     | '/_signed-in/_dashboard/admin/users'
     | '/_signed-in/_dashboard/datasets/$datasetId'
+    | '/_signed-in/_dashboard/environments/$environmentId'
     | '/_signed-in/_dashboard/external-resources/$resourceId'
     | '/_signed-in/_dashboard/models/$modelId'
     | '/_signed-in/_dashboard/projects/$projectId'
@@ -537,6 +550,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignedInDashboardEnvironmentsIndexRouteImport
       parentRoute: typeof SignedInDashboardRoute
     }
+    '/_signed-in/_dashboard/environments/$environmentId': {
+      id: '/_signed-in/_dashboard/environments/$environmentId'
+      path: '/environments/$environmentId'
+      fullPath: '/environments/$environmentId'
+      preLoaderRoute: typeof SignedInDashboardEnvironmentsEnvironmentIdRouteImport
+      parentRoute: typeof SignedInDashboardRoute
+    }
     '/_signed-in/_dashboard/external-resources/': {
       id: '/_signed-in/_dashboard/external-resources/'
       path: '/external-resources'
@@ -665,6 +685,7 @@ interface SignedInDashboardRouteChildren {
   SignedInDashboardAdminRoute: typeof SignedInDashboardAdminRouteWithChildren
   SignedInDashboardIndexRoute: typeof SignedInDashboardIndexRoute
   SignedInDashboardDatasetsDatasetIdRoute: typeof SignedInDashboardDatasetsDatasetIdRoute
+  SignedInDashboardEnvironmentsEnvironmentIdRoute: typeof SignedInDashboardEnvironmentsEnvironmentIdRoute
   SignedInDashboardExternalResourcesResourceIdRoute: typeof SignedInDashboardExternalResourcesResourceIdRoute
   SignedInDashboardModelsModelIdRoute: typeof SignedInDashboardModelsModelIdRoute
   SignedInDashboardProjectsProjectIdRoute: typeof SignedInDashboardProjectsProjectIdRoute
@@ -684,6 +705,8 @@ const SignedInDashboardRouteChildren: SignedInDashboardRouteChildren = {
   SignedInDashboardIndexRoute: SignedInDashboardIndexRoute,
   SignedInDashboardDatasetsDatasetIdRoute:
     SignedInDashboardDatasetsDatasetIdRoute,
+  SignedInDashboardEnvironmentsEnvironmentIdRoute:
+    SignedInDashboardEnvironmentsEnvironmentIdRoute,
   SignedInDashboardExternalResourcesResourceIdRoute:
     SignedInDashboardExternalResourcesResourceIdRoute,
   SignedInDashboardModelsModelIdRoute: SignedInDashboardModelsModelIdRoute,

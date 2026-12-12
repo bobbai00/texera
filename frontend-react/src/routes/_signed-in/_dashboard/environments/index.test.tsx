@@ -17,10 +17,11 @@
  * under the License.
  */
 
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { admin } from "@/testing/fixtures";
+import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
+import { addBuiltinEnvironments, addEnvironment, newestOf } from "@/testing/mock-api/environment";
 import { renderApp } from "@/testing/render";
 import { sessionFor } from "@/testing/session";
 
@@ -31,117 +32,100 @@ const openPage = async () => {
 };
 
 describe("the environments page", () => {
-  it("makes an environment with its packages", async () => {
-    const { user } = await openPage();
-
-    await user.click(screen.getByRole("button", { name: "New environment" }));
-    const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "ml");
-    await user.click(within(dialog).getByRole("button", { name: "Add a package" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "Package" }), "scikit-learn");
-    await user.click(within(dialog).getByRole("combobox", { name: "Which versions" }));
-    await user.click(screen.getByRole("option", { name: ">=" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "Version" }), "1.5");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-
-    const list = await screen.findByRole("list", { name: "Environments" });
-    expect(within(list).getByRole("listitem")).toHaveTextContent("mlscikit-learn>=1.5");
-    expect(db.environments).toMatchObject([{ name: "ml", packages: { "scikit-learn": ">=1.5" } }]);
-  });
-
-  it("refuses a name the service does not allow, and says why the service refuses one", async () => {
-    db.environments.push({ veid: 1, uid: admin.uid, name: "ml", packages: {} });
-    const { user } = await openPage();
-
-    await user.click(screen.getByRole("button", { name: "New environment" }));
-    const dialog = screen.getByRole("dialog");
-    const name = within(dialog).getByRole("textbox", { name: "Name" });
-    await user.type(name, "my env");
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
-    await user.clear(name);
-    await user.type(name, ".ml");
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
-    await user.clear(name);
-    await user.type(name, "ml");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent('An environment named "ml" already exists.');
-  });
-
-  it("takes a package without a version as one of any version, and a name and a version without their spaces", async () => {
-    const { user } = await openPage();
-
-    await user.click(screen.getByRole("button", { name: "New environment" }));
-    const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), " ml ");
-    await user.click(within(dialog).getByRole("button", { name: "Add a package" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "Package" }), "pandas");
-    await user.click(within(dialog).getByRole("button", { name: "Add a package" }));
-    await user.type(within(dialog).getAllByRole("textbox", { name: "Package" })[1], "numpy");
-    await user.type(within(dialog).getAllByRole("textbox", { name: "Version" })[1], " 2.0 ");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  it("lists those that come with Texera, the user's own and those shared with them, with how far each is built", async () => {
+    const { defaultEnvironment } = addBuiltinEnvironments(db);
+    const nlp = addEnvironment(db, { name: "nlp", requirements: ["nltk==3.9.1"], status: "FAILED" });
+    addEnvironment(db, { name: "theirs", ownerUid: reader.uid });
+    addEnvironment(db, {
+      name: "vision",
+      ownerUid: reader.uid,
+      grants: [{ uid: admin.uid, privilege: "READ" }],
+      status: "BUILDING",
+    });
+    await openPage();
 
     const list = await screen.findByRole("list", { name: "Environments" });
-    expect(within(list).getByRole("listitem")).toHaveTextContent("mlpandas, numpy==2.0");
-    expect(db.environments).toMatchObject([{ name: "ml", packages: { pandas: "", numpy: "==2.0" } }]);
-  });
-
-  it("saves again an environment that has a package of any version", async () => {
-    db.environments.push({ veid: 1, uid: admin.uid, name: "ml", packages: { pandas: "" } });
-    const { user } = await openPage();
-
-    await user.click(screen.getByRole("button", { name: /^ml/ }));
-    const dialog = screen.getByRole("dialog");
-    const name = within(dialog).getByRole("textbox", { name: "Name" });
-    await user.clear(name);
-    await user.type(name, "analysis");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(db.environments).toMatchObject([{ name: "analysis", packages: { pandas: "" } }]));
-  });
-
-  it("refuses a package listed twice, and says why the service refuses a version", async () => {
-    const { user } = await openPage();
-    await user.click(screen.getByRole("button", { name: "New environment" }));
-    const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "ml");
-    for (const version of ["1.5", "1.6"]) {
-      await user.click(within(dialog).getByRole("button", { name: "Add a package" }));
-      await user.type(within(dialog).getAllByRole("textbox", { name: "Package" }).at(-1)!, "pandas");
-      await user.type(within(dialog).getAllByRole("textbox", { name: "Version" }).at(-1)!, version);
-    }
-
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent('Duplicate package "pandas".');
-    expect(db.environments).toEqual([]);
-
-    await user.click(within(dialog).getAllByRole("button", { name: "Remove pandas" })[1]);
-    const version = within(dialog).getByRole("textbox", { name: "Version" });
-    await user.clear(version);
-    await user.type(version, "1 .5");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(within(dialog).getByRole("alert")).toHaveTextContent(
-        `Version "==1 .5" of package "pandas" is not valid: it contains whitespace.`
-      )
+    expect(within(list).getByRole("link", { name: "nlp" })).toHaveAttribute("href", `/environments/${nlp.rid}`);
+    expect(within(list).getByRole("link", { name: "Default" })).toHaveAttribute(
+      "href",
+      `/environments/${defaultEnvironment.rid}`
     );
-    expect(db.environments).toEqual([]);
+    expect(within(list).queryByRole("link", { name: "theirs" })).not.toBeInTheDocument();
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map(item => within(item).getAllByRole("link")[0].textContent)).toEqual([
+      "vision",
+      "nlp",
+      "Plotting",
+      "Default",
+    ]);
+    expect(items[0]).toHaveTextContent("Version 1Building");
+    expect(items[1]).toHaveTextContent("Version 1Failed");
+    expect(items[3]).toHaveTextContent("Version 1Ready");
   });
 
-  it("changes an environment's packages, and deletes an environment", async () => {
-    db.environments.push({ veid: 1, uid: admin.uid, name: "ml", packages: { numpy: "==2.0", pandas: "<=2.2" } });
+  it("makes an environment on another with the packages it adds, and opens its page, where its builds wait", async () => {
+    const { plotting } = addBuiltinEnvironments(db);
     const { user } = await openPage();
 
-    await user.click(screen.getByRole("button", { name: /^ml/ }));
-    const dialog = screen.getByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Remove numpy" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(db.environments[0].packages).toEqual({ pandas: "<=2.2" }));
+    await user.click(screen.getByRole("button", { name: "New environment" }));
+    const dialog = screen.getByRole("dialog", { name: "New environment" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), " nlp ");
+    await user.click(within(dialog).getByRole("combobox", { name: "Based on" }));
+    await user.click(await screen.findByRole("option", { name: "Plotting" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "Packages it adds" }), "tqdm{Enter}NLTK==3.9.1{Enter}");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
 
-    await user.click(screen.getByRole("button", { name: /^ml/ }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
-    expect(await screen.findByText("No environments yet")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "nlp" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Plotting, version 1" })).toBeInTheDocument();
+    expect(screen.getByRole("listitem", { name: "CPU · x86_64" })).toHaveTextContent("Waiting");
+    const made = db.environments.find(each => each.name === "nlp")!;
+    expect(newestOf(made)).toMatchObject({
+      vno: 1,
+      base: { rid: plotting.rid, vno: 1 },
+      requirements: ["nltk==3.9.1", "tqdm"],
+      gpu: false,
+    });
+    expect(db.resources.find(each => each.id === made.rid)).toMatchObject({ ownerUid: admin.uid, isPublic: false });
+  });
+
+  it("bases a new environment on Default unless another is chosen", async () => {
+    const { defaultEnvironment } = addBuiltinEnvironments(db);
+    const { user } = await openPage();
+
+    await user.click(screen.getByRole("button", { name: "New environment" }));
+    const dialog = screen.getByRole("dialog", { name: "New environment" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "plain");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "plain" })).toBeInTheDocument();
+    expect(screen.getByText("No packages of its own")).toBeInTheDocument();
+    expect(newestOf(db.environments.find(each => each.name === "plain")!).base).toEqual({
+      rid: defaultEnvironment.rid,
+      vno: 1,
+    });
+  });
+
+  it("asks for a name, and says why the catalog refuses one the user has given another, or a package", async () => {
+    addBuiltinEnvironments(db);
+    addEnvironment(db, { name: "nlp" });
+    const { user } = await openPage();
+
+    await user.click(screen.getByRole("button", { name: "New environment" }));
+    const dialog = screen.getByRole("dialog", { name: "New environment" });
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    expect(within(dialog).getByText("Enter a name.")).toBeInTheDocument();
+
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await user.type(name, "nlp");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent('You already have an environment called "nlp".');
+
+    await user.type(name, "-2");
+    await user.type(within(dialog).getByRole("textbox", { name: "Packages it adds" }), "-r requirements.txt");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    expect(await within(dialog).findByText(/^Package "-r requirements.txt" is not valid/)).toHaveTextContent(
+      "it starts with '-'"
+    );
+    expect(db.environments.map(each => each.name)).toEqual(["Default", "Plotting", "nlp"]);
   });
 });

@@ -31,8 +31,9 @@ import type { MockTable } from "./engine";
 import { adminHandlers } from "./admin";
 import { agentHandlers, type MockAgent, newAgent } from "./agent";
 import { type MockLike, publicHandlers } from "./public";
-import { type MockEnvironment, quotaHandlers } from "./quota";
+import { quotaHandlers } from "./quota";
 import { executionHandlers, type MockComputingUnit, type MockExecution, type MockExecutionRecord } from "./execution";
+import type { MockEnvironment } from "./environment";
 import type { MockExternalResource } from "./external-resource";
 import { type MockModel, modelHandlers } from "./model";
 import { searchHandlers } from "./search";
@@ -64,7 +65,10 @@ export interface MockDb {
   executions: Record<number, MockExecution>;
   /** Every execution the backend keeps a record of. A test adds one with addExecutionRecord() from ./execution. */
   executionRecords: MockExecutionRecord[];
-  /** The users' Python environments. */
+  /**
+   * What the catalog keeps of a Python environment, with its versions and their builds. A test adds one with
+   * addEnvironment() from ./environment, and the ones that come with Texera with addBuiltinEnvironments().
+   */
   environments: MockEnvironment[];
   /** Who likes which public resource. */
   likes: MockLike[];

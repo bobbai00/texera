@@ -682,12 +682,14 @@ export class OperatorPropertyEditFrameComponent implements OnInit, OnChanges {
     const baseSchema = cloneDeep(this.currentOperatorSchema.jsonSchema);
 
     if (isPythonUdf) {
-      // The environments a UDF can name are the ones its user keeps at the Dashboard, whichever
-      // computing unit the workflow runs on.
+      // The environments a UDF can name are the catalog's that its user may use, whichever
+      // computing unit the workflow runs on: their own, those shared with them and those that
+      // come with Texera. Each name is listed once: a run takes the user's own of a name first,
+      // then one that comes with Texera, then one shared with them (CatalogEnvironmentResolver).
       this.pythonEnvironmentService
         .list()
         .pipe(
-          map(environments => environments.map(environment => environment.name)),
+          map(environments => [...new Set(environments.map(environment => environment.name))]),
           untilDestroyed(this)
         )
         .subscribe({

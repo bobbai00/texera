@@ -53,8 +53,11 @@ Here so far:
 - **Public resources**: the Workflows, Datasets and Models pages list everyone's public ones beside the user's own,
   with a filter for the public ones or the others, and a guest has the same pages with the public ones alone. Whoever
   a public workflow is not shared with opens its public copy at its address, to look inside, like and copy.
-- **Computing units**, **environments**, **quota**, **sign-up**, and the administration's **users**, **executions**,
-  **computing units** and **settings**. The navigation leaves out what the settings switch off.
+- **Environments**, which the catalog keeps as versioned resources: the ones that come with Texera, the user's own
+  and those shared with them. Each version adds packages to the one it is based on, down to Default, which brings
+  Python, and its page shows its builds, which the unit manager makes.
+- **Computing units**, **quota**, **sign-up**, and the administration's **users**, **executions**, **computing units**
+  and **settings**. The navigation leaves out what the settings switch off.
 
 A page that is not here yet (the administration's Gmail and curated images) opens in the Angular app. The gateway
 of the test backend serves the app from the output of `yarn build`, at http://127.0.0.1:18080/alpha/. The dev

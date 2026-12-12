@@ -93,7 +93,10 @@ export function ResourceBrowser<K extends ListedKind>({
     placeholderData: keepPreviousData,
   });
   const resources = data?.pages.flatMap(page => page.resources);
-  const publicIds = resources?.filter(resource => resource.isPublic).map(resource => resource.id) ?? [];
+  // How many like or copied a public one is said of the kinds that can be public, as the built-in environments cannot.
+  const publicIds = resourceKinds[kind].canBePublic
+    ? (resources?.filter(resource => resource.isPublic).map(resource => resource.id) ?? [])
+    : [];
   // A guest's list is public throughout, so only the user chooses, and only of a kind that can be public.
   const chooses = reader === "user" && resourceKinds[kind].canBePublic;
   const narrowed = keywords !== "" || visibility !== "all";
@@ -169,7 +172,7 @@ export function ResourceBrowser<K extends ListedKind>({
             publicOnly={reader === "guest"}
             itemDetails={resource => (
               <>
-                {resource.isPublic && (
+                {publicIds.includes(resource.id) && (
                   <ResourceReception
                     kind={kind}
                     id={resource.id}

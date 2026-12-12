@@ -18,11 +18,11 @@
  */
 
 // The Texera API (api/), which the Resource Catalog Service serves under /api/v1: what every kind of resource shares,
-// who each is shared with, the chats with the agent, and the external resources with their files. Its client is
-// generated from the contract into gen/, which is never edited; this file sets that client up, once, and hands on the
-// calls the app makes. Whatever calls the API imports from here, never from gen/, so that no call is made before the
-// client is set up. A call sends the session's token, and one that fails throws an ApiError, as api() does for every
-// other service.
+// who each is shared with, the chats with the agent, the external resources with their files, and the Python
+// environments with their versions and builds. Its client is generated from the contract into gen/, which is never
+// edited; this file sets that client up, once, and hands on the calls the app makes. Whatever calls the API imports
+// from here, never from gen/, so that no call is made before the client is set up. A call sends the session's token,
+// and one that fails throws an ApiError, as api() does for every other service.
 
 import { ApiError } from "@/lib/api-client";
 import type { ResourceKind } from "@/lib/resource";
@@ -65,17 +65,24 @@ export function kindPath(kind: ResourceKind): KindPlural {
 
 export {
   createConversation,
+  createEnvironment,
+  createEnvironmentVersion,
   createProject,
   deleteConversation,
+  deleteEnvironment,
   deleteExternalResource,
   deleteResource,
   findUser,
+  getEnvironment,
+  getEnvironmentVersion,
   getExternalResource,
   getLineage,
   getResourceOfKind,
   grantAccess,
   listAccess,
   listConversations,
+  listEnvironments,
+  listEnvironmentVersions,
   listExternalResourceFiles,
   listExternalResources,
   listProjects,
@@ -91,6 +98,12 @@ export type {
   AccessLevel as CatalogAccessLevel,
   AccessList,
   Conversation,
+  CreateEnvironment as CatalogCreateEnvironment,
+  CreateEnvironmentVersion as CatalogCreateEnvironmentVersion,
+  Environment as CatalogEnvironment,
+  EnvironmentBuild as CatalogEnvironmentBuild,
+  EnvironmentVersion as CatalogEnvironmentVersion,
+  EnvironmentVersionRef as CatalogEnvironmentVersionRef,
   ExternalFileContent,
   ExternalFileList,
   ExternalResource as CatalogExternalResource,

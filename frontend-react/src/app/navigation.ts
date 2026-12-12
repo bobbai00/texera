@@ -22,7 +22,6 @@ import {
   MessageSquarePlusIcon,
   ImagesIcon,
   MailIcon,
-  PackageIcon,
   PlayIcon,
   ServerIcon,
   SettingsIcon,
@@ -101,7 +100,7 @@ export function navigationFor(
         switch: "compute_enabled",
       },
       { label: kinds.project.plural, icon: kinds.project.icon, page: kinds.project.listPage },
-      { label: "Environments", icon: PackageIcon, page: linkOptions({ to: "/environments" }) },
+      { label: kinds.environment.plural, icon: kinds.environment.icon, page: kinds.environment.listPage },
       { label: "Quota", icon: GaugeIcon, page: linkOptions({ to: "/quota" }), switch: "quota_enabled" },
     ]
       // A kind the app does not list among a user's work for now has no place here either (kinds.tsx).

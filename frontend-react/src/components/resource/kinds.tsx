@@ -25,6 +25,7 @@ import {
   FolderKanbanIcon,
   type LucideIcon,
   MessagesSquareIcon,
+  PackageIcon,
   ServerIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -160,6 +161,19 @@ export const resourceKinds = {
     listPage: linkOptions({ to: "/projects" }),
     page: id => linkOptions({ to: "/projects/$projectId", params: { projectId: id } }),
     // Making a project public would publish everything in it at once, so it is shared with named people only.
+    canBePublic: false,
+  },
+  // A Python environment: what an operator's Python runs with, each version adding packages to the one it is based on.
+  environment: {
+    singular: "Environment",
+    plural: "Environments",
+    icon: PackageIcon,
+    listPage: linkOptions({ to: "/environments" }),
+    page: id => linkOptions({ to: "/environments/$environmentId", params: { environmentId: id } }),
+    // A version is shown by its number within the environment.
+    versionPage: (id, version) =>
+      linkOptions({ to: "/environments/$environmentId", params: { environmentId: id }, search: { version } }),
+    // The built-in ones are for every signed-in user, but not for guests: no environment is public in the app's sense.
     canBePublic: false,
   },
 } satisfies Record<ResourceKind, ResourceKindInfo>;

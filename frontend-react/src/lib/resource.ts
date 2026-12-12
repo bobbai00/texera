@@ -17,9 +17,9 @@
  * under the License.
  */
 
-// What every kind of resource has in common. Workflows, datasets, models, computing units, chats with the agent and
-// external resources are each owned by one user, shared with others at an access level, and listed, opened, shared
-// and deleted in the same way. A feature's api.ts turns the backend's answer for its kind into this shape, so the
+// What every kind of resource has in common. Workflows, datasets, models, computing units, chats with the agent,
+// external resources and Python environments are each owned by one user, shared with others at an access level, and
+// listed, opened, shared and deleted in the same way. A feature's api.ts turns the backend's answer for its kind into this shape, so the
 // shared components in components/resource/ never read a kind's own field names.
 
 /**
@@ -27,7 +27,14 @@
  * what Texera refers to that is kept elsewhere, such as a repository on GitHub, an "external-resource".
  */
 export type ResourceKind =
-  "workflow" | "dataset" | "model" | "computing-unit" | "conversation" | "external-resource" | "project";
+  | "workflow"
+  | "dataset"
+  | "model"
+  | "computing-unit"
+  | "conversation"
+  | "external-resource"
+  | "project"
+  | "environment";
 
 /** A resource by its kind and id: all the backend needs to find it. One sequence numbers the ids of every kind. */
 export interface ResourceRef {
@@ -85,6 +92,11 @@ export interface Resource extends ResourceRef {
    * the project back takes the resource back with it.
    */
   sharedThrough?: NamedResourceRef;
+  /**
+   * Whether it comes with Texera, as the built-in environments do: the system account owns it, for which an
+   * administrator acts, and every signed-in user may use it. So it is shared with no one and put in no project.
+   */
+  builtin?: boolean;
 }
 
 /** A saved state of a resource that can be opened again. */
