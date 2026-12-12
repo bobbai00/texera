@@ -24,12 +24,14 @@
 # The images, each built as it is built today:
 #   1. The Scala services: dashboard-service, workflow-execution-coordinator (the computing unit),
 #      file-service, config-service, access-control-service, workflow-compiling-service,
-#      workflow-computing-unit-managing-service, result-service and resource-catalog-service. One sbt
-#      on this machine makes their dists, and each dist becomes a thin layer over the published image
-#      of the same name (--base). The result service has no published image and is layered over the
-#      file service's; the resource catalog service is layered over the config service's. The
-#      dashboard's image also gets the Angular app (frontend/), built here with Node 24. The computing
-#      unit's is layered over the plain JDK image of its Dockerfile's runtime stage instead
+#      workflow-computing-unit-managing-service, result-service, resource-catalog-service and
+#      notebook-migration-service, which asks the catalog who may open a workflow, as the others do:
+#      the published one reads a table this database has not. One sbt on this machine makes their
+#      dists, and each dist becomes a thin layer over the published image of the same name (--base).
+#      The result service has no published image and is layered over the file service's; the
+#      resource catalog service is layered over the config service's. The dashboard's image also
+#      gets the Angular app (frontend/), built here with Node 24. The computing unit's is layered
+#      over the plain JDK image of its Dockerfile's runtime stage instead
 #      (bin/dockerfiles/computing-unit-master.dockerfile), as the published one carries Python: a unit
 #      has none, the builds of the environments its runs use bring it. It gets the Python engine's
 #      source, with its generated protobuf modules.
@@ -38,8 +40,8 @@
 #      shared-editing-service (frontend-react/shared-editing-service/Dockerfile), react-frontend
 #      (frontend-react/Dockerfile) and environment-builder (bin/dockerfiles/environment-builder.dockerfile),
 #      which makes the builds of Python environments.
-#   3. The two images this branch changes nothing of, notebook-migration-service and jupyter: the
-#      published ones under the new name, so that one registry and one tag name the whole set.
+#   3. The image this branch changes nothing of, jupyter: the published one under the new name, so
+#      that one registry and one tag name the whole set.
 #
 # sbt generates the jOOQ classes the services are compiled against from a live database: the one
 # STORAGE_JDBC_URL names, with STORAGE_JDBC_USERNAME and STORAGE_JDBC_PASSWORD, which must hold
@@ -66,9 +68,9 @@ ROOT=$(cd "$HERE/../.." && pwd)
 BUILD=$HERE/.build/images
 PROTO_VENV=$HERE/.build/proto-venv
 
-SCALA_IMAGES="dashboard-service workflow-execution-coordinator file-service config-service access-control-service workflow-compiling-service workflow-computing-unit-managing-service result-service resource-catalog-service"
+SCALA_IMAGES="dashboard-service workflow-execution-coordinator file-service config-service access-control-service workflow-compiling-service workflow-computing-unit-managing-service result-service resource-catalog-service notebook-migration-service"
 DOCKERFILE_IMAGES="agent-service bio-mcp-service mcp-service shared-editing-service react-frontend environment-builder"
-RETAGGED_IMAGES="notebook-migration-service jupyter"
+RETAGGED_IMAGES="jupyter"
 ALL_IMAGES="$SCALA_IMAGES $DOCKERFILE_IMAGES $RETAGGED_IMAGES"
 DASHBOARD=dashboard-service
 UNIT=workflow-execution-coordinator
@@ -97,6 +99,7 @@ sbt_project() {
     workflow-computing-unit-managing-service) echo ComputingUnitManagingService ;;
     result-service) echo ResultService ;;
     resource-catalog-service) echo ResourceCatalogService ;;
+    notebook-migration-service) echo NotebookMigrationService ;;
   esac
 }
 # Its folder in the checkout, which is also the name of its dist: <folder>/target/universal/<folder>-*.zip.
