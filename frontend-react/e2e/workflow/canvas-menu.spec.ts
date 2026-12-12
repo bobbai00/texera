@@ -33,8 +33,13 @@ test("user duplicates an operator, copies and pastes one with the keyboard, and 
   await (await editor.openMenu("Text Input")).getByRole("menuitem", { name: /Duplicate/ }).click();
   await expect(editor.operator("Text Input")).toHaveCount(2);
 
-  // The keyboard copies what is selected to the system's clipboard, and pastes it where the pointer is.
-  await editor.operator("Text Input").first().click();
+  // The keyboard copies what is selected to the system's clipboard, and pastes it where the pointer is. The copy lies
+  // over the original a step down and to the right, and the cards are in the order of their ids, which are random: the
+  // click is in the top left corner of the first, where the other never covers it.
+  await editor
+    .operator("Text Input")
+    .first()
+    .click({ position: { x: 6, y: 6 } });
   await page.keyboard.press("ControlOrMeta+c");
   // Under the empty spot where the comment starts next, so that the comment is not started on the copy. Beside it, the
   // docked Agent panel may cover the canvas, as it does on a screen as narrow as the test's beside the navigation.
