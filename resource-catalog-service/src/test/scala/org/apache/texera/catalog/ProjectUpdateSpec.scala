@@ -58,7 +58,7 @@ class ProjectUpdateSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll
         """ALTER TABLE texera_db.resource DROP COLUMN project;
           |INSERT INTO texera_db."user" (name) VALUES ('update-58-spec');
           |INSERT INTO texera_db.resource (kind, name, owner_uid)
-          |  SELECT 'WORKFLOW', 'Neuron count', uid FROM texera_db."user";""".stripMargin
+          |  SELECT 'WORKFLOW', 'Neuron count', uid FROM texera_db."user" WHERE uid <> 0;""".stripMargin
       )
     }
   }

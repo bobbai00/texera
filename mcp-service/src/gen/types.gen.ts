@@ -156,11 +156,214 @@ export type CreateConversation = {
 };
 
 /**
+ * An environment to make, with its first version.
+ */
+export type CreateEnvironment = {
+    /**
+     * Its name, which no other environment of the caller's has.
+     */
+    name: string;
+    description?: string;
+    /**
+     * What it is based on. Left out, the newest version of Default.
+     */
+    base?: EnvironmentBase;
+    /**
+     * What it adds, one requirement each, as pip reads them: `nltk==3.9.1`. At most 200.
+     */
+    requirements: Array<string>;
+    /**
+     * Whether to build it for GPUs as well as for CPUs. Left out, CPUs only.
+     */
+    gpu?: boolean;
+};
+
+/**
+ * A new version of an environment. What is left out is what its newest version has, except the base, which moves to the newest version of the same environment.
+ */
+export type CreateEnvironmentVersion = {
+    /**
+     * What it is based on. Left out, the newest version of the environment the newest version is based on.
+     */
+    base?: EnvironmentBase;
+    /**
+     * What it adds, one requirement each, as pip reads them. Left out or null, what the newest version adds; empty, nothing.
+     */
+    requirements?: Array<string> | null;
+    /**
+     * Whether to build it for GPUs as well as for CPUs. Left out, as the newest version is.
+     */
+    gpu?: boolean;
+    /**
+     * For a version of Default only: the Python it brings, as uv names it (`3.12`). Left out, the newest version's.
+     */
+    python?: string;
+};
+
+/**
  * A project to make.
  */
 export type CreateProject = {
     name: string;
     description?: string;
+};
+
+/**
+ * A Python environment: a resource with its newest version.
+ */
+export type Environment = Resource & {
+    /**
+     * The key of an environment that comes with Texera: `default`, `plotting`, `scikit-learn`, `hugging-face`, `reddit`. Absent for one a user made. Every signed-in user may read a built-in environment, and only an administrator adds a version to it.
+     */
+    builtinKey?: string;
+    /**
+     * Its newest version.
+     */
+    latest: EnvironmentVersion;
+};
+
+/**
+ * The version a new environment or version is based on.
+ */
+export type EnvironmentBase = {
+    /**
+     * The rid of the environment it is based on, which the caller must be able to read.
+     */
+    rid: Rid;
+    /**
+     * The number of that environment's version. Left out, its newest.
+     */
+    vno?: Vno;
+};
+
+/**
+ * A version built for one Python runtime, hardware and processor: what a computing unit fetches, once for each machine, and runs read-only.
+ */
+export type EnvironmentBuild = {
+    /**
+     * The id of the build.
+     */
+    bid: number;
+    status: EnvironmentBuildStatus;
+    hardware: EnvironmentHardware;
+    /**
+     * The processor it is built for: `x86_64` or `aarch64`.
+     */
+    arch: string;
+    /**
+     * Whether it is built for the Python runtime this Texera runs. A build for an earlier one is kept for the executions that ran in it.
+     */
+    current: boolean;
+    /**
+     * Why it failed, in the builder's words, for a build that failed.
+     */
+    error?: string;
+    /**
+     * The exact Python it runs, for a build that is ready: `3.12.11`.
+     */
+    pythonFull?: string;
+    /**
+     * Every package it runs with, exactly, those of the versions under it included, for a build that is ready: `nltk==3.9.1`.
+     */
+    packages?: Array<string>;
+    /**
+     * The size of its archive, in bytes, for a build that is ready.
+     */
+    archiveBytes?: number;
+    /**
+     * When it was asked for.
+     */
+    createdAt: string;
+    /**
+     * When it was ready or failed.
+     */
+    finishedAt?: string;
+};
+
+/**
+ * How far a build has come.
+ */
+export type EnvironmentBuildStatus = 'PENDING' | 'BUILDING' | 'READY' | 'FAILED';
+
+/**
+ * What a build runs on: CPUs only, or GPUs with CUDA.
+ */
+export type EnvironmentHardware = 'CPU' | 'GPU';
+
+/**
+ * One page of a list.
+ */
+export type EnvironmentPage = {
+    items: Array<Environment>;
+    /**
+     * Where the next page starts, to send back as `cursor`. Absent on the last page.
+     */
+    nextCursor?: string;
+};
+
+/**
+ * A version of an environment: what it adds to the version it is based on. It never changes: a change is a new version.
+ */
+export type EnvironmentVersion = {
+    /**
+     * The rid of the environment.
+     */
+    rid: Rid;
+    vno: Vno;
+    /**
+     * When the version was made.
+     */
+    creationTime: string;
+    /**
+     * Who made the version, where that is recorded.
+     */
+    createdBy?: UserRef;
+    /**
+     * The version this one is based on, whose packages come with it, and an operator that needs it runs in this one too. Absent for a version of Default, which is based on none.
+     */
+    base?: EnvironmentVersionRef;
+    /**
+     * The Python it runs, as uv names it: the one a version of Default brings, which every version based on it runs.
+     */
+    python: string;
+    /**
+     * What the version adds, one requirement each, as pip reads them: `nltk==3.9.1`.
+     */
+    requirements: Array<string>;
+    /**
+     * Whether it is built for GPUs as well as for CPUs.
+     */
+    gpu: boolean;
+    /**
+     * Its builds, for each Python runtime, hardware and processor it was built for, the current runtime's first.
+     */
+    builds: Array<EnvironmentBuild>;
+};
+
+/**
+ * The versions of an environment, newest first.
+ */
+export type EnvironmentVersionPage = {
+    items: Array<EnvironmentVersion>;
+};
+
+/**
+ * An environment version by its environment and its number: enough to show it and to link to it.
+ */
+export type EnvironmentVersionRef = {
+    /**
+     * The rid of the environment.
+     */
+    rid: Rid;
+    /**
+     * The name of the environment.
+     */
+    name: string;
+    vno: Vno;
+    /**
+     * The key of the environment, when it comes with Texera: `default`, `plotting`.
+     */
+    builtinKey?: string;
 };
 
 /**
@@ -797,9 +1000,19 @@ export type ResourceFilterShared = boolean;
 export type ResourcePathRid = Rid;
 
 /**
+ * The rid of the resource.
+ */
+export type RidPath = Rid;
+
+/**
  * The uid of the user. `find_user` finds it from an email address.
  */
 export type UserPath = Uid;
+
+/**
+ * The number of the version.
+ */
+export type VnoPath = Vno;
 
 export type EvaluateAccessData = {
     body: AccessCheck;
@@ -1121,6 +1334,359 @@ export type GetConversationResourcesResponses = {
 };
 
 export type GetConversationResourcesResponse = GetConversationResourcesResponses[keyof GetConversationResourcesResponses];
+
+export type ListEnvironmentsData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Words to look for in the names and the descriptions.
+         */
+        q?: string;
+        /**
+         * True for only what others shared with the caller: what the caller may read and does not own.
+         */
+        shared?: boolean;
+        /**
+         * Only what one conversation made: the rid of that conversation.
+         */
+        createdIn?: Rid;
+        /**
+         * Only what is in one project: the rid of that project.
+         */
+        project?: Rid;
+        /**
+         * The most items to answer with.
+         */
+        limit?: number;
+        /**
+         * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
+         */
+        cursor?: string;
+    };
+    url: '/v1/environments';
+};
+
+export type ListEnvironmentsErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListEnvironmentsError = ListEnvironmentsErrors[keyof ListEnvironmentsErrors];
+
+export type ListEnvironmentsResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: EnvironmentPage;
+};
+
+export type ListEnvironmentsResponse = ListEnvironmentsResponses[keyof ListEnvironmentsResponses];
+
+export type CreateEnvironmentData = {
+    body: CreateEnvironment;
+    headers?: {
+        /**
+         * The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
+         */
+        'Texera-Project'?: Rid;
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/environments';
+};
+
+export type CreateEnvironmentErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type CreateEnvironmentError = CreateEnvironmentErrors[keyof CreateEnvironmentErrors];
+
+export type CreateEnvironmentResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Environment;
+};
+
+export type CreateEnvironmentResponse = CreateEnvironmentResponses[keyof CreateEnvironmentResponses];
+
+export type DeleteEnvironmentData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/environments/{rid}';
+};
+
+export type DeleteEnvironmentErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type DeleteEnvironmentError = DeleteEnvironmentErrors[keyof DeleteEnvironmentErrors];
+
+export type DeleteEnvironmentResponses = {
+    /**
+     * There is no content to send for this request, but the headers may be useful.
+     */
+    204: void;
+};
+
+export type DeleteEnvironmentResponse = DeleteEnvironmentResponses[keyof DeleteEnvironmentResponses];
+
+export type GetEnvironmentData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/environments/{rid}';
+};
+
+export type GetEnvironmentErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetEnvironmentError = GetEnvironmentErrors[keyof GetEnvironmentErrors];
+
+export type GetEnvironmentResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Environment;
+};
+
+export type GetEnvironmentResponse = GetEnvironmentResponses[keyof GetEnvironmentResponses];
+
+export type UpdateEnvironmentData = {
+    body: UpdateResource;
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/environments/{rid}';
+};
+
+export type UpdateEnvironmentErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type UpdateEnvironmentError = UpdateEnvironmentErrors[keyof UpdateEnvironmentErrors];
+
+export type UpdateEnvironmentResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Environment;
+};
+
+export type UpdateEnvironmentResponse = UpdateEnvironmentResponses[keyof UpdateEnvironmentResponses];
+
+export type RemoveEnvironmentFromProjectData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/environments/{rid}/project';
+};
+
+export type RemoveEnvironmentFromProjectErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type RemoveEnvironmentFromProjectError = RemoveEnvironmentFromProjectErrors[keyof RemoveEnvironmentFromProjectErrors];
+
+export type RemoveEnvironmentFromProjectResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Environment;
+};
+
+export type RemoveEnvironmentFromProjectResponse = RemoveEnvironmentFromProjectResponses[keyof RemoveEnvironmentFromProjectResponses];
+
+export type MoveEnvironmentToProjectData = {
+    body: MoveToProject;
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/environments/{rid}/project';
+};
+
+export type MoveEnvironmentToProjectErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type MoveEnvironmentToProjectError = MoveEnvironmentToProjectErrors[keyof MoveEnvironmentToProjectErrors];
+
+export type MoveEnvironmentToProjectResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Environment;
+};
+
+export type MoveEnvironmentToProjectResponse = MoveEnvironmentToProjectResponses[keyof MoveEnvironmentToProjectResponses];
+
+export type ListEnvironmentVersionsData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/environments/{rid}/versions';
+};
+
+export type ListEnvironmentVersionsErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListEnvironmentVersionsError = ListEnvironmentVersionsErrors[keyof ListEnvironmentVersionsErrors];
+
+export type ListEnvironmentVersionsResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: EnvironmentVersionPage;
+};
+
+export type ListEnvironmentVersionsResponse = ListEnvironmentVersionsResponses[keyof ListEnvironmentVersionsResponses];
+
+export type CreateEnvironmentVersionData = {
+    body: CreateEnvironmentVersion;
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/environments/{rid}/versions';
+};
+
+export type CreateEnvironmentVersionErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type CreateEnvironmentVersionError = CreateEnvironmentVersionErrors[keyof CreateEnvironmentVersionErrors];
+
+export type CreateEnvironmentVersionResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: EnvironmentVersion;
+};
+
+export type CreateEnvironmentVersionResponse = CreateEnvironmentVersionResponses[keyof CreateEnvironmentVersionResponses];
+
+export type GetEnvironmentVersionData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+    };
+    path: {
+        /**
+         * The rid of the resource.
+         */
+        rid: Rid;
+        /**
+         * The number of the version.
+         */
+        vno: Vno;
+    };
+    query?: never;
+    url: '/v1/environments/{rid}/versions/{vno}';
+};
+
+export type GetEnvironmentVersionErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetEnvironmentVersionError = GetEnvironmentVersionErrors[keyof GetEnvironmentVersionErrors];
+
+export type GetEnvironmentVersionResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: EnvironmentVersion;
+};
+
+export type GetEnvironmentVersionResponse = GetEnvironmentVersionResponses[keyof GetEnvironmentVersionResponses];
 
 export type ListExternalResourcesData = {
     body?: never;

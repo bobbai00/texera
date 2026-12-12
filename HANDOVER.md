@@ -75,8 +75,9 @@ main at `93d2f1e27` was merged on December 3, 2026 (`9de171877`), and main at `7
    browsers. The engine harness's own scenarios have not been run on the branch.
 2. Contract: Done on `t20/catalog` for the catalog's routes, in TypeSpec (`api/`), with Scala as the catalog's
    language and numeric ids on the wire. Sign-in is unchanged: the Dashboard Service's tokens.
-3. Catalog: Done on `t20/catalog`: workflows, datasets, models and computing units are resources. Creation stays in
-   each kind's own service this round.
+3. Catalog: Done on `t20/catalog`: workflows, datasets, models, computing units and environments are resources.
+   Creation stays in each kind's own service this round, except for environments, which the catalog makes
+   ([Environments](#environments-builds-and-what-each-execution-ran-in)).
 4. Executions in the catalog: Not started. The result cache keeps its rows with the executions.
 5. Agent: On `t20/catalog`, native messages, skills, chats stored as conversations of the catalog, and the Texera MCP
    Server's tools. Not started: the skill, MCP server and credential kinds, and OpenBao; the other MCP servers are
@@ -836,6 +837,60 @@ placeholders to make it look more interesting".
 6. To do: the user's word on putting the eleven into the project; the owner's name in the search's answer, so
    that a public resource says whose it is by name.
 
+## Environments, Builds And What Each Execution Ran In
+
+1. Design: the last slides of "Unified Resource Management Microservice Architecture"
+   (https://claude.ai/artifact/5E2TDhLX8BbghrjDroUsDt) and the plan built on them, "Environments And Compute"
+   (https://claude.ai/artifact/ExrJRZ9DMGmi9xSAnZewKd), both private to their author's account. The database is made
+   fresh from `sql/texera_ddl.sql`: no update script, and nothing kept from an earlier schema.
+2. The model:
+   1. An environment is a resource. Each version adds requirements to the version it is based on, down to a version
+      of Default, which brings Python. A version never changes: a change is a new version.
+   2. Default, Plotting, Scikit-learn, Hugging Face and Reddit come with Texera (`amber/environments/*.txt`). The
+      catalog makes them when it starts, owned by the system account (uid 0, which the DDL makes) and public. A
+      release that changes a list adds a version; a version an administrator added stays until then; a built-in
+      an administrator removed stays removed (the site setting `environments.removed_builtins`).
+   3. An administrator acts for the system account: OWN on what it owns (`ResourceAccess`). What the system account
+      owns is shared with no one and put in no project.
+   4. A version is built once for each Python runtime (the digest of `amber/requirements.txt`), hardware (CPU, and
+      GPU for a version marked gpu) and processor. A build holds only what its version adds and stacks on the build
+      of its base for the same three; a GPU build stacks on GPU builds all the way down. `build_key` names a build,
+      its directory and its archive before it is built.
+   5. Tables: `environment`, `environment_version`, `environment_build`, `execution_environment` (the version and
+      the build each Python operator of an execution ran in) and `computing_unit_node`.
+3. The contract: `api/catalog/kinds/environment.tsp`, on the routes every kind has
+   (`api/catalog/kind-routes.tsp`): `/v1/environments`, `/{rid}`, `/{rid}/project`, `/{rid}/versions` and
+   `/{rid}/versions/{vno}`. Its access list is the generic one. Agents have `list_environments`,
+   `create_environment` and `get_environment_version`.
+4. Done:
+   1. The tables, the contract and the catalog's routes (`EnvironmentsResource`), with the logic in `common/resource`
+      (`Environments`), for the compiler and the unit manager to share. Making a version asks for its builds: rows
+      that wait as PENDING, which nothing takes yet.
+   2. The permission filter also reads the kind from a kind's own routes (`/v1/environments/{rid}`), so a rid of
+      another kind is not found there.
+   3. The Dashboard's `/api/environments`, each user's `virtual_environments`, is gone. Until runs use builds, a
+      Python UDF's environment is resolved from the catalog (`CatalogEnvironmentResolver`): the caller's own of that
+      name, else a built-in one, else one shared with them. The unit installs what its versions add, as before.
+   4. The requirement grammar and the built-in lists are in `common/util` (`org.apache.texera.common.python`); the
+      build copies the lists onto the classpath.
+5. Next, in order:
+   1. The builder: a sandboxed Kubernetes Job, and a compose service on Docker, that builds a PENDING build with uv
+      and uploads it to the bucket `texera-environments`. The unit manager claims builds (`FOR UPDATE SKIP LOCKED`),
+      starts the builder, and records READY or FAILED.
+   2. React: environment pages on the generated client, in place of `features/environment/api.ts`, which still
+      calls the old route.
+   3. Runs use builds: images without Python; each Python operator names the environment it needs; the unit fetches
+      the builds of the chain and runs the top one's interpreter.
+   4. Executions record each Python operator's version and build (`execution_environment`), and their history shows
+      them.
+   5. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
+   6. A cache of builds on each machine, and warm nodes.
+   7. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
+      `/v1/{kind}/{rid}/{verb}`, and the gateway checking tokens with a public key and asking the access check before
+      a verb.
+6. Known limits: an environment others are based on cannot be deleted, even when its owner cannot see theirs; a
+   built-in that an administrator removed comes back only when the setting is cleared.
+
 ## Kubernetes And AWS
 
 Until November 30, 2026, only the Docker Compose test stack ran everything of this branch. It now runs on
@@ -1044,8 +1099,9 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    `workflow-core`, `access-control-service` and `result-service`.
 8. Stages 2 to 6 of the plan, and the design's open questions.
 9. On `t20/catalog`:
-   1. Warehouses, environments and executions are not resources yet, and a resource is still created by its kind's
-      own service.
+   1. Warehouses and executions are not resources yet, and a resource other than an environment is still created
+      by its kind's own service. What is left of environments is in
+      [their section](#environments-builds-and-what-each-execution-ran-in).
    2. The CI workflows, `bin/local-dev.sh` and the READMEs do not know the two new services yet.
    3. The Angular app was not checked against the changed endpoints.
    4. No review of this change has run.

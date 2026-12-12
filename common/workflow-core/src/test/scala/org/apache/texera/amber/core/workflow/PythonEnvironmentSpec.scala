@@ -19,6 +19,7 @@
 
 package org.apache.texera.amber.core.workflow
 
+import org.apache.texera.common.python.PythonRequirements
 import org.scalatest.flatspec.AnyFlatSpec
 
 class PythonEnvironmentSpec extends AnyFlatSpec {
@@ -35,7 +36,7 @@ class PythonEnvironmentSpec extends AnyFlatSpec {
 
   it should "hold what PythonRequirements makes of a user's packages" in {
     val lines = PythonRequirements
-      .canonicalLines(Map("Tabulate" -> "==0.9.0", "typing_extensions" -> "", "numpy" -> ">=2.1"))
+      .canonicalLines(Seq("Tabulate==0.9.0", "typing_extensions", "numpy>=2.1"))
       .getOrElse(fail("the packages are not ones pip may read"))
     assert(
       PythonEnvironment("ml", lines).requirements ==

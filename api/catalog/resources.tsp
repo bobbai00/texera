@@ -76,7 +76,7 @@ namespace Routes {
 
   @tag("Resources")
   @route("/{kind}")
-  interface KindRoutes {
+  interface AnyKindRoutes {
     @doc("List the resources of one kind that the caller may read.")
     @operationId("listResources")
     @get

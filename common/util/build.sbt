@@ -53,3 +53,20 @@ Compile / scalacOptions ++= Seq(
 libraryDependencies ++= Seq(
   "org.scalatest" %% "scalatest" % "3.2.15" % Test // ScalaTest (for unit tests)
 )
+
+// amber's Python lists, on the classpath under python-environments/ (PythonRuntime,
+// BuiltinEnvironments): pyamber's own packages, amber/requirements.txt, as runtime.txt, and the
+// built-in environments, amber/environments/<key>.txt, under builtin/ with an index of their keys.
+// Every service reads the same lists, so they agree on the runtime and on what each built-in
+// environment holds.
+Compile / resourceGenerators += Def.task {
+  val amber = (ThisBuild / baseDirectory).value / "amber"
+  val out = (Compile / resourceManaged).value / "python-environments"
+  val builtins = (amber / "environments" * "*.txt").get.sortBy(_.getName)
+  val copies = (amber / "requirements.txt" -> out / "runtime.txt") +:
+    builtins.map(file => file -> out / "builtin" / file.getName)
+  IO.copy(copies, overwrite = true, preserveLastModified = true, preserveExecutable = false)
+  val index = out / "builtin" / "index.txt"
+  IO.write(index, builtins.map(_.getName.stripSuffix(".txt")).mkString("", "\n", "\n"))
+  copies.map(_._2) :+ index
+}.taskValue

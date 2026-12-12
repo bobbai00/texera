@@ -3,8 +3,8 @@
 import { type InfiniteData, infiniteQueryOptions, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { addExternalResource, appendMessages, createConversation, createProject, deleteConversation, deleteExternalResource, deleteResource, evaluateAccess, findUser, getConversation, getConversationResources, getCurrentUser, getExternalResource, getLineage, getResource, getResourceOfKind, getVersion, grantAccess, listAccess, listConversations, listExternalResourceFiles, listExternalResources, listMessages, listProjects, listResources, listVersions, moveToProject, type Options, readExternalResourceFile, recordRead, removeFromProject, revokeAccess, searchResources, updateConversation, updateExternalResource, updateResource } from '../sdk.gen';
-import type { AddExternalResourceData, AddExternalResourceError, AddExternalResourceResponse, AppendMessagesData, AppendMessagesError, AppendMessagesResponse, CreateConversationData, CreateConversationError, CreateConversationResponse, CreateProjectData, CreateProjectError, CreateProjectResponse, DeleteConversationData, DeleteConversationError, DeleteConversationResponse, DeleteExternalResourceData, DeleteExternalResourceError, DeleteExternalResourceResponse, DeleteResourceData, DeleteResourceError, DeleteResourceResponse, EvaluateAccessData, EvaluateAccessError, EvaluateAccessResponse, FindUserData, FindUserError, FindUserResponse, GetConversationData, GetConversationError, GetConversationResourcesData, GetConversationResourcesError, GetConversationResourcesResponse, GetConversationResponse, GetCurrentUserData, GetCurrentUserError, GetCurrentUserResponse, GetExternalResourceData, GetExternalResourceError, GetExternalResourceResponse, GetLineageData, GetLineageError, GetLineageResponse, GetResourceData, GetResourceError, GetResourceOfKindData, GetResourceOfKindError, GetResourceOfKindResponse, GetResourceResponse, GetVersionData, GetVersionError, GetVersionResponse, GrantAccessData, GrantAccessError, GrantAccessResponse, ListAccessData, ListAccessError, ListAccessResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListExternalResourceFilesData, ListExternalResourceFilesError, ListExternalResourceFilesResponse, ListExternalResourcesData, ListExternalResourcesError, ListExternalResourcesResponse, ListMessagesData, ListMessagesError, ListMessagesResponse, ListProjectsData, ListProjectsError, ListProjectsResponse, ListResourcesData, ListResourcesError, ListResourcesResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, MoveToProjectData, MoveToProjectError, MoveToProjectResponse, ReadExternalResourceFileData, ReadExternalResourceFileError, ReadExternalResourceFileResponse, RecordReadData, RecordReadError, RecordReadResponse, RemoveFromProjectData, RemoveFromProjectError, RemoveFromProjectResponse, RevokeAccessData, RevokeAccessError, RevokeAccessResponse, SearchResourcesData, SearchResourcesError, SearchResourcesResponse, UpdateConversationData, UpdateConversationError, UpdateConversationResponse, UpdateExternalResourceData, UpdateExternalResourceError, UpdateExternalResourceResponse, UpdateResourceData, UpdateResourceError, UpdateResourceResponse } from '../types.gen';
+import { addExternalResource, appendMessages, createConversation, createEnvironment, createEnvironmentVersion, createProject, deleteConversation, deleteEnvironment, deleteExternalResource, deleteResource, evaluateAccess, findUser, getConversation, getConversationResources, getCurrentUser, getEnvironment, getEnvironmentVersion, getExternalResource, getLineage, getResource, getResourceOfKind, getVersion, grantAccess, listAccess, listConversations, listEnvironments, listEnvironmentVersions, listExternalResourceFiles, listExternalResources, listMessages, listProjects, listResources, listVersions, moveEnvironmentToProject, moveToProject, type Options, readExternalResourceFile, recordRead, removeEnvironmentFromProject, removeFromProject, revokeAccess, searchResources, updateConversation, updateEnvironment, updateExternalResource, updateResource } from '../sdk.gen';
+import type { AddExternalResourceData, AddExternalResourceError, AddExternalResourceResponse, AppendMessagesData, AppendMessagesError, AppendMessagesResponse, CreateConversationData, CreateConversationError, CreateConversationResponse, CreateEnvironmentData, CreateEnvironmentError, CreateEnvironmentResponse, CreateEnvironmentVersionData, CreateEnvironmentVersionError, CreateEnvironmentVersionResponse, CreateProjectData, CreateProjectError, CreateProjectResponse, DeleteConversationData, DeleteConversationError, DeleteConversationResponse, DeleteEnvironmentData, DeleteEnvironmentError, DeleteEnvironmentResponse, DeleteExternalResourceData, DeleteExternalResourceError, DeleteExternalResourceResponse, DeleteResourceData, DeleteResourceError, DeleteResourceResponse, EvaluateAccessData, EvaluateAccessError, EvaluateAccessResponse, FindUserData, FindUserError, FindUserResponse, GetConversationData, GetConversationError, GetConversationResourcesData, GetConversationResourcesError, GetConversationResourcesResponse, GetConversationResponse, GetCurrentUserData, GetCurrentUserError, GetCurrentUserResponse, GetEnvironmentData, GetEnvironmentError, GetEnvironmentResponse, GetEnvironmentVersionData, GetEnvironmentVersionError, GetEnvironmentVersionResponse, GetExternalResourceData, GetExternalResourceError, GetExternalResourceResponse, GetLineageData, GetLineageError, GetLineageResponse, GetResourceData, GetResourceError, GetResourceOfKindData, GetResourceOfKindError, GetResourceOfKindResponse, GetResourceResponse, GetVersionData, GetVersionError, GetVersionResponse, GrantAccessData, GrantAccessError, GrantAccessResponse, ListAccessData, ListAccessError, ListAccessResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListEnvironmentsData, ListEnvironmentsError, ListEnvironmentsResponse, ListEnvironmentVersionsData, ListEnvironmentVersionsError, ListEnvironmentVersionsResponse, ListExternalResourceFilesData, ListExternalResourceFilesError, ListExternalResourceFilesResponse, ListExternalResourcesData, ListExternalResourcesError, ListExternalResourcesResponse, ListMessagesData, ListMessagesError, ListMessagesResponse, ListProjectsData, ListProjectsError, ListProjectsResponse, ListResourcesData, ListResourcesError, ListResourcesResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, MoveEnvironmentToProjectData, MoveEnvironmentToProjectError, MoveEnvironmentToProjectResponse, MoveToProjectData, MoveToProjectError, MoveToProjectResponse, ReadExternalResourceFileData, ReadExternalResourceFileError, ReadExternalResourceFileResponse, RecordReadData, RecordReadError, RecordReadResponse, RemoveEnvironmentFromProjectData, RemoveEnvironmentFromProjectError, RemoveEnvironmentFromProjectResponse, RemoveFromProjectData, RemoveFromProjectError, RemoveFromProjectResponse, RevokeAccessData, RevokeAccessError, RevokeAccessResponse, SearchResourcesData, SearchResourcesError, SearchResourcesResponse, UpdateConversationData, UpdateConversationError, UpdateConversationResponse, UpdateEnvironmentData, UpdateEnvironmentError, UpdateEnvironmentResponse, UpdateExternalResourceData, UpdateExternalResourceError, UpdateExternalResourceResponse, UpdateResourceData, UpdateResourceError, UpdateResourceResponse } from '../types.gen';
 
 /**
  * Check the caller's access to one resource, for a service that must decide before it serves them.
@@ -300,6 +300,210 @@ export const getConversationResourcesOptions = (options: Options<GetConversation
         return data;
     },
     queryKey: getConversationResourcesQueryKey(options)
+});
+
+export const listEnvironmentsQueryKey = (options?: Options<ListEnvironmentsData>) => createQueryKey('listEnvironments', options);
+
+/**
+ * List the resources of this kind that the caller may read, newest first.
+ */
+export const listEnvironmentsOptions = (options?: Options<ListEnvironmentsData>) => queryOptions<ListEnvironmentsResponse, ListEnvironmentsError, ListEnvironmentsResponse, ReturnType<typeof listEnvironmentsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listEnvironments({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listEnvironmentsQueryKey(options)
+});
+
+export const listEnvironmentsInfiniteQueryKey = (options?: Options<ListEnvironmentsData>): QueryKey<Options<ListEnvironmentsData>> => createQueryKey('listEnvironments', options, true);
+
+/**
+ * List the resources of this kind that the caller may read, newest first.
+ */
+export const listEnvironmentsInfiniteOptions = (options?: Options<ListEnvironmentsData>) => {
+    const opts = infiniteQueryOptions<ListEnvironmentsResponse, ListEnvironmentsError, InfiniteData<ListEnvironmentsResponse>, QueryKey<Options<ListEnvironmentsData>>, string | Pick<QueryKey<Options<ListEnvironmentsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<ListEnvironmentsData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    cursor: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            const { data } = await listEnvironments({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+            return data;
+        },
+        queryKey: listEnvironmentsInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+/**
+ * Make a resource of this kind, which the caller owns.
+ */
+export const createEnvironmentMutation = (options?: Partial<Options<CreateEnvironmentData>>): UseMutationOptions<CreateEnvironmentResponse, CreateEnvironmentError, Options<CreateEnvironmentData>> => {
+    const mutationOptions: UseMutationOptions<CreateEnvironmentResponse, CreateEnvironmentError, Options<CreateEnvironmentData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await createEnvironment({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Delete a resource of this kind.
+ */
+export const deleteEnvironmentMutation = (options?: Partial<Options<DeleteEnvironmentData>>): UseMutationOptions<DeleteEnvironmentResponse, DeleteEnvironmentError, Options<DeleteEnvironmentData>> => {
+    const mutationOptions: UseMutationOptions<DeleteEnvironmentResponse, DeleteEnvironmentError, Options<DeleteEnvironmentData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await deleteEnvironment({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const getEnvironmentQueryKey = (options: Options<GetEnvironmentData>) => createQueryKey('getEnvironment', options);
+
+/**
+ * Read one resource of this kind. Not found when the rid is of another kind.
+ */
+export const getEnvironmentOptions = (options: Options<GetEnvironmentData>) => queryOptions<GetEnvironmentResponse, GetEnvironmentError, GetEnvironmentResponse, ReturnType<typeof getEnvironmentQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getEnvironment({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getEnvironmentQueryKey(options)
+});
+
+/**
+ * Change what every kind has in common: the name, the description, whether it is public.
+ */
+export const updateEnvironmentMutation = (options?: Partial<Options<UpdateEnvironmentData>>): UseMutationOptions<UpdateEnvironmentResponse, UpdateEnvironmentError, Options<UpdateEnvironmentData>> => {
+    const mutationOptions: UseMutationOptions<UpdateEnvironmentResponse, UpdateEnvironmentError, Options<UpdateEnvironmentData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await updateEnvironment({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Take a resource out of the project it is in, so it is in none. Its owner's to do.
+ */
+export const removeEnvironmentFromProjectMutation = (options?: Partial<Options<RemoveEnvironmentFromProjectData>>): UseMutationOptions<RemoveEnvironmentFromProjectResponse, RemoveEnvironmentFromProjectError, Options<RemoveEnvironmentFromProjectData>> => {
+    const mutationOptions: UseMutationOptions<RemoveEnvironmentFromProjectResponse, RemoveEnvironmentFromProjectError, Options<RemoveEnvironmentFromProjectData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await removeEnvironmentFromProject({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Put a resource into a project, out of the one it was in. Its owner's to do, who must be able to write in the project.
+ */
+export const moveEnvironmentToProjectMutation = (options?: Partial<Options<MoveEnvironmentToProjectData>>): UseMutationOptions<MoveEnvironmentToProjectResponse, MoveEnvironmentToProjectError, Options<MoveEnvironmentToProjectData>> => {
+    const mutationOptions: UseMutationOptions<MoveEnvironmentToProjectResponse, MoveEnvironmentToProjectError, Options<MoveEnvironmentToProjectData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await moveEnvironmentToProject({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const listEnvironmentVersionsQueryKey = (options: Options<ListEnvironmentVersionsData>) => createQueryKey('listEnvironmentVersions', options);
+
+/**
+ * List the versions of a resource, newest first.
+ */
+export const listEnvironmentVersionsOptions = (options: Options<ListEnvironmentVersionsData>) => queryOptions<ListEnvironmentVersionsResponse, ListEnvironmentVersionsError, ListEnvironmentVersionsResponse, ReturnType<typeof listEnvironmentVersionsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listEnvironmentVersions({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listEnvironmentVersionsQueryKey(options)
+});
+
+/**
+ * Make a new version of a resource, numbered one more than its newest.
+ */
+export const createEnvironmentVersionMutation = (options?: Partial<Options<CreateEnvironmentVersionData>>): UseMutationOptions<CreateEnvironmentVersionResponse, CreateEnvironmentVersionError, Options<CreateEnvironmentVersionData>> => {
+    const mutationOptions: UseMutationOptions<CreateEnvironmentVersionResponse, CreateEnvironmentVersionError, Options<CreateEnvironmentVersionData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await createEnvironmentVersion({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const getEnvironmentVersionQueryKey = (options: Options<GetEnvironmentVersionData>) => createQueryKey('getEnvironmentVersion', options);
+
+/**
+ * Read one version of a resource.
+ */
+export const getEnvironmentVersionOptions = (options: Options<GetEnvironmentVersionData>) => queryOptions<GetEnvironmentVersionResponse, GetEnvironmentVersionError, GetEnvironmentVersionResponse, ReturnType<typeof getEnvironmentVersionQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await getEnvironmentVersion({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: getEnvironmentVersionQueryKey(options)
 });
 
 export const listExternalResourcesQueryKey = (options?: Options<ListExternalResourcesData>) => createQueryKey('listExternalResources', options);

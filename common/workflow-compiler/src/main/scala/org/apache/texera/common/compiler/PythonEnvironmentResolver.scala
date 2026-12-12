@@ -22,14 +22,14 @@ package org.apache.texera.common.compiler
 import org.apache.texera.amber.core.workflow.PythonEnvironment
 
 /**
-  * Resolves the name of a Python environment, as an operator asks for one, to what the plan's
-  * user keeps under it: the packages a computing unit is to install.
+  * Resolves the name of a Python environment, as an operator asks for one, to the environment
+  * the plan's user means by it: the packages a computing unit is to install.
   */
 trait PythonEnvironmentResolver {
 
   /**
-    * @throws PythonEnvironmentNotResolved if the plan's user has no environment of that name, or
-    *                                      has one whose packages pip may not read
+    * @throws PythonEnvironmentNotResolved if the plan's user may use no environment of that
+    *                                      name, or one whose packages pip may not read
     */
   def resolve(name: String): PythonEnvironment
 }
@@ -42,14 +42,15 @@ final class PythonEnvironmentNotResolved(message: String) extends RuntimeExcepti
 
 object PythonEnvironmentNotResolved {
 
-  /** The plan's user keeps no environment under `name`: environments are each user's own. */
+  /** The plan's user may use no environment called `name`. */
   def noSuchEnvironment(name: String): PythonEnvironmentNotResolved =
     new PythonEnvironmentNotResolved(
-      s"You have no Python environment named '$name'. Each user keeps their own environments, " +
-        "so to run this workflow, create one with this name."
+      s"There is no Python environment named '$name' that you can use: none of yours, none " +
+        "that comes with Texera and none shared with you has that name. To run this workflow, " +
+        "create one with this name, or ask its owner to share theirs."
     )
 
-  /** The environment the plan's user keeps under `name` holds packages pip may not read. */
+  /** The environment the plan's user means by `name` holds packages pip may not read. */
   def notInstallable(name: String, problem: String): PythonEnvironmentNotResolved =
     new PythonEnvironmentNotResolved(s"Python environment '$name' cannot be installed: $problem")
 }

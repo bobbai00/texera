@@ -28,6 +28,7 @@ import org.apache.texera.catalog.api.Permissions
 import org.apache.texera.catalog.api.Permissions.Permission
 import org.apache.texera.catalog.model.KindPlural
 import org.apache.texera.dao.SqlServer
+import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
 import org.apache.texera.resource.{AccessLevel, ResourceAccess}
 import org.glassfish.jersey.server.ExtendedUriInfo
 
@@ -55,12 +56,15 @@ class PermissionFilter extends ContainerRequestFilter {
       throw new InternalServerErrorException(s"The contract has no ${request.getMethod} $route.")
     )
     val parameters = request.getUriInfo.getPathParameters
-    // A path that names a kind names one of the kinds there are.
-    val kind = Option(parameters.getFirst("kind")).map(plural =>
-      Try(KindPlural.fromValue(plural))
-        .map(KindNames.ofPlural)
-        .getOrElse(throw new NotFoundException(s"There is no kind of resource called $plural."))
-    )
+    // A path that names a kind names one of the kinds there are: as `{kind}`, or as a kind's own
+    // routes do, `/v1/environments/{rid}`.
+    val kind = Option(parameters.getFirst("kind"))
+      .map(plural =>
+        Try(KindPlural.fromValue(plural))
+          .map(KindNames.ofPlural)
+          .getOrElse(throw new NotFoundException(s"There is no kind of resource called $plural."))
+      )
+      .orElse(PermissionFilter.kindNamedBy(route))
     PermissionFilter.levelOf(permission).foreach { level =>
       val rid = Option(parameters.getFirst("rid"))
         .flatMap(text => Try(Integer.valueOf(text)).toOption)
@@ -88,6 +92,14 @@ object PermissionFilter {
       case Permission.WRITE => Some(AccessLevel.Write)
       case Permission.OWN   => Some(AccessLevel.Own)
       case _                => None
+    }
+
+  /** The kind a kind's own route names by its plural: `/v1/environments/{rid}` names ENVIRONMENT. */
+  def kindNamedBy(route: String): Option[ResourceKindEnum] =
+    route.split('/').filter(_.nonEmpty).toList match {
+      case "v1" :: plural :: _ if !plural.startsWith("{") =>
+        Try(KindNames.ofPlural(KindPlural.fromValue(plural))).toOption
+      case _ => None
     }
 
   /** The route a request matched, as the contract spells it: `/v1/{kind}/{rid}`. */

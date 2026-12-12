@@ -49,7 +49,7 @@ public final class Kinds {
         new Kind(ResourceKind.fromValue("model"), KindPlural.fromValue("models"), true),
         new Kind(ResourceKind.fromValue("computing-unit"), KindPlural.fromValue("computing-units"), false),
         new Kind(ResourceKind.fromValue("warehouse"), KindPlural.fromValue("warehouses"), false),
-        new Kind(ResourceKind.fromValue("environment"), KindPlural.fromValue("environments"), false),
+        new Kind(ResourceKind.fromValue("environment"), KindPlural.fromValue("environments"), true),
         new Kind(ResourceKind.fromValue("execution"), KindPlural.fromValue("executions"), false),
         new Kind(ResourceKind.fromValue("conversation"), KindPlural.fromValue("conversations"), false),
         new Kind(ResourceKind.fromValue("external-resource"), KindPlural.fromValue("external-resources"), false),

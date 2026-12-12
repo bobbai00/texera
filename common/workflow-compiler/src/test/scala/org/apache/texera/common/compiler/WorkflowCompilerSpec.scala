@@ -1924,9 +1924,10 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
         assert(error.`type` == COMPILATION_ERROR)
         assert(error.operatorId == op.id)
         assert(
-          error.message == s"${classOf[PythonEnvironmentNotResolved].getName}: You have no " +
-            "Python environment named 'someone-elses'. Each user keeps their own environments, " +
-            "so to run this workflow, create one with this name."
+          error.message == s"${classOf[PythonEnvironmentNotResolved].getName}: There is no " +
+            "Python environment named 'someone-elses' that you can use: none of yours, none that " +
+            "comes with Texera and none shared with you has that name. To run this workflow, " +
+            "create one with this name, or ask its owner to share theirs."
         )
     }
     assert(failure.getCause.isInstanceOf[PythonEnvironmentNotResolved], failure.getCause)

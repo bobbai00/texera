@@ -76,7 +76,11 @@ DROP TABLE IF EXISTS site_settings CASCADE;
 DROP TABLE IF EXISTS notebook CASCADE;
 DROP TABLE IF EXISTS workflow_notebook_mapping CASCADE;
 DROP TABLE IF EXISTS user_jupyter CASCADE;
-DROP TABLE IF EXISTS virtual_environments CASCADE;
+DROP TABLE IF EXISTS execution_environment CASCADE;
+DROP TABLE IF EXISTS environment_build CASCADE;
+DROP TABLE IF EXISTS environment_version CASCADE;
+DROP TABLE IF EXISTS environment CASCADE;
+DROP TABLE IF EXISTS computing_unit_node CASCADE;
 DROP TABLE IF EXISTS conversation_reads CASCADE;
 DROP TABLE IF EXISTS message CASCADE;
 DROP TABLE IF EXISTS conversation CASCADE;
@@ -112,6 +116,16 @@ DROP TYPE IF EXISTS resource_kind_enum CASCADE;
 CREATE TYPE resource_kind_enum AS ENUM
     ('WORKFLOW', 'DATASET', 'MODEL', 'COMPUTING_UNIT', 'WAREHOUSE', 'ENVIRONMENT', 'EXECUTION', 'CONVERSATION',
      'EXTERNAL_RESOURCE', 'PROJECT');
+-- How far a build of an environment version has come (environment_build.status).
+DROP TYPE IF EXISTS environment_build_status_enum CASCADE;
+CREATE TYPE environment_build_status_enum AS ENUM ('PENDING', 'BUILDING', 'READY', 'FAILED');
+-- What a build of an environment version runs on: CPUs only, or GPUs with CUDA.
+DROP TYPE IF EXISTS environment_hardware_enum CASCADE;
+CREATE TYPE environment_hardware_enum AS ENUM ('CPU', 'GPU');
+-- What a node of a computing unit does: the master coordinates the run, a worker runs
+-- operators' workers.
+DROP TYPE IF EXISTS computing_unit_node_role_enum CASCADE;
+CREATE TYPE computing_unit_node_role_enum AS ENUM ('MASTER', 'WORKER');
 -- Where an external resource is kept.
 DROP TYPE IF EXISTS external_provider_enum CASCADE;
 CREATE TYPE external_provider_enum AS ENUM ('GITHUB');
@@ -156,6 +170,11 @@ CREATE TABLE IF NOT EXISTS auth_provider
 -- Contributor emails are resolved with lower(email) lookups.
 CREATE INDEX idx_user_email_lower ON "user" (lower(email));
 
+-- The system account, uid 0, outside the sequence that numbers everyone else: it owns what
+-- comes with Texera, such as the built-in environments. It has no email and no way to sign in,
+-- and is never anyone's to share with.
+INSERT INTO "user" (uid, name, role) VALUES (0, 'Texera', 'INACTIVE');
+
 -- resource
 -- What every kind of resource shares. A kind's own table holds only what is specific to it, in
 -- a row with the same id (wid, did, mid, cuid, cid: each is a rid).
@@ -190,6 +209,8 @@ CREATE INDEX idx_resource_owner_kind ON resource (owner_uid, kind);
 -- (/dataset/<owner email>/<name>/<version>/<file>), so an owner's names are unique within each.
 CREATE UNIQUE INDEX uq_resource_dataset_owner_name ON resource (owner_uid, name) WHERE kind = 'DATASET';
 CREATE UNIQUE INDEX uq_resource_model_owner_name ON resource (owner_uid, name) WHERE kind = 'MODEL';
+-- An operator names an environment by its owner and its name, so an owner's are unique too.
+CREATE UNIQUE INDEX uq_resource_environment_owner_name ON resource (owner_uid, name) WHERE kind = 'ENVIRONMENT';
 CREATE INDEX idx_resource_created_in ON resource (created_in) WHERE created_in IS NOT NULL;
 CREATE INDEX idx_resource_project ON resource (project) WHERE project IS NOT NULL;
 
@@ -463,16 +484,138 @@ CREATE TABLE IF NOT EXISTS user_warehouse
     FOREIGN KEY (uid) REFERENCES "user" (uid) ON DELETE CASCADE
 );
 
--- virtual_environments table
-CREATE TABLE IF NOT EXISTS virtual_environments
+-- computing_unit_node
+-- The nodes a computing unit runs on: its master, which coordinates its runs, and the workers it
+-- adds for the operators' workers. A local unit has one, its master. A node keeps its role and
+-- its size from the unit's creation on; released_at says when it was given back.
+--   cpu, memory  Kubernetes quantities: '2', '500m'; '8Gi'
+--   gpu          how many GPUs the node has
+--   iid          the image it runs (cu_image); NULL for the deployment's own
+--   pod_name     the pod it is, on Kubernetes
+CREATE TABLE IF NOT EXISTS computing_unit_node
 (
-    veid     SERIAL PRIMARY KEY,
-    uid      INT           NOT NULL,
-    name     VARCHAR(128)  NOT NULL,
-    packages JSONB         NOT NULL DEFAULT '{}'::jsonb,
-    FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE,
-    UNIQUE (uid, name)
+    nid         SERIAL PRIMARY KEY,
+    cuid        INT NOT NULL,
+    role        computing_unit_node_role_enum NOT NULL,
+    cpu         VARCHAR(16) NOT NULL,
+    memory      VARCHAR(16) NOT NULL,
+    gpu         INT NOT NULL DEFAULT 0,
+    iid         INT,
+    pod_name    VARCHAR(253),
+    started_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    released_at TIMESTAMP,
+    CHECK (gpu >= 0),
+    FOREIGN KEY (cuid) REFERENCES workflow_computing_unit(cuid) ON DELETE CASCADE,
+    FOREIGN KEY (iid) REFERENCES cu_image(iid) ON DELETE SET NULL
 );
+
+CREATE INDEX idx_computing_unit_node_cuid ON computing_unit_node (cuid);
+
+-- environment
+-- A resource of the kind ENVIRONMENT (envid is its rid): the Python an operator runs in, and the
+-- packages it runs with. Its name, description, owner and whether it is public are in its
+-- resource row; what it holds is in its versions.
+--   builtin_key     the key of an environment that comes with Texera ('default', 'plotting',
+--                   ...), made from the lists in amber/environments when the Resource Catalog
+--                   Service starts; NULL for one a user made. A built-in environment is owned by
+--                   the system account and public, and only an administrator adds a version to it.
+--   builtin_digest  the digest of the list its newest version from amber/environments was made
+--                   from: a release that changes the list adds a version, and a version an
+--                   administrator added stays until then
+CREATE TABLE IF NOT EXISTS environment
+(
+    envid          INT PRIMARY KEY,
+    builtin_key    VARCHAR(64) UNIQUE,
+    builtin_digest CHAR(64),
+    CHECK ((builtin_key IS NULL) = (builtin_digest IS NULL)),
+    FOREIGN KEY (envid) REFERENCES resource(rid) ON DELETE CASCADE
+);
+
+-- environment_version
+-- A weak entity: a version is identified by its environment and vno, numbered 1, 2, 3... within
+-- the environment in the order they are made (Versions.next). What a version asks for never
+-- changes: a change is a new version. Every version is based on another, down to a version of
+-- Default, which is based on none and brings Python itself.
+--   base_evid     the version this one is based on: what it holds comes with this one, and an
+--                 operator that needs the base runs in this one too. NULL for Default's versions
+--   python        the Python a version of Default brings, as uv names it ('3.12'); NULL for
+--                 every other version, which runs the Python of the Default it is based on
+--   requirements  what it adds, one requirement each, as pip reads them ('nltk==3.9.1')
+--   gpu           whether it is built for GPUs too, with CUDA builds of packages such as torch
+CREATE TABLE IF NOT EXISTS environment_version
+(
+    evid          SERIAL PRIMARY KEY,
+    envid         INT NOT NULL,
+    vno           INT NOT NULL,
+    base_evid     INT,
+    python        VARCHAR(16),
+    requirements  TEXT[] NOT NULL DEFAULT '{}',
+    gpu           BOOLEAN NOT NULL DEFAULT FALSE,
+    creator_uid   INT,
+    creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (envid, vno),
+    CHECK ((base_evid IS NULL) = (python IS NOT NULL)),
+    FOREIGN KEY (envid) REFERENCES environment(envid) ON DELETE CASCADE,
+    -- A version others are based on stays, so what they hold stays whole.
+    FOREIGN KEY (base_evid) REFERENCES environment_version(evid) ON DELETE RESTRICT,
+    FOREIGN KEY (creator_uid) REFERENCES "user"(uid) ON DELETE SET NULL
+);
+
+CREATE INDEX idx_environment_version_base ON environment_version (base_evid) WHERE base_evid IS NOT NULL;
+
+-- environment_build
+-- A version built for one Python runtime, one kind of hardware and one processor: the packages
+-- it adds to the build it stacks on, installed and packed as one archive in object storage
+-- (the bucket texera-environments, at builds/<build_key>.tar.zst). The Computing Unit Managing
+-- Service builds it in a sandboxed builder; a computing unit unpacks it once on each machine
+-- that runs an operator in it, at /var/lib/texera/environments/<build_key>, and runs it there
+-- read-only. The builder builds at that same path, so an archive unpacks unchanged anywhere.
+--   runtime_digest  a hash of pyamber's own packages (amber/requirements.txt), which every
+--                   build installs or stacks on: a release that changes them builds again
+--   hardware        CPU; GPU for a version marked gpu, and for the versions under it
+--   arch            the processor: x86_64 or aarch64
+--   base_bid        the build of the base version that this one stacks on, for the same
+--                   runtime, hardware and processor; NULL for a build of Default
+--   status          PENDING until the builder takes it, BUILDING, then READY or FAILED
+--   error           why it failed, in uv's words or the builder's
+--   attempt         how many times it was started, so a retry gets a builder of its own
+--   build_key       a hash of what the build is made from, which names its directory and its
+--                   archive: known before it is built, so it can be built where it will run
+--   python_full     the Python it runs, exactly ('3.12.11')
+--   packages        the lock: every package it runs with, its base's included ('nltk==3.9.1')
+--   archive_sha256  the archive's checksum, which a unit checks before it unpacks it
+--   archive_bytes   the archive's size
+CREATE TABLE IF NOT EXISTS environment_build
+(
+    bid            SERIAL PRIMARY KEY,
+    evid           INT NOT NULL,
+    runtime_digest CHAR(64) NOT NULL,
+    hardware       environment_hardware_enum NOT NULL,
+    arch           VARCHAR(16) NOT NULL,
+    base_bid       INT,
+    status         environment_build_status_enum NOT NULL DEFAULT 'PENDING',
+    error          TEXT,
+    attempt        INT NOT NULL DEFAULT 0,
+    build_key      CHAR(64) NOT NULL UNIQUE,
+    python_full    VARCHAR(32),
+    packages       TEXT[],
+    archive_sha256 CHAR(64),
+    archive_bytes  BIGINT,
+    created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    started_at     TIMESTAMP,
+    finished_at    TIMESTAMP,
+    UNIQUE (evid, runtime_digest, hardware, arch),
+    CHECK (arch IN ('x86_64', 'aarch64')),
+    -- A READY build is one a unit can fetch and check.
+    CHECK (status <> 'READY' OR (archive_sha256 IS NOT NULL AND python_full IS NOT NULL AND packages IS NOT NULL)),
+    FOREIGN KEY (evid) REFERENCES environment_version(evid) ON DELETE CASCADE,
+    -- A build others stack on stays, as the version it is of does.
+    FOREIGN KEY (base_bid) REFERENCES environment_build(bid) ON DELETE RESTRICT
+);
+
+-- What the builder's loop reads on every tick: the builds still to start or to watch.
+CREATE INDEX idx_environment_build_open ON environment_build (created_at) WHERE status IN ('PENDING', 'BUILDING');
+CREATE INDEX idx_environment_build_base ON environment_build (base_bid) WHERE base_bid IS NOT NULL;
 
 -- workflow_executions
 -- What the Dashboard service keeps of an execution. What its run does is not here: a computing
@@ -520,6 +663,30 @@ CREATE INDEX idx_workflow_executions_verdict ON workflow_executions (ended_at)
     WHERE ended_at IS NOT NULL AND outcome_from_log = FALSE AND results_expired_at IS NULL;
 CREATE INDEX idx_workflow_executions_unexpired ON workflow_executions (ended_at)
     WHERE ended_at IS NOT NULL AND results_expired_at IS NULL;
+
+-- execution_environment
+-- The environment each Python operator of an execution ran in: the version, and the build of it
+-- the computing unit fetched. The Dashboard service writes the rows when it creates the
+-- execution, from the plan it hands the unit. Deleting an environment keeps the rows, which
+-- still say what ran: its name and the version's number are kept beside the ids.
+CREATE TABLE IF NOT EXISTS execution_environment
+(
+    eid              INT NOT NULL,
+    operator_id      VARCHAR(512) NOT NULL,
+    evid             INT,
+    bid              INT,
+    environment_name VARCHAR(256) NOT NULL,
+    vno              INT NOT NULL,
+    PRIMARY KEY (eid, operator_id),
+    FOREIGN KEY (eid) REFERENCES workflow_executions(eid) ON DELETE CASCADE,
+    FOREIGN KEY (evid) REFERENCES environment_version(evid) ON DELETE SET NULL,
+    FOREIGN KEY (bid) REFERENCES environment_build(bid) ON DELETE SET NULL
+);
+
+-- Which executions ran in a version, and in a build, which a version's page and the cleaning up
+-- of archives ask.
+CREATE INDEX idx_execution_environment_evid ON execution_environment (evid) WHERE evid IS NOT NULL;
+CREATE INDEX idx_execution_environment_bid ON execution_environment (bid) WHERE bid IS NOT NULL;
 
 -- dataset
 -- A resource of the kind DATASET (did is its rid): its name, its description, when it was made,

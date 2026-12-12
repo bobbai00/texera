@@ -88,12 +88,12 @@ import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SiteSettings, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
+  ENVIRONMENT_VERSION,
   OPERATOR_PORT_EXECUTIONS,
   RESOURCE,
   RESOURCE_ACCESS,
   SITE_SETTINGS,
   USER_WAREHOUSE,
-  VIRTUAL_ENVIRONMENTS,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
@@ -104,6 +104,7 @@ import org.apache.texera.dao.jooq.generated.enums.{
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions}
+import org.apache.texera.resource.Environments
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
   ReplayExecutionInfo,
@@ -159,7 +160,6 @@ import org.apache.texera.web.service.execution.{
   WorkflowCompilingServiceClient
 }
 import org.apache.texera.web.{TexeraWebApplication, TexeraWebConfiguration}
-import org.jooq.JSONB
 import org.jooq.exception.DataAccessException
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
@@ -1066,14 +1066,28 @@ class ExecutionResourceSpec
 
   // --- Python environments ---
 
-  /** Saves `packages`, a JSON object, as user `uid`'s environment `name`. */
-  private def saveEnvironment(uid: Int, name: String, packages: String): Unit =
+  /** Makes user `uid`'s environment `name`, based on Default, adding `requirements`. */
+  private def saveEnvironment(uid: Int, name: String, requirements: Seq[String]): Integer = {
+    Environments.syncBuiltins(getDSLContext)
+    Environments
+      .create(getDSLContext, Integer.valueOf(uid), name, None, None, requirements, gpu = false)
+      .fold(refusal => fail(refusal.message), identity)
+  }
+
+  /**
+    * Makes user `uid`'s environment `name` with a second version written by hand, as no request
+    * could write it: adding `requirements` unchecked.
+    */
+  private def saveUncheckedEnvironment(uid: Int, name: String, requirements: Seq[String]): Unit = {
+    val rid = saveEnvironment(uid, name, Seq.empty)
     getDSLContext
-      .insertInto(VIRTUAL_ENVIRONMENTS)
-      .set(VIRTUAL_ENVIRONMENTS.UID, Integer.valueOf(uid))
-      .set(VIRTUAL_ENVIRONMENTS.NAME, name)
-      .set(VIRTUAL_ENVIRONMENTS.PACKAGES, JSONB.valueOf(packages))
+      .insertInto(ENVIRONMENT_VERSION)
+      .set(ENVIRONMENT_VERSION.ENVID, rid)
+      .set(ENVIRONMENT_VERSION.VNO, Integer.valueOf(2))
+      .set(ENVIRONMENT_VERSION.BASE_EVID, Environments.newest(getDSLContext, rid).get.getBaseEvid)
+      .set(ENVIRONMENT_VERSION.REQUIREMENTS, requirements.toArray)
       .execute()
+  }
 
   /** A text source, then a Python UDF, `udf`, that asks to run in the environment `name`. */
   private def udfPlanIn(name: String): LogicalPlanPojo = {
@@ -1087,7 +1101,7 @@ class ExecutionResourceSpec
 
   /**
     * A creator bound to the fixtures, but for the environments, which are resolved as the
-    * deployment resolves them for its user: from the rows the user keeps.
+    * deployment resolves them for its user: from the environments the user may use.
     */
   private def creatorOfOwnEnvironments(): FixtureCreator =
     new FixtureCreator(
@@ -1101,13 +1115,9 @@ class ExecutionResourceSpec
       .pythonEnvironment
 
   it should "resolve the Python environment a UDF names to its creator's own, and store what it holds in the plan" in {
-    // Two users keep an environment under one name, each their own packages.
-    saveEnvironment(
-      creatorUid,
-      "shared-name",
-      """{"Tabulate": "==0.9.0", "typing_extensions": ""}"""
-    )
-    saveEnvironment(readerUid, "shared-name", """{"requests": ">=2.0"}""")
+    // Two users have an environment of one name, each with their own packages.
+    saveEnvironment(creatorUid, "shared-name", Seq("Tabulate==0.9.0", "typing_extensions"))
+    saveEnvironment(readerUid, "shared-name", Seq("requests>=2.0"))
     val creator = creatorOfOwnEnvironments()
 
     val execution = created(post(request(plan = udfPlanIn("shared-name")), creator = creator))
@@ -1133,8 +1143,8 @@ class ExecutionResourceSpec
     )
   }
 
-  it should "refuse an environment its creator does not keep as the UDF's error, another user's included" in {
-    saveEnvironment(strangerUid, "strangers-own", """{"tabulate": "==0.9.0"}""")
+  it should "refuse an environment its creator may not use as the UDF's error, another user's private one included" in {
+    saveEnvironment(strangerUid, "strangers-own", Seq("tabulate==0.9.0"))
 
     Seq("strangers-own", "kept-by-nobody").foreach { name =>
       withClue(s"$name: ") {
@@ -1147,19 +1157,19 @@ class ExecutionResourceSpec
         error.`type` shouldBe COMPILATION_ERROR
         error.operatorId shouldBe "udf"
         error.message shouldBe "org.apache.texera.common.compiler.PythonEnvironmentNotResolved: " +
-          s"You have no Python environment named '$name'. Each user keeps their own " +
-          "environments, so to run this workflow, create one with this name."
+          s"There is no Python environment named '$name' that you can use: none of yours, none " +
+          "that comes with Texera and none shared with you has that name. To run this " +
+          "workflow, create one with this name, or ask its owner to share theirs."
         // No plan is made to run in another environment, or in none.
         row(failure.eid).getOutcome shouldBe 4
       }
     }
   }
 
-  it should "refuse an environment saved with packages pip may not read as the UDF's error" in {
-    // Rows saved before packages were checked, or written by hand.
-    saveEnvironment(creatorUid, "with-an-extra", """{"tabulate": "==0.9.0", "pkg[extra]": ""}""")
-    saveEnvironment(creatorUid, "with-an-option", """{"--index-url=https://example.com": ""}""")
-    saveEnvironment(creatorUid, "not-an-object", """["tabulate==0.9.0"]""")
+  it should "refuse an environment with packages pip may not read as the UDF's error" in {
+    // Versions written by hand: a request could not write them.
+    saveUncheckedEnvironment(creatorUid, "with-an-extra", Seq("tabulate==0.9.0", "pkg[extra]"))
+    saveUncheckedEnvironment(creatorUid, "with-an-option", Seq("--index-url=https://example.com"))
 
     def errorOf(name: String): String =
       compileFailure(post(request(plan = udfPlanIn(name)), creator = creatorOfOwnEnvironments()))
@@ -1171,12 +1181,8 @@ class ExecutionResourceSpec
         "valid: it contains '['."
     )
     errorOf("with-an-option") should endWith(
-      "Python environment 'with-an-option' cannot be installed: Package " +
-        "\"--index-url=https://example.com\" is not valid: it starts with '-'."
-    )
-    errorOf("not-an-object") should endWith(
-      "Python environment 'not-an-object' cannot be installed: its packages are not stored as " +
-        "names with version bounds."
+      "Python environment 'with-an-option' cannot be installed: Package \"--index-url\" is not " +
+        "valid: it starts with '-'."
     )
   }
 

@@ -19,7 +19,7 @@ export const KINDS: readonly Kind[] = [
   { kind: "model", plural: "models", versioned: true },
   { kind: "computing-unit", plural: "computing-units", versioned: false },
   { kind: "warehouse", plural: "warehouses", versioned: false },
-  { kind: "environment", plural: "environments", versioned: false },
+  { kind: "environment", plural: "environments", versioned: true },
   { kind: "execution", plural: "executions", versioned: false },
   { kind: "conversation", plural: "conversations", versioned: false },
   { kind: "external-resource", plural: "external-resources", versioned: false },

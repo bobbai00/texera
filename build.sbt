@@ -129,7 +129,7 @@ lazy val Observability =
   (project in file("common/observability")).settings(commonModuleSettings).dependsOn(Config)
 lazy val Resource = (project in file("common/resource"))
   .settings(commonModuleSettings)
-  .dependsOn(DAO, Auth)
+  .dependsOn(DAO, Auth, Util)
   .dependsOn(DAO % "test->test") // reuse MockTexeraDB embedded Postgres in tests
 lazy val Auth = (project in file("common/auth"))
   .settings(commonModuleSettings)
@@ -150,7 +150,7 @@ lazy val ConfigService = (project in file("config-service"))
 // kind, the access check, and conversations with their messages. Its JAX-RS interfaces and
 // models are generated from the contract into resource-catalog-service/src/gen.
 lazy val ResourceCatalogService = (project in file("resource-catalog-service"))
-  .dependsOn(Auth, Config, DAO, Resource, Observability)
+  .dependsOn(Auth, Config, DAO, Resource, Util, Observability)
   .dependsOn(DAO % "test->test") // reuse MockTexeraDB embedded Postgres in tests
   .settings(commonModuleSettings)
   .settings(

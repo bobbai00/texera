@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddExternalResourceData, AddExternalResourceErrors, AddExternalResourceResponses, AppendMessagesData, AppendMessagesErrors, AppendMessagesResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateProjectData, CreateProjectErrors, CreateProjectResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteExternalResourceData, DeleteExternalResourceErrors, DeleteExternalResourceResponses, DeleteResourceData, DeleteResourceErrors, DeleteResourceResponses, EvaluateAccessData, EvaluateAccessErrors, EvaluateAccessResponses, FindUserData, FindUserErrors, FindUserResponses, GetConversationData, GetConversationErrors, GetConversationResourcesData, GetConversationResourcesErrors, GetConversationResourcesResponses, GetConversationResponses, GetCurrentUserData, GetCurrentUserErrors, GetCurrentUserResponses, GetExternalResourceData, GetExternalResourceErrors, GetExternalResourceResponses, GetLineageData, GetLineageErrors, GetLineageResponses, GetResourceData, GetResourceErrors, GetResourceOfKindData, GetResourceOfKindErrors, GetResourceOfKindResponses, GetResourceResponses, GetVersionData, GetVersionErrors, GetVersionResponses, GrantAccessData, GrantAccessErrors, GrantAccessResponses, ListAccessData, ListAccessErrors, ListAccessResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListExternalResourceFilesData, ListExternalResourceFilesErrors, ListExternalResourceFilesResponses, ListExternalResourcesData, ListExternalResourcesErrors, ListExternalResourcesResponses, ListMessagesData, ListMessagesErrors, ListMessagesResponses, ListProjectsData, ListProjectsErrors, ListProjectsResponses, ListResourcesData, ListResourcesErrors, ListResourcesResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, MoveToProjectData, MoveToProjectErrors, MoveToProjectResponses, ReadExternalResourceFileData, ReadExternalResourceFileErrors, ReadExternalResourceFileResponses, RecordReadData, RecordReadErrors, RecordReadResponses, RemoveFromProjectData, RemoveFromProjectErrors, RemoveFromProjectResponses, RevokeAccessData, RevokeAccessErrors, RevokeAccessResponses, SearchResourcesData, SearchResourcesErrors, SearchResourcesResponses, UpdateConversationData, UpdateConversationErrors, UpdateConversationResponses, UpdateExternalResourceData, UpdateExternalResourceErrors, UpdateExternalResourceResponses, UpdateResourceData, UpdateResourceErrors, UpdateResourceResponses } from './types.gen';
+import type { AddExternalResourceData, AddExternalResourceErrors, AddExternalResourceResponses, AppendMessagesData, AppendMessagesErrors, AppendMessagesResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateEnvironmentData, CreateEnvironmentErrors, CreateEnvironmentResponses, CreateEnvironmentVersionData, CreateEnvironmentVersionErrors, CreateEnvironmentVersionResponses, CreateProjectData, CreateProjectErrors, CreateProjectResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteEnvironmentData, DeleteEnvironmentErrors, DeleteEnvironmentResponses, DeleteExternalResourceData, DeleteExternalResourceErrors, DeleteExternalResourceResponses, DeleteResourceData, DeleteResourceErrors, DeleteResourceResponses, EvaluateAccessData, EvaluateAccessErrors, EvaluateAccessResponses, FindUserData, FindUserErrors, FindUserResponses, GetConversationData, GetConversationErrors, GetConversationResourcesData, GetConversationResourcesErrors, GetConversationResourcesResponses, GetConversationResponses, GetCurrentUserData, GetCurrentUserErrors, GetCurrentUserResponses, GetEnvironmentData, GetEnvironmentErrors, GetEnvironmentResponses, GetEnvironmentVersionData, GetEnvironmentVersionErrors, GetEnvironmentVersionResponses, GetExternalResourceData, GetExternalResourceErrors, GetExternalResourceResponses, GetLineageData, GetLineageErrors, GetLineageResponses, GetResourceData, GetResourceErrors, GetResourceOfKindData, GetResourceOfKindErrors, GetResourceOfKindResponses, GetResourceResponses, GetVersionData, GetVersionErrors, GetVersionResponses, GrantAccessData, GrantAccessErrors, GrantAccessResponses, ListAccessData, ListAccessErrors, ListAccessResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListEnvironmentsData, ListEnvironmentsErrors, ListEnvironmentsResponses, ListEnvironmentVersionsData, ListEnvironmentVersionsErrors, ListEnvironmentVersionsResponses, ListExternalResourceFilesData, ListExternalResourceFilesErrors, ListExternalResourceFilesResponses, ListExternalResourcesData, ListExternalResourcesErrors, ListExternalResourcesResponses, ListMessagesData, ListMessagesErrors, ListMessagesResponses, ListProjectsData, ListProjectsErrors, ListProjectsResponses, ListResourcesData, ListResourcesErrors, ListResourcesResponses, ListVersionsData, ListVersionsErrors, ListVersionsResponses, MoveEnvironmentToProjectData, MoveEnvironmentToProjectErrors, MoveEnvironmentToProjectResponses, MoveToProjectData, MoveToProjectErrors, MoveToProjectResponses, ReadExternalResourceFileData, ReadExternalResourceFileErrors, ReadExternalResourceFileResponses, RecordReadData, RecordReadErrors, RecordReadResponses, RemoveEnvironmentFromProjectData, RemoveEnvironmentFromProjectErrors, RemoveEnvironmentFromProjectResponses, RemoveFromProjectData, RemoveFromProjectErrors, RemoveFromProjectResponses, RevokeAccessData, RevokeAccessErrors, RevokeAccessResponses, SearchResourcesData, SearchResourcesErrors, SearchResourcesResponses, UpdateConversationData, UpdateConversationErrors, UpdateConversationResponses, UpdateEnvironmentData, UpdateEnvironmentErrors, UpdateEnvironmentResponses, UpdateExternalResourceData, UpdateExternalResourceErrors, UpdateExternalResourceResponses, UpdateResourceData, UpdateResourceErrors, UpdateResourceResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -125,6 +125,112 @@ export const recordRead = <ThrowOnError extends boolean = false>(options: Option
 export const getConversationResources = <ThrowOnError extends boolean = false>(options: Options<GetConversationResourcesData, ThrowOnError>): RequestResult<GetConversationResourcesResponses, GetConversationResourcesErrors, ThrowOnError> => (options.client ?? client).get<GetConversationResourcesResponses, GetConversationResourcesErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/v1/conversations/{rid}/resources',
+    ...options
+});
+
+/**
+ * List the resources of this kind that the caller may read, newest first.
+ */
+export const listEnvironments = <ThrowOnError extends boolean = false>(options?: Options<ListEnvironmentsData, ThrowOnError>): RequestResult<ListEnvironmentsResponses, ListEnvironmentsErrors, ThrowOnError> => (options?.client ?? client).get<ListEnvironmentsResponses, ListEnvironmentsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments',
+    ...options
+});
+
+/**
+ * Make a resource of this kind, which the caller owns.
+ */
+export const createEnvironment = <ThrowOnError extends boolean = false>(options: Options<CreateEnvironmentData, ThrowOnError>): RequestResult<CreateEnvironmentResponses, CreateEnvironmentErrors, ThrowOnError> => (options.client ?? client).post<CreateEnvironmentResponses, CreateEnvironmentErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete a resource of this kind.
+ */
+export const deleteEnvironment = <ThrowOnError extends boolean = false>(options: Options<DeleteEnvironmentData, ThrowOnError>): RequestResult<DeleteEnvironmentResponses, DeleteEnvironmentErrors, ThrowOnError> => (options.client ?? client).delete<DeleteEnvironmentResponses, DeleteEnvironmentErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments/{rid}',
+    ...options
+});
+
+/**
+ * Read one resource of this kind. Not found when the rid is of another kind.
+ */
+export const getEnvironment = <ThrowOnError extends boolean = false>(options: Options<GetEnvironmentData, ThrowOnError>): RequestResult<GetEnvironmentResponses, GetEnvironmentErrors, ThrowOnError> => (options.client ?? client).get<GetEnvironmentResponses, GetEnvironmentErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments/{rid}',
+    ...options
+});
+
+/**
+ * Change what every kind has in common: the name, the description, whether it is public.
+ */
+export const updateEnvironment = <ThrowOnError extends boolean = false>(options: Options<UpdateEnvironmentData, ThrowOnError>): RequestResult<UpdateEnvironmentResponses, UpdateEnvironmentErrors, ThrowOnError> => (options.client ?? client).patch<UpdateEnvironmentResponses, UpdateEnvironmentErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments/{rid}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Take a resource out of the project it is in, so it is in none. Its owner's to do.
+ */
+export const removeEnvironmentFromProject = <ThrowOnError extends boolean = false>(options: Options<RemoveEnvironmentFromProjectData, ThrowOnError>): RequestResult<RemoveEnvironmentFromProjectResponses, RemoveEnvironmentFromProjectErrors, ThrowOnError> => (options.client ?? client).delete<RemoveEnvironmentFromProjectResponses, RemoveEnvironmentFromProjectErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments/{rid}/project',
+    ...options
+});
+
+/**
+ * Put a resource into a project, out of the one it was in. Its owner's to do, who must be able to write in the project.
+ */
+export const moveEnvironmentToProject = <ThrowOnError extends boolean = false>(options: Options<MoveEnvironmentToProjectData, ThrowOnError>): RequestResult<MoveEnvironmentToProjectResponses, MoveEnvironmentToProjectErrors, ThrowOnError> => (options.client ?? client).put<MoveEnvironmentToProjectResponses, MoveEnvironmentToProjectErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments/{rid}/project',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List the versions of a resource, newest first.
+ */
+export const listEnvironmentVersions = <ThrowOnError extends boolean = false>(options: Options<ListEnvironmentVersionsData, ThrowOnError>): RequestResult<ListEnvironmentVersionsResponses, ListEnvironmentVersionsErrors, ThrowOnError> => (options.client ?? client).get<ListEnvironmentVersionsResponses, ListEnvironmentVersionsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments/{rid}/versions',
+    ...options
+});
+
+/**
+ * Make a new version of a resource, numbered one more than its newest.
+ */
+export const createEnvironmentVersion = <ThrowOnError extends boolean = false>(options: Options<CreateEnvironmentVersionData, ThrowOnError>): RequestResult<CreateEnvironmentVersionResponses, CreateEnvironmentVersionErrors, ThrowOnError> => (options.client ?? client).post<CreateEnvironmentVersionResponses, CreateEnvironmentVersionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments/{rid}/versions',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Read one version of a resource.
+ */
+export const getEnvironmentVersion = <ThrowOnError extends boolean = false>(options: Options<GetEnvironmentVersionData, ThrowOnError>): RequestResult<GetEnvironmentVersionResponses, GetEnvironmentVersionErrors, ThrowOnError> => (options.client ?? client).get<GetEnvironmentVersionResponses, GetEnvironmentVersionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/environments/{rid}/versions/{vno}',
     ...options
 });
 

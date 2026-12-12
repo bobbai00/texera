@@ -10,6 +10,7 @@ tags:
   - name: Conversations
   - name: External resources
   - name: Projects
+  - name: Environments
   - name: Lineage
 paths:
   /v1/access/evaluation:
@@ -285,6 +286,266 @@ paths:
         description: What a chat made and what it read.
         readOnlyHint: true
       x-texera-permission: read
+  /v1/environments:
+    get:
+      operationId: listEnvironments
+      description: List the resources of this kind that the caller may read, newest first.
+      parameters:
+        - $ref: '#/components/parameters/ResourceFilter.q'
+        - $ref: '#/components/parameters/ResourceFilter.shared'
+        - $ref: '#/components/parameters/ResourceFilter.createdIn'
+        - $ref: '#/components/parameters/ResourceFilter.project'
+        - $ref: '#/components/parameters/Paging.limit'
+        - $ref: '#/components/parameters/Paging.cursor'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnvironmentPage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      x-texera-permission: list
+      x-mcp:
+        tool: list_environments
+        description: 'List the Python environments the caller can use: the built-in ones (Default, Plotting, Scikit-learn, Hugging Face, Reddit), their own, and the ones shared with them, each with its newest version: the Python, what it adds and whether its build is ready.'
+        readOnlyHint: true
+    post:
+      operationId: createEnvironment
+      description: Make a resource of this kind, which the caller owns.
+      parameters:
+        - $ref: '#/components/parameters/ProjectContext'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Environment'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEnvironment'
+      x-texera-permission: self
+      x-mcp:
+        tool: create_environment
+        description: 'Make a Python environment for operators to run in: a name, the packages it adds as pip requirements (`nltk==3.9.1`), and what it is based on (Default unless said). Texera builds it; it can be used once its build is ready.'
+        readOnlyHint: false
+        destructiveHint: false
+        idempotentHint: false
+  /v1/environments/{rid}:
+    get:
+      operationId: getEnvironment
+      description: Read one resource of this kind. Not found when the rid is of another kind.
+      parameters:
+        - $ref: '#/components/parameters/RidPath'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Environment'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      x-texera-permission: read
+    patch:
+      operationId: updateEnvironment
+      description: 'Change what every kind has in common: the name, the description, whether it is public.'
+      parameters:
+        - $ref: '#/components/parameters/RidPath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Environment'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateResource'
+      x-texera-permission: write
+    delete:
+      operationId: deleteEnvironment
+      description: Delete a resource of this kind.
+      parameters:
+        - $ref: '#/components/parameters/RidPath'
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      x-texera-permission: own
+  /v1/environments/{rid}/project:
+    put:
+      operationId: moveEnvironmentToProject
+      description: Put a resource into a project, out of the one it was in. Its owner's to do, who must be able to write in the project.
+      parameters:
+        - $ref: '#/components/parameters/RidPath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Environment'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveToProject'
+      x-texera-permission: own
+    delete:
+      operationId: removeEnvironmentFromProject
+      description: Take a resource out of the project it is in, so it is in none. Its owner's to do.
+      parameters:
+        - $ref: '#/components/parameters/RidPath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Environment'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      x-texera-permission: own
+  /v1/environments/{rid}/versions:
+    get:
+      operationId: listEnvironmentVersions
+      description: List the versions of a resource, newest first.
+      parameters:
+        - $ref: '#/components/parameters/RidPath'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnvironmentVersionPage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      x-texera-permission: read
+    post:
+      operationId: createEnvironmentVersion
+      description: Make a new version of a resource, numbered one more than its newest.
+      parameters:
+        - $ref: '#/components/parameters/RidPath'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnvironmentVersion'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEnvironmentVersion'
+      x-texera-permission: write
+  /v1/environments/{rid}/versions/{vno}:
+    get:
+      operationId: getEnvironmentVersion
+      description: Read one version of a resource.
+      parameters:
+        - $ref: '#/components/parameters/RidPath'
+        - $ref: '#/components/parameters/VnoPath'
+        - $ref: '#/components/parameters/ConversationContext'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnvironmentVersion'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Environments
+      x-texera-permission: read
+      x-mcp:
+        tool: get_environment_version
+        description: 'Read one version of a Python environment: what it is based on, its Python, the packages it adds, and its builds, with every package each build runs with or why it failed.'
+        readOnlyHint: true
   /v1/external-resources:
     post:
       operationId: addExternalResource
@@ -1089,6 +1350,13 @@ components:
       description: The rid of the resource.
       schema:
         $ref: '#/components/schemas/Rid'
+    RidPath:
+      name: rid
+      in: path
+      required: true
+      description: The rid of the resource.
+      schema:
+        $ref: '#/components/schemas/Rid'
     UserPath:
       name: uid
       in: path
@@ -1096,6 +1364,13 @@ components:
       description: The uid of the user. `find_user` finds it from an email address.
       schema:
         $ref: '#/components/schemas/Uid'
+    VnoPath:
+      name: vno
+      in: path
+      required: true
+      description: The number of the version.
+      schema:
+        $ref: '#/components/schemas/Vno'
   schemas:
     AccessCheck:
       type: object
@@ -1267,6 +1542,50 @@ components:
             - $ref: '#/components/schemas/Rid'
           description: The rid of the workflow the conversation is about, when it starts with one.
       description: A conversation to start.
+    CreateEnvironment:
+      type: object
+      required:
+        - name
+        - requirements
+      properties:
+        name:
+          type: string
+          description: Its name, which no other environment of the caller's has.
+        description:
+          type: string
+        base:
+          allOf:
+            - $ref: '#/components/schemas/EnvironmentBase'
+          description: What it is based on. Left out, the newest version of Default.
+        requirements:
+          type: array
+          items:
+            type: string
+          description: 'What it adds, one requirement each, as pip reads them: `nltk==3.9.1`. At most 200.'
+        gpu:
+          type: boolean
+          description: Whether to build it for GPUs as well as for CPUs. Left out, CPUs only.
+      description: An environment to make, with its first version.
+    CreateEnvironmentVersion:
+      type: object
+      properties:
+        base:
+          allOf:
+            - $ref: '#/components/schemas/EnvironmentBase'
+          description: What it is based on. Left out, the newest version of the environment the newest version is based on.
+        requirements:
+          type: array
+          items:
+            type: string
+          nullable: true
+          description: What it adds, one requirement each, as pip reads them. Left out or null, what the newest version adds; empty, nothing.
+        gpu:
+          type: boolean
+          description: Whether to build it for GPUs as well as for CPUs. Left out, as the newest version is.
+        python:
+          type: string
+          description: "For a version of Default only: the Python it brings, as uv names it (`3.12`). Left out, the newest version's."
+      description: A new version of an environment. What is left out is what its newest version has, except the base, which moves to the newest version of the same environment.
     CreateProject:
       type: object
       required:
@@ -1277,6 +1596,186 @@ components:
         description:
           type: string
       description: A project to make.
+    Environment:
+      type: object
+      required:
+        - latest
+      properties:
+        builtinKey:
+          type: string
+          description: 'The key of an environment that comes with Texera: `default`, `plotting`, `scikit-learn`, `hugging-face`, `reddit`. Absent for one a user made. Every signed-in user may read a built-in environment, and only an administrator adds a version to it.'
+        latest:
+          allOf:
+            - $ref: '#/components/schemas/EnvironmentVersion'
+          description: Its newest version.
+      allOf:
+        - $ref: '#/components/schemas/Resource'
+      description: 'A Python environment: a resource with its newest version.'
+    EnvironmentBase:
+      type: object
+      required:
+        - rid
+      properties:
+        rid:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The rid of the environment it is based on, which the caller must be able to read.
+        vno:
+          allOf:
+            - $ref: '#/components/schemas/Vno'
+          description: The number of that environment's version. Left out, its newest.
+      description: The version a new environment or version is based on.
+    EnvironmentBuild:
+      type: object
+      required:
+        - bid
+        - status
+        - hardware
+        - arch
+        - current
+        - createdAt
+      properties:
+        bid:
+          type: integer
+          format: int32
+          description: The id of the build.
+        status:
+          $ref: '#/components/schemas/EnvironmentBuildStatus'
+        hardware:
+          $ref: '#/components/schemas/EnvironmentHardware'
+        arch:
+          type: string
+          description: 'The processor it is built for: `x86_64` or `aarch64`.'
+        current:
+          type: boolean
+          description: Whether it is built for the Python runtime this Texera runs. A build for an earlier one is kept for the executions that ran in it.
+        error:
+          type: string
+          description: Why it failed, in the builder's words, for a build that failed.
+        pythonFull:
+          type: string
+          description: 'The exact Python it runs, for a build that is ready: `3.12.11`.'
+        packages:
+          type: array
+          items:
+            type: string
+          description: 'Every package it runs with, exactly, those of the versions under it included, for a build that is ready: `nltk==3.9.1`.'
+        archiveBytes:
+          type: integer
+          format: int64
+          description: The size of its archive, in bytes, for a build that is ready.
+        createdAt:
+          type: string
+          format: date-time
+          description: When it was asked for.
+        finishedAt:
+          type: string
+          format: date-time
+          description: When it was ready or failed.
+      description: 'A version built for one Python runtime, hardware and processor: what a computing unit fetches, once for each machine, and runs read-only.'
+    EnvironmentBuildStatus:
+      type: string
+      enum:
+        - PENDING
+        - BUILDING
+        - READY
+        - FAILED
+      description: How far a build has come.
+    EnvironmentHardware:
+      type: string
+      enum:
+        - CPU
+        - GPU
+      description: 'What a build runs on: CPUs only, or GPUs with CUDA.'
+    EnvironmentPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Environment'
+        nextCursor:
+          type: string
+          description: Where the next page starts, to send back as `cursor`. Absent on the last page.
+      description: One page of a list.
+    EnvironmentVersion:
+      type: object
+      required:
+        - rid
+        - vno
+        - creationTime
+        - python
+        - requirements
+        - gpu
+        - builds
+      properties:
+        rid:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The rid of the environment.
+        vno:
+          $ref: '#/components/schemas/Vno'
+        creationTime:
+          type: string
+          format: date-time
+          description: When the version was made.
+        createdBy:
+          allOf:
+            - $ref: '#/components/schemas/UserRef'
+          description: Who made the version, where that is recorded.
+        base:
+          allOf:
+            - $ref: '#/components/schemas/EnvironmentVersionRef'
+          description: The version this one is based on, whose packages come with it, and an operator that needs it runs in this one too. Absent for a version of Default, which is based on none.
+        python:
+          type: string
+          description: 'The Python it runs, as uv names it: the one a version of Default brings, which every version based on it runs.'
+        requirements:
+          type: array
+          items:
+            type: string
+          description: 'What the version adds, one requirement each, as pip reads them: `nltk==3.9.1`.'
+        gpu:
+          type: boolean
+          description: Whether it is built for GPUs as well as for CPUs.
+        builds:
+          type: array
+          items:
+            $ref: '#/components/schemas/EnvironmentBuild'
+          description: Its builds, for each Python runtime, hardware and processor it was built for, the current runtime's first.
+      description: 'A version of an environment: what it adds to the version it is based on. It never changes: a change is a new version.'
+    EnvironmentVersionPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EnvironmentVersion'
+      description: The versions of an environment, newest first.
+    EnvironmentVersionRef:
+      type: object
+      required:
+        - rid
+        - name
+        - vno
+      properties:
+        rid:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The rid of the environment.
+        name:
+          type: string
+          description: The name of the environment.
+        vno:
+          $ref: '#/components/schemas/Vno'
+        builtinKey:
+          type: string
+          description: 'The key of the environment, when it comes with Texera: `default`, `plotting`.'
+      description: 'An environment version by its environment and its number: enough to show it and to link to it.'
     Error:
       type: object
       required:
@@ -1855,7 +2354,7 @@ components:
           versioned: false
         - kind: environment
           plural: environments
-          versioned: false
+          versioned: true
         - kind: execution
           plural: executions
           versioned: false

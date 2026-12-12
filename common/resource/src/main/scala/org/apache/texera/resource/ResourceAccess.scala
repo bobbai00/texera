@@ -21,7 +21,7 @@ package org.apache.texera.resource
 
 import jakarta.ws.rs.{BadRequestException, NotFoundException}
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS, USER}
-import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum}
+import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.records.ResourceRecord
 import org.jooq.impl.DSL
 import org.jooq.{Condition, DSLContext, Field, SelectJoinStep, Table, Record => JooqRecord}
@@ -32,7 +32,8 @@ import scala.jdk.CollectionConverters._
   * The one rule for what a user may do with a resource, of any kind. A user's level on a
   * resource is the highest of:
   *
-  *  - OWN, when they are its owner;
+  *  - OWN, when they are its owner, or an administrator and it is the system account's
+  *    ([[SystemAccount]]), which they act for;
   *  - WRITE or READ, when its access list has a row for them;
   *  - READ, when it is public;
   *  - the level they have on the conversation the resource was made in, up to WRITE;
@@ -85,6 +86,25 @@ object ResourceAccess {
         .otherwise(DSL.inline(0))
     )
 
+  /** The rank an administrator has on what the system account owns: they act for it. */
+  private def systemRank(owner: Field[Integer], uid: Integer): Field[Integer] =
+    DSL
+      .when(
+        owner
+          .eq(DSL.inline(SystemAccount.Uid))
+          .and(
+            DSL.exists(
+              DSL
+                .selectOne()
+                .from(USER)
+                .where(USER.UID.eq(uid))
+                .and(USER.ROLE.eq(UserRoleEnum.ADMIN))
+            )
+          ),
+        DSL.inline(AccessLevel.Own.rank)
+      )
+      .otherwise(DSL.inline(0))
+
   /** The rank a resource gives everyone by being public. */
   private def publicRank(isPublic: Field[java.lang.Boolean]): Field[Integer] =
     DSL.when(isPublic.isTrue, DSL.inline(AccessLevel.Read.rank)).otherwise(DSL.inline(0))
@@ -102,7 +122,13 @@ object ResourceAccess {
     ctx
       .select(R.fields(): _*)
       .select(
-        DSL.greatest(rank(R.OWNER_UID, A.PRIVILEGE, uid), publicRank(R.IS_PUBLIC)).as(directRank),
+        DSL
+          .greatest(
+            rank(R.OWNER_UID, A.PRIVILEGE, uid),
+            publicRank(R.IS_PUBLIC),
+            systemRank(R.OWNER_UID, uid)
+          )
+          .as(directRank),
         capped(DSL.greatest(rank(C.OWNER_UID, CA.PRIVILEGE, uid), publicRank(C.IS_PUBLIC)))
           .as(conversationRank),
         // A project is never public, so only its owner and its access list count.
@@ -381,6 +407,8 @@ object ResourceAccess {
       .getOrElse(throw new NotFoundException(s"No resource $rid."))
     if (resource.getOwnerUid == grantee)
       throw new BadRequestException("The owner already has every access to it.")
+    if (SystemAccount.owns(resource.getOwnerUid) || SystemAccount.owns(grantee))
+      throw new BadRequestException(SystemAccount.NotShared)
     ctx
       .insertInto(RESOURCE_ACCESS)
       .set(RESOURCE_ACCESS.RID, rid)

@@ -29,6 +29,7 @@ import org.apache.texera.auth.{AuthFeatures, RequestLoggingFilter}
 import org.apache.texera.catalog.resource.{
   AccessResource,
   ConversationsResource,
+  EnvironmentsResource,
   ErrorMapper,
   ExternalResourcesResource,
   ProjectsResource,
@@ -39,6 +40,7 @@ import org.apache.texera.catalog.resource.{
 }
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.SqlServer
+import org.apache.texera.resource.Environments
 import org.apache.texera.service.resource.HealthCheckResource
 
 import java.nio.file.Path
@@ -48,8 +50,8 @@ class ResourceCatalogServiceConfiguration extends Configuration {}
 /**
   * The Resource Catalog Service: answers the unified resource API (the contract in `api/`) for
   * every kind of resource: lists and search, a resource's shared fields, its versions, its
-  * access list, its lineage, the access check, conversations with their messages, and external
-  * resources with their files. What is specific to another kind beyond that stays with the
+  * access list, its lineage, the access check, conversations with their messages, external
+  * resources with their files, and environments with their versions. What is specific to another kind beyond that stays with the
   * kind's own service.
   */
 class ResourceCatalogService
@@ -96,7 +98,16 @@ class ResourceCatalogService
     environment.jersey.register(classOf[ConversationsResource])
     environment.jersey.register(classOf[ExternalResourcesResource])
     environment.jersey.register(classOf[ProjectsResource])
+    environment.jersey.register(classOf[EnvironmentsResource])
     environment.jersey.register(classOf[LineagesResource])
+
+    // The environments that come with Texera, as this release lists them, and the builds of
+    // them this release runs.
+    val synced = Environments.syncBuiltins(SqlServer.getInstance().createDSLContext())
+    logger.info(
+      s"Built-in environments: made or given a version: ${synced.changed.mkString(", ")}; " +
+        s"left out: ${synced.skipped.mkString(", ")}."
+    )
 
     RequestLoggingFilter.register(environment.getApplicationContext)
   }

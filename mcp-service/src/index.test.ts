@@ -195,6 +195,8 @@ describe("a tool call", () => {
       privilege: "READ",
       url: "https://github.com/brainglobe/brainglobe-utils",
       path: "brainglobe_utils/brainmapper/analysis.py",
+      name: "nlp",
+      requirements: ["nltk==3.9.1"],
     };
 
     for (const tool of TOOLS) {

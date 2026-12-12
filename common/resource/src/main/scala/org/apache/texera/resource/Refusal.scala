@@ -21,6 +21,7 @@ package org.apache.texera.resource
 
 import jakarta.ws.rs.{
   BadRequestException,
+  ClientErrorException,
   ForbiddenException,
   NotFoundException,
   WebApplicationException
@@ -54,5 +55,10 @@ object Refusal {
   /** What was asked is not something a resource can be or have. */
   case class BadRequest(message: String) extends Refusal(400) {
     override def exception: WebApplicationException = new BadRequestException(message)
+  }
+
+  /** What was asked cannot be done while something else stands as it is, which the message names. */
+  case class Conflict(message: String) extends Refusal(409) {
+    override def exception: WebApplicationException = new ClientErrorException(message, 409)
   }
 }

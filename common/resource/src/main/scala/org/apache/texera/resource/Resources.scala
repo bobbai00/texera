@@ -187,6 +187,9 @@ object Resources {
   ): Option[Refusal] =
     projectFor(ctx, resource.getKind, uid, project) match {
       case Left(refusal) => Some(refusal)
+      // Whoever the project is shared with would write in it.
+      case Right(Some(_)) if SystemAccount.owns(resource.getOwnerUid) =>
+        Some(Refusal.BadRequest(SystemAccount.NotShared))
       case Right(in) =>
         ctx
           .update(RESOURCE)

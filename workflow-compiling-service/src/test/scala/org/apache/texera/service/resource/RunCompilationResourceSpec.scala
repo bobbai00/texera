@@ -59,10 +59,10 @@ import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.compiler.{CompileFor, PlanToRun}
-import org.apache.texera.dao.jooq.generated.Tables.{SITE_SETTINGS, VIRTUAL_ENVIRONMENTS}
+import org.apache.texera.dao.jooq.generated.Tables.SITE_SETTINGS
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.SiteSettings
-import org.jooq.JSONB
+import org.apache.texera.resource.Environments
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -131,13 +131,12 @@ class RunCompilationResourceSpec
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
     insertUsersAndPrivateDataset()
-    // The owner keeps a Python environment under the name `ml`; the other user keeps none.
-    getDSLContext
-      .insertInto(VIRTUAL_ENVIRONMENTS)
-      .set(VIRTUAL_ENVIRONMENTS.UID, owner.getUid)
-      .set(VIRTUAL_ENVIRONMENTS.NAME, "ml")
-      .set(VIRTUAL_ENVIRONMENTS.PACKAGES, JSONB.valueOf("""{"Tabulate": "==0.9.0"}"""))
-      .execute()
+    // The owner has a Python environment called `ml`, based on Default; the other user has none
+    // of that name, and the owner's is not shared with them.
+    Environments.syncBuiltins(getDSLContext)
+    Environments
+      .create(getDSLContext, owner.getUid, "ml", None, None, Seq("Tabulate==0.9.0"), gpu = false)
+      .fold(refusal => fail(refusal.message), identity)
     resources.before()
   }
 
@@ -382,7 +381,7 @@ class RunCompilationResourceSpec
     error.get("operatorId").asText() shouldBe "scan"
   }
 
-  it should "resolve the Python environment a UDF names to the caller's own, and refuse one the caller lacks as the UDF's error" in {
+  it should "resolve the Python environment a UDF names to one the caller may use, and refuse one they may not as the UDF's error" in {
     val (plan, _) = planOf(post("/compile/run", runBody(udfPlanIn(Some("ml")))))
 
     val udfOp = plan.plan.getOperator(PhysicalOpIdentity(OperatorIdentity("udf"), "main"))
@@ -391,7 +390,7 @@ class RunCompilationResourceSpec
       PythonEnvironmentRef.Resolved(PythonEnvironment("ml", Seq("tabulate==0.9.0")))
     udfOp.locationPreference shouldBe Some(PreferCoordinator)
 
-    // The other user keeps no environment of that name: each user's are their own.
+    // The other user may use no environment of that name: the owner's is not shared with them.
     val refusal = refusalOf(
       post("/compile/run", runBody(udfPlanIn(Some("ml"))), as = otherUser),
       400,
@@ -399,9 +398,10 @@ class RunCompilationResourceSpec
     )
     refusal.get("operatorErrors").fieldNames().asScala.toList shouldBe List("udf")
     refusal.get("operatorErrors").get("udf").get("message").asText() shouldBe
-      "org.apache.texera.common.compiler.PythonEnvironmentNotResolved: You have no Python " +
-        "environment named 'ml'. Each user keeps their own environments, so to run this " +
-        "workflow, create one with this name."
+      "org.apache.texera.common.compiler.PythonEnvironmentNotResolved: There is no Python " +
+        "environment named 'ml' that you can use: none of yours, none that comes with Texera " +
+        "and none shared with you has that name. To run this workflow, create one with this " +
+        "name, or ask its owner to share theirs."
   }
 
   it should "pin the dataset a UDF names for the caller, and refuse one the caller may not read" in {

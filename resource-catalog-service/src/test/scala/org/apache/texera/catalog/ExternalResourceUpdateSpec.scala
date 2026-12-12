@@ -68,7 +68,7 @@ class ExternalResourceUpdateSpec
           |DROP TYPE texera_db.external_provider_enum;
           |INSERT INTO texera_db."user" (name) VALUES ('update-56-spec');
           |INSERT INTO texera_db.resource (kind, name, owner_uid)
-          |  SELECT 'WORKFLOW', 'Neuron count', uid FROM texera_db."user";""".stripMargin
+          |  SELECT 'WORKFLOW', 'Neuron count', uid FROM texera_db."user" WHERE uid <> 0;""".stripMargin
       )
     }
   }

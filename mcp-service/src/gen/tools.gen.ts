@@ -63,6 +63,70 @@ export const TOOLS: Tool[] = [
     }
   },
   {
+    "name": "create_environment",
+    "description": "Make a Python environment for operators to run in: a name, the packages it adds as pip requirements (`nltk==3.9.1`), and what it is based on (Default unless said). Texera builds it; it can be used once its build is ready.",
+    "readOnly": false,
+    "destructive": false,
+    "idempotent": false,
+    "operationId": "createEnvironment",
+    "method": "POST",
+    "path": "/v1/environments",
+    "pathParams": [],
+    "queryParams": [],
+    "bodyParams": [
+      "name",
+      "description",
+      "base",
+      "requirements",
+      "gpu"
+    ],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Its name, which no other environment of the caller's has."
+        },
+        "description": {
+          "type": "string"
+        },
+        "base": {
+          "type": "object",
+          "description": "What it is based on. Left out, the newest version of Default.",
+          "properties": {
+            "rid": {
+              "type": "integer",
+              "description": "The rid of the environment it is based on, which the caller must be able to read."
+            },
+            "vno": {
+              "type": "integer",
+              "description": "The number of that environment's version. Left out, its newest."
+            }
+          },
+          "required": [
+            "rid"
+          ]
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What it adds, one requirement each, as pip reads them: `nltk==3.9.1`. At most 200."
+        },
+        "gpu": {
+          "type": "boolean",
+          "description": "Whether to build it for GPUs as well as for CPUs. Left out, CPUs only."
+        }
+      },
+      "required": [
+        "name",
+        "requirements"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "find_user",
     "description": "Find a user by their exact email address, to share a resource with them.",
     "readOnly": true,
@@ -110,6 +174,38 @@ export const TOOLS: Tool[] = [
       },
       "required": [
         "rid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_environment_version",
+    "description": "Read one version of a Python environment: what it is based on, its Python, the packages it adds, and its builds, with every package each build runs with or why it failed.",
+    "readOnly": true,
+    "operationId": "getEnvironmentVersion",
+    "method": "GET",
+    "path": "/v1/environments/{rid}/versions/{vno}",
+    "pathParams": [
+      "rid",
+      "vno"
+    ],
+    "queryParams": [],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rid": {
+          "type": "integer",
+          "description": "The rid of the resource."
+        },
+        "vno": {
+          "type": "integer",
+          "description": "The number of the version."
+        }
+      },
+      "required": [
+        "rid",
+        "vno"
       ],
       "additionalProperties": false
     }
@@ -181,6 +277,55 @@ export const TOOLS: Tool[] = [
         "kind",
         "rid"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_environments",
+    "description": "List the Python environments the caller can use: the built-in ones (Default, Plotting, Scikit-learn, Hugging Face, Reddit), their own, and the ones shared with them, each with its newest version: the Python, what it adds and whether its build is ready.",
+    "readOnly": true,
+    "operationId": "listEnvironments",
+    "method": "GET",
+    "path": "/v1/environments",
+    "pathParams": [],
+    "queryParams": [
+      "q",
+      "shared",
+      "createdIn",
+      "project",
+      "limit",
+      "cursor"
+    ],
+    "bodyParams": [],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "description": "Words to look for in the names and the descriptions."
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "True for only what others shared with the caller: what the caller may read and does not own."
+        },
+        "createdIn": {
+          "type": "integer",
+          "description": "Only what one conversation made: the rid of that conversation."
+        },
+        "project": {
+          "type": "integer",
+          "description": "Only what is in one project: the rid of that project."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "The most items to answer with."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Where the page starts: the `nextCursor` of the page before it. Left out for the first page."
+        }
+      },
+      "required": [],
       "additionalProperties": false
     }
   },

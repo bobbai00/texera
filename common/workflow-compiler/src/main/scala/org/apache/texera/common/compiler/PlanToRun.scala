@@ -57,7 +57,7 @@ object PlanToRun {
       locator = LakeFSInputFileLocator,
       lister = LakeFSDatasetVersionLister.forUser(uid),
       repositories = FileResolver.repositoryVersionResolverForUser(uid),
-      environments = new UserEnvironmentResolver(uid)
+      environments = new CatalogEnvironmentResolver(uid)
     )
 
   /**

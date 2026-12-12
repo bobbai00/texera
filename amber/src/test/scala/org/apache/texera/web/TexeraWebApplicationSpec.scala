@@ -42,7 +42,6 @@ import org.apache.texera.web.resource.dashboard.admin.execution.AdminExecutionRe
 import org.apache.texera.web.resource.dashboard.admin.user.AdminUserResource
 import org.apache.texera.web.resource.dashboard.hub.HubResource
 import org.apache.texera.web.resource.dashboard.user.UserResource
-import org.apache.texera.web.resource.dashboard.user.environment.EnvironmentResource
 import org.apache.texera.web.resource.dashboard.user.quota.UserQuotaResource
 import org.apache.texera.web.resource.dashboard.user.warehouse.WarehouseResource
 import org.apache.texera.web.model.http.request.execution.{
@@ -383,7 +382,6 @@ class TexeraWebApplicationSpec extends AnyFlatSpec with Matchers {
       classOf[AIAssistantResource],
       classOf[HuggingFaceModelResource],
       classOf[WarehouseResource],
-      classOf[EnvironmentResource],
       classOf[ExecutionResource]
     )
   }

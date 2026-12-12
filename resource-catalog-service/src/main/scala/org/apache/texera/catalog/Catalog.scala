@@ -59,7 +59,8 @@ object Catalog {
       createdIn: Option[Integer] = None,
       project: Option[Integer] = None,
       limit: Int = DefaultPage,
-      offset: Int = 0
+      offset: Int = 0,
+      withPublic: Boolean = false
   ): Seq[(ResourceRecord, Standing)] = {
     val r = ResourceAccess.R
     val matching: Seq[Condition] = Seq(
@@ -79,6 +80,7 @@ object Catalog {
       ctx,
       uid,
       where = matching.foldLeft(DSL.noCondition())(_.and(_)),
+      withPublic = withPublic,
       limit = pageSize(limit),
       offset = math.max(offset, 0)
     )

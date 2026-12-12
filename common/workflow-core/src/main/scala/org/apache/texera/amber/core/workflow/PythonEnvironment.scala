@@ -19,6 +19,8 @@
 
 package org.apache.texera.amber.core.workflow
 
+import org.apache.texera.common.python.PythonRequirements
+
 /**
   * A Python environment as a plan made to run carries it: the packages a computing unit installs,
   * beside the engine's own, for the workers of the operators that run in it.

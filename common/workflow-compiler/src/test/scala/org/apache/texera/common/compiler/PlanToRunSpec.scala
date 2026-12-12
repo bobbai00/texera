@@ -127,8 +127,8 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
   }
 
   it should "bind a plan to the Python environments its user keeps at the Dashboard" in {
-    // That it is the plan's user whose environments are found is `UserEnvironmentResolverSpec`'s.
-    PlanToRun.bindingsFor(7).environments shouldBe a[UserEnvironmentResolver]
+    // That it is the plan's user whose environments are found is `CatalogEnvironmentResolverSpec`'s.
+    PlanToRun.bindingsFor(7).environments shouldBe a[CatalogEnvironmentResolver]
   }
 
   it should "throw, as it is, a read of the site's settings the database does not answer" in {

@@ -24,6 +24,7 @@ import jakarta.ws.rs.WebApplicationException
 import jakarta.ws.rs.core.{MediaType, Response}
 import jakarta.ws.rs.ext.{ExceptionMapper, Provider}
 import org.glassfish.jersey.server.ParamException
+import org.jooq.exception.DataAccessException
 
 /**
   * Answers a refused or failed request in the contract's error shape, `{code, message}`: the
@@ -56,6 +57,9 @@ class ErrorMapper extends ExceptionMapper[Throwable] with LazyLogging {
           ErrorMapper.codeOf(status),
           Option(refused.getMessage).getOrElse(ErrorMapper.codeOf(status))
         )
+      // Two requests that made the same thing at once: the second clashes with the first.
+      case clash: DataAccessException if clash.sqlState == "23505" =>
+        answer(409, ErrorMapper.codeOf(409), "That is already there: it was made just now.")
       case other =>
         logger.error("The request failed.", other)
         answer(500, ErrorMapper.codeOf(500), "The request could not be answered.")

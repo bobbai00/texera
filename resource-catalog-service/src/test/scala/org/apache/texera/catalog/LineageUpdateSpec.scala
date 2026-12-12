@@ -57,7 +57,7 @@ class LineageUpdateSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll
           |DROP INDEX texera_db.idx_workflow_executions_vid;
           |INSERT INTO texera_db."user" (name) VALUES ('update-57-spec');
           |INSERT INTO texera_db.resource (kind, name, owner_uid)
-          |  SELECT 'WORKFLOW', 'Penguin counts', uid FROM texera_db."user";""".stripMargin
+          |  SELECT 'WORKFLOW', 'Penguin counts', uid FROM texera_db."user" WHERE uid <> 0;""".stripMargin
       )
     }
   }

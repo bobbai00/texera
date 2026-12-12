@@ -21,6 +21,7 @@ package org.apache.texera.catalog
 
 import org.apache.texera.dao.jooq.generated.Tables.{
   DATASET_VERSION,
+  ENVIRONMENT_VERSION,
   MODEL_VERSION,
   WORKFLOW_VERSION
 }
@@ -32,7 +33,7 @@ import java.sql.Timestamp
 import scala.jdk.CollectionConverters._
 
 /**
-  * The versions of the kinds that have them: a workflow, a dataset, a model. A version is
+  * The versions of the kinds that have them: a workflow, a dataset, a model, an environment. A version is
   * identified by its resource and its number within it, `vno`, numbered from 1 in the order the
   * versions were made. What a version holds is its kind's own service's to answer.
   */
@@ -71,6 +72,13 @@ object Versions {
       MODEL_VERSION.VNO,
       MODEL_VERSION.CREATION_TIME,
       MODEL_VERSION.NAME
+    ),
+    ResourceKindEnum.ENVIRONMENT -> VersionTable(
+      ENVIRONMENT_VERSION,
+      ENVIRONMENT_VERSION.ENVID,
+      ENVIRONMENT_VERSION.VNO,
+      ENVIRONMENT_VERSION.CREATION_TIME,
+      DSL.castNull(SQLDataType.VARCHAR)
     )
   )
 

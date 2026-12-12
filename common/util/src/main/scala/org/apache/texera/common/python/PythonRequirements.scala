@@ -16,40 +16,34 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-
-package org.apache.texera.amber.core.workflow
-
-import com.fasterxml.jackson.core.`type`.TypeReference
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.google.common.hash.Hashing
+package org.apache.texera.common.python
 
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Locale
-import scala.jdk.CollectionConverters.MapHasAsScala
 import scala.util.matching.Regex
-import scala.util.{Failure, Success, Try}
 
 /**
-  * What a Python environment may hold: its name, and the packages pip installs into it.
+  * What an environment may ask pip for: one requirement per line, each a package name with an
+  * optional version bound.
   *
-  * A user names an environment and lists its packages, each a package name with an optional
-  * version bound. `validateName` and `canonicalLines` check what a user writes; `validateLine`
-  * checks a line that arrives from elsewhere, before pip reads it. Only a package name and a plain
-  * version bound get through, so nothing a user writes reaches pip as an option (`-r`,
-  * `--index-url`), a URL or a path (`pkg @ https://…`), an environment marker (`;`), a list of
-  * bounds (`,`) or an extra (`pkg[extra]`).
+  * `canonicalLines` checks what a user writes; `validateLine` checks a line that arrives from
+  * elsewhere, before pip reads it. Only a package name and a plain version bound get through, so
+  * nothing a user writes reaches pip as an option (`-r`, `--index-url`), a URL or a path
+  * (`pkg @ https://…`), an environment marker (`;`), a list of bounds (`,`) or an extra
+  * (`pkg[extra]`).
   *
-  * The canonical form of a package list is one `<normalized name><spec>` line per distinct
-  * requirement, sorted; a package listed under two spellings with different bounds gives one line
-  * per bound. Its digest names the list: two lists that ask for the same packages, in any order or
-  * spelling of their names, have one digest.
+  * The canonical form of a list is one `<normalized name><spec>` line per distinct requirement,
+  * sorted; a package listed under two spellings with different bounds gives one line per bound.
+  * Its digest names the list: two lists that ask for the same packages, in any order or spelling
+  * of their names, have one digest.
   */
 object PythonRequirements {
 
-  private val MaxPackages = 200
+  /** The most requirements one list may hold. */
+  val MaxRequirements = 200
 
   private val MaxPackageNameLength = 128
-  private val EnvironmentName: Regex = "[A-Za-z0-9][A-Za-z0-9._-]{0,127}".r
   private val PackageName: Regex = "[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?".r
   private val Version: Regex = "[A-Za-z0-9][A-Za-z0-9.+!*_-]{0,63}".r
   private val Operators = Seq("==", ">=", "<=")
@@ -58,45 +52,33 @@ object PythonRequirements {
   /** What is wrong with one part of a requirement: the part, as a message names it, and why. */
   private final case class Problem(part: String, reason: String)
 
-  /**
-    * `name` if it can name an environment: a letter or digit, then up to 127 letters, digits,
-    * '.', '_' or '-'.
-    *
-    * So a name is never '.' or '..', and never starts like an option: it is safe to write into a
-    * path or a command line. The name is checked as given; a caller that accepts surrounding
-    * spaces trims them first.
-    */
-  def validateName(name: String): Either[String, String] =
-    if (name == null || name.isEmpty) Left("An environment needs a name.")
-    else if (EnvironmentName.matches(name)) Right(name)
-    else
-      Left(
-        s"Environment name ${shown(name)} is not valid: use 1 to 128 letters, digits, '.', '_' " +
-          "or '-', starting with a letter or digit."
-      )
-
   /** The PEP 503 form of a package name: lowercase, each run of '-', '_' and '.' one '-'. */
-  private def normalizePackageName(name: String): String =
+  def normalizePackageName(name: String): String =
     NameSeparators.replaceAllIn(name, "-").toLowerCase(Locale.ROOT)
 
   /**
-    * The canonical lines of an environment's packages, or why pip may not read them.
+    * The canonical lines of a list of requirements, as a user writes them, or why pip may not
+    * read them.
     *
-    * @param packages each package name mapped to its version spec: empty for any version, or
-    *                 `==V`, `>=V` or `<=V`. A null map lists no packages; a null spec is empty.
-    * @return the canonical lines; or what is wrong with the first package, by name, that breaks
-    *         the grammar
+    * @param lines one requirement each: a package name, then nothing or `==V`, `>=V` or `<=V`
+    *              (`Pillow>=10`). Spaces around a line are left out, and a line that is empty
+    *              after that is no requirement. A null list holds none.
+    * @return the canonical lines; or what is wrong with the first line, in the order given, that
+    *         breaks the grammar
     */
-  def canonicalLines(packages: Map[String, String]): Either[String, Seq[String]] = {
-    val entries = Option(packages).getOrElse(Map.empty[String, String]).toSeq
-    if (entries.size > MaxPackages)
-      Left(s"An environment lists at most $MaxPackages packages; this one lists ${entries.size}.")
+  def canonicalLines(lines: Seq[String]): Either[String, Seq[String]] = {
+    val written = Option(lines).getOrElse(Seq.empty).map(line => Option(line).getOrElse("").trim)
+    val requirements = written.filter(_.nonEmpty)
+    if (requirements.size > MaxRequirements)
+      Left(
+        s"An environment adds at most $MaxRequirements packages; this one adds ${requirements.size}."
+      )
     else
-      entries
-        .sortBy { case (name, _) => Option(name).getOrElse("") }
+      requirements
         .foldLeft[Either[Problem, Vector[String]]](Right(Vector.empty)) {
-          case (Right(lines), (name, spec)) =>
-            requirementLine(name, Option(spec).getOrElse("")).map(lines :+ _)
+          case (Right(found), line) =>
+            val (name, spec) = split(line)
+            requirementLine(name, spec).map(found :+ _)
           case (problem, _) => problem
         }
         .map(_.distinct.sorted)
@@ -104,25 +86,13 @@ object PythonRequirements {
         .map(problem => s"${problem.part} is not valid: ${problem.reason}.")
   }
 
-  /**
-    * The packages an environment's row holds in `stored`, the JSON its `packages` column keeps:
-    * each name mapped to its version spec, none for a row with no value. A failure for a value
-    * that is not a JSON object of strings, as a row written by hand may hold.
-    */
-  def storedPackages(stored: String): Try[Map[String, String]] =
-    Option(stored).fold[Try[Map[String, String]]](Success(Map.empty)) { json =>
-      Try(storedPackagesReader.readValue[java.util.Map[String, String]](json)).flatMap { packages =>
-        if (packages == null) Failure(new IllegalArgumentException("The packages are null."))
-        else Success(packages.asScala.toMap)
-      }
-    }
-
-  private val storedPackagesReader =
-    new ObjectMapper().readerFor(new TypeReference[java.util.Map[String, String]] {})
-
-  /** The lowercase hex SHA-256 of `lines` joined by '\n': the name of a canonical package list. */
+  /** The lowercase hex SHA-256 of `lines` joined by '\n': the name of a canonical list. */
   def digest(lines: Seq[String]): String =
-    Hashing.sha256().hashString(lines.mkString("\n"), StandardCharsets.UTF_8).toString
+    MessageDigest
+      .getInstance("SHA-256")
+      .digest(lines.mkString("\n").getBytes(StandardCharsets.UTF_8))
+      .map(byte => f"${byte & 0xff}%02x")
+      .mkString
 
   /**
     * `line` if it is a canonical requirement line, as `canonicalLines` writes them: a normalized
@@ -131,8 +101,7 @@ object PythonRequirements {
   def validateLine(line: String): Either[String, String] =
     if (line == null || line.isEmpty) Left("A requirement line is empty.")
     else {
-      val specStart = line.indexWhere(c => c == '=' || c == '>' || c == '<')
-      val (name, spec) = if (specStart < 0) (line, "") else line.splitAt(specStart)
+      val (name, spec) = split(line)
       requirementLine(name, spec) match {
         case Left(problem) =>
           Left(s"Requirement line ${shown(line)} is not valid: ${problem.reason}.")
@@ -143,6 +112,15 @@ object PythonRequirements {
         case Right(_) => Right(line)
       }
     }
+
+  /** The package name a canonical line asks for: the line up to its version bound. */
+  def packageOf(line: String): String = split(line)._1
+
+  /** A line's package name and its version bound, which starts at the first comparison sign. */
+  private def split(line: String): (String, String) = {
+    val specStart = line.indexWhere(c => "=<>~!".indexOf(c.toInt) >= 0)
+    if (specStart < 0) (line, "") else line.splitAt(specStart)
+  }
 
   private def requirementLine(name: String, spec: String): Either[Problem, String] =
     for {
