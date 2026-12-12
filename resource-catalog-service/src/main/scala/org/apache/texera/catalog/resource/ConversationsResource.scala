@@ -42,7 +42,7 @@ import org.apache.texera.catalog.{Catalog, Conversations}
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
 import org.apache.texera.dao.jooq.generated.tables.records.MessageRecord
-import org.apache.texera.resource.{AccessLevel, ResourceAccess, Resources}
+import org.apache.texera.resource.{AccessLevel, Resources}
 import org.jooq.{DSLContext, JSON}
 
 import scala.jdk.CollectionConverters._

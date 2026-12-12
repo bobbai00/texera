@@ -37,7 +37,7 @@ import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.{
   dashboardWorkflows
 }
 import org.jooq.impl.DSL
-import org.jooq.{DSLContext, Field, Record, Table}
+import org.jooq.{DSLContext, Field, Table}
 
 import java.util.regex.Pattern
 import javax.annotation.security.RolesAllowed
