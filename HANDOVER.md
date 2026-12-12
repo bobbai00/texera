@@ -1008,8 +1008,8 @@ placeholders to make it look more interesting".
             3. The chat agent's using-models skill writes that same UDF, and the agent could not pick an
                environment: it was not offered the catalog's environment tools. It has `list_environments`,
                `get_environment_version` and `create_environment` now; using-models gives the UDF Scikit-learn,
-               and python-udf says what Default holds and how to pick or make an environment. Not run: the
-               end-to-end tests that ask the model, which would show the agent picking it.
+               and python-udf says what Default holds and how to pick or make an environment. 5 below has what
+               the agent picked.
             4. `workflow/demo-workflows.spec.ts`, above: nothing executed the demos' workflows without the model.
             5. Postgres ran out of connections on both after one run of the tests, and refused any new one (only
                psql's, so far): each service keeps the connections of its pool, and OpenFGA's 30, lakeFS's 25,
@@ -1018,6 +1018,19 @@ placeholders to make it look more interesting".
                stack went up to 102 connections in the same tests, with none refused; kind, upgraded with it,
                passed them again, the demos' workflows among them.
             6. A unit logs how long each fetch of a build took.
+            7. The Compose stacks' notebook migration service was the published image, which reads who may open a
+               workflow from `workflow_user_access`, a table this database does not have: fetching a workflow's
+               notebook answered 500, and `ai/notebook-to-workflow.spec.ts` failed. `build-images.sh` builds it from
+               this checkout now, as a thin layer like the other Scala services. The Helm chart leaves the tool off.
+         5. The end-to-end tests that ask the model, on the Docker stack with the three demos loaded: the 5 of `ai/`
+            and `project/` passed, the notebook's once it had 7 above. The diabetes demo passed (2 tests, 2.3
+            minutes), and so did the brain-imaging demo, in 1.2 and then 1.3 minutes: the agent's two-input UDF that
+            applies Neuron-finder names Scikit-learn, which that test now checks, its execution completed, and the
+            answer named CA3. The agent made no environment, as Default or a built-in held what its code imported,
+            and no unit logged `ModuleNotFoundError`. `external-resource-demo` skipped itself: it needs a dataset
+            Brain-regions, which `prepare.py` has not made since the demo became the simpler one, and external
+            resources are off (item 4 of "Manual And Auto Mode, Panel Edges And Whose Each Resource Is"). Not run on
+            kind, which has no model key.
 5. Next, in order:
    1. Executions record each Python operator's version and build (`execution_environment`), and their history shows
       them.
@@ -1041,7 +1054,8 @@ placeholders to make it look more interesting".
    the object store and DNS. On kind a builder reaches the Kubernetes API, which listens on the node's own network,
    where policies do not apply; without a token, only `/version` answers. On kind and AWS every service signs in to
    Postgres as its superuser. `amber/LICENSE-binary-python` still lists the packages the images bundled before
-   builds brought them.
+   builds brought them. The `repositories` skill, off with external resources, still says to copy a repository's
+   code in rather than import its package, which an environment could now hold.
 
 ## Kubernetes And AWS
 
