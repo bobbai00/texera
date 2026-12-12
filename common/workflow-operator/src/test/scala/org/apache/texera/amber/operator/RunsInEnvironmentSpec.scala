@@ -33,6 +33,8 @@ import org.apache.texera.amber.operator.sklearn.SklearnLogisticRegressionOpDesc
 import org.apache.texera.amber.operator.source.apis.reddit.RedditSearchSourceOpDesc
 import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
 import org.apache.texera.amber.operator.visualization.barChart.BarChartOpDesc
+import org.apache.texera.amber.operator.visualization.networkGraph.NetworkGraphOpDesc
+import org.apache.texera.amber.operator.visualization.ternaryContour.TernaryContourOpDesc
 import org.apache.texera.amber.operator.visualization.wordCloud.WordCloudOpDesc
 import org.apache.texera.common.python.BuiltinEnvironments
 import org.scalatest.flatspec.AnyFlatSpec
@@ -75,6 +77,15 @@ class RunsInEnvironmentSpec extends AnyFlatSpec with Matchers {
         }
       case _ =>
     }
+  }
+
+  it should "find in the environment it needs what plotly does not bring" in {
+    // The network graph imports networkx, and plotly draws a ternary contour only where
+    // scikit-image is: neither comes with plotly, so a Plotting without them draws neither.
+    needs(classOf[NetworkGraphOpDesc]) shouldBe Some(BuiltinEnvironments.Plotting)
+    needs(classOf[TernaryContourOpDesc]) shouldBe Some(BuiltinEnvironments.Plotting)
+    val plotting = BuiltinEnvironments.get(BuiltinEnvironments.Plotting).get.requirements
+    plotting.map(_.takeWhile(_ != '=')) should contain allOf ("networkx", "scikit-image")
   }
 
   it should "ask for the environment it needs, and for the one its user picked" in {

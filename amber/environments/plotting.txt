@@ -16,7 +16,8 @@
 # under the License.
 
 # Plotting: what the visualization operators import (plotly, and wordcloud with pillow for the
-# word cloud), and scipy for the contour plot.
+# word cloud), scipy for the contour plot and the dendrogram, networkx for the network graph, and
+# scikit-image, without which plotly has no ternary contour (create_ternary_contour).
 #
 # name: Plotting
 # description: Charts and images: what the visualization operators run in.
@@ -26,3 +27,5 @@ plotly==5.24.1
 wordcloud==1.9.6
 pillow==12.3.0
 scipy==1.15.3
+networkx==3.7
+scikit-image==0.25.2
