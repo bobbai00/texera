@@ -71,6 +71,12 @@ postgresql:
   auth:
     postgresPassword: root_password  # for executing init script with superuser
   primary:
+    # Room for every pool at its fullest, which each keeps once it has it: Texera's services up to 10
+    # each (common/dao SqlServer), OpenFGA 30, lakeFS 25, Lakekeeper 15 and LiteLLM's, about 170 in
+    # all. Postgres's default of 100 was used up by one run of the end-to-end tests on kind. The
+    # image is pgroonga's, not Bitnami's, so the chart's configuration files do not reach it: the
+    # setting is a flag of the server its entrypoint starts.
+    args: ["postgres", "-c", "max_connections=250"]
     containerSecurityContext:
       # Disabled because groonga/pgroonga needs to write a lock/socket file to /var/run/postgresql
       readOnlyRootFilesystem: false

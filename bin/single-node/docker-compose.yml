@@ -110,6 +110,11 @@ services:
       interval: 10s
       retries: 5
       start_period: 5s
+    # Room for every pool at its fullest, which each keeps once it has it: Texera's services up to 10
+    # each (common/dao SqlServer), OpenFGA 30, lakeFS 25 and Lakekeeper 15, about 160 in all.
+    # Postgres's default of 100 was used up by one run of the end-to-end tests, and the next
+    # connection any of them asked for was refused.
+    command: ["postgres", "-c", "max_connections=250"]
     volumes:
       - postgres_data:/var/lib/postgresql/data
       # mount the sql files for initializing the postgres
