@@ -94,3 +94,12 @@ class ProcessTableOperator(UDFTableOperator):
 - One UDF does one task. Split work that has several steps into several operators, so that each result can be looked at.
 - The columns the code adds are declared in the operator's properties, each with its name and type, as the schema of the operator type says. Whether the input's columns are kept is a property too.
 - When the code fails, the execution's error has the Python traceback. Read its last lines, then change the code with `edit_workflow`.
+
+## The packages the code can import
+
+The code executes in the Python environment that the operator's `environment` property names by its id. Without one, it executes in Default, which holds pandas, numpy, pyarrow and the other packages Texera's own Python needs, and nothing more: code that imports any other package fails there with `ModuleNotFoundError`.
+
+`list_environments` gives the environments the person may use, each with what its newest version adds to the one it is based on and whether its build is ready. Every environment holds what the one under it holds, Default's packages included. Those that come with Texera are Plotting (plotly, wordcloud, pillow, scipy, networkx, scikit-image), Scikit-learn (scikit-learn, with joblib and scipy), Hugging Face (torch, transformers, scipy) and Reddit (praw); the others are the person's own and those shared with them.
+
+1. Set `environment` to the id of one that holds every package the code imports and whose build is ready, in the same batch as the code.
+2. When none holds them, make one with `create_environment`: the packages it adds, pinned like `nltk==3.9.1`, based on the environment that holds the most of what the code needs. Tell the person you made it. Its build takes from seconds to minutes: ask `get_environment_version` until it says the build is ready, or failed and why, before you set it.

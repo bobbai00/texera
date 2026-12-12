@@ -48,8 +48,9 @@ Names in Texera have letters, digits, `-` and `_` only, so "Pima diabetes cohort
 ## Set it up
 
 The data comes from the sources' own sites, and the models are fitted with scikit-learn. A saved model loads only
-under the versions that saved it, so the three packages are pinned to what a computing unit runs
-(`amber/requirements.txt` and `amber/operator-requirements.txt`).
+under the versions that saved it, so the three packages are pinned to what the Scikit-learn environment that comes
+with Texera holds (`amber/requirements.txt`, Default's, and `amber/environments/scikit-learn.txt`). A workflow that
+applies one of them executes its Python there: its UDF's environment is Scikit-learn.
 
 ```bash
 uv venv ~/texera-diabetes-prep

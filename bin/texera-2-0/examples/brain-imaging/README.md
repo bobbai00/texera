@@ -71,8 +71,9 @@ shows the workflow recovers what was put in, not that an experiment was repeated
 ## Set it up
 
 The model is fitted with scikit-learn. A saved model loads only under the versions that saved it, so the packages are
-pinned to what a computing unit runs (`amber/requirements.txt` and `amber/operator-requirements.txt`). The environment
-of the diabetes demo serves, if it is there.
+pinned to what the Scikit-learn environment that comes with Texera holds (`amber/requirements.txt`, Default's, and
+`amber/environments/scikit-learn.txt`), where Neuron-finder's workflow executes its Python: `load.py` gives its UDF
+that environment. To prepare it, the virtual environment of the diabetes demo serves, if it is there.
 
 ```bash
 uv venv ~/texera-brain-prep

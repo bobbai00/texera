@@ -22,7 +22,10 @@
 `mcp-service` is a standalone Bun service that gives agents the Texera API as tools, over the Model Context
 Protocol's streamable HTTP transport. Its tools are the operations that the contract in [`api/`](../api) marks with
 `x-mcp`: `search_resources`, `get_resource`, `list_versions`, `list_access`, `share_resource`, `unshare_resource`,
-`find_user` and `get_conversation_resources` today. It is laid out as [`bio-mcp-service/`](../bio-mcp-service) is.
+`find_user`, `get_conversation_resources`, the external resources' `add_external_resource`,
+`list_external_resource_files` and `read_external_resource_file`, and the Python environments' `list_environments`,
+`get_environment_version` and `create_environment` today. It is laid out as [`bio-mcp-service/`](../bio-mcp-service)
+is.
 
 ## How A Call Is Made
 

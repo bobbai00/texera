@@ -227,10 +227,13 @@ describe("the Texera MCP Server, as an agent connects to it", () => {
   /** What the server lists: every tool its contract marks as one. */
   const listed = [
     "add_external_resource",
+    "create_environment",
     "find_user",
     "get_conversation_resources",
+    "get_environment_version",
     "get_resource",
     "list_access",
+    "list_environments",
     "list_external_resource_files",
     "list_versions",
     "read_external_resource_file",
@@ -248,7 +251,7 @@ describe("the Texera MCP Server, as an agent connects to it", () => {
     for (const each of stubs.splice(0)) each.stop();
   });
 
-  test("offers its nine tools, and neither search_resources nor get_resource, which the agent's own tools cover", async () => {
+  test("offers its twelve tools, and neither search_resources nor get_resource, which the agent's own tools cover", async () => {
     const texera = stub(listed.map(name => stubTool(name)));
 
     const outside = await loadOutsideTools({
@@ -268,6 +271,9 @@ describe("the Texera MCP Server, as an agent connects to it", () => {
       "add_external_resource",
       "list_external_resource_files",
       "read_external_resource_file",
+      "list_environments",
+      "get_environment_version",
+      "create_environment",
     ]);
     expect(outside.tools.find_user.description).toBe("What find_user does.");
     await outside.close();
@@ -275,7 +281,7 @@ describe("the Texera MCP Server, as an agent connects to it", () => {
 
   test("is told by the server which of its tools change nothing: those are the agent's lookups", async () => {
     // As the server lists them: each with whether it only reads, from the API's contract.
-    const reading = new Set(listed.filter(name => !/^(add|share|unshare)_/.test(name)));
+    const reading = new Set(listed.filter(name => !/^(add|create|share|unshare)_/.test(name)));
     const texera = stub(listed.map(name => stubTool(name, undefined, reading.has(name))));
 
     const outside = await loadOutsideTools({
@@ -285,7 +291,9 @@ describe("the Texera MCP Server, as an agent connects to it", () => {
     expect([...outside.lookups].sort()).toEqual([
       "find_user",
       "get_conversation_resources",
+      "get_environment_version",
       "list_access",
+      "list_environments",
       "list_external_resource_files",
       "list_versions",
       "read_external_resource_file",

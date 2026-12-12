@@ -163,6 +163,16 @@ describe("the skills that ship with the service", () => {
     expect(of("texera-workflows")).toContain("### Operator `<operator_id>` (<operator_type>)");
   });
 
+  test("say where Python executes: in Default, unless the operator's environment names one that has what it imports", () => {
+    const of = (name: string) => skills.find(skill => skill.name === name)!.instructions;
+    expect(of("python-udf")).toContain("Without one, it executes in Default");
+    expect(of("python-udf")).toContain("`list_environments` gives the environments the person may use");
+    expect(of("python-udf")).toContain("make one with `create_environment`");
+    expect(of("python-udf")).toContain("ask `get_environment_version` until it says the build is ready");
+    // A model saved with joblib is applied where joblib is.
+    expect(of("using-models")).toContain("Set its `environment` to the id of the Scikit-learn environment");
+  });
+
   test("say of sharing what the catalog does: by email through find_user, and a chat with what it made", () => {
     const sharing = skills.find(skill => skill.name === "sharing")!;
     expect(sharing.requires).toEqual(["share_resource"]);

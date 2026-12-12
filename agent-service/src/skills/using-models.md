@@ -38,7 +38,8 @@ A model whose framework is sklearn is a file saved with joblib. Bring the file i
 
 1. Add a `FileScan` whose `fileName` is the path of the model's file, such as `.../model.joblib`, with `attributeType` `"binary"` and `attributeName` `"model"`. It gives one row that holds the file's bytes.
 2. Add a `DualInputPortsPythonUDFV2`. Its input port 0 takes the model and is read completely before port 1, which takes the data. Say what it reads with `inputs`: `{"0": ["<the FileScan>"], "1": ["<the data>"]}`.
-3. Its code loads the model on port 0 and scores the rows on port 1:
+3. Set its `environment` to the id of the Scikit-learn environment, which `list_environments` gives with `builtinKey` `scikit-learn`, or of one of the person's that is based on it. The code executes there, with joblib and scikit-learn. Without it, the code executes in Default, which has neither, and fails at `import joblib`.
+4. Its code loads the model on port 0 and scores the rows on port 1:
 
 ```python
 from pytexera import *
@@ -58,7 +59,7 @@ class ProcessTableOperator(UDFTableOperator):
         yield df
 ```
 
-4. Set `retainInputColumns` to true to keep the data's columns, and name each column the code adds in `outputColumns`, such as `[{"attributeName": "risk", "attributeType": "double"}]`.
+5. Set `retainInputColumns` to true to keep the data's columns, and name each column the code adds in `outputColumns`, such as `[{"attributeName": "risk", "attributeType": "double"}]`.
 
 A model whose file is Python code, such as an equation in `model.py`, is applied the same way with a `FileScan` of `attributeType` `"single string"`: execute the code it holds as its README says.
 

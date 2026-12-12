@@ -32,7 +32,9 @@ find it and read it.
 Each file of the example's workflows/ folder becomes a workflow of the owner's, which the reader may open. It holds
 the workflow's name, description and content, in which a dataset's or a model's file is written as
 {{dataset:<name>/<file>}} or {{model:<name>/<file>}}: it is loaded with the path of that file in the owner's newest
-version.
+version. An operator whose Python needs an environment that comes with Texera names it by its key, as the string
+"{{environment:<key>}}", such as "{{environment:scikit-learn}}" for code that loads a model with joblib: it is loaded
+as that environment's id, the number its environment property holds.
 
 People sign in with the passwords their example gives them, or, on a deployment others can reach, with passwords of
 its own: TEXERA_<LOGIN>_PASSWORD, such as TEXERA_BOB_PASSWORD (bin/texera-2-0/aws/deploy.sh demo makes them).
@@ -421,6 +423,22 @@ def newest_path(api: Api, mine: dict, kind: str, name: str, file: str) -> str:
     return f"/{kind}/{found['ownerEmail']}/{name}/{newest}/{file}"
 
 
+def builtin_environment(api: Api, known: dict, key: str) -> str:
+    """The id of the environment that comes with Texera of this key, such as scikit-learn. The ids are read once,
+    into `known`, from every page of the environments the person may use."""
+    if not known:
+        cursor = None
+        while True:
+            page = api.must("GET", "/v1/environments", query={"limit": 100, **({"cursor": cursor} if cursor else {})})
+            known.update({item["builtinKey"]: item["rid"] for item in page["items"] if item.get("builtinKey")})
+            cursor = page.get("nextCursor")
+            if not cursor:
+                break
+    if key not in known:
+        raise Failure(f"a workflow needs the environment {key}, which this Texera does not have")
+    return str(known[key])
+
+
 def load_workflows(team: dict, owner: str, reader: str, folder: pathlib.Path, replace: bool) -> list:
     """Makes the workflow of each file of the folder as the owner's, unless the owner has one of its name, and lets
     the reader open it. What was done with each."""
@@ -430,6 +448,7 @@ def load_workflows(team: dict, owner: str, reader: str, folder: pathlib.Path, re
     mine = {kind: owned(api, kind) for kind in ("dataset", "model")}
     existing = {answer["workflow"]["name"]: answer["workflow"] for answer in api.must("GET", "/workflow/list") if answer["isOwner"]}
     email = team[reader].claims["email"]
+    environments: dict = {}
     outcomes = []
     for file in files:
         template = json.loads(file.read_text())
@@ -442,10 +461,16 @@ def load_workflows(team: dict, owner: str, reader: str, folder: pathlib.Path, re
             continue
         if found:
             api.must("POST", "/workflow/delete", json_body={"wids": [found["wid"]]})
+        # An environment, a string in the file, goes in as its id, a number: the quotes are replaced with it.
+        content = re.sub(
+            r'"\{\{environment:([a-z0-9-]+)\}\}"',
+            lambda match: builtin_environment(api, environments, match[1]),
+            json.dumps(template["content"]),
+        )
         content = re.sub(
             r"\{\{(dataset|model):([^/}]+)/([^}]+)\}\}",
             lambda match: newest_path(api, mine, match[1], match[2], match[3]),
-            json.dumps(template["content"]),
+            content,
         )
         made = api.must("POST", "/workflow/create", json_body={"name": name, "content": content})["workflow"]
         if template.get("description"):
