@@ -358,10 +358,9 @@ class ResultResourceSpec extends DatabaseFlatSpec() {
   it should "be allowed for anyone who can use the computing unit it ran on" in {
     val eid = executionWithResults(publicViewer)
 
-    // The unit's owner may. The user the unit was shared with, who holds nothing on the
-    // workflow, may not: units are not shared here.
-    assertReadStatus(eid, 200, owner)
-    assertReadStatus(eid, 403, unitSharer)
+    // The unit's owner, and a user the unit was shared with who holds nothing on the workflow:
+    // this project's tests run with units shared (build.sbt, computingUnitSharingTestSettings).
+    assertReadStatus(eid, 200, owner, unitSharer)
   }
 
   it should "be refused for a user who only has the workflow, granted or public" in {
