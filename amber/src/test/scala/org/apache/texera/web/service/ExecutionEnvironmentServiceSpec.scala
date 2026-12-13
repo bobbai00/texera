@@ -20,7 +20,8 @@
 package org.apache.texera.web.service
 
 import io.reactivex.rxjava3.disposables.Disposable
-import org.apache.pekko.actor.ActorSystem
+import org.apache.pekko.actor.{ActorSystem, Address}
+import org.apache.pekko.pattern.AskTimeoutException
 import org.apache.pekko.testkit.TestKit
 import org.apache.texera.amber.core.executor.OpExecWithClassName
 import org.apache.texera.amber.core.virtualidentity.{
@@ -32,15 +33,20 @@ import org.apache.texera.amber.core.virtualidentity.{
 import org.apache.texera.amber.core.workflow.{
   BoundEnvironment,
   EnvironmentBuild,
+  OnRole,
   PhysicalLink,
   PhysicalOp,
   PhysicalPlan,
   PortIdentity,
+  PreferCoordinator,
   PythonEnvironmentRef,
   WorkflowContext
 }
 import org.apache.texera.amber.engine.architecture.coordinator.CoordinatorConfig
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.FakeEnvironments
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
+  EnvironmentAgent,
+  FakeEnvironments
+}
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.{
   Building,
   Fetched,
@@ -50,7 +56,7 @@ import org.apache.texera.amber.engine.architecture.pythonworker.environment.Pyth
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.ConsoleMessageType
 import org.apache.texera.amber.engine.common.client.AmberClient
 import org.apache.texera.web.WebsocketInput
-import org.apache.texera.web.service.ExecutionEnvironmentService.EnvironmentNotReady
+import org.apache.texera.web.service.ExecutionEnvironmentService.{EnvironmentNotReady, UnitNodes}
 import org.apache.texera.web.storage.ExecutionStateStore
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.Eventually
@@ -145,7 +151,10 @@ class ExecutionEnvironmentServiceSpec
   private final class Run(
       plan: PhysicalPlan,
       val environments: FakeEnvironments,
-      reminderInterval: FiniteDuration = 1.hour
+      reminderInterval: FiniteDuration = 1.hour,
+      unitNodes: Option[UnitNodes] = None,
+      askNode: (Address, BoundEnvironment) => CompletableFuture[Any] = (node, _) =>
+        CompletableFuture.failedFuture(new AssertionError(s"$node was asked"))
   ) {
     val awaited = new AtomicBoolean(true)
     private val told = new CopyOnWriteArrayList[(String, Told)]()
@@ -176,7 +185,9 @@ class ExecutionEnvironmentServiceSpec
       console,
       environments,
       () => awaited.get(),
-      reminderInterval
+      reminderInterval,
+      () => unitNodes,
+      askNode
     )
 
     /** The operators whose consoles were told anything. */
@@ -407,6 +418,128 @@ class ExecutionEnvironmentServiceSpec
         fetchingCharts.done(Fetched(2000L, 3.0))
         eventually(run.titlesTo("plot") should have size 2)
         run.titlesTo("plot").last shouldBe "charts, version 1 is ready (3.0 s)"
+    }
+  }
+
+  // ----- on a unit with worker nodes -----
+
+  private def node(host: String): Address = Address("pekko", "Amber", host, 2552)
+
+  private val master = node("master")
+  private val worker1 = node("10.0.0.11")
+  private val worker2 = node("10.0.0.12")
+
+  /** A master and two worker nodes, the second with a GPU. */
+  private val unit = UnitNodes(
+    master,
+    Seq(master, worker1, worker2),
+    Map(master -> Set("master"), worker1 -> Set("worker"), worker2 -> Set("worker", "gpu"))
+  )
+
+  /** The other nodes of a unit, as a spec answers for them, and what each was asked. */
+  private final class OtherNodes {
+    private val answers =
+      new java.util.concurrent.ConcurrentHashMap[Address, CompletableFuture[Any]]()
+    val asked = new CopyOnWriteArrayList[(Address, BoundEnvironment)]()
+
+    /** What `node` answers each ask: an answer the spec gives it. */
+    def answer(node: Address): CompletableFuture[Any] =
+      answers.computeIfAbsent(node, _ => new CompletableFuture[Any]())
+
+    def ask(node: Address, environment: BoundEnvironment): CompletableFuture[Any] = {
+      asked.add(node -> environment)
+      answer(node)
+    }
+
+    def askedFor(environment: BoundEnvironment): Set[Address] =
+      asked.asScala.collect { case (node, `environment`) => node }.toSet
+  }
+
+  private def withUnitRun(plan: PhysicalPlan, held: Seq[BoundEnvironment] = Seq.empty)(
+      body: (Run, OtherNodes) => Any
+  ): Unit = {
+    val environments = new FakeEnvironments()
+    held.foreach(environments.hold)
+    val others = new OtherNodes
+    val run = new Run(plan, environments, 1.hour, Some(unit), others.ask)
+    try body(run, others)
+    finally run.close()
+  }
+
+  it should "make an environment ready on every node that may run its operators' workers, and say which node fetched builds" in {
+    withUnitRun(chain(operator("udf", in(nlp)))) { (run, others) =>
+      val prepared = run.service.prepare()
+
+      eventually(others.askedFor(nlp) shouldBe Set(worker1, worker2))
+      // Here too: the master's builds were here already.
+      run.environments.preparing(nlp) should not be empty
+      prepared.isDone shouldBe false
+      others.answer(worker1).complete(EnvironmentAgent.Prepared("unit-7-worker-1", 2500000L, 2.5))
+      prepared.isDone shouldBe false
+      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2", 0L, 0))
+
+      await(prepared)
+      // Only the node that fetched builds is spoken of.
+      run.toldTo("udf") shouldBe Seq(
+        Told(
+          ConsoleMessageType.PRINT,
+          "nlp, version 3 is ready on unit-7-worker-1 (2.5 s)",
+          "Its builds, 2.5 MB, were fetched to that node."
+        )
+      )
+    }
+  }
+
+  it should "make an environment ready only on the nodes its operators prefer" in {
+    val plan = chain(
+      operator("train", in(nlp)).withLocationPreference(Some(OnRole("gpu"))),
+      operator("plot", in(charts)).withLocationPreference(Some(PreferCoordinator))
+    )
+    withUnitRun(plan) { (run, others) =>
+      val prepared = run.service.prepare()
+      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2", 0L, 0))
+
+      await(prepared)
+      // The GPU node alone, for the operator that runs on GPU nodes: not here.
+      others.askedFor(nlp) shouldBe Set(worker2)
+      run.environments.preparing(nlp) shouldBe empty
+      // Here alone, for the operator that runs where the coordinator is.
+      others.askedFor(charts) shouldBe empty
+      run.environments.preparing(charts) should not be empty
+    }
+  }
+
+  it should "fail with the environment, its operators, and the node's reason when a node cannot make it ready" in {
+    withUnitRun(chain(operator("udf", in(nlp)))) { (run, others) =>
+      val prepared = run.service.prepare()
+      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2", 0L, 0))
+      others
+        .answer(worker1)
+        .complete(
+          EnvironmentAgent.NotPrepared(
+            "unit-7-worker-1",
+            "nlp, version 3 could not be fetched: the disk is full."
+          )
+        )
+
+      val notReady = failureOf(prepared).asInstanceOf[EnvironmentNotReady]
+      notReady.environment shouldBe nlp
+      notReady.operators shouldBe Seq(OperatorIdentity("udf"))
+      notReady.getMessage shouldBe
+        "On unit-7-worker-1: nlp, version 3 could not be fetched: the disk is full."
+    }
+  }
+
+  it should "fail when a node does not answer whether it has an environment" in {
+    withUnitRun(chain(operator("udf", in(nlp)))) { (run, others) =>
+      val prepared = run.service.prepare()
+      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2", 0L, 0))
+      others.answer(worker1).completeExceptionally(new AskTimeoutException("Ask timed out"))
+
+      val notReady = failureOf(prepared).asInstanceOf[EnvironmentNotReady]
+      notReady.environment shouldBe nlp
+      notReady.getMessage shouldBe
+        "The node at 10.0.0.11 did not say whether it has nlp, version 3: Ask timed out"
     }
   }
 }

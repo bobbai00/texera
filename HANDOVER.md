@@ -1062,10 +1062,77 @@ placeholders to make it look more interesting".
          (400, "Unable to process JSON"). The Docker test stack's React app was a build from before this change,
          which still named `engineVersion`, so no execution was created on that stack until the app was built
          again (How To Run And Check, below). Kind serves the app's image, made with the change.
+   9. A unit is a set of nodes, on Kubernetes:
+      1. A unit made on Kubernetes may have worker nodes besides its main one: rows of `workers` when it is made
+         (`WorkerNodeParams`: CPUs, memory, GPUs, the engine's memory, and how many nodes of that size), up to
+         `kubernetes.max-num-of-worker-nodes-per-computing-unit` (4) in all. Each node is a row of
+         `computing_unit_node` (`ComputingUnitNodes` in `common/resource`): the main node, MASTER, and each worker,
+         with what it has, its pod, when it started and when it was let go. A local unit has its MASTER row and no
+         workers. `GET /api/computing-unit/{cuid}/nodes` answers the rows, each with its pod's phase.
+      2. Pods: the unit manager starts one for each node (`KubernetesClient`), labelled with the unit (`cuid`), the
+         node's role and whether it has a GPU. The main pod runs `bin/computing-unit-master --cluster true`, at its
+         name in the cluster's DNS. Each worker runs the same image as `bin/computing-unit-worker --serverAddr
+         <that name>`, at its pod's address (`status.podIP`), with what the main pod has but the mounts. Every
+         node's engine listens on port 2552 and says its roles in the cluster: `master` or `worker`, and `gpu`
+         (`TEXERA_UNIT_NODE_HOST` and `TEXERA_UNIT_NODE_ROLES`). The main node is told how many nodes the unit has
+         (`TEXERA_UNIT_NODE_COUNT`). A GPU node asks for the GPU resource and the GPU runtime class, with the same
+         image: CUDA comes with an environment's GPU build.
+      3. A network policy for each unit (`computing-unit-<cuid>-nodes`) lets its pods reach one another, on any
+         port, as a mesh's proxy takes connections on a port of its own. The units' own policy lets nothing else
+         reach a unit but the gateway, the Dashboard and the agent service, so no other unit's pod reaches them.
+         The unit manager's Role may now make and delete network policies: a rule in `bin/k8s`
+         (`workflow-computing-unit-manager-service-account.yaml`), the engine branch's to change (item 7 of What Is
+         Left), as the builder's policy was. Ending a unit, by its owner or the idle sweep, deletes its pods and its
+         policy and marks its nodes let go. Each pod goes by its name: the Role may delete a pod, but not all the
+         pods that labels select at once (`deletecollection`).
+      4. Placement: the cluster says each node's roles (`ClusterListener`, `GetNodeRoles`), and `NodePlacement`
+         picks the node of each worker of an operator. An operator that prefers the coordinator, as a scan of a
+         file does, stays on the main node, and so does one that reads datasets or models the unit mounts: only the
+         main node's machine mounts them. An operator that runs on a GPU goes round the GPU nodes (`OnRole("gpu")`,
+         a new `LocationPreference`, stored as `ON_ROLE` with `locationRole`). Every other operator goes round all
+         the nodes, the Python UDFs among them. The stored plan's format is version 4, with new golden files.
+      5. GPUs: a version marked gpu runs its GPU build on the GPU nodes of a unit that has any, and its CPU build on
+         any node of a unit that has none, so Hugging Face still runs on a unit without a GPU. The Dashboard asks
+         for the plan of a unit with GPU nodes (`PlanRequest.gpu`), and `CatalogEnvironmentResolver` binds the GPU
+         builds for it.
+      6. Environments on every node: before a run starts, each of its environments is made ready on every node that
+         may run workers of its operators: on the main node, and on each other node by that node's
+         `EnvironmentAgent`, which fetches the builds there and answers once they are ready. The console says on
+         which node builds were fetched. A Python worker on a node that joined later makes its environment ready
+         there before it starts. Each node keeps its own builds; a cache for each machine is the next stage.
+      7. A run started as its unit starts waits for the unit's nodes, up to two minutes from the main node's start
+         (`UnitNodesWait`), as Spark waits for its executors before its first job: a run's workers are placed on
+         the nodes that are up when it starts, and a worker node joins seconds after its pod runs.
+      8. When a unit's nodes cannot reach one another, the main node goes on with those that reach it, however
+         few, and the others leave: Pekko's split-brain resolver keeps the oldest node, the main one, on a unit
+         with workers. A worker that leaves ends its process, and its pod starts it again, to join anew. The
+         default, the larger part going on, would end the main node when its only worker was lost, as a tie keeps
+         the node of the lowest address, and a pod's address sorts before the main node's name. A run that had
+         workers on a node that left fails, as before, since fault tolerance is off.
+      9. The pages: in React, New computing unit has Worker nodes, rows of how many nodes and of what size, within
+         the deployment's limits. A unit with workers says how many nodes it has in the list of units ("3 nodes"),
+         which opens a table of its nodes: what each has, and its pod's phase.
+      10. Checked on December 13, 2026. The unit tests pass: the Dashboard's 3,326, the unit manager's 389, the
+          workflow core's 1,315, the compiler's 269, the compiling service's 353, the configuration's 118, the
+          resource library's 66 and React's 1,591 (four of these failed under the load of a cluster starting and
+          passed again alone); every project's tests compile. On the kind cluster, made again from nothing with the
+          branch's images and a fresh database, 38 of the 42 end-to-end tests that do not ask the model passed
+          (`E2E_UNIT=kubernetes`); the others are the environment scenario each app skips, and the demos' two,
+          which passed once their data was loaded. Among them, `compute/unit-nodes.spec.ts` makes a unit of a main
+          node and two workers, finds its three nodes Running in its list, and runs a Python UDF of three workers,
+          each of which says the pod it ran in: one on each node. A probe of such a unit found its main node's log
+          saying it has three nodes, its pods reaching one another on 2552, and another unit's pod reaching neither
+          its workers nor its main node, on 2552 or 8085; ending it answered 200 and removed its pods and its policy
+          within seconds and let its rows go, as ending a unit of one node did. On the Docker test stack, made
+          again from nothing, 37 passed: the unit of several nodes skips itself there, as a unit is one node. The
+          demos' workflows executed to their end on both, and their 13 executions have 16 rows, each with its build.
+      11. Found there: ending a unit on Kubernetes answered 500, as the unit manager deleted the workers' pods by
+          their labels at once, which its Role may not. Its main pod was gone by then, so the list of units let it
+          go and the end-to-end test passed, but the workers' pods and the policy stayed. Each pod is now deleted by
+          its name, and the end-to-end helper fails a test whose unit does not end.
 5. Next, in order:
-   1. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
-   2. A cache of builds on each machine, and warm nodes.
-   3. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
+   1. A cache of builds on each machine, and warm nodes.
+   2. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
       `/v1/{kind}/{rid}/{verb}`, and the gateway checking tokens with a public key and asking the access check before
       a verb.
 6. Known limits: an environment others are based on cannot be deleted, even when its owner cannot see theirs; a
@@ -1085,6 +1152,14 @@ placeholders to make it look more interesting".
    Postgres as its superuser. `amber/LICENSE-binary-python` still lists the packages the images bundled before
    builds brought them. The `repositories` skill, off with external resources, still says to copy a repository's
    code in rather than import its package, which an environment could now hold.
+   Of a unit's nodes: on Docker a unit is one node, as a local unit is the one machine at its address. A unit's
+   status follows its main pod alone; its list of nodes shows each pod. A node's pod that is deleted or evicted is
+   not made again: a worker whose process ended starts again in its pod and joins anew, but a pod that is gone
+   stays gone until the unit is made again. Runs with workers on a node that leaves fail, as fault tolerance is off.
+   Worker nodes count toward no limit but their own (at most 4 for each unit): a unit is one of a user's 10 units
+   however many nodes it has. Each node fetches the builds it runs on its own, from the object store. The datasets
+   and models a unit mounts are on its main node only, so an operator that reads them runs there, even one that
+   would run on a GPU node. GPU placement was checked by the specs alone: this machine has no GPU.
 
 ## Kubernetes And AWS
 
@@ -1293,7 +1368,9 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    reads and adds (no such metadata before the catalog), and the size of text when the canvas is zoomed out.
 7. Engine branch: Merge each of its new commits into this branch. While it has work in progress, leave its paths
    alone: `bin/single-node`, `bin/k8s`, `bin/local-dev`, `common/auth`, `common/config`, the storage code of
-   `workflow-core`, `access-control-service` and `result-service`.
+   `workflow-core`, `access-control-service` and `result-service`. Units of several nodes changed two of them, to
+   keep in a merge: the unit manager's Role in `bin/k8s`, which may now make and delete network policies, and the
+   settings of a unit's nodes in `common/config` (`KubernetesConfig`, `PekkoConfig`, `EnvironmentalVariable`).
 8. Stages 2 to 6 of the plan, and the design's open questions.
 9. On `t20/catalog`:
    1. Warehouses and executions are not resources yet, and a resource other than an environment is still created

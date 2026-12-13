@@ -93,6 +93,8 @@ message StoredPhysicalOp {
     NO_PREFERENCE = 1;
     PREFER_COORDINATOR = 2;
     ROUND_ROBIN = 3;
+    // The nodes of the computing unit that have the role locationRole names, in turn.
+    ON_ROLE = 4;
   }
   PhysicalOpIdentity id = 1;
   OpExecInitInfo opExecInitInfo = 2;
@@ -119,6 +121,9 @@ message StoredPhysicalOp {
   StoredPythonEnvironment pythonEnvironment = 14;
   // Absent: the operator reads nothing from outside the run.
   OperatorInputs inputs = 15;
+  // The role of the nodes an operator whose locationPreference is ON_ROLE runs on, such as
+  // "gpu"; empty for any other.
+  string locationRole = 16;
 }
 
 message StoredPartitionRequirement {

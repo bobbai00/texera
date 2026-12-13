@@ -49,15 +49,17 @@ object PlanToRun {
     * user may read, with where LakeFS keeps each file, the site's settings as they stand now,
     * and the Python environments that user keeps. It reads the database and LakeFS, and needs
     * none of the object store's keys.
+    *
+    * @param gpu whether the computing unit the plan runs on has a node with a GPU
     */
-  def bindingsFor(uid: Integer): CompileFor.Run =
+  def bindingsFor(uid: Integer, gpu: Boolean = false): CompileFor.Run =
     CompileFor.Run(
       files = FileResolver.forUser(uid),
       settings = CompileSettings.fromSiteSettings(),
       locator = LakeFSInputFileLocator,
       lister = LakeFSDatasetVersionLister.forUser(uid),
       repositories = FileResolver.repositoryVersionResolverForUser(uid),
-      environments = new CatalogEnvironmentResolver(uid)
+      environments = new CatalogEnvironmentResolver(uid, gpu)
     )
 
   /**

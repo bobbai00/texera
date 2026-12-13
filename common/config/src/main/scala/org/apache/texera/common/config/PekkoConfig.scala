@@ -22,6 +22,13 @@ import com.typesafe.config.{Config, ConfigFactory, ConfigValueFactory}
 
 object PekkoConfig {
 
+  /**
+    * The port the engine of a computing unit's master listens on for the nodes of its cluster,
+    * and the port of each node of a unit on Kubernetes: the network policy of a unit opens it
+    * between its own pods only.
+    */
+  val ClusterPort: Int = 2552
+
   // Load configuration
   private val conf: Config = ConfigFactory.parseResources("cluster.conf").resolve()
 

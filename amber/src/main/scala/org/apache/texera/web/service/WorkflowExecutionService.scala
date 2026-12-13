@@ -248,7 +248,8 @@ class WorkflowExecutionService(
 
   /**
     * Makes the run READY, and asks its engine to start once the environment versions its plan
-    * binds its Python operators to are ready.
+    * binds its Python operators to are ready, on the nodes of the unit that may run them: on a
+    * unit that is starting, once its nodes are up ([[UnitNodesWait]]).
     */
   private def start(run: RunServices): Unit = {
     logger.info("Starting the workflow execution.")
@@ -268,17 +269,21 @@ class WorkflowExecutionService(
       environments,
       () => awaitsStart(run)
     )
-    preparing.prepare().whenComplete { (_, failure) =>
-      try {
-        if (awaitsStart(run)) failure match {
-          case null                          => startEngine(run)
-          case notReady: EnvironmentNotReady => failBeforeStart(notReady)
-          case other                         => errorHandler(other)
+    UnitNodesWait
+      .forThisUnit()
+      .thenCompose[Unit](_ => preparing.prepare())
+      .whenComplete { (_, failure) =>
+        try {
+          // A later stage's failure comes wrapped in a CompletionException.
+          if (awaitsStart(run)) Option(failure).map(ExecutionEnvironmentService.unwrapped) match {
+            case None                                => startEngine(run)
+            case Some(notReady: EnvironmentNotReady) => failBeforeStart(notReady)
+            case Some(other)                         => errorHandler(other)
+          }
+        } catch {
+          case NonFatal(err) => errorHandler(err)
         }
-      } catch {
-        case NonFatal(err) => errorHandler(err)
       }
-    }
   }
 
   /**

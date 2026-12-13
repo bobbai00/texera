@@ -22,10 +22,11 @@ import { ComputingUnitDetails } from "@/components/resource/computing-unit-detai
 import { ResourceListPage } from "@/components/resource/resource-list-page";
 import { useWorkingProject } from "@/components/resource/working-project";
 import { CreateUnitDialog } from "./create-unit-dialog";
+import { UnitNodes } from "./unit-nodes";
 
 /**
  * The computing units page: the user's units and those shared with them, in the project they work in, where each
- * stands, and a new one there.
+ * stands, its nodes, and a new one there.
  */
 export function ComputingUnitListPage() {
   return (
@@ -35,7 +36,12 @@ export function ComputingUnitListPage() {
       actions={<CreateUnitDialog />}
       deletion={computingUnitDeletion}
       emptyDescription="A workflow is executed on a computing unit: make one to execute yours."
-      itemDetails={unit => <ComputingUnitDetails unit={unit} />}
+      itemDetails={unit => (
+        <>
+          <ComputingUnitDetails unit={unit} />
+          <UnitNodes unit={unit} />
+        </>
+      )}
     />
   );
 }

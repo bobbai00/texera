@@ -78,7 +78,7 @@ import scala.util.control.NonFatal
 object PhysicalPlanCodec {
 
   /** The version of the format this codec writes, and the only one it reads. */
-  val FormatVersion: Int = 3
+  val FormatVersion: Int = 4
 
   /**
     * The most bytes of UTF-8 a plan's text may be, and an update's: 16 MiB. A plan holds a link
@@ -500,6 +500,11 @@ object PhysicalPlanCodec {
         case None                       => StoredLocation.NO_PREFERENCE
         case Some(PreferCoordinator)    => StoredLocation.PREFER_COORDINATOR
         case Some(RoundRobinPreference) => StoredLocation.ROUND_ROBIN
+        case Some(OnRole(_))            => StoredLocation.ON_ROLE
+      },
+      locationRole = op.locationPreference match {
+        case Some(OnRole(role)) => role
+        case _                  => ""
       },
       partitionRequirement = op.partitionRequirement.map(required =>
         StoredPartitionRequirement(required match {
@@ -656,9 +661,17 @@ object PhysicalPlanCodec {
       case StoredLocation.NO_PREFERENCE      => None
       case StoredLocation.PREFER_COORDINATOR => Some(PreferCoordinator)
       case StoredLocation.ROUND_ROBIN        => Some(RoundRobinPreference)
+      case StoredLocation.ON_ROLE =>
+        if (stored.locationRole.trim.isEmpty)
+          refuse(s"Operator $name runs on the nodes of a role, and names none.")
+        Some(OnRole(stored.locationRole))
       case other =>
         refuseEnum(s"The location preference of operator $name", other)
     }
+    if (stored.locationPreference != StoredLocation.ON_ROLE && stored.locationRole.nonEmpty)
+      refuse(
+        s"Operator $name names the role of nodes, ${stored.locationRole}, without running on them."
+      )
     val partitionRequirement = stored.partitionRequirement.toList.zipWithIndex.map {
       case (required, port) =>
         val what = s"The partition requirement on input port $port of operator $name"

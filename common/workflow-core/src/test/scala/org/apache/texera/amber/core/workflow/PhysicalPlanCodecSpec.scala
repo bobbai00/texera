@@ -493,11 +493,12 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   }
 
   it should "save and read back every location preference, none included" in {
-    Seq(None, Some(PreferCoordinator), Some(RoundRobinPreference)).foreach { preference =>
-      withClue(s"$preference: ") {
-        val op = operator("op").withLocationPreference(preference)
-        assertRoundTrips(contextOf(), planOf(Seq(op), Nil))
-      }
+    Seq(None, Some(PreferCoordinator), Some(RoundRobinPreference), Some(OnRole("gpu"))).foreach {
+      preference =>
+        withClue(s"$preference: ") {
+          val op = operator("op").withLocationPreference(preference)
+          assertRoundTrips(contextOf(), planOf(Seq(op), Nil))
+        }
     }
   }
 
@@ -1136,7 +1137,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
   private val goldenUdf = withPorts(
     operator("udf", executor = OpExecWithCode("yield tuple_", "python")).copy(
-      locationPreference = Some(RoundRobinPreference),
+      locationPreference = Some(OnRole("gpu")),
       partitionRequirement = List(Some(HashPartition(List("id"))), None),
       outputPartitionRule = PartitionRule.Fixed(UnknownPartition()),
       suggestedWorkerNum = Some(2),
@@ -1152,6 +1153,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
   private val goldenJoin = withPorts(
     operator("join", executor = OpExecWithClassName("org.example.JoinOpExec", "{}")).copy(
+      locationPreference = Some(RoundRobinPreference),
       partitionRequirement = List(
         Some(new RangePartition(List("id"), -10L, 99L)),
         Some(SinglePartition()),
@@ -1231,14 +1233,14 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   private val goldenPlans: Seq[(String, ExecutionPlan)] = Seq(
-    "physical-plan-v3.json" -> goldenExecutionPlan,
-    "physical-plan-v3-materialized.json" ->
+    "physical-plan-v4.json" -> goldenExecutionPlan,
+    "physical-plan-v4-materialized.json" ->
       ExecutionPlan(goldenMaterializedContext, planOf(Seq(goldenSource), Nil))
   )
 
   // The first plan as the compile that made it hands it on, before its files are linked: its
   // scan's file where it is kept, and none of what the service that creates the execution adds.
-  private val goldenUnlinkedFile = "physical-plan-v3-unlinked.json"
+  private val goldenUnlinkedFile = "physical-plan-v4-unlinked.json"
   private val goldenUnlinkedPlan = ExecutionPlan(
     contextOf(goldenContext.workflowSettings, goldenContext.warehouse),
     PhysicalPlan(
@@ -1252,7 +1254,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   // The UDF's code changed while the run is paused; it reads the same datasets and models.
-  private val goldenUpdateFile = "operator-update-v3.json"
+  private val goldenUpdateFile = "operator-update-v4.json"
   private val goldenChangedUdf =
     goldenUdf.copy(opExecInitInfo = OpExecWithCode("yield tuple_  # changed", "python"))
   private val goldenUpdate = OperatorUpdate(
@@ -1862,6 +1864,19 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )("attribute k", "output port 0 of operator udf-main", "ATTRIBUTE_TYPE_UNSPECIFIED")
   }
 
+  it should "refuse an operator that runs on the nodes of a role and names none, or names a role it does not run on" in {
+    val namesNone = "Operator udf-main runs on the nodes of a role, and names none."
+    assertUnreadable(withStoredOp(udf.id)(_.withLocationPreference(StoredLocation.ON_ROLE)))(
+      namesNone
+    )
+    assertUnreadable(
+      withStoredOp(udf.id)(_.withLocationPreference(StoredLocation.ON_ROLE).withLocationRole(" "))
+    )(namesNone)
+    assertUnreadable(withStoredOp(udf.id)(_.withLocationRole("gpu")))(
+      "Operator udf-main names the role of nodes, gpu, without running on them."
+    )
+  }
+
   it should "refuse an enum value it does not know" in {
     assertUnreadable(valid.update(_.settings.executionMode := StoredMode.Unrecognized(7)))(
       "execution mode is 7"
@@ -2272,7 +2287,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   it should "write each field but one at its default" in {
     val written = compact(parse(validJson))
     Seq(
-      "\"formatVersion\":3",
+      "\"formatVersion\":4",
       // port 0 of an operator is the default of a port's id, and is left out
       "{\"fromOpId\":{\"logicalOpId\":{\"id\":\"scan\"},\"layerName\":\"main\"}," +
         "\"toOpId\":{\"logicalOpId\":{\"id\":\"udf\"},\"layerName\":\"main\"}}",
@@ -2305,7 +2320,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       save(contextOf(), planOf(Seq(operator("op")), Nil))
     )
     assert(
-      compact(parse(noneOfThem)) == "{\"formatVersion\":3,\"workflowId\":{\"id\":\"7\"}," +
+      compact(parse(noneOfThem)) == "{\"formatVersion\":4,\"workflowId\":{\"id\":\"7\"}," +
         "\"executionId\":{\"id\":\"42\"},\"settings\":{\"dataTransferBatchSize\":400," +
         "\"executionMode\":\"PIPELINED\"},\"operators\":[{\"id\":{\"logicalOpId\":{\"id\":\"op\"}," +
         "\"layerName\":\"main\"},\"opExecInitInfo\":{\"opExecWithClassName\":{\"className\":" +
@@ -2382,34 +2397,35 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
 
   it should "refuse JSON in another format version before looking at its fields" in {
     val laterVersion = editedJson(validJson) {
-      case ("formatVersion", _)  => Some("formatVersion" -> JInt(4))
-      case ("isLoopStart", flag) => Some("aFieldOfVersion4" -> flag)
+      case ("formatVersion", _)  => Some("formatVersion" -> JInt(5))
+      case ("isLoopStart", flag) => Some("aFieldOfVersion5" -> flag)
     }
     assert(
       refusal(PhysicalPlanCodec.fromJson(laterVersion)) ==
-        "The plan is in format version 4, but this reader reads version 3."
+        "The plan is in format version 5, but this reader reads version 4."
     )
-    // The versions before: one with no saved results, and one whose environments were package
-    // lists a unit installed.
+    // The versions before: one with no saved results, one whose environments were package lists
+    // a unit installed, and one whose operators could not run on the nodes of a role.
     Seq(
       JInt(0) -> "0",
       JInt(1) -> "1",
       JInt(2) -> "2",
-      JString("3") -> "\"3\"",
-      JDouble(3.0) -> "3.0"
+      JInt(3) -> "3",
+      JString("4") -> "\"4\"",
+      JDouble(4.0) -> "4.0"
     ).foreach {
       case (version, written) =>
         val json = editedJson(validJson) {
           case ("formatVersion", _) => Some("formatVersion" -> version)
         }
         assertRefused(PhysicalPlanCodec.fromJson(json))(
-          s"The plan is in format version $written, but this reader reads version 3."
+          s"The plan is in format version $written, but this reader reads version 4."
         )
     }
     val noVersion = editedJson(validJson) { case ("formatVersion", _) => None }
     assert(
       refusal(PhysicalPlanCodec.fromJson(noVersion)) ==
-        "The plan names no format version; this reader reads version 3."
+        "The plan names no format version; this reader reads version 4."
     )
   }
 
@@ -2624,16 +2640,16 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )("The operator update names no operator.")
     // another version, or none, before anything else
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JInt(4))
-      case ("opId", id)         => Some("aFieldOfVersion4" -> id)
-    })("The operator update is in format version 4, but this reader reads version 3.")
+      case ("formatVersion", _) => Some("formatVersion" -> JInt(5))
+      case ("opId", id)         => Some("aFieldOfVersion5" -> id)
+    })("The operator update is in format version 5, but this reader reads version 4.")
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JString("3"))
+      case ("formatVersion", _) => Some("formatVersion" -> JString("4"))
     })(
-      "The operator update is in format version \"3\", but this reader reads version 3."
+      "The operator update is in format version \"4\", but this reader reads version 4."
     )
     refused(editedJson(json) { case ("formatVersion", _) => None })(
-      "The operator update names no format version; this reader reads version 3."
+      "The operator update names no format version; this reader reads version 4."
     )
     // not one JSON object
     refused(json.take(json.length / 2))("The operator update is not JSON")

@@ -39,8 +39,9 @@ import org.jooq.DSLContext
 
 /**
   * Binds what an operator asks for to an environment version of the catalog that user `uid` may
-  * use, and to the builds of it a computing unit runs: on CPUs, for this release's pyamber and
-  * this cluster's processor.
+  * use, and to the builds of it a computing unit runs, for this release's pyamber and this
+  * cluster's processor: on CPUs, or on GPUs for a version made for GPUs when the unit has a node
+  * with a GPU (`gpu`).
   *
   *  - An environment picked for the operator runs its newest version, if `uid` may read it and
   *    it is based on the environment that comes with Texera the operator needs, if it needs one.
@@ -52,7 +53,14 @@ import org.jooq.DSLContext
   * unit waits for a build that is being made; a build that failed is the error of every operator
   * bound to it.
   */
-final class CatalogEnvironmentResolver(uid: Integer) extends PythonEnvironmentResolver {
+final class CatalogEnvironmentResolver(uid: Integer, gpu: Boolean = false)
+    extends PythonEnvironmentResolver {
+
+  // The builds this resolver bound to GPU builds, by the key of the version's own.
+  private val onGpuBuilds = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+  override def onGpu(environment: BoundEnvironment): Boolean =
+    onGpuBuilds.contains(environment.top.key)
 
   override def resolve(requested: PythonEnvironmentRef.Requested): BoundEnvironment = {
     val ctx = SqlServer.getInstance().createDSLContext()
@@ -71,13 +79,16 @@ final class CatalogEnvironmentResolver(uid: Integer) extends PythonEnvironmentRe
     }
     val name = nameOf(ctx, envid)
     val title = s"$name, version ${version.getVno}"
+    val hardware =
+      if (gpu && version.getGpu) EnvironmentHardwareEnum.GPU else EnvironmentHardwareEnum.CPU
     val top = Environments.build(
       ctx,
       version.getEvid,
-      EnvironmentHardwareEnum.CPU,
+      hardware,
       PythonRuntime.digest,
       PythonRuntime.arch
     )
+    if (hardware == EnvironmentHardwareEnum.GPU) onGpuBuilds.add(top.getBuildKey)
     val builds = Environments.buildChain(ctx, top).map { build =>
       build.getStatus match {
         case EnvironmentBuildStatusEnum.READY =>

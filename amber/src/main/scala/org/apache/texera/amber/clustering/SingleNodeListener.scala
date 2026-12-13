@@ -20,10 +20,11 @@
 package org.apache.texera.amber.clustering
 
 import org.apache.pekko.actor.{Actor, ActorLogging}
-import org.apache.texera.amber.clustering.ClusterListener.GetAvailableNodeAddresses
+import org.apache.texera.amber.clustering.ClusterListener.{GetAvailableNodeAddresses, GetNodeRoles}
 
 class SingleNodeListener extends Actor with ActorLogging {
   override def receive: Receive = {
     case GetAvailableNodeAddresses() => sender() ! Array(context.self.path.address)
+    case GetNodeRoles()              => sender() ! Map(context.self.path.address -> Set.empty[String])
   }
 }

@@ -51,11 +51,14 @@ import io.fabric8.kubernetes.client.dsl.{
   PodResource,
   Resource
 }
-import io.fabric8.kubernetes.client.{KubernetesClient => Fabric8Client}
+import io.fabric8.kubernetes.api.model.networking.v1.{NetworkPolicy, NetworkPolicyList}
+import io.fabric8.kubernetes.client.V1NetworkAPIGroupDSL
+import io.fabric8.kubernetes.client.dsl.NetworkAPIGroupDSL
+import io.fabric8.kubernetes.client.{KubernetesClient => Fabric8Client, KubernetesClientException}
 import org.apache.texera.common.config.{EnvironmentsConfig, KubernetesConfig}
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
-import org.mockito.Mockito.{mock, times, verify, when}
+import org.mockito.Mockito.{mock, never, times, verify, when}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -551,12 +554,187 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
       not contain "dshm"
   }
 
-  "deletePod" should "delete the pod for the cuid inside the namespace" in {
-    val name = KubernetesClient.generatePodName(8)
-    val (client, podResource) = clientWithNamedPod(name, pod(8, "Running"))
+  /** The network policies of the units' namespace, stubbed on `client`. */
+  private def stubbedPolicies(
+      client: Fabric8Client
+  ): NonNamespaceOperation[NetworkPolicy, NetworkPolicyList, Resource[NetworkPolicy]] = {
+    val network = mock(classOf[NetworkAPIGroupDSL])
+    val v1 = mock(classOf[V1NetworkAPIGroupDSL])
+    val policies = mock(classOf[MixedOperation[_, _, _]])
+      .asInstanceOf[MixedOperation[NetworkPolicy, NetworkPolicyList, Resource[NetworkPolicy]]]
+    val inNamespace = mock(classOf[NonNamespaceOperation[_, _, _]])
+      .asInstanceOf[NonNamespaceOperation[NetworkPolicy, NetworkPolicyList, Resource[
+        NetworkPolicy
+      ]]]
+    when(client.network()).thenReturn(network)
+    when(network.v1()).thenReturn(v1)
+    when(v1.networkPolicies()).thenReturn(policies)
+    when(policies.inNamespace(namespace)).thenReturn(inNamespace)
+    inNamespace
+  }
 
-    new KubernetesClient(client).deletePod(8)
+  private def env(container: Container): Map[String, io.fabric8.kubernetes.api.model.EnvVar] =
+    container.getEnv.asScala.map(e => e.getName -> e).toMap
 
-    verify(podResource, times(1)).delete()
+  "createPod" should "start a master alone as before: no command of its own and no place in a cluster" in {
+    val built = captureCreatedPod(9) { (client, cuid) =>
+      new KubernetesClient(client).createPod(cuid, "1", "2Gi", "0", Map.empty)
+    }
+    val container = built.getSpec.getContainers.asScala.head
+    Option(container.getArgs).map(_.asScala).getOrElse(Nil) shouldBe empty
+    env(container).keySet should contain noneOf ("TEXERA_UNIT_NODE_HOST", "TEXERA_UNIT_NODE_COUNT")
+    built.getMetadata.getLabels.asScala should contain allOf (
+      "type" -> KubernetesClient.MasterType,
+      "role" -> "master",
+      "gpu" -> "false"
+    )
+  }
+
+  it should "start the master of a unit with workers as the first node of a cluster, at its name" in {
+    val built = captureCreatedPod(10) { (client, cuid) =>
+      new KubernetesClient(client)
+        .createPod(cuid, "2", "4Gi", "1", Map.empty, workerNodes = 2)
+    }
+    val container = built.getSpec.getContainers.asScala.head
+    container.getArgs.asScala shouldBe Seq("bin/computing-unit-master", "--cluster", "true")
+    val nodeEnv = env(container)
+    // The workers join the master at its name in the cluster's DNS, which its engine says it is.
+    nodeEnv("TEXERA_UNIT_NODE_HOST").getValue shouldBe KubernetesClient.generatePodHost(10)
+    nodeEnv("TEXERA_UNIT_NODE_ROLES").getValue shouldBe "master,gpu"
+    // As it starts, it waits for its two workers before it places the workers of a run.
+    nodeEnv("TEXERA_UNIT_NODE_COUNT").getValue shouldBe "3"
+    built.getSpec.getHostname shouldBe KubernetesClient.generatePodName(10)
+    built.getSpec.getSubdomain shouldBe KubernetesConfig.computeUnitServiceName
+  }
+
+  "createWorkerPod" should "start a worker of the master's image that joins its cluster from its own address" in {
+    val (client, _) = clientWithNamedPod(KubernetesClient.generatePodName(11), null)
+    val namespaceable = mock(classOf[NamespaceableResource[Pod]])
+    val resource = mock(classOf[Resource[Pod]])
+    val captor = ArgumentCaptor.forClass(classOf[Pod])
+    when(client.resource(any(classOf[Pod]))).thenReturn(namespaceable)
+    when(namespaceable.inNamespace(namespace)).thenReturn(resource)
+
+    new KubernetesClient(
+      client,
+      mountingEnabled = true,
+      testAccessControlServiceUrl,
+      testPodMountRoot
+    ).createWorkerPod(11, 2, "4", "4Gi", "0", Map("UID" -> 9), Some("1Gi"), Some("curated:1"))
+    verify(client).resource(captor.capture())
+    val built = captor.getValue
+
+    built.getMetadata.getName shouldBe "computing-unit-11-worker-2"
+    built.getMetadata.getLabels.asScala should contain allOf (
+      "type" -> KubernetesClient.WorkerType,
+      "cuid" -> "11",
+      "role" -> "worker",
+      "gpu" -> "false"
+    )
+    val container = built.getSpec.getContainers.asScala.head
+    container.getImage shouldBe "curated:1"
+    container.getArgs.asScala shouldBe
+      Seq("bin/computing-unit-worker", "--serverAddr", KubernetesClient.generatePodHost(11))
+    val nodeEnv = env(container)
+    // Its own address, which only the pod knows once it has one.
+    nodeEnv("TEXERA_UNIT_NODE_HOST").getValueFrom.getFieldRef.getFieldPath shouldBe "status.podIP"
+    nodeEnv("TEXERA_UNIT_NODE_ROLES").getValue shouldBe "worker"
+    nodeEnv("UID").getValue shouldBe "9"
+    // Not reached through the units' service, and given none of the master's mounts.
+    built.getSpec.getHostname shouldBe null
+    built.getSpec.getSubdomain shouldBe null
+    volumeNames(built) should not contain "texera-mounts"
+    nodeEnv.keySet should not contain "TEXERA_CU_ID"
+    // It fetches the builds its workers run, as the master does.
+    volumeNames(built) should contain allOf (KubernetesClient.EnvironmentBuildsVolume, "dshm")
+  }
+
+  it should "give a worker with a GPU the GPU and the role that sends GPU operators to it" in {
+    KubernetesClient.nodeRoles("worker", "1") shouldBe "worker,gpu"
+    KubernetesClient.nodeRoles("worker", "0") shouldBe "worker"
+  }
+
+  "createNodePolicy" should "let the pods of the unit, and only them, reach one another" in {
+    val client = stubbedClient(Seq.empty, Seq.empty)
+    val policies = stubbedPolicies(client)
+    val created = mock(classOf[Resource[NetworkPolicy]])
+    val captor = ArgumentCaptor.forClass(classOf[NetworkPolicy])
+    when(policies.resource(any(classOf[NetworkPolicy]))).thenReturn(created)
+
+    new KubernetesClient(client).createNodePolicy(12)
+    verify(policies).resource(captor.capture())
+    verify(created).create()
+    val policy = captor.getValue
+
+    policy.getMetadata.getName shouldBe "computing-unit-12-nodes"
+    policy.getSpec.getPodSelector.getMatchLabels.asScala shouldBe Map("cuid" -> "12")
+    policy.getSpec.getPolicyTypes.asScala shouldBe Seq("Ingress")
+    val from = policy.getSpec.getIngress.asScala.flatMap(_.getFrom.asScala)
+    from.map(_.getPodSelector.getMatchLabels.asScala.toMap) shouldBe Seq(Map("cuid" -> "12"))
+    // Any pod of another namespace, or any port, would be more than its own pods: none here.
+    from.map(_.getNamespaceSelector) shouldBe Seq(null)
+  }
+
+  /**
+    * Stubs the worker pods of unit `cuid`, named `names`: the pods its labels select, and each pod
+    * by its name.
+    *
+    * @return the pods the labels select, and each worker's pod by its name
+    */
+  private def stubbedWorkers(
+      client: Fabric8Client,
+      cuid: Int,
+      names: Seq[String]
+  ): (FilterWatchListDeletable[Pod, PodList, PodResource], Seq[PodResource]) = {
+    val podsInNamespace = client.pods().inNamespace(namespace)
+    val ofWorkers = mock(classOf[FilterWatchListDeletable[_, _, _]])
+      .asInstanceOf[FilterWatchListDeletable[Pod, PodList, PodResource]]
+    val ofUnitsWorkers = mock(classOf[FilterWatchListDeletable[_, _, _]])
+      .asInstanceOf[FilterWatchListDeletable[Pod, PodList, PodResource]]
+    when(podsInNamespace.withLabel("type", KubernetesClient.WorkerType)).thenReturn(ofWorkers)
+    when(ofWorkers.withLabel("cuid", cuid.toString)).thenReturn(ofUnitsWorkers)
+    val workers =
+      names.map(name => new PodBuilder().withNewMetadata().withName(name).endMetadata().build())
+    when(ofUnitsWorkers.list())
+      .thenReturn(new PodListBuilder().addAllToItems(workers.asJava).build())
+    val byName = names.map { name =>
+      val worker = mock(classOf[PodResource])
+      when(podsInNamespace.withName(name)).thenReturn(worker)
+      worker
+    }
+    (ofUnitsWorkers, byName)
+  }
+
+  private val workersOf8 = Seq("computing-unit-8-worker-1", "computing-unit-8-worker-2")
+
+  "deleteUnit" should "delete the master's pod, each worker's pod by its name, and the unit's policy" in {
+    val (client, master) =
+      clientWithNamedPod(KubernetesClient.generatePodName(8), pod(8, "Running"))
+    val (ofUnitsWorkers, workers) = stubbedWorkers(client, 8, workersOf8)
+    val policy = mock(classOf[Resource[NetworkPolicy]])
+    when(stubbedPolicies(client).withName("computing-unit-8-nodes")).thenReturn(policy)
+
+    new KubernetesClient(client).deleteUnit(8)
+
+    verify(master, times(1)).delete()
+    workers.foreach(worker => verify(worker, times(1)).delete())
+    verify(policy, times(1)).delete()
+    // Not every pod the labels select at once: the unit manager's Role may not (deletecollection).
+    verify(ofUnitsWorkers, never()).delete()
+  }
+
+  it should "delete the rest of the unit when its master's pod cannot be deleted, and then fail with why" in {
+    val (client, master) =
+      clientWithNamedPod(KubernetesClient.generatePodName(8), pod(8, "Running"))
+    when(master.delete()).thenThrow(new KubernetesClientException("pods is forbidden"))
+    val (_, workers) = stubbedWorkers(client, 8, workersOf8)
+    val policy = mock(classOf[Resource[NetworkPolicy]])
+    when(stubbedPolicies(client).withName("computing-unit-8-nodes")).thenReturn(policy)
+
+    val failure = intercept[KubernetesClientException](new KubernetesClient(client).deleteUnit(8))
+
+    failure.getMessage should include("pods is forbidden")
+    workers.foreach(worker => verify(worker, times(1)).delete())
+    verify(policy, times(1)).delete()
   }
 }

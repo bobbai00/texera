@@ -68,6 +68,17 @@ object EnvironmentalVariable {
     * forwarding -- the cuid below is a claim to be checked, not a credential.
     */
   val ENV_CU_ID = "TEXERA_CU_ID"
+
+  /**
+    * A node of a computing unit's cluster, set by the computing unit managing service on the pods
+    * of a unit with worker nodes: the address the node's engine is reached at by the others (its
+    * master's DNS name, or a worker's pod address), and its roles, separated by commas ("master",
+    * "worker", and "gpu" for one with a GPU), which say which operators' workers it runs. Its
+    * master is told how many nodes the unit has, its own included.
+    */
+  val ENV_UNIT_NODE_HOST = "TEXERA_UNIT_NODE_HOST"
+  val ENV_UNIT_NODE_ROLES = "TEXERA_UNIT_NODE_ROLES"
+  val ENV_UNIT_NODE_COUNT = "TEXERA_UNIT_NODE_COUNT"
   val ENV_MOUNT_IN_POD_ROOT = "TEXERA_MOUNT_IN_POD_ROOT"
   val ENV_ACCESS_CONTROL_SERVICE_URL = "ACCESS_CONTROL_SERVICE_URL"
 

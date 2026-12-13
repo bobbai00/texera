@@ -85,6 +85,62 @@ describe("the computing units page", () => {
     await waitFor(() => expect(row).toHaveTextContent("Running"), { timeout: 5000 });
   });
 
+  it("makes a unit of the cluster with rows of worker nodes, up to as many as the deployment allows", async () => {
+    db.unitTypes = ["kubernetes", "local"];
+    const { user } = await openPage();
+
+    await user.click(screen.getByRole("button", { name: "New computing unit" }));
+    const dialog = screen.getByRole("dialog", { name: "New computing unit" });
+    await user.click(within(dialog).getByRole("button", { name: "Add worker nodes" }));
+    const row = within(dialog).getByRole("group", { name: "Worker nodes, row 1" });
+    // Like the main node, with no GPU.
+    expect(within(row).getByRole("combobox", { name: "CPUs" })).toHaveTextContent("1");
+    expect(within(row).getByRole("combobox", { name: "GPUs" })).toHaveTextContent("0");
+    await user.clear(within(row).getByRole("spinbutton", { name: "How many" }));
+    await user.type(within(row).getByRole("spinbutton", { name: "How many" }), "5");
+    // More than the deployment allows.
+    expect(within(dialog).getByText("A unit may have up to 4 worker nodes.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Make it" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Add worker nodes" })).toBeDisabled();
+    await user.clear(within(row).getByRole("spinbutton", { name: "How many" }));
+    await user.type(within(row).getByRole("spinbutton", { name: "How many" }), "2");
+    await user.click(within(dialog).getByRole("button", { name: "Add worker nodes" }));
+    const second = within(dialog).getByRole("group", { name: "Worker nodes, row 2" });
+    await user.click(within(second).getByRole("combobox", { name: "GPUs" }));
+    await user.click(screen.getByRole("option", { name: "1" }));
+    await user.click(within(dialog).getByRole("button", { name: "Make it" }));
+
+    const list = await screen.findByRole("list", { name: "Computing units" });
+    expect(within(list).getByRole("listitem")).toHaveTextContent("Pending1 CPU · 1Gi4 nodes");
+    expect(db.computingUnits.at(-1)?.workers?.map(worker => worker.gpu)).toEqual([0, 0, 1]);
+  });
+
+  it("shows the nodes of a unit with worker nodes, and where each one's pod stands", async () => {
+    addComputingUnit(db, {
+      name: "Spread",
+      type: "kubernetes",
+      resource: { cpuLimit: "4", memoryLimit: "4Gi", gpuLimit: "0" },
+      workers: [
+        { cpu: "2", memory: "2Gi", gpu: 0, phase: "Running" },
+        { cpu: "2", memory: "2Gi", gpu: 1, phase: "Pending" },
+      ],
+    });
+    const { user } = await openPage();
+
+    await user.click(screen.getByRole("button", { name: "3 nodes" }));
+
+    const table = await screen.findByRole("table", { name: "Nodes" });
+    const cells = within(table)
+      .getAllByRole("row")
+      .map(row => Array.from(row.children, cell => cell.textContent));
+    expect(cells).toEqual([
+      ["Node", "Has", "Pod"],
+      ["Main", "4 CPU · 4Gi", "Running"],
+      ["Worker 1", "2 CPU · 2Gi", "Running"],
+      ["Worker 2", "2 CPU · 2Gi · 1 GPU", "Pending"],
+    ]);
+  });
+
   it("shows why the service would not make a unit", async () => {
     server.use(
       http.post("/api/computing-unit/create", () => errorResponse(403, "You may have at most 2 units running."))

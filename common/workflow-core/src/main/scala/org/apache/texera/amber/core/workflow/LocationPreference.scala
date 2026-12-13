@@ -31,3 +31,10 @@ object PreferCoordinator extends LocationPreference
 // - Operator A: Worker 1 -> Node 1, Worker 2 -> Node 2, Worker 3 -> Node 3
 // - Operator B: Worker 1 -> Node 1, Worker 2 -> Node 2
 object RoundRobinPreference extends LocationPreference
+
+// OnRole: Distribute across the nodes of the computing unit that have this role, as
+// RoundRobinPreference does across all: the nodes with a GPU ("gpu") for an operator whose
+// environment runs on GPUs. A unit with no such node runs no such operator.
+final case class OnRole(role: String) extends LocationPreference {
+  require(role.trim.nonEmpty, "A node's role is not empty.")
+}

@@ -21,9 +21,9 @@ package org.apache.texera.amber.engine.architecture.common
 
 import org.apache.pekko.actor.{Address, Deploy}
 import org.apache.pekko.remote.RemoteScope
-import org.apache.texera.amber.core.workflow.{PhysicalOp, PreferCoordinator, RoundRobinPreference}
+import org.apache.texera.amber.core.workflow.PhysicalOp
 import org.apache.texera.amber.engine.architecture.coordinator.execution.OperatorExecution
-import org.apache.texera.amber.engine.architecture.deploysemantics.AddressInfo
+import org.apache.texera.amber.engine.architecture.deploysemantics.{AddressInfo, NodePlacement}
 import org.apache.texera.amber.engine.architecture.pythonworker.PythonWorkflowWorker
 import org.apache.texera.amber.engine.architecture.scheduling.config.OperatorConfig
 import org.apache.texera.amber.engine.architecture.worker.WorkflowWorker
@@ -51,17 +51,16 @@ object ExecutorDeployment {
     )
     lazy val isPythonBased = op.isPythonBased
     lazy val replayInit = WorkerReplayInitialization(stateRestoreConfig, replayLoggingConfig)
-    lazy val preferredAddressFor: Int => Address =
-      op.locationPreference.getOrElse(RoundRobinPreference) match {
-        case PreferCoordinator =>
-          _ => addressInfo.coordinatorAddress
-        case RoundRobinPreference =>
-          assert(
-            addressInfo.allAddresses.nonEmpty,
-            "Execution failed to start, no available computation nodes"
-          )
-          workerIndex => addressInfo.allAddresses(workerIndex % addressInfo.allAddresses.length)
-      }
+    // The roles are asked once, and only for an operator that prefers a role.
+    lazy val roles = coordinatorActorService.getClusterNodeRoles
+    lazy val preferredAddressFor: Int => Address = workerIndex =>
+      NodePlacement.nodeOf(
+        NodePlacement.preferenceOf(op),
+        workerIndex,
+        addressInfo.allAddresses.toSeq,
+        addressInfo.coordinatorAddress,
+        roles
+      )
 
     operatorConfig.workerConfigs.foreach(workerConfig => {
       val workerId = workerConfig.workerId

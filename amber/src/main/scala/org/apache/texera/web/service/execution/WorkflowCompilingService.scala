@@ -45,6 +45,8 @@ object WorkflowCompilingService {
     * @param warehouse        None for the shared one
     * @param logicalPlan      the workflow to run, as the request to create the execution sent it
     * @param targetOperatorId None for the whole workflow
+    * @param gpu              whether the computing unit the plan runs on has a node with a GPU:
+    *                         an environment version made for GPUs then runs its GPU build there
     */
   final case class PlanRequest(
       workflowId: Long,
@@ -52,7 +54,8 @@ object WorkflowCompilingService {
       warehouse: Option[String],
       settings: WorkflowSettings,
       logicalPlan: JsonNode,
-      targetOperatorId: Option[String]
+      targetOperatorId: Option[String],
+      gpu: Boolean = false
   )
 
   /**
@@ -165,6 +168,7 @@ class WorkflowCompilingServiceClient(
       .put("executionMode", request.settings.executionMode.name())
     body.set[JsonNode]("logicalPlan", request.logicalPlan)
     request.targetOperatorId.foreach(body.put("targetOperatorId", _))
+    if (request.gpu) body.put("gpu", true)
     textOf(post("/api/compile/run", body, authorization, deadline), "plan")
   }
 

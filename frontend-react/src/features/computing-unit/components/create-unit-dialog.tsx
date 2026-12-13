@@ -18,7 +18,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PlusIcon } from "lucide-react";
+import { PlusIcon, XIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { type ComputingUnit, resourceListKey } from "@/components/resource/api";
@@ -34,16 +34,36 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formText } from "@/lib/form";
-import { createComputingUnit, type NewUnit, unitOptionsQuery } from "../api";
+import { createComputingUnit, type NewUnit, type UnitOptions, unitOptionsQuery, type WorkerNodes } from "../api";
 
 const typeNames: Record<ComputingUnit["type"], string> = {
   kubernetes: "On the cluster",
   local: "Somewhere else, at an address",
 };
+
+const limitNames = { cpu: "CPUs", memory: "Memory", gpu: "GPUs" } as const;
+type Limit = keyof typeof limitNames;
+
+/** A row of worker nodes as the form holds it: how many as typed, which may be nothing yet. */
+type WorkerRow = Omit<WorkerNodes, "count"> & { count: string };
+
+/** How many nodes a row has, if it says a whole number of one or more. */
+function countOf(row: WorkerRow): number | undefined {
+  const count = Number(row.count);
+  return row.count.trim() !== "" && Number.isInteger(count) && count >= 1 ? count : undefined;
+}
 
 /** The button that makes a computing unit, with the form that says what it is to be. */
 export function CreateUnitDialog() {
@@ -68,6 +88,7 @@ function CreateUnitForm({ onCreated }: { onCreated: () => void }) {
   const { data: options, error: optionsError } = useQuery(unitOptionsQuery());
   const [type, setType] = useState<ComputingUnit["type"]>();
   const [limits, setLimits] = useState<{ cpu?: string; memory?: string; gpu?: string }>({});
+  const [workers, setWorkers] = useState<WorkerRow[]>([]);
   // A unit made here goes into the project the user works in.
   const working = useWorkingProject();
   const create = useMutation({
@@ -83,6 +104,9 @@ function CreateUnitForm({ onCreated }: { onCreated: () => void }) {
     memory: limits.memory ?? options?.memory.at(0),
     gpu: limits.gpu ?? options?.gpu.at(0),
   };
+  const workerCount = workers.reduce((sum, row) => sum + (countOf(row) ?? 0), 0);
+  const rowWithoutCount = workers.some(row => countOf(row) === undefined);
+  const tooManyWorkers = options !== undefined && workerCount > options.maxWorkers;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,7 +115,14 @@ function CreateUnitForm({ onCreated }: { onCreated: () => void }) {
     if (!name || !chosenType) return;
     const unit: NewUnit =
       chosenType === "kubernetes"
-        ? { type: "kubernetes", name, cpu: chosen.cpu ?? "", memory: chosen.memory ?? "", gpu: chosen.gpu ?? "0" }
+        ? {
+            type: "kubernetes",
+            name,
+            cpu: chosen.cpu ?? "",
+            memory: chosen.memory ?? "",
+            gpu: chosen.gpu ?? "0",
+            workers: workers.map(row => ({ ...row, count: countOf(row) ?? 1 })),
+          }
         : { type: "local", name, uri: formText(form, "uri").trim() };
     create.mutate(unit);
   }
@@ -140,29 +171,86 @@ function CreateUnitForm({ onCreated }: { onCreated: () => void }) {
         {chosenType === "kubernetes" && options && (
           <div className="grid grid-cols-3 gap-3">
             {(["cpu", "memory", "gpu"] as const).map(limit => (
-              <Field key={limit}>
-                <FieldLabel htmlFor={`unit-${limit}`}>
-                  {{ cpu: "CPUs", memory: "Memory", gpu: "GPUs" }[limit]}
-                </FieldLabel>
-                <Select
-                  value={chosen[limit]}
-                  onValueChange={value => setLimits({ ...limits, [limit]: value })}>
-                  <SelectTrigger id={`unit-${limit}`}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent position="popper">
-                    {options[limit].map(each => (
-                      <SelectItem
-                        key={each}
-                        value={each}>
-                        {each}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
+              <LimitField
+                key={limit}
+                id={`unit-${limit}`}
+                limit={limit}
+                options={options}
+                value={chosen[limit]}
+                onChange={value => setLimits({ ...limits, [limit]: value })}
+              />
             ))}
           </div>
+        )}
+        {chosenType === "kubernetes" && options && options.maxWorkers > 0 && (
+          <FieldSet>
+            <FieldLegend variant="label">Worker nodes</FieldLegend>
+            <FieldDescription>
+              Nodes beside the main one, up to {options.maxWorkers}. The workers of an operator are spread across every
+              node, and an operator that runs on a GPU runs on the nodes that have one.
+            </FieldDescription>
+            {workers.map((row, index) => {
+              const change = (changed: Partial<WorkerRow>) =>
+                setWorkers(workers.map((each, at) => (at === index ? { ...each, ...changed } : each)));
+              return (
+                <div
+                  // Rows are only added at the end and removed: a row's place names it.
+                  key={index}
+                  role="group"
+                  aria-label={`Worker nodes, row ${index + 1}`}
+                  className="grid grid-cols-[4.5rem_repeat(3,minmax(0,1fr))_auto] items-end gap-2">
+                  <Field>
+                    <FieldLabel htmlFor={`workers-${index}-count`}>How many</FieldLabel>
+                    <Input
+                      id={`workers-${index}-count`}
+                      type="number"
+                      min={1}
+                      max={options.maxWorkers}
+                      value={row.count}
+                      onChange={event => change({ count: event.target.value })}
+                    />
+                  </Field>
+                  {(["cpu", "memory", "gpu"] as const).map(limit => (
+                    <LimitField
+                      key={limit}
+                      id={`workers-${index}-${limit}`}
+                      limit={limit}
+                      options={options}
+                      value={row[limit]}
+                      onChange={value => change({ [limit]: value })}
+                    />
+                  ))}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove row ${index + 1} of worker nodes`}
+                    onClick={() => setWorkers(workers.filter((_, at) => at !== index))}>
+                    <XIcon />
+                  </Button>
+                </div>
+              );
+            })}
+            {rowWithoutCount && <FieldError>Each row has one worker node or more.</FieldError>}
+            {tooManyWorkers && <FieldError>A unit may have up to {options.maxWorkers} worker nodes.</FieldError>}
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={workerCount >= options.maxWorkers}
+                onClick={() =>
+                  // Each like the main node, but with no GPU until one is chosen.
+                  setWorkers([
+                    ...workers,
+                    { count: "1", cpu: chosen.cpu ?? "", memory: chosen.memory ?? "", gpu: options.gpu.at(0) ?? "0" },
+                  ])
+                }>
+                <PlusIcon />
+                Add worker nodes
+              </Button>
+            </div>
+          </FieldSet>
         )}
         {chosenType === "local" && (
           <Field>
@@ -183,10 +271,47 @@ function CreateUnitForm({ onCreated }: { onCreated: () => void }) {
         </DialogClose>
         <Button
           type="submit"
-          disabled={!options || create.isPending}>
+          disabled={!options || create.isPending || tooManyWorkers || rowWithoutCount}>
           {create.isPending ? "Making it…" : "Make it"}
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+/** A choice of one of a node's limits, among those the deployment offers. */
+function LimitField({
+  id,
+  limit,
+  options,
+  value,
+  onChange,
+}: {
+  id: string;
+  limit: Limit;
+  options: UnitOptions;
+  value: string | undefined;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{limitNames[limit]}</FieldLabel>
+      <Select
+        value={value}
+        onValueChange={onChange}>
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper">
+          {options[limit].map(each => (
+            <SelectItem
+              key={each}
+              value={each}>
+              {each}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
   );
 }

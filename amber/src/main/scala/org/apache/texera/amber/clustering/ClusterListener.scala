@@ -42,6 +42,15 @@ import scala.collection.mutable.ArrayBuffer
 object ClusterListener {
   final case class GetAvailableNodeAddresses()
 
+  /**
+    * Asks for the roles of each node of the cluster, as a Map from its address: "master",
+    * "worker", "gpu" (the node's TEXERA_UNIT_NODE_ROLES). Pekko's own data-center role is left out.
+    */
+  final case class GetNodeRoles()
+
+  /** The roles a member has that say which operators it runs. */
+  def rolesOf(roles: Set[String]): Set[String] = roles.filterNot(_.startsWith("dc-"))
+
   var numWorkerNodesInCluster = 0
 }
 
@@ -67,6 +76,10 @@ class ClusterListener extends Actor with AmberLogging {
       updateClusterStatus(evt)
     case ClusterListener.GetAvailableNodeAddresses() =>
       sender() ! getAllAddress.toArray
+    case ClusterListener.GetNodeRoles() =>
+      sender() ! cluster.state.members.unsorted
+        .map(member => member.address -> ClusterListener.rolesOf(member.roles))
+        .toMap
     case other =>
       println(other)
   }

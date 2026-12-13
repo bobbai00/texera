@@ -56,7 +56,7 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalPlan,
   PhysicalPlanRoundTrip,
   PortIdentity,
-  PreferCoordinator,
+  OnRole,
   BoundEnvironment,
   PythonEnvironmentRef,
   RepositoryMounts,
@@ -1834,6 +1834,30 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
   private val unbuilt = 98
 
   /** The fixtures' environments, recording every request it is asked to bind. */
+  it should "have an operator whose version runs its GPU build run on the unit's nodes with a GPU" in {
+    // Environment 12 runs its GPU build, as a version made for GPUs does on a unit with a GPU.
+    val environments = new PythonEnvironmentResolver {
+      override def resolve(requested: PythonEnvironmentRef.Requested): BoundEnvironment =
+        TestOperators.fixtureEnvironment(requested)
+      override def onGpu(environment: BoundEnvironment): Boolean = environment.rid == 12
+    }
+    val source = udfIn(None)
+    val onGpu = tupleUdfIn(Some(12), workers = 2)
+    val onCpu = tupleUdfIn(None)
+
+    val result = runCompiler(environments = environments).compile(
+      pojo(List(source, onGpu, onCpu), chain(source, onGpu, onCpu))
+    )
+
+    assert(result.operatorIdToError.isEmpty, s"unexpected errors: ${result.operatorIdToError}")
+    assert(physicalOpOf(result, onGpu).locationPreference.contains(OnRole("gpu")))
+    assert(physicalOpOf(result, onGpu).suggestedWorkerNum.contains(2))
+    assert(physicalOpOf(result, onCpu).locationPreference.isEmpty)
+    assert(physicalOpOf(result, source).locationPreference.isEmpty)
+    // The plan is saved with the role.
+    assertSavable(result)
+  }
+
   private class RecordingEnvironments extends PythonEnvironmentResolver {
     val asked: mutable.ArrayBuffer[PythonEnvironmentRef.Requested] = mutable.ArrayBuffer.empty
     override def resolve(requested: PythonEnvironmentRef.Requested): BoundEnvironment = {
@@ -1898,11 +1922,11 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     // One that runs no Python is bound to nothing.
     assert(environmentOf(result, limit) == PythonEnvironmentRef.Default)
     assert(environments.asked.sortBy(_.picked) == List(PythonEnvironmentRef.Default, picked))
-    // A unit fetches builds to the coordinator's node alone, so the operators' workers run
-    // there, whatever the operator preferred; any other operator keeps its preference.
-    assert(physicalOpOf(result, source).locationPreference.contains(PreferCoordinator))
+    // Every node of a unit makes the environments of the workers it runs ready, so each
+    // operator keeps its own preference.
+    assert(physicalOpOf(result, source).locationPreference.isEmpty)
     val parallel = physicalOpOf(result, downstream)
-    assert(parallel.locationPreference.contains(PreferCoordinator))
+    assert(parallel.locationPreference.isEmpty)
     assert(parallel.parallelizable && parallel.suggestedWorkerNum.contains(3))
     assert(physicalOpOf(result, limit).locationPreference.isEmpty)
     // The plan is saved with each version's builds.

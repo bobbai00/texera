@@ -27,7 +27,7 @@ import org.apache.texera.dao.jooq.generated.enums.{
   WorkflowComputingUnitTypeEnum
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
-import org.apache.texera.resource.ComputingUnitEntry
+import org.apache.texera.resource.{ComputingUnitEntry, ComputingUnitNodes}
 import org.apache.texera.service.resource.ComputingUnitManagingResource.{
   DashboardWorkflowComputingUnit,
   WorkflowComputingUnitMetrics
@@ -44,8 +44,10 @@ import org.jooq.{DSLContext, EnumType}
 
 import java.sql.Timestamp
 import scala.jdk.CollectionConverters.CollectionHasAsScala
+import scala.util.control.NonFatal
 
 object ComputingUnitHelpers {
+  private val logger = org.slf4j.LoggerFactory.getLogger(getClass)
 
   /**
     * Owner (avatar, name) keyed by uid, resolved in one query. Blank values collapse to `null`;
@@ -300,19 +302,30 @@ object ComputingUnitHelpers {
   def reconcileVanishedKubernetesUnits(
       ctx: DSLContext,
       units: List[ComputingUnitEntry],
-      podSnapshots: Map[String, PodStatusSnapshot]
+      podSnapshots: Map[String, PodStatusSnapshot],
+      // What is left of a vanished unit in the cluster: its workers' pods and its policy.
+      deleteRest: Int => Unit = cuid => KubernetesClient.deleteUnit(cuid)
   ): List[ComputingUnitEntry] = {
     val (live, vanished) = partitionLiveUnits(units, podSnapshots)
     if (vanished.nonEmpty) {
+      val now = new Timestamp(System.currentTimeMillis())
       ctx
         .update(WORKFLOW_COMPUTING_UNIT)
-        .set(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME, new Timestamp(System.currentTimeMillis()))
+        .set(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME, now)
         .set(
           WORKFLOW_COMPUTING_UNIT.TERMINATION_REASON,
           WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED
         )
         .where(WORKFLOW_COMPUTING_UNIT.CUID.in(vanished.map(_.cuid): _*))
         .execute()
+      ComputingUnitNodes.release(ctx, vanished.map(_.cuid), now)
+      vanished.foreach { unit =>
+        try deleteRest(unit.cuid)
+        catch {
+          case NonFatal(e) =>
+            logger.warn(s"Failed to delete what is left of computing unit cuid=${unit.cuid}", e)
+        }
+      }
     }
     live
   }

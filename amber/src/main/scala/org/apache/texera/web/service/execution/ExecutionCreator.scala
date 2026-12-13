@@ -41,7 +41,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
-import org.apache.texera.resource.{AccessLevel, ComputingUnits}
+import org.apache.texera.resource.{AccessLevel, ComputingUnitNodes, ComputingUnits}
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
   ReplayExecutionInfo
@@ -371,7 +371,11 @@ class ExecutionCreator(
           warehouse,
           checked.settings,
           checked.plan,
-          checked.target
+          checked.target,
+          gpu = ComputingUnitNodes.hasGpu(
+            SqlServer.getInstance().createDSLContext(),
+            Integer.valueOf(checked.computingUnitId)
+          )
         ),
         authorization,
         compileDeadline

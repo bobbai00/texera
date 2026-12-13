@@ -22,7 +22,7 @@ package org.apache.texera.amber.engine.architecture.common
 import org.apache.pekko.actor.{Actor, ActorRef, Address, Stash}
 import org.apache.pekko.pattern.ask
 import org.apache.pekko.util.Timeout
-import org.apache.texera.amber.clustering.ClusterListener.GetAvailableNodeAddresses
+import org.apache.texera.amber.clustering.ClusterListener.{GetAvailableNodeAddresses, GetNodeRoles}
 import org.apache.texera.amber.core.virtualidentity.{ActorVirtualIdentity, ChannelIdentity}
 import org.apache.texera.amber.engine.architecture.common.WorkflowActor._
 import org.apache.texera.amber.engine.architecture.logreplay.{
@@ -94,6 +94,12 @@ abstract class WorkflowActor(
         5.seconds
       )
       .asInstanceOf[Array[Address]]
+  }
+  actorService.getNodeRolesFunc = () => {
+    implicit val timeout: Timeout = 5.seconds
+    Await
+      .result(context.actorSelection("/user/cluster-info") ? GetNodeRoles(), 5.seconds)
+      .asInstanceOf[Map[Address, Set[String]]]
   }
   val actorRefMappingService: PekkoActorRefMappingService = new PekkoActorRefMappingService(
     actorService

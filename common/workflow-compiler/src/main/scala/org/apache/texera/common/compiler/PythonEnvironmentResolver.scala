@@ -32,6 +32,12 @@ trait PythonEnvironmentResolver {
     *                                      for the user who runs the workflow
     */
   def resolve(requested: PythonEnvironmentRef.Requested): BoundEnvironment
+
+  /**
+    * Whether `environment`, which [[resolve]] bound, runs its GPU build: its operators then run on
+    * the nodes of the computing unit that have a GPU.
+    */
+  def onGpu(environment: BoundEnvironment): Boolean = false
 }
 
 /**

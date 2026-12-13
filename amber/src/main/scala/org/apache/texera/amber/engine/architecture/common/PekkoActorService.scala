@@ -40,6 +40,11 @@ class PekkoActorService(val id: ActorVirtualIdentity, actorContext: ActorContext
     getAvailableNodeAddressesFunc()
   }
 
+  // The roles of each node of the cluster: asked only to place an operator that prefers a role.
+  var getNodeRolesFunc: () => Map[Address, Set[String]] = () => Map.empty
+
+  def getClusterNodeRoles: Map[Address, Set[String]] = getNodeRolesFunc()
+
   def actorOf(props: Props): ActorRef = {
     actorContext.actorOf(props)
   }

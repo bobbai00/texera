@@ -104,6 +104,9 @@ object RunCompilationResource {
     *                         stored: those are the compiler's to find, so any sent are ignored
     * @param targetOperatorId the operator the run executes up to: only it and the operators
     *                         upstream of it are compiled. None for the whole workflow.
+    * @param gpu              whether the computing unit the run is for has a node with a GPU:
+    *                         an environment version made for GPUs then runs its GPU build, on
+    *                         those nodes. None as false.
     */
   case class RunCompileRequest(
       workflowId: Long,
@@ -111,7 +114,8 @@ object RunCompilationResource {
       warehouse: Option[String],
       settings: WorkflowSettings,
       logicalPlan: LogicalPlanPojo,
-      targetOperatorId: Option[String]
+      targetOperatorId: Option[String],
+      gpu: Option[Boolean] = None
   )
 
   /**
@@ -167,7 +171,7 @@ object RunCompilationResource {
   * errors, [[CompilationRefusal]]), 404 for a change to an operator the workflow does not
   * have, 504 when a compile takes longer than its deadline, and 503 when too many wait.
   *
-  * @param bindingsFor     what a run's plan is bound to, for a user
+  * @param bindingsFor     what a run's plan is bound to, for a user, on a unit with a GPU or not
   * @param repositoriesFor pins the dataset and model versions a change names, for a user
   */
 @Consumes(Array(MediaType.APPLICATION_JSON))
@@ -175,7 +179,7 @@ object RunCompilationResource {
 @RolesAllowed(Array("REGULAR", "ADMIN"))
 @Path("/compile")
 class RunCompilationResource(
-    bindingsFor: Integer => CompileFor.Run,
+    bindingsFor: (Integer, Boolean) => CompileFor.Run,
     repositoriesFor: Integer => RepositoryVersionResolver,
     compiles: ExecutorService,
     compileDeadline: FiniteDuration
@@ -214,7 +218,7 @@ class RunCompilationResource(
       val plan = withinDeadline {
         PlanToRun.make(
           run,
-          bindingsFor(uid),
+          bindingsFor(uid, Option(request.gpu).flatten.contains(true)),
           request.logicalPlan,
           Option(request.targetOperatorId).flatten
         )

@@ -44,7 +44,6 @@ import org.apache.texera.amber.core.workflow.{
   OperatorUpdate,
   PhysicalPlanCodec,
   PortIdentity,
-  PreferCoordinator,
   PythonEnvironmentRef,
   RepositoryMounts
 }
@@ -116,10 +115,14 @@ class RunCompilationResourceSpec
   private def resourceWith(
       bindings: Integer => CompileFor.Run = bindingsFor,
       compiles: ExecutorService = pool,
-      deadline: FiniteDuration = RunCompilationResource.CompileDeadline
+      deadline: FiniteDuration = RunCompilationResource.CompileDeadline,
+      onGpu: Boolean => Unit = _ => ()
   ): RunCompilationResource =
     new RunCompilationResource(
-      bindings,
+      (uid, gpu) => {
+        onGpu(gpu)
+        bindings(uid)
+      },
       FileResolver.repositoryVersionResolverForUser,
       compiles,
       deadline
@@ -390,7 +393,8 @@ class RunCompilationResourceSpec
     (environment.name, environment.rid, environment.version) shouldBe (("ml", ml, 1))
     environment.builds should have size 2
     environment.builds.map(_.sha256) shouldBe Seq(None, None)
-    udfOp.locationPreference shouldBe Some(PreferCoordinator)
+    // Its workers run on any node: each makes the environments of its workers ready.
+    udfOp.locationPreference shouldBe None
 
     // The other user may not use it: the owner's is not shared with them.
     val refusal = refusalOf(
@@ -456,6 +460,17 @@ class RunCompilationResourceSpec
         .where(SITE_SETTINGS.KEY.eq("csv_parser_max_columns"))
         .execute()
     }
+  }
+
+  it should "bind a run's plan for a unit with a GPU only when the request says the unit has one" in {
+    val asked = scala.collection.mutable.ArrayBuffer.empty[Boolean]
+    withResource(resourceWith(onGpu = gpu => asked += gpu)) { on =>
+      planOf(post("/compile/run", runBody(textPlan()), on = on))
+      planOf(post("/compile/run", runBody(textPlan()).put("gpu", true), on = on))
+      planOf(post("/compile/run", runBody(textPlan()).put("gpu", false), on = on))
+    }
+
+    asked.toList shouldBe List(false, true, false)
   }
 
   it should "compile only the target and what is upstream of it, given a target" in {

@@ -57,6 +57,7 @@ import org.apache.texera.amber.engine.architecture.common.WorkflowActor.{Network
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
   BuildStore,
   EnvironmentCache,
+  FakeEnvironments,
   LocalPython,
   PythonEnvironments
 }
@@ -87,6 +88,7 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.{ExecutorService, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import scala.concurrent.{Await, ExecutionContext, Future}
 import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._
 import scala.util.Using
@@ -135,9 +137,17 @@ class PythonWorkflowWorkerSpec
     1.minute
   )
 
-  /** A version whose build is on the unit, and one whose build is not. */
+  /**
+    * A version whose build is on the unit, and one whose build is not, which the manager made but
+    * the unit's bucket does not hold, so no node of the unit can fetch it.
+    */
   private val installed = standInEnvironment("installed")
-  private val absent = standInEnvironment("absent")
+  private val absent = standInEnvironment("absent", made = true)
+
+  /** Why a worker of an operator in `absent` does not start. */
+  private def absentCannotBeFetched: String =
+    "absent, version 1 could not be fetched to this computing unit: " +
+      s"This suite's bucket holds no build ${absent.top.key}."
 
   override def beforeAll(): Unit = {
     putInterpreter(installed, "exit 0")
@@ -419,11 +429,18 @@ class PythonWorkflowWorkerSpec
     } catch { case _: Throwable => () }
 
   /** Version 1 of environment `name`, on one build, whose key is `name`'s digest. */
-  private def standInEnvironment(name: String): BoundEnvironment = {
+  /**
+    * Version 1 of environment `name`, of one build.
+    *
+    * @param made whether the plan says what the build's archive is, as a plan compiled once the
+    *             manager made it does: a node then fetches it at once, without waiting for it
+    */
+  private def standInEnvironment(name: String, made: Boolean = false): BoundEnvironment = {
     val key = HexFormat
       .of()
       .formatHex(MessageDigest.getInstance("SHA-256").digest(name.getBytes(StandardCharsets.UTF_8)))
-    BoundEnvironment(name, 1, 1, Seq(EnvironmentBuild(key, None, None)))
+    val (sha256, bytes) = if (made) (Some("0" * 64), Some(1L)) else (None, None)
+    BoundEnvironment(name, 1, 1, Seq(EnvironmentBuild(key, sha256, bytes)))
   }
 
   /**
@@ -531,13 +548,28 @@ class PythonWorkflowWorkerSpec
     Files.isExecutable(Path.of(interpreter)) shouldBe true
   }
 
-  it should "fail, rather than run another Python, when the build of its operator's version is not on the unit" in {
+  it should "make the build of its operator's version ready on its node before it runs it, as on a node that joined the unit after its run began" in {
+    val environments = new FakeEnvironments(python = "/opt/stand-in/bin/python")
+    environments.hold(absent)
+    val worker = TestActorRef[InertPythonWorkflowWorker](
+      new InertPythonWorkflowWorker(config(Some(absent)), environments)
+    )
+
+    val chosen = Future(chosenPythonBin(worker.underlyingActor))(ExecutionContext.global)
+    awaitCond(environments.preparing(absent).isDefined, 10.seconds)
+    chosen.isCompleted shouldBe false
+    environments.preparing(absent).get.done()
+
+    Await.result(chosen, 10.seconds) shouldBe "/opt/stand-in/bin/python"
+  }
+
+  it should "fail, rather than run another Python, when the build of its operator's version cannot be fetched to its node" in {
     val worker = newWorker(config(Some(absent)))
 
     val failure = failureOf(chosenPythonBin(worker.underlyingActor))
 
     failure shouldBe an[IllegalStateException]
-    failure.getMessage shouldBe "absent, version 1 is not on this computing unit."
+    failure.getMessage shouldBe absentCannotBeFetched
   }
 
   it should "fail when its operator is bound to no version, on a unit that runs builds" in {
@@ -554,7 +586,7 @@ class PythonWorkflowWorkerSpec
 
     val failure = failureOf(readPrivate[Unit](actor, "startPythonProcess"))
 
-    failure.getMessage shouldBe "absent, version 1 is not on this computing unit."
+    failure.getMessage shouldBe absentCannotBeFetched
     readPrivate[Process](actor, "pythonServerProcess") shouldBe null
   }
 

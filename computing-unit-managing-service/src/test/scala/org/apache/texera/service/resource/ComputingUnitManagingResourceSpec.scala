@@ -40,9 +40,12 @@ import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComput
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.resource.{ComputingUnitEntry, ComputingUnits, Resources}
 import org.apache.texera.service.resource.ComputingUnitManagingResource.{
+  WorkerNodeParams,
   WorkflowComputingUnitCreationParams,
   WorkflowComputingUnitMetrics,
-  WorkflowComputingUnitResourceLimit
+  WorkflowComputingUnitResourceLimit,
+  checkNodeLimits,
+  workerNodesOf
 }
 
 import scala.collection.mutable.ListBuffer
@@ -371,6 +374,58 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
 
     // The unit is persisted, not just echoed back
     unitName(cuid) shouldBe "local-cu"
+  }
+
+  it should "record a local unit as one node, its master, whose size nobody told Texera" in {
+    val created = resource.createWorkflowComputingUnit(
+      localCreationParams("local-nodes-cu", Some("http://localhost:8085")),
+      creatorUser
+    )
+    val cuid = created.computingUnit.cuid
+
+    val nodes = resource.getComputingUnitNodes(cuid, creatorUser)
+    nodes.map(_.node.role) shouldBe List("MASTER")
+    nodes.map(node => (node.node.cpu, node.node.memory, node.node.gpu, node.node.podName)) shouldBe
+      List(("NaN", "NaN", 0, None))
+    // The machine at its URI is the unit, up while the unit is.
+    nodes.map(_.phase) shouldBe List("Running")
+
+    resource.terminateComputingUnit(cuid, creatorUser).getStatus shouldBe 200
+    val released = resource.getComputingUnitNodes(cuid, creatorUser)
+    released.map(_.phase) shouldBe List("Gone")
+    released.flatMap(_.node.released) should have size 1
+  }
+
+  it should "answer the nodes of a unit the caller may not use as a unit that is not there" in {
+    insertLocalUnit(cuid = 9918, ownerUid = 901, name = "victim-cu-nodes")
+    a[NotFoundException] should be thrownBy resource.getComputingUnitNodes(9918, strangerUser)
+  }
+
+  it should "refuse worker nodes for a local unit, which is the one machine at its URI" in {
+    val worker = WorkerNodeParams("1", "1Gi", "0", "1G", Some(2))
+    checkCreationRejected(
+      localCreationParams("local-with-workers", Some("http://localhost:8085"))
+        .copy(workers = Some(List(worker))),
+      "has no worker nodes"
+    )
+  }
+
+  "workerNodesOf" should "make one pod of each row's count, counted from 1, one when no count is given" in {
+    val small = WorkerNodeParams("1", "1Gi", "0", "1G", Some(2))
+    val big = WorkerNodeParams("4", "4Gi", "1", "2G")
+    val params = localCreationParams("rows", None).copy(workers = Some(List(small, big)))
+
+    workerNodesOf(params) shouldBe List((1, small), (2, small), (3, big))
+    workerNodesOf(params.copy(workers = None)) shouldBe empty
+  }
+
+  "checkNodeLimits" should "name the worker node whose limits are not among the options" in {
+    val thrown = the[ForbiddenException] thrownBy
+      checkNodeLimits("Worker node 2: ", "999", "1Gi", "0", "1G")
+    thrown.getMessage should startWith("Worker node 2: CPU quantity '999' is not allowed.")
+
+    val heap = the[ForbiddenException] thrownBy checkNodeLimits("", "1", "1Gi", "0", "2G")
+    heap.getMessage should include("JVM memory size (2G) cannot exceed")
   }
 
   it should "reject a whitespace-only name with ForbiddenException and store nothing" in {

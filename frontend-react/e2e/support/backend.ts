@@ -524,6 +524,46 @@ export class Backend {
     }
   }
 
+  /**
+   * Starts a unit of the cluster named `name` with `workers` worker nodes beside its main node, each of the smallest
+   * size the deployment offers, and waits until the pod of every node runs. Only a deployment on Kubernetes
+   * (E2E_UNIT=kubernetes) makes one.
+   */
+  async startUnitWithWorkers(name: string, workers: number): Promise<{ cuid: number; name: string }> {
+    const limits = (await (await this.api.get("/api/computing-unit/limits")).json()) as {
+      cpuLimitOptions: string[];
+      memoryLimitOptions: string[];
+      gpuLimitOptions: string[];
+    };
+    const size = {
+      cpuLimit: limits.cpuLimitOptions[0],
+      memoryLimit: limits.memoryLimitOptions[0],
+      gpuLimit: limits.gpuLimitOptions[0],
+      jvmMemorySize: "1G",
+    };
+    const created = await this.api.post("/api/computing-unit/create", {
+      data: { unitType: "kubernetes", name, ...size, shmSize: "64Mi", workers: [{ ...size, count: workers }] },
+      failOnStatusCode: false,
+    });
+    if (!created.ok()) throw new Error(`Could not start a computing unit: ${created.status()} ${await created.text()}`);
+    const { cuid } = ((await created.json()) as { computingUnit: { cuid: number } }).computingUnit;
+    const deadline = Date.now() + 5 * 60_000;
+    for (;;) {
+      const nodes = (await (await this.api.get(`/api/computing-unit/${cuid}/nodes`)).json()) as { phase: string }[];
+      if (nodes.length === workers + 1 && nodes.every(({ phase }) => phase === "Running")) return { cuid, name };
+      if (Date.now() > deadline) {
+        throw new Error(`The nodes of the unit did not start within five minutes: ${JSON.stringify(nodes)}`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  }
+
+  /** Ends a unit, and with it the pods of its nodes: an answer other than success fails the test. */
+  async terminateUnit(cuid: number): Promise<void> {
+    const ended = await this.api.delete(`/api/computing-unit/${cuid}/terminate`, { failOnStatusCode: false });
+    if (!ended.ok()) throw new Error(`Could not end computing unit ${cuid}: ${ended.status()} ${await ended.text()}`);
+  }
+
   /** Whether this user may read a dataset or a model of that name, their own or one shared with them. */
   async has(kind: "dataset" | "model", name: string): Promise<boolean> {
     const response = await this.api.get(`/api/${kind}/list`);

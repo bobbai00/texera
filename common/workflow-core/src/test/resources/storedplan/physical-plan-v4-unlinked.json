@@ -1,5 +1,5 @@
 {
-  "formatVersion": 3,
+  "formatVersion": 4,
   "workflowId": {
     "id": "7"
   },
@@ -47,7 +47,7 @@
         }
       },
       "parallelizable": true,
-      "locationPreference": "NO_PREFERENCE",
+      "locationPreference": "ROUND_ROBIN",
       "partitionRequirement": [
         {
           "partition": {
@@ -260,7 +260,7 @@
         }
       },
       "parallelizable": true,
-      "locationPreference": "ROUND_ROBIN",
+      "locationPreference": "ON_ROLE",
       "partitionRequirement": [
         {
           "partition": {
@@ -420,7 +420,8 @@
           "picked": 12,
           "required": "hugging-face"
         }
-      }
+      },
+      "locationRole": "gpu"
     }
   ],
   "links": [

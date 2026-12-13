@@ -19,9 +19,18 @@
 
 package org.apache.texera.web.service
 
+import org.apache.pekko.actor.{Address, RootActorPath}
+import org.apache.pekko.cluster.Cluster
+import org.apache.pekko.pattern.ask
+import org.apache.pekko.util.Timeout
+import org.apache.texera.amber.clustering.ClusterListener
 import org.apache.texera.amber.core.virtualidentity.OperatorIdentity
 import org.apache.texera.amber.core.workflow.{BoundEnvironment, PhysicalPlan, PythonEnvironmentRef}
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments
+import org.apache.texera.amber.engine.architecture.deploysemantics.NodePlacement
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
+  EnvironmentAgent,
+  PythonEnvironments
+}
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.{
   Building,
   Fetched,
@@ -30,17 +39,27 @@ import org.apache.texera.amber.engine.architecture.pythonworker.environment.Pyth
   Present
 }
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.ConsoleMessageType.PRINT
+import org.apache.texera.amber.engine.common.AmberRuntime
 import org.apache.texera.web.service.ExecutionEnvironmentService.{
   EnvironmentNotReady,
+  UnitNodes,
   environmentsOf,
-  sizeOf
+  sizeOf,
+  unwrapped
 }
 
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.{CompletableFuture, Executors, ScheduledExecutorService, TimeUnit}
+import java.util.concurrent.{
+  CompletableFuture,
+  CompletionException,
+  Executors,
+  ScheduledExecutorService,
+  TimeUnit
+}
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
-import scala.util.control.NonFatal
+import scala.jdk.FutureConverters._
+import scala.util.Try
 
 object ExecutionEnvironmentService {
 
@@ -86,6 +105,41 @@ object ExecutionEnvironmentService {
       failure: NotReady
   ) extends RuntimeException(failure.reason, failure)
 
+  /**
+    * The nodes of the computing unit's cluster, as its master sees them: its own, every node in
+    * the order the cluster lists them, and each node's roles.
+    */
+  final case class UnitNodes(self: Address, nodes: Seq[Address], roles: Map[Address, Set[String]])
+
+  /** This unit's nodes now; None when it runs no engine of its own, or no cluster, as in a test. */
+  def nodesOfThisUnit(): Option[UnitNodes] =
+    Option(AmberRuntime.actorSystem).flatMap(system => Try(Cluster(system)).toOption).map {
+      cluster =>
+        val members = cluster.state.members.toSeq
+        UnitNodes(
+          cluster.selfAddress,
+          // The master before its cluster lists it: itself.
+          if (members.isEmpty) Seq(cluster.selfAddress) else members.map(_.address),
+          members.map(member => member.address -> ClusterListener.rolesOf(member.roles)).toMap
+        )
+    }
+
+  /** Asks the environment agent of `node` to make `environment` ready there. */
+  def askNode(node: Address, environment: BoundEnvironment): CompletableFuture[Any] = {
+    val agent = AmberRuntime.actorSystem.actorSelection(
+      RootActorPath(node) / "user" / EnvironmentAgent.Name
+    )
+    implicit val timeout: Timeout = Timeout(EnvironmentAgent.PrepareLimit)
+    (agent ? EnvironmentAgent.Prepare(environment)).asJava.toCompletableFuture
+  }
+
+  /** What a failed stage failed with, out of the CompletionException a later stage wraps it in. */
+  private[service] def unwrapped(failure: Throwable): Throwable =
+    failure match {
+      case wrapped: CompletionException if wrapped.getCause != null => unwrapped(wrapped.getCause)
+      case other                                                    => other
+    }
+
   /** A size, as a console says it: "340 MB". */
   private[service] def sizeOf(bytes: Long): String =
     Seq("GB" -> 1e9, "MB" -> 1e6, "kB" -> 1e3)
@@ -103,18 +157,29 @@ object ExecutionEnvironmentService {
   * still waits, every `reminderInterval`, and that it is ready. An environment that was here
   * already is ready at once, and nothing is said of it.
   *
-  * A fetch is the unit's, shared by every run that needs the build: a run only waits for it. A
+  * On a unit with worker nodes, an environment is made ready on every node that may run workers
+  * of an operator in it ([[NodePlacement]]): here, and on each other node by its
+  * [[EnvironmentAgent]], which answers once it is ready there, or why it cannot be. The console
+  * says which node fetched builds, once they are there.
+  *
+  * A fetch is the node's, shared by every run that needs the build: a run only waits for it. A
   * run that is no longer awaited is told nothing more, and its fetches go on.
   *
-  * @param awaited whether the run still waits to start: false once it is killed, superseded or
-  *                failed
+  * @param awaited   whether the run still waits to start: false once it is killed, superseded or
+  *                  failed
+  * @param unitNodes the nodes of the unit now
+  * @param askNode   asks another node of the unit to make an environment ready, which answers
+  *                  [[EnvironmentAgent.Prepared]] or [[EnvironmentAgent.NotPrepared]]
   */
 class ExecutionEnvironmentService(
     plan: PhysicalPlan,
     console: ExecutionConsoleService,
     environments: PythonEnvironments,
     awaited: () => Boolean,
-    reminderInterval: FiniteDuration = ExecutionEnvironmentService.ReminderInterval
+    reminderInterval: FiniteDuration = ExecutionEnvironmentService.ReminderInterval,
+    unitNodes: () => Option[UnitNodes] = () => ExecutionEnvironmentService.nodesOfThisUnit(),
+    askNode: (Address, BoundEnvironment) => CompletableFuture[Any] =
+      ExecutionEnvironmentService.askNode
 ) {
 
   /**
@@ -129,6 +194,7 @@ class ExecutionEnvironmentService(
     val used = environmentsOf(plan)
     val pending = new AtomicInteger(used.size)
     if (used.isEmpty) prepared.complete(())
+    val unit = unitNodes()
     used.foreach {
       case (environment, operators) =>
         val asked = System.nanoTime()
@@ -140,13 +206,10 @@ class ExecutionEnvironmentService(
             )
           }
 
-        val ready = environments.prepare(
-          environment,
-          {
-            case Building => tell(s"Waiting for ${environment.title} to be built")
-            case Fetching(bytes) =>
-              tell(s"Fetching ${environment.title}${bytes.fold("")(size => s" (${sizeOf(size)})")}")
-          }
+        val (onThisNode, onOtherNodes) = nodesOf(environment, unit)
+        val ready = CompletableFuture.allOf(
+          (Option.when(onThisNode)(prepareHere(environment, operators, tell)).toSeq ++
+            onOtherNodes.map(prepareOn(_, environment, operators, tell))): _*
         )
         val reminder = ExecutionEnvironmentService.reminders.scheduleAtFixedRate(
           () =>
@@ -155,15 +218,61 @@ class ExecutionEnvironmentService(
           reminderInterval.toMillis,
           TimeUnit.MILLISECONDS
         )
-        ready.whenComplete { (environmentReady, failure) =>
+        ready.whenComplete { (_, failure) =>
           reminder.cancel(false)
-          try {
-            failure match {
-              case null =>
-              case notReady: NotReady =>
-                throw new EnvironmentNotReady(environment, operators, notReady)
-              case other => throw other
-            }
+          if (failure == null) {
+            if (pending.decrementAndGet() == 0) prepared.complete(())
+          } else prepared.completeExceptionally(unwrapped(failure))
+        }
+    }
+    prepared
+  }
+
+  /**
+    * Whether workers of the operators that run in `environment` may run on this node, and the
+    * other nodes of the unit they may run on.
+    */
+  private def nodesOf(
+      environment: BoundEnvironment,
+      unit: Option[UnitNodes]
+  ): (Boolean, Seq[Address]) =
+    unit match {
+      case None => (true, Nil)
+      case Some(UnitNodes(self, nodes, roles)) =>
+        val places = plan.operators.toSeq
+          .filter(_.pythonEnvironment match {
+            case PythonEnvironmentRef.Bound(`environment`, _) => true
+            case _                                            => false
+          })
+          .flatMap(op => NodePlacement.nodesFor(NodePlacement.preferenceOf(op), nodes, self, roles))
+          .distinct
+        (places.contains(self), places.filterNot(_ == self))
+    }
+
+  /** Makes `environment` ready on this node: done, or failed with an [[EnvironmentNotReady]]. */
+  private def prepareHere(
+      environment: BoundEnvironment,
+      operators: Seq[OperatorIdentity],
+      tell: (String, String) => Unit
+  ): CompletableFuture[Unit] =
+    environments
+      .prepare(
+        environment,
+        {
+          case Building => tell(s"Waiting for ${environment.title} to be built", "")
+          case Fetching(bytes) =>
+            tell(
+              s"Fetching ${environment.title}${bytes.fold("")(size => s" (${sizeOf(size)})")}",
+              ""
+            )
+        }
+      )
+      .handle[Unit] { (environmentReady, failure) =>
+        Option(failure).map(unwrapped) match {
+          case Some(notReady: NotReady) =>
+            throw new EnvironmentNotReady(environment, operators, notReady)
+          case Some(other) => throw other
+          case None =>
             environmentReady match {
               case Present =>
               case Fetched(bytes, seconds) =>
@@ -174,12 +283,42 @@ class ExecutionEnvironmentService(
                   else s"Its builds, ${sizeOf(bytes)}, were fetched to this computing unit."
                 )
             }
-            if (pending.decrementAndGet() == 0) prepared.complete(())
-          } catch {
-            case NonFatal(notPrepared) => prepared.completeExceptionally(notPrepared)
-          }
         }
+      }
+
+  /**
+    * Asks `node`, another node of the unit, to make `environment` ready: done, or failed with an
+    * [[EnvironmentNotReady]].
+    */
+  private def prepareOn(
+      node: Address,
+      environment: BoundEnvironment,
+      operators: Seq[OperatorIdentity],
+      tell: (String, String) => Unit
+  ): CompletableFuture[Unit] =
+    askNode(node, environment).handle[Unit] { (answer, failure) =>
+      def notReady(reason: String): Nothing =
+        throw new EnvironmentNotReady(environment, operators, new NotReady(reason))
+      Option(failure).map(unwrapped) match {
+        case Some(failed) =>
+          notReady(
+            s"The node at ${node.host.getOrElse(node.toString)} did not say whether it has " +
+              s"${environment.title}: ${failed.getMessage}"
+          )
+        case None =>
+          answer match {
+            case EnvironmentAgent.Prepared(name, bytes, seconds) =>
+              if (bytes > 0) {
+                tell(
+                  s"${environment.title} is ready on $name (${String
+                    .format(Locale.ROOT, "%.1f", Double.box(seconds))} s)",
+                  s"Its builds, ${sizeOf(bytes)}, were fetched to that node."
+                )
+              }
+            case EnvironmentAgent.NotPrepared(name, reason) => notReady(s"On $name: $reason")
+            case other =>
+              notReady(s"The node at ${node.host.getOrElse(node.toString)} answered $other.")
+          }
+      }
     }
-    prepared
-  }
 }

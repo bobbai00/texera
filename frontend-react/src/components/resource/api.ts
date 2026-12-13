@@ -996,6 +996,8 @@ export interface ComputingUnit extends Resource {
   type: "kubernetes" | "local";
   /** What the unit was made with, as the backend writes it, such as "2" CPUs and "4Gi". A local unit has none. */
   limits?: { cpu: string; memory: string; gpu: string };
+  /** The nodes a unit of the cluster has beside its main node, if it has any. */
+  workerNodes?: number;
 }
 
 /** A unit as the server sends it (DashboardWorkflowComputingUnit), with the fields the app reads. */
@@ -1039,10 +1041,11 @@ export function fromComputingUnitAnswer({
   accessPrivilege,
   ownerName,
 }: ComputingUnitAnswer): ComputingUnit {
-  const resource = JSON.parse(computingUnit.resource || "{}") as Record<string, string>;
-  const { cpuLimit, memoryLimit, gpuLimit } = resource;
+  const resource = JSON.parse(computingUnit.resource || "{}") as Record<string, string | number | undefined>;
+  const { cpuLimit, memoryLimit, gpuLimit } = resource as Record<string, string>;
   // A local unit's limits are "NaN": the backend does not set them.
   const limited = computingUnit.type === "kubernetes" && cpuLimit && cpuLimit !== "NaN";
+  const workerNodes = Number(resource.workerNodes ?? 0);
   return {
     kind: "computing-unit",
     id: computingUnit.cuid,
@@ -1054,5 +1057,6 @@ export function fromComputingUnitAnswer({
     status,
     type: computingUnit.type === "kubernetes" ? "kubernetes" : "local",
     ...(limited && { limits: { cpu: cpuLimit, memory: memoryLimit, gpu: gpuLimit } }),
+    ...(workerNodes > 0 && { workerNodes }),
   };
 }

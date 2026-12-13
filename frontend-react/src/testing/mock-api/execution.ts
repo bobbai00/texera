@@ -50,7 +50,18 @@ export interface MockComputingUnit {
   status: string;
   type: "kubernetes" | "local";
   /** What it was made with, as the service keeps it: "NaN" for each, for a local unit. */
-  resource: { cpuLimit: string; memoryLimit: string; gpuLimit: string };
+  resource: { cpuLimit: string; memoryLimit: string; gpuLimit: string; workerNodes?: number };
+  /** Its worker nodes beside its main node, each with what it has and where its pod stands. */
+  workers?: MockWorkerNode[];
+}
+
+/** A worker node of a unit of the cluster, as the service keeps it in a computing_unit_node row. */
+export interface MockWorkerNode {
+  cpu: string;
+  memory: string;
+  gpu: number;
+  /** As the cluster says of its pod: "Running", "Pending", "Failed" or "Gone". */
+  phase: string;
 }
 
 /** Adds a computing unit, running, owned by the admin and shared with no one unless told otherwise, and returns it. */
@@ -63,6 +74,7 @@ export function addComputingUnit(
     grants?: MockResource["grants"];
     type?: MockComputingUnit["type"];
     resource?: MockComputingUnit["resource"];
+    workers?: MockWorkerNode[];
     /** The project it is in, by its rid. */
     project?: number;
   }
@@ -73,7 +85,11 @@ export function addComputingUnit(
     creationTime: Date.UTC(2026, 10, 12, 12),
     status: seed.status ?? "Running",
     type: seed.type ?? "local",
-    resource: seed.resource ?? { cpuLimit: "NaN", memoryLimit: "NaN", gpuLimit: "NaN" },
+    resource: {
+      ...(seed.resource ?? { cpuLimit: "NaN", memoryLimit: "NaN", gpuLimit: "NaN" }),
+      ...(seed.workers?.length ? { workerNodes: seed.workers.length } : {}),
+    },
+    ...(seed.workers?.length ? { workers: seed.workers } : {}),
   };
   db.computingUnits.push(unit);
   db.resources.push({
@@ -515,14 +531,56 @@ export function executionHandlers(db: MockDb) {
     // GET /computing-unit/types -> the kinds of unit this deployment makes.
     http.get("/api/computing-unit/types", () => HttpResponse.json({ typeOptions: db.unitTypes })),
 
-    // GET /computing-unit/limits -> what a unit of the cluster may have.
+    // GET /computing-unit/limits -> what a unit of the cluster may have, and how many worker nodes beside its main.
     http.get("/api/computing-unit/limits", () =>
       HttpResponse.json({
         cpuLimitOptions: ["1", "2", "4"],
         memoryLimitOptions: ["1Gi", "2Gi", "4Gi"],
         gpuLimitOptions: ["0", "1"],
+        maxWorkerNodes: 4,
       })
     ),
+
+    // GET /computing-unit/{cuid}/nodes -> its main node, then its worker nodes, each with where its pod stands, if
+    // the user may use the unit; 404 if not.
+    http.get<{ cuid: string }>("/api/computing-unit/:cuid/nodes", ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const cuid = Number(params.cuid);
+      const unit = db.computingUnits.find(each => each.cuid === cuid);
+      const resource = db.resources.find(each => each.type === "computing-unit" && each.id === cuid);
+      if (!unit || !resource || !privilegeOf(db, resource, user.uid))
+        return errorResponse(404, `Computing unit ${cuid} is not found.`);
+      const local = unit.type === "local";
+      const started = unit.creationTime;
+      const main = {
+        node: {
+          nid: cuid * 10,
+          role: "MASTER",
+          cpu: unit.resource.cpuLimit,
+          memory: unit.resource.memoryLimit,
+          gpu: Number(unit.resource.gpuLimit) || 0,
+          podName: local ? null : `computing-unit-${cuid}`,
+          started,
+          released: null,
+        },
+        phase: local ? "Running" : unit.status === "Running" ? "Running" : "Pending",
+      };
+      const workers = (unit.workers ?? []).map((worker, index) => ({
+        node: {
+          nid: cuid * 10 + index + 1,
+          role: "WORKER",
+          cpu: worker.cpu,
+          memory: worker.memory,
+          gpu: worker.gpu,
+          podName: `computing-unit-${cuid}-worker-${index + 1}`,
+          started,
+          released: null,
+        },
+        phase: worker.phase,
+      }));
+      return HttpResponse.json([main, ...workers]);
+    }),
 
     // POST /computing-unit/create {name, unitType, cpuLimit, ...} -> the new unit. The service refuses a type it
     // does not make, a name that is empty, and a limit it does not offer, all with 403.
@@ -537,6 +595,13 @@ export function executionHandlers(db: MockDb) {
         gpuLimit: string;
         jvmMemorySize: string;
         shmSize: string;
+        workers?: {
+          cpuLimit: string;
+          memoryLimit: string;
+          gpuLimit: string;
+          jvmMemorySize: string;
+          count?: number;
+        }[];
       };
       if (!db.unitTypes.includes(body.unitType))
         return errorResponse(403, `Unit type ${body.unitType} is not supported.`);
@@ -544,6 +609,21 @@ export function executionHandlers(db: MockDb) {
       // A unit of the cluster needs the memory of its engine and its shared memory. The service fails on one
       // that is no quantity, such as the "NaN" it takes for a unit that runs elsewhere.
       if (body.unitType === "kubernetes" && ![body.jvmMemorySize, body.shmSize].every(isQuantity))
+        return errorResponse(500, "There was an error processing your request. It has been logged (ID fake).");
+      // Worker nodes are only for a unit of the cluster, each row of them with an engine's memory, up to 4 in all.
+      const workers = (body.workers ?? []).flatMap(row =>
+        Array.from({ length: row.count ?? 1 }, () => ({
+          cpu: row.cpuLimit,
+          memory: row.memoryLimit,
+          gpu: Number(row.gpuLimit) || 0,
+          phase: "Pending",
+        }))
+      );
+      if (body.unitType === "local" && workers.length > 0)
+        return errorResponse(403, "A local computing unit is the one machine at its URI: it has no worker nodes.");
+      if (workers.length > 4)
+        return errorResponse(403, `A computing unit may have up to 4 worker nodes; ${workers.length} were asked for.`);
+      if ((body.workers ?? []).some(row => !isQuantity(row.jvmMemorySize)))
         return errorResponse(500, "There was an error processing your request. It has been logged (ID fake).");
       // It goes into the project the Texera-Project header names, if it names one.
       const project = projectOfRequest(db, request, user.uid, "computing-unit");
@@ -555,6 +635,7 @@ export function executionHandlers(db: MockDb) {
         status: body.unitType === "kubernetes" ? "Pending" : "Running",
         type: body.unitType,
         resource: { cpuLimit: body.cpuLimit, memoryLimit: body.memoryLimit, gpuLimit: body.gpuLimit },
+        workers,
       });
       return HttpResponse.json({ computingUnit: { cuid: unit.cuid, name: unit.name }, status: unit.status });
     }),

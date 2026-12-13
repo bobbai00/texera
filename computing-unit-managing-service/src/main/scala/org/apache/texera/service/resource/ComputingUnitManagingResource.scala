@@ -32,6 +32,7 @@ import org.apache.texera.common.config.KubernetesConfig.{
   cpuLimitOptions,
   gpuLimitOptions,
   maxNumOfRunningComputingUnitsPerUser,
+  maxNumOfWorkerNodesPerComputingUnit,
   memoryLimitOptions
 }
 import org.apache.texera.common.config.{
@@ -49,6 +50,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   WORKFLOW_EXECUTIONS
 }
 import org.apache.texera.dao.jooq.generated.enums.{
+  ComputingUnitNodeRoleEnum,
   PrivilegeEnum,
   UserRoleEnum,
   WorkflowComputingUnitTerminationReasonEnum,
@@ -57,7 +59,14 @@ import org.apache.texera.dao.jooq.generated.enums.{
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.resource.ResourceAccess.Reached
-import org.apache.texera.resource.{AccessLevel, ComputingUnitEntry, ComputingUnits, Resources}
+import org.apache.texera.resource.{
+  AccessLevel,
+  ComputingUnitEntry,
+  ComputingUnitNodeEntry,
+  ComputingUnitNodes,
+  ComputingUnits,
+  Resources
+}
 import org.apache.texera.service.resource.ComputingUnitManagingResource._
 import org.apache.texera.service.util.{
   ComputingUnitEmailNotifier,
@@ -259,7 +268,8 @@ object ComputingUnitManagingResource {
         if (!marked) {
           None
         } else {
-          k8s.deletePod(cuid)
+          ComputingUnitNodes.release(ctx, Seq(cuid), terminationTime)
+          k8s.deleteUnit(cuid)
           Some(
             TerminatedComputingUnitInfo(
               cuid = cuid,
@@ -382,7 +392,9 @@ object ComputingUnitManagingResource {
     */
   private[resource] def observabilityComputingUnitEnv(
       cuid: Int,
-      lookup: String => Option[String]
+      lookup: String => Option[String],
+      // The pod's name for a worker node, whose telemetry is its own.
+      instance: Option[String] = None
   ): Map[String, String] = {
     val get = (name: String) => lookup(name).map(_.trim).filter(_.nonEmpty)
     if (get(EnvironmentalVariable.ENV_OTEL_EXPORTER_OTLP_ENDPOINT).isEmpty) {
@@ -396,7 +408,9 @@ object ComputingUnitManagingResource {
         .map(_.trim)
         .filter(_.nonEmpty)
         .filterNot(_.toLowerCase.startsWith("service.instance.id="))
-      val resourceAttrs = (kept :+ s"service.instance.id=computing-unit-$cuid").mkString(",")
+      val resourceAttrs =
+        (kept :+ s"service.instance.id=${instance.getOrElse(s"computing-unit-$cuid")}")
+          .mkString(",")
       forwarded + (EnvironmentalVariable.ENV_OTEL_RESOURCE_ATTRIBUTES -> resourceAttrs)
     }
   }
@@ -445,8 +459,81 @@ object ComputingUnitManagingResource {
       shmSize: String,
       uri: Option[String] = None,
       /** A curated image to start this unit from, instead of the deployment's own. */
-      iid: Option[Int] = None
+      iid: Option[Int] = None,
+      /**
+        * Kubernetes only: the nodes that run beside the master, each a pod of its own that joins
+        * the master's cluster and runs workers of the operators. None or empty: the master alone.
+        */
+      workers: Option[List[WorkerNodeParams]] = None
   )
+
+  /**
+    * Worker nodes of one size, of a unit on Kubernetes: `count` of them (one when not given), each
+    * with these limits, chosen among the same options as the master's.
+    */
+  case class WorkerNodeParams(
+      cpuLimit: String,
+      memoryLimit: String,
+      gpuLimit: String,
+      jvmMemorySize: String,
+      count: Option[Int] = None
+  )
+
+  /** A node of a unit, with the phase of its pod now: Running, Pending, Failed, or Gone. */
+  case class ComputingUnitNodeStatus(node: ComputingUnitNodeEntry, phase: String)
+
+  /** The pod each worker node a creation asks for is, counted from 1, with its size. */
+  private[resource] def workerNodesOf(
+      param: WorkflowComputingUnitCreationParams
+  ): List[(Int, WorkerNodeParams)] =
+    param.workers
+      .getOrElse(Nil)
+      .flatMap(worker => List.fill(worker.count.getOrElse(1))(worker))
+      .zipWithIndex
+      .map { case (worker, index) => (index + 1, worker) }
+
+  /**
+    * Refuses (403) limits of a node that are not among the deployment's options, or whose engine
+    * is given more memory than the node has.
+    *
+    * @param node how a message names the node: "" for the master, "Worker node 2: " for a worker
+    */
+  private[resource] def checkNodeLimits(
+      node: String,
+      cpuLimit: String,
+      memoryLimit: String,
+      gpuLimit: String,
+      jvmMemorySize: String
+  ): Unit = {
+    if (!cpuLimitOptions.contains(cpuLimit))
+      throw new ForbiddenException(
+        s"${node}CPU quantity '$cpuLimit' is not allowed. " +
+          s"Valid options: ${cpuLimitOptions.mkString(", ")}"
+      )
+    if (!memoryLimitOptions.contains(memoryLimit))
+      throw new ForbiddenException(
+        s"${node}Memory quantity '$memoryLimit' is not allowed. " +
+          s"Valid options: ${memoryLimitOptions.mkString(", ")}"
+      )
+    if (!gpuLimitOptions.contains(gpuLimit))
+      throw new ForbiddenException(
+        s"${node}GPU quantity '$gpuLimit' is not allowed. " +
+          s"Valid options: ${gpuLimitOptions.mkString(", ")}"
+      )
+    // JVM heap ≤ total memory
+    val jvmGB = jvmMemorySize.replaceAll("[^0-9]", "").toInt
+    val memGB =
+      if (memoryLimit.endsWith("Gi")) memoryLimit.replaceAll("[^0-9]", "").toInt
+      else if (memoryLimit.endsWith("Mi"))
+        memoryLimit.replaceAll("[^0-9]", "").toInt / 1024
+      else memoryLimit.replaceAll("[^0-9]", "").toInt
+
+    if (jvmGB > memGB)
+      throw new ForbiddenException(
+        s"${node}JVM memory size ($jvmMemorySize) cannot exceed the " +
+          s"total memory limit ($memoryLimit)."
+      )
+  }
 
   case class WorkflowComputingUnitResourceLimit(
       cpuLimit: String,
@@ -472,10 +559,14 @@ object ComputingUnitManagingResource {
       ownerName: String
   )
 
+  /**
+    * @param maxWorkerNodes how many worker nodes a unit of the cluster may have beside its master
+    */
   case class ComputingUnitLimitOptionsResponse(
       cpuLimitOptions: List[String],
       memoryLimitOptions: List[String],
-      gpuLimitOptions: List[String]
+      gpuLimitOptions: List[String],
+      maxWorkerNodes: Int
   )
 
   case class ComputingUnitTypesResponse(
@@ -541,7 +632,12 @@ class ComputingUnitManagingResource(
   def getComputingUnitLimitOptions(
       @Auth @unused user: SessionUser
   ): ComputingUnitLimitOptionsResponse = {
-    ComputingUnitLimitOptionsResponse(cpuLimitOptions, memoryLimitOptions, gpuLimitOptions)
+    ComputingUnitLimitOptionsResponse(
+      cpuLimitOptions,
+      memoryLimitOptions,
+      gpuLimitOptions,
+      maxNumOfWorkerNodesPerComputingUnit
+    )
   }
 
   @GET
@@ -590,21 +686,13 @@ class ComputingUnitManagingResource(
 
       // Kubernetes-specific checks
       case WorkflowComputingUnitTypeEnum.kubernetes =>
-        if (!cpuLimitOptions.contains(param.cpuLimit))
-          throw new ForbiddenException(
-            s"CPU quantity '${param.cpuLimit}' is not allowed. " +
-              s"Valid options: ${cpuLimitOptions.mkString(", ")}"
-          )
-        if (!memoryLimitOptions.contains(param.memoryLimit))
-          throw new ForbiddenException(
-            s"Memory quantity '${param.memoryLimit}' is not allowed. " +
-              s"Valid options: ${memoryLimitOptions.mkString(", ")}"
-          )
-        if (!gpuLimitOptions.contains(param.gpuLimit))
-          throw new ForbiddenException(
-            s"GPU quantity '${param.gpuLimit}' is not allowed. " +
-              s"Valid options: ${gpuLimitOptions.mkString(", ")}"
-          )
+        checkNodeLimits(
+          "",
+          param.cpuLimit,
+          param.memoryLimit,
+          param.gpuLimit,
+          param.jvmMemorySize
+        )
 
         // Check if the shared-memory size is the valid size representation
         val shmQuantity =
@@ -627,24 +715,35 @@ class ComputingUnitManagingResource(
               s"(${param.memoryLimit})."
           )
 
-        // JVM heap ≤ total memory
-        val jvmGB = param.jvmMemorySize.replaceAll("[^0-9]", "").toInt
-        val memGB =
-          if (param.memoryLimit.endsWith("Gi")) param.memoryLimit.replaceAll("[^0-9]", "").toInt
-          else if (param.memoryLimit.endsWith("Mi"))
-            param.memoryLimit.replaceAll("[^0-9]", "").toInt / 1024
-          else param.memoryLimit.replaceAll("[^0-9]", "").toInt
-
-        if (jvmGB > memGB)
+        param.workers.getOrElse(Nil).foreach { worker =>
+          if (worker.count.exists(_ < 1))
+            throw new ForbiddenException("A row of worker nodes needs at least one node.")
+        }
+        val workerNodes = workerNodesOf(param)
+        if (workerNodes.size > maxNumOfWorkerNodesPerComputingUnit)
           throw new ForbiddenException(
-            s"JVM memory size (${param.jvmMemorySize}) cannot exceed the " +
-              s"total memory limit (${param.memoryLimit})."
+            s"A computing unit may have up to $maxNumOfWorkerNodesPerComputingUnit worker " +
+              s"nodes; ${workerNodes.size} were asked for."
           )
+        workerNodes.foreach {
+          case (index, worker) =>
+            checkNodeLimits(
+              s"Worker node $index: ",
+              worker.cpuLimit,
+              worker.memoryLimit,
+              worker.gpuLimit,
+              worker.jvmMemorySize
+            )
+        }
 
       // Local-specific checks
       case WorkflowComputingUnitTypeEnum.local =>
         if (param.uri.forall(_.trim.isEmpty))
           throw new ForbiddenException("URI is required for local computing units")
+        if (workerNodesOf(param).nonEmpty)
+          throw new ForbiddenException(
+            "A local computing unit is the one machine at its URI: it has no worker nodes."
+          )
 
       // Anything else (shouldn't happen if you keep supported types in sync)
       case _ =>
@@ -694,6 +793,9 @@ class ComputingUnitManagingResource(
               "iid" -> param.iid,
               "imageName" -> readyImage.flatMap(_.name),
               "curatedImage" -> curatedImage,
+              // Its nodes beside its master, each in a computing_unit_node row: for a list to
+              // say how many there are without asking for them.
+              "workerNodes" -> workerNodesOf(param).size,
               "nodeAddresses" -> Json.arr() // filled in later
             )
           )
@@ -734,6 +836,46 @@ class ComputingUnitManagingResource(
       val ownerUsername: String =
         ownerUser.flatMap(u => Option(u.getName).filter(_.nonEmpty)).orNull
 
+      val workerNodes = workerNodesOf(param)
+      // Every unit has its master; a local unit is the machine at its URI, whose size is unknown.
+      cuType match {
+        case WorkflowComputingUnitTypeEnum.kubernetes =>
+          ComputingUnitNodes.add(
+            ctx,
+            cuid,
+            ComputingUnitNodeRoleEnum.MASTER,
+            param.cpuLimit,
+            param.memoryLimit,
+            param.gpuLimit.toInt,
+            param.iid,
+            Some(KubernetesClient.generatePodName(cuid))
+          )
+          workerNodes.foreach {
+            case (index, worker) =>
+              ComputingUnitNodes.add(
+                ctx,
+                cuid,
+                ComputingUnitNodeRoleEnum.WORKER,
+                worker.cpuLimit,
+                worker.memoryLimit,
+                worker.gpuLimit.toInt,
+                param.iid,
+                Some(KubernetesClient.generateWorkerPodName(cuid, index))
+              )
+          }
+        case _ =>
+          ComputingUnitNodes.add(
+            ctx,
+            cuid,
+            ComputingUnitNodeRoleEnum.MASTER,
+            ComputingUnitNodes.Unknown,
+            ComputingUnitNodes.Unknown,
+            0,
+            None,
+            None
+          )
+      }
+
       if (cuType == WorkflowComputingUnitTypeEnum.kubernetes) {
         // 1. Update the DB with the URI
         val podUri = KubernetesClient.generatePodURI(cuid)
@@ -751,23 +893,61 @@ class ComputingUnitManagingResource(
           .where(WORKFLOW_COMPUTING_UNIT.CUID.eq(cuid))
           .execute()
 
-        // 2. Launch the pod as CU
+        // 2. Launch the pod as CU, and a pod for each of its worker nodes. Each node is given
+        // what the master is: they run its operators' workers, which reach what the master's do.
+        def nodeEnvironment(jvmMemorySize: String, instance: Option[String]): Map[String, Any] =
+          computingUnitEnvironmentVariables ++ Map(
+            EnvironmentalVariable.ENV_USER_JWT_TOKEN -> userToken,
+            EnvironmentalVariable.ENV_JAVA_OPTS -> s"-Xmx$jvmMemorySize"
+          ) ++ observabilityComputingUnitEnv(cuid, EnvironmentalVariable.get, instance)
         try {
           KubernetesClient.createPod(
             cuid,
             param.cpuLimit,
             param.memoryLimit,
             param.gpuLimit,
-            computingUnitEnvironmentVariables ++ Map(
-              EnvironmentalVariable.ENV_USER_JWT_TOKEN -> userToken,
-              EnvironmentalVariable.ENV_JAVA_OPTS -> s"-Xmx${param.jvmMemorySize}"
-            ) ++ observabilityComputingUnitEnv(cuid, EnvironmentalVariable.get),
+            nodeEnvironment(param.jvmMemorySize, None),
             Some(param.shmSize),
-            curatedImage
+            curatedImage,
+            workerNodes = workerNodes.size
           )
-
+          if (workerNodes.nonEmpty) {
+            KubernetesClient.createNodePolicy(cuid)
+            workerNodes.foreach {
+              case (index, worker) =>
+                // Its shared memory as the master's, within its own memory.
+                val shm =
+                  if (
+                    Quantity.parse(param.shmSize).compareTo(Quantity.parse(worker.memoryLimit)) > 0
+                  )
+                    worker.memoryLimit
+                  else param.shmSize
+                KubernetesClient.createWorkerPod(
+                  cuid,
+                  index,
+                  worker.cpuLimit,
+                  worker.memoryLimit,
+                  worker.gpuLimit,
+                  nodeEnvironment(
+                    worker.jvmMemorySize,
+                    Some(KubernetesClient.generateWorkerPodName(cuid, index))
+                  ),
+                  Some(shm),
+                  curatedImage
+                )
+            }
+          }
         } catch {
           case e: KubernetesClientException =>
+            // What was started of the unit goes with the rows this transaction leaves unmade.
+            try KubernetesClient.deleteUnit(cuid)
+            catch {
+              case NonFatal(cleanup) =>
+                logger.warn(
+                  s"Failed to delete what was started of computing unit cuid=$cuid",
+                  cleanup
+                )
+            }
             throw ComputingUnitManagingServiceException.fromKubernetes(e)
         }
       }
@@ -908,6 +1088,45 @@ class ComputingUnitManagingResource(
   }
 
   /**
+    * The nodes of unit `cuid`, its master first, each with the phase of its pod now ("Gone" once
+    * its pod is not there; a local unit's machine is "Running"). Whoever may use the unit may see
+    * them; a unit the caller may not use is answered as one that is not there.
+    */
+  @GET
+  @RolesAllowed(Array("REGULAR", "ADMIN"))
+  @Produces(Array(MediaType.APPLICATION_JSON))
+  @Path("/{cuid}/nodes")
+  def getComputingUnitNodes(
+      @PathParam("cuid") cuid: Integer,
+      @Auth user: SessionUser
+  ): List[ComputingUnitNodeStatus] = {
+    val ctx = context
+    if (ComputingUnits.levelOf(ctx, cuid, user.getUid) < AccessLevel.Read) {
+      throw unitNotFound(cuid)
+    }
+    val unit = getComputingUnitByCuid(ctx, cuid)
+    val nodes = ComputingUnitNodes.of(ctx, cuid)
+    // None when the cluster could not be asked: each pod's phase is then "Unknown".
+    val phases: Option[Map[String, String]] =
+      if (unit.`type` == WorkflowComputingUnitTypeEnum.kubernetes && unit.terminateTime == null)
+        try Some(KubernetesClient.getUnitPodPhases(cuid))
+        catch {
+          case NonFatal(e) =>
+            logger.warn(s"Failed to read the pods of computing unit cuid=$cuid", e)
+            None
+        }
+      else Some(Map.empty)
+    nodes.map { node =>
+      val phase = node.podName match {
+        case _ if node.released.isDefined => "Gone"
+        case Some(pod)                    => phases.fold("Unknown")(_.getOrElse(pod, "Gone"))
+        case None                         => "Running"
+      }
+      ComputingUnitNodeStatus(node, phase)
+    }.toList
+  }
+
+  /**
     * Terminate the computing unit's pod based on the pod URI.
     *
     * @return A response indicating success or failure.
@@ -938,13 +1157,14 @@ class ComputingUnitManagingResource(
         // Only an ADMIN gets here as a non-owner. Read before the stamp, so a repeat tells no one.
         val notifyOwner = unit.terminateTime == null && unit.uid != user.getUid
 
-        // if the computing unit is kubernetes pod, then kill the pod
+        // A unit on Kubernetes goes with its pods, its master's and its workers', and its policy.
         if (unit.`type` == WorkflowComputingUnitTypeEnum.kubernetes) {
-          KubernetesClient.deletePod(cuid)
+          KubernetesClient.deleteUnit(cuid)
         }
 
         val terminationReason = WorkflowComputingUnitTerminationReasonEnum.USER_REQUESTED
         val terminateTime = new Timestamp(System.currentTimeMillis())
+        ComputingUnitNodes.release(ctx, Seq(cuid), terminateTime)
         ctx
           .update(WORKFLOW_COMPUTING_UNIT)
           .set(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME, terminateTime)

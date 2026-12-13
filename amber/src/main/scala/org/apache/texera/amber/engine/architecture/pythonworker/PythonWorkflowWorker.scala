@@ -30,7 +30,10 @@ import org.apache.texera.amber.engine.architecture.messaginglayer.{
   NetworkInputGateway,
   NetworkOutputGateway
 }
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
+  EnvironmentAgent,
+  PythonEnvironments
+}
 import org.apache.texera.amber.engine.architecture.pythonworker.WorkerBatchInternalQueue.{
   DataElement,
   EmbeddedControlMessageElement
@@ -46,7 +49,7 @@ import org.apache.texera.amber.util.JSONUtils.objectMapper
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.util.Base64
-import java.util.concurrent.{ExecutorService, Executors, TimeUnit}
+import java.util.concurrent.{ExecutionException, ExecutorService, Executors, TimeUnit}
 import scala.jdk.CollectionConverters._
 
 object PythonWorkflowWorker {
@@ -344,8 +347,21 @@ class PythonWorkflowWorker(
 
   // The Python of the environment version this worker's operator runs in. The worker fails to
   // start if that version is not on this unit: it runs in no other.
-  private def choosePythonBin(): String =
+  private def choosePythonBin(): String = {
+    // The run made its environment ready on every node its workers may go to before it started
+    // (ExecutionEnvironmentService); on a node that joined the unit since, it is made ready now.
+    workerConfig.pythonEnvironment.foreach { environment =>
+      try {
+        environments
+          .prepare(environment, _ => ())
+          .get(EnvironmentAgent.PrepareLimit.toMinutes, TimeUnit.MINUTES)
+      } catch {
+        case failed: ExecutionException =>
+          throw new IllegalStateException(EnvironmentAgent.reasonOf(failed.getCause), failed)
+      }
+    }
     environments.interpreterFor(workerConfig.pythonEnvironment)
+  }
 
   private[pythonworker] def startPythonProcess(): Unit = {
     val udfEntryScriptPath: String =

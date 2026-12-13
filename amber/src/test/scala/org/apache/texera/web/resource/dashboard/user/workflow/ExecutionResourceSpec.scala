@@ -62,7 +62,6 @@ import org.apache.texera.amber.core.workflow.{
   GlobalPortIdentity,
   PhysicalPlanCodec,
   PortIdentity,
-  PreferCoordinator,
   PythonEnvironmentRef,
   ReplaySource,
   ResultTable,
@@ -1109,10 +1108,10 @@ class ExecutionResourceSpec
     requested shouldBe PythonEnvironmentRef.Requested(picked = Some(nlp))
     (environment.name, environment.rid, environment.version) shouldBe (("nlp", nlp, 1))
     environment.builds.map(_.sha256) shouldBe Seq(None, None)
-    // Its workers run where the unit fetches builds.
+    // Its workers run on any node of the unit: each makes the environments of its workers ready.
     planOf(execution).plan
       .getOperator(PhysicalOpIdentity(OperatorIdentity("udf"), "main"))
-      .locationPreference shouldBe Some(PreferCoordinator)
+      .locationPreference shouldBe None
     // A UDF that picks none runs in Default's newest version.
     val inDefault = created(post(request(plan = udfPlanIn(None)), creator = creator))
     val PythonEnvironmentRef.Bound(default, _) = environmentOf(inDefault)

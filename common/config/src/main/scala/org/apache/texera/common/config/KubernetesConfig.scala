@@ -39,6 +39,10 @@ object KubernetesConfig {
   val maxNumOfRunningComputingUnitsPerUser: Int =
     conf.getInt("kubernetes.max-num-of-running-computing-units-per-user")
 
+  // See kubernetes.conf: how many worker nodes one computing unit may have beside its master.
+  val maxNumOfWorkerNodesPerComputingUnit: Int =
+    conf.getInt("kubernetes.max-num-of-worker-nodes-per-computing-unit")
+
   val computingUnitIdleCleanupEnabled: Boolean =
     conf.getBoolean("kubernetes.computing-unit-idle-cleanup-enabled")
 

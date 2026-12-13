@@ -104,8 +104,11 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
   ): String =
     intercept[PythonEnvironmentNotResolved](resolve(uid, picked, required)).getMessage
 
-  /** `owner`'s environment `name`, on the newest version of `base`, or of Default. */
-  private def environment(name: String, base: Option[Int] = None): Int =
+  /**
+    * `owner`'s environment `name`, on the newest version of `base`, or of Default; made for GPUs
+    * too when `gpu`.
+    */
+  private def environment(name: String, base: Option[Int] = None, gpu: Boolean = false): Int =
     Environments
       .create(
         getDSLContext,
@@ -114,7 +117,7 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
         None,
         base.map(rid => Environments.Base(Integer.valueOf(rid), None)),
         Seq("tabulate==0.9.0"),
-        gpu = false
+        gpu = gpu
       )
       .fold(refusal => fail(refusal.message), identity)
       .intValue
@@ -200,6 +203,30 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
     val second = resolve(owner, picked = Some(nlp))
     second.version shouldBe 2
     second.top.key should not be first.top.key
+  }
+
+  it should "bind a version made for GPUs to its GPU builds on a unit with a GPU, and to its CPU builds on any other" in {
+    val torch = environment("torch", gpu = true)
+    val nlp = environment("nlp")
+    def hardwareOf(bound: BoundEnvironment) =
+      bound.builds.map(build => buildOf(build.key).getHardware)
+
+    val onGpuUnit = new CatalogEnvironmentResolver(owner, gpu = true)
+    val onGpu = onGpuUnit.resolve(PythonEnvironmentRef.Requested(Some(torch), None))
+    // On the GPU build of each version under it too.
+    hardwareOf(onGpu) shouldBe Seq(EnvironmentHardwareEnum.GPU, EnvironmentHardwareEnum.GPU)
+    onGpuUnit.onGpu(onGpu) shouldBe true
+    // A version not made for GPUs runs its CPU build there.
+    val plain = onGpuUnit.resolve(PythonEnvironmentRef.Requested(Some(nlp), None))
+    hardwareOf(plain) shouldBe Seq(EnvironmentHardwareEnum.CPU, EnvironmentHardwareEnum.CPU)
+    onGpuUnit.onGpu(plain) shouldBe false
+
+    // On a unit with no GPU, the version made for GPUs runs its CPU build, on any node.
+    val onCpuUnit = new CatalogEnvironmentResolver(owner)
+    val onCpu = onCpuUnit.resolve(PythonEnvironmentRef.Requested(Some(torch), None))
+    hardwareOf(onCpu) shouldBe Seq(EnvironmentHardwareEnum.CPU, EnvironmentHardwareEnum.CPU)
+    onCpuUnit.onGpu(onCpu) shouldBe false
+    onCpu.top.key should not be onGpu.top.key
   }
 
   it should "refuse an environment picked that its user may not read, or that is not there" in {

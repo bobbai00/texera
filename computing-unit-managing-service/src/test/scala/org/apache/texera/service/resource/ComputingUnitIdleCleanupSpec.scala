@@ -205,10 +205,10 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
     terminated.map(_.cuid) shouldBe List(stale.getCuid)
     terminated.head.username shouldBe Some("idle-cu-owner")
     terminated.head.reason shouldBe WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED
-    verify(k8s).deletePod(stale.getCuid)
-    verify(k8s, never()).deletePod(active.getCuid)
-    verify(k8s, never()).deletePod(recent.getCuid)
-    verify(k8s, never()).deletePod(local.getCuid)
+    verify(k8s).deleteUnit(stale.getCuid)
+    verify(k8s, never()).deleteUnit(active.getCuid)
+    verify(k8s, never()).deleteUnit(recent.getCuid)
+    verify(k8s, never()).deleteUnit(local.getCuid)
 
     val staleAfterCleanup = workflowComputingUnitDao.fetchOneByCuid(stale.getCuid)
     staleAfterCleanup.getTerminateTime shouldBe now
@@ -238,7 +238,7 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
     val failing = insertComputingUnit("stale-delete-fails")
     val successful = insertComputingUnit("stale-delete-succeeds")
     val k8s = stubKubernetesClient()
-    doThrow(new RuntimeException("pod deletion failed")).when(k8s).deletePod(failing.getCuid)
+    doThrow(new RuntimeException("unit deletion failed")).when(k8s).deleteUnit(failing.getCuid)
 
     val terminated = ComputingUnitManagingResource.terminateIdleKubernetesComputingUnits(
       idleTimeoutMinutes,
@@ -270,7 +270,7 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
     )
 
     terminated.map(_.cuid) shouldBe List(stale.getCuid)
-    verify(k8s).deletePod(stale.getCuid)
+    verify(k8s).deleteUnit(stale.getCuid)
     workflowComputingUnitDao.fetchOneByCuid(stale.getCuid).getTerminationReason shouldBe
       WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED
   }
@@ -300,7 +300,7 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
       )
 
       terminated.map(_.cuid) shouldBe List(stale.getCuid)
-      verify(k8s).deletePod(stale.getCuid)
+      verify(k8s).deleteUnit(stale.getCuid)
       workflowComputingUnitDao
         .fetchOneByCuid(stale.getCuid)
         .getTerminationReason shouldBe
@@ -321,7 +321,7 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
       k8s
     ) shouldBe empty
 
-    verify(k8s, never()).deletePod(anyInt())
+    verify(k8s, never()).deleteUnit(anyInt())
     workflowComputingUnitDao.fetchOneByCuid(unit.getCuid).getTerminateTime shouldBe null
   }
 
@@ -339,7 +339,7 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
       now,
       k8s
     ) shouldBe empty
-    verify(k8s, never()).deletePod(anyInt())
+    verify(k8s, never()).deleteUnit(anyInt())
 
     getDSLContext
       .update(WORKFLOW_EXECUTIONS)
@@ -352,7 +352,7 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
     ComputingUnitManagingResource
       .terminateIdleKubernetesComputingUnits(idleTimeoutMinutes, now, k8s)
       .map(_.cuid) shouldBe List(unit.getCuid)
-    verify(k8s).deletePod(unit.getCuid)
+    verify(k8s).deleteUnit(unit.getCuid)
   }
 
   it should "omit an empty owner name from terminated unit info" in {
@@ -485,7 +485,7 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
       .terminateIdleKubernetesComputingUnitCandidate(candidate, cutoff, now, k8s)
       .map(_.cuid) shouldBe Some(unit.getCuid)
 
-    verify(k8s).deletePod(unit.getCuid)
+    verify(k8s).deleteUnit(unit.getCuid)
     workflowComputingUnitDao.fetchOneByCuid(unit.getCuid).getTerminationReason shouldBe
       WorkflowComputingUnitTerminationReasonEnum.GARBAGE_COLLECTED
   }

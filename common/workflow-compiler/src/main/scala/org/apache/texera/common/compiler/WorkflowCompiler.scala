@@ -46,7 +46,7 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalOp,
   PhysicalPlan,
   PortIdentity,
-  PreferCoordinator,
+  OnRole,
   BoundEnvironment,
   PythonEnvironmentRef,
   RepositoryMounts,
@@ -409,9 +409,11 @@ class WorkflowCompiler(context: WorkflowContext, purpose: CompileFor) extends La
 
   /**
     * Binds every operator of `plan` that runs Python to the environment version it runs in and
-    * the builds of that version ([[PythonEnvironmentResolver]]), and has it prefer the
-    * coordinator's node, the one node of a computing unit that makes environments ready. What
-    * operators ask for alike is bound once, so the plan holds one version for it.
+    * the builds of that version ([[PythonEnvironmentResolver]]). Every node of a computing unit
+    * makes the environments of the workers it runs ready, so an operator goes where it would
+    * without one, but for an operator whose version runs its GPU build: it runs on the nodes
+    * with a GPU. What operators ask for alike is bound once, so the plan holds one version for
+    * it.
     *
     * What cannot be bound is the error of every operator that asks for it: each is left as it
     * was, and its error appended to `errors`.
@@ -430,7 +432,9 @@ class WorkflowCompiler(context: WorkflowContext, purpose: CompileFor) extends La
               boundPlan.setOperator(
                 op.copy(
                   pythonEnvironment = PythonEnvironmentRef.Bound(environment, requested),
-                  locationPreference = Some(PreferCoordinator)
+                  locationPreference =
+                    if (environments.onGpu(environment)) Some(OnRole("gpu"))
+                    else op.locationPreference
                 )
               )
             case Failure(error: PythonEnvironmentNotResolved) =>
