@@ -129,7 +129,6 @@ trait ExecutionDatabaseTestSupport { this: MockTexeraDB =>
       eidOpt: Option[Int] = None,
       cuidOpt: Option[Int] = None,
       name: String = "execution",
-      envVersion: String = "test-env",
       logLocation: Option[String] = None,
       bookmarked: Option[Boolean] = Some(false),
       startOffsetMillis: Option[Long] = Some(0L)
@@ -144,7 +143,6 @@ trait ExecutionDatabaseTestSupport { this: MockTexeraDB =>
     startOffsetMillis.foreach(offset => execution.setStartingTime(new Timestamp(now - offset)))
     bookmarked.foreach(b => execution.setBookmarked(b))
     if (name.nonEmpty) execution.setName(name)
-    execution.setEnvironmentVersion(envVersion)
     workflowExecutionsDao.insert(execution)
     execution
   }

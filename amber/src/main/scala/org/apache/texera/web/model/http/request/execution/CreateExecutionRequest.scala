@@ -38,8 +38,6 @@ case class ReplayExecutionInfo(
   * computing unit `computingUnitId`.
   *
   * @param executionName    empty for the default name
-  * @param engineVersion    the version of the frontend or agent that asks for the execution,
-  *                         kept with it
   * @param logicalPlan      the workflow as the editor holds it. The Dashboard hands it to the
   *                         compiling service as it is, and reads nothing in it.
   * @param workflowSettings None for the defaults. The output ports whose results are stored are
@@ -53,7 +51,6 @@ case class ReplayExecutionInfo(
 case class CreateExecutionRequest(
     wid: Long,
     executionName: String = "",
-    engineVersion: String,
     logicalPlan: JsonNode,
     workflowSettings: Option[WorkflowSettings],
     emailNotificationEnabled: Boolean = false,

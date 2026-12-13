@@ -148,8 +148,8 @@ class ExecutionClosingRecordUpdateSpec
     getDSLContext
       .fetchOne(
         s"""insert into texera_db.workflow_executions
-           |  (vid, uid, status, starting_time, $lastChange, environment_version)
-           |values (?, ?, ?::smallint, ?, ?, 'test') returning eid""".stripMargin,
+           |  (vid, uid, status, starting_time, $lastChange)
+           |values (?, ?, ?::smallint, ?, ?) returning eid""".stripMargin,
         vid,
         uid,
         Integer.valueOf(status),

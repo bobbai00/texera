@@ -313,7 +313,6 @@ async function executeWorkflowHttp(
     const createRequest: CreateExecutionRequest = {
       wid: config.workflowId,
       executionName: "agent-execution",
-      engineVersion: "agent",
       logicalPlan: {
         operators: logicalPlan.operators,
         links: logicalPlan.links,

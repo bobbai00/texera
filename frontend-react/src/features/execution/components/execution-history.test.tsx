@@ -72,4 +72,54 @@ describe("ExecutionHistory", () => {
       "Limit3 → 1 row0 ms",
     ]);
   });
+
+  it("says what each operator that runs Python ran in, linked to that version while its environment is kept", async () => {
+    const { wid } = addWorkflow(db, { name: "Heavy penguins" });
+    addExecutionRecord(db, {
+      wid,
+      statistics: [sampled("scan", 0, 5265, 1), sampled("udf", 5265, 5265, 2)],
+      environments: [
+        {
+          operatorId: "udf",
+          environmentId: 7,
+          environmentName: "nlp",
+          version: 2,
+          buildKey: "a".repeat(64),
+          python: "3.12.11",
+          hardware: "GPU",
+        },
+        // It kept no statistics, as when its environment could not be made ready, and its environment is deleted.
+        { operatorId: "chart", environmentName: "plots", version: 1 },
+      ],
+    });
+    const { user } = renderWithProviders(
+      <ExecutionHistory
+        workflowId={wid}
+        canChange={false}
+        operatorNames={{ scan: "CSV File Scan", udf: "Python UDF", chart: "Bar Chart" }}
+        state="Completed"
+        onOpenVersion={() => {}}
+      />,
+      { session: sessionFor(admin) }
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Statistics" }));
+
+    const statistics = await screen.findByRole("table", { name: "Statistics" });
+    expect(
+      within(statistics)
+        .getAllByRole("row")
+        .map(row => row.textContent)
+    ).toEqual([
+      "OperatorEnvironmentRowsTimeRows as they came",
+      "CSV File Scan5,265 rows1 s",
+      "Python UDFnlp v25,265 → 5,265 rows2 s",
+      "Bar Chartplots v1",
+    ]);
+    const nlp = within(statistics).getByRole("link", { name: "nlp v2" });
+    expect(nlp).toHaveAttribute("href", "/environments/7?version=2");
+    expect(nlp).toHaveAttribute("title", "nlp, version 2 · Python 3.12.11 · GPU");
+    expect(within(statistics).getByText("plots v1")).toHaveAttribute("title", "plots, version 1");
+    expect(within(statistics).queryByRole("link", { name: "plots v1" })).not.toBeInTheDocument();
+  });
 });

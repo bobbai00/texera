@@ -35,7 +35,7 @@ import type {
 } from "@/lib/execution/protocol";
 import { executablePart, type LogicalPlan } from "@/lib/workflow/plan";
 import { admin } from "../fixtures";
-import { errorResponse, type MockResource, nextRid, privilegeOf, projectOfRequest } from "./access";
+import { errorResponse, type MockResource, nextRid, privilegeOf, projectOfRequest, reaches } from "./access";
 import { signedInUser } from "./auth";
 import { evaluate, type MockTable } from "./engine";
 import type { MockDb } from "./index";
@@ -128,6 +128,11 @@ export interface MockExecutionRecord {
   /** Its runtime statistics: each operator's running totals, sampled while it ran. */
   statistics: MockStatistics[];
   /**
+   * What each of its operators that runs Python ran in (execution_environment), as the service recorded it when it
+   * created the execution.
+   */
+  environments: MockOperatorEnvironment[];
+  /**
    * The results it kept, by operator, where the result service reads them (operator_port_executions and the tables
    * its rows name). They outlast the unit's hold on the execution.
    */
@@ -153,6 +158,19 @@ export interface MockStatistics {
   status: number;
 }
 
+/** What an operator ran in, as GET /executions/{wid}/environments/{eid} answers it (ExecutionEnvironments.scala). */
+export interface MockOperatorEnvironment {
+  operatorId: string;
+  /** Absent once the environment is deleted. */
+  environmentId?: number;
+  environmentName: string;
+  version: number;
+  /** The build's key, its exact Python and CPU or GPU: absent once the build is deleted. */
+  buildKey?: string;
+  python?: string;
+  hardware?: "CPU" | "GPU";
+}
+
 const statusCodes: Partial<Record<ExecutionState, number>> = {
   Initializing: 0,
   Running: 1,
@@ -176,14 +194,12 @@ function requestProblem({
   wid,
   computingUnitId,
   executionName,
-  engineVersion,
   logicalPlan,
   workflowSettings,
 }: Partial<CreateExecutionRequest>): string | undefined {
   if (!(Number(wid) >= 1)) return "The request names no workflow.";
   if (!(Number(computingUnitId) >= 1)) return "The request names no computing unit to run the workflow on.";
   if ((executionName ?? "").length > 128) return "The execution's name is longer than 128 characters.";
-  if (typeof engineVersion !== "string") return "The request names no engine version.";
   if (typeof logicalPlan !== "object" || logicalPlan === null || Array.isArray(logicalPlan))
     return "The request has no logical plan.";
   const batchSize = workflowSettings?.dataTransferBatchSize ?? 400;
@@ -248,6 +264,7 @@ export function addExecutionRecord(
     lastUpdateTime: Date.UTC(2026, 10, 18, 10, 0, 12),
     bookmarked: false,
     statistics: [],
+    environments: [],
     results: {},
     keys: {},
     kept: { resultBytes: 0, runTimeStatsBytes: 0, logBytes: 0 },
@@ -725,6 +742,22 @@ export function executionHandlers(db: MockDb) {
       if (!record || record.statistics.length === 0)
         return errorResponse(500, "There was an error processing your request.");
       return HttpResponse.json(record.statistics);
+    }),
+
+    // GET /executions/{wid}/environments/{eid} -> what each operator of the execution that runs Python ran in, for
+    // whoever started it or reaches the workflow (ExecutionRecords.mayRead); anyone else who may see the workflow is
+    // told of none.
+    http.get<{ wid: string; eid: string }>("/api/executions/:wid/environments/:eid", ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const workflow = workflowResource(Number(params.wid));
+      if (privilegeOf(db, workflow, user.uid) === "NONE") return errorResponse(401, "");
+      const record = db.executionRecords.find(
+        each => each.eid === Number(params.eid) && each.wid === Number(params.wid)
+      );
+      if (!record) return errorResponse(404, `Workflow ${params.wid} has no execution ${params.eid}.`);
+      const mayRead = record.uid === user.uid || reaches(db, workflow, user.uid);
+      return HttpResponse.json(mayRead ? record.environments : []);
     }),
 
     // GET /results/workflows/{wid}/latest-execution -> {eid}: the newest execution of the workflow that the user

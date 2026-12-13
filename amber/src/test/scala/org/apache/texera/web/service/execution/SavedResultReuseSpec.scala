@@ -318,7 +318,6 @@ class SavedResultReuseSpec
     CreateExecutionRequest(
       wid = wid,
       executionName = "saved-result-reuse-spec",
-      engineVersion = "1.4.0-spec",
       logicalPlan = TestUtils.sentPlan(plan),
       workflowSettings = Some(WorkflowSettings(77, ExecutionMode.PIPELINED)),
       emailNotificationEnabled = false,

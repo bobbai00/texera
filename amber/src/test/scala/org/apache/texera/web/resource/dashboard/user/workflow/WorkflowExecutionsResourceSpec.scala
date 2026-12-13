@@ -74,6 +74,7 @@ import org.apache.texera.amber.engine.common.storage.VFSRecordStorage
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.web.model.http.request.result.{OperatorExportInfo, ResultExportRequest}
 import org.apache.texera.web.model.http.response.result.ResultExportResponse
+import org.apache.texera.web.service.execution.ExecutionEnvironments.OperatorEnvironment
 import org.apache.texera.web.service.execution.{
   ExecutionCatalogAccess,
   ExecutionExpiry,
@@ -269,7 +270,6 @@ class WorkflowExecutionsResourceSpec
     }
     execution.setBookmarked(false)
     execution.setName(name)
-    execution.setEnvironmentVersion("test-env-1.0")
     execution.setCuid(cuid)
     execution.setWhid(whid)
     workflowExecutionsDao.insert(execution)
@@ -315,7 +315,6 @@ class WorkflowExecutionsResourceSpec
     execution.setStartingTime(new Timestamp(System.currentTimeMillis()))
     execution.setBookmarked(false)
     execution.setName("foreign-execution")
-    execution.setEnvironmentVersion("test-env-1.0")
     workflowExecutionsDao.insert(execution)
     withNamespace(execution)
     execution
@@ -1638,6 +1637,88 @@ class WorkflowExecutionsResourceSpec
         .retrieveWorkflowRuntimeStatistics(testWorkflowWid, exec.getEid, session(testUser))
         .isEmpty
     )
+  }
+
+  // ─── retrieveExecutionEnvironments ────────────────────────────────────────
+
+  /** What `execution` recorded its operator `operatorId` ran in, of no environment the catalog has. */
+  private def recordEnvironment(
+      execution: WorkflowExecutions,
+      operatorId: String,
+      name: String,
+      version: Int
+  ): Unit =
+    getDSLContext
+      .insertInto(EXECUTION_ENVIRONMENT)
+      .set(EXECUTION_ENVIRONMENT.EID, execution.getEid)
+      .set(EXECUTION_ENVIRONMENT.OPERATOR_ID, operatorId)
+      .set(EXECUTION_ENVIRONMENT.ENVIRONMENT_NAME, name)
+      .set(EXECUTION_ENVIRONMENT.VNO, Integer.valueOf(version))
+      .execute()
+
+  private def environmentsOf(execution: WorkflowExecutions, user: User = testUser) =
+    resource.retrieveExecutionEnvironments(testWorkflowWid, execution.getEid, session(user))
+
+  "retrieveExecutionEnvironments" should "answer what each Python operator of the execution ran in" in {
+    grantReadAccess()
+    val execution = insertExecution()
+    recordEnvironment(execution, "udf", "nlp", 2)
+    recordEnvironment(execution, "chart", "Plotting", 1)
+    // Another execution's rows are not its.
+    recordEnvironment(insertExecution(), "udf", "nlp", 3)
+
+    assert(
+      environmentsOf(execution) == List(
+        OperatorEnvironment("chart", None, "Plotting", 1, None, None, None),
+        OperatorEnvironment("udf", None, "nlp", 2, None, None, None)
+      )
+    )
+    assert(environmentsOf(insertExecution()).isEmpty)
+  }
+
+  it should "reject a user with no read access on the workflow" in {
+    val execution = insertExecution()
+    recordEnvironment(execution, "udf", "nlp", 2)
+    val refusal = intercept[WebApplicationException](
+      environmentsOf(execution, userWithoutAccess())
+    )
+    assert(refusal.getResponse.getStatus == Response.Status.UNAUTHORIZED.getStatusCode)
+  }
+
+  it should "refuse an execution that is another workflow's, as one there is not" in {
+    grantReadAccess()
+    val foreign = insertForeignExecution()
+    recordEnvironment(foreign, "udf", "nlp", 2)
+    val refusal = intercept[NotFoundException](environmentsOf(foreign))
+    assert(refusal.getMessage == s"Workflow $testWorkflowWid has no execution ${foreign.getEid}.")
+  }
+
+  // An environment named there can be one the user may not read.
+  it should "answer only a user who may read what the execution recorded" in {
+    val other = userWithoutAccess()
+    userDao.insert(other)
+    try {
+      val theirs = insertExecution(uid = other.getUid)
+      recordEnvironment(theirs, "udf", "private-nlp", 1)
+      // The workflow is public: both users may see its executions, and neither was granted it.
+      getDSLContext
+        .update(RESOURCE)
+        .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.TRUE)
+        .where(RESOURCE.RID.eq(Integer.valueOf(testWorkflowWid)))
+        .execute()
+
+      assert(environmentsOf(theirs).isEmpty)
+      assert(environmentsOf(theirs, other).map(_.environmentName) == List("private-nlp"))
+      // Granted the workflow, a user reads what every execution of it ran in.
+      grantReadAccess()
+      assert(environmentsOf(theirs).map(_.environmentName) == List("private-nlp"))
+    } finally {
+      getDSLContext
+        .deleteFrom(WORKFLOW_EXECUTIONS)
+        .where(WORKFLOW_EXECUTIONS.UID.eq(other.getUid))
+        .execute()
+      userDao.deleteById(other.getUid)
+    }
   }
 
   // ─── new: getWorkflowResultDownloadability ────────────────────────────────

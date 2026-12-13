@@ -267,7 +267,6 @@ describe("ExecutionClient", () => {
     expect(body).toEqual({
       wid,
       executionName: "",
-      engineVersion: "",
       logicalPlan: logicalPlan(workflowContent([limit])),
       workflowSettings: defaultSettings,
       emailNotificationEnabled: false,

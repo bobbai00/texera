@@ -87,7 +87,7 @@ import scala.util.control.NonFatal
 
 object ExecutionCreator {
 
-  /** The longest text the execution's row keeps as its name, and as its engine version. */
+  /** The longest text the execution's row keeps as its name. */
   val MaxColumnLength = 128
 
   /**
@@ -144,7 +144,6 @@ object ExecutionCreator {
       wid: Long,
       computingUnitId: Int,
       executionName: String,
-      environmentVersion: String,
       plan: JsonNode,
       target: Option[String],
       settings: WorkflowSettings,
@@ -188,9 +187,9 @@ final class WorkflowNotCompiled(
   * for, which starts it; no client carries it, and nothing of it is kept here.
   *
   * In this order, which decides what a refused request leaves behind:
-  *  1. The request is checked: a workflow, a computing unit, an engine version, settings a plan
-  *     can be made to run under, and a logical plan. Otherwise 400. The logical plan is not
-  *     read here: what is wrong with it is the compiling service's to say.
+  *  1. The request is checked: a workflow, a computing unit, settings a plan can be made to run
+  *     under, and a logical plan. Otherwise 400. The logical plan is not read here: what is
+  *     wrong with it is the compiling service's to say.
   *  1. The user must be able to read the workflow and run workflows on the unit (403, also for a
   *     unit that does not exist), and the unit must not be terminated (409).
   *  1. The warehouse the run writes into and the replay log it replays, which is one of the
@@ -225,6 +224,10 @@ final class WorkflowNotCompiled(
   *     it writes; and the saved results it reads in place of computing them. A plan that cannot
   *     be made for another reason, such as the storage not answering while the cost hints are
   *     read, closes the row as failed too (500).
+  *  1. The environment version each Python operator of the plan runs in, and the build of it
+  *     the unit fetches, are recorded, a row each ([[ExecutionEnvironments.record]]), which the
+  *     execution's history shows. A record that fails closes the row as failed, "its plan could
+  *     not be made" (500).
   *  1. The saved results are those the user's earlier executions of the workflow keep for
   *     output ports of the plan whose key is unchanged ([[KeptResults.find]]): the key of a
   *     port is a hash of its operator and everything upstream of it, with the files they read
@@ -347,7 +350,6 @@ class ExecutionCreator(
       wid,
       uid,
       checked.executionName,
-      checked.environmentVersion,
       checked.computingUnitId,
       checked.warehouseId,
       replayLogRoot,
@@ -614,8 +616,9 @@ class ExecutionCreator(
     * The plan the compiling service made for execution `eid` of workflow `wid`, `made`, as the
     * computing unit runs it: each file its operators read linked, at the address the plan gives
     * it, and the run's cost hints, the replay log it replays, the one it writes and the saved
-    * results it reads added. The results the execution keeps are recorded with it
-    * ([[KeptResults.keep]]).
+    * results it reads added. The environment version and build each Python operator runs in
+    * ([[ExecutionEnvironments.record]]) and the results the execution keeps
+    * ([[KeptResults.keep]]) are recorded with it.
     *
     * A saved result is found by the key of its port, which is that of the plan before its
     * files are linked. A plan with a loop, and the plan of an execution that replays or writes
@@ -646,6 +649,7 @@ class ExecutionCreator(
           s"workflow ${context.workflowId.id}, asked for execution ${eid.id}'s."
       )
     }
+    ExecutionEnvironments.record(eid, unlinked.plan)
     context.costHints = hints
     val keys: Map[GlobalPortIdentity, String] =
       if (replay.isDefined || replayLog.isDefined) Map.empty
@@ -788,17 +792,6 @@ class ExecutionCreator(
     if (executionName.length > MaxColumnLength) {
       refuse(s"The execution's name is longer than ${MaxColumnLength} characters.")
     }
-    val engineVersion = Option(request.engineVersion).getOrElse {
-      refuse("The request names no engine version.")
-    }
-    val environmentVersion = ExecutionsMetadataPersistService.environmentVersionOf(engineVersion)
-    if (environmentVersion.length > MaxColumnLength) {
-      refuse(
-        "The request's engine version is longer than the " +
-          s"${MaxColumnLength - ExecutionsMetadataPersistService.environmentVersionOf("").length} " +
-          "characters an execution keeps."
-      )
-    }
     val plan = Option(request.logicalPlan)
       .filter(_.isObject)
       .getOrElse(refuse("The request has no logical plan."))
@@ -818,7 +811,6 @@ class ExecutionCreator(
       wid = request.wid,
       computingUnitId = request.computingUnitId,
       executionName = executionName,
-      environmentVersion = environmentVersion,
       plan = plan,
       target = Option(request.targetOperatorId).flatten,
       settings = settings,

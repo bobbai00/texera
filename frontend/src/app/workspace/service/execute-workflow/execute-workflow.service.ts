@@ -51,7 +51,6 @@ import {
   WorkflowFatalError,
 } from "../../types/workflow-websocket.interface";
 import { isEqual } from "lodash-es";
-import { Version as version } from "src/environments/version";
 import { NotificationService } from "src/app/common/service/notification/notification.service";
 import { exhaustiveGuard } from "../../../common/util/switch";
 import { WorkflowStatusService } from "../workflow-status/workflow-status.service";
@@ -526,7 +525,6 @@ export class ExecuteWorkflowService {
     this.createExecution({
       wid,
       executionName,
-      engineVersion: version.buildNumber,
       logicalPlan,
       workflowSettings: this.workflowActionService.getWorkflowSettings(),
       emailNotificationEnabled,

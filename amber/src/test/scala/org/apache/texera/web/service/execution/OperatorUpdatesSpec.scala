@@ -224,7 +224,6 @@ class OperatorUpdatesSpec
       .set(WORKFLOW_EXECUTIONS.VID, vid)
       .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(creatorUid))
       .set(WORKFLOW_EXECUTIONS.CUID, cuid.map(Integer.valueOf).orNull)
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .execute()
   }
 
@@ -458,7 +457,6 @@ class OperatorUpdatesSpec
       CreateExecutionRequest(
         wid = testWid,
         executionName = "operator-updates-spec",
-        engineVersion = "1.4.0-spec",
         logicalPlan = TestUtils.sentPlan(plan),
         workflowSettings = None,
         computingUnitId = unitCuid,

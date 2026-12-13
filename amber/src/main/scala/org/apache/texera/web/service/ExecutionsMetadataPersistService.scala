@@ -26,7 +26,6 @@ import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_EXECUTIONS
 import org.apache.texera.dao.jooq.generated.enums.OutputModeEnum
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowVersionResource._
-import play.api.libs.json.Json
 
 import java.net.URI
 import java.sql.Timestamp
@@ -43,14 +42,6 @@ object ExecutionsMetadataPersistService {
       .createDSLContext()
 
   /**
-    * What an execution's row keeps as its environment version: the version of the engine (the
-    * frontend's, or the agent's) that asked for it, as `{"engine_version": …}`. The key is part of
-    * the stored format.
-    */
-  def environmentVersionOf(engineVersion: String): String =
-    Json.stringify(Json.obj("engine_version" -> engineVersion))
-
-  /**
     * Inserts the row of a new execution of the latest version of workflow `workflowId`, before
     * the execution's plan is made.
     *
@@ -59,7 +50,6 @@ object ExecutionsMetadataPersistService {
     * writes its replay log to `<root>/<wid>/<eid>/`, which is recorded in the transaction that
     * inserts the row: no row is left without the location its plan names.
     *
-    * @param environmentVersion see [[environmentVersionOf]]
     * @param warehouseId        the user_warehouse the execution writes into; None for the shared
     *                           default warehouse
     * @param replayLogRoot      where runs keep their replay logs; None when they keep none
@@ -71,7 +61,6 @@ object ExecutionsMetadataPersistService {
       workflowId: WorkflowIdentity,
       uid: Integer,
       executionName: String,
-      environmentVersion: String,
       computingUnitId: Integer,
       warehouseId: Option[Int],
       replayLogRoot: Option[URI],
@@ -85,7 +74,6 @@ object ExecutionsMetadataPersistService {
         .set(WORKFLOW_EXECUTIONS.UID, uid)
         .set(WORKFLOW_EXECUTIONS.CUID, computingUnitId)
         .set(WORKFLOW_EXECUTIONS.STARTING_TIME, new Timestamp(System.currentTimeMillis()))
-        .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, environmentVersion)
         .set(WORKFLOW_EXECUTIONS.WHID, warehouseId.map(Integer.valueOf).orNull)
         .set(WORKFLOW_EXECUTIONS.NOTIFICATION, notification.orNull)
       val named =

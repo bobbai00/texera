@@ -1326,7 +1326,6 @@ class WorkflowResourceSpec
       .insertInto(WORKFLOW_EXECUTIONS)
       .set(WORKFLOW_EXECUTIONS.VID, WorkflowVersionResource.getLatestVersion(wid))
       .set(WORKFLOW_EXECUTIONS.UID, testUser.getUid)
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test-env")
       .set(WORKFLOW_EXECUTIONS.LOG_LOCATION, "bogus://not-a-vfs-uri")
       .execute()
 
@@ -1346,7 +1345,6 @@ class WorkflowResourceSpec
       .set(WORKFLOW_EXECUTIONS.EID, Integer.valueOf(eid))
       .set(WORKFLOW_EXECUTIONS.VID, WorkflowVersionResource.getLatestVersion(wid))
       .set(WORKFLOW_EXECUTIONS.UID, testUser.getUid)
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test-env")
       .set(WORKFLOW_EXECUTIONS.OUTCOME, if (closed) Short.box(3.toShort) else null)
       .set(
         WORKFLOW_EXECUTIONS.ENDED_AT,

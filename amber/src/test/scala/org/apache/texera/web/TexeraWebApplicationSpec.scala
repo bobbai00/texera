@@ -221,7 +221,7 @@ class TexeraWebApplicationSpec extends AnyFlatSpec with Matchers {
     // operator of the plan, which is the compiling service's to parse: a workflow in a loop
     // block sends "$k" where an Int property goes, and it is handed on as that.
     val request = initializedBootstrap().getObjectMapper.readValue(
-      """{"wid": 12, "engineVersion": "1.4.0", "computingUnitId": 3,
+      """{"wid": 12, "computingUnitId": 3,
         | "logicalPlan": {"operators": [{"operatorType": "Limit", "operatorID": "limit-1",
         |   "limit": "$k"}], "links": [], "opsToViewResult": [], "opsToReuseResult": []}}""".stripMargin,
       classOf[CreateExecutionRequest]

@@ -52,7 +52,6 @@ describe("ExecutionApiService", () => {
   const request: CreateExecutionRequest = {
     wid: 12,
     executionName: "Untitled Execution",
-    engineVersion: "1.4.0-SNAPSHOT",
     logicalPlan: {
       operators: [{ operatorID: "udf-1", operatorType: "PythonUDFV2", code: "pass" }],
       links: [],
@@ -140,7 +139,6 @@ describe("ExecutionApiService", () => {
       expect(Object.keys(JSON.parse(req.request.serializeBody() as string)).sort()).toEqual([
         "computingUnitId",
         "emailNotificationEnabled",
-        "engineVersion",
         "executionName",
         "logicalPlan",
         "wid",

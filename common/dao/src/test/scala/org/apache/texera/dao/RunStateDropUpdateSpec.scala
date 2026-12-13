@@ -69,7 +69,6 @@ class RunStateDropUpdateSpec
       .insertInto(WORKFLOW_EXECUTIONS)
       .set(WORKFLOW_EXECUTIONS.VID, vid)
       .set(WORKFLOW_EXECUTIONS.UID, uid)
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .set(WORKFLOW_EXECUTIONS.OUTCOME, Short.box(3.toShort))
       .set(WORKFLOW_EXECUTIONS.ENDED_AT, endedAt)
       .set(WORKFLOW_EXECUTIONS.OUTCOME_FROM_LOG, java.lang.Boolean.TRUE)
@@ -143,11 +142,11 @@ class RunStateDropUpdateSpec
       )
     )
 
-  /** The closing record of the execution, and when it was created: what its row keeps. */
+  /** The closing record of the execution: what its row keeps. */
   private def execution(): Seq[AnyRef] =
     getDSLContext
       .fetchOne(
-        """select outcome, ended_at, outcome_from_log, environment_version
+        """select outcome, ended_at, outcome_from_log
           |from texera_db.workflow_executions where eid = ?""".stripMargin,
         eid
       )
@@ -180,7 +179,7 @@ class RunStateDropUpdateSpec
 
     schema() shouldBe schemaOfDdl
     execution() shouldBe before
-    execution() shouldBe Seq(Short.box(3.toShort), endedAt, java.lang.Boolean.TRUE, "test")
+    execution() shouldBe Seq(Short.box(3.toShort), endedAt, java.lang.Boolean.TRUE)
   }
 
   it should "change nothing applied again, or to a database made from the DDL" in {
@@ -188,7 +187,7 @@ class RunStateDropUpdateSpec
     applyUpdate()
 
     schema() shouldBe schemaOfDdl
-    execution() shouldBe Seq(Short.box(3.toShort), endedAt, java.lang.Boolean.TRUE, "test")
+    execution() shouldBe Seq(Short.box(3.toShort), endedAt, java.lang.Boolean.TRUE)
   }
 
   it should "be an update of sql/changelog.xml, after the one whose closing record replaces what it drops" in {

@@ -77,7 +77,6 @@ class SavedResultsUpdateSpec
         .insertInto(WORKFLOW_EXECUTIONS)
         .set(WORKFLOW_EXECUTIONS.VID, vid)
         .set(WORKFLOW_EXECUTIONS.UID, uid)
-        .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
         .returning(WORKFLOW_EXECUTIONS.EID)
         .fetchOne()
         .getEid

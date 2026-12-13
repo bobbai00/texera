@@ -198,7 +198,6 @@ class ResultResourceSpec extends DatabaseFlatSpec() {
     execution.setVid(vid)
     execution.setUid(startedBy.getUid)
     execution.setCuid(on.orNull)
-    execution.setEnvironmentVersion("test")
     outcome.foreach { ended =>
       execution.setOutcome(Short.box(ended))
       execution.setEndedAt(new Timestamp(System.currentTimeMillis()))

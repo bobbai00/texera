@@ -370,7 +370,6 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
       Dashboard.create(
         CreateExecutionRequest(
           wid = wid.toLong,
-          engineVersion = "1.4.0-spec",
           logicalPlan =
             TestUtils.sentPlan(LogicalPlanPojo(operators, links, List.empty, List.empty)),
           workflowSettings = None,

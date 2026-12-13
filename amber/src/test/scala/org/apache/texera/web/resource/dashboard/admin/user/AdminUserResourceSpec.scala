@@ -145,7 +145,6 @@ class AdminUserResourceSpec
     execution.setStartingTime(new Timestamp(System.currentTimeMillis()))
     execution.setBookmarked(false)
     execution.setName("admin_user_spec_exec")
-    execution.setEnvironmentVersion("test-env-1.0")
     workflowExecutionsDao.insert(execution)
     execution
   }

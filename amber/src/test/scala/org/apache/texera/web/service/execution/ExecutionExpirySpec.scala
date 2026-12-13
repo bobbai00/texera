@@ -213,7 +213,6 @@ class ExecutionExpirySpec
       .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(uid))
       .set(WORKFLOW_EXECUTIONS.CUID, Integer.valueOf(cuid))
       .set(WORKFLOW_EXECUTIONS.STARTING_TIME, new Timestamp(endedAt - 60000L))
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .set(WORKFLOW_EXECUTIONS.WHID, warehouse.orNull)
       .set(WORKFLOW_EXECUTIONS.LOG_LOCATION, replayLog.orNull)
       .execute()

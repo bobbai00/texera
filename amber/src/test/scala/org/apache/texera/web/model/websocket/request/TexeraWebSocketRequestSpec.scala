@@ -190,7 +190,7 @@ class TexeraWebSocketRequestSpec extends AnyFlatSpec with Matchers {
     val plan = """{"formatVersion": 1, "executionId": {"id": "345"}, "operators": []}"""
     val update = """{"formatVersion": 1, "executionId": {"id": "345"}, "opId": "udf"}"""
     Seq(
-      "WorkflowExecuteRequest" -> (""""executionName":"exec","engineVersion":"v",""" +
+      "WorkflowExecuteRequest" -> (""""executionName":"exec",""" +
         """"logicalPlan":{"operators":[],"links":[],"opsToViewResult":[],"opsToReuseResult":[]},""" +
         """"workflowSettings":{},"emailNotificationEnabled":false,"computingUnitId":3"""),
       "ModifyLogicRequest" -> """"operator":{"operatorType":"Limit","limit":7}""",

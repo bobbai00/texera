@@ -239,6 +239,57 @@ export function executionStatisticsQuery(workflowId: number, executionId: number
   });
 }
 
+/** What an operator that runs Python ran in: a version of an environment, and the build of it the unit fetched. */
+export interface OperatorEnvironment {
+  /** The environment's id, while it is not deleted. */
+  environmentId?: number;
+  /** What the environment was called when the execution was created. */
+  name: string;
+  version: number;
+  /** The Python the build runs, such as "3.12.11", once the build is made and while it is kept. */
+  python?: string;
+  /** Whether the build was made for GPUs, while it is kept. */
+  gpu: boolean;
+}
+
+/** What an operator ran in, as the server answers it (ExecutionEnvironments.OperatorEnvironment). */
+interface OperatorEnvironmentAnswer {
+  operatorId: string;
+  environmentId?: number | null;
+  environmentName: string;
+  version: number;
+  python?: string | null;
+  hardware?: string | null;
+}
+
+/**
+ * What each operator of an execution that runs Python ran in, by the operator's id. Someone who may not read what the
+ * execution recorded is told of none, and so is an execution the server cannot answer for.
+ */
+export function executionEnvironmentsQuery(workflowId: number, executionId: number) {
+  return queryOptions({
+    queryKey: [...executionsKey(workflowId), executionId, "environments"],
+    queryFn: async (): Promise<Record<string, OperatorEnvironment>> => {
+      const answers = await api<OperatorEnvironmentAnswer[]>(
+        `/executions/${workflowId}/environments/${executionId}`
+      ).catch(() => [] as OperatorEnvironmentAnswer[]);
+      return Object.fromEntries(
+        answers.map(answer => [
+          answer.operatorId,
+          {
+            environmentId: answer.environmentId ?? undefined,
+            name: answer.environmentName,
+            version: answer.version,
+            python: answer.python ?? undefined,
+            gpu: answer.hardware === "GPU",
+          },
+        ])
+      );
+    },
+    staleTime: Infinity,
+  });
+}
+
 /**
  * The newest execution of a workflow that this user started and that has ended, by its id, or null when there is
  * none: the result service names it, since only whoever started an execution, or may use the unit it ran on, reads

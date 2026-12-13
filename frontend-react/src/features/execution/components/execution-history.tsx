@@ -24,6 +24,8 @@ import { type FormEvent, useEffect, useState } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { PagePending } from "@/components/layout/page";
+import { PageLink } from "@/components/layout/page-link";
+import { resourceKinds } from "@/components/resource/kinds";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -41,9 +43,11 @@ import { formatDuration, formatRows, formatTime } from "@/lib/format";
 import {
   bookmarkExecution,
   deleteExecution,
+  executionEnvironmentsQuery,
   executionHistoryQuery,
   executionsKey,
   executionStatisticsQuery,
+  type OperatorEnvironment,
   type OperatorStatistics,
   type PastExecution,
   type PastExecutionStatus,
@@ -80,7 +84,10 @@ const statusClassNames: Record<PastExecutionStatus, string> = {
   Unknown: "bg-muted-foreground",
 };
 
-/** A workflow's executions, newest first: who started each, when, how it ended, and what each operator did. */
+/**
+ * A workflow's executions, newest first: who started each, when, how it ended, and what each operator did and, for one
+ * that runs Python, ran in.
+ */
 export function ExecutionHistory({
   workflowId,
   canChange,
@@ -298,7 +305,10 @@ function ExecutionItem({
   );
 }
 
-/** What each operator did in an execution: the rows it took and put out, its time, and its rows as they came. */
+/**
+ * What each operator did in an execution: the rows it took and put out, its time, and its rows as they came; and the
+ * environment each one that runs Python ran in.
+ */
 function ExecutionStatistics({
   workflowId,
   executionId,
@@ -309,8 +319,18 @@ function ExecutionStatistics({
   operatorNames: Record<string, string>;
 }) {
   const { data: statistics } = useQuery(executionStatisticsQuery(workflowId, executionId));
-  if (!statistics) return <PagePending />;
-  if (statistics.length === 0) return <EmptyState title="No statistics were kept" />;
+  const { data: environments } = useQuery(executionEnvironmentsQuery(workflowId, executionId));
+  if (!statistics || !environments) return <PagePending />;
+  // An operator that kept no statistics, as when its environment could not be made ready, still shows what it was to
+  // run in.
+  const operators: { operatorId: string; statistics?: OperatorStatistics }[] = [
+    ...statistics.map(operator => ({ operatorId: operator.operatorId, statistics: operator })),
+    ...Object.keys(environments)
+      .filter(id => !statistics.some(({ operatorId }) => operatorId === id))
+      .map(operatorId => ({ operatorId })),
+  ];
+  if (operators.length === 0) return <EmptyState title="No statistics were kept" />;
+  const showsEnvironments = Object.keys(environments).length > 0;
   // An operator that is no longer on the canvas is named by its type, which its id starts with.
   const name = (id: string) => operatorNames[id] ?? id.split("-operator-")[0];
   return (
@@ -318,6 +338,7 @@ function ExecutionStatistics({
       <TableHeader>
         <TableRow>
           <TableHead>Operator</TableHead>
+          {showsEnvironments && <TableHead>Environment</TableHead>}
           <TableHead className="text-right">Rows</TableHead>
           <TableHead className="text-right">Time</TableHead>
           <TableHead>
@@ -326,18 +347,42 @@ function ExecutionStatistics({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {statistics.map(operator => (
-          <TableRow key={operator.operatorId}>
-            <TableCell className="max-w-28 truncate">{name(operator.operatorId)}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatRows(operator)}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatDuration(operator.processingMs)}</TableCell>
-            <TableCell>
-              <Sparkline samples={operator.samples} />
+        {operators.map(({ operatorId, statistics: operator }) => (
+          <TableRow key={operatorId}>
+            <TableCell className="max-w-28 truncate">{name(operatorId)}</TableCell>
+            {showsEnvironments && (
+              <TableCell className="max-w-28 truncate">
+                <EnvironmentName environment={environments[operatorId]} />
+              </TableCell>
+            )}
+            <TableCell className="text-right tabular-nums">{operator && formatRows(operator)}</TableCell>
+            <TableCell className="text-right tabular-nums">
+              {operator && formatDuration(operator.processingMs)}
             </TableCell>
+            <TableCell>{operator && <Sparkline samples={operator.samples} />}</TableCell>
           </TableRow>
         ))}
       </TableBody>
     </Table>
+  );
+}
+
+/**
+ * The environment an operator ran in, as "nlp v2": a link to that version while the environment is kept, which shows
+ * every package the operator ran with.
+ */
+function EnvironmentName({ environment }: { environment: OperatorEnvironment | undefined }) {
+  if (!environment) return null;
+  const { environmentId, name, version, python, gpu } = environment;
+  const title = [`${name}, version ${version}`, python && `Python ${python}`, gpu && "GPU"].filter(Boolean).join(" · ");
+  if (environmentId === undefined) return <span title={title}>{`${name} v${version}`}</span>;
+  return (
+    <PageLink
+      page={resourceKinds.environment.versionPage(environmentId, version)}
+      title={title}
+      className="underline underline-offset-2 hover:text-primary">
+      {`${name} v${version}`}
+    </PageLink>
   );
 }
 

@@ -41,7 +41,9 @@ import org.apache.texera.resource.AccessLevel
 import org.apache.texera.web.model.http.request.result.ResultExportRequest
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowExecutionsResource._
 import org.apache.texera.web.service.ResultExportService
+import org.apache.texera.web.service.execution.ExecutionEnvironments.OperatorEnvironment
 import org.apache.texera.web.service.execution.{
+  ExecutionEnvironments,
   ExecutionExpiry,
   ExecutionRecords,
   OpenExecution,
@@ -581,6 +583,30 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
         )
       )
       .toList
+  }
+
+  /**
+    * The environment each Python operator of execution `eid` of workflow `wid` ran in, by the
+    * operator's id ([[ExecutionEnvironments.of]]), for a user who may read what the execution
+    * recorded ([[ExecutionRecords.mayRead]]): it may name an environment the user cannot read.
+    * Anyone else who may see the workflow is told of none.
+    */
+  @GET
+  @Produces(Array(MediaType.APPLICATION_JSON))
+  @Path("/{wid}/environments/{eid}")
+  @RolesAllowed(Array("REGULAR", "ADMIN"))
+  def retrieveExecutionEnvironments(
+      @PathParam("wid") wid: Integer,
+      @PathParam("eid") eid: Integer,
+      @Auth sessionUser: SessionUser
+  ): List[OperatorEnvironment] = {
+    val uid = sessionUser.getUser.getUid
+    validateUserCanAccessWorkflow(uid, wid)
+    val execution = ExecutionRecords
+      .findOf(wid.longValue(), eid.longValue())
+      .getOrElse(throw new NotFoundException(s"Workflow $wid has no execution $eid."))
+    if (ExecutionRecords.mayRead(uid, execution)) ExecutionEnvironments.of(execution.eid).toList
+    else List()
   }
 
   /** Sets a group of executions' bookmarks to the payload passed in the body. */

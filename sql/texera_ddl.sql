@@ -629,7 +629,6 @@ CREATE TABLE IF NOT EXISTS workflow_executions
     starting_time       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,   -- when it was created
     bookmarked          BOOLEAN DEFAULT FALSE,
     name                VARCHAR(128) NOT NULL DEFAULT 'Untitled Execution',
-    environment_version VARCHAR(128) NOT NULL,
     log_location        TEXT,              -- where its replay log is, when it keeps one
     whid                INT,
     -- The closing record: written by the Dashboard service when the execution is over.
@@ -669,6 +668,11 @@ CREATE INDEX idx_workflow_executions_unexpired ON workflow_executions (ended_at)
 -- the computing unit fetched. The Dashboard service writes the rows when it creates the
 -- execution, from the plan it hands the unit. Deleting an environment keeps the rows, which
 -- still say what ran: its name and the version's number are kept beside the ids.
+--   operator_id  the operator's id in the workflow, which the execution's statistics name it by
+--   bid          the version's build for the unit's runtime, hardware and processor, which
+--                stacks on the builds of the versions under it (environment_build.base_bid). An
+--                operator whose results the execution reads from an earlier one is recorded too:
+--                they were computed in the same build, as the key they are found by names it
 CREATE TABLE IF NOT EXISTS execution_environment
 (
     eid              INT NOT NULL,

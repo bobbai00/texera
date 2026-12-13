@@ -492,7 +492,6 @@ class ResultExportServiceSpec
     execution.setStartingTime(new Timestamp(System.currentTimeMillis()))
     execution.setBookmarked(false)
     execution.setName("export-execution")
-    execution.setEnvironmentVersion("test-env-1.0")
     execution.setCuid(testCuid)
     execution.setWhid(whid)
     workflowExecutionsDao.insert(execution)

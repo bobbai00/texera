@@ -90,7 +90,6 @@ class ExecutionResultUrisSpec extends DatabaseFlatSpec(cleanupAfterEach = true) 
     val execution = new WorkflowExecutions
     execution.setVid(testVersion.getVid)
     execution.setUid(testUserId)
-    execution.setEnvironmentVersion("test-env-1.0")
     new WorkflowExecutionsDao(getDSLContext.configuration()).insert(execution)
     execution
   }

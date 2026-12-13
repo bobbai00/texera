@@ -142,6 +142,7 @@ import org.apache.texera.web.service.execution.{
   ExecutionCloser,
   ExecutionClosing,
   ExecutionCreator,
+  ExecutionEnvironments,
   ExecutionExpiry,
   ExecutionRecordReader,
   ExecutionRecords,
@@ -447,7 +448,6 @@ class ExecutionResourceSpec
       .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(uid))
       .set(WORKFLOW_EXECUTIONS.CUID, Integer.valueOf(cuid))
       .set(WORKFLOW_EXECUTIONS.LOG_LOCATION, logLocation.orNull)
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .set(WORKFLOW_EXECUTIONS.WHID, whid.orNull)
       .set(WORKFLOW_EXECUTIONS.OUTCOME, if (closed) java.lang.Short.valueOf(status) else null)
       .set(
@@ -670,7 +670,6 @@ class ExecutionResourceSpec
     CreateExecutionRequest(
       wid = wid,
       executionName = "spec-execution",
-      engineVersion = "1.4.0-spec",
       logicalPlan = Option(plan).map(TestUtils.sentPlan).orNull,
       workflowSettings = settings,
       emailNotificationEnabled = emailNotificationEnabled,
@@ -866,7 +865,6 @@ class ExecutionResourceSpec
     stored.getCuid shouldBe unitCuid
     stored.getWhid shouldBe null
     stored.getName shouldBe "spec-execution"
-    stored.getEnvironmentVersion shouldBe """{"engine_version":"1.4.0-spec"}"""
     stored.getLogLocation shouldBe null
 
     val plan = planOf(execution)
@@ -1120,6 +1118,30 @@ class ExecutionResourceSpec
     val PythonEnvironmentRef.Bound(default, _) = environmentOf(inDefault)
     (default.name, default.builds) shouldBe (("Default", environment.builds.tail))
     creator.resolvedFor.toList shouldBe List.fill(2)(Integer.valueOf(creatorUid))
+    // Each execution records what its UDF runs in, and nothing of the text source: the version,
+    // and the version's own build, which is not made yet, so its Python is not known.
+    ExecutionEnvironments.of(execution.eid) shouldBe Seq(
+      ExecutionEnvironments.OperatorEnvironment(
+        "udf",
+        Some(nlp),
+        "nlp",
+        1,
+        Some(environment.top.key),
+        None,
+        Some("CPU")
+      )
+    )
+    ExecutionEnvironments.of(inDefault.eid) shouldBe Seq(
+      ExecutionEnvironments.OperatorEnvironment(
+        "udf",
+        Some(default.rid),
+        "Default",
+        default.version,
+        Some(default.top.key),
+        None,
+        Some("CPU")
+      )
+    )
   }
 
   it should "refuse an environment its creator may not use as the UDF's error, another user's private one included" in {
@@ -1138,8 +1160,9 @@ class ExecutionResourceSpec
         error.message shouldBe "org.apache.texera.common.compiler.PythonEnvironmentNotResolved: " +
           s"The environment picked for this operator (id $rid) is not one you can use: it was " +
           "removed, or it is someone else's and is not shared with you. Pick another, or none."
-        // No plan is made to run in another environment, or in none.
+        // No plan is made to run in another environment, or in none, and nothing is recorded.
         row(failure.eid).getOutcome shouldBe 4
+        ExecutionEnvironments.of(failure.eid) shouldBe empty
       }
     }
   }
@@ -2435,15 +2458,13 @@ class ExecutionResourceSpec
       "The link from scan to ghost names operator ghost, which the workflow does not have."
   }
 
-  it should "refuse a request that names no workflow, unit, engine version or plan" in {
+  it should "refuse a request that names no workflow, unit or plan" in {
     refused(400)(post(null)) shouldBe "The request has no body."
     refused(400)(post(request(wid = 0))) shouldBe "The request names no workflow."
     refused(400)(post(request(wid = Int.MaxValue.toLong + 1))) shouldBe
       "The request names no workflow."
     refused(400)(post(request(cuid = 0))) shouldBe
       "The request names no computing unit to run the workflow on."
-    refused(400)(post(request().copy(engineVersion = null))) shouldBe
-      "The request names no engine version."
     refused(400)(post(request(plan = null))) shouldBe "The request has no logical plan."
     // A logical plan is an object: the Dashboard reads nothing else of it.
     Seq(objectMapper.readTree("[]"), objectMapper.readTree("\"a plan\""), objectMapper.nullNode())
@@ -2453,11 +2474,9 @@ class ExecutionResourceSpec
       }
   }
 
-  it should "refuse a name or an engine version longer than the row keeps" in {
+  it should "refuse a name longer than the row keeps" in {
     refused(400)(post(request().copy(executionName = "n" * 129))) shouldBe
       s"The execution's name is longer than ${ExecutionCreator.MaxColumnLength} characters."
-    refused(400)(post(request().copy(engineVersion = "v" * 120))) shouldBe
-      "The request's engine version is longer than the 107 characters an execution keeps."
     // The longest name the row keeps is taken.
     row(created(post(request().copy(executionName = "n" * 128))).eid).getName shouldBe "n" * 128
   }

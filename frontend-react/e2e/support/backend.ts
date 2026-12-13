@@ -408,7 +408,21 @@ export class Backend {
       failOnStatusCode: false,
     });
     if (!created.ok()) throw new Error(`Could not make an environment: ${created.status()} ${await created.text()}`);
-    const { rid } = (await created.json()) as Environment;
+    return this.builtNewest(((await created.json()) as Environment).rid, name);
+  }
+
+  /** Adds a version of the user's environment `rid` that adds `requirements`, and waits until it is built. */
+  async addBuiltVersion(rid: number, requirements: string[]): Promise<Environment> {
+    const created = await this.api.post(`/api/v1/environments/${rid}/versions`, {
+      data: { requirements },
+      failOnStatusCode: false,
+    });
+    if (!created.ok()) throw new Error(`Could not add a version: ${created.status()} ${await created.text()}`);
+    return this.builtNewest(rid, `Environment ${rid}`);
+  }
+
+  /** The environment `rid` once its newest version is built for this Texera's Python runtime, on CPUs. */
+  private async builtNewest(rid: number, name: string): Promise<Environment> {
     const deadline = Date.now() + 8 * 60_000;
     for (;;) {
       const environment = (await (await this.api.get(`/api/v1/environments/${rid}`)).json()) as Environment & {

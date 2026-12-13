@@ -609,7 +609,7 @@ class WorkflowWebsocketResourceSpec
       ),
       (
         "a logical plan to compile and run, which a unit does not take",
-        """{"type":"WorkflowExecuteRequest","executionName":"exec","engineVersion":"v",
+        """{"type":"WorkflowExecuteRequest","executionName":"exec",
           |"logicalPlan":{"operators":[{"operatorType":"Limit","limit":7,"password":"hunter2"}],
           |"links":[],"opsToViewResult":[],"opsToReuseResult":[]},"workflowSettings":{},
           |"emailNotificationEnabled":false,"computingUnitId":1}""".stripMargin,
@@ -1197,7 +1197,6 @@ class WorkflowWebsocketResourceSpec
       .create(
         CreateExecutionRequest(
           wid = wid,
-          engineVersion = "1.4.0-spec",
           logicalPlan = TestUtils.sentPlan(linesToLimit()),
           workflowSettings = None,
           computingUnitId = storedCuid,

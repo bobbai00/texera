@@ -177,7 +177,6 @@ class CostHintsLoaderSpec
       .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(uid))
       .set(WORKFLOW_EXECUTIONS.STARTING_TIME, started)
       .set(WORKFLOW_EXECUTIONS.NAME, s"cost-hints-run-$eid")
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .set(WORKFLOW_EXECUTIONS.WHID, whid.orNull)
       .set(WORKFLOW_EXECUTIONS.OUTCOME, if (ended) java.lang.Short.valueOf(code) else null)
       .set(WORKFLOW_EXECUTIONS.ENDED_AT, if (ended) started else null)

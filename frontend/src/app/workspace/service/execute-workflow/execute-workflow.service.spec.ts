@@ -61,7 +61,6 @@ import {
   mockScanPredicate,
   mockScanResultLink,
 } from "../workflow-graph/model/mock-workflow-data";
-import { Version } from "src/environments/version";
 import { CreateExecutionResponse, ExecutionStateResponse, ReplayExecutionInfo } from "./execution-api.service";
 
 describe("ExecuteWorkflowService", () => {
@@ -641,7 +640,6 @@ describe("ExecuteWorkflowService", () => {
       expect(create.request.body).toEqual({
         wid: WID,
         executionName: "exec",
-        engineVersion: Version.buildNumber,
         logicalPlan: mockLogicalPlan_scan_result,
         workflowSettings: settings,
         emailNotificationEnabled: true,
@@ -651,7 +649,6 @@ describe("ExecuteWorkflowService", () => {
       expect(Object.keys(JSON.parse(create.request.serializeBody() as string)).sort()).toEqual([
         "computingUnitId",
         "emailNotificationEnabled",
-        "engineVersion",
         "executionName",
         "logicalPlan",
         "wid",

@@ -128,18 +128,6 @@ class ExecutionsMetadataPersistServiceSpec
     getDSLContext.deleteFrom(USER).where(USER.UID.eq(testUid)).execute()
   }
 
-  // -- environmentVersionOf -----------------------------------------------------
-
-  "environmentVersionOf" should "record the engine version as a JSON object" in {
-    // Persisted as the execution's environment version, so the key is part of the stored format.
-    ExecutionsMetadataPersistService.environmentVersionOf("1.2.3") shouldBe
-      """{"engine_version":"1.2.3"}"""
-    // Quoted and escaped as JSON: a version is text the caller sends.
-    ExecutionsMetadataPersistService.environmentVersionOf("""1.4 "beta" \ é""") shouldBe
-      """{"engine_version":"1.4 \"beta\" \\ é"}"""
-    ExecutionsMetadataPersistService.environmentVersionOf("") shouldBe """{"engine_version":""}"""
-  }
-
   // -- insertCreatedExecution -------------------------------------------------
 
   "insertCreatedExecution" should "record an execution as open, and starting now" in {
@@ -148,7 +136,6 @@ class ExecutionsMetadataPersistServiceSpec
       WorkflowIdentity(testWid.toLong),
       testUid,
       executionName = "created-execution",
-      environmentVersion = """{"engine_version":"1.4.0"}""",
       computingUnitId = seededCuid,
       warehouseId = None,
       replayLogRoot = None
@@ -161,7 +148,6 @@ class ExecutionsMetadataPersistServiceSpec
     stored.getUid shouldBe testUid
     stored.getCuid shouldBe seededCuid
     stored.getName shouldBe "created-execution"
-    stored.getEnvironmentVersion shouldBe """{"engine_version":"1.4.0"}"""
     stored.getWhid shouldBe null
     // Nothing has run it, and nothing has closed it: no replay log, no ending.
     stored.getLogLocation shouldBe null
@@ -176,7 +162,6 @@ class ExecutionsMetadataPersistServiceSpec
       WorkflowIdentity(testWid.toLong),
       testUid,
       executionName = "",
-      environmentVersion = "env",
       computingUnitId = seededCuid,
       warehouseId = None,
       replayLogRoot = None
@@ -198,7 +183,6 @@ class ExecutionsMetadataPersistServiceSpec
       WorkflowIdentity(testWid.toLong),
       testUid,
       executionName = "warehouse-run",
-      environmentVersion = "env",
       computingUnitId = seededCuid,
       warehouseId = Some(row.getWhid),
       replayLogRoot = None
@@ -222,7 +206,6 @@ class ExecutionsMetadataPersistServiceSpec
           WorkflowIdentity(testWid.toLong),
           testUid,
           executionName = "newest",
-          environmentVersion = "env",
           computingUnitId = seededCuid,
           warehouseId = None,
           replayLogRoot = None
@@ -243,7 +226,6 @@ class ExecutionsMetadataPersistServiceSpec
         WorkflowIdentity(testWid.toLong),
         testUid,
         executionName = "logged",
-        environmentVersion = "env",
         computingUnitId = seededCuid,
         warehouseId = None,
         replayLogRoot = Some(root)
@@ -274,7 +256,6 @@ class ExecutionsMetadataPersistServiceSpec
           WorkflowIdentity(testWid.toLong),
           testUid,
           executionName = "unlogged",
-          environmentVersion = "env",
           computingUnitId = seededCuid,
           warehouseId = None,
           replayLogRoot = Some(new URI("file:///tmp/texera-spec-replay-logs/"))
@@ -297,7 +278,6 @@ class ExecutionsMetadataPersistServiceSpec
       WorkflowIdentity(testWid.toLong),
       testUid,
       executionName = "history-run",
-      environmentVersion = "env",
       computingUnitId = seededCuid,
       warehouseId = Some(row.getWhid),
       replayLogRoot = None
@@ -318,7 +298,6 @@ class ExecutionsMetadataPersistServiceSpec
         WorkflowIdentity(testWid.toLong),
         testUid,
         executionName = "nowhere",
-        environmentVersion = "env",
         computingUnitId = Int.MaxValue,
         warehouseId = None,
         replayLogRoot = None

@@ -172,7 +172,6 @@ class UserQuotaResourceSpec extends DatabaseFlatSpec(cleanupBeforeEach = false) 
     execution.setStartingTime(new Timestamp(System.currentTimeMillis()))
     execution.setBookmarked(false)
     execution.setName("exec-" + UUID.randomUUID().toString.substring(0, 8))
-    execution.setEnvironmentVersion("test-env-1.0")
     workflowExecutionsDao.insert(execution)
     execution
   }

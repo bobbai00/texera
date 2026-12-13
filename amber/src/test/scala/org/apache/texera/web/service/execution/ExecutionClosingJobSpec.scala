@@ -311,7 +311,6 @@ class ExecutionClosingJobSpec
     CreateExecutionRequest(
       wid = testWid,
       executionName = "closing-spec-execution",
-      engineVersion = "1.4.0-spec",
       logicalPlan = TestUtils.sentPlan(plan),
       workflowSettings = Some(WorkflowSettings(77, ExecutionMode.MATERIALIZED)),
       emailNotificationEnabled = notify,
@@ -400,7 +399,6 @@ class ExecutionClosingJobSpec
       .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(ownerUid))
       .set(WORKFLOW_EXECUTIONS.CUID, Integer.valueOf(liveCuid))
       .set(WORKFLOW_EXECUTIONS.STARTING_TIME, new Timestamp(System.currentTimeMillis()))
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .set(WORKFLOW_EXECUTIONS.WHID, warehouse.orNull)
       .set(WORKFLOW_EXECUTIONS.NOTIFICATION, notification.orNull)
       .returning(WORKFLOW_EXECUTIONS.EID)

@@ -942,7 +942,6 @@ describe("executeAndFormat - create, then wait", () => {
     expect(requestBody(0)).toEqual({
       wid: 7,
       executionName: "agent-execution",
-      engineVersion: "agent",
       logicalPlan: {
         operators: [{ operatorID: "dst", operatorType: "TestOp", inputPorts: [], outputPorts: [{ portID: "out-0" }] }],
         links: [],

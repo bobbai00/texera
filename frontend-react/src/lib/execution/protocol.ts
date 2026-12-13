@@ -38,8 +38,6 @@ export interface CreateExecutionRequest {
   wid: number;
   /** Empty for the default name. */
   executionName: string;
-  /** The version of the app that asks for the execution, kept with it. */
-  engineVersion: string;
   logicalPlan: LogicalPlan;
   workflowSettings: WorkflowSettings;
   emailNotificationEnabled: boolean;

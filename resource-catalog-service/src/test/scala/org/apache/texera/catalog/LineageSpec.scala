@@ -219,7 +219,6 @@ class LineageSpec
       .set(WORKFLOW_EXECUTIONS.CUID, unit.map(Int.box).orNull)
       .set(WORKFLOW_EXECUTIONS.STARTING_TIME, at(day))
       .set(WORKFLOW_EXECUTIONS.NAME, name)
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .set(WORKFLOW_EXECUTIONS.OUTCOME, outcome.map(Short.box).orNull)
       .set(
         WORKFLOW_EXECUTIONS.ENDED_AT,

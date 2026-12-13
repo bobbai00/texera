@@ -286,7 +286,6 @@ export class ExecutionClient {
     const request: CreateExecutionRequest = {
       wid: this.workflowId,
       executionName: "",
-      engineVersion: "",
       logicalPlan: plan,
       workflowSettings: settings,
       emailNotificationEnabled: false,

@@ -152,7 +152,6 @@ class AdminExecutionResourceSpec extends DatabaseFlatSpec(cleanupAfterEach = tru
     }
     execution.setBookmarked(false)
     execution.setName(name)
-    execution.setEnvironmentVersion("test-env-1.0")
     workflowExecutionsDao.insert(execution)
     // As stored: a time written through the DAO keeps whole seconds.
     workflowExecutionsDao.fetchOneByEid(execution.getEid)

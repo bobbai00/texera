@@ -1031,12 +1031,41 @@ placeholders to make it look more interesting".
             Brain-regions, which `prepare.py` has not made since the demo became the simpler one, and external
             resources are off (item 4 of "Manual And Auto Mode, Panel Edges And Whose Each Resource Is"). Not run on
             kind, which has no model key.
+   8. Executions record what they ran in:
+      1. Creating an execution writes a row of `execution_environment` for each operator of its plan that runs
+         Python (`ExecutionEnvironments.record`, called by `ExecutionCreator` once the plan is made): the version
+         and the build the unit fetches for it, by their ids, and the environment's name and version number
+         besides, so the row still says what ran once the environment is deleted (`evid` and `bid` become null).
+         The operator is named by its id in the workflow, as the execution's statistics name it, and the physical
+         operators of one operator share its row. The Dashboard writes it, as units write no rows; a record that
+         fails closes the execution as failed, as a plan that could not be made does.
+      2. `GET /api/executions/{wid}/environments/{eid}` answers the rows, each with its build's Python and
+         hardware, to whoever may read what the execution recorded: its starter, or someone who owns or was
+         granted the workflow. Another who may read the workflow, as anyone may a public one, is answered none.
+      3. In React, the statistics of an execution in a workflow's history have an Environment column when an
+         operator ran Python: "nlp v2", linked to that version while the environment is kept, with its Python and
+         hardware in its title. An operator that ran Python but has no statistics has a row too.
+      4. The engine version an execution's request named (`engineVersion`), which nothing read, is gone from the
+         Dashboard, the two apps and the agent, and so is `workflow_executions.environment_version`.
+      5. Checked on December 12, 2026. The unit tests pass: the Dashboard's 3,297, the DAO's 75, the unit
+         manager's 378, the catalog's 71 and the result service's 40, React's 1,587, the agent's 790, and the
+         Angular specs of the two execution services (194); every project's tests compile. On the Docker test
+         stack and the kind cluster, each made again from nothing with the branch's images and a fresh database,
+         39 of the 41 end-to-end tests that do not ask the model passed, in 1.6 minutes on Docker and 1.7 on kind
+         (`E2E_UNIT=kubernetes`); the other two are each app skipping the other's environment scenario. Among them,
+         `workflow/python-environments.spec.ts` runs a UDF in Default, where it fails, then in version 1 of an
+         environment with tabulate 0.9.0 and in version 2 with 0.8.10, whose result says 0.8.10; the statistics of
+         each execution in the history name what the UDF ran in, "Default v1" and then the environment's "v1" and
+         "v2", each linked to its version. The demos' workflows executed to their end on both, and their 13
+         executions have 16 rows, each with its build.
+      6. Found there: a request that names a field the Dashboard does not know is refused before anything else
+         (400, "Unable to process JSON"). The Docker test stack's React app was a build from before this change,
+         which still named `engineVersion`, so no execution was created on that stack until the app was built
+         again (How To Run And Check, below). Kind serves the app's image, made with the change.
 5. Next, in order:
-   1. Executions record each Python operator's version and build (`execution_environment`), and their history shows
-      them.
-   2. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
-   3. A cache of builds on each machine, and warm nodes.
-   4. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
+   1. A unit is a set of nodes (Kubernetes): roles, placement, and a network policy for each unit.
+   2. A cache of builds on each machine, and warm nodes.
+   3. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
       `/v1/{kind}/{rid}/{verb}`, and the gateway checking tokens with a public key and asking the access check before
       a verb.
 6. Known limits: an environment others are based on cannot be deleted, even when its owner cannot see theirs; a
@@ -1149,7 +1178,9 @@ From `bio-mcp-service/`: `bun test` (4 tests), `bun run typecheck` and `bun run 
 The dev server needs a backend: `TEXERA_GATEWAY` pointing at a gateway, or `TEXERA_LOCAL_DEV=1` with the services of
 `bin/local-dev.sh`. The end-to-end tests run on `corepack yarn stack:up` (`frontend-react/e2e/stack`): bin/single-node
 as a project of its own, computing unit included, with a front that serves the React app and the shared editing
-service before the deployment's Envoy gateway. `IMAGE_REGISTRY` and `IMAGE_TAG` pick the images, which
+service before the deployment's Envoy gateway. The front serves the app from `frontend-react/dist`, the build on this
+machine, not from an image: `corepack yarn build` comes first after a change to the app, or the stack runs the build
+before it. `IMAGE_REGISTRY` and `IMAGE_TAG` pick the images, which
 `bin/texera-2-0/build-images.sh` builds (below); before it, the branch's were built as thin layers on the published
 ones by the engine harness's `images/build.sh`, with the result service added by hand. The stack runs every service
 single-node runs by default. The agent service is built from the checkout, since the published image starts its

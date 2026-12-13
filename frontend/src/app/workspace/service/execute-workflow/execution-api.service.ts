@@ -42,8 +42,6 @@ export type CreateExecutionRequest = Readonly<{
   wid: number;
   /** Empty, the execution keeps the default name. */
   executionName: string;
-  /** The version of the frontend that asks for the execution, kept with it. */
-  engineVersion: string;
   logicalPlan: LogicalPlan;
   workflowSettings: WorkflowSettings;
   /** Whether the run emails its user when it ends or pauses. */

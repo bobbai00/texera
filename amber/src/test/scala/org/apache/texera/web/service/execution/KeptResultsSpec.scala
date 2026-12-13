@@ -121,7 +121,6 @@ class KeptResultsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll w
       .set(WORKFLOW_EXECUTIONS.EID, Integer.valueOf(eid))
       .set(WORKFLOW_EXECUTIONS.VID, vid)
       .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(uid))
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .execute()
     if (!open) {
       ExecutionRecords.close(

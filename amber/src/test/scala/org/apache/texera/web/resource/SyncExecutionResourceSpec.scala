@@ -296,7 +296,6 @@ class SyncExecutionResourceSpec
       .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(testUid))
       .set(WORKFLOW_EXECUTIONS.CUID, Integer.valueOf(fixtureCuid))
       .set(WORKFLOW_EXECUTIONS.NAME, name)
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .returning(WORKFLOW_EXECUTIONS.EID)
       .fetchOne()
       .getEid
@@ -1219,7 +1218,6 @@ class SyncExecutionResourceSpec
       FixtureCreator.create(
         CreateExecutionRequest(
           wid = testWid.toLong,
-          engineVersion = "1.4.0-spec",
           logicalPlan = TestUtils.sentPlan(
             LogicalPlanPojo(
               List(lines, limit),

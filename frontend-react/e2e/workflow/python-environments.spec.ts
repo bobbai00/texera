@@ -66,6 +66,7 @@ test.describe("Python environments", () => {
   test("a Python UDF runs in the environment picked on its card, which brings the package it imports", async ({
     editor,
     backend,
+    page,
   }) => {
     const environment = await backend.createBuiltEnvironment(backend.datasetName("tabulate"), ["tabulate==0.9.0"]);
     const workflow = await backend.createWorkflow(backend.workflowName("environment"));
@@ -84,6 +85,39 @@ test.describe("Python environments", () => {
     await expect(editor.operator("Python UDF")).toContainText(/Completed1 → 1 row/);
     await editor.openResult("Python UDF", "1 row");
     await expect(editor.resultCell("0.9.0")).toBeVisible();
+
+    // The next execution runs in the environment's newest version, which brings another tabulate. Its build is
+    // another, so the result the last execution kept is not reused: the UDF takes its row again.
+    await backend.addBuiltVersion(environment.rid, ["tabulate==0.8.10"]);
+    await editor.execute();
+    await expect(editor.operator("Python UDF")).toContainText(/Completed1 → 1 row/);
+    await editor.openResult("Python UDF", "1 row");
+    await expect(editor.resultCell("0.8.10")).toBeVisible();
+
+    // Each execution says what the UDF ran in, newest first: the second version, the first, each linked to its page,
+    // and Default.
+    await editor.openHistory();
+    await page.getByRole("tab", { name: "Executions" }).click();
+    const executions = page.getByRole("list", { name: "Executions" }).getByRole("listitem");
+    await expect(executions).toHaveCount(3);
+    const ranIn = async (execution: number) => {
+      await executions.nth(execution).getByRole("button", { name: "Statistics" }).click();
+      return executions
+        .nth(execution)
+        .getByRole("table", { name: "Statistics" })
+        .getByRole("row")
+        .filter({ hasText: "Python UDF" });
+    };
+    for (const [execution, version] of [
+      [0, 2],
+      [1, 1],
+    ]) {
+      // The app may be served under a path of its own, such as /alpha/.
+      await expect(
+        (await ranIn(execution)).getByRole("link", { name: `${environment.name} v${version}` })
+      ).toHaveAttribute("href", new RegExp(`/environments/${environment.rid}\\?version=${version}$`));
+    }
+    await expect(await ranIn(2)).toContainText(/Default v\d+/);
   });
 
   test("a bar chart runs in Plotting, the environment it needs", async ({ editor, backend }) => {

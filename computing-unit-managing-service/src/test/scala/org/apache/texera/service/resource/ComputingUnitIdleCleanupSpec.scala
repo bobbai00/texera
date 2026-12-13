@@ -158,7 +158,6 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
     }
     execution.setBookmarked(false)
     execution.setName("execution-" + UUID.randomUUID().toString.substring(0, 8))
-    execution.setEnvironmentVersion("test-env")
     workflowExecutionsDao.insert(execution)
   }
 

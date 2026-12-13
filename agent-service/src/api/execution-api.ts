@@ -67,8 +67,6 @@ function makeWorkflowError(type: WorkflowFatalErrorType, message: string, operat
 export interface CreateExecutionRequest {
   wid: number;
   executionName: string;
-  // Names what asks for the execution; the Dashboard keeps it with the execution.
-  engineVersion: string;
   // The part of the workflow to run: the target operator and what is upstream of it. The agent
   // cuts it from its own graph, so the request names no target for the Dashboard to cut at.
   logicalPlan: LogicalPlan;

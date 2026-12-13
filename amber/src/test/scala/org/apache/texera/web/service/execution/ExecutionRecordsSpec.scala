@@ -177,7 +177,6 @@ class ExecutionRecordsSpec
       .set(WORKFLOW_EXECUTIONS.UID, Integer.valueOf(uid))
       .set(WORKFLOW_EXECUTIONS.CUID, cuid.map(Integer.valueOf).orNull)
       .set(WORKFLOW_EXECUTIONS.STARTING_TIME, new Timestamp(startedAtMs))
-      .set(WORKFLOW_EXECUTIONS.ENVIRONMENT_VERSION, "test")
       .set(WORKFLOW_EXECUTIONS.WHID, warehouse.orNull)
       .set(WORKFLOW_EXECUTIONS.NOTIFICATION, notification.orNull)
       .execute()
@@ -645,9 +644,9 @@ class ExecutionRecordsSpec
       .fetchOneInto(classOf[Integer])
     val table = s"${WORKFLOW_EXECUTIONS.getSchema.getName}.${WORKFLOW_EXECUTIONS.getName}"
     getDSLContext.execute(
-      s"""insert into $table (vid, uid, cuid, environment_version, starting_time,
+      s"""insert into $table (vid, uid, cuid, starting_time,
          |                    outcome, ended_at, outcome_from_log)
-         |select ?, ?, ?, 'test', ?, 3, ?, true from generate_series(1, 2000)""".stripMargin,
+         |select ?, ?, ?, ?, 3, ?, true from generate_series(1, 2000)""".stripMargin,
       vid,
       Integer.valueOf(creatorUid),
       Integer.valueOf(liveCuid),
