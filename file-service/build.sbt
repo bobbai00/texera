@@ -60,7 +60,6 @@ Compile / scalacOptions ++= Seq(
 val dropwizardVersion = "4.0.7"
 val mockitoVersion = "5.4.0"
 val assertjVersion = "3.27.7"
-val testcontainersVersion = "0.44.1"
 
 /////////////////////////////////////////////////////////////////////////////
 // Test-related Dependencies
@@ -72,11 +71,7 @@ libraryDependencies ++= Seq(
   "io.dropwizard" % "dropwizard-testing" % dropwizardVersion % Test, // Dropwizard Testing
   "org.mockito" % "mockito-core" % mockitoVersion % Test,            // Mockito for mocking
   "org.assertj" % "assertj-core" % assertjVersion % Test,            // AssertJ for assertions
-  "com.novocode" % "junit-interface" % "0.11" % Test,                // SBT interface for JUnit
-  // RustFS has no dedicated testcontainers-scala module; MockLakeFS uses the shared
-  // RustFSContainer from WorkflowCore's test sources (see the test->test dep in build.sbt).
-  "com.dimafeng" %% "testcontainers-scala-scalatest" % testcontainersVersion % Test,   // Testcontainers ScalaTest integration
-  "com.dimafeng" %% "testcontainers-scala-postgresql" % testcontainersVersion % Test,  // PostgreSQL Testcontainer Scala integration
+  "com.novocode" % "junit-interface" % "0.11" % Test                 // SBT interface for JUnit
 )
 
 /////////////////////////////////////////////////////////////////////////////
