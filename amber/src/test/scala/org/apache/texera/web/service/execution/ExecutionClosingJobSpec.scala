@@ -46,7 +46,7 @@ import org.apache.texera.amber.core.workflowruntimestate.FatalErrorType.EXECUTIO
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
-import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
+import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.dao.jooq.generated.Tables.{
   OPERATOR_PORT_EXECUTIONS,
@@ -330,7 +330,7 @@ class ExecutionClosingJobSpec
   private val creator = new ExecutionCreator(
     compiling = new FixtureCompilingService(),
     units = handedOver,
-    linker = FixtureInputs.linker,
+    files = new RecordingFileService(),
     replayLogRoot = None,
     warehousesEnabled = false,
     costHints = new CostHintsLoader(1) {

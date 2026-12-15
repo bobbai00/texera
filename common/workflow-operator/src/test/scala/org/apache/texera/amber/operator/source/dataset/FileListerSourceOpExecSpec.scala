@@ -42,8 +42,8 @@ import java.sql.{Connection, SQLException}
 /**
   * A File Lister's executor outputs the listing its plan gives it, and lists no dataset version
   * itself: a computing unit runs a plan without asking Postgres which version a path names, or
-  * LakeFS which files the version holds. The executor is the one a worker builds, from what the
-  * plan's operator carries.
+  * reading which files the version holds. The executor is the one a worker builds, from what
+  * the plan's operator carries.
   */
 class FileListerSourceOpExecSpec
     extends AnyFlatSpec
@@ -79,8 +79,8 @@ class FileListerSourceOpExecSpec
           .newExecFromJavaClassName(
             className,
             descString,
-            inputs =
-              new ExecutorInputs(OperatorInputs(listing = listing.map(FileListing(_))), Seq.empty)
+            // On a unit with no folder of the file space: a listing is read from the plan alone.
+            inputs = new ExecutorInputs(OperatorInputs(listing = listing.map(FileListing(_))), None)
           )
           .asInstanceOf[SourceOperatorExecutor]
       case other => fail(s"a File Lister runs no executor of a class: $other")

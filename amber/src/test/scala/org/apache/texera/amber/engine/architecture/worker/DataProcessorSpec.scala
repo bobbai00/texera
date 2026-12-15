@@ -542,7 +542,7 @@ class DataProcessorSpec extends AnyFlatSpec with MockFactory with Matchers {
           isSource = false,
           loopStartPortUris = Map.empty,
           inputs = OperatorInputs.defaultInstance,
-          inputLinkEndpoints = Seq.empty
+          inputFolder = ""
         ),
         AsyncRPCContext(COORDINATOR, testWorkerId),
         0

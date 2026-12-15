@@ -200,7 +200,7 @@ class WorkflowWorkerSpec
         isSource = false,
         loopStartPortUris = Map.empty,
         inputs = OperatorInputs.defaultInstance,
-        inputLinkEndpoints = Seq.empty
+        inputFolder = ""
       )
     )
 

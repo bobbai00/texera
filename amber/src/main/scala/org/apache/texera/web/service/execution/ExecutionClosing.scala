@@ -42,6 +42,7 @@ object ExecutionClosing {
   val PlanNotMade = "its plan could not be made"
   val PlanTooLarge = "its plan is too large"
   val UnitUnreachable = "its computing unit could not be reached"
+  val FilesNotAttached = "its computing unit could not be given its files"
   val UnitLost = "unit lost"
   val UnitTerminated = "unit terminated"
   val NeverStarted = "never started"
@@ -58,6 +59,14 @@ object ExecutionClosing {
     * [[ExecutionLogStore.MaxReasonLength]] characters.
     */
   def notStartedByUnit(why: String): String = s"its computing unit did not start it: ${cut(why)}"
+
+  /**
+    * Why an execution whose computing unit the file service refused to give the files its plan
+    * reads is closed: the file service's reason, cut to [[ExecutionLogStore.MaxReasonLength]]
+    * characters.
+    */
+  def filesNotAttached(why: String): String =
+    s"its computing unit was not given its files: ${cut(why)}"
 
   /** `message`, cut to [[ExecutionLogStore.MaxReasonLength]] characters. */
   private def cut(message: String): String = {

@@ -89,12 +89,10 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
 
   private val privateDatasetFilePath = "/dataset/test_user@test.com/private_dataset/v1/data.csv"
   private val unprefixedPrivateDatasetFilePath = "/test_user@test.com/private_dataset/v1/data.csv"
-  private val privateDatasetFileUri =
-    s"${FileResolver.DATASET_FILE_URI_SCHEME}:///$privateDatasetRepositoryName/$privateDatasetVersionHash/data.csv"
+  private def privateDatasetFileUri: String = datasetFileUri("private_dataset", 1, "data.csv")
 
   private val privateModelFilePath = "/model/test_user@test.com/private_model/v1/weights.pt"
-  private val privateModelFileUri =
-    s"${FileResolver.MODEL_FILE_URI_SCHEME}:///$privateModelRepositoryName/$privateModelVersionHash/weights.pt"
+  private def privateModelFileUri: String = modelFileUri("private_model", 1, "weights.pt")
 
   // names nothing: the owner exists, the dataset does not
   private val missingDatasetFilePath = "/dataset/test_user@test.com/no_such_dataset/v1/data.csv"
@@ -226,10 +224,10 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     val dataset1TxtUri = FileResolver.resolveVersionedResource(dataset1TxtFilePath)
 
     assert(
-      datasetACsvUri.toString == f"${FileResolver.DATASET_FILE_URI_SCHEME}:///$testDatasetRepositoryName/$testDatasetVersion2Hash/directory/a.csv"
+      datasetACsvUri.toString == datasetFileUri("test_dataset", 2, "directory/a.csv")
     )
     assert(
-      dataset1TxtUri.toString == f"${FileResolver.DATASET_FILE_URI_SCHEME}:///$testDatasetRepositoryName/$testDatasetVersion1Hash/1.txt"
+      dataset1TxtUri.toString == datasetFileUri("test_dataset", 1, "1.txt")
     )
   }
 
@@ -238,10 +236,10 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     val modelReadmeUri = FileResolver.resolveVersionedResource(modelReadmeFilePath)
 
     assert(
-      modelWeightsUri.toString == f"${FileResolver.MODEL_FILE_URI_SCHEME}:///$testModelRepositoryName/$testModelVersion2Hash/weights/model.pt"
+      modelWeightsUri.toString == modelFileUri("test_model", 2, "weights/model.pt")
     )
     assert(
-      modelReadmeUri.toString == f"${FileResolver.MODEL_FILE_URI_SCHEME}:///$testModelRepositoryName/$testModelVersion1Hash/README.md"
+      modelReadmeUri.toString == modelFileUri("test_model", 1, "README.md")
     )
   }
 
@@ -249,7 +247,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     val dataset1TxtUri = FileResolver.resolveVersionedResource(unprefixedDataset1TxtFilePath)
 
     assert(
-      dataset1TxtUri.toString == f"${FileResolver.DATASET_FILE_URI_SCHEME}:///$testDatasetRepositoryName/$testDatasetVersion1Hash/1.txt"
+      dataset1TxtUri.toString == datasetFileUri("test_dataset", 1, "1.txt")
     )
   }
 
@@ -347,7 +345,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
   it should "resolve a public dataset file for a user with no grant on it" in {
     assert(
       FileResolver.resolveForUser(dataset1TxtFilePath, otherUser.getUid).toString ==
-        f"${FileResolver.DATASET_FILE_URI_SCHEME}:///$testDatasetRepositoryName/$testDatasetVersion1Hash/1.txt"
+        datasetFileUri("test_dataset", 1, "1.txt")
     )
   }
 
@@ -381,7 +379,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
   it should "resolve a public model file for a user with no grant on it" in {
     assert(
       FileResolver.resolveForUser(modelReadmeFilePath, otherUser.getUid).toString ==
-        f"${FileResolver.MODEL_FILE_URI_SCHEME}:///$testModelRepositoryName/$testModelVersion1Hash/README.md"
+        modelFileUri("test_model", 1, "README.md")
     )
   }
 
@@ -445,7 +443,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     ResourceFixtures.datasetVersion(ctx, did, testUser.getUid, name = "v1", versionHash = commit)
     val versionPath = "/dataset/test_user@test.com/made_in_chat/v1"
     val filePath = s"$versionPath/data.csv"
-    val fileUri = s"${FileResolver.DATASET_FILE_URI_SCHEME}:///made_in_chat_repo/$commit/data.csv"
+    val fileUri = s"${FileResolver.DATASET_FILE_URI_SCHEME}:///$did/1/data.csv"
 
     // The dataset is private and shared with nobody: only its owner reads it.
     assert(FileResolver.resolveForUser(filePath, testUser.getUid).toString == fileUri)
@@ -489,8 +487,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     ResourceFixtures.modelVersion(ctx, mid, testUser.getUid, name = "v1", versionHash = commit)
     val versionPath = "/model/test_user@test.com/trained_in_chat/v1"
     val filePath = s"$versionPath/weights.pt"
-    val fileUri =
-      s"${FileResolver.MODEL_FILE_URI_SCHEME}:///trained_in_chat_repo/$commit/weights.pt"
+    val fileUri = s"${FileResolver.MODEL_FILE_URI_SCHEME}:///$mid/1/weights.pt"
 
     // The model is private and shared with nobody: only its owner reads it.
     assert(FileResolver.resolveForUser(filePath, testUser.getUid).toString == fileUri)
@@ -571,7 +568,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
   "isFileResolved" should "return true when the path has a multi-letter scheme" in {
     assert(FileResolver.isFileResolved("s3://bucket/key"))
     assert(
-      FileResolver.isFileResolved(s"${FileResolver.DATASET_FILE_URI_SCHEME}:///repo/hash/file.csv")
+      FileResolver.isFileResolved(s"${FileResolver.DATASET_FILE_URI_SCHEME}:///7/3/file.csv")
     )
     assert(FileResolver.isFileResolved("file:///C:/x/y.txt"))
     assert(FileResolver.isFileResolved("file:/tmp/y.txt"))
@@ -797,6 +794,14 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
   private def midOf(name: String): Int =
     Models.find(getDSLContext, "test_user@test.com", name).get.mid
 
+  /** The URI a file of `testUser`'s dataset resolves to: its id, the version's number, the file. */
+  private def datasetFileUri(dataset: String, version: Int, file: String): String =
+    s"${FileResolver.DATASET_FILE_URI_SCHEME}:///${didOf(dataset)}/$version/$file"
+
+  /** As [[datasetFileUri]], for a model of `testUser`'s. */
+  private def modelFileUri(model: String, version: Int, file: String): String =
+    s"${FileResolver.MODEL_FILE_URI_SCHEME}:///${midOf(model)}/$version/$file"
+
   "resolveVersionedFile" should "name a dataset's file by the dataset's id and the version's number" in {
     assert(
       FileResolver.resolveVersionedFile(datasetACsvFilePath, None) ==
@@ -828,6 +833,49 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     assert(
       FileResolver.resolveVersionedFile(named, None).path == "my folder/100%25 a+b.csv"
     )
+  }
+
+  it should "resolve a name to the URI of the file it names, which reads back to that file" in {
+    val named = "/dataset/test_user@test.com/test_dataset/v1/my folder/100%25 a+b ü.csv"
+    val file = FileResolver.resolveVersionedFile(named, None)
+    val uri = FileResolver.resolveVersionedResource(named)
+
+    assert(uri == file.uri)
+    assert(VersionedFile.of(uri) == file)
+    // Each name of the file's path is one name of the URI's, encoded.
+    assert(
+      uri.toString == datasetFileUri(
+        "test_dataset",
+        1,
+        "my+folder/100%252525+a%252Bb+%25C3%25BC.csv"
+      )
+    )
+    assert(FileResolver.resolveForUser(named, otherUser.getUid) == uri)
+    // And its place in the file space is the path itself.
+    assert(file.place == s"datasets/${didOf("test_dataset")}/1/my folder/100%25 a+b ü.csv")
+  }
+
+  it should "not resolve a path with a name that leads out of the folder it is in" in {
+    Seq(
+      "/dataset/test_user@test.com/test_dataset/v1/../v2/directory/a.csv",
+      "/dataset/test_user@test.com/test_dataset/v1/directory/../1.txt",
+      "/dataset/test_user@test.com/test_dataset/v1/..",
+      "/dataset/test_user@test.com/test_dataset/v1/./1.txt",
+      "/test_user@test.com/test_dataset/v1/../v1/1.txt",
+      "/model/test_user@test.com/test_model/v1/../v2/weights/model.pt"
+    ).foreach { name =>
+      withClue(s"$name: ") {
+        Seq[() => Any](
+          () => FileResolver.resolveVersionedFile(name, None),
+          () => FileResolver.resolveVersionedFile(name, Some(testUser.getUid)),
+          () => FileResolver.resolveVersionedResource(name),
+          () => FileResolver.resolveForUser(name, testUser.getUid)
+        ).foreach { resolve =>
+          val notFound = intercept[FileNotFoundException](resolve())
+          assert(notFound.getMessage.contains(name), notFound.getMessage)
+        }
+      }
+    }
   }
 
   it should "resolve a private file for its owner, for a user granted read access, and without a user scope" in {
@@ -866,6 +914,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
       modelNameUnderDatasetPrefix, // a model under the dataset prefix
       unknownResourceTypeFilePath,
       "dataset:///test_dataset/v1/1.txt", // a URI already
+      "dataset:///7/3/1.txt",
       localCsvFilePath,
       "",
       null

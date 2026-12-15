@@ -34,11 +34,16 @@ import org.apache.texera.amber.core.virtualidentity.{
   PhysicalOpIdentity
 }
 import org.apache.texera.amber.engine.architecture.RpcHandlerFixture
+import org.apache.texera.amber.operator.FixtureInputs
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
   InitializeExecutorRequest,
   UpdateExecutorRequest
 }
 import org.scalatest.flatspec.AnyFlatSpec
+
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files, Path}
+import scala.util.Using
 
 /**
   * `DataProcessorRPCHandlerInitializer` is mostly a mixin point — it stacks every worker-side
@@ -133,13 +138,20 @@ class DataProcessorRPCHandlerInitializerSpec extends AnyFlatSpec with RpcHandler
 
   private val listing = Seq("/dataset/ada@texera.io/letters/v1/b.txt")
 
+  // The file the worker's operator reads, on the local disk: the fixture's folder, which
+  // stands for a unit's, has every file of the disk at a place.
+  private lazy val letter: Path = {
+    val file = Files.createTempFile("dp-rpc-init-", ".txt")
+    file.toFile.deleteOnExit()
+    Files.writeString(file, "Dear Ada,")
+  }
+
   /**
-    * A worker whose operator reads the listing above and the file `b.txt`, kept at
-    * texera-rustfs, and may read links from `linkEndpoints`: its handlers, and the executor
-    * they built.
+    * A worker whose operator reads the listing above and the file `b.txt`, on a unit that has
+    * its folder of the file space at `inputFolder`: its handlers, and the executor they built.
     */
   private def initialized(
-      linkEndpoints: Seq[String]
+      inputFolder: String
   ): (DataProcessorRPCHandlerInitializer, ReadingExec) = {
     val initializer = bareHandler()
     initializer.initializeExecutor(
@@ -149,24 +161,28 @@ class DataProcessorRPCHandlerInitializerSpec extends AnyFlatSpec with RpcHandler
         isSource = true,
         loopStartPortUris = Map.empty,
         inputs = OperatorInputs(
-          files = Seq(
-            InputFile("b.txt", "http://texera-rustfs:9000/texera-dataset/b", Long.MaxValue)
-          ),
+          files = Seq(InputFile("b.txt", FixtureInputs.placeOf(letter))),
           listing = Some(FileListing(listing))
         ),
-        inputLinkEndpoints = linkEndpoints
+        inputFolder = inputFolder
       ),
       rpcContext
     )
     (initializer, initializer.dp.executor.asInstanceOf[ReadingExec])
   }
 
+  /** What `executor` reads when it opens the file its plan gives it. */
+  private def read(executor: ReadingExec): String =
+    Using.resource(executor.inputs.open("b.txt").asInputStream())(in =>
+      new String(in.readAllBytes(), UTF_8)
+    )
+
   it should "hand the executor what its operator reads, and so the executor that takes its place" in {
-    val (initializer, planned) = initialized(linkEndpoints = Seq("http://texera-rustfs:9000"))
+    val (initializer, planned) = initialized(FixtureInputs.unitFolder.toString)
 
     assert(planned.desc == "as-planned")
     assert(planned.inputs.listing.contains(listing))
-    planned.inputs.open("b.txt").close()
+    assert(read(planned) == "Dear Ada,")
 
     // A change to the operator while its run is paused brings a new descriptor and nothing
     // else: the operator goes on reading what its plan says.
@@ -181,21 +197,19 @@ class DataProcessorRPCHandlerInitializerSpec extends AnyFlatSpec with RpcHandler
     val changed = initializer.dp.executor.asInstanceOf[ReadingExec]
     assert(changed.desc == "as-changed")
     assert(changed.inputs.listing.contains(listing))
-    changed.inputs.open("b.txt").close()
+    assert(read(changed) == "Dear Ada,")
   }
 
-  it should "let the executor follow a link only to the endpoints its request names" in {
-    val (_, elsewhere) = initialized(linkEndpoints = Seq("http://another-store:9000"))
-    val (_, nowhere) = initialized(linkEndpoints = Seq.empty)
+  it should "have the executor read in the folder its request names, and nowhere when it names none" in {
+    // The file is on this machine all the same: it is the request that says where a unit has
+    // its folder, and a unit that has none reads no file.
+    val (_, nowhere) = initialized(inputFolder = "")
 
-    Seq(elsewhere, nowhere).foreach { executor =>
-      val refused = intercept[IllegalArgumentException](executor.inputs.open("b.txt"))
-      assert(
-        refused.getMessage.startsWith(
-          "Refusing to read b.txt: its link points at http://texera-rustfs:9000"
-        )
-      )
-    }
+    val refused = intercept[IllegalStateException](nowhere.inputs.open("b.txt"))
+    assert(
+      refused.getMessage ==
+        "This computing unit has no folder of the file space, so it cannot read b.txt."
+    )
   }
 }
 

@@ -53,10 +53,11 @@ import scala.collection.mutable.ArrayBuffer
 
 /**
   * What a compile finds each operator reads from outside the run. How a name becomes a URI is the
-  * resolver's business, where a file is kept the locator's, and which files a dataset version
-  * holds the lister's; all three are passed in. Here the resolver is the fixture resolver, which
-  * knows local files, unless a case gives another, and the locators and listers record what they
-  * are asked. No compile links a file: a plan made to run says where each is kept.
+  * resolver's business, where in the file space a file is the locator's, and which files a
+  * dataset version holds the lister's; all three are passed in. Here the resolver is the fixture
+  * resolver, which knows local files, unless a case gives another, and the locators and listers
+  * record what they are asked. A plan made to run says where each file is, and holds no more of
+  * it.
   *
   * An operator's own error is appended to the error list by its id, and the others are bound all
   * the same: the editing compile returns every bad operator's error so the UI can surface them at
@@ -124,18 +125,18 @@ class InputBinderSpec extends AnyFlatSpec {
     op
   }
 
-  /** Where `recordingLocator` says `file` is kept. */
-  private def addressOf(file: URI): String = s"s3://texera-dataset/bucket${file.getPath}"
+  /** The place `recordingLocator` gives `file`. */
+  private def placeOf(file: URI): String = s"datasets/7/3${file.getPath}"
 
-  /** `file` as a plan made to run names it: where `recordingLocator` says it is kept, unlinked. */
+  /** `file` as a plan made to run names it: at the place `recordingLocator` gives it. */
   private def located(file: URI): InputFile =
-    InputFile(file.toASCIIString, physicalAddress = addressOf(file))
+    InputFile(file.toASCIIString, place = placeOf(file))
 
   /** A locator that locates any file, and lists the files it was asked for in `asked`. */
   private def recordingLocator(asked: ArrayBuffer[URI]): InputFileLocator =
     file => {
       asked += file
-      addressOf(file)
+      placeOf(file)
     }
 
   "InputBinder" should
@@ -191,13 +192,13 @@ class InputBinderSpec extends AnyFlatSpec {
     assert(asked.toList == List("/dataset/owner@texera.io/sales/v1/data.jsonl"))
     assert(op.fileName.contains(resolved.toASCIIString))
     assert(errors.isEmpty)
-    // A compile that makes no plan to run links nothing: the scan reads no file through a link.
+    // A compile that makes no plan to run locates nothing: the scan is given no file.
     assert(inputs.isEmpty)
   }
 
-  it should "say where each file it resolved is kept, for a plan made to run, under its resolved name" in {
-    val csvFile = new URI("dataset:///repository/commit/data.csv")
-    val jsonlFile = new URI("model:///models/commit/a%20b/rows.jsonl")
+  it should "say where each file it resolved is, for a plan made to run, under its resolved name" in {
+    val csvFile = new URI("dataset:///12/1/data.csv")
+    val jsonlFile = new URI("model:///4/2/a+b/rows.jsonl")
     val scanCsv = named(TestOperators.headerlessSmallCsvScanOpDesc(), "scan-csv")
     scanCsv.fileName = Some("/dataset/owner@texera.io/sales/v1/data.csv")
     val scanJsonl = named(TestOperators.smallJSONLScanOpDesc(), "scan-jsonl")
@@ -215,9 +216,8 @@ class InputBinderSpec extends AnyFlatSpec {
     assert(errors.isEmpty)
     // The locator is handed what the resolver resolved, and nothing else.
     assert(asked.toList == List(csvFile, jsonlFile))
-    // The executor asks for its file by the name its descriptor knows it by. No file has a
-    // link: a compile holds none of the object store's keys.
-    assert(inputs.values.flatMap(_.files).forall(!_.isLinked))
+    // The executor asks for its file by the name its descriptor knows it by, and the plan
+    // gives the file's place under that name.
     assert(scanCsv.fileName.contains(csvFile.toASCIIString))
     assert(scanJsonl.fileName.contains(jsonlFile.toASCIIString))
     assert(
@@ -235,7 +235,7 @@ class InputBinderSpec extends AnyFlatSpec {
     val refusesResolvedNames: ScanFileResolver =
       fileName => throw new FileNotFoundException(fileName)
     val scan = named(TestOperators.smallJSONLScanOpDesc(), "scan")
-    scan.fileName = Some("dataset:///another-users-repository/commit/secret.jsonl")
+    scan.fileName = Some("dataset:///13/1/secret.jsonl")
     val asked = ArrayBuffer.empty[URI]
     val errors = ArrayBuffer.empty[(OperatorIdentity, Throwable)]
 
@@ -265,7 +265,7 @@ class InputBinderSpec extends AnyFlatSpec {
         (
           { file =>
             asked += 1
-            if (asked == 1) throw notFound else addressOf(file)
+            if (asked == 1) throw notFound else placeOf(file)
           }: InputFileLocator,
           listsNothing
         )
@@ -281,15 +281,15 @@ class InputBinderSpec extends AnyFlatSpec {
   }
 
   it should "throw, as it is, a failure of the resolver or the locator that is no scan's error" in {
-    // The database or the storage not answering says nothing about the file: reported on
-    // the scan, it would read as the user's mistake.
-    val outage = new java.io.IOException("the storage did not answer")
+    // The database not answering, or the file space not being there, says nothing about the
+    // file: reported on the scan, it would read as the user's mistake.
+    val outage = new IllegalStateException("datasets/7/3 is not in the file space")
     val errors = ArrayBuffer.empty[(OperatorIdentity, Throwable)]
 
-    val fromResolver = intercept[java.io.IOException] {
+    val fromResolver = intercept[IllegalStateException] {
       inputsOf(LogicalPlan(List(csv()), List.empty), files = _ => throw outage, errors = errors)
     }
-    val fromLocator = intercept[java.io.IOException] {
+    val fromLocator = intercept[IllegalStateException] {
       inputsOf(
         LogicalPlan(List(csv()), List.empty),
         run = Some(((_ => throw outage): InputFileLocator, listsNothing)),
@@ -309,9 +309,12 @@ class InputBinderSpec extends AnyFlatSpec {
   private val lettersPath = "/dataset/ada@texera.io/letters/v1"
   private val almanacPath = "/dataset/ada@texera.io/almanac/v2"
 
+  // The place of each version's folder in the file space.
+  private val versionPlaces = Map(lettersPath -> "datasets/12/1", almanacPath -> "datasets/13/2")
+
   /** The file at `path` within the version at `versionPath`, as a listing holds it. */
   private def listedFile(versionPath: String, path: String): ListedFile =
-    ListedFile(s"$versionPath/$path", s"s3://texera-dataset/${path.hashCode.toHexString}")
+    ListedFile(s"$versionPath/$path", s"${versionPlaces(versionPath)}/$path")
 
   private val letters = Seq(listedFile(lettersPath, "b.txt"), listedFile(lettersPath, "a.txt"))
   private val almanac = Seq(listedFile(almanacPath, "2024/moon.csv"))
@@ -335,13 +338,11 @@ class InputBinderSpec extends AnyFlatSpec {
 
   /**
     * `listed` as a plan made to run names them for an operator that reads them: each under the
-    * name an input tuple carries, its logical path, where its listing says it is kept, in the
+    * name an input tuple carries, its logical path, at the place its listing gives, in the
     * order of the names. A listing says where its files are, so the locator is asked nothing.
     */
   private def located(listed: Seq[ListedFile]): Seq[InputFile] =
-    listed
-      .map(file => InputFile(file.logicalPath, physicalAddress = file.physicalAddress))
-      .sortBy(_.name)
+    listed.map(file => InputFile(file.logicalPath, place = file.place)).sortBy(_.name)
 
   private def fileLister(id: String, versionPath: String): FileListerSourceOpDesc = {
     val op = named(new FileListerSourceOpDesc, id)
@@ -407,7 +408,7 @@ class InputBinderSpec extends AnyFlatSpec {
     )
     val errors = ArrayBuffer.empty[(OperatorIdentity, Throwable)]
 
-    // A listing says where each file is kept: the locator is asked nothing.
+    // A listing says where each file is: the locator is asked nothing.
     val inputs = inputsOf(
       plan,
       settings = allowing(100),
@@ -426,7 +427,6 @@ class InputBinderSpec extends AnyFlatSpec {
         OperatorIdentity("both") -> OperatorInputs(files = located(letters ++ almanac))
       )
     )
-    assert(inputs.values.flatMap(_.files).forall(!_.isLinked))
   }
 
   it should "give a file that two File Listers upstream list once" in {
@@ -539,7 +539,7 @@ class InputBinderSpec extends AnyFlatSpec {
         s"$missingPath was not found: it does not exist, or you do not have access to it."
     )
     assert(errors.head._2.getCause.isInstanceOf[FileNotFoundException])
-    // The File Lister after it is listed all the same, and its files linked.
+    // The File Lister after it is listed all the same, and its files are given to the scan.
     assert(
       inputs == Map(
         OperatorIdentity("found") -> listingOf(letters),
@@ -744,7 +744,7 @@ class InputBinderSpec extends AnyFlatSpec {
 
     // The compile found something for each of the three to read ...
     assert(inputs.keySet.map(_.id) == Set("scan", "letters", "listed-scan"))
-    // ... and none of it is in a descriptor: an address, a listing and a limit are the plan's.
+    // ... and none of it is in a descriptor: a place, a listing and a limit are the plan's.
     written.head.put("fileName", resolvedName)
     assert(operators.map(objectMapper.valueToTree[ObjectNode]) == written)
   }

@@ -34,8 +34,8 @@ import org.apache.texera.amber.pybuilder.PythonTemplateBuilder.pyStringLiteral
 
 /**
   * Scans the files its input tuples name. A file is read only if a File Lister upstream of the
-  * operator lists it: the names arrive while the plan runs, and the plan carries a link to each
-  * file listed upstream when it was made, and to no other.
+  * operator lists it: the names arrive while the plan runs, and the plan names each file listed
+  * upstream when it was made, with its place in the file space, and no other.
   */
 class FileScanOpDesc
     extends SourceOperatorDescriptor

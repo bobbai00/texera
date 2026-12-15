@@ -119,8 +119,8 @@ object RunCompilationResource {
   )
 
   /**
-    * What `POST /compile/run` answers (200): the plan [[PlanToRun.make]] made, before its files
-    * are linked.
+    * What `POST /compile/run` answers (200): the plan [[PlanToRun.make]] made, which says
+    * where in the file space each file it reads is.
     */
   case class RunCompileResponse(plan: String)
 
@@ -163,8 +163,9 @@ object RunCompilationResource {
   * of a paused one ([[UpdateToRun]]). Whatever a plan names is resolved here as that user may
   * read it.
   *
-  * Nothing here takes one of the object store's keys: a plan says where each file its operators
-  * read is kept, and the Dashboard service signs the links from that.
+  * Nothing here takes a secret, and a plan holds none: it says where in the file space each
+  * file its operators read is, and the Dashboard service has those files attached to the
+  * computing unit that runs it. This service reads the file space, and never writes to it.
   *
   * A request that is refused is answered `{code, message}`: 400 when the workflow or the change
   * is not one a plan can be made of (with `operatorErrors` beside them when operators have

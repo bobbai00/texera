@@ -239,7 +239,7 @@ class CoreExecutorReflectionSpec extends AnyFlatSpec {
   }
 
   it should "hand a constructor that takes them what the operator reads from outside the run" in {
-    val inputs = new ExecutorInputs(OperatorInputs(csvParserMaxColumns = Some(9)), Seq.empty)
+    val inputs = new ExecutorInputs(OperatorInputs(csvParserMaxColumns = Some(9)), None)
     val alone = ExecFactory
       .newExecFromJavaClassName(
         classOf[CoreExecutorReflectionSpec.ReadingExec].getName,

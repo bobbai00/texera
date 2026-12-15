@@ -30,10 +30,8 @@ import org.apache.texera.amber.core.executor.{
   OperatorInputs,
   SourceOperatorExecutor
 }
-import org.apache.texera.amber.core.storage.InputLink
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType, Schema, Tuple}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
-import org.apache.texera.amber.operator.FixtureInputs
 import org.apache.texera.amber.operator.source.scan.arrow.ArrowSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.csv.{
   CSVScanSourceOpDesc,
@@ -43,7 +41,6 @@ import org.apache.texera.amber.operator.source.scan.csvOld.CSVOldScanSourceOpDes
 import org.apache.texera.amber.operator.source.scan.file.FileScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.json.JSONLScanSourceOpDesc
 import org.apache.texera.amber.util.ArrowUtils
-import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.{MockTexeraDB, SqlServer, StatementRecorder}
 import org.jooq.ConnectionProvider
 import org.jooq.impl.DSL
@@ -52,23 +49,24 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import java.io.{FileOutputStream, IOException}
-import java.net.ServerSocket
 import java.nio.channels.Channels
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.sql.{Connection, SQLException}
-import java.time.Instant
+import java.time.Duration
+import scala.jdk.StreamConverters._
 
 /**
-  * Every scan source's executor reads its file through the link its plan gives it, and through
-  * nothing else: what lets a computing unit run a plan with no service to ask for a file.
+  * Every scan source's executor reads its file in its computing unit's folder of the file
+  * space, at the place its plan gives the file, and nowhere else: what lets a computing unit
+  * run a plan with no service to ask for a file.
   *
   * Each scan here is of a dataset's file, named as a user's resolver names one
-  * (`dataset:///<repository>/<commit>/<file>`), which only LakeFS could find. Its bytes are
-  * those of a local file, which its link leads to; the executor is the one a worker builds, from
+  * (`dataset:///<id>/<version>/<file>`). The file is in a folder that stands for the unit's, at
+  * its place, as a unit that was given it has it; the executor is the one a worker builds, from
   * the executor a plan's operator carries and what the plan says the operator reads.
   */
-class ScanExecutorInputLinkSpec
+class ScanExecutorInputFileSpec
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterAll
@@ -86,11 +84,10 @@ class ScanExecutorInputLinkSpec
       file: Path,
       rows: List[List[Any]]
   ) {
-    val fileName =
-      s"dataset:///dataset-12/97fd4c2a755b69b7c66d322eab40b7e5c2ad5d10/${file.getFileName}"
+    val fileName = s"dataset:///12/3/${file.getFileName}"
 
-    /** A link to the file's bytes, as a plan made to run carries one. */
-    def link: InputLink = FixtureInputs.linkTo(file.toUri)
+    /** The file's place in the file space, as a plan made to run carries it. */
+    val place = s"datasets/12/3/${file.getFileName}"
 
     /** The scan's descriptor, of the dataset's file. */
     def descriptor: ScanSourceOpDesc = {
@@ -100,23 +97,27 @@ class ScanExecutorInputLinkSpec
     }
 
     /**
-      * What a plan made to run gives the scan's executor, with `links` as the links to the files
-      * it names: for a CSV scan, the column limit too.
+      * What a plan made to run gives the scan's executor on the unit, with `files` as the files
+      * it names and their places: for a CSV scan, the column limit too.
       */
-    def inputs(links: (String, InputLink)*): ExecutorInputs =
-      FixtureInputs.executorInputs(
+    def inputs(files: (String, String)*): ExecutorInputs =
+      new ExecutorInputs(
         OperatorInputs(
-          files = links.map { case (name, link) => InputFile(name, link.url, link.expiresAtMs) },
+          files = files.map { case (name, place) => InputFile(name, place) },
           csvParserMaxColumns = Option.when(newDescriptor().isInstanceOf[CSVScanSourceOpDesc])(
             CSVScanSourceOpDesc.DefaultMaxColumns
           )
-        )
+        ),
+        Some(unitFolder),
+        // A file that is not there when it is opened will not come.
+        Duration.ZERO
       )
   }
 
   private var recorder: StatementRecorder = _
+  // What stands for the unit's folder of the file space, and the version's folder in it.
+  private var unitFolder: Path = _
   private var directory: Path = _
-  private var lakefsEndpoint: String = _
   private var scans: Seq[Scan] = _
 
   private def written(fileName: String, content: String): Path =
@@ -155,14 +156,8 @@ class ScanExecutorInputLinkSpec
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
     recorder = StatementRecorder.installOn(getDSLContext)
-    // Nothing answers at LakeFS's address either: a read that asked LakeFS would fail.
-    lakefsEndpoint = StorageConfig.lakefsEndpoint
-    StorageConfig.lakefsEndpoint = {
-      val socket = new ServerSocket(0)
-      try s"http://127.0.0.1:${socket.getLocalPort}/api/v1"
-      finally socket.close()
-    }
-    directory = Files.createTempDirectory("scan-executor-input-link-spec")
+    unitFolder = Files.createTempDirectory("scan-executor-input-file-spec")
+    directory = Files.createDirectories(unitFolder.resolve("datasets/12/3"))
 
     val people = List(List(1, "Ada"), List(2, "Grace"))
     scans = Seq(
@@ -208,9 +203,7 @@ class ScanExecutorInputLinkSpec
   }
 
   override protected def afterAll(): Unit = {
-    StorageConfig.lakefsEndpoint = lakefsEndpoint
-    Files.list(directory).forEach(file => Files.deleteIfExists(file))
-    Files.deleteIfExists(directory)
+    Files.walk(unitFolder).toScala(Seq).reverse.foreach(Files.deleteIfExists)
     closeConnectionPool()
   }
 
@@ -258,99 +251,105 @@ class ScanExecutorInputLinkSpec
     finally SqlServer.getInstance().replaceDSLContext(getDSLContext)
   }
 
-  /** The copies of linked files that executors have left in the temporary directory. */
-  private def copies: Set[String] =
-    Option(new java.io.File(System.getProperty("java.io.tmpdir")).list())
-      .map(_.toSet)
-      .getOrElse(Set.empty[String])
-      .filter(_.startsWith("inputFile"))
-
   "A scan source's executor" should
-    "read its file through its plan's link, with the database and LakeFS out of reach" in {
+    "read its file at the place its plan gives it, in its unit's folder, with the database out of reach" in {
     scans.foreach { scan =>
       withClue(s"${scan.newDescriptor().getClass.getSimpleName}: ") {
-        val copiesBefore = copies
         val statements = whileDatabaseUnreachable {
-          rowsOf(scan.descriptor, scan.inputs(scan.fileName -> scan.link)) shouldBe scan.rows
+          rowsOf(scan.descriptor, scan.inputs(scan.fileName -> scan.place)) shouldBe scan.rows
         }
 
         statements shouldBe empty
-        // A scan that needs its file on disk copies it there, and removes the copy when it closes.
-        (copies -- copiesBefore) shouldBe empty
       }
     }
   }
 
-  it should "refuse a file its plan gives it no link to, wherever the file is" in {
+  it should "read the file as it is now: nothing of it is copied or kept" in {
+    val scan = scans.head
+    val before = Files.readAllBytes(scan.file)
+    try {
+      rowsOf(scan.descriptor, scan.inputs(scan.fileName -> scan.place)) shouldBe scan.rows
+      Files.write(scan.file, "id,name\n3,Edsger\n".getBytes(StandardCharsets.UTF_8))
+
+      rowsOf(scan.descriptor, scan.inputs(scan.fileName -> scan.place)) shouldBe
+        List(List(3, "Edsger"))
+    } finally Files.write(scan.file, before)
+  }
+
+  it should "refuse a file its plan does not give it, wherever the file is" in {
     scans.foreach { scan =>
       withClue(s"${scan.newDescriptor().getClass.getSimpleName}: ") {
         def refused(descriptor: ScanSourceOpDesc, inputs: ExecutorInputs): String =
           intercept[IllegalStateException](rowsOf(descriptor, inputs)).getMessage
 
         refused(scan.descriptor, scan.inputs()) shouldBe
-          s"The operator has no link to ${scan.fileName}: its plan was not made to run."
-        // A link to another file is none to this one.
+          s"The operator's plan gives it no file ${scan.fileName}: the plan was not made to run."
+        // The file under another name is none to this one.
         refused(
           scan.descriptor,
-          scan.inputs("dataset:///dataset-12/c0ffee/other" -> scan.link)
-        ) shouldBe s"The operator has no link to ${scan.fileName}: its plan was not made to run."
-        // Nor is a file on the executor's own disk read without one.
+          scan.inputs("dataset:///12/4/other" -> scan.place)
+        ) shouldBe
+          s"The operator's plan gives it no file ${scan.fileName}: the plan was not made to run."
+        // Nor is a file on the executor's own disk read without the plan giving it.
         val local = scan.newDescriptor()
         local.setResolvedFileName(scan.file.toUri)
         refused(local, scan.inputs()) shouldBe
-          s"The operator has no link to ${scan.file.toUri.toASCIIString}: its plan was not " +
-            "made to run."
+          s"The operator's plan gives it no file ${scan.file.toUri.toASCIIString}: the plan " +
+            "was not made to run."
       }
     }
   }
 
-  it should "fail, saying when its link expired, once the link has" in {
-    val expiredAt = Instant.parse("2024-02-29T12:00:00Z")
+  it should "fail, saying its unit was not given the file, when the file is not in the unit's folder" in {
     scans.foreach { scan =>
       withClue(s"${scan.newDescriptor().getClass.getSimpleName}: ") {
-        val expired = scan.link.copy(expiresAtMs = expiredAt.toEpochMilli)
+        // A file of another version, which this unit was not given.
+        val place = s"datasets/12/4/${scan.file.getFileName}"
 
         val thrown = intercept[IOException] {
-          rowsOf(scan.descriptor, scan.inputs(scan.fileName -> expired))
+          rowsOf(scan.descriptor, scan.inputs(scan.fileName -> place))
         }
 
         thrown.getMessage shouldBe
-          s"The link to ${scan.fileName} expired at 2024-02-29T12:00:00Z; run the workflow again."
+          s"${scan.fileName} is not in this computing unit's folder of the file space " +
+            s"($place): the unit was not given it, or what gave it was taken back. Run the " +
+            "workflow again."
       }
     }
   }
 
-  it should "fail on its next read of the file when its link expires while it runs" in {
-    // Built while its link is good, when it reads the file for its schema; opened once the link
-    // has expired, when it reads the file again for its rows.
+  it should "fail on its next read of the file when the file is taken from its unit while it runs" in {
+    // Built while the file is there, when it reads the file for its schema; opened once the
+    // file is gone, when it reads the file again for its rows.
     val scan = scans.head
-    val expiresAtMs = System.currentTimeMillis() + 1500
-    val executor = executorOf(
-      scan.descriptor,
-      scan.inputs(scan.fileName -> scan.link.copy(expiresAtMs = expiresAtMs))
-    )
-    Thread.sleep(math.max(0L, expiresAtMs + 50 - System.currentTimeMillis()))
-
-    val thrown = intercept[IOException](executor.open())
-
-    thrown.getMessage shouldBe s"The link to ${scan.fileName} expired at " +
-      s"${Instant.ofEpochMilli(expiresAtMs)}; run the workflow again."
-    executor.close()
+    val executor = executorOf(scan.descriptor, scan.inputs(scan.fileName -> scan.place))
+    val kept = Files.move(scan.file, scan.file.resolveSibling("taken-back"))
+    try intercept[IOException](executor.open())
+    finally {
+      Files.move(kept, scan.file)
+      executor.close()
+    }
   }
 
-  it should "refuse a link that leads anywhere but the object store, before it reads anything" in {
+  it should "refuse a place that is not a file's in the file space, before it reads anything" in {
     scans.foreach { scan =>
       withClue(s"${scan.newDescriptor().getClass.getSimpleName}: ") {
-        val elsewhere = scan.link.copy(url = "http://169.254.169.254/latest/meta-data/")
+        Seq(
+          // The file itself, by its path on the disk and through a way out of the folder.
+          scan.file.toString,
+          s"datasets/12/3/../3/${scan.file.getFileName}",
+          // What a plan held before: the object that kept a file, and a link to it.
+          "s3://texera-dataset/dataset-12/data/gdm5",
+          "http://169.254.169.254/latest/meta-data/"
+        ).foreach { place =>
+          val thrown = intercept[IllegalArgumentException] {
+            executorOf(scan.descriptor, scan.inputs(scan.fileName -> place))
+          }
 
-        val thrown = intercept[IllegalArgumentException] {
-          executorOf(scan.descriptor, scan.inputs(scan.fileName -> elsewhere))
+          thrown.getMessage shouldBe
+            s"Refusing to read ${scan.fileName}: '$place' is not the place of a file of a " +
+              "dataset or of a model in the file space."
         }
-
-        thrown.getMessage should startWith(
-          s"Refusing to read ${scan.fileName}: its link points at http://169.254.169.254:80, " +
-            "and input files are read only from "
-        )
       }
     }
   }

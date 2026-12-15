@@ -48,7 +48,7 @@ import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAg
 import org.apache.texera.amber.engine.common.{AmberRuntime, Utils}
 import org.apache.texera.amber.engine.common.client.AmberClient
 import org.apache.texera.amber.engine.e2e.TestUtils
-import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp}
+import org.apache.texera.amber.operator.LogicalOp
 import org.apache.texera.common.compiler.CompileFor
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
@@ -78,7 +78,8 @@ import org.apache.texera.web.service.execution.{
   ExecutionExpiry,
   FixtureCompilingService,
   RecordingCatalogAccess,
-  RecordingComputingUnits
+  RecordingComputingUnits,
+  RecordingFileService
 }
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -109,14 +110,15 @@ import scala.util.Try
   * catalog.
   *
   * A plan is bound to the fixtures (`TestUtils.fixtureBindings`), unless a suite binds it
-  * otherwise: the files it reads are fixture files, which the Dashboard links to the fixture
-  * server, which stands in for the object store.
+  * otherwise: the files it reads are fixture files, each at a place in the fixture's folder,
+  * which stands in for the unit's folder of the file space. The Dashboard asks the file
+  * service to give the unit the plan's files, which a suite reads back ([[givenFiles]]).
   *
   * LakeFS is out of the unit's reach: for the whole suite its address is one nothing listens at,
   * so a unit that asked LakeFS for a file would fail its run. `LakeFSStorageClient` keeps the
   * address it first connects to for the life of its JVM, which this module's suites share, so a
   * suite that reads a dataset's file names one that no LakeFS holds: wherever the client
-  * points, the file's bytes come through the plan's link or not at all.
+  * points, the file's bytes come from the unit's folder or not at all.
   *
   * @param actorSystemName the name of the suite's actor system, which runs its engines
   */
@@ -138,7 +140,7 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
 
   protected val creatorUid = 9781
   protected val creatorEmail = "unit-start-creator@example.com"
-  private val unitCuid = 9785
+  protected val unitCuid = 9785
 
   /** What the compiling service binds each plan to. */
   protected def bindings: CompileFor.Run = TestUtils.fixtureBindings
@@ -229,12 +231,18 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
   /** The units' side of the Dashboard's create: each plan handed over, for the suite's unit. */
   private val handedOver = new RecordingComputingUnits()
 
+  /**
+    * The file service's side of the Dashboard's create: the files it was asked to give the
+    * suite's unit, before the unit was handed the plan that reads them.
+    */
+  protected val givenFiles = new RecordingFileService()
+
   /** The Dashboard's create, its plans bound as the suite binds them. */
   private object Dashboard
       extends ExecutionCreator(
         compiling = new FixtureCompilingService(bindingsFor = _ => bindings),
         units = handedOver,
-        linker = FixtureInputs.linker,
+        files = givenFiles,
         replayLogRoot = None,
         warehousesEnabled = false,
         costHints = NoHints,
@@ -264,7 +272,7 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
             system,
             context,
             plan,
-            TestUtils.readingFixtureLinks(coordinatorConfig),
+            TestUtils.readingFixtureFiles(coordinatorConfig),
             onError
           )
       )

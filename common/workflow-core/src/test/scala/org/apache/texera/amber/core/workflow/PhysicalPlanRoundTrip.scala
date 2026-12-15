@@ -48,21 +48,9 @@ object PhysicalPlanRoundTrip extends Assertions {
     *
     * @return the JSON text
     */
-  def assertRoundTrips(plan: ExecutionPlan): String =
-    assertRoundTrips(plan, PhysicalPlanCodec.encode, PhysicalPlanCodec.decode)
-
-  /**
-    * As [[assertRoundTrips]], for a plan whose files are not linked yet: the plan as a compile
-    * for a run makes it, each file with where it is kept.
-    */
-  def assertRoundTripsUnlinked(plan: ExecutionPlan): String =
-    assertRoundTrips(plan, PhysicalPlanCodec.encodeUnlinked, PhysicalPlanCodec.decodeUnlinked)
-
-  private def assertRoundTrips(
-      plan: ExecutionPlan,
-      encode: ExecutionPlan => StoredPhysicalPlan,
-      decode: StoredPhysicalPlan => ExecutionPlan
-  ): String = {
+  def assertRoundTrips(plan: ExecutionPlan): String = {
+    val encode: ExecutionPlan => StoredPhysicalPlan = PhysicalPlanCodec.encode
+    val decode: StoredPhysicalPlan => ExecutionPlan = PhysicalPlanCodec.decode
     val stored = encode(plan)
     val json = PhysicalPlanCodec.toJson(stored)
     val parsed = PhysicalPlanCodec.fromJson(json)

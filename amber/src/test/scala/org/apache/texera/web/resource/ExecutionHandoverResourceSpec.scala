@@ -59,7 +59,7 @@ import org.apache.texera.web.storage.ExecutionStateStore
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import java.time.Instant
+import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import javax.ws.rs.WebApplicationException
 import javax.ws.rs.core.{HttpHeaders, Response}
@@ -193,7 +193,8 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
           new WorkflowExecutionService(context, null, executionStateStore, errorHandler, None) {
             override def startPlan(
                 executionPlan: ExecutionPlan,
-                startedBy: Int
+                startedBy: Int,
+                inputFolder: Option[Path]
             ): Option[Throwable] = {
               started += ((executionPlan, startedBy))
               failure.foreach(errorHandler)
@@ -277,13 +278,10 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
   it should "refuse, with why, a start whose checks fail, asking for no workflow's service" in {
     val eid = firstEid + 10
     val nextFormat = PhysicalPlanCodec.FormatVersion + 1
-    val expiry = 1000L
-    val expired = planOf(
-      eid,
-      reads = Seq(
-        InputFile("lines.txt", "http://texera-rustfs:9000/texera-dataset/lines.txt", expiry)
-      )
-    )
+    // A plan that names a file by a link, as plans did, where it names one by its place.
+    val link = "http://texera-rustfs:9000/texera-dataset/lines.txt"
+    val linked = planOf(eid, reads = Seq(InputFile("lines.txt", "datasets/7/3/lines.txt")))
+      .replace("datasets/7/3/lines.txt", link)
     val refusals: Seq[(String, StartExecutionRequest, String)] = Seq(
       ("no body", null, "The request has no body."),
       ("no plan", startOf(null), "The request carries no plan."),
@@ -311,10 +309,10 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
         "The plan writes into another user's warehouse."
       ),
       (
-        "an expired input link",
-        startOf(expired),
-        s"The plan's input links expired at ${Instant.ofEpochMilli(expiry)}. Run the workflow " +
-          "again."
+        "a file at no place in the file space",
+        startOf(linked),
+        s"The file lines.txt of operator lines-main is at '$link', which is not the place of a " +
+          "file of a dataset or of a model in the file space."
       )
     )
     // Whether or not the unit's lake takes only a start with a token: the plan is checked

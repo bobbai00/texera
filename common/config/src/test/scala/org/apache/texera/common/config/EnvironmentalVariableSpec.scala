@@ -67,7 +67,7 @@ class EnvironmentalVariableSpec extends AnyFlatSpec with Matchers {
   }
 
   // The names the computing unit manager hands a unit must be the ones the unit's *.conf reads.
-  it should "name the unit's settings for the plans it runs as storage.conf and environments.conf read them" in {
+  it should "name the unit's settings for the plans it runs as storage.conf, file-space.conf and environments.conf read them" in {
     def read(resource: String): String = {
       val source = scala.io.Source.fromResource(resource)
       try source.mkString
@@ -75,8 +75,10 @@ class EnvironmentalVariableSpec extends AnyFlatSpec with Matchers {
     }
     val storage = read("storage.conf")
     val environments = read("environments.conf")
+    val fileSpace = read("file-space.conf")
 
-    storage should include("${?" + EnvironmentalVariable.ENV_INPUT_LINKS_ALLOWED_ENDPOINTS + "}")
+    fileSpace should include("${?" + EnvironmentalVariable.ENV_FILE_SPACE_UNITS_MOUNTS + "}")
+    fileSpace should include("${?" + EnvironmentalVariable.ENV_FILE_SPACE_UNITS_WAIT_SECONDS + "}")
     storage should include(
       "${?" + EnvironmentalVariable.ENV_ICEBERG_CATALOG_REST_CONNECTION_TIMEOUT_MS + "}"
     )

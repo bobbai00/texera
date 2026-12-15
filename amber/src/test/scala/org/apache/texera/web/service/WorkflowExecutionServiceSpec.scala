@@ -92,7 +92,6 @@ import org.apache.texera.amber.engine.common.executionrecord.RecordingExecutionR
 import org.apache.texera.amber.operator.TestOperators
 import org.apache.texera.amber.operator.udf.UiUDFParameter
 import org.apache.texera.amber.operator.udf.python.PythonUdfUiParameterInjector
-import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.web.model.websocket.event.{
   TexeraWebSocketEvent,
   WorkflowErrorEvent,
@@ -573,10 +572,11 @@ class WorkflowExecutionServiceSpec
     val executionPlan =
       readBack(sourcePlan(Some(replaySource), Some(replayLogLocation)))
     val run = new UnitRun(executionPlan)
+    val unitFolder = Paths.get("/var/lib/texera/mounts/42")
     try {
       // Nobody started it yet.
       run.service.startedBy shouldBe None
-      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe
+      run.service.startPlan(executionPlan, testUid.intValue(), Some(unitFolder)) shouldBe
         None
       run.errors shouldBe empty
       // It is the run of the user its start was taken for.
@@ -596,9 +596,11 @@ class WorkflowExecutionServiceSpec
       services.workflow.context should be theSameInstanceAs engineWorkflow.context
       services.client should be theSameInstanceAs run.engine.get
       // The run replays what the plan replays, and writes its replay log where the plan says.
+      // Its workers read the plan's files in the folder the start named: the unit's.
       run.coordinatorConfig shouldBe Some(
-        WorkflowExecutionService.coordinatorConfigOf(executionPlan)
+        WorkflowExecutionService.coordinatorConfigOf(executionPlan, Some(unitFolder))
       )
+      run.coordinatorConfig.flatMap(_.inputFolder) shouldBe Some(unitFolder)
       // The run is READY, which its record is told, and the engine was asked to start.
       run.store.metadataStore.getState.state shouldBe READY
       run.recorder.states shouldBe Seq(("READY", None))
@@ -676,15 +678,12 @@ class WorkflowExecutionServiceSpec
     } finally run.close()
   }
 
-  it should "start a plan that reads files through links, handing the engine the plan as it is" in {
-    // The links are the operator's own, among what the plan says it reads: the engine hands
-    // them to the operator's executors, and the run does nothing else with them.
+  it should "start a plan that reads files, handing the engine the plan as it is" in {
+    // The files are the operator's own, among what the plan says it reads: the engine hands
+    // them to the operator's executors, and the run does nothing else with them. It does not
+    // look for them either: this unit has none of them.
     def file(name: String): InputFile =
-      InputFile(
-        s"dataset:///dataset-12/9f3c/$name",
-        s"http://texera-rustfs:9000/texera-dataset/$name?X-Amz-Signature=5ecr3t",
-        Long.MaxValue
-      )
+      InputFile(s"dataset:///12/3/$name", s"datasets/12/3/$name")
     val reads = OperatorInputs(files = Seq(file("a.csv"), file("b.csv")))
     val executionPlan = readBack(
       ExecutionPlan(
@@ -1108,7 +1107,8 @@ class WorkflowExecutionServiceSpec
         PhysicalPlan(Set(storedSource), Set.empty),
         Some(replaySource),
         Some(replayLogLocation)
-      )
+      ),
+      inputFolder = None
     )
 
     config.stateRestoreConfOpt shouldBe Some(
@@ -1125,12 +1125,35 @@ class WorkflowExecutionServiceSpec
 
   it should "start the coordinator of a plan that replays nothing and writes no replay log as this unit's" in {
     val config = WorkflowExecutionService.coordinatorConfigOf(
-      ExecutionPlan(sourcePlanContext(), PhysicalPlan(Set(storedSource), Set.empty))
+      ExecutionPlan(sourcePlanContext(), PhysicalPlan(Set(storedSource), Set.empty)),
+      inputFolder = None
     )
 
     config shouldBe CoordinatorConfig.default
-    // Its workers read links from the endpoints this unit is set up with, and from no other.
-    config.inputLinkEndpoints shouldBe StorageConfig.inputLinksAllowedEndpoints
+    // On a unit with no folder of the file space, its workers are told of none.
+    config.inputFolder shouldBe None
+  }
+
+  it should "tell the coordinator where the unit has its folder of the file space, and change nothing else" in {
+    val unitFolder = Paths.get("/var/lib/texera/mounts/42")
+    val config = WorkflowExecutionService.coordinatorConfigOf(
+      ExecutionPlan(sourcePlanContext(), PhysicalPlan(Set(storedSource), Set.empty)),
+      Some(unitFolder)
+    )
+
+    // The run's workers read the plan's files there (`RegionExecutionManagerSpec`).
+    config.inputFolder shouldBe Some(unitFolder)
+    config.copy(inputFolder = None) shouldBe CoordinatorConfig.default
+  }
+
+  "WorkflowExecutionService.startPlan" should
+    "start a run that reads no file on a unit it is told no folder of" in {
+    val executionPlan = readBack(sourcePlan(None, None))
+    val run = new UnitRun(executionPlan)
+    try {
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
+      run.coordinatorConfig.map(_.inputFolder) shouldBe Some(None)
+    } finally run.close()
   }
 
   "WorkflowExecutionService.mountedUnder" should

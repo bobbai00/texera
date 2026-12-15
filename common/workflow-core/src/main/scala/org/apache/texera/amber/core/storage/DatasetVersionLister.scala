@@ -22,11 +22,11 @@ package org.apache.texera.amber.core.storage
 /**
   * A file of a dataset version, as a listing of the version holds it.
   *
-  * @param logicalPath     the file's name to users: the path of its version, then its path
-  *                        within it (/dataset/ownerEmail/datasetName/versionName/dir/file.csv)
-  * @param physicalAddress the object that holds the file's bytes (s3://bucket/key)
+  * @param logicalPath the file's name to users: the path of its version, then its path within
+  *                    it (/dataset/ownerEmail/datasetName/versionName/dir/file.csv)
+  * @param place       the file's place in the file space (datasets/7/3/dir/file.csv)
   */
-final case class ListedFile(logicalPath: String, physicalAddress: String)
+final case class ListedFile(logicalPath: String, place: String)
 
 /**
   * Lists the files of dataset versions, when a plan is made to run. A plan carries what a

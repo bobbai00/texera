@@ -24,12 +24,13 @@ import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
 import org.apache.texera.dao.jooq.generated.tables.DatasetVersion.DATASET_VERSION
 import org.apache.texera.dao.jooq.generated.tables.ModelVersion.MODEL_VERSION
+import org.apache.texera.filespace.{FileSpace, VersionPlace}
 import org.apache.texera.resource.AccessLevel
 
-import java.net.{URI, URLEncoder}
-import java.nio.charset.StandardCharsets
-import java.nio.file.{InvalidPathException, Paths}
-import scala.jdk.CollectionConverters.IteratorHasAsScala
+import java.net.{URI, URLDecoder, URLEncoder}
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{InvalidPathException, Path, Paths}
+import scala.util.Try
 
 /**
   * A file of one version of a dataset or of a model, by what its place in the file space is
@@ -39,10 +40,79 @@ import scala.jdk.CollectionConverters.IteratorHasAsScala
   * @param version the version's number within the resource
   * @param path    the file's path within the version, its names joined by `/`
   */
-case class VersionedFile(resourceType: ResourceType.Value, id: Int, version: Int, path: String)
+case class VersionedFile(resourceType: ResourceType.Value, id: Int, version: Int, path: String) {
+
+  /**
+    * The version the file is of, by its place in the file space: `datasets/7/3`.
+    *
+    * @throws IllegalArgumentException if the id or the version is below 1
+    */
+  def versionPlace: VersionPlace = VersionedFile.placeOf(resourceType, id, version)
+
+  /**
+    * The file's place in the file space: `datasets/7/3/raw/visits.csv`.
+    *
+    * @throws IllegalArgumentException if `path` is not a path in a version, as one with a name
+    *                                  of `..` is not
+    */
+  def place: String = versionPlace.placeOf(path)
+
+  /** The file itself under `root`: a file space's root, or the folder a unit mounts. */
+  def in(root: Path): Path = versionPlace.file(root, path)
+
+  /**
+    * The URI a file's name resolves to: `dataset:///7/3/raw/visits.csv`, each name of the
+    * file's path encoded as in a form. [[VersionedFile.of]] reads it back.
+    *
+    * @throws IllegalArgumentException as [[place]] does
+    */
+  def uri: URI = {
+    val names = VersionPlace.names(path).map(URLEncoder.encode(_, UTF_8))
+    val of = versionPlace
+    new URI(resourceType.toString, "", s"/${of.id}/${of.version}/${names.mkString("/")}", null)
+  }
+}
+
+object VersionedFile {
+
+  // What the file space names the versions of each kind of resource under.
+  private val Kinds: Map[ResourceType.Value, String] =
+    Map(ResourceType.Dataset -> FileSpace.Datasets, ResourceType.Model -> FileSpace.Models)
+
+  /** The place in the file space of version `version` of the dataset or model `id`. */
+  def placeOf(resourceType: ResourceType.Value, id: Int, version: Int): VersionPlace =
+    VersionPlace(Kinds(resourceType), id, version)
+
+  /**
+    * The file `uri` names: a URI that a file's name was resolved to ([[VersionedFile.uri]]).
+    *
+    * @throws IllegalArgumentException if `uri` is no such URI
+    */
+  def of(uri: URI): VersionedFile = {
+    val named = for {
+      resourceType <- Option(uri.getScheme).flatMap(ResourceType.fromPrefix)
+      if Option(uri.getAuthority).forall(_.isEmpty) && uri.getQuery == null &&
+        uri.getFragment == null
+      // "/7/3/raw/visits.csv": nothing, the id, the version, then the file's names.
+      names = Option(uri.getPath).getOrElse("").split("/", -1).toSeq
+      if names.length >= 4 && names.head.isEmpty
+      version <- VersionPlace.parse(s"${Kinds(resourceType)}/${names(1)}/${names(2)}")
+      decoded <- Try(names.drop(3).map(URLDecoder.decode(_, UTF_8))).toOption
+      // Each is one name of the file's path, as it was before it was encoded.
+      if Try(VersionPlace.names(decoded.mkString("/"))).toOption.contains(decoded)
+    } yield VersionedFile(resourceType, version.id, version.version, decoded.mkString("/"))
+    named.getOrElse(
+      throw new IllegalArgumentException(
+        s"'$uri' is not the URI of a file of a dataset or of a model: " +
+          s"<${ResourceType.values.mkString("|")}>:///<id>/<version>/<file>."
+      )
+    )
+  }
+}
 
 /**
-  * Resolves versioned-resource (dataset / model) logical paths to physical URIs.
+  * Resolves versioned-resource (dataset / model) logical paths to the files they name: a file
+  * of one version, by the resource's id and the version's number (design/file-space.md).
   */
 object FileResolver {
 
@@ -83,6 +153,13 @@ object FileResolver {
     * is given: the same paths as [[resolveForUser]], and the same answer for one that names
     * nothing.
     *
+    * A name that resolves to nothing is a [[FileNotFoundException]] of that name: one already
+    * resolved, one that is no versioned-resource path, one whose path in the version has a name
+    * like `..`, which no version has a file at, or one of a resource or version that does not
+    * exist or that `reader` may not read. Whatever else fails is the lookup's own failure and
+    * is thrown as it is, so that a database that cannot answer is never taken for a file that
+    * is not there.
+    *
     * @throws org.apache.commons.vfs2.FileNotFoundException if the path does not resolve
     */
   def resolveVersionedFile(fileName: String, reader: Option[Integer]): VersionedFile =
@@ -92,8 +169,10 @@ object FileResolver {
         parsePrefixedPath(fileName)
           .filter { case (_, _, _, _, file) => file.nonEmpty }
           .getOrElse(throw new FileNotFoundException(fileName))
+      val path = file.mkString("/")
+      if (Try(VersionPlace.names(path)).isFailure) throw new FileNotFoundException(fileName)
       val version = lookup(resourceType, ownerEmail, resourceName, versionName, fileName, reader)
-      VersionedFile(resourceType, version.id, version.number, file.mkString("/"))
+      VersionedFile(resourceType, version.id, version.number, path)
     } catch {
       case e: Throwable =>
         unwrapNotFound(e) match {
@@ -120,27 +199,9 @@ object FileResolver {
         throw new FileNotFoundException(s"Unsupported resource type $other for file $fileName.")
     }
 
-  /**
-    * A name that resolves to nothing is a [[FileNotFoundException]] of that name: one already
-    * resolved, one that is no versioned-resource path, or one of a resource or version that does
-    * not exist or that `reader` may not read. Whatever else fails is the lookup's own failure
-    * and is thrown as it is, so that a database that cannot answer is never taken for a file
-    * that is not there.
-    */
-  private def resolveLogicalPath(fileName: String, reader: Option[Integer]): URI = {
-    if (isFileResolved(fileName)) {
-      throw new FileNotFoundException(fileName)
-    }
-    try versionedResourceResolveFunc(fileName, reader)
-    catch {
-      case e: Throwable =>
-        unwrapNotFound(e) match {
-          case _: FileNotFoundException | _: InvalidPathException =>
-            throw new FileNotFoundException(fileName)
-          case lookupFailure => throw lookupFailure
-        }
-    }
-  }
+  // The URI of the file a name resolves to ([[VersionedFile.uri]]).
+  private def resolveLogicalPath(fileName: String, reader: Option[Integer]): URI =
+    resolveVersionedFile(fileName, reader).uri
 
   /**
     * Parses a versioned-resource file path into its components, or None if it is not well-formed.
@@ -186,77 +247,6 @@ object FileResolver {
             )
           )
         else None
-    }
-  }
-
-  /**
-    * Resolves a versioned-resource logical path to its physical `scheme:///` URI.
-    *
-    * The leading prefix selects the resource kind; only the per-type DB lookup and URI scheme
-    * differ, so adding a new versioned resource is a single new `case` below plus a lookup helper.
-    * An unprefixed path is resolved as a legacy dataset path (see [[parsePrefixedPath]]).
-    *
-    * Input:  /<prefix>/ownerEmail/resourceName/versionName/fileRelativePath (or legacy unprefixed)
-    * Output: {scheme}:///{repositoryName}/{versionHash}/fileRelativePath
-    *   e.g. /dataset/bob@x.com/twitter/v1/dir/f.csv -> dataset:///dataset-15/adeq233td/dir/f.csv
-    *        /model/bob@x.com/resnet/v1/weights/m.pt -> model:///model-15/adeq233td/weights/m.pt
-    *
-    * @throws java.io.FileNotFoundException if the path is not a valid versioned-resource path, the
-    *                                       resource/version does not exist, or the URI is malformed
-    */
-  private def versionedResourceResolveFunc(fileName: String, reader: Option[Integer]): URI = {
-    val (resourceType, ownerEmail, resourceName, versionName, fileRelativePathSegments) =
-      parsePrefixedPath(fileName)
-        .filter { case (_, _, _, _, file) => file.nonEmpty }
-        .getOrElse(
-          throw new FileNotFoundException(s"Versioned-resource file $fileName not found.")
-        )
-
-    val scheme = resourceType match {
-      case ResourceType.Dataset => DATASET_FILE_URI_SCHEME
-      case ResourceType.Model   => MODEL_FILE_URI_SCHEME
-      case other =>
-        throw new FileNotFoundException(s"Unsupported resource type $other for file $fileName.")
-    }
-    val version = lookup(resourceType, ownerEmail, resourceName, versionName, fileName, reader)
-
-    buildVersionedFileURI(
-      scheme,
-      version.repositoryName,
-      version.hash,
-      fileRelativePathSegments,
-      fileName
-    )
-  }
-
-  /**
-    * Builds the physical URI {scheme}:///{repositoryName}/{versionHash}/{fileRelativePath},
-    * URL-encoding each file-relative-path segment. Uses forward slash on both Linux and Windows.
-    */
-  private def buildVersionedFileURI(
-      scheme: String,
-      repositoryName: String,
-      versionHash: String,
-      fileRelativePathSegments: Array[String],
-      fileName: String
-  ): URI = {
-    val fileRelativePath =
-      Paths.get(fileRelativePathSegments.head, fileRelativePathSegments.tail: _*)
-
-    val encodedFileRelativePath = fileRelativePath
-      .iterator()
-      .asScala
-      .map(segment => URLEncoder.encode(segment.toString, StandardCharsets.UTF_8))
-      .toArray
-
-    val allPathSegments = Array(repositoryName, versionHash) ++ encodedFileRelativePath
-    val encodedPath = "/" + allPathSegments.mkString("/")
-
-    try {
-      new URI(scheme, "", encodedPath, null)
-    } catch {
-      case _: Exception =>
-        throw new FileNotFoundException(s"Versioned-resource file $fileName not found.")
     }
   }
 
@@ -342,6 +332,18 @@ object FileResolver {
     }
 
   /**
+    * Resolves a version path to the version it names, by its place in the file space
+    * (`datasets/7/3`), on behalf of `reader`: the only check made for `reader`.
+    *
+    * @throws org.apache.commons.vfs2.FileNotFoundException if the path names no version, or one
+    *                                                       `reader` cannot read
+    */
+  def resolveVersion(versionPath: String, reader: Integer): VersionPlace = {
+    val (resourceType, version) = lookupVersion(versionPath, reader)
+    VersionedFile.placeOf(resourceType, version.id, version.number)
+  }
+
+  /**
     * Resolves a version path to the repository and commit backing it — the pair that addresses
     * a mount, a mount being a whole repository pinned to one commit — on behalf of `reader`.
     *
@@ -353,6 +355,12 @@ object FileResolver {
     *                                                       `reader` cannot read
     */
   def resolveRepositoryVersion(versionPath: String, reader: Integer): (String, String) = {
+    val (_, version) = lookupVersion(versionPath, reader)
+    (version.repositoryName, version.hash)
+  }
+
+  // The version `versionPath` names, as `reader` may read it, with the kind of its resource.
+  private def lookupVersion(versionPath: String, reader: Integer): (ResourceType.Value, Version) = {
     // Nothing may follow the version: a longer path names a file, a different request.
     val (resourceType, ownerEmail, resourceName, versionName) =
       parsePrefixedPath(versionPath) match {
@@ -366,9 +374,8 @@ object FileResolver {
       }
 
     try {
-      val version =
+      resourceType ->
         lookup(resourceType, ownerEmail, resourceName, versionName, versionPath, Some(reader))
-      (version.repositoryName, version.hash)
     } catch {
       case e: Throwable => throw unwrapNotFound(e)
     }

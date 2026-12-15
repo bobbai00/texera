@@ -283,6 +283,7 @@ class WorkflowCompilationResourceSpec
         schemas.elements().next().isNull,
       s"expected no schema for the operator, got $schemas"
     )
+    assert(!body.contains(privateDatasetUriPrefix))
     assert(!body.contains(privateDatasetRepositoryName))
     assert(!body.contains(privateDatasetVersionHash))
   }

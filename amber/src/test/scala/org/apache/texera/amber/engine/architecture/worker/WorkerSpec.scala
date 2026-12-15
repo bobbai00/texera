@@ -201,7 +201,7 @@ class WorkerSpec
         isSource = false,
         loopStartPortUris = Map.empty,
         inputs = OperatorInputs.defaultInstance,
-        inputLinkEndpoints = Seq.empty
+        inputFolder = ""
       ),
       AsyncRPCContext(COORDINATOR, identifier1),
       4

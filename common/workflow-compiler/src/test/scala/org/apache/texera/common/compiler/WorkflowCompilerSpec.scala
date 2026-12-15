@@ -38,8 +38,6 @@ import org.apache.texera.amber.core.state.State
 import org.apache.texera.amber.core.storage.{
   DatasetVersionLister,
   InputFileLocator,
-  InputLink,
-  InputLinker,
   ListedFile,
   RepositoryVersionResolver,
   ScanFileResolver,
@@ -53,7 +51,6 @@ import org.apache.texera.amber.core.workflow.{
   InputPort,
   OutputPort,
   PhysicalOp,
-  PhysicalPlan,
   PhysicalPlanRoundTrip,
   PortIdentity,
   OnRole,
@@ -126,8 +123,8 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     new WorkflowContext(workflowId = WorkflowIdentity(0))
 
   // The scan sources here read fixture files on the local disk, and the File Listers list the
-  // fixture dataset version, whose files are fixture files too: all through the fixture
-  // linker's links in a plan made to run.
+  // fixture dataset version, whose files are fixture files too: all at the places the fixture
+  // locator and lister give them in a plan made to run.
 
   /** A compiler for the editor. */
   private def newCompiler(
@@ -168,30 +165,16 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
   /**
     * Saves the plan a compile made to run, with the context it runs under (the context the
     * compile was given, storing the results the compile asks to store), and fails unless it
-    * reads back as the same plan: as the compile made it, its files where they are kept and
-    * not linked yet. Every plan this spec makes to run goes through it.
+    * reads back as the same plan: as the compile made it and as a computing unit runs it, its
+    * files at their places in the file space. Every plan this spec makes to run goes through
+    * it.
     *
     * @return the plan's saved JSON text
     */
   private def assertSavable(result: WorkflowCompilationResult): String =
-    PhysicalPlanRoundTrip.assertRoundTripsUnlinked(
+    PhysicalPlanRoundTrip.assertRoundTrips(
       ExecutionPlan(savedUnder(result), result.physicalPlan.get)
     )
-
-  /**
-    * Links the plan a compile made to run with `linker`, as the service that holds the object
-    * store's keys does, saves it as a computing unit reads it, and fails unless it reads back as
-    * the same plan.
-    *
-    * @return the linked plan, and its saved JSON text
-    */
-  private def assertSavableLinked(
-      result: WorkflowCompilationResult,
-      linker: InputLinker = FixtureInputs.linker
-  ): (PhysicalPlan, String) = {
-    val linked = result.physicalPlan.get.linkedBy(linker)
-    (linked, PhysicalPlanRoundTrip.assertRoundTrips(ExecutionPlan(savedUnder(result), linked)))
-  }
 
   private def savedUnder(result: WorkflowCompilationResult): WorkflowContext = {
     val context = newContext()
@@ -1475,9 +1458,9 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     assert(failure.getCause.toString == scanError, failure.getCause)
   }
 
-  it should "make from a valid workflow the plan the editing compile makes, with its file linked" in {
+  it should "make from a valid workflow the plan the editing compile makes, with its file located" in {
     // With nothing to pin, the two compiles differ in what they do with errors, and here there
-    // are none, in the link to the scan's file, which only a plan made to run carries, and in
+    // are none, in the place of the scan's file, which only a plan made to run carries, and in
     // the environment version the sort, which runs Python, is bound to: but for those, the plan
     // to run is the plan compiled.
     val scan = csvOp(TestOperators.CountrySalesSmallCsvPath)
@@ -2133,17 +2116,16 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
 
   // -------------------- the files a plan reads --------------------
 
-  // A compile for a run says where the file each scan source reads is kept, once its resolver
-  // has resolved it for the plan's user. The address is among what the plan says the scan
-  // reads; the service that holds the object store's keys signs a link to it, which the scan's
-  // executor is handed beside its descriptor. No compile links a file, and the editor's compile
-  // locates none.
+  // A compile for a run says where in the file space the file each scan source reads is, once
+  // its resolver has resolved it for the plan's user. The place is among what the plan says
+  // the scan reads, which the scan's executor is handed beside its descriptor; the unit that
+  // runs the plan is given the file at that place. The editor's compile locates no file.
 
   /** A locator that locates nothing, for a compile that must ask where no file is. */
   private val locatesNothing: InputFileLocator = file => fail(s"asked to locate $file")
 
   "WorkflowCompiler" should
-    "say where the file of every scan source of a plan made to run is kept, for a link to be signed to" in {
+    "say where in the file space the file of every scan source of a plan made to run is" in {
     val small = csvOp(TestOperators.CountrySalesSmallCsvPath)
     val medium = csvOp(TestOperators.CountrySalesMediumCsvPath)
     val again = csvOp(TestOperators.CountrySalesSmallCsvPath)
@@ -2164,53 +2146,42 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     assert(located.toList == List(smallUri, mediumUri, smallUri))
     Seq(small, medium, again).zip(located).foreach {
       case (scan, file) =>
-        // The executor asks for its file by the name its descriptor knows it by. The file has
-        // no link: the compile holds none of the object store's keys.
+        // The executor asks for its file by the name its descriptor knows it by, and the plan
+        // gives the file's place under that name.
         assert(scan.fileName.contains(file.toASCIIString))
         assert(
           inputsOf(result, scan).files ==
-            Seq(InputFile(file.toASCIIString, physicalAddress = file.toString))
+            Seq(InputFile(file.toASCIIString, place = FixtureInputs.locator.locate(file)))
         )
     }
     // An operator that reads nothing from outside the run reads no file.
     assert(inputsOf(result, keyword) == OperatorInputs.defaultInstance)
     assertSavable(result)
-    // Linked, the plan is one a computing unit runs: two scans of one file read one link.
-    val (linkedPlan, _) = assertSavableLinked(result)
-    def linkOf(scan: LogicalOp) =
-      linkedPlan.getPhysicalOpsOfLogicalOp(scan.operatorIdentifier).head.inputs.files.map(_.link)
-    assert(linkOf(small) == Seq(FixtureInputs.linkTo(smallUri)))
-    assert(linkOf(again) == linkOf(small))
-    assert(linkOf(medium) == Seq(FixtureInputs.linkTo(mediumUri)))
+    // What the unit that runs the plan has to be given: two scans of one file read one place.
+    assert(
+      result.physicalPlan.get.inputPlaces ==
+        Seq(mediumUri, smallUri).map(FixtureInputs.locator.locate).sorted
+    )
   }
 
-  it should "make a plan that keeps a link, once it has one, in what its operator reads alone, and out of what a log prints" in {
-    val signature = "X-Amz-Signature=5ecr3t"
-    val signing: InputLinker = address =>
-      InputLink(
-        s"http://texera-rustfs:9000/bucket${new java.net.URI(address).getPath}?$signature",
-        86400000L
-      )
+  it should "make a plan that holds a file's place in what its operator reads alone, and nothing that opens the file" in {
     val scan = csvOp(TestOperators.CountrySalesSmallCsvPath)
+    val place = FixtureInputs.placeOf(Paths.get(TestOperators.CountrySalesSmallCsvPath))
 
     val result = runCompiler().compile(pojo(List(scan), List.empty))
-    val (linkedPlan, saved) = assertSavableLinked(result, signing)
+    val saved = assertSavable(result)
 
-    val read = linkedPlan.getPhysicalOpsOfLogicalOp(scan.operatorIdentifier).head.inputs
-    assert(read.files.map(_.url.takeRight(signature.length)) == Seq(signature))
-    // The link took the address's place.
-    assert(read.files.forall(_.physicalAddress.isEmpty))
-    // No descriptor holds the link: neither the operator's nor the one its executor is built
+    assert(inputsOf(result, scan).files.map(_.place) == Seq(place))
+    // No descriptor holds the place: neither the operator's nor the one its executor is built
     // from.
-    assert(!objectMapper.writeValueAsString(scan).contains("http"))
-    assert(!executorInit(result, scan)._2.contains("http"))
-    // What a log line prints of the plan, or of what its operator reads, leaves the signature
-    // out.
-    assert(linkedPlan.toString.contains("http://texera-rustfs:9000/bucket"))
-    assert(!linkedPlan.toString.contains(signature))
-    assert(!read.toString.contains(signature))
-    // The plan's text holds it once, in the scan's block.
-    assert(saved.split(signature, -1).length == 2)
+    assert(!objectMapper.writeValueAsString(scan).contains(place))
+    assert(!executorInit(result, scan)._2.contains(place))
+    // The plan's text holds it once, in the scan's block, and holds no link to the file and no
+    // secret: the file is read in the unit's own folder, where only what the unit was given is.
+    assert(saved.split(java.util.regex.Pattern.quote(place), -1).length == 2)
+    Seq("\"url\"", "expiresAtMs", "physicalAddress", "X-Amz", "s3://").foreach { leftover =>
+      assert(!saved.contains(leftover), s"the plan's text holds $leftover")
+    }
   }
 
   it should "give no file for the editor's compile, which makes no plan to run" in {
@@ -2226,7 +2197,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     // The resolver decides what the plan's user may read. A name it refuses is never handed to
     // the locator, whatever the name is: here a URI of the request's own making.
     val refusing: ScanFileResolver = fileName => throw new FileNotFoundException(fileName)
-    val scan = csvOp("dataset:///another-users-repository/commit/secret.csv")
+    val scan = csvOp("dataset:///13/1/secret.csv")
 
     val failure = runFailure(
       pojo(List(scan), List.empty),
@@ -2253,17 +2224,18 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
 
   it should "throw, as it is, a failure to resolve or locate a file that is no error of the scan's" in {
     // A file that does not exist, or that the plan's user may not read, is the error of the scan
-    // naming it. A database or a storage that does not answer is not: the compile fails with that
-    // failure itself, which names no operator, so it is not taken for the user's mistake.
-    val fault = new java.io.IOException("the storage did not answer")
+    // naming it. A database that does not answer, or a file space that is not there, is not: the
+    // compile fails with that failure itself, which names no operator, so it is not taken for the
+    // user's mistake.
+    val fault = new IllegalStateException("datasets/7/3 is not in the file space")
     def plan() = pojo(List(csvOp(TestOperators.CountrySalesSmallCsvPath)), List.empty)
 
     compilersForBoth(fileResolver = _ => throw fault).foreach {
       case (purpose, compiler) =>
-        val unresolved = intercept[java.io.IOException](compiler.compile(plan()))
+        val unresolved = intercept[IllegalStateException](compiler.compile(plan()))
         assert(unresolved eq fault, s"$purpose: expected the resolver's own failure")
     }
-    val unlocated = intercept[java.io.IOException] {
+    val unlocated = intercept[IllegalStateException] {
       runCompiler(locator = _ => throw fault).compile(plan())
     }
     assert(unlocated eq fault, s"expected the locator's own failure, got: $unlocated")
@@ -2272,11 +2244,11 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
   // -------------------- the files a plan lists --------------------
 
   // A compile for a run lists the dataset version of each File Lister, for the plan's user,
-  // and gives each File Scan From Input the files listed upstream of it, where their listings
-  // say they are kept. The listing is what the plan says the File Lister reads, and the files
-  // what it says the File Scan From Input reads, which reads no file but through the links
-  // signed to them. The editor's compile lists nothing. The
-  // File Listers here list the fixture dataset version unless a case gives another lister.
+  // and gives each File Scan From Input the files listed upstream of it, at the places their
+  // listings give. The listing is what the plan says the File Lister reads, and the files what
+  // it says the File Scan From Input reads, which reads no file but those. The editor's compile
+  // lists nothing. The File Listers here list the fixture dataset version unless a case gives
+  // another lister.
 
   private def fileListerOp(
       versionPath: String = FixtureInputs.datasetVersionPath
@@ -2300,8 +2272,9 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
 
   /**
     * A lister of `versions`, each a version path with the files it holds: by its path within
-    * the version, a file on the local disk whose bytes are the file's, which is where the
-    * listing says the file is kept. So the fixture linker links what this lists.
+    * the version, a file on the local disk whose bytes are the file's. The listing gives the
+    * file the place the fixture gives that local file, so an executor on the fixture's unit
+    * reads what this lists.
     */
   private def listerOfLocalFiles(
       versions: Map[String, Seq[(String, String)]]
@@ -2312,7 +2285,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
         .take(atMost)
         .map {
           case (file, localPath) =>
-            ListedFile(s"$versionPath/$file", Paths.get(localPath).toUri.toString)
+            ListedFile(s"$versionPath/$file", FixtureInputs.placeOf(Paths.get(localPath)))
         }
 
   /** A lister that lists nothing, for a compile that must ask for no listing. */
@@ -2335,13 +2308,13 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
 
     // The File Lister's executor is handed the listing, and lists nothing itself.
     assert(listingOf(result, lister).contains(fixtureFiles))
-    // The File Scan From Input is given a file under each name the File Lister outputs, where
-    // its listing says it is kept. Each file is read by the operator that is sent its name, and
-    // by no other.
+    // The File Scan From Input is given a file under each name the File Lister outputs, at the
+    // place its listing gives. Each file is read by the operator that is sent its name, and by
+    // no other.
     assert(inputsOf(result, scan).files.map(_.name) == fixtureFiles)
     assert(
-      inputsOf(result, scan).files.map(_.physicalAddress) ==
-        FixtureInputs.lister.list(FixtureInputs.datasetVersionPath, 10).map(_.physicalAddress)
+      inputsOf(result, scan).files.map(_.place) ==
+        FixtureInputs.lister.list(FixtureInputs.datasetVersionPath, 10).map(_.place)
     )
     assert(inputsOf(result, scan).listing.isEmpty)
     assert(inputsOf(result, lister).files.isEmpty)
@@ -2433,7 +2406,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     assert(listingOf(result, lister).contains(fixtureFiles))
     assert(inputsOf(result, scan).files.map(_.name) == fixtureFiles)
     // The descriptor each executor is built from is the operator as it was written, the file a
-    // scan source names resolved: an address, a listing and a limit are the plan's to hold.
+    // scan source names resolved: a place, a listing and a limit are the plan's to hold.
     written.last.put("fileName", csv.fileName.get)
     assert(
       operators.map(op => objectMapper.readTree(executorInit(result, op)._2)) == written
@@ -2563,18 +2536,13 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     assert(inputsOf(compilerOf(3).compile(plan), scan).files.size == 3)
   }
 
-  it should "list and save as many files as a deployment allows a plan by default, and save them linked" in {
+  it should "list and save as many files as a deployment allows a plan by default, each with its place" in {
     val versionPath = "/dataset/owner@x.com/archive/v1"
     def versionOf(files: Int): DatasetVersionLister =
       (_, atMost) =>
         (1 to files).take(atMost).map { i =>
-          ListedFile(f"$versionPath/part-$i%05d.csv", s"s3://texera-dataset/archive/$i")
+          ListedFile(f"$versionPath/part-$i%05d.csv", f"datasets/21/1/part-$i%05d.csv")
         }
-    val linker: InputLinker = address =>
-      InputLink(
-        s"http://texera-rustfs:9000/${address.stripPrefix("s3://")}?X-Amz-Signature=5ecr3t",
-        86400000L
-      )
     def compilerOf(files: Int): WorkflowCompiler =
       runCompiler(
         lister = versionOf(files),
@@ -2590,8 +2558,8 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     assert(listingOf(result, lister).exists(_.size == 10000))
     assert(inputsOf(result, scan).files.size == 10000)
     assertSavable(result)
-    val (linkedPlan, _) = assertSavableLinked(result, linker)
-    assert(linkedPlan.operators.flatMap(_.inputs.files).count(_.isLinked) == 10000)
+    // The unit that runs the plan is given each of them.
+    assert(result.physicalPlan.get.inputPlaces.size == 10000)
     // One file more is one too many.
     val failure = runFailure(plan, compilerOf(10001))
     assert(onlyErrorOf(failure, lister).contains(s"$versionPath holds more files than the 10000"))
@@ -2829,13 +2797,12 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     */
   private def executorOf(result: WorkflowCompilationResult, op: LogicalOp): OperatorExecutor = {
     val (className, descString) = executorInit(result, op)
-    // Linked, as a plan is before a computing unit runs it.
-    val linkedPlan = result.physicalPlan.get.linkedBy(FixtureInputs.linker)
+    // On the fixture's unit, which has the fixture files at their places.
     ExecFactory.newExecFromJavaClassName(
       className,
       descString,
       inputs = FixtureInputs.executorInputs(
-        linkedPlan.getPhysicalOpsOfLogicalOp(op.operatorIdentifier).head.inputs
+        result.physicalPlan.get.getPhysicalOpsOfLogicalOp(op.operatorIdentifier).head.inputs
       )
     )
   }

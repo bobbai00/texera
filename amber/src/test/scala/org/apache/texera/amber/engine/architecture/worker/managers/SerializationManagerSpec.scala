@@ -39,8 +39,13 @@ import org.apache.texera.amber.core.virtualidentity.{
 import org.apache.texera.amber.core.workflow.PortIdentity
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.InitializeExecutorRequest
 import org.apache.texera.amber.engine.common.{CheckpointState, CheckpointSupport}
+import org.apache.texera.amber.operator.FixtureInputs
 import org.apache.texera.amber.util.VirtualIdentityUtils
 import org.scalatest.flatspec.AnyFlatSpec
+
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.Files
+import scala.util.Using
 
 class SerializationManagerSpec extends AnyFlatSpec {
 
@@ -60,7 +65,7 @@ class SerializationManagerSpec extends AnyFlatSpec {
       info: OpExecInitInfo,
       totalWorkers: Int = 1,
       inputs: OperatorInputs = OperatorInputs.defaultInstance,
-      inputLinkEndpoints: Seq[String] = Seq.empty
+      inputFolder: String = ""
   ): InitializeExecutorRequest =
     InitializeExecutorRequest(
       totalWorkerCount = totalWorkers,
@@ -68,7 +73,7 @@ class SerializationManagerSpec extends AnyFlatSpec {
       isSource = false,
       loopStartPortUris = Map.empty,
       inputs = inputs,
-      inputLinkEndpoints = inputLinkEndpoints
+      inputFolder = inputFolder
     )
 
   "SerializationManager.restoreExecutorState" should
@@ -107,12 +112,17 @@ class SerializationManagerSpec extends AnyFlatSpec {
   it should "hand the executor it restores what its operator reads, as it was initialized" in {
     val mgr = new SerializationManager(workerActorId)
     val listing = Seq("/dataset/ada@texera.io/letters/v1/b.txt")
-    val file = InputFile("b.txt", "http://texera-rustfs:9000/texera-dataset/b", Long.MaxValue)
+    // A file of the local disk, which the fixture's folder, standing for a unit's, has at a
+    // place.
+    val letter = Files.createTempFile("serialization-manager-", ".txt")
+    letter.toFile.deleteOnExit()
+    Files.writeString(letter, "Dear Ada,")
+    val file = InputFile("b.txt", FixtureInputs.placeOf(letter))
     mgr.setOpInitialization(
       mkRequest(
         OpExecWithClassName(classOf[SerializationManagerSpec.ReadingExec].getName, "described"),
         inputs = OperatorInputs(files = Seq(file), listing = Some(FileListing(listing))),
-        inputLinkEndpoints = Seq("http://texera-rustfs:9000")
+        inputFolder = FixtureInputs.unitFolder.toString
       )
     )
 
@@ -121,8 +131,11 @@ class SerializationManagerSpec extends AnyFlatSpec {
     val restored = executor.asInstanceOf[SerializationManagerSpec.ReadingExec]
     assert(restored.desc == "described")
     assert(restored.inputs.listing.contains(listing))
-    // The link leads to an endpoint the initialization named, so the executor may follow it.
-    restored.inputs.open("b.txt").close()
+    // In the folder the initialization named, where the unit has the file.
+    val read = Using.resource(restored.inputs.open("b.txt").asInputStream())(in =>
+      new String(in.readAllBytes(), UTF_8)
+    )
+    assert(read == "Dear Ada,")
   }
 
   it should "throw UnsupportedOperationException on OpExecInitInfo.Empty (unsupported variant)" in {

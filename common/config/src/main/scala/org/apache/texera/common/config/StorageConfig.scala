@@ -116,17 +116,6 @@ object StorageConfig {
     conf.getString("storage.s3.multipart.part-size")
   )
 
-  // Input-link specifics
-  val inputLinksS3Endpoint: String = conf.getString("storage.input-links.s3-endpoint")
-  val inputLinksTtlSeconds: Long = conf.getLong("storage.input-links.ttl-seconds")
-  val inputLinksAllowedEndpoints: Seq[String] =
-    conf
-      .getString("storage.input-links.allowed-endpoints")
-      .split(',')
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .toSeq
-
   // Staged file cleanup specifics
   val cleanupEnabled: Boolean = conf.getBoolean("storage.cleanup.enabled")
   val cleanupRetentionHours: Int = conf.getInt("storage.cleanup.retention-hours")

@@ -54,7 +54,7 @@ class SerializationManager(val actorId: ActorVirtualIdentity) extends AmberLoggi
           descString,
           workerIdx,
           workerCount,
-          new ExecutorInputs(execInitMsg.inputs, execInitMsg.inputLinkEndpoints)
+          ExecutorInputs.mountedAt(execInitMsg.inputs, execInitMsg.inputFolder)
         )
       case OpExecWithCode(code, language) => ExecFactory.newExecFromJavaCode(code)
       case _                              => throw new UnsupportedOperationException("Unsupported OpExec type")

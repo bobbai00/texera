@@ -26,7 +26,6 @@ import org.apache.texera.amber.core.executor.{
   OperatorExecutor,
   OperatorInputs
 }
-import org.apache.texera.amber.core.storage.InputLink
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType, Schema, Tuple}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.operator.{FixtureInputs, TestOperators}
@@ -38,21 +37,21 @@ import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import java.io.{FileNotFoundException, IOException}
+import java.io.FileNotFoundException
 import java.nio.file.Paths
 import java.sql.{Connection, SQLException}
-import java.time.Instant
 
 /**
-  * A File Scan From Input's executor reads the files its input tuples name through the links its
-  * plan gives it, and through nothing else: a name the plan has no link to is refused, whatever
-  * it names and wherever a file of that name may be. So a computing unit reads only the files a
-  * File Lister listed when the plan was made, and asks no service for a file.
+  * A File Scan From Input's executor reads the files its input tuples name where its plan says
+  * they are in its unit's folder of the file space, and nowhere else: a name the plan does not
+  * give is refused, whatever it names and wherever a file of that name may be. So a computing
+  * unit reads only the files a File Lister listed when the plan was made, and asks no service
+  * for a file.
   *
   * The files here are named as a File Lister names the files of a dataset version, which only
-  * Postgres and LakeFS could find. Their bytes are those of local fixture files, which their
-  * links lead to; the executor is the one a worker builds, from what the plan's operator
-  * carries.
+  * Postgres could resolve. They are local fixture files, at the places [[FixtureInputs]] gives
+  * them in the folder that stands for a unit's; the executor is the one a worker builds, from
+  * what the plan's operator carries.
   */
 class FileScanOpExecSpec
     extends AnyFlatSpec
@@ -73,30 +72,30 @@ class FileScanOpExecSpec
 
   override protected def afterAll(): Unit = closeConnectionPool()
 
-  /** A link to the bytes of the local file at `path`, as a plan made to run carries one. */
-  private def linkTo(path: String): InputLink =
-    FixtureInputs.linkTo(TestOperators.localFileUri(path))
+  /** The place of the local file at `path`, as a plan made to run carries it. */
+  private def placeOf(path: String): String = FixtureInputs.placeOf(Paths.get(path))
 
-  /** The links of a plan whose File Listers listed the two files above. */
-  private def listed: Map[String, InputLink] =
+  /** The files, each with its place, of a plan whose File Listers listed the two files above. */
+  private def listed: Map[String, String] =
     Map(
-      lines -> linkTo(TestOperators.TestTextFilePath),
-      numbers -> linkTo(TestOperators.TestNumbersFilePath)
+      lines -> placeOf(TestOperators.TestTextFilePath),
+      numbers -> placeOf(TestOperators.TestNumbersFilePath)
     )
 
   /**
     * The executor a worker builds for a File Scan From Input set up by `configure`, from what
-    * its plan's operator carries, with `links` as the links the plan gives the operator.
+    * its plan's operator carries, with `files` as the files, each with its place, that the plan
+    * gives the operator.
     */
   private def executorOf(
-      links: Map[String, InputLink] = listed,
+      files: Map[String, String] = listed,
       configure: FileScanOpDesc => Unit = _ => ()
   ): OperatorExecutor = {
     val descriptor = new FileScanOpDesc
     configure(descriptor)
     val inputs = FixtureInputs.executorInputs(
-      OperatorInputs(files = links.toSeq.sortBy(_._1).map {
-        case (name, link) => InputFile(name, link.url, link.expiresAtMs)
+      OperatorInputs(files = files.toSeq.sortBy(_._1).map {
+        case (name, place) => InputFile(name, place)
       })
     )
     descriptor.getPhysicalOp(WorkflowIdentity(1), ExecutionIdentity(1)).opExecInitInfo match {
@@ -135,7 +134,7 @@ class FileScanOpExecSpec
       s"$fileName is not one of them."
 
   "FileScanOpExec" should
-    "read each file its input tuples name through its plan's link, with the database out of reach" in {
+    "read each file its input tuples name at the place its plan gives it, with the database out of reach" in {
     val executor = executorOf()
 
     val statements = whileDatabaseUnreachable {
@@ -181,15 +180,17 @@ class FileScanOpExecSpec
     rows.map(_.getFields.toList) shouldBe List(List("line1"))
   }
 
-  it should "refuse a file its plan gives it no link to, whatever names it and wherever it is" in {
+  it should "refuse a file its plan does not give it, whatever names it and wherever it is" in {
     val executor = executorOf()
     val refused = Seq(
       // A file of the version that no File Lister upstream listed.
       s"$versionPath/unlisted.txt",
       // A listed file, by another spelling of its name.
       "/ada@texera.io/letters/v1/line_numbers.txt",
-      // A file as a resolver resolves one, which LakeFS would be asked for.
-      "dataset:///dataset-12/97fd4c2a755b69b7c66d322eab40b7e5c2ad5d10/line_numbers.txt",
+      // A file as a resolver resolves one.
+      "dataset:///12/1/line_numbers.txt",
+      // A listed file, by its place in the file space.
+      listed(lines),
       // A file on the disk of whatever runs the executor, by its path and as a URI.
       TestOperators.TestTextFilePath,
       Paths.get(TestOperators.TestTextFilePath).toUri.toString
@@ -209,34 +210,41 @@ class FileScanOpExecSpec
     rowsOf(executor, numbers) should have size 10
   }
 
-  it should "refuse every file when its plan gives it no link, as a plan not made to run" in {
-    val executor = executorOf(links = Map.empty)
+  it should "refuse every file when its plan gives it none, as a plan not made to run" in {
+    val executor = executorOf(files = Map.empty)
 
     intercept[FileNotFoundException](rowsOf(executor, lines)).getMessage shouldBe notListed(lines)
   }
 
-  it should "fail on a file whose link has expired, saying when, and go on reading the others" in {
-    val expiredAt = Instant.parse("2024-02-29T12:00:00Z")
-    val expired = linkTo(TestOperators.TestTextFilePath).copy(expiresAtMs = expiredAt.toEpochMilli)
-    val executor = executorOf(links = listed + (lines -> expired))
+  it should "fail on a file that is not in its unit's folder, saying so, and go on reading the others" in {
+    // A file that was never there: the unit was not given it, or what gave it was taken back.
+    val gone = placeOf(TestOperators.TestTextFilePath + ".gone")
+    val executor = executorOf(files = listed + (lines -> gone))
 
-    val thrown = intercept[IOException](rowsOf(executor, lines))
+    val thrown = intercept[FileNotFoundException](rowsOf(executor, lines))
 
     thrown.getMessage shouldBe
-      s"The link to $lines expired at 2024-02-29T12:00:00Z; run the workflow again."
+      s"$lines is not in this computing unit's folder of the file space ($gone): the unit was " +
+        "not given it, or what gave it was taken back. Run the workflow again."
     rowsOf(executor, numbers) should have size 10
   }
 
-  it should "refuse a link that leads anywhere but the object store, before it reads anything" in {
-    val elsewhere =
-      linkTo(TestOperators.TestTextFilePath).copy(url = "http://169.254.169.254/latest/meta-data/")
-    val executor = executorOf(links = listed + (lines -> elsewhere))
+  it should "refuse a place that is not a file's in the file space, before it reads anything" in {
+    Seq(
+      // The file itself, by its path on the disk and as a URI.
+      TestOperators.TestTextFilePath,
+      Paths.get(TestOperators.TestTextFilePath).toUri.toString,
+      // What a plan held before: a link to the file.
+      "http://169.254.169.254/latest/meta-data/"
+    ).foreach { place =>
+      val executor = executorOf(files = listed + (lines -> place))
 
-    val thrown = intercept[IllegalArgumentException](rowsOf(executor, lines))
+      val thrown = intercept[IllegalArgumentException](rowsOf(executor, lines))
 
-    thrown.getMessage should startWith(
-      s"Refusing to read $lines: its link points at http://169.254.169.254:80, and input files " +
-        "are read only from "
-    )
+      thrown.getMessage shouldBe
+        s"Refusing to read $lines: '$place' is not the place of a file of a dataset or of a " +
+          "model in the file space."
+      rowsOf(executor, numbers) should have size 10
+    }
   }
 }

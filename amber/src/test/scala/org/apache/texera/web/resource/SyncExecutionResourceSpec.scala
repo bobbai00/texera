@@ -65,7 +65,7 @@ import org.apache.texera.amber.engine.common.executionruntimestate.{
   OperatorStatistics
 }
 import org.apache.texera.amber.engine.e2e.TestUtils
-import org.apache.texera.amber.operator.{FixtureInputs, TestOperators}
+import org.apache.texera.amber.operator.{TestOperators}
 import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
@@ -85,7 +85,8 @@ import org.apache.texera.web.service.execution.{
   ExecutionExpiry,
   FixtureCompilingService,
   RecordingCatalogAccess,
-  RecordingComputingUnits
+  RecordingComputingUnits,
+  RecordingFileService
 }
 import org.apache.texera.web.service.{WorkflowExecutionService, WorkflowService}
 import org.apache.texera.web.storage.{ExecutionStateStore, ResultUris}
@@ -94,6 +95,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, PrivateMethodTester}
 
 import java.net.URI
+import java.nio.file.Path
 import java.sql.Timestamp
 import java.util.concurrent.{ConcurrentLinkedQueue, FutureTask, TimeUnit}
 import javax.ws.rs.WebApplicationException
@@ -1178,7 +1180,7 @@ class SyncExecutionResourceSpec
       extends ExecutionCreator(
         compiling = new FixtureCompilingService(),
         units = handedOver,
-        linker = FixtureInputs.linker,
+        files = new RecordingFileService(),
         replayLogRoot = None,
         warehousesEnabled = false,
         costHints = NoHints,
@@ -1261,7 +1263,8 @@ class SyncExecutionResourceSpec
 
             override def startPlan(
                 executionPlan: ExecutionPlan,
-                startedBy: Int
+                startedBy: Int,
+                inputFolder: Option[Path]
             ): Option[Throwable] = {
               starter = Some(startedBy)
               failure match {

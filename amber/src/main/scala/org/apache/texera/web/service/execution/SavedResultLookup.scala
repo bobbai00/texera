@@ -175,7 +175,7 @@ class SavedResultLookup(
       }
     made match {
       case Right(plan) =>
-        Some(PhysicalPlanCodec.decodeUnlinked(PhysicalPlanCodec.fromJson(plan)).plan)
+        Some(PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(plan)).plan)
       case Left(notCompiling) =>
         without(asked.logicalPlan, notCompiling) match {
           case Some(rest) => planOfWhatCompiles(asked.copy(logicalPlan = rest), authorization)

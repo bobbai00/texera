@@ -52,8 +52,8 @@ case class StorageCacheKey(json: String, hash: String)
   *   - the target output port,
   *   - all operators in the sub-DAG (sorted),
   *   - their exec init info (proto string),
-  *   - what they read from outside the execution: their files, each by its name and the object
-  *     that holds it, what a File Lister lists, the datasets and models their code mounts, each
+  *   - what they read from outside the execution: their files, each by its name and its place
+  *     in the file space, what a File Lister lists, the datasets and models their code mounts, each
   *     pinned to a commit, and the packages of the Python environment they execute in,
   *   - their output schemas (string form when available),
   *   - all edges between those operators (sorted).
@@ -63,11 +63,11 @@ case class StorageCacheKey(json: String, hash: String)
   * orders use the full port identity (id + internal flag) so the payload is stable regardless
   * of Map/Set iteration order.
   *
-  * The payload holds nothing of the execution a plan is made for: no execution id, no location
-  * its ports are stored at, and no link to a file or when it expires. So a port has the same
-  * key in every execution of an unchanged workflow that reads unchanged files. A key is that
-  * of a plan before its files are linked ([[PhysicalPlan.linkedBy]]), which is the plan that
-  * says which object holds each file: a link takes that address's place.
+  * The payload holds nothing of the execution a plan is made for: no execution id and no
+  * location its ports are stored at. So a port has the same key in every execution of an
+  * unchanged workflow that reads unchanged files. A file is in the key by its place in the file
+  * space, which names one version's file: a version never changes, and neither its number nor
+  * its resource's id is used again.
   */
 object CacheKeyUtil {
 
@@ -217,17 +217,14 @@ object CacheKeyUtil {
     edge
   }
 
-  /**
-    * What an operator reads from outside the execution, without what only one execution has of
-    * it: a file's link and when the link expires.
-    */
+  /** What an operator reads from outside the execution. */
   private def serializeInputs(inputs: OperatorInputs): ObjectNode = {
     val node = objectMapper.createObjectNode()
     val files = objectMapper.createArrayNode()
     inputs.files.sortBy(_.name).foreach { file =>
       val fileNode = objectMapper.createObjectNode()
       fileNode.put("name", file.name)
-      fileNode.put("physicalAddress", file.physicalAddress)
+      fileNode.put("place", file.place)
       files.add(fileNode)
     }
     node.set[JsonNode]("files", files)

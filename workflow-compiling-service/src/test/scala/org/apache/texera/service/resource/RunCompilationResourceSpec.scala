@@ -53,7 +53,7 @@ import org.apache.texera.amber.operator.source.scan.file.FileScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
 import org.apache.texera.amber.operator.udf.UiUDFParameter
 import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
-import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
+import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.compiler.{CompileFor, PlanToRun}
@@ -81,8 +81,9 @@ import scala.jdk.CollectionConverters._
   * runs on the pool, under the deadline.
   *
   * The users and the private dataset are `LoggedInResourceFixture`'s. Files are resolved for the
-  * caller from the database, as the deployment resolves them; where LakeFS keeps a file is
-  * answered by a locator of this suite's, since no LakeFS runs here.
+  * caller from the database, as the deployment resolves them; where a file is in the file space
+  * is answered by a locator of this suite's, which records what it is asked: the private
+  * dataset's version is a row here, and no folder.
   */
 class RunCompilationResourceSpec
     extends AnyFlatSpec
@@ -90,23 +91,23 @@ class RunCompilationResourceSpec
     with BeforeAndAfterAll
     with LoggedInResourceFixture {
 
-  private val privateFileUri =
-    new URI(s"dataset:///$privateDatasetRepositoryName/$privateDatasetVersionHash/notes.txt")
-  private val privateFileAddress = s"s3://texera-dataset/$privateDatasetRepositoryName/data/n0t3s"
+  // What the private dataset's file resolves to, and its place in the file space.
+  private def privateFileUri = new URI(s"${privateDatasetUriPrefix}1/notes.txt")
+  private def privateFilePlace = s"${privateDatasetPlacePrefix}1/notes.txt"
 
   /** The files the locator was asked for, by the user they were located for. */
   private val located = mutable.ListBuffer.empty[(Integer, URI)]
 
   /**
-    * What the deployment binds a plan to for a user, but for where LakeFS keeps a file, which
-    * this suite answers for the private dataset's.
+    * What the deployment binds a plan to for a user, but for where a file is in the file
+    * space, which this suite answers for the private dataset's.
     */
   private def bindingsFor(uid: Integer): CompileFor.Run =
     PlanToRun
       .bindingsFor(uid)
       .copy(locator = (file => {
         located += ((uid, file))
-        if (file == privateFileUri) privateFileAddress
+        if (file == privateFileUri) privateFilePlace
         else throw new org.apache.commons.vfs2.FileNotFoundException(file)
       }): InputFileLocator)
 
@@ -255,12 +256,12 @@ class RunCompilationResourceSpec
   private def jsonOf(response: Response): JsonNode =
     objectMapper.readTree(response.readEntity(classOf[String]))
 
-  /** The plan a 200 answers, read as the service that links its files reads it. */
+  /** The plan a 200 answers, read as the Dashboard service and a computing unit read it. */
   private def planOf(response: Response): (ExecutionPlan, JsonNode) = {
     val body = jsonOf(response)
     withClue(s"$body: ") { response.getStatus shouldBe 200 }
     body.fieldNames().asScala.toSet shouldBe Set("plan")
-    (PhysicalPlanCodec.decodeUnlinked(PhysicalPlanCodec.fromJson(body.get("plan").asText())), body)
+    (PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(body.get("plan").asText())), body)
   }
 
   /** The body of a refusal, which answers `status` with `{code, message}` and `fields` beside. */
@@ -315,7 +316,7 @@ class RunCompilationResourceSpec
     plan.context.warehouse shouldBe None
   }
 
-  it should "say where each file the caller may read is kept, and sign no link to it" in {
+  it should "say where in the file space each file the caller may read is, and hold no link to it" in {
     located.clear()
 
     val (plan, body) = planOf(post("/compile/run", runBody(scanOf(privateDatasetFilePath))))
@@ -323,15 +324,14 @@ class RunCompilationResourceSpec
     // Resolved for the caller, by the name as typed, and that file located.
     located.toList shouldBe List((owner.getUid, privateFileUri))
     plan.plan.operators.map(_.inputs) shouldBe Set(
-      OperatorInputs(files =
-        Seq(InputFile(privateFileUri.toASCIIString, physicalAddress = privateFileAddress))
-      )
+      OperatorInputs(files = Seq(InputFile(privateFileUri.toASCIIString, privateFilePlace)))
     )
-    body.get("plan").asText() should include(privateFileAddress)
-    // A plan a computing unit runs has links, which this service has no keys to sign.
+    body.get("plan").asText() should include(privateFilePlace)
+    // The plan is the one a computing unit runs: it says which files the unit has to be
+    // given, and holds no link to one and no secret.
+    plan.plan.inputPlaces shouldBe Seq(privateFilePlace)
     body.get("plan").asText() should not include "\"url\""
-    an[IllegalArgumentException] should be thrownBy
-      PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(body.get("plan").asText()))
+    body.get("plan").asText() should not include "expiresAtMs"
   }
 
   it should "refuse a file the caller may not read as the scan's error, and locate nothing of it" in {
@@ -348,7 +348,9 @@ class RunCompilationResourceSpec
     message should startWith("org.apache.commons.vfs2.FileNotFoundException")
     message should include(privateDatasetFilePath)
     located shouldBe empty
-    // Nothing of the dataset is given away.
+    // Nothing of the dataset is given away: not what its files resolve to, nor where they are.
+    body.toString should not include privateDatasetUriPrefix
+    body.toString should not include privateDatasetPlacePrefix
     body.toString should not include privateDatasetRepositoryName
     body.toString should not include privateDatasetVersionHash
   }
@@ -441,7 +443,7 @@ class RunCompilationResourceSpec
       val bindings = (uid: Integer) =>
         bindingsFor(uid).copy(
           files = TestOperators.fixtureFileResolver,
-          locator = (file => file.toString): InputFileLocator
+          locator = FixtureInputs.locator
         )
 
       val (plan, _) = withResource(resourceWith(bindings)) { on =>
@@ -596,7 +598,7 @@ class RunCompilationResourceSpec
         locating.countDown()
         try new CountDownLatch(1).await()
         catch { case _: InterruptedException => interrupted.countDown() }
-        privateFileAddress
+        privateFilePlace
       }): InputFileLocator)
 
     val body = withResource(resourceWith(bindings, deadline = 1.second)) { on =>
@@ -623,7 +625,10 @@ class RunCompilationResourceSpec
   it should "answer 500, not an operator's error, when a file cannot be looked up for a reason not the workflow's" in {
     val bindings = (uid: Integer) =>
       bindingsFor(uid).copy(locator = (_ => {
-        throw new java.io.IOException("the storage does not answer")
+        // As the deployment's locator fails when the service has no file space mounted.
+        throw new IllegalStateException(
+          s"${privateDatasetPlacePrefix}1 is not in the file space at /var/lib/texera/file-space"
+        )
       }): InputFileLocator)
 
     val (status, body) = withResource(resourceWith(bindings)) { on =>
@@ -633,7 +638,7 @@ class RunCompilationResourceSpec
 
     status shouldBe 500
     body should not include "operatorErrors"
-    body should not include "the storage does not answer"
+    body should not include "is not in the file space"
   }
 
   // --- POST /compile/update ---

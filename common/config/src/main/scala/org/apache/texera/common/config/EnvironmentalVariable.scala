@@ -124,8 +124,10 @@ object EnvironmentalVariable {
   val ENV_S3_AUTH_USERNAME = "STORAGE_S3_AUTH_USERNAME"
   val ENV_S3_AUTH_PASSWORD = "STORAGE_S3_AUTH_PASSWORD"
 
-  // The object-store endpoints a computing unit reads a plan's input links from
-  val ENV_INPUT_LINKS_ALLOWED_ENDPOINTS = "STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS"
+  // Where a computing unit sees its folder of the file space, in which it reads a plan's input
+  // files, and how long it waits for one to show there (see file-space.conf)
+  val ENV_FILE_SPACE_UNITS_MOUNTS = "TEXERA_FILE_SPACE_UNITS_MOUNTS"
+  val ENV_FILE_SPACE_UNITS_WAIT_SECONDS = "TEXERA_FILE_SPACE_UNITS_WAIT_SECONDS"
 
   // The bucket the archives of the builds of environments are kept in, and how long a run on a
   // computing unit waits for a build being made (see environments.conf)

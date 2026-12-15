@@ -103,8 +103,7 @@ class ParallelCSVScanSourceOpExec private[csv] (
     }.filter(tuple => tuple != null)
 
   override def open(): Unit = {
-    // here, the stream requires to be seekable, so the input is copied to a temp file here
-    // TODO: consider a better way
+    // The stream has to be seekable: the file is read where it is, in the unit's folder.
     val file = input.asFile()
     val totalBytes: Long = file.length()
     // TODO: add support for limit
@@ -132,7 +131,6 @@ class ParallelCSVScanSourceOpExec private[csv] (
     if (reader != null) {
       reader.close()
     }
-    input.close()
   }
 
 }

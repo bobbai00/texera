@@ -554,7 +554,7 @@ class RegionExecutionManager(
                     physicalOp.isSourceOperator,
                     loopStartPortUris,
                     physicalOp.inputs,
-                    coordinatorConfig.inputLinkEndpoints
+                    coordinatorConfig.inputFolder.fold("")(_.toString)
                   ),
                   asyncRPCClient.mkContext(workerId)
                 )

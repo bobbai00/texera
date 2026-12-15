@@ -23,7 +23,6 @@ import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import io.dropwizard.setup.Bootstrap
 import org.apache.texera.amber.core.executor.{
   ExecFactory,
-  ExecutorInputs,
   FileListing,
   InputFile,
   OpExecWithClassName,
@@ -41,8 +40,6 @@ import org.apache.texera.amber.core.storage.{
   ExecutionTables,
   IcebergCatalogInstance,
   InputFileLocator,
-  InputLink,
-  InputLinker,
   ListedFile,
   VFSURIFactory
 }
@@ -131,6 +128,8 @@ import org.apache.texera.web.service.execution.ComputingUnitClient.{
   Unanswered,
   Unreached
 }
+import org.apache.texera.web.service.execution.FileServiceClient.{AttachRefused, AttachUnanswered}
+import org.apache.texera.web.service.execution.RecordingFileService.Attached
 import org.apache.texera.web.service.execution.WorkflowCompilingService.CompileRefused
 import org.apache.texera.web.service.execution.{
   ClosingRecord,
@@ -146,12 +145,14 @@ import org.apache.texera.web.service.execution.{
   ExecutionRecordReader,
   ExecutionRecords,
   ExecutionStart,
+  FileServiceClient,
   FixtureCompilingService,
   KeptResults,
   OpenExecutionLook,
   OperatorUpdates,
   RecordingCatalogAccess,
   RecordingComputingUnits,
+  RecordingFileService,
   RecordingLakekeeper,
   ResultToKeep,
   SavedResultLookup,
@@ -168,6 +169,7 @@ import org.scalatest.matchers.should.Matchers
 import java.lang.reflect.Proxy
 import java.net.URI
 import java.nio.charset.StandardCharsets
+import java.nio.file.Paths
 import java.sql.Timestamp
 import java.util.concurrent.Executor
 import javax.ws.rs.core.{Response, UriInfo}
@@ -193,11 +195,13 @@ import scala.util.{Try, Using}
   * suite's own too. The compiling
   * service is a fixture that compiles in this JVM ([[FixtureCompilingService]]), with the
   * fixture resolvers of `TestOperators` (scan files on the local disk) unless a case binds
-  * them otherwise, or a server a case asks over HTTP ([[StubCompilingServer]]); files are
-  * linked to the fixture server, and the cost hints, the replay log root and the warehouse
-  * switch are the creator's seams. No computing unit runs: the units keep the plan each create
-  * hands them, which is the plan a case reads, and answer that they took it unless a case has
-  * them answer otherwise ([[RecordingComputingUnits]]).
+  * them otherwise, or a server a case asks over HTTP ([[StubCompilingServer]]); a fixture
+  * file is at a place in the fixture's folder, which stands for a unit's, and the cost hints,
+  * the replay log root and the warehouse switch are the creator's seams. No file service
+  * runs: the suite's keeps what each create asks it to give a unit, and gives nothing, unless
+  * a case has it answer otherwise ([[RecordingFileService]]). No computing unit runs: the
+  * units keep the plan each create hands them, which is the plan a case reads, and answer
+  * that they took it unless a case has them answer otherwise ([[RecordingComputingUnits]]).
   *
   * Users: `creatorUid` owns the workflows and most units; `readerUid` may only read
   * `testWid`, owns `readerCuid`, and has shares of `unitCuid` (READ) and `sharedCuid` (WRITE),
@@ -254,7 +258,7 @@ class ExecutionResourceSpec
   private val notesDid = 9631
   private val notesVersionHash = "5f0c7a1be2d94c3fa6b87d10e4c9a2b35d6e7f80"
   private val notesPath = s"/dataset/$creatorEmail/execution-resource-notes/v1/2026/notes.txt"
-  private val notesUri = new URI(s"dataset:///dataset-$notesDid/$notesVersionHash/2026/notes.txt")
+  private val notesUri = new URI(s"dataset:///$notesDid/1/2026/notes.txt")
 
   private val requestUri = new URI("http://texera.example:4200/api/executions")
   private val logRoot = new URI("file:///tmp/texera-spec-replay-logs/")
@@ -531,6 +535,12 @@ class ExecutionResourceSpec
   /** The units' side of every create of the suite: they keep each plan handed over. */
   private val handedOver = new RecordingComputingUnits(unitAnswer)
 
+  /**
+    * The file service's side of every create of the suite, unless a case gives another: it
+    * keeps what it is asked to give a unit.
+    */
+  private val givenFiles = new RecordingFileService()
+
   /** Runs `body` while a unit answers `answer` to the plan it is handed. */
   private def whileUnitAnswers[T](answer: Handover)(body: => T): T = {
     unitAnswer = answer
@@ -544,14 +554,15 @@ class ExecutionResourceSpec
 
   /**
     * The creator under test, set up as the case needs. Its compiling service compiles in this
-    * JVM, bound to the fixture files and versions in place of a user's, and its files are
-    * linked to the fixture server. `resolvedFor` records the user each plan was bound for. The
+    * JVM, bound to the fixture files and versions in place of a user's, each file at a place in
+    * the fixture's folder. `resolvedFor` records the user each plan was bound for. The
     * site's settings stay the ones the database holds, and the earlier executions a create has
     * closed are closed on its own thread, unless a case says otherwise.
     *
     * @param bindings  what the compiling service binds a plan to, given what the deployment
     *                  binds it to for its user; the fixtures', unless a case gives another
-    * @param linker    signs the plan's links; the fixture server's, unless a case gives another
+    * @param files     the file service a unit is given a plan's files by; the suite's, which
+    *                  keeps what it is asked
     * @param compiling the compiling service, for a case that asks one of its own
     * @param units     the units the plans are handed to; the suite's, which keep them
     * @param access    makes each execution's namespace and token; the suite's, which keeps them
@@ -561,7 +572,7 @@ class ExecutionResourceSpec
       warehouses: Boolean = false,
       val hints: RecordingHints = new RecordingHints(None),
       bindings: CompileFor.Run => CompileFor.Run = _ => TestUtils.fixtureBindings,
-      linker: InputLinker = FixtureInputs.linker,
+      files: FileServiceClient = givenFiles,
       background: Executor = _.run(),
       closer: ExecutionCloser = recordingCloser(),
       expiry: ExecutionExpiry = expiryWithoutBinaries,
@@ -580,7 +591,7 @@ class ExecutionResourceSpec
           })
         ),
         units = units,
-        linker = linker,
+        files = files,
         replayLogRoot = logRoot,
         warehousesEnabled = warehouses,
         costHints = hints,
@@ -721,33 +732,34 @@ class ExecutionResourceSpec
     LogicalPlanPojo(List(scan), List.empty, List.empty, List.empty)
   }
 
-  /** Where LakeFS keeps the creator's dataset file, as the compiling service finds it. */
-  private val notesAddress = "s3://texera-dataset/dataset-9631/data/gdm5"
+  /** The place of the creator's dataset file in the file space, as the compiling service finds it. */
+  private val notesPlace = s"datasets/$notesDid/1/2026/notes.txt"
 
-  /** A link as the deployment's linker signs one. */
-  private val signedLink = InputLink(
-    "http://texera-rustfs:9000/texera-dataset/dataset-9631/data/gdm5?X-Amz-Signature=5ecr3t",
-    System.currentTimeMillis() + 3600L * 1000
-  )
-
-  /** What a scan of the creator's dataset file reads in a plan whose linker made `signedLink`. */
-  private def readThroughSignedLink: OperatorInputs =
-    OperatorInputs(files =
-      Seq(InputFile(notesUri.toASCIIString, signedLink.url, signedLink.expiresAtMs))
-    )
+  /** What a scan of the creator's dataset file reads in a plan: the file, at its place. */
+  private def readAtItsPlace: OperatorInputs =
+    OperatorInputs(files = Seq(InputFile(notesUri.toASCIIString, notesPlace)))
 
   /**
     * A creator whose compiling service binds a plan as the deployment binds it for its user,
-    * files resolved as the user may read them, but for where a file is kept, which `locate`
-    * says in place of LakeFS, and whose links `link` signs in place of the object store's keys.
+    * files resolved as the user may read them, but for where a file is, which `locate` says in
+    * place of the file space, and whose unit is given files by `files`.
     */
-  private def creatorLinkingWith(
-      link: String => InputLink,
-      locate: URI => String = _ => notesAddress
+  private def creatorLocatingWith(
+      locate: URI => String = _ => notesPlace,
+      files: FileServiceClient = givenFiles
   ): FixtureCreator =
     new FixtureCreator(
       bindings = _.copy(locator = (file => locate(file)): InputFileLocator),
-      linker = address => link(address)
+      files = files
+    )
+
+  /** What the file service is asked, to give unit `cuid` the files at `places` for user `uid`. */
+  private def askedToGive(cuid: Int, places: Seq[String], uid: Int = creatorUid): Attached =
+    Attached(
+      cuid,
+      places,
+      FixtureCompilingService.authorizationOf(uid),
+      ExecutionCreator.AttachDeadline
     )
 
   /** The dataset version of the creator's private dataset, as a File Lister names it. */
@@ -824,6 +836,7 @@ class ExecutionResourceSpec
     val sent = request()
     val before = System.currentTimeMillis()
     val handedBefore = handedOver.starts.size
+    val givenBefore = givenFiles.attaches.size
 
     val answer = post(sent, creator = creator)
     val execution = created(answer)
@@ -882,17 +895,17 @@ class ExecutionResourceSpec
       Set(OperatorIdentity("scan"), OperatorIdentity("search"))
     plan.replay shouldBe None
     plan.replayLog shouldBe None
-    // The scan's file is the one file the plan reads through a link, which the plan gives the
-    // scan to read and which has not expired.
+    // The scan's file is the one file the plan reads, which the plan gives the scan by its
+    // place in the file space: nothing in the plan opens the file, or grows old.
     val scanned = TestOperators.localFileUri(TestOperators.CountrySalesSmallCsvPath)
     val files = inputsOf(plan, "scan").files
-    files.map(_.name) shouldBe Seq(scanned.toASCIIString)
-    files.head.expiresAtMs should be > System.currentTimeMillis()
+    files shouldBe Seq(InputFile(scanned.toASCIIString, FixtureInputs.locator.locate(scanned)))
     inputsOf(plan, "search") shouldBe OperatorInputs.defaultInstance
-
-    // The link took the place of where the plan said the file is kept.
-    files.head.physicalAddress shouldBe empty
-    execution.plan should not include "physicalAddress"
+    execution.plan should not include "expiresAtMs"
+    execution.plan should not include "\"url\""
+    // The unit was given that file, once, with the caller's own token: the file service gives
+    // a unit what its user may read.
+    givenFiles.attaches.drop(givenBefore) shouldBe Seq(askedToGive(unitCuid, files.map(_.place)))
 
     // Where the run writes each result the plan keeps, recorded for the result service: the
     // last operator's, in the table the plan names for its port.
@@ -990,44 +1003,36 @@ class ExecutionResourceSpec
     }
   }
 
-  it should "link each file the creator may read, in the plan it hands over and nowhere else" in {
+  it should "name each file the creator may read by its place, in what its scan reads and nowhere else, and have the unit given it" in {
     val located = mutable.ListBuffer.empty[URI]
-    val linked = mutable.ListBuffer.empty[String]
-    val creator = creatorLinkingWith(
-      link = { address =>
-        linked += address
-        signedLink
-      },
+    val files = new RecordingFileService()
+    val creator = creatorLocatingWith(
       locate = { file =>
         located += file
-        notesAddress
-      }
+        notesPlace
+      },
+      files = files
     )
 
     val execution = created(post(request(plan = notesPlan()), creator = creator))
     val plan = planOf(execution)
 
-    // Resolved for the creator, by the name as typed; that file located, and a link signed for
-    // where it is kept.
+    // Resolved for the creator, by the name as typed, and that file located.
     located.toList shouldBe List(notesUri)
-    linked.toList shouldBe List(notesAddress)
-    inputsOf(plan, "notes") shouldBe readThroughSignedLink
+    inputsOf(plan, "notes") shouldBe readAtItsPlace
     descriptorOf(plan, "notes").get("fileName").asText() shouldBe notesUri.toASCIIString
-    // The link is a secret of the plan to run, which holds it once: in what the scan reads, and
-    // not in the scan's descriptor.
-    execution.plan.split("X-Amz-Signature=5ecr3t", -1) should have length 2
-    execution.plan should not include notesAddress
-    descriptorOf(plan, "notes").toString should not include "X-Amz-Signature"
+    // The plan holds the place once: in what the scan reads, and not in the scan's descriptor.
+    execution.plan.split(notesPlace, -1) should have length 2
+    descriptorOf(plan, "notes").toString should not include notesPlace
+    // The creator's unit was given the file, by that place, with the creator's own token.
+    files.attaches shouldBe Seq(askedToGive(unitCuid, Seq(notesPlace)))
   }
 
-  it should "refuse a file its creator may not read as the scan's error, and make no link to it" in {
+  it should "refuse a file its creator may not read as the scan's error, and have no unit given it" in {
     // The reader may read the workflow and run it on a unit of their own, but not the dataset
     // its scan names, which is the creator's and private.
-    val linked = mutable.ListBuffer.empty[String]
-    val creator = creatorLinkingWith { address =>
-      linked += address
-      signedLink
-    }
+    val files = new RecordingFileService()
+    val creator = creatorLocatingWith(files = files)
     def createdByReader(): Response =
       post(request(plan = notesPlan(), cuid = readerCuid), uid = readerUid, creator = creator)
 
@@ -1038,10 +1043,11 @@ class ExecutionResourceSpec
     error.`type` shouldBe COMPILATION_ERROR
     error.message should startWith("org.apache.commons.vfs2.FileNotFoundException")
     error.message should include(notesPath)
-    linked shouldBe empty
+    files.attaches shouldBe empty
     row(failure.eid).getOutcome shouldBe 4
 
-    // Once the dataset is shared with the reader, the same request makes a plan with its link.
+    // Once the dataset is shared with the reader, the same request makes a plan that names the
+    // file, and the reader's unit is given it, with the reader's own token.
     ResourceFixtures.share(
       getDSLContext,
       Integer.valueOf(notesDid),
@@ -1051,8 +1057,8 @@ class ExecutionResourceSpec
     try {
       val plan = planOf(created(createdByReader()))
 
-      linked.toList shouldBe List(notesAddress)
-      inputsOf(plan, "notes") shouldBe readThroughSignedLink
+      inputsOf(plan, "notes") shouldBe readAtItsPlace
+      files.attaches shouldBe Seq(askedToGive(readerCuid, Seq(notesPlace), uid = readerUid))
     } finally {
       getDSLContext
         .deleteFrom(RESOURCE_ACCESS)
@@ -1206,29 +1212,36 @@ class ExecutionResourceSpec
     row(newestEid.toLong).getOutcome shouldBe 4
   }
 
-  it should "list each File Lister's dataset version and link the files listed, in the plan it hands over and nowhere else" in {
+  it should "list each File Lister's dataset version and name the files listed by their places, in what is read and nowhere else, and have the unit given them" in {
     val files = FixtureInputs.datasetFiles.map {
       case (file, _) => s"${FixtureInputs.datasetVersionPath}/$file"
     }
+    val places = FixtureInputs.datasetFiles.map {
+      case (_, localPath) => FixtureInputs.placeOf(Paths.get(localPath))
+    }
+    val givenBefore = givenFiles.attaches.size
 
     val execution =
       created(post(request(plan = listedPlan(FixtureInputs.datasetVersionPath))))
     val plan = planOf(execution)
 
-    // The File Lister is given the version's listing to output, and the File Scan From Input a
-    // link to each file listed, to the fixture's server.
+    // The File Lister is given the version's listing to output, and the File Scan From Input
+    // each file listed, at its place.
     inputsOf(plan, "lister") shouldBe OperatorInputs(listing = Some(FileListing(files)))
     val read = inputsOf(plan, "scan")
-    read.files.map(_.name) shouldBe files
-    read.files.foreach(_.url should startWith("http://127.0.0.1:"))
+    read.files.map(file => file.name -> file.place) shouldBe files.zip(places)
     read.listing shouldBe None
     // Neither is in a descriptor: the File Lister's names the dataset version by its path, and
-    // neither what it lists nor a link.
+    // neither what it lists nor a place.
     val listerDescriptor = descriptorOf(plan, "lister").toString
     listerDescriptor should include(FixtureInputs.datasetVersionPath)
-    listerDescriptor should not include "http://127.0.0.1:"
     files.foreach(file => listerDescriptor should not include file)
-    descriptorOf(plan, "scan").toString should not include "http://127.0.0.1:"
+    places.foreach { place =>
+      listerDescriptor should not include place
+      descriptorOf(plan, "scan").toString should not include place
+    }
+    // The unit was given every file listed, in one request.
+    givenFiles.attaches.drop(givenBefore) shouldBe Seq(askedToGive(unitCuid, places.sorted))
   }
 
   it should "refuse a dataset version its creator may not read as the File Lister's error, and list nothing of it" in {
@@ -1251,9 +1264,9 @@ class ExecutionResourceSpec
       s"$notesVersionPath was not found: it does not exist, or you do not have access to it."
     row(failure.eid).getOutcome shouldBe 4
 
-    // Once the dataset is shared with the reader, the version is the reader's to list, and the
-    // storage is asked for its files. No LakeFS holds this dataset, so that request fails:
-    // as the server's failure, not as an error of the File Lister's.
+    // Once the dataset is shared with the reader, the version is the reader's to list, and its
+    // files are looked for in the file space. No file space holds this dataset here, so that
+    // fails: as the server's failure, not as an error of the File Lister's.
     ResourceFixtures.share(
       getDSLContext,
       Integer.valueOf(notesDid),
@@ -1297,42 +1310,41 @@ class ExecutionResourceSpec
   private val archiveVersionPath = s"/dataset/$creatorEmail/sensor-archive-2026/v12"
 
   /**
-    * A creator whose File Listers list `files` files of a dataset version, and whose links to
-    * them are `linkLength` characters long. The object store signs links of 400 to 600.
+    * A creator whose File Listers list `files` files of a dataset version, each `depth`
+    * folders deep, a folder taking 200 characters of the file's path, and whose unit is given
+    * files by `service`.
     */
-  private def creatorListing(files: Int, linkLength: Int): FixtureCreator = {
-    val expiresAtMs = System.currentTimeMillis() + 3600L * 1000
+  private def creatorListing(
+      files: Int,
+      depth: Int = 0,
+      service: FileServiceClient = givenFiles
+  ): FixtureCreator = {
+    val folders = Seq.fill(depth)("a" * 199 + "/").mkString
     new FixtureCreator(
       bindings = _ =>
         TestUtils.fixtureBindings.copy(
           lister = (versionPath, atMost) =>
             (1 to files).take(atMost).map { i =>
-              ListedFile(
-                f"$versionPath/site-042/2026/11/readings-$i%06d.parquet",
-                f"s3://texera-dataset/dataset-9631/data/gq0e7ts6d4ks72q1bql0/cq0e7ts6d4ks$i%06d"
-              )
+              val file = f"site-042/2026/11/${folders}readings-$i%06d.parquet"
+              ListedFile(s"$versionPath/$file", s"datasets/9631/12/$file")
             },
-          locator = (file => fail(s"asked where the file $file is kept")): InputFileLocator
+          locator = (file => fail(s"asked where the file $file is")): InputFileLocator
         ),
-      linker = address =>
-        InputLink(
-          (s"http://texera-rustfs:9000/${address.stripPrefix("s3://")}" +
-            "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=").padTo(linkLength, 'a'),
-          expiresAtMs
-        )
+      files = service
     )
   }
 
-  it should "hand over a plan of as many files as an operator may list, linked as the object store signs links, which a computing unit reads and starts from" in {
+  it should "hand over a plan of as many files as an operator may list, which a computing unit reads and starts from, and have the unit given them all" in {
     val files = ApplicationConfig.maxListedFiles
+    val service = new RecordingFileService()
     val execution = created(
       post(
         request(plan = listedPlan(archiveVersionPath)),
-        creator = creatorListing(files, linkLength = 600)
+        creator = creatorListing(files, service = service)
       )
     )
 
-    // About 9 MiB for the 10,000 files an operator may list by default.
+    // About 2 MiB for the 10,000 files an operator may list by default.
     execution.plan.getBytes(StandardCharsets.UTF_8).length should be <=
       PhysicalPlanCodec.MaxPlanBytes
     // What a unit checks before it starts the execution passes, on the plan whole.
@@ -1345,14 +1357,16 @@ class ExecutionResourceSpec
       .fold(why => fail(s"the start was refused: $why"), _.executionPlan)
     val read = inputsOf(plan, "scan")
     read.files should have size files
-    read.files.map(_.url.length).toSet shouldBe Set(600)
+    // The unit was given every one of them, in one request.
+    service.attaches.map(asked => (asked.cuid, asked.places.size)) shouldBe Seq((unitCuid, files))
+    service.attaches.head.places shouldBe read.files.map(_.place).sorted
     // A worker builds the scan's executor from the descriptor and the inputs it is handed.
     val OpExecWithClassName(className, descriptor) =
       plan.plan.getPhysicalOpsOfLogicalOp(OperatorIdentity("scan")).head.opExecInitInfo: @unchecked
     noException should be thrownBy ExecFactory.newExecFromJavaClassName(
       className,
       descriptor,
-      inputs = new ExecutorInputs(read, Seq("http://texera-rustfs:9000"))
+      inputs = FixtureInputs.executorInputs(read)
     )
   }
 
@@ -1566,15 +1580,23 @@ class ExecutionResourceSpec
   // --- the plan cannot be made ---
 
   it should "answer 400 with how large the plan is and may be, and record the execution FAILED, when its plan is larger than a computing unit takes" in {
-    // A thousand files, whose links alone fill what a plan may hold.
+    // A thousand files, each so deep in folders that their places alone fill what a plan may
+    // hold.
     val before = executionCount
     val since = System.currentTimeMillis()
     val handedBefore = handedOver.starts.size
+    val service = new RecordingFileService()
 
     val failure = intercept[BadRequestException] {
       post(
         request(plan = listedPlan(archiveVersionPath)),
-        creator = creatorListing(1000, linkLength = PhysicalPlanCodec.MaxPlanBytes / 1000)
+        // A file's path is in the plan three times: in what the lister is given to list, in
+        // the name a scan knows the file by, and in its place.
+        creator = creatorListing(
+          1000,
+          depth = PhysicalPlanCodec.MaxPlanBytes / 1000 / 3 / 200 + 1,
+          service = service
+        )
       )
     }
 
@@ -1583,10 +1605,11 @@ class ExecutionResourceSpec
     val eid = newestEid
     failure.getMessage should fullyMatch regex
       s"Execution $eid could not be created\\. Its plan is 1[67]\\.[0-9] MiB, and a plan may be " +
-        "at most 16 MiB\\. A plan holds a link to each file its operators read, so a workflow " +
-        "that lists fewer files makes a smaller plan\\."
+        "at most 16 MiB\\. A plan names each file its operators read, so a workflow that lists " +
+        "fewer files makes a smaller plan\\."
     closedAtCreate(eid.toLong, "its plan is too large", since)
-    // No unit is handed its plan, so no result of it is recorded.
+    // No unit is given a file of it, or handed its plan, so no result of it is recorded.
+    service.attaches shouldBe empty
     handedOver.starts should have size handedBefore
     resultRowsOf(eid.toLong) shouldBe empty
   }
@@ -1616,6 +1639,176 @@ class ExecutionResourceSpec
     // A create that fails expires nothing.
     hasTable(console) shouldBe true
     row(961921).getResultsExpiredAt shouldBe null
+  }
+
+  // --- the unit is given the plan's files ---
+
+  it should "have the unit given the plan's files before it makes the execution's namespace and hands the unit the plan" in {
+    val units = new RecordingComputingUnits()
+    @volatile var handedByThen = -1
+    @volatile var namespaceByThen: Option[Boolean] = None
+    @volatile var rowsByThen: Seq[(String, String, String)] = Nil
+    val files = new RecordingFileService({
+      val eid = newestEid.toLong
+      handedByThen = units.starts.size
+      namespaceByThen = Some(hasNamespace(eid))
+      rowsByThen = resultRowsOf(eid)
+    })
+
+    val answer = post(request(), creator = new FixtureCreator(files = files, units = units))
+
+    answer.getStatus shouldBe 201
+    val eid = answer.getEntity.asInstanceOf[CreateExecutionResponse].eid
+    // Asked once, of the plan as it is handed over: after its results were recorded, and
+    // before anything is made in the lake for a unit that may not get its files.
+    files.attaches.map(_.cuid) shouldBe Seq(unitCuid)
+    handedByThen shouldBe 0
+    namespaceByThen shouldBe Some(false)
+    rowsByThen shouldBe resultRowsOf(eid)
+    rowsByThen should not be empty
+    // Then the unit is handed the plan, which names the files it was given.
+    val handed = units.planOf(eid).getOrElse(fail("no plan was handed over"))
+    files.attaches.head.places shouldBe
+      PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(handed)).plan.inputPlaces
+    hasNamespace(eid) shouldBe true
+  }
+
+  it should "ask the file service for nothing when the plan reads no file" in {
+    val names = named(new TextInputSourceOpDesc(), "names")
+    names.textInput = "ada\ngrace"
+    val files =
+      new RecordingFileService(fail("asked to give a unit the files of a plan that reads none"))
+
+    val execution = created(
+      post(
+        request(plan = LogicalPlanPojo(List(names), List.empty, List.empty, List.empty)),
+        creator = new FixtureCreator(files = files)
+      )
+    )
+
+    planOf(execution).plan.inputPlaces shouldBe empty
+    files.attaches shouldBe empty
+  }
+
+  /**
+    * The create of an execution of the search plan whose unit the file service does not give
+    * the plan's files, for `why`: the failure it is answered, and the execution, which no unit
+    * was handed the plan of.
+    */
+  private def notGivenFiles(why: RuntimeException): (WebApplicationException, Long) = {
+    val units = new RecordingComputingUnits()
+    val files = new RecordingFileService(throw why)
+    val before = executionCount
+
+    val failure = intercept[WebApplicationException] {
+      post(request(), creator = new FixtureCreator(files = files, units = units))
+    }
+
+    executionCount shouldBe before + 1
+    val eid = newestEid.toLong
+    // Asked once. No unit has the plan, so none will ever start it: the rows of its result
+    // tables are gone, and nothing was made for it in the lake.
+    files.attaches.map(_.cuid) shouldBe Seq(unitCuid)
+    units.starts shouldBe empty
+    resultRowsOf(eid) shouldBe empty
+    hasNamespace(eid) shouldBe false
+    (failure, eid)
+  }
+
+  it should "answer as the file service refuses, and record the execution FAILED with its reason, when its unit is not given the plan's files" in {
+    Seq(
+      403 -> "Version 3 of dataset 7 is not there, or you may not read it.",
+      404 -> s"A file to attach to computing unit $unitCuid is not there: raw/visits.csv.",
+      409 -> (s"Computing unit $unitCuid has no folder in the file space, so it can be given " +
+        "no file. Make a new computing unit."),
+      503 -> (s"Computing unit $unitCuid is busy: what it may no longer read is being taken " +
+        "from it. Try again in a moment.")
+    ).foreach {
+      case (status, why) =>
+        withClue(s"$status: ") {
+          val since = System.currentTimeMillis()
+
+          val (failure, eid) = notGivenFiles(new AttachRefused(status, why))
+
+          failure.getResponse.getStatus shouldBe status
+          failure.getMessage shouldBe
+            s"Execution $eid could not be created: its computing unit was not given the files " +
+              s"it reads. $why"
+          closedAtCreate(eid, s"its computing unit was not given its files: $why", since)
+        }
+    }
+  }
+
+  it should "answer 500, and record the execution FAILED, when the file service refuses in a way the user can do nothing about" in {
+    Seq(
+      // A place the Dashboard itself sent, a token the Dashboard itself took, the service's own
+      // failure, and an answer of something that is no file service.
+      400 -> "'../../etc/passwd' is not the place of a file of a dataset or of a model.",
+      401 -> "Credentials are required to access this resource.",
+      500 -> "There was an error processing your request. It has been logged (ID 4f1b).",
+      302 -> "The file service answered 302."
+    ).foreach {
+      case (status, why) =>
+        withClue(s"$status: ") {
+          val since = System.currentTimeMillis()
+          val refused = new AttachRefused(status, why)
+
+          val (failure, eid) = notGivenFiles(refused)
+
+          failure.getResponse.getStatus shouldBe 500
+          failure.getCause shouldBe refused
+          // The service's words are logged, and are not the user's to read.
+          failure.getMessage shouldBe
+            s"Execution $eid could not be created: its computing unit could not be given the " +
+              "files it reads."
+          closedAtCreate(eid, "its computing unit could not be given its files", since)
+        }
+    }
+  }
+
+  it should "answer 503, and record the execution FAILED, when the file service cannot be reached" in {
+    val since = System.currentTimeMillis()
+
+    val (failure, eid) = notGivenFiles(
+      new AttachUnanswered(
+        timedOut = false,
+        "The file service at http://file-service:9092 could not be reached.",
+        new java.net.ConnectException("Connection refused")
+      )
+    )
+
+    failure.getResponse.getStatus shouldBe 503
+    failure.getMessage shouldBe
+      s"Execution $eid could not be created: the file service could not be reached. Try again " +
+        "in a moment."
+    closedAtCreate(eid, "its computing unit could not be given its files", since)
+  }
+
+  it should "answer 504, and record the execution FAILED, when the file service does not say in time that the unit has the files" in {
+    val since = System.currentTimeMillis()
+
+    val (failure, eid) = notGivenFiles(
+      new AttachUnanswered(
+        timedOut = true,
+        "The file service did not answer within 45 seconds.",
+        new java.net.http.HttpTimeoutException("request timed out")
+      )
+    )
+
+    failure.getResponse.getStatus shouldBe 504
+    failure.getMessage shouldBe
+      s"Execution $eid could not be created: giving its computing unit the files it reads " +
+        "took longer than 45 seconds."
+    // Unlike a unit that does not say whether it started the execution, no unit has the plan:
+    // the row is closed, and a file the unit is given all the same is one it may read.
+    closedAtCreate(eid, "its computing unit could not be given its files", since)
+  }
+
+  it should "give the file service the time it takes to say that a unit is busy, and more" in {
+    // The file service waits 30 seconds for a unit whose files are being taken back before it
+    // answers that the unit is busy: a create that gave up sooner would never hear it.
+    ExecutionCreator.AttachDeadline should be > 30.seconds
+    ExecutionCreator.AttachRefusals shouldBe Set(403, 404, 409, 503)
   }
 
   // --- the plan is handed to the unit ---
@@ -1812,12 +2005,12 @@ class ExecutionResourceSpec
   private def creatorAsking(
       endpoint: URI,
       deadline: FiniteDuration = ExecutionCreator.CompileDeadline,
-      linker: InputLinker = FixtureInputs.linker
+      files: FileServiceClient = givenFiles
   ): FixtureCreator =
     new FixtureCreator(
       compiling = Some(new WorkflowCompilingServiceClient(endpoint, connectTimeout = 2.seconds)),
       compileDeadline = deadline,
-      linker = linker
+      files = files
     )
 
   /**
@@ -1843,18 +2036,10 @@ class ExecutionResourceSpec
       failure.getMessage
     }
 
-  it should "ask the compiling service for the plan with the caller's own token, and sign a link to each file it names" in {
-    val signed = mutable.ListBuffer.empty[String]
-    val expiresAtMs = System.currentTimeMillis() + 2 * 3600L * 1000
-    val linker: InputLinker = address => {
-      signed += address
-      InputLink(
-        "http://texera-rustfs:9000/texera-dataset/sales?X-Amz-Signature=5ecr3t",
-        expiresAtMs
-      )
-    }
+  it should "ask the compiling service for the plan with the caller's own token, and the file service for each file the plan names with the same" in {
+    val files = new RecordingFileService()
     Using.resource(StubCompilingServer.compiling()) { server =>
-      val creator = creatorAsking(server.endpoint, linker = linker)
+      val creator = creatorAsking(server.endpoint, files = files)
       val sent = request()
 
       val execution = created(post(sent, creator = creator))
@@ -1874,20 +2059,13 @@ class ExecutionResourceSpec
       // The workflow as the request sent it: the Dashboard reads nothing in it.
       body.get("logicalPlan") shouldBe sent.logicalPlan
 
-      // The link is signed for where the plan says the scan's file is kept, and takes the
-      // address's place in the plan handed over, with the expiry the linker gave it.
+      // The plan handed over names the scan's file by the place the compiling service
+      // answered, as it is, and the file service was asked to give the unit the file there.
       val scanned = TestOperators.localFileUri(TestOperators.CountrySalesSmallCsvPath)
-      signed.toList shouldBe List(scanned.toString)
+      val place = FixtureInputs.locator.locate(scanned)
       val plan = planOf(execution)
-      inputsOf(plan, "scan").files shouldBe Seq(
-        InputFile(
-          scanned.toASCIIString,
-          "http://texera-rustfs:9000/texera-dataset/sales?X-Amz-Signature=5ecr3t",
-          expiresAtMs
-        )
-      )
-      execution.plan.split("X-Amz-Signature=5ecr3t", -1) should have length 2
-      execution.plan should not include "physicalAddress"
+      inputsOf(plan, "scan").files shouldBe Seq(InputFile(scanned.toASCIIString, place))
+      files.attaches shouldBe Seq(askedToGive(unitCuid, Seq(place)))
       // What a unit checks before it starts the execution passes.
       WorkflowService
         .checkStart(
@@ -2057,42 +2235,35 @@ class ExecutionResourceSpec
     } shouldBe s"Execution $newestEid could not be created: its plan could not be made."
   }
 
-  it should "answer 500, not the scan's error, when a file cannot be resolved, located or linked for a reason not the workflow's" in {
-    // The database or the storage not answering says nothing about the file a scan names: it is
-    // the server's failure, and not an error of the workflow for its user to fix.
+  it should "answer 500, not the scan's error, when a file cannot be resolved or located for a reason not the workflow's" in {
+    // The database or the file space not answering says nothing about the file a scan names:
+    // it is the server's failure, and not an error of the workflow for its user to fix. Both
+    // are in the compiling service, of whose failure the Dashboard has only the status.
     val databaseDown = new DataAccessException("the database does not answer")
-    val storageDown = new java.io.IOException("the storage does not answer")
-    val keysGone = new IllegalStateException("the object store's keys are gone")
-    Seq[(FixtureCreator, Option[Exception])](
-      // In the compiling service, of whose failure the Dashboard has only the status.
+    val spaceGone = new IllegalStateException("datasets/1/1 is not in the file space")
+    Seq(
       new FixtureCreator(
         bindings = _ => TestUtils.fixtureBindings.copy(files = _ => throw databaseDown)
-      ) -> None,
+      ),
       new FixtureCreator(
         bindings = _ =>
           TestUtils.fixtureBindings
-            .copy(locator = (_ => throw storageDown): InputFileLocator)
-      ) -> None,
-      // In the Dashboard itself, as it signs the plan's links.
-      new FixtureCreator(linker = _ => throw keysGone) -> Some(keysGone)
-    ).foreach {
-      case (creator, cause) =>
-        val before = executionCount
+            .copy(locator = (_ => throw spaceGone): InputFileLocator)
+      )
+    ).foreach { creator =>
+      val before = executionCount
 
-        val failure = intercept[InternalServerErrorException] {
-          post(request(), creator = creator)
-        }
+      val failure = intercept[InternalServerErrorException] {
+        post(request(), creator = creator)
+      }
 
-        failure.getResponse.getStatus shouldBe 500
-        cause match {
-          case Some(own) => failure.getCause shouldBe own
-          case None      => failure.getCause shouldBe a[CompileRefused]
-        }
-        executionCount shouldBe before + 1
-        val eid = newestEid
-        failure.getMessage shouldBe
-          s"Execution $eid could not be created: its plan could not be made."
-        row(eid.toLong).getOutcome shouldBe 4
+      failure.getResponse.getStatus shouldBe 500
+      failure.getCause shouldBe a[CompileRefused]
+      executionCount shouldBe before + 1
+      val eid = newestEid
+      failure.getMessage shouldBe
+        s"Execution $eid could not be created: its plan could not be made."
+      row(eid.toLong).getOutcome shouldBe 4
     }
   }
 

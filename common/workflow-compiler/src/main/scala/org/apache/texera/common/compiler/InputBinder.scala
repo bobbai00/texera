@@ -45,12 +45,13 @@ import scala.collection.mutable.ArrayBuffer
   *    while the plan runs, when nothing resolves a name any more. So it reads only what the
   *    File Listers upstream of it list, through any path of operators, and one with no File
   *    Lister upstream is an error, whatever the compile is for. For a run, it reads the files
-  *    listed upstream of it, at the addresses the listings give.
+  *    listed upstream of it, at the places the listings give.
   *
-  * A file of a run is given the address of the object that holds it, and no link: links are
-  * signed later, from the addresses, by a service that holds the object store's keys. What an
-  * operator reads comes from here alone: the only addresses in a plan are of files this found
-  * for the plan's user.
+  * A file of a run is given its place in the file space (design/file-space.md): the folder of
+  * the version it is of, and its path there. A plan holds no link to a file and no secret; the
+  * computing unit that runs it is given the files at those places before it is handed the
+  * plan. What an operator reads comes from here alone: the only places in a plan are of files
+  * this found for the plan's user.
   *
   * An operator's own error is appended to `errors`, and the operator is given no file and no
   * listing: a file or dataset version that is not named, does not exist or may not be read by
@@ -122,7 +123,7 @@ private[compiler] class InputBinder(
           val file = purpose.files.resolve(name)
           scan.setResolvedFileName(file)
           forRun.map { run =>
-            InputFile(scan.fileName.get, physicalAddress = run.locator.locate(file))
+            InputFile(scan.fileName.get, place = run.locator.locate(file))
           }
         } catch {
           case notFound: FileNotFoundException =>
@@ -133,7 +134,7 @@ private[compiler] class InputBinder(
 
   /**
     * The files `fileScan` reads, for a run: those the File Listers upstream of it list, each
-    * where its listing says it is kept. A file two of them list is one file.
+    * at the place its listing gives. A file two of them list is one file.
     */
   private def readBy(
       fileScan: FileScanOpDesc,
@@ -160,7 +161,7 @@ private[compiler] class InputBinder(
       // Listed only for a run, so only then is there a file to read.
       OperatorInputs(files =
         listed
-          .map(file => InputFile(file.logicalPath, physicalAddress = file.physicalAddress))
+          .map(file => InputFile(file.logicalPath, place = file.place))
           .sortBy(_.name)
       )
     }

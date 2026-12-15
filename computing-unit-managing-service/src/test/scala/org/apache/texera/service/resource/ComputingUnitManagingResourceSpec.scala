@@ -665,13 +665,15 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
   private val stateCleanup = "WEB_SERVER_WORKFLOW_STATE_CLEANUP_IN_SECONDS"
 
   // Mirrors the private production list too: the payload size, how long a unit keeps a
-  // workflow's state, where a unit may read input files from, how long a run waits for a
-  // build of an environment, how long its calls to the Iceberg REST catalog wait, and how
-  // often it commits an execution's record.
+  // workflow's state, where a unit has its folder of the file space and how long an operator
+  // waits for a file to show there, how long a run waits for a build of an environment, how
+  // long its calls to the Iceberg REST catalog wait, and how often it commits an execution's
+  // record.
   private val optionalEnvNames = Seq(
     payloadSize,
     stateCleanup,
-    EnvironmentalVariable.ENV_INPUT_LINKS_ALLOWED_ENDPOINTS,
+    EnvironmentalVariable.ENV_FILE_SPACE_UNITS_MOUNTS,
+    EnvironmentalVariable.ENV_FILE_SPACE_UNITS_WAIT_SECONDS,
     EnvironmentalVariable.ENV_ENVIRONMENTS_UNIT_WAIT_MINUTES,
     EnvironmentalVariable.ENV_ICEBERG_CATALOG_REST_CONNECTION_TIMEOUT_MS,
     EnvironmentalVariable.ENV_ICEBERG_CATALOG_REST_SOCKET_TIMEOUT_MS,
@@ -736,8 +738,8 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
   it should "forward no setting that nothing on a unit reads: where results are uploaded, and LakeFS" in {
     val env = ComputingUnitManagingResource.computingUnitEnvironment(deployed)
 
-    // Results are exported by the Dashboard service, and a run reads its files through the
-    // links its plan holds.
+    // Results are exported by the Dashboard service, and a run reads its files in the unit's
+    // folder of the file space.
     env.keySet should contain noneOf (
       EnvironmentalVariable.ENV_FILE_SERVICE_UPLOAD_ONE_FILE_TO_DATASET_ENDPOINT,
       EnvironmentalVariable.ENV_LAKEFS_ENDPOINT
@@ -834,12 +836,11 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
     ComputingUnitManagingResource.optionalComputingUnitEnv(set.get) shouldBe set
   }
 
-  // A deployment whose Dashboard signs input links for another address of the object store names
-  // that address to the units, or they refuse every link: nothing else needs setting with it.
+  // A deployment that has units see their folders of the file space elsewhere says so to this
+  // service, which mounts them there, and so to the units, or they look for their files where
+  // none is: nothing else needs setting with it.
   it should "forward the one override a deployment sets, and no other" in {
-    val set = Map(
-      EnvironmentalVariable.ENV_INPUT_LINKS_ALLOWED_ENDPOINTS -> "http://store.example:9000"
-    )
+    val set = Map(EnvironmentalVariable.ENV_FILE_SPACE_UNITS_MOUNTS -> "/mnt/texera/mounts")
     ComputingUnitManagingResource.optionalComputingUnitEnv(set.get) shouldBe set
   }
 

@@ -289,7 +289,7 @@ object ArrowFlightActorBench {
             isSource = false,
             loopStartPortUris = Map.empty,
             inputs = OperatorInputs.defaultInstance,
-            inputLinkEndpoints = Seq.empty
+            inputFolder = ""
           ),
           ctx,
           0L

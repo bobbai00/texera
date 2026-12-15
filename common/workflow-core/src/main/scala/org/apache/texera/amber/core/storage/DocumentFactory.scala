@@ -29,12 +29,14 @@ import org.apache.texera.amber.core.storage.result.iceberg.IcebergDocument
 import org.apache.texera.amber.core.tuple.{Schema, Tuple}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.util.IcebergUtil
+import org.apache.texera.common.config.FileSpaceConfig
 import org.apache.iceberg.catalog.{Catalog, Namespace, TableIdentifier}
 import org.apache.iceberg.data.Record
 import org.apache.iceberg.exceptions.NoSuchNamespaceException
 import org.apache.iceberg.{Table, Schema => IcebergSchema}
 
 import java.net.URI
+import java.nio.file.{Path, Paths}
 import scala.jdk.CollectionConverters._
 import scala.util.Try
 
@@ -52,15 +54,29 @@ object DocumentFactory {
   private def sanitizeURIPath(uri: URI): String =
     uri.getPath.stripPrefix("/").replaceFirst("^wh/[^/]+/", "").replace("/", "_")
 
+  /** The root of the file space, where this service has it mounted (`file-space.root`). */
+  lazy val fileSpaceRoot: Path = Paths.get(FileSpaceConfig.root)
+
   /**
-    * Open a document specified by the uri for read purposes only.
-    * @param fileUri the uri of the document
+    * Open a document specified by the uri for read purposes only. A file of a dataset or of a
+    * model is the file itself in the file space (design/file-space.md), where a plan is made:
+    * a scan's file is read like this to infer its schema. The scan's executor reads the file in
+    * its computing unit's folder instead
+    * ([[org.apache.texera.amber.core.executor.ExecutorInputs]]).
+    *
+    * @param fileUri   the uri of the document
+    * @param fileSpace the file space's root, as this service has it mounted
     * @return ReadonlyVirtualDocument
+    * @throws IllegalArgumentException if a dataset's or a model's URI names no file of a version
     */
-  def openReadonlyDocument(fileUri: URI): ReadonlyVirtualDocument[_] = {
+  def openReadonlyDocument(
+      fileUri: URI,
+      fileSpace: Path = fileSpaceRoot
+  ): ReadonlyVirtualDocument[_] = {
     fileUri.getScheme match {
-      case DATASET_FILE_URI_SCHEME | MODEL_FILE_URI_SCHEME => new LakeFSFileDocument(fileUri)
-      case "file"                                          => new ReadonlyLocalFileDocument(fileUri)
+      case DATASET_FILE_URI_SCHEME | MODEL_FILE_URI_SCHEME =>
+        new ReadonlyLocalFileDocument(VersionedFile.of(fileUri).in(fileSpace).toUri)
+      case "file" => new ReadonlyLocalFileDocument(fileUri)
       case unsupportedScheme =>
         throw new UnsupportedOperationException(
           s"Unsupported URI scheme: $unsupportedScheme for creating the ReadonlyDocument"
@@ -360,8 +376,6 @@ object DocumentFactory {
     */
   def openDocument(uri: URI): (VirtualDocument[_], Option[Schema]) = {
     uri.getScheme match {
-      case DATASET_FILE_URI_SCHEME | MODEL_FILE_URI_SCHEME =>
-        (new LakeFSFileDocument(uri), None)
       case VFS_FILE_URI_SCHEME =>
         val location = resolveIcebergLocation(uri)
 

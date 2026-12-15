@@ -95,6 +95,5 @@ class CSVOldScanSourceOpExec private[csvOld] (
     if (reader != null) {
       reader.close()
     }
-    input.close()
   }
 }

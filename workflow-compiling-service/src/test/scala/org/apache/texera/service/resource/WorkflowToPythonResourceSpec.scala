@@ -286,6 +286,7 @@ class WorkflowToPythonResourceSpec
     val privateCsvFilePath = "/dataset/owner@test.com/private_dataset/v1/table.csv"
     val code = exportedCodeOf(postExport(csvScanPlan(privateCsvFilePath), as = otherUser))
     assert(code.contains("import pandas as pd"), s"unexpected script: $code")
+    assert(!code.contains(privateDatasetUriPrefix), s"unexpected script: $code")
     assert(!code.contains(privateDatasetRepositoryName), s"unexpected script: $code")
     assert(!code.contains(privateDatasetVersionHash), s"unexpected script: $code")
   }

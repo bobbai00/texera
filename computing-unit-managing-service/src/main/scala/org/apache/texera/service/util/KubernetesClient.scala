@@ -358,7 +358,7 @@ class KubernetesClient(
   private def unitMounts(cuid: Int): Seq[UnitMount] =
     Seq(
       UnitMount(FileSpace.Environments, EnvironmentsConfig.root),
-      UnitMount(s"${FileSpace.Mounts}/$cuid", s"${FileSpaceConfig.unitsMounts}/$cuid")
+      UnitMount(s"${FileSpace.Mounts}/$cuid", FileSpaceConfig.unitFolder(cuid))
     )
 
   private def plainEnv(name: String, value: String): EnvVar =

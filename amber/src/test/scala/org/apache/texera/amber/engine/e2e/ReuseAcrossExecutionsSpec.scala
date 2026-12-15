@@ -51,7 +51,7 @@ import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAg
 import org.apache.texera.amber.engine.architecture.scheduling.ResultReuse
 import org.apache.texera.amber.engine.common.client.AmberClient
 import org.apache.texera.amber.engine.common.executionruntimestate.OperatorMetrics
-import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
+import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
 import org.apache.texera.common.compiler.PlanToRun
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.web.service.WorkflowExecutionService
@@ -169,10 +169,10 @@ class ReuseAcrossExecutionsSpec
     val context = new WorkflowContext(workflowId, ExecutionIdentity(eid))
 
     // The Dashboard service's side: the plan, its keys, and the saved results it reads.
-    val unlinked = PhysicalPlanCodec.decodeUnlinked(
+    val compiled = PhysicalPlanCodec.decode(
       PhysicalPlanCodec.fromJson(PlanToRun.make(context, TestUtils.fixtureBindings, logicalPlan))
     )
-    val keys = CacheKeyUtil.computeCacheKeys(unlinked.plan).map {
+    val keys = CacheKeyUtil.computeCacheKeys(compiled.plan).map {
       case (port, key) => port -> key.hash
     }
     val found = keys.flatMap {
@@ -181,17 +181,15 @@ class ReuseAcrossExecutionsSpec
           .find(before => before.saved.contains(port) && before.keys.get(port).contains(key))
           .map(before => port -> before.saved(port))
     }
-    val reuse = ResultReuse.of(unlinked.context, unlinked.plan, found)
-    unlinked.context.matchedResults = reuse.read
+    val reuse = ResultReuse.of(compiled.context, compiled.plan, found)
+    compiled.context.matchedResults = reuse.read
     val text = PhysicalPlanCodec.toJson(
-      PhysicalPlanCodec.encode(
-        ExecutionPlan(unlinked.context, unlinked.plan.linkedBy(FixtureInputs.linker))
-      )
+      PhysicalPlanCodec.encode(ExecutionPlan(compiled.context, compiled.plan))
     )
 
     // The computing unit's side: it checks the plan's text, and executes what it reads.
     val plan = ExecutionStart
-      .check(text, uid = 1, System.currentTimeMillis(), warehousesEnabled = false, None)
+      .check(text, uid = 1, warehousesEnabled = false, None)
       .fold(refusal => fail(s"the unit refuses the plan of execution $eid: $refusal"), identity)
     val workflow = Workflow(
       plan.context,
@@ -208,7 +206,7 @@ class ReuseAcrossExecutionsSpec
       system,
       workflow.context,
       workflow.physicalPlan,
-      TestUtils.readingFixtureLinks(),
+      TestUtils.readingFixtureFiles(),
       failure => completion.updateIfEmpty(Throw(failure))
     )
     try {

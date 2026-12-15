@@ -21,8 +21,8 @@ package org.apache.texera.common.compiler
 
 import org.apache.texera.amber.core.storage.{
   FileResolver,
-  LakeFSDatasetVersionLister,
-  LakeFSInputFileLocator
+  FileSpaceDatasetVersionLister,
+  FileSpaceInputFileLocator
 }
 import org.apache.texera.amber.core.workflow.{
   ExecutionPlan,
@@ -37,18 +37,18 @@ import org.apache.texera.common.compiler.model.LogicalPlanPojo
   * [[PhysicalPlanCodec]] writes.
   *
   * The workflow compiling service makes the plan of each execution the Dashboard service
-  * creates, with the access of the user who creates it. The plan made here takes no secret: it
-  * says where each file its operators read is kept, and the Dashboard service, which holds the
-  * object store's keys, signs a link to each, adds what else the run needs and hands the plan to
-  * the computing unit that runs the execution: the engine never sees the plan the compile made.
+  * creates, with the access of the user who creates it. The plan made here holds no secret: it
+  * says where in the file space each file its operators read is. The Dashboard service has the
+  * file service attach those files to the computing unit that runs the execution, adds what
+  * else the run needs and hands the plan to the unit.
   */
 object PlanToRun {
 
   /**
     * What a plan made to run for user `uid` is bound to: the files, datasets and models that
-    * user may read, with where LakeFS keeps each file, the site's settings as they stand now,
-    * and the Python environments that user keeps. It reads the database and LakeFS, and needs
-    * none of the object store's keys.
+    * user may read, with each file's place in the file space, the site's settings as they
+    * stand now, and the Python environments that user keeps. It reads the database and the
+    * file space, and writes to neither.
     *
     * @param gpu whether the computing unit the plan runs on has a node with a GPU
     */
@@ -56,8 +56,8 @@ object PlanToRun {
     CompileFor.Run(
       files = FileResolver.forUser(uid),
       settings = CompileSettings.fromSiteSettings(),
-      locator = LakeFSInputFileLocator,
-      lister = LakeFSDatasetVersionLister.forUser(uid),
+      locator = FileSpaceInputFileLocator.forDeployment,
+      lister = FileSpaceDatasetVersionLister.forUser(uid),
       repositories = FileResolver.repositoryVersionResolverForUser(uid),
       environments = new CatalogEnvironmentResolver(uid, gpu)
     )
@@ -66,18 +66,18 @@ object PlanToRun {
     * Compiles `workflow` or, with a target, the target and the part of the workflow upstream of
     * it: only that part has to be a graph the compiler reads, and a part the run does not reach
     * is neither compiled nor checked. The run's ids stamp every operator. The compile finds the
-    * files the operators read and where each is kept, lists the dataset versions File Listers
-    * name, resolves the Python environments and pins the datasets and models the operators
-    * name, names where each output port is stored, and finds the output ports whose results are
-    * stored, which are saved with the settings in place of any the run's settings name. The
-    * run's context is left as it is.
+    * files the operators read and where in the file space each is, lists the dataset versions
+    * File Listers name, resolves the Python environments and pins the datasets and models the
+    * operators name, names where each output port is stored, and finds the output ports whose
+    * results are stored, which are saved with the settings in place of any the run's settings
+    * name. The run's context is left as it is.
     *
     * @param bindings what the plan is bound to, for the run's user ([[bindingsFor]])
     * @param target   the operator the run executes up to; None for the whole workflow
-    * @return the physical plan to run and its settings, as JSON text, before its files are
-    *         linked ([[PhysicalPlanCodec.decodeUnlinked]] reads it). It holds what each
-    *         operator's executor is given, so it holds the credentials an operator is set up
-    *         with (a SQL source's password, say): keep it out of logs.
+    * @return the physical plan to run and its settings, as JSON text
+    *         ([[PhysicalPlanCodec.decode]] reads it). It holds what each operator's executor
+    *         is given, so it holds the credentials an operator is set up with (a SQL source's
+    *         password, say): keep it out of logs.
     * @throws WorkflowRefused           if the run's settings, `target` or the workflow's graph
     *                                   allow no plan, with why
     * @throws WorkflowCompilationFailed if an operator has an error
@@ -119,7 +119,7 @@ object PlanToRun {
       )
     // A compile for a run throws an operator's error, so its result holds a plan.
     PhysicalPlanCodec.toJson(
-      PhysicalPlanCodec.encodeUnlinked(ExecutionPlan(savedUnder, result.physicalPlan.get))
+      PhysicalPlanCodec.encode(ExecutionPlan(savedUnder, result.physicalPlan.get))
     )
   }
 }

@@ -55,4 +55,13 @@ object FileSpaceConfig {
 
   /** Where a unit sees the folders of `mounts`: unit 42 reads its own under `<unitsMounts>/42`. */
   val unitsMounts: String = conf.getString("file-space.units.mounts")
+
+  /**
+    * Where unit `cuid` sees its own folder of `mounts`, on every one of its machines: what
+    * mounts the folder and what reads files in it go by this one path.
+    */
+  def unitFolder(cuid: Int): String = s"$unitsMounts/$cuid"
+
+  /** How long an operator waits, in seconds, for a file its unit was given to show there. */
+  val unitsWaitSeconds: Long = conf.getLong("file-space.units.wait-seconds")
 }

@@ -31,6 +31,7 @@ import org.apache.texera.amber.operator.source.dataset.FileListerSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.file.{FileScanOpDesc, FileScanSourceOpDesc}
 import org.apache.texera.common.compiler.CompileFor
 import org.apache.texera.dao.ResourceFixtures
+import org.apache.texera.web.service.execution.FixtureCompilingService
 
 import java.net.URI
 import java.nio.file.{Files, Paths}
@@ -56,12 +57,12 @@ class UnitStartReadsNoPostgresSpec
   override protected def wid: Int = 9781
 
   // A private dataset of the creator's, with one version, and a file of it as a scan names it
-  // and as the creator's resolver resolves it. No LakeFS holds the dataset: the file's bytes are
-  // a fixture file's, in the fixture server, which only the plan's link leads to.
+  // and as the creator's resolver resolves it. No file space holds the dataset: the file's
+  // bytes are a fixture file's, at the place in the fixture's folder that the plan names.
   private val notesDid = 9787
   private val notesVersionHash = "5f0c7a1be2d94c3fa6b87d10e4c9a2b35d6e7f80"
   private val notesPath = s"/dataset/$creatorEmail/unit-start-notes/v1/2026/notes.txt"
-  private val notesUri = new URI(s"dataset:///dataset-$notesDid/$notesVersionHash/2026/notes.txt")
+  private val notesUri = new URI(s"dataset:///$notesDid/1/2026/notes.txt")
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()
@@ -84,7 +85,7 @@ class UnitStartReadsNoPostgresSpec
   /**
     * The fixtures' bindings, and the dataset's file: resolved for the creator from the dataset's
     * rows, as the deployment resolves it, and kept where the fixture file that holds its bytes
-    * is, which is what the Dashboard links.
+    * is, which is the place the plan names.
     */
   override protected def bindings: CompileFor.Run = {
     val fixtures = TestUtils.fixtureBindings
@@ -135,10 +136,16 @@ class UnitStartReadsNoPostgresSpec
 
     assertRanWithoutPostgres(ran)
     assertLogged(ran)
-    // The file as LakeFS names it is all the unit knows of it, and no LakeFS holds it: the
-    // bytes came through the plan's link.
+    // The file's place in the file space is all the unit knows of it: the bytes came from
+    // the unit's folder, where the plan says the file is.
     ran.resultOf("notes").map(_.getFields.toList) should contain theSameElementsAs
       linesOf(TestOperators.TestTextFilePath).map(List(_))
+    // The Dashboard had the file service give the unit that file, for the creator, before it
+    // handed the unit the plan.
+    val asked = givenFiles.attaches.last
+    asked.cuid shouldBe unitCuid
+    asked.places shouldBe Seq(FixtureInputs.placeOf(Paths.get(TestOperators.TestTextFilePath)))
+    asked.authorization shouldBe FixtureCompilingService.authorizationOf(creatorUid)
   }
 
   it should "start a File Lister and a File Scan From Input without reading Postgres" in {

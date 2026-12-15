@@ -49,7 +49,7 @@ class PauseSpec extends RetryingE2ESpec("PauseSpec", specId = 2) {
         system,
         workflow.context,
         workflow.physicalPlan,
-        TestUtils.readingFixtureLinks(),
+        TestUtils.readingFixtureFiles(),
         error => {}
       )
     val completion = Promise[Unit]()

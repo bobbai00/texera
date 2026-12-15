@@ -27,7 +27,7 @@ import org.apache.texera.amber.core.executor.{
   OpExecWithCode,
   OperatorInputs
 }
-import org.apache.texera.amber.core.storage.{InputLink, InputLinker, VFSURIFactory}
+import org.apache.texera.amber.core.storage.VFSURIFactory
 import org.apache.texera.amber.core.storedplan.StoredAttribute.{AttributeType => StoredType}
 import org.apache.texera.amber.core.storedplan.StoredPartitionInfo.Kind
 import org.apache.texera.amber.core.storedplan.StoredPartitionRequirement.Requirement
@@ -169,16 +169,37 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
 
   // ----- a plan that sets every field -----
 
-  /** A link to `file`, signed as an object store signs one. */
-  private def linkTo(file: String): String =
-    s"http://texera-rustfs:9000/texera-dataset/$file?X-Amz-Signature=5ecr3t"
+  /** The place in the file space of `file`, a file of version 3 of dataset 7. */
+  private def placeOf(file: String): String = s"datasets/7/3/$file"
+
+  // What a plan may not give as a file's place: the object that held a file, or a link to it,
+  // as plans had them once; a version or a folder of the space, not a file of a version; a way
+  // out of the version; and a place in what a unit is not given file by file.
+  private val notPlacesOfAFile = Seq(
+    "s3://texera-dataset/dataset-1/data/gdm5/a",
+    "http://texera-rustfs:9000/texera-dataset/a?X-Amz-Signature=5ecr3t",
+    "/datasets/7/3/a.csv",
+    "datasets/7/3",
+    "datasets/7/3/",
+    "datasets/7/3//a.csv",
+    "datasets/7/3/../4/a.csv",
+    "datasets/7/3/./a.csv",
+    "datasets/0/3/a.csv",
+    "datasets/7/-3/a.csv",
+    "datasets/7/x/a.csv",
+    "dataset/7/3/a.csv",
+    "environments/7/3/cpu-x86_64-0d5296eb4f9a/bin/python",
+    "mounts/42/datasets/7/3/a.csv",
+    "staging/a.csv",
+    "a.csv"
+  )
 
   // Every kind of thing an operator reads from outside the run: files in the order of their
   // names, a listing in the order it was listed, and a limit of the site's.
   private val scanInputs = OperatorInputs(
     files = Seq(
-      InputFile("dataset:///ds-1/d4t4/a.csv", linkTo("a"), Long.MaxValue),
-      InputFile("dataset:///ds-1/d4t4/résumé.csv", linkTo("r%C3%A9sum%C3%A9"), 1763856000000L)
+      InputFile("dataset:///7/3/a.csv", placeOf("a.csv")),
+      InputFile("dataset:///7/3/résumé.csv", placeOf("raw/résumé.csv"))
     ),
     listing = Some(FileListing(Seq("/dataset/a@x.io/ds/v1/b.txt", "/dataset/a@x.io/ds/v1/a.txt"))),
     csvParserMaxColumns = Some(731)
@@ -242,7 +263,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     operator("agg", "localAgg").copy(
       outputPartitionRule = PartitionRule.KeepKeyedInput,
       requiresMaterializedExecution = true,
-      inputs = OperatorInputs(files = Seq(InputFile("a", linkTo("a"), 1L)))
+      inputs = OperatorInputs(files = Seq(InputFile("a", "models/4/12/a")))
     ),
     inputs = Seq(InputPort(PortIdentity(0)) -> keyed),
     outputs = Seq(OutputPort(PortIdentity(0, internal = true), blocking = true) -> keyed)
@@ -339,117 +360,42 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     assert(ExecutionPlan(contextOf(), fullPlan).resultTables.isEmpty)
   }
 
-  // ----- a plan whose files are not linked yet -----
+  // ----- where a plan's files are -----
 
-  /** Where `file` is kept: the object a link to it is signed for. */
-  private def addressOf(file: InputFile): String =
-    s"s3://texera-dataset/data/${file.name.hashCode.toHexString}"
+  it should "save each file an operator reads with its name and its place, and nothing of a link" in {
+    val json = PhysicalPlanRoundTrip.assertRoundTrips(fullExecutionPlan)
 
-  /** `plan` as a compile makes it: each file where it is kept, with no link. */
-  private def unlinked(plan: PhysicalPlan): PhysicalPlan =
-    PhysicalPlan(
-      plan.operators.map { op =>
-        op.withInputs(op.inputs.copy(files = op.inputs.files.map { file =>
-          InputFile(file.name, physicalAddress = addressOf(file))
-        }))
-      },
-      plan.links
-    )
-
-  private val fullUnlinkedPlan = fullExecutionPlan.copy(plan = unlinked(fullPlan))
-
-  it should "save a plan whose files are not linked yet, each where it is kept, and read the same plan back" in {
-    val json = PhysicalPlanRoundTrip.assertRoundTripsUnlinked(fullUnlinkedPlan)
-
-    // Nothing of a link is written for a file that has none.
-    assert(!json.contains("\"url\"") && !json.contains("\"expiresAtMs\""))
-    assert(json.contains("\"physicalAddress\": \"s3://texera-dataset/data/"))
-    // But for its files, the plan is the linked plan's.
-    val linker: InputLinker = address =>
-      fullPlan.operators
-        .flatMap(_.inputs.files)
-        .find(addressOf(_) == address)
-        .map(_.link)
-        .getOrElse(fail(s"asked to link $address, which no file of the plan is kept at"))
-    assertSameExecutionPlan(
-      fullExecutionPlan,
-      fullUnlinkedPlan.copy(plan = fullUnlinkedPlan.plan.linkedBy(linker))
-    )
+    assert(json.contains("\"name\": \"dataset:///7/3/résumé.csv\""))
+    assert(json.contains("\"place\": \"datasets/7/3/raw/résumé.csv\""))
+    assert(json.contains("\"place\": \"models/4/12/a\""))
+    // A plan holds no link to a file: nothing in it is a secret, and nothing in it expires.
+    Seq("\"url\"", "\"expiresAtMs\"", "\"physicalAddress\"", "X-Amz", "http://").foreach { gone =>
+      assert(!json.contains(gone), s"$gone is in the plan's text")
+    }
   }
 
-  it should "link each address of a plan once, however many operators read the file kept there, and leave a linked plan as it is" in {
-    val asked = mutable.ListBuffer.empty[String]
-    val linker: InputLinker = address => {
-      asked += address
-      InputLink(s"http://texera-rustfs:9000/${address.stripPrefix("s3://")}?X-Amz-Signature=s", 9L)
-    }
+  it should "list the places of the files a plan reads once each and in order, however many operators read a file" in {
     // The scan's first file is also the only file the local aggregate reads.
-    val shared = InputFile("dataset:///ds-1/d4t4/a.csv", physicalAddress = "s3://bucket/a")
-    val other = InputFile("dataset:///ds-1/d4t4/b.csv", physicalAddress = "s3://bucket/b")
+    val shared = InputFile("dataset:///7/3/b.csv", placeOf("b.csv"))
+    val other = InputFile("dataset:///7/3/a.csv", placeOf("a.csv"))
+    val weights = InputFile("model:///4/12/weights.pt", "models/4/12/weights.pt")
     val plan = fullPlan
-      .setOperator(fullPlan.getOperator(scan.id).withInputs(OperatorInputs(Seq(shared, other))))
+      .setOperator(
+        fullPlan.getOperator(scan.id).withInputs(OperatorInputs(Seq(other, shared, weights)))
+      )
       .setOperator(fullPlan.getOperator(localAgg.id).withInputs(OperatorInputs(Seq(shared))))
 
-    val linked = plan.linkedBy(linker)
-
-    assert(asked.toList.sorted == List("s3://bucket/a", "s3://bucket/b"))
     assert(
-      linked.getOperator(scan.id).inputs.files == Seq(
-        InputFile(shared.name, "http://texera-rustfs:9000/bucket/a?X-Amz-Signature=s", 9L),
-        InputFile(other.name, "http://texera-rustfs:9000/bucket/b?X-Amz-Signature=s", 9L)
-      )
+      plan.inputPlaces ==
+        Seq("datasets/7/3/a.csv", "datasets/7/3/b.csv", "models/4/12/weights.pt")
     )
+    // The same list whatever order the operators are met in, and none for a plan that reads none.
     assert(
-      linked.getOperator(localAgg.id).inputs.files ==
-        Seq(InputFile(shared.name, "http://texera-rustfs:9000/bucket/a?X-Amz-Signature=s", 9L))
+      PhysicalPlan(plan.operators.toSeq.reverse.toSet, plan.links).inputPlaces == plan.inputPlaces
     )
-    // What an operator reads besides its files, and the operators that read none, are as they
-    // were; and a plan whose files have their links is asked nothing about.
-    assert(linked.getOperator(udf.id) == fullPlan.getOperator(udf.id))
-    assert(linked.links == plan.links)
-    assert(linked.linkedBy(_ => fail("asked to link a linked plan")) == linked)
-    assert(fullPlan.linkedBy(_ => fail("asked to link a linked plan")) == fullPlan)
-  }
-
-  it should "refuse, as a plan to run, one whose files are not linked; and as one not linked yet, one whose files are" in {
-    // The UDF alone reads a file, so that it is its file each refusal names.
-    val readsNone = Seq(scan.id, localAgg.id).foldLeft(fullPlan) { (plan, id) =>
-      plan.setOperator(plan.getOperator(id).withInputs(OperatorInputs()))
-    }
-    def reading(file: InputFile): ExecutionPlan =
-      fullExecutionPlan.copy(plan =
-        readsNone
-          .setOperator(readsNone.getOperator(udf.id).withInputs(OperatorInputs(Seq(file))))
-      )
-    val linked = InputFile("dataset:///ds-1/d4t4/a.csv", linkTo("a"), 5L)
-    val file = InputFile(linked.name, physicalAddress = "s3://texera-dataset/data/a")
-    // A computing unit reads a plan with `decode`: one the compile made is not yet one to run.
-    assertRefused(PhysicalPlanCodec.encode(reading(file)))(
-      s"Operator udf-main has no link to its file ${file.name}"
-    )
-    assertRefused(PhysicalPlanCodec.decode(PhysicalPlanCodec.encodeUnlinked(reading(file))))(
-      s"Operator udf-main has no link to its file ${file.name}"
-    )
-    assertRefused(PhysicalPlanCodec.encodeUnlinked(reading(linked)))(
-      s"The file ${file.name} of operator udf-main does not say where it is kept"
-    )
-    assertRefused(PhysicalPlanCodec.decodeUnlinked(PhysicalPlanCodec.encode(reading(linked))))(
-      s"The file ${file.name} of operator udf-main does not say where it is kept"
-    )
-    // A file has its address or its link, never both.
-    val both = reading(linked.copy(physicalAddress = file.physicalAddress))
-    assertRefused(PhysicalPlanCodec.encode(both))(
-      s"The file ${file.name} of operator udf-main has its link and still names where it is kept"
-    )
-    assertRefused(PhysicalPlanCodec.encodeUnlinked(both))(
-      s"The file ${file.name} of operator udf-main has a link already"
-    )
-    assertRefused(PhysicalPlanCodec.encodeUnlinked(reading(file.copy(expiresAtMs = 5L))))(
-      s"The file ${file.name} of operator udf-main has a link already"
-    )
-    // What every plan's files are held to, linked or not.
-    assertRefused(PhysicalPlanCodec.encodeUnlinked(reading(file.copy(name = ""))))(
-      "A file operator udf-main reads has no name"
+    assert(planOf(Seq(operator("op")), Nil).inputPlaces.isEmpty)
+    assert(
+      fullPlan.inputPlaces == Seq(placeOf("a.csv"), placeOf("raw/résumé.csv"), "models/4/12/a")
     )
   }
 
@@ -550,10 +496,13 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   }
 
   it should "save and read back what an operator reads from outside the run, each kind alone, all of them or none" in {
-    val file = InputFile("dataset:///ds-1/d4t4/a.csv", linkTo("a"), 1763856000000L)
+    val file = InputFile("dataset:///7/3/a.csv", placeOf("a.csv"))
     Seq(
       OperatorInputs(),
       OperatorInputs(files = Seq(file)),
+      // a model's file, and one whose names a place writes as they are
+      OperatorInputs(files = Seq(InputFile("m", "models/4/12/weights/model.pt"))),
+      OperatorInputs(files = Seq(InputFile("odd", placeOf("my folder/100% a+b ü.csv")))),
       OperatorInputs(listing = Some(FileListing(Seq("/dataset/a@x.io/ds/v1/a.txt")))),
       // a version that holds no file is listed all the same, apart from no listing
       OperatorInputs(listing = Some(FileListing())),
@@ -874,10 +823,9 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   }
 
   it should "save and read back ten thousand files of one operator" in {
-    // An operator's block holds every file the operator reads through a link, however many.
+    // An operator's block holds every file the operator reads, however many.
     val files = (1 to 10000).map { part =>
-      val name = f"dataset:///ds-1/d4t4/part-$part%05d.csv"
-      InputFile(name, linkTo(name), 1763856000000L + part)
+      InputFile(f"dataset:///7/3/part-$part%05d.csv", placeOf(f"part-$part%05d.csv"))
     }
     val reading = operator("op").withInputs(OperatorInputs(files = files))
 
@@ -1127,7 +1075,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       .withLocationPreference(Some(PreferCoordinator))
       .withInputs(
         OperatorInputs(
-          files = Seq(InputFile("dataset:///ds-1/d4t4/a.csv", linkTo("a"), 1763856000000L)),
+          files = Seq(InputFile("dataset:///7/3/a.csv", placeOf("a.csv"))),
           listing = Some(FileListing(Seq("/dataset/a@x.io/ds/v1/a.csv"))),
           csvParserMaxColumns = Some(512)
         )
@@ -1232,28 +1180,13 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   private val goldenPlans: Seq[(String, ExecutionPlan)] = Seq(
-    "physical-plan-v5.json" -> goldenExecutionPlan,
-    "physical-plan-v5-materialized.json" ->
+    "physical-plan-v6.json" -> goldenExecutionPlan,
+    "physical-plan-v6-materialized.json" ->
       ExecutionPlan(goldenMaterializedContext, planOf(Seq(goldenSource), Nil))
   )
 
-  // The first plan as the compile that made it hands it on, before its files are linked: its
-  // scan's file where it is kept, and none of what the service that creates the execution adds.
-  private val goldenUnlinkedFile = "physical-plan-v5-unlinked.json"
-  private val goldenUnlinkedPlan = ExecutionPlan(
-    contextOf(goldenContext.workflowSettings, goldenContext.warehouse),
-    PhysicalPlan(
-      goldenPlan.operators.map { op =>
-        op.withInputs(op.inputs.copy(files = op.inputs.files.map { file =>
-          InputFile(file.name, physicalAddress = "s3://texera-dataset/dataset-1/data/gdm5/a")
-        }))
-      },
-      goldenPlan.links
-    )
-  )
-
   // The UDF's code changed while the run is paused; it reads the same datasets and models.
-  private val goldenUpdateFile = "operator-update-v5.json"
+  private val goldenUpdateFile = "operator-update-v6.json"
   private val goldenChangedUdf =
     goldenUdf.copy(opExecInitInfo = OpExecWithCode("yield tuple_  # changed", "python"))
   private val goldenUpdate = OperatorUpdate(
@@ -1274,9 +1207,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   it should "write each golden plan and change exactly as its golden file has it" in {
     val written = goldenPlans.map {
       case (file, plan) => file -> PhysicalPlanCodec.toJson(PhysicalPlanCodec.encode(plan))
-    } :+ goldenUnlinkedFile -> PhysicalPlanCodec.toJson(
-      PhysicalPlanCodec.encodeUnlinked(goldenUnlinkedPlan)
-    ) :+ goldenUpdateFile -> PhysicalPlanCodec.updateToJson(
+    } :+ goldenUpdateFile -> PhysicalPlanCodec.updateToJson(
       PhysicalPlanCodec.encodeUpdate(executionId, goldenChangedUdf)
     )
     val differing = written.flatMap {
@@ -1305,13 +1236,6 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
           )
         }
     }
-    withClue(s"$goldenUnlinkedFile: ") {
-      assert(golden(goldenUnlinkedFile).nonEmpty, "the golden file is missing")
-      assertSameExecutionPlan(
-        goldenUnlinkedPlan,
-        PhysicalPlanCodec.decodeUnlinked(PhysicalPlanCodec.fromJson(golden(goldenUnlinkedFile)))
-      )
-    }
     withClue(s"$goldenUpdateFile: ") {
       assert(golden(goldenUpdateFile).nonEmpty, "the golden file is missing")
       assert(
@@ -1322,7 +1246,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   }
 
   it should "use every field, oneof case and enum value of the format in its golden files" in {
-    val text = (goldenPlans.map(_._1) :+ goldenUnlinkedFile :+ goldenUpdateFile)
+    val text = (goldenPlans.map(_._1) :+ goldenUpdateFile)
       .map(golden)
       .mkString("\n")
     // Every field (a oneof's cases are fields too) and enum value, at any depth, reused messages
@@ -1345,7 +1269,9 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     walk(StoredPhysicalPlan.scalaDescriptor)
     walk(StoredOperatorUpdate.scalaDescriptor)
     assert(fields.contains("opExecWithCode") && values.contains("SINGLE_SNAPSHOT"))
-    assert(fields.contains("expiresAtMs") && fields.contains("pythonEnvironment"))
+    assert(fields.contains("place") && fields.contains("pythonEnvironment"))
+    // A plan holds no link to a file, so the format has no field for one.
+    assert(Seq("url", "expiresAtMs", "physicalAddress").forall(!fields.contains(_)))
     // What no plan writes, as a value at its default is left out: a port whose results are
     // stored is an output port, never an input, and SET_SNAPSHOT is the first value of an enum
     // the format reuses.
@@ -1776,28 +1702,32 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     }
   }
 
-  it should "refuse to save a file with no name or no link, given twice or out of the order of the names, or whose link expires at the epoch or before; and a column limit below 1" in {
+  it should "refuse to save a file with no name or no place, at a place that is not a file's in the file space, given twice or out of the order of the names; and a column limit below 1" in {
     val file = scanInputs.files.head
     def reading(files: InputFile*) =
       save(fullContext, fullPlanWithUdf(_.withInputs(OperatorInputs(files = files))))
     assertRefused(reading(file.copy(name = "")))("A file operator udf-main reads has no name")
-    assertRefused(reading(file.copy(url = "")))(
-      s"Operator udf-main has no link to its file ${file.name}"
+    assertRefused(reading(file.copy(place = "")))(
+      s"The file ${file.name} of operator udf-main does not say where it is kept"
     )
-    // the same name, wherever its link leads and whenever it expires
-    assertRefused(reading(file, file.copy(url = linkTo("b"), expiresAtMs = 5L)))(
+    // the same name, wherever the file is
+    assertRefused(reading(file, file.copy(place = placeOf("b.csv"))))(
       s"The file ${file.name} of operator udf-main appears twice"
     )
     assertRefused(reading(file.copy(name = "b"), file.copy(name = "a")))(
       "The files operator udf-main reads are not in the order of their names: file b comes " +
         "before file a."
     )
-    Seq(0L, -1L).foreach { expiresAtMs =>
-      assertRefused(reading(file.copy(expiresAtMs = expiresAtMs)))(
-        s"The link to the file ${file.name} of operator udf-main expires at $expiresAtMs ms " +
-          "since the epoch, which is not after it"
-      )
+    notPlacesOfAFile.foreach { place =>
+      withClue(s"'$place': ") {
+        assertRefused(reading(file.copy(place = place)))(
+          s"The file ${file.name} of operator udf-main is at '$place', which is not the place " +
+            "of a file of a dataset or of a model in the file space"
+        )
+      }
     }
+    // Two names may be one file's: two operators' names for it, or two names of one operator.
+    reading(file, file.copy(name = file.name + "#again"))
     Seq(0, -3).foreach { limit =>
       assertRefused(
         save(
@@ -2235,31 +2165,31 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     }
   }
 
-  it should "refuse a file with no name or no link, given twice or out of the order of the names, or whose link expires at the epoch or before; and a column limit below 1" in {
+  it should "refuse a file with no name or no place, at a place that is not a file's in the file space, given twice or out of the order of the names; and a column limit below 1" in {
     def reading(edit: OperatorInputs => OperatorInputs) =
       withStoredOp(scan.id)(_.update(_.inputs.modify(edit)))
     val files = valid.operators(indexOf(scan.id)).getInputs.files
-    assert(
-      files.map(_.name) == Seq("dataset:///ds-1/d4t4/a.csv", "dataset:///ds-1/d4t4/résumé.csv")
-    )
+    assert(files.map(_.name) == Seq("dataset:///7/3/a.csv", "dataset:///7/3/résumé.csv"))
     assertUnreadable(reading(_.update(_.files(0).name := "")))(
       "A file operator scan-main reads has no name"
     )
-    assertUnreadable(reading(_.update(_.files(1).url := "")))(
-      "Operator scan-main has no link to its file dataset:///ds-1/d4t4/résumé.csv"
+    assertUnreadable(reading(_.update(_.files(1).place := "")))(
+      "The file dataset:///7/3/résumé.csv of operator scan-main does not say where it is kept"
     )
     assertUnreadable(reading(_.withFiles(files :+ files.last)))(
-      "The file dataset:///ds-1/d4t4/résumé.csv of operator scan-main appears twice"
+      "The file dataset:///7/3/résumé.csv of operator scan-main appears twice"
     )
     assertUnreadable(reading(_.withFiles(files.reverse)))(
       "The files operator scan-main reads are not in the order of their names: file " +
-        "dataset:///ds-1/d4t4/résumé.csv comes before file dataset:///ds-1/d4t4/a.csv."
+        "dataset:///7/3/résumé.csv comes before file dataset:///7/3/a.csv."
     )
-    Seq(0L, Long.MinValue).foreach { expiresAtMs =>
-      assertUnreadable(reading(_.update(_.files(0).expiresAtMs := expiresAtMs)))(
-        s"The link to the file dataset:///ds-1/d4t4/a.csv of operator scan-main expires at " +
-          s"$expiresAtMs ms since the epoch, which is not after it"
-      )
+    notPlacesOfAFile.foreach { place =>
+      withClue(s"'$place': ") {
+        assertUnreadable(reading(_.update(_.files(0).place := place)))(
+          s"The file dataset:///7/3/a.csv of operator scan-main is at '$place', which is not " +
+            "the place of a file of a dataset or of a model in the file space"
+        )
+      }
     }
     assertUnreadable(reading(_.withCsvParserMaxColumns(0)))(
       "Operator scan-main reads CSV files of at most 0 columns, but a row has at least 1"
@@ -2292,7 +2222,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   it should "write each field but one at its default" in {
     val written = compact(parse(validJson))
     Seq(
-      "\"formatVersion\":5",
+      "\"formatVersion\":6",
       // port 0 of an operator is the default of a port's id, and is left out
       "{\"fromOpId\":{\"logicalOpId\":{\"id\":\"scan\"},\"layerName\":\"main\"}," +
         "\"toOpId\":{\"logicalOpId\":{\"id\":\"udf\"},\"layerName\":\"main\"}}",
@@ -2316,8 +2246,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
         "\"seconds\":0.001},",
       // a cost of 0 is a cost at its default
       "{\"logicalOperatorId\":\"scan\"}",
-      "\"inputs\":{\"files\":[{\"name\":\"a\",\"url\":\"http://texera-rustfs:9000/" +
-        "texera-dataset/a?X-Amz-Signature=5ecr3t\",\"expiresAtMs\":\"1\"}]}",
+      "\"inputs\":{\"files\":[{\"name\":\"a\",\"place\":\"models/4/12/a\"}]}",
       "\"listing\":{\"files\":[\"/dataset/a@x.io/ds/v1/b.txt\",\"/dataset/a@x.io/ds/v1/a.txt\"]}," +
         "\"csvParserMaxColumns\":731}"
     ).foreach(field => assert(written.contains(field), s"[$field] is not in $written"))
@@ -2326,7 +2255,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       save(contextOf(), planOf(Seq(operator("op")), Nil))
     )
     assert(
-      compact(parse(noneOfThem)) == "{\"formatVersion\":5,\"workflowId\":{\"id\":\"7\"}," +
+      compact(parse(noneOfThem)) == "{\"formatVersion\":6,\"workflowId\":{\"id\":\"7\"}," +
         "\"executionId\":{\"id\":\"42\"},\"settings\":{\"dataTransferBatchSize\":400," +
         "\"executionMode\":\"PIPELINED\"},\"operators\":[{\"id\":{\"logicalOpId\":{\"id\":\"op\"}," +
         "\"layerName\":\"main\"},\"opExecInitInfo\":{\"opExecWithClassName\":{\"className\":" +
@@ -2404,37 +2333,39 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
 
   it should "refuse JSON in another format version before looking at its fields" in {
     val laterVersion = editedJson(validJson) {
-      case ("formatVersion", _)  => Some("formatVersion" -> JInt(6))
-      case ("isLoopStart", flag) => Some("aFieldOfVersion6" -> flag)
+      case ("formatVersion", _)  => Some("formatVersion" -> JInt(7))
+      case ("isLoopStart", flag) => Some("aFieldOfVersion7" -> flag)
     }
     assert(
       refusal(PhysicalPlanCodec.fromJson(laterVersion)) ==
-        "The plan is in format version 6, but this reader reads version 5."
+        "The plan is in format version 7, but this reader reads version 6."
     )
     // The versions before: one with no saved results, one whose environments were package lists
-    // a unit installed, one whose operators could not run on the nodes of a role, and one whose
-    // builds a unit fetched, by their digests, where it now runs them at their places.
+    // a unit installed, one whose operators could not run on the nodes of a role, one whose
+    // builds a unit fetched, by their digests, where it now runs them at their places, and one
+    // whose files a unit read through signed links, where it now reads them in its folder.
     Seq(
       JInt(0) -> "0",
       JInt(1) -> "1",
       JInt(2) -> "2",
       JInt(3) -> "3",
       JInt(4) -> "4",
-      JString("5") -> "\"5\"",
-      JDouble(5.0) -> "5.0"
+      JInt(5) -> "5",
+      JString("6") -> "\"6\"",
+      JDouble(6.0) -> "6.0"
     ).foreach {
       case (version, written) =>
         val json = editedJson(validJson) {
           case ("formatVersion", _) => Some("formatVersion" -> version)
         }
         assertRefused(PhysicalPlanCodec.fromJson(json))(
-          s"The plan is in format version $written, but this reader reads version 5."
+          s"The plan is in format version $written, but this reader reads version 6."
         )
     }
     val noVersion = editedJson(validJson) { case ("formatVersion", _) => None }
     assert(
       refusal(PhysicalPlanCodec.fromJson(noVersion)) ==
-        "The plan names no format version; this reader reads version 5."
+        "The plan names no format version; this reader reads version 6."
     )
   }
 
@@ -2449,7 +2380,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     assertUnreadable(without("attributeType"))("ATTRIBUTE_TYPE_UNSPECIFIED")
     assertUnreadable(without("opExecInitInfo"))("no executor")
     assertUnreadable(without("interaction"))("up to an interaction it does not name")
-    assertUnreadable(without("expiresAtMs"))("expires at 0 ms since the epoch")
+    assertUnreadable(without("place"))("does not say where it is kept")
     assertUnreadable(without("sourceExecutionId"))(
       "execution 0, but an execution's id is at least 1"
     )
@@ -2649,19 +2580,19 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )("The operator update names no operator.")
     // another version, or none, before anything else
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JInt(6))
-      case ("opId", id)         => Some("aFieldOfVersion6" -> id)
-    })("The operator update is in format version 6, but this reader reads version 5.")
+      case ("formatVersion", _) => Some("formatVersion" -> JInt(7))
+      case ("opId", id)         => Some("aFieldOfVersion7" -> id)
+    })("The operator update is in format version 7, but this reader reads version 6.")
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JInt(4))
-    })("The operator update is in format version 4, but this reader reads version 5.")
+      case ("formatVersion", _) => Some("formatVersion" -> JInt(5))
+    })("The operator update is in format version 5, but this reader reads version 6.")
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JString("5"))
+      case ("formatVersion", _) => Some("formatVersion" -> JString("6"))
     })(
-      "The operator update is in format version \"5\", but this reader reads version 5."
+      "The operator update is in format version \"6\", but this reader reads version 6."
     )
     refused(editedJson(json) { case ("formatVersion", _) => None })(
-      "The operator update names no format version; this reader reads version 5."
+      "The operator update names no format version; this reader reads version 6."
     )
     // not one JSON object
     refused(json.take(json.length / 2))("The operator update is not JSON")

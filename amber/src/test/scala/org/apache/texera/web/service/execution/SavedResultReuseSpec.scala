@@ -26,7 +26,6 @@ import org.apache.texera.amber.core.storage.{
   ExecutionLogEntry,
   ExecutionLogStore,
   ExecutionTables,
-  InputLinker,
   RuntimeStatisticsRow,
   RuntimeStatisticsStore,
   VFSURIFactory
@@ -53,7 +52,7 @@ import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.loop.{LoopEndOpDesc, LoopStartOpDesc}
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
-import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
+import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
@@ -282,23 +281,27 @@ class SavedResultReuseSpec
     )
 
   /**
-    * The Dashboard service's creator, bound to the fixture files: it looks at the earlier
-    * executions on the thread of the create, with a closer that sends no email, and lets go of
-    * what gives way with an expiry that deletes no large binary, unless a case says otherwise.
+    * The Dashboard service's creator, bound to the fixture files, with a file service that
+    * keeps what it is asked to give a unit: it looks at the earlier executions on the thread of
+    * the create, with a closer that sends no email, and lets go of what gives way with an
+    * expiry that deletes no large binary, unless a case says otherwise.
+    *
+    * @param beforeWritten what happens before each plan is written, which is after the look
+    *                      for the saved results it reads and before they are recorded
     */
   private def creator(
-      linker: InputLinker = FixtureInputs.linker,
       units: ComputingUnitClient = handedOver,
       logRoot: Option[URI] = None,
       background: Executor = _.run(),
       expiring: ExecutionExpiry = expiry,
       closer: ExecutionCloser = quietCloser(),
-      lookLimit: FiniteDuration = ExecutionCreator.LookLimit
+      lookLimit: FiniteDuration = ExecutionCreator.LookLimit,
+      beforeWritten: () => Unit = () => ()
   ): ExecutionCreator =
     new ExecutionCreator(
       compiling = new FixtureCompilingService(),
       units = units,
-      linker = linker,
+      files = new RecordingFileService(),
       replayLogRoot = logRoot,
       warehousesEnabled = false,
       costHints = new CostHintsLoader(1) {
@@ -309,7 +312,12 @@ class SavedResultReuseSpec
       expiry = expiring,
       access = catalogAccess,
       lookLimit = lookLimit
-    )
+    ) {
+      override private[execution] def written(eid: ExecutionIdentity, plan: ExecutionPlan) = {
+        beforeWritten()
+        super.written(eid, plan)
+      }
+    }
 
   private val expiry =
     new ExecutionExpiry(warehousesEnabled = false, deleteBinaries = _ => (), access = catalogAccess)
@@ -526,7 +534,7 @@ class SavedResultReuseSpec
     tableGrantsOf(second) shouldBe readGrantsOf(own.uri)
     // Its unit takes the plan.
     ExecutionStart
-      .check(second.plan, ownerUid, System.currentTimeMillis(), false, None)
+      .check(second.plan, ownerUid, warehousesEnabled = false, None)
       .map(_.context.matchedResults) shouldBe Right(readBy(second))
   }
 
@@ -877,16 +885,16 @@ class SavedResultReuseSpec
     val (wid, cuid) = (freshWorkflow(), freshUnit())
     val first = created(wid, cuid)
     val Seq(saved) = ran(wid, first, rows = 5)
-    // The files of a plan are linked between the look for saved results and their recording:
-    // there, the first's results go, as when it is deleted.
+    // A plan is written between the look for saved results and their recording: there, the
+    // first's results go, as when it is deleted.
     val once = new AtomicBoolean(true)
-    val racing = creator(linker = address => {
-      if (once.getAndSet(false)) {
-        KeptResults.of(first.eid).map(_.rowCount) shouldBe Seq(Some(5L))
-        expiry.dropAll(first.eid)
-      }
-      FixtureInputs.linker.link(address)
-    })
+    val racing = creator(beforeWritten =
+      () =>
+        if (once.getAndSet(false)) {
+          KeptResults.of(first.eid).map(_.rowCount) shouldBe Seq(Some(5L))
+          expiry.dropAll(first.eid)
+        }
+    )
 
     val second = created(wid, cuid, by = racing)
 

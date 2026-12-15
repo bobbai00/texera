@@ -21,7 +21,7 @@ package org.apache.texera.web.service.execution
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.typesafe.scalalogging.LazyLogging
-import org.apache.texera.amber.core.storage.{ExecutionTables, InputLinker, LakeFSInputLinker}
+import org.apache.texera.amber.core.storage.ExecutionTables
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.{
   CostHints,
@@ -55,6 +55,7 @@ import org.apache.texera.web.service.execution.ComputingUnitClient.{
   Unanswered,
   Unreached
 }
+import org.apache.texera.web.service.execution.FileServiceClient.{AttachRefused, AttachUnanswered}
 import org.apache.texera.web.service.execution.WorkflowCompilingService.{
   CompileRefused,
   CompileUnanswered,
@@ -92,10 +93,31 @@ object ExecutionCreator {
 
   /**
     * How long the compiling service may take to answer a workflow's plan: half of the 120
-    * seconds each deployment's route gives a create, which leaves the rest for the cost hints
-    * before it and the plan's links and write after it.
+    * seconds each deployment's route gives a create. The cost hints come before it, and the
+    * plan's write, its files' attach and its hand-over after it.
     */
   val CompileDeadline: FiniteDuration = 60.seconds
+
+  /**
+    * How long the file service may take to give a computing unit the files a plan reads. It is
+    * longer than the 30 seconds the file service itself waits for a unit that is busy before
+    * it answers that the unit is, so that this answer arrives; the rest is for the links, one
+    * for each file, which are made in milliseconds each (design/file-space.md).
+    */
+  val AttachDeadline: FiniteDuration = 45.seconds
+
+  /**
+    * The statuses of a refusal by the file service that a create answers as its own, with the
+    * service's reason, since its user can act on it: a version they may no longer read (403),
+    * a file that is gone (404), a unit that has ended or has no folder in the file space
+    * (409), a unit that stayed busy (503).
+    */
+  val AttachRefusals: Set[Int] = Set(
+    Response.Status.FORBIDDEN,
+    Response.Status.NOT_FOUND,
+    Response.Status.CONFLICT,
+    Response.Status.SERVICE_UNAVAILABLE
+  ).map(_.getStatusCode)
 
   /**
     * How long a create waits for its looks at the user's earlier executions of the workflow,
@@ -154,9 +176,10 @@ object ExecutionCreator {
 
   /**
     * The plan of an execution as its computing unit is handed it, with the saved results it
-    * reads.
+    * reads, and the files its operators read, each by its place in the file space
+    * ([[org.apache.texera.amber.core.workflow.PhysicalPlan.inputPlaces]]).
     */
-  private case class Planned(text: String, read: Seq[SavedResult])
+  private case class Planned(text: String, read: Seq[SavedResult], inputPlaces: Seq[String])
 
   /**
     * What a create waits for before it looks for saved results: by each execution before it
@@ -218,10 +241,9 @@ final class WorkflowNotCompiled(
   *     have, with why (400). A service that does not answer by the deadline closes the row as
   *     failed, "its plan could not be made" (504), and so does one that cannot be reached or
   *     has too many compiles waiting (503).
-  *  1. What the plan needs that only this service has is added to it: a link to each file its
-  *     operators read, signed with this service's keys to the object store; the cost hints of
-  *     the user's newest completed run of the workflow; the replay log it replays and the one
-  *     it writes; and the saved results it reads in place of computing them. A plan that cannot
+  *  1. What the plan needs that only this service has is added to it: the cost hints of the
+  *     user's newest completed run of the workflow; the replay log it replays and the one it
+  *     writes; and the saved results it reads in place of computing them. A plan that cannot
   *     be made for another reason, such as the storage not answering while the cost hints are
   *     read, closes the row as failed too (500).
   *  1. The environment version each Python operator of the plan runs in, and the build of it
@@ -244,6 +266,17 @@ final class WorkflowNotCompiled(
   *     copied, and the table stays for as long as the execution may read it. A saved result
   *     that was let go of since it was found is not kept: the plan is made again without it. A
   *     record that fails closes the row as failed, "its plan could not be made" (500).
+  *  1. The unit is given the files the plan's operators read: the file service is asked, with
+  *     the user's own token, to attach them to the unit ([[FileServiceClient.attach]]), each
+  *     by the place in the file space the plan holds for it. The unit's workers then find
+  *     them in the unit's folder of the file space (design/file-space.md). A plan that reads
+  *     no file asks nothing. A file service that refuses closes the row as failed, "its
+  *     computing unit was not given its files: …" with the service's reason, and the create
+  *     is answered with it: 403 for a version the user may no longer read, 404 for a file that
+  *     is gone, 409 for a unit that has ended or has no folder in the file space, 503 for a
+  *     unit that stayed busy. A service that cannot be reached closes the row too (503), and
+  *     so does one that does not answer by [[ExecutionCreator.AttachDeadline]] (504), or that
+  *     fails (500).
   *  1. The execution's namespace is made in the warehouse it writes into, and on a REST catalog
   *     the token its unit writes there with, which also reads the tables of the saved results
   *     in the plan ([[ExecutionCatalogAccess.open]]). A catalog that cannot do that closes the
@@ -264,6 +297,7 @@ final class WorkflowNotCompiled(
   * looking at the failure.
   *
   * @param units         hands the plan to the execution's computing unit
+  * @param files         gives the execution's computing unit the files its plan reads
   * @param replayLogRoot where runs keep their replay logs; None when they keep none
   * @param background    looks at the user's earlier executions of the workflow, and lets go of
   *                      what gives way to those it closes, off the request's thread
@@ -274,7 +308,7 @@ final class WorkflowNotCompiled(
 class ExecutionCreator(
     compiling: WorkflowCompilingService = WorkflowCompilingService.forDeployment,
     units: ComputingUnitClient = ComputingUnitClient.forDeployment,
-    linker: InputLinker = LakeFSInputLinker.forDeployment,
+    files: FileServiceClient = FileServiceClient.forDeployment,
     replayLogRoot: Option[URI] = ApplicationConfig.faultToleranceLogRootFolder,
     warehousesEnabled: Boolean = StorageConfig.warehouseEnabled,
     costHints: CostHintsLoader = new CostHintsLoader(),
@@ -290,6 +324,8 @@ class ExecutionCreator(
     lookLimit: FiniteDuration = ExecutionCreator.LookLimit
 ) extends LazyLogging {
   import ExecutionCreator.{
+    AttachDeadline,
+    AttachRefusals,
     CheckedRequest,
     Looks,
     MaxColumnLength,
@@ -314,7 +350,8 @@ class ExecutionCreator(
     * @param requestUri    the URI the request came to: the email about the run links to the
     *                      workflow on its host
     * @param authorization the request's `Authorization` header: the user's own token, which the
-    *                      compiling service is asked for the plan with
+    *                      compiling service is asked for the plan with, and the file service
+    *                      for the plan's files
     * @throws WebApplicationException with the status of the step that refused the request or
     *                                 failed; a [[WorkflowNotCompiled]] when the workflow does not
     *                                 compile
@@ -383,6 +420,17 @@ class ExecutionCreator(
       awaitClosed(earlierClosed, eid)
       plannedFrom(made, wid, eid, uid, warehouse, hints, replay, replayLog)
     }
+    // Before the unit is handed the plan: a worker opens a file where the unit has its folder
+    // of the file space mounted, and fails when the file is not there.
+    if (planned.inputPlaces.nonEmpty) {
+      closingOnFailure(eid, warehouse, filesNotAttached)(
+        files.attach(checked.computingUnitId, planned.inputPlaces, authorization, AttachDeadline)
+      )
+      logger.info(
+        s"Computing unit ${checked.computingUnitId} has the ${planned.inputPlaces.size} files " +
+          s"execution ${eid.id} reads."
+      )
+    }
     val catalogToken = closingOnFailure(eid, warehouse, planNotMade)(
       access.open(eid.id, warehouse, planned.read.map(_.uri))
     )
@@ -440,6 +488,18 @@ class ExecutionCreator(
     }
 
   /**
+    * `plan` written out as the computing unit of execution `eid` is handed it, refused when it
+    * is larger than a unit takes ([[requireFits]]). A plan is written between the look for the
+    * saved results it reads and their recording: the method is open to its package so that a
+    * suite can let go of one there.
+    */
+  private[execution] def written(eid: ExecutionIdentity, plan: ExecutionPlan): String = {
+    val text = PhysicalPlanCodec.toJson(PhysicalPlanCodec.encode(plan))
+    requireFits(eid, text)
+    text
+  }
+
+  /**
     * Refuses (400) the plan of execution `eid` when it is larger than a computing unit takes
     * ([[MaxPlanBytes]]): the workflow's doing, as the files it lists make the plan.
     */
@@ -449,8 +509,8 @@ class ExecutionCreator(
         String.format(
           Locale.ROOT,
           "Execution %d could not be created. Its plan is %.1f MiB, and a plan may be at most " +
-            "%d MiB. A plan holds a link to each file its operators read, so a workflow that " +
-            "lists fewer files makes a smaller plan.",
+            "%d MiB. A plan names each file its operators read, so a workflow that lists " +
+            "fewer files makes a smaller plan.",
           Long.box(eid.id),
           Double.box(mib),
           Int.box(MaxPlanBytes / (1024 * 1024))
@@ -618,15 +678,15 @@ class ExecutionCreator(
 
   /**
     * The plan the compiling service made for execution `eid` of workflow `wid`, `made`, as the
-    * computing unit runs it: each file its operators read linked, at the address the plan gives
-    * it, and the run's cost hints, the replay log it replays, the one it writes and the saved
-    * results it reads added. The environment version and build each Python operator runs in
-    * ([[ExecutionEnvironments.record]]) and the results the execution keeps
-    * ([[KeptResults.keep]]) are recorded with it.
+    * computing unit runs it: with the run's cost hints, the replay log it replays, the one it
+    * writes and the saved results it reads added. The files its operators read stay as the
+    * compiling service named them, each by its place in the file space. The environment
+    * version and build each Python operator runs in ([[ExecutionEnvironments.record]]) and
+    * the results the execution keeps ([[KeptResults.keep]]) are recorded with it.
     *
-    * A saved result is found by the key of its port, which is that of the plan before its
-    * files are linked. A plan with a loop, and the plan of an execution that replays or writes
-    * a replay log, reads none, and none of its results is found later: its ports have no key.
+    * A saved result is found by the key of its port. A plan with a loop, and the plan of an
+    * execution that replays or writes a replay log, reads none, and none of its results is
+    * found later: its ports have no key.
     * A saved result whose table, or the state table of whose port, is not in the lake is not
     * read, and is offered to no execution from then on. When one of those the plan was to read
     * is such, or was let go of between being found and being kept, the plan is made again with
@@ -645,19 +705,19 @@ class ExecutionCreator(
       replay: Option[ReplaySource],
       replayLog: Option[URI]
   ): Planned = {
-    val unlinked = PhysicalPlanCodec.decodeUnlinked(PhysicalPlanCodec.fromJson(made))
-    val context = unlinked.context
+    val compiled = PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(made))
+    val context = compiled.context
     if (context.workflowId != wid || context.executionId != eid || context.warehouse != warehouse) {
       throw new IllegalStateException(
         s"The compiling service answered the plan of execution ${context.executionId.id} of " +
           s"workflow ${context.workflowId.id}, asked for execution ${eid.id}'s."
       )
     }
-    ExecutionEnvironments.record(eid, unlinked.plan)
+    ExecutionEnvironments.record(eid, compiled.plan)
     context.costHints = hints
     val keys: Map[GlobalPortIdentity, String] =
       if (replay.isDefined || replayLog.isDefined) Map.empty
-      else KeptResults.keysOf(unlinked.plan)
+      else KeptResults.keysOf(compiled.plan)
 
     def attempt(left: Int): Planned = {
       val found =
@@ -665,7 +725,7 @@ class ExecutionCreator(
         else Map.empty[GlobalPortIdentity, SavedResult]
       val reuse = ResultReuse.of(
         context,
-        unlinked.plan,
+        compiled.plan,
         found.map { case (port, saved) => port -> saved.cached }
       )
       val read = reuse.read.keys.toSeq.map(found)
@@ -685,13 +745,12 @@ class ExecutionCreator(
         attempt(left - 1)
       } else {
         context.matchedResults = reuse.read
-        val plan = ExecutionPlan(context, unlinked.plan.linkedBy(linker), replay, replayLog)
-        val text = PhysicalPlanCodec.toJson(PhysicalPlanCodec.encode(plan))
-        requireFits(eid, text)
+        val plan = ExecutionPlan(context, compiled.plan, replay, replayLog)
+        val text = written(eid, plan)
         // A row for each saved result it reads, whether or not the plan stores that port, and
         // one for each result the plan stores that it computes.
         val kept = read.map { saved =>
-          val port = unlinked.plan.getOperator(saved.port.opId).outputPorts(saved.port.portId)._1
+          val port = compiled.plan.getOperator(saved.port.opId).outputPorts(saved.port.portId)._1
           ResultToKeep.reusing(saved, port.mode, keys.get(saved.port))
         } ++ plan.resultTables
           .filterNot(table => reuse.read.contains(table.port))
@@ -702,10 +761,10 @@ class ExecutionCreator(
               s"Execution ${eid.id} of workflow ${wid.id} reads the saved results of " +
                 s"executions ${read.map(_.eid).distinct.sorted.mkString(", ")}, ${read.size} of " +
                 s"them, and skips ${reuse.skipped.size} of its " +
-                s"${unlinked.plan.operators.size} operators."
+                s"${compiled.plan.operators.size} operators."
             )
           }
-          Planned(text, read)
+          Planned(text, read, compiled.plan.inputPlaces)
         } else {
           logger.info(
             s"A saved result execution ${eid.id} of workflow ${wid.id} was to read was let go " +
@@ -730,6 +789,14 @@ class ExecutionCreator(
           else refused.operatorErrors.minBy(_._1)._2.message
         )
       case _ => ExecutionClosing.PlanNotMade
+    }
+
+  /** Why an execution whose unit was not given the files its plan reads is closed. */
+  private def filesNotAttached(failure: Throwable): String =
+    failure match {
+      case refused: AttachRefused if AttachRefusals(refused.status) =>
+        ExecutionClosing.filesNotAttached(refused.getMessage)
+      case _ => ExecutionClosing.FilesNotAttached
     }
 
   /**
@@ -768,6 +835,34 @@ class ExecutionCreator(
         logger.warn(s"Execution ${eid.id} failed: ${unanswered.getMessage}", unanswered)
         notCreated(
           "the workflow compiling service could not be reached. Try again in a moment.",
+          Response.Status.SERVICE_UNAVAILABLE
+        )
+      case refused: AttachRefused if AttachRefusals(refused.status) =>
+        logger.info(s"Execution ${eid.id} failed: ${refused.getMessage}")
+        new WebApplicationException(
+          s"Execution ${eid.id} could not be created: its computing unit was not given the " +
+            s"files it reads. ${refused.getMessage}",
+          refused.status
+        )
+      case refused: AttachRefused =>
+        logger.warn(
+          s"Execution ${eid.id} failed: the file service answered ${refused.status} when " +
+            s"asked to give its computing unit the files it reads. ${refused.getMessage}"
+        )
+        new InternalServerErrorException(
+          s"Execution ${eid.id} could not be created: its computing unit could not be given " +
+            "the files it reads.",
+          refused
+        )
+      case unanswered: AttachUnanswered if unanswered.timedOut =>
+        notCreated(
+          s"giving its computing unit the files it reads took longer than $AttachDeadline.",
+          Response.Status.GATEWAY_TIMEOUT
+        )
+      case unanswered: AttachUnanswered =>
+        logger.warn(s"Execution ${eid.id} failed: ${unanswered.getMessage}", unanswered)
+        notCreated(
+          "the file service could not be reached. Try again in a moment.",
           Response.Status.SERVICE_UNAVAILABLE
         )
       case answer: WebApplicationException => answer

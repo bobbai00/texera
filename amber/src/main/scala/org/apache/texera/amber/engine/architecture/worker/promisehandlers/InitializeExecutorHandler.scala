@@ -45,7 +45,7 @@ trait InitializeExecutorHandler {
         )
       )
     cachedTotalWorkerCount = req.totalWorkerCount
-    executorInputs = new ExecutorInputs(req.inputs, req.inputLinkEndpoints)
+    executorInputs = ExecutorInputs.mountedAt(req.inputs, req.inputFolder)
     setupExecutor(req.opExecInitInfo, workerIdx, cachedTotalWorkerCount)
     EmptyReturn()
   }

@@ -20,13 +20,22 @@
 package org.apache.texera.amber.core.storage
 
 import org.apache.commons.vfs2.FileNotFoundException
-import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
+import org.apache.texera.common.config.FileSpaceConfig
+import org.apache.texera.filespace.VersionPlace
 
-object LakeFSDatasetVersionLister {
+import java.nio.file.{Path, Paths}
 
-  /** The lister of the dataset versions user `uid` may read. */
-  def forUser(uid: Integer): LakeFSDatasetVersionLister =
-    new LakeFSDatasetVersionLister(FileResolver.repositoryVersionResolverForUser(uid))
+object FileSpaceDatasetVersionLister {
+
+  /**
+    * The lister of the dataset versions user `uid` may read, over the file space at `root`:
+    * where this service has it mounted, unless another is given.
+    */
+  def forUser(
+      uid: Integer,
+      root: Path = Paths.get(FileSpaceConfig.root)
+  ): FileSpaceDatasetVersionLister =
+    new FileSpaceDatasetVersionLister(root, FileResolver.resolveVersion(_, uid))
 
   /**
     * The path of the dataset version `versionPath` names, as every file of the version is named
@@ -54,19 +63,33 @@ object LakeFSDatasetVersionLister {
 }
 
 /**
-  * Lists the versions of datasets, whose files LakeFS keeps: LakeFS is asked for the files of
-  * the commit that backs a version, and answers where it keeps each.
+  * Lists the versions of datasets, which are folders of the file space: a version's files are
+  * those its manifest names, each at its place. It reads the space, and writes nothing.
   *
-  * @param versions pins a dataset version to its repository and commit, for the user the
-  *                 listings are made for: a version that user may not read is not listed
+  * @param root     the file space's root, as this service has it mounted
+  * @param versions says which version a version path names, for the user the listings are made
+  *                 for: a version that user may not read is not listed
   */
-class LakeFSDatasetVersionLister(versions: RepositoryVersionResolver) extends DatasetVersionLister {
+class FileSpaceDatasetVersionLister(root: Path, versions: String => VersionPlace)
+    extends DatasetVersionLister {
 
+  /**
+    * @throws IllegalStateException if the version has no manifest under `root`: its row was
+    *                               found, so the file space is not what is mounted there
+    */
   override def list(versionPath: String, atMost: Int): Seq[ListedFile] = {
-    val canonicalPath = LakeFSDatasetVersionLister.canonicalVersionPath(versionPath)
-    val (repositoryName, versionHash) = versions.resolve(canonicalPath)
-    LakeFSStorageClient
-      .retrieveObjectsOfVersion(repositoryName, versionHash, atMost)
-      .map(file => ListedFile(s"$canonicalPath/${file.getPath}", file.getPhysicalAddress))
+    val canonicalPath = FileSpaceDatasetVersionLister.canonicalVersionPath(versionPath)
+    val version = versions(canonicalPath)
+    val manifest = version
+      .manifest(root)
+      .getOrElse(
+        throw new IllegalStateException(
+          s"$version has no manifest in the file space at $root: is the file space mounted there?"
+        )
+      )
+    // A manifest keeps its files by path.
+    manifest.files
+      .take(atMost)
+      .map(file => ListedFile(s"$canonicalPath/${file.path}", version.placeOf(file.path)))
   }
 }

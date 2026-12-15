@@ -321,16 +321,18 @@ object ComputingUnitManagingResource {
   )
 
   // Overrides, forwarded only when set: each has a default in the unit's own configuration
-  // (application.conf, storage.conf, environments.conf), so its absence is not an error. One must agree
-  // with the Dashboard: the endpoints a unit reads input links from must include the one the
-  // Dashboard signs them for.
+  // (application.conf, storage.conf, environments.conf, file-space.conf), so its absence is
+  // not an error. One must agree with this service: a unit looks for its folder of the file
+  // space where this service has its pods mount it (KubernetesClient.unitMounts), so a
+  // deployment that moves it moves it for both.
   // USER_SYS_ENABLED and SCHEDULE_GENERATOR_ENABLE_COST_BASED_SCHEDULE_GENERATOR are absent
   // from both lists -- their conf keys went away with #3831 and #3542, so nothing reads them.
   // TODO: use AmberConfig here; it is only accessible in workflow-executing-service
   private val optionalComputingUnitEnvNames: Seq[String] = Seq(
     EnvironmentalVariable.ENV_MAX_WORKFLOW_WEBSOCKET_REQUEST_PAYLOAD_SIZE_KB,
     EnvironmentalVariable.ENV_WEB_SERVER_WORKFLOW_STATE_CLEANUP_IN_SECONDS,
-    EnvironmentalVariable.ENV_INPUT_LINKS_ALLOWED_ENDPOINTS,
+    EnvironmentalVariable.ENV_FILE_SPACE_UNITS_MOUNTS,
+    EnvironmentalVariable.ENV_FILE_SPACE_UNITS_WAIT_SECONDS,
     EnvironmentalVariable.ENV_ENVIRONMENTS_UNIT_WAIT_MINUTES,
     EnvironmentalVariable.ENV_ICEBERG_CATALOG_REST_CONNECTION_TIMEOUT_MS,
     EnvironmentalVariable.ENV_ICEBERG_CATALOG_REST_SOCKET_TIMEOUT_MS,
@@ -423,8 +425,9 @@ object ComputingUnitManagingResource {
     * [[optionalComputingUnitEnv]] forward.
     *
     * No login to the Texera database is among them, nor its address: a unit has no database
-    * ([[org.apache.texera.web.ComputingUnitMaster.NoDatabase]]). Nor is LakeFS: a run reads its
-    * files through the links its plan holds.
+    * ([[org.apache.texera.web.ComputingUnitMaster.NoDatabase]]). Nor is the storage of datasets
+    * and of models: a run reads its files in the unit's folder of the file space, which its
+    * pods mount (design/file-space.md).
     */
   private[resource] def computingUnitEnvironment(
       lookup: String => Option[String]

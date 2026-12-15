@@ -24,7 +24,7 @@ import com.typesafe.scalalogging.LazyLogging
 import io.opentelemetry.api.trace.{Span, StatusCode}
 import io.reactivex.rxjava3.disposables.{CompositeDisposable, Disposable}
 import io.reactivex.rxjava3.subjects.BehaviorSubject
-import org.apache.texera.common.config.{ApplicationConfig, EnvironmentalVariable}
+import org.apache.texera.common.config.{ApplicationConfig, EnvironmentalVariable, FileSpaceConfig}
 import org.apache.texera.observability.{SpanAttrs, TexeraTracer}
 import org.apache.texera.amber.core.WorkflowRuntimeException
 import org.apache.texera.amber.core.storage.RepositoryMountManager
@@ -49,6 +49,7 @@ import org.apache.texera.web.service.execution.ExecutionStart
 import org.apache.texera.web.storage.{ExecutionStateStore, WorkflowStateStore}
 import org.apache.texera.web.{SubscriptionManager, WorkflowLifecycleManager}
 
+import java.nio.file.{Path, Paths}
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
@@ -89,6 +90,14 @@ object WorkflowService extends LazyLogging {
     sys.env.get(EnvironmentalVariable.ENV_CU_ID).map(_.trim).flatMap(_.toIntOption)
 
   /**
+    * Where computing unit `cuid` has its folder of the file space mounted, on every one of its
+    * machines (design/file-space.md). The files a plan's operators read are there, once the
+    * unit was given them. A unit that was told which unit it is mounts that folder alone; one
+    * that was not has the folders of every unit, and reads in the one a start names.
+    */
+  def inputFolderOf(cuid: Int): Path = Paths.get(FileSpaceConfig.unitFolder(cuid))
+
+  /**
     * What a start is answered when its run could not even be built.
     *
     * @param executionId the execution the start was of; None where its plan did not say
@@ -123,7 +132,7 @@ object WorkflowService extends LazyLogging {
           .filter(_ != cuid)
           .map(own => s"This is computing unit $own, not $cuid.")
           .toLeft(())
-      executionPlan <- ExecutionStart.check(plan, uid, System.currentTimeMillis())
+      executionPlan <- ExecutionStart.check(plan, uid)
     } yield CheckedStart(executionPlan, cuid, uid)
 
   /**
@@ -376,7 +385,8 @@ class WorkflowService(
       execution.addSubscription(lifeCycleManager.registerCleanUpOnStateChange(executionStateStore))
       executionService.onNext(execution)
       published = true
-      execution.startPlan(start.executionPlan, start.startedBy).foreach { setupErr =>
+      val inputFolder = Some(WorkflowService.inputFolderOf(start.computingUnitId))
+      execution.startPlan(start.executionPlan, start.startedBy, inputFolder).foreach { setupErr =>
         span.recordException(setupErr)
         span.setStatus(StatusCode.ERROR)
       }

@@ -63,6 +63,7 @@ import org.apache.texera.amber.engine.common.executionrecord.RecordingExecutionR
 import org.apache.texera.amber.engine.common.executionruntimestate.ExecutionMetadataStore
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.error.ErrorUtils.getStackTraceWithAllCauses
+import org.apache.texera.common.config.FileSpaceConfig
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.web.model.websocket.event.ExecutionDurationUpdateEvent
 import org.apache.texera.web.WorkflowLifecycleManager
@@ -79,6 +80,7 @@ import org.scalatest.matchers.should.Matchers
 import org.slf4j.LoggerFactory
 
 import java.io.IOException
+import java.nio.file.{Path, Paths}
 import java.util.UUID
 import java.util.concurrent.{
   ConcurrentHashMap,
@@ -205,7 +207,8 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
     * executions it started apart from every other service's. `supersedeFailure` fails its
     * supersede, and `buildFailure` the building of a run. `whileStarting` runs while a run is
     * started, which is while it is being set up. `started` is what each run was started from: its
-    * plan, and the user who started it. `records` is what each run's record was told, by
+    * plan, and the user who started it; `folders` is where each was told the unit has its folder
+    * of the file space. `records` is what each run's record was told, by
     * execution: a run's record is started before the run is built, and is a
     * [[RecordingExecutionRecorder]].
     */
@@ -216,6 +219,7 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
       buildFailure: Option[RuntimeException] = None,
       whileStarting: () => Unit = () => (),
       val started: ArrayBuffer[(ExecutionPlan, Int)] = ArrayBuffer.empty,
+      val folders: ArrayBuffer[Option[Path]] = ArrayBuffer.empty,
       val records: TrieMap[Long, RecordingExecutionRecorder] = TrieMap.empty
   ) extends WorkflowService(
         WorkflowIdentity(testWid.toLong),
@@ -227,9 +231,11 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
           new WorkflowExecutionService(context, null, executionStateStore, errorHandler, None) {
             override def startPlan(
                 executionPlan: ExecutionPlan,
-                startedBy: Int
+                startedBy: Int,
+                inputFolder: Option[Path]
             ): Option[Throwable] = {
               started += ((executionPlan, startedBy))
+              folders += inputFolder
               whileStarting()
               startFailure.foreach(failure => throw failure)
               None
@@ -755,6 +761,9 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
     started.workflowContext should be theSameInstanceAs executionPlan.context
     started.workflowContext.executionId shouldBe ExecutionIdentity(startedEid.toLong)
     started.workflowContext.workflowSettings.dataTransferBatchSize shouldBe 64
+    // Its workers read the plan's files in the folder of the unit asked: where every machine
+    // of a unit has the unit's folder of the file space mounted.
+    service.folders shouldBe Seq(Some(Paths.get(FileSpaceConfig.unitsMounts, storedCuid.toString)))
 
     // A second start of it is refused, however it comes, leaving the run started as it is.
     startOn(service, plan) shouldBe
@@ -886,6 +895,14 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
         s"Execution $askedUnitEid of workflow $testWid starts on computing unit $storedCuid"
       )
     ) shouldBe 1
+    // It reads its files in that unit's folder, and not in the folder of the service's unit.
+    service.folders shouldBe Seq(Some(WorkflowService.inputFolderOf(storedCuid)))
+    WorkflowService.inputFolderOf(storedCuid) should not be WorkflowService.inputFolderOf(testCuid)
+  }
+
+  "WorkflowService.inputFolderOf" should "be the unit's own folder, under where units have theirs mounted" in {
+    WorkflowService.inputFolderOf(42) shouldBe Paths.get(FileSpaceConfig.unitsMounts, "42")
+    WorkflowService.inputFolderOf(42).toString shouldBe FileSpaceConfig.unitFolder(42)
   }
 
   it should "publish a run that fails before it is published, so its sessions see why" in {

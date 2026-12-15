@@ -186,8 +186,8 @@ class CacheKeyUtilSpec extends AnyFlatSpec with Matchers {
 
   private val scanned = OperatorInputs(
     files = Seq(
-      InputFile("dataset:///ds-1/c0mm1t/a.csv", physicalAddress = "s3://bucket/data/a1"),
-      InputFile("dataset:///ds-1/c0mm1t/b.csv", physicalAddress = "s3://bucket/data/b1")
+      InputFile("dataset:///7/3/a.csv", place = "datasets/7/3/a.csv"),
+      InputFile("dataset:///7/3/b.csv", place = "datasets/7/3/b.csv")
     ),
     listing = Some(FileListing(Seq("/dataset/a@x.io/ds/v1/a.csv"))),
     csvParserMaxColumns = Some(512)
@@ -214,41 +214,32 @@ class CacheKeyUtilSpec extends AnyFlatSpec with Matchers {
       keyOf(first, "b")
   }
 
-  it should "hold neither a file's link nor when the link expires" in {
-    val unlinked = planOf(eid = 41, inputs = scanned)
-    def linkedAt(expiresAtMs: Long): PhysicalPlan =
-      planOf(
-        eid = 42,
-        inputs = scanned.copy(files = scanned.files.map { file =>
-          file.copy(
-            url = s"http://store/${file.name}?X-Amz-Signature=$expiresAtMs",
-            expiresAtMs = expiresAtMs
-          )
-        })
-      )
-    // A file read through a link still names the object that holds it here, which no plan a
-    // unit is handed does: the link alone is what differs.
-    keyOf(linkedAt(1763856000000L), "b") shouldEqual keyOf(unlinked, "b")
-    keyOf(linkedAt(1763859600000L), "b") shouldEqual keyOf(unlinked, "b")
-    keyOf(unlinked, "b").json should not include "X-Amz-Signature"
+  it should "hold each file an upstream operator reads by its name and its place in the file space" in {
+    val json = keyOf(planOf(eid = 41, inputs = scanned), "b").json
+
+    json should include(""""name":"dataset:///7/3/a.csv"""")
+    json should include(""""place":"datasets/7/3/a.csv"""")
+    json should include(""""place":"datasets/7/3/b.csv"""")
   }
 
-  it should "change when the object that holds a file an upstream operator reads changes, or the file's name does" in {
+  it should "change when the place of a file an upstream operator reads changes, or the file's name does" in {
     val base = keyOf(planOf(eid = 41, inputs = scanned), "b").hash
     def reading(files: Seq[InputFile]): String =
       keyOf(planOf(eid = 41, inputs = scanned.copy(files = files)), "b").hash
-    // Another version of the dataset: the same file, by another commit, in another object.
+    // Another version of the dataset: the same file, under another number, at another place.
     reading(
       Seq(
-        InputFile("dataset:///ds-1/c0mm1t2/a.csv", physicalAddress = "s3://bucket/data/a2"),
+        InputFile("dataset:///7/4/a.csv", place = "datasets/7/4/a.csv"),
         scanned.files(1)
       )
     ) should not equal base
-    // The same name, kept in another object.
-    reading(
-      Seq(scanned.files.head.copy(physicalAddress = "s3://bucket/data/a2"), scanned.files(1))
-    ) should
-      not equal base
+    // The same name, at the place of another version's file, of another dataset's, of a model's.
+    Seq("datasets/7/4/a.csv", "datasets/8/3/a.csv", "models/7/3/a.csv").foreach { place =>
+      withClue(s"$place: ") {
+        reading(Seq(scanned.files.head.copy(place = place), scanned.files(1))) should
+          not equal base
+      }
+    }
     // One file fewer.
     reading(scanned.files.take(1)) should not equal base
     // The order the files come in is not theirs: a plan names them in the order of their names.

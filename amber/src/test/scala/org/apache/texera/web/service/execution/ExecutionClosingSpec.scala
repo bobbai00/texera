@@ -386,6 +386,18 @@ class ExecutionClosingSpec extends AnyFlatSpec with Matchers {
       "its computing unit did not start it: " + "x" * 499
   }
 
+  "ExecutionClosing.filesNotAttached" should "say the file service's reason, cut as a compile error is" in {
+    filesNotAttached("Computing unit 7 has ended.") shouldBe
+      "its computing unit was not given its files: Computing unit 7 has ended."
+    filesNotAttached("x" * 600) shouldBe
+      "its computing unit was not given its files: " + "x" * ExecutionLogStore.MaxReasonLength
+    val pair = "😀"
+    filesNotAttached("x" * 499 + pair + "tail") shouldBe
+      "its computing unit was not given its files: " + "x" * 499
+    // What a create that could not even ask says, in the same words but for the reason.
+    FilesNotAttached shouldBe "its computing unit could not be given its files"
+  }
+
   "ExecutionClosing.Settings" should "refuse an interval that is no interval, and negative limits" in {
     an[IllegalArgumentException] should be thrownBy settings.copy(intervalSeconds = 0)
     an[IllegalArgumentException] should be thrownBy settings.copy(intervalSeconds = -30)

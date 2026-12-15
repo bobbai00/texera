@@ -46,7 +46,6 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import java.net.URI
-import java.time.Instant
 
 /**
   * The checks a computing unit makes of the plan a request to start an execution carries, before
@@ -59,8 +58,6 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
   private val eid = 975001L
   private val uid = 9752
   private val ownWarehouse = s"user-$uid-3"
-
-  private val now = Instant.parse("2026-11-16T12:00:00Z").toEpochMilli
 
   /** What executions' replay logs are resolved against on the unit of the checks below. */
   private val logRoot = new URI("file:///var/texera/replay-logs/")
@@ -103,8 +100,8 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
     )
 
   /**
-    * The plan of a run of the sources `reads` names, each with the files it reads through links,
-    * as the Dashboard writes it: of `lines` alone, which reads none, unless a case gives others.
+    * The plan of a run of the sources `reads` names, each with the files it reads, as the
+    * Dashboard writes it: of `lines` alone, which reads none, unless a case gives others.
     *
     * @param saved where the plan reads the saved result of a source from, three rows each
     * @param loop  whether the sources start a loop
@@ -150,21 +147,18 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
   private def check(
       plan: String = planText(),
       user: Int = uid,
-      nowMs: Long = now,
       warehousesEnabled: Boolean = true,
       replayLogRoot: Option[URI] = Some(logRoot)
   ): Either[String, ExecutionPlan] =
     ExecutionStart.check(
       plan,
       user,
-      nowMs,
       warehousesEnabled,
       replayLogRoot
     )
 
-  /** The file `name` as a plan's operator reads it, through a link that lasts to `expiresAtMs`. */
-  private def file(name: String, expiresAtMs: Long): InputFile =
-    InputFile(name, s"http://texera-rustfs:9000/texera-dataset/$name", expiresAtMs)
+  /** The file `name` as a plan's operator reads it: at its place in the file space. */
+  private def file(name: String): InputFile = InputFile(name, s"datasets/7/3/$name")
 
   // --- the plan, and whose it is ---
 
@@ -241,31 +235,47 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
     check(warehousesEnabled = false).isRight shouldBe true
   }
 
-  // --- the input links ---
+  // --- the files it reads ---
 
-  it should "refuse a plan whose earliest input link has expired, naming when" in {
-    val earliest = now - 1000
-    // Whichever operator reads through the link, and wherever it is among the operator's files.
+  it should "pass a plan with the files its operators read, each at its place, and one that reads none" in {
+    // Whether the unit has the files is not asked here: nothing is read, and a plan does not
+    // grow old. An operator that is not given its file says so when it opens it.
     val reads = Map(
-      "lines" -> Seq(file("a.csv", now + 60000)),
-      "numbers" -> Seq(file("b.csv", now + 30000), file("c.csv", earliest))
+      "lines" -> Seq(file("a.csv")),
+      "numbers" -> Seq(file("b.csv"), file("c.csv"))
     )
-    check(planText(reads = reads)) shouldBe Left(
-      s"The plan's input links expired at ${Instant.ofEpochMilli(earliest)}. Run the workflow " +
-        "again."
-    )
-    // A link that expires now has expired.
-    check(planText(reads = Map("lines" -> Seq(file("a.csv", now))))) shouldBe Left(
-      s"The plan's input links expired at ${Instant.ofEpochMilli(now)}. Run the workflow again."
-    )
-  }
-
-  it should "pass a plan whose input links have not expired, and one that reads no input" in {
-    val reads = Map("lines" -> Seq(file("a.csv", now + 1)))
     val plan = check(planText(reads = reads)).getOrElse(fail("refused"))
-    plan.plan.operators.map(_.inputs) shouldBe Set(OperatorInputs(files = reads("lines")))
+    plan.plan.operators.map(_.inputs) shouldBe
+      Set(OperatorInputs(files = reads("lines")), OperatorInputs(files = reads("numbers")))
+    plan.plan.inputPlaces shouldBe
+      Seq("datasets/7/3/a.csv", "datasets/7/3/b.csv", "datasets/7/3/c.csv")
     check().map(_.plan.operators.map(_.inputs)) shouldBe
       Right(Set(OperatorInputs.defaultInstance))
+  }
+
+  it should "refuse a plan that names a file by what is no place in the file space, in the codec's words" in {
+    // The Dashboard service writes no such plan, and its writer refuses one: each is the text
+    // of a plan it writes, with the place of the file changed.
+    val honest = planText(reads = Map("lines" -> Seq(file("a.csv"))))
+    Seq(
+      "../../../etc/passwd",
+      "/etc/passwd",
+      "datasets/7/3/../../8/1/a.csv",
+      "mounts/42/datasets/7/3/a.csv",
+      "environments/1/1/cpu/bin/python",
+      "http://texera-rustfs:9000/texera-dataset/a.csv"
+    ).foreach { place =>
+      withClue(s"$place: ") {
+        val changed = honest.replace("datasets/7/3/a.csv", place)
+        changed should not be honest
+        check(changed) shouldBe Left(
+          s"The file a.csv of operator lines-main is at '$place', which is not the place of a " +
+            "file of a dataset or of a model in the file space."
+        )
+      }
+    }
+    check(honest.replace("datasets/7/3/a.csv", "")) shouldBe
+      Left("The file a.csv of operator lines-main does not say where it is kept.")
   }
 
   // --- the replay logs ---
@@ -330,15 +340,6 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
     check(planText(replayLog = log), replayLogRoot = None) shouldBe Left(
       s"The plan writes its replay log to $shown, and this computing unit keeps no replay logs."
     )
-  }
-
-  it should "check the plan's replay logs before its input links" in {
-    val plan = planText(
-      reads = Map("lines" -> Seq(file("a.csv", now - 1000))),
-      replayLog = Some(new URI("file:///etc/texera/"))
-    )
-    check(plan).left.getOrElse(fail("passed")) should
-      startWith("The plan writes its replay log to file:/etc/texera/")
   }
 
   // --- saved results ---

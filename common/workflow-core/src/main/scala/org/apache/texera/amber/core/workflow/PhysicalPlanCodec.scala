@@ -24,6 +24,7 @@ import com.fasterxml.jackson.core.util.{DefaultIndenter, DefaultPrettyPrinter, S
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.google.protobuf.empty.Empty
 import org.apache.texera.amber.core.executor.OperatorInputs
+import org.apache.texera.filespace.VersionPlace
 import org.apache.texera.amber.core.storedplan.StoredAttribute.{AttributeType => StoredType}
 import org.apache.texera.amber.core.storedplan.StoredPartitionInfo.Kind
 import org.apache.texera.amber.core.storedplan.StoredPartitionRequirement.Requirement
@@ -69,22 +70,18 @@ import scala.util.control.NonFatal
   * its schema, every output port its storage location, and the links form no cycle. A plan read back can be run but not compiled
   * again ([[ReadBackSchemaPropagation]]).
   *
-  * A plan is saved in the same format before its files are linked ([[encodeUnlinked]],
-  * [[decodeUnlinked]]): as the compile that made it hands it to the service that signs its
-  * links, each file with the address of the object that holds it where its link will be.
-  * [[encode]] and [[decode]] take only a plan whose files all have their links, which is the
-  * plan a computing unit runs.
+  * Each file an operator reads is saved with its place in the file space, which is the same
+  * in the plan the compile hands over and in the one a computing unit runs.
   */
 object PhysicalPlanCodec {
 
   /** The version of the format this codec writes, and the only one it reads. */
-  val FormatVersion: Int = 5
+  val FormatVersion: Int = 6
 
   /**
-    * The most bytes of UTF-8 a plan's text may be, and an update's: 16 MiB. A plan holds a link
-    * to each file its operators read, so it grows with the files it lists: at the default of
-    * `constants.max-listed-files`, with links of 600 characters, it is about 9 MiB. The limit
-    * keeps a plan within what its way to the computing unit takes: the longest string a JSON
+    * The most bytes of UTF-8 a plan's text may be, and an update's: 16 MiB. A plan holds the
+    * name and the place of each file its operators read, so it grows with the files it lists.
+    * The limit keeps a plan within what its way to the computing unit takes: the longest string a JSON
     * reader takes (20 million characters), and the largest message between the nodes of a
     * computing unit (30 MiB), which hands each operator its part. An update takes the same way.
     */
@@ -180,22 +177,12 @@ object PhysicalPlanCodec {
     * from its context.
     *
     * @throws IllegalArgumentException if the plan is not one made to run under its context, with
-    *                                  a link to each file its operators read
+    *                                  the place of each file its operators read
     */
-  def encode(plan: ExecutionPlan): StoredPhysicalPlan = encode(plan, linked = true)
-
-  /**
-    * Saves `plan` as [[encode]] does, before its files are linked: each file its operators read
-    * has the address of the object that holds it, and no link.
-    *
-    * @throws IllegalArgumentException as [[encode]] does, and if a file has a link or no address
-    */
-  def encodeUnlinked(plan: ExecutionPlan): StoredPhysicalPlan = encode(plan, linked = false)
-
-  private def encode(plan: ExecutionPlan, linked: Boolean): StoredPhysicalPlan = {
+  def encode(plan: ExecutionPlan): StoredPhysicalPlan = {
     val context = plan.context
     val physicalPlan = plan.plan
-    physicalPlan.operators.foreach(requireRunnableUnder(context, _, linked))
+    physicalPlan.operators.foreach(requireRunnableUnder(context, _))
     requireConsistent(physicalPlan, context.workflowSettings.outputPortsNeedingStorage)
     requirePortsListTheirLinks(physicalPlan)
     StoredPhysicalPlan(
@@ -222,17 +209,7 @@ object PhysicalPlanCodec {
     *
     * @throws IllegalArgumentException if the plan is not one [[encode]] saves in this version
     */
-  def decode(stored: StoredPhysicalPlan): ExecutionPlan = decode(stored, linked = true)
-
-  /**
-    * Reads back a plan saved before its files were linked, as [[decode]] reads one whose files
-    * are: a plan [[encodeUnlinked]] saves.
-    *
-    * @throws IllegalArgumentException as [[decode]] does, and if a file has a link or no address
-    */
-  def decodeUnlinked(stored: StoredPhysicalPlan): ExecutionPlan = decode(stored, linked = false)
-
-  private def decode(stored: StoredPhysicalPlan, linked: Boolean): ExecutionPlan = {
+  def decode(stored: StoredPhysicalPlan): ExecutionPlan = {
     val workflowId = stored.workflowId.getOrElse(refuse("The plan names no workflow."))
     val executionId = stored.executionId.getOrElse(refuse("The plan names no execution."))
     val settings = decodeSettings(stored.settings.getOrElse(refuse("The plan has no settings.")))
@@ -240,7 +217,7 @@ object PhysicalPlanCodec {
     val linksInto = stored.links.groupBy(link => (link.toOpId, link.toPortId))
     val linksOutOf = stored.links.groupBy(link => (link.fromOpId, link.fromPortId))
     val operators = stored.operators.map(
-      decodeOperator(workflowId, executionId, stored.warehouse, linksInto, linksOutOf, linked)
+      decodeOperator(workflowId, executionId, stored.warehouse, linksInto, linksOutOf)
     )
     requireDistinct(operators.map(_.id))(id => s"Operator ${show(id)}")
     val plan = PhysicalPlan(operators.toSet, stored.links.toSet)
@@ -337,11 +314,7 @@ object PhysicalPlanCodec {
 
   // ----- encoding -----
 
-  private def requireRunnableUnder(
-      context: WorkflowContext,
-      op: PhysicalOp,
-      linked: Boolean
-  ): Unit = {
+  private def requireRunnableUnder(context: WorkflowContext, op: PhysicalOp): Unit = {
     val name = show(op.id)
     if (op.resourceBinding.isDefined) {
       refuse(
@@ -382,7 +355,7 @@ object PhysicalPlanCodec {
           refuse(s"The $side port ${show(id)} of operator $name has no schema: ${error.getMessage}")
         }
     }
-    requireInputs(name, op.inputs, linked)
+    requireInputs(name, op.inputs)
     op.storageLocations.keys.find(!op.outputPorts.contains(_)).foreach { id =>
       refuse(
         s"Operator $name has a storage location for its output port ${show(id)}, which it does " +
@@ -650,8 +623,7 @@ object PhysicalPlanCodec {
       executionId: ExecutionIdentity,
       warehouse: Option[String],
       linksInto: Map[(PhysicalOpIdentity, PortIdentity), Seq[PhysicalLink]],
-      linksOutOf: Map[(PhysicalOpIdentity, PortIdentity), Seq[PhysicalLink]],
-      linked: Boolean
+      linksOutOf: Map[(PhysicalOpIdentity, PortIdentity), Seq[PhysicalLink]]
   )(stored: StoredPhysicalOp): PhysicalOp = {
     val id = stored.id.getOrElse(refuse("An operator of the plan has no id."))
     val name = show(id)
@@ -710,7 +682,7 @@ object PhysicalPlanCodec {
       port.portId -> location
     }.toMap
     val inputs = stored.inputs.getOrElse(OperatorInputs.defaultInstance)
-    requireInputs(name, inputs, linked)
+    requireInputs(name, inputs)
     val op = PhysicalOp(
       id = id,
       workflowId = workflowId,
@@ -1135,37 +1107,20 @@ object PhysicalPlanCodec {
   /**
     * Fails unless each file operator `operator` reads has a name, and is given once and in the
     * order of the names; and the operator reads a CSV file, if it reads one, under a limit of at
-    * least one column. In a plan whose files are `linked`, each file is read through a link that
-    * expires after the epoch, and names no address; in one whose files are not, each names the
-    * address its link is to be signed for, and has no link.
+    * least one column. Each file says its place in the file space: that of a file of one version
+    * of a dataset or of a model, which is all a computing unit reads in its folder.
     */
-  private def requireInputs(operator: String, inputs: OperatorInputs, linked: Boolean): Unit = {
+  private def requireInputs(operator: String, inputs: OperatorInputs): Unit = {
     inputs.files.foreach { file =>
       if (file.name.isEmpty) refuse(s"A file operator $operator reads has no name.")
-      if (linked) {
-        if (file.url.isEmpty) refuse(s"Operator $operator has no link to its file ${file.name}.")
-        if (file.expiresAtMs < 1) {
-          refuse(
-            s"The link to the file ${file.name} of operator $operator expires at " +
-              s"${file.expiresAtMs} ms since the epoch, which is not after it."
-          )
-        }
-        if (file.physicalAddress.nonEmpty) {
-          refuse(
-            s"The file ${file.name} of operator $operator has its link and still names where " +
-              "it is kept: a link takes the address's place."
-          )
-        }
-      } else {
-        if (file.physicalAddress.isEmpty) {
-          refuse(s"The file ${file.name} of operator $operator does not say where it is kept.")
-        }
-        if (file.url.nonEmpty || file.expiresAtMs != 0) {
-          refuse(
-            s"The file ${file.name} of operator $operator has a link already: only a plan " +
-              "whose files are not linked yet names where they are kept."
-          )
-        }
+      if (file.place.isEmpty) {
+        refuse(s"The file ${file.name} of operator $operator does not say where it is kept.")
+      }
+      if (VersionPlace.fileAt(file.place).isEmpty) {
+        refuse(
+          s"The file ${file.name} of operator $operator is at '${file.place}', which is not the " +
+            "place of a file of a dataset or of a model in the file space."
+        )
       }
     }
     val names = inputs.files.map(_.name)

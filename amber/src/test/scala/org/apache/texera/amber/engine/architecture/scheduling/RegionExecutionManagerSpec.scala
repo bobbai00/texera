@@ -69,6 +69,7 @@ import org.apache.texera.amber.engine.common.virtualidentity.util.COORDINATOR
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpecLike
 
+import java.nio.file.Paths
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic
 import scala.collection.mutable
@@ -268,9 +269,9 @@ class RegionExecutionManagerSpec
     assert(fixture.rpcProbe.initializedExecutors == Seq(OpExecWithClassName("bound")))
   }
 
-  it should "initialize executors with what the plan says they read, and where the unit reads links from" in {
+  it should "initialize executors with what the plan says they read, and where the unit has its folder of the file space" in {
     val reads = OperatorInputs(
-      files = Seq(InputFile("a.csv", "http://texera-rustfs:9000/texera-dataset/a", Long.MaxValue)),
+      files = Seq(InputFile("a.csv", "datasets/7/3/a.csv")),
       csvParserMaxColumns = Some(731)
     )
     val fixture = createSingleRegionFixture(
@@ -281,7 +282,7 @@ class RegionExecutionManagerSpec
         None,
         None,
         None,
-        inputLinkEndpoints = Seq("http://texera-rustfs:9000")
+        inputFolder = Some(Paths.get("/var/lib/texera/mounts/42"))
       )
     )
 
@@ -289,7 +290,20 @@ class RegionExecutionManagerSpec
 
     val Seq(request) = fixture.rpcProbe.initializations
     assert(request.inputs == reads)
-    assert(request.inputLinkEndpoints == Seq("http://texera-rustfs:9000"))
+    assert(request.inputFolder == "/var/lib/texera/mounts/42")
+  }
+
+  it should "name no folder to the executors of a unit that has none" in {
+    val fixture = createSingleRegionFixture(
+      endWorkerResponse = _ => None,
+      physicalOp = createSourceOp("test-op"),
+      coordinatorConfig = CoordinatorConfig(None, None, None, None)
+    )
+
+    launchRegion(fixture.manager)
+
+    val Seq(request) = fixture.rpcProbe.initializations
+    assert(request.inputFolder.isEmpty)
   }
 
   it should "fail the region without initializing any executor when a mount is refused" in {

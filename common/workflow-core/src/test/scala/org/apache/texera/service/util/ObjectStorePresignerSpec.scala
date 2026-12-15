@@ -64,8 +64,8 @@ class ObjectStorePresignerSpec extends AnyFlatSpec with Matchers {
       Duration.ofHours(1)
     )
 
-    // The reader's address of the store, whatever the bucket: scheme, host and port are what a
-    // computing unit checks a link against before it follows it.
+    // The reader's address of the store, whatever the bucket: the signature covers the host,
+    // so a link works at that address alone.
     val url = new URI(signed.url)
     (url.getScheme, url.getHost, url.getPort) shouldBe (("http", "texera-rustfs", 9000))
     url.getPath shouldBe "/texera-dataset/dataset-12/data/gdm5 a/b+c,_Zs.csv"

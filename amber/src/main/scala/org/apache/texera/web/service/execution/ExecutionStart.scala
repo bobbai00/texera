@@ -24,7 +24,6 @@ import org.apache.texera.amber.core.workflow.{ExecutionPlan, PhysicalPlanCodec}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 
 import java.net.URI
-import java.time.Instant
 import scala.util.Try
 import scala.util.control.NonFatal
 
@@ -44,11 +43,12 @@ object ExecutionStart {
     * Reads `plan`, the plan a request to start an execution carries, and checks it. It must be a
     * plan this unit reads, which names its execution and its workflow; writing into the default
     * warehouse or one of the user's own ([[UserWarehouse]]), which this deployment serves;
-    * replaying and writing replay logs only where this unit keeps them; with none of the
-    * links its operators read files through expired by `nowMs`; and reading saved results only
-    * where an earlier execution of its workflow stored them in its warehouse, which the plan's
-    * reader checks ([[PhysicalPlanCodec.decode]]), and only as a plan with no loop that neither
-    * replays nor writes a replay log.
+    * replaying and writing replay logs only where this unit keeps them; and reading saved
+    * results only where an earlier execution of its workflow stored them in its warehouse,
+    * which the plan's reader checks ([[PhysicalPlanCodec.decode]]), and only as a plan with no
+    * loop that neither replays nor writes a replay log. The files its operators read are not
+    * looked for here: an operator finds its file in the unit's folder of the file space, or
+    * fails saying it was not given it.
     *
     * @param uid           the user who asks to start the execution
     * @param replayLogRoot what executions' replay logs are resolved against on this unit; None
@@ -59,7 +59,6 @@ object ExecutionStart {
   def check(
       plan: String,
       uid: Int,
-      nowMs: Long,
       warehousesEnabled: Boolean = StorageConfig.warehouseEnabled,
       replayLogRoot: Option[URI] = ApplicationConfig.faultToleranceLogRootFolder
   ): Either[String, ExecutionPlan] =
@@ -76,7 +75,6 @@ object ExecutionStart {
         )
       } else {
         misplacedReplayLog(executionPlan, replayLogRoot)
-          .orElse(expiredLinks(executionPlan, nowMs))
           .orElse(savedResultsNotToRead(executionPlan))
           .toLeft(executionPlan)
       }
@@ -92,17 +90,6 @@ object ExecutionStart {
       .flatMap(text => Try(PhysicalPlanCodec.fromJson(text)).toOption)
       .flatMap(_.executionId)
       .map(_.id)
-
-  /** Why `plan` cannot be started for the links it reads files through, expired by `nowMs`. */
-  private def expiredLinks(plan: ExecutionPlan, nowMs: Long): Option[String] =
-    plan.plan.operators.iterator
-      .flatMap(_.inputs.files)
-      .map(_.expiresAtMs)
-      .minOption
-      .filter(_ <= nowMs)
-      .map { expiry =>
-        s"The plan's input links expired at ${Instant.ofEpochMilli(expiry)}. Run the workflow again."
-      }
 
   /**
     * Why `plan` may not read the saved results it names in place of computing them. A plan with

@@ -99,6 +99,5 @@ class ArrowSourceOpExec(
     reader.foreach(_.close())
     root.foreach(_.close())
     allocator.foreach(_.close())
-    input.close()
   }
 }

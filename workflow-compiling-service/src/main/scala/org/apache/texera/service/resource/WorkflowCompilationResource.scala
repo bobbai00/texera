@@ -73,7 +73,7 @@ class WorkflowCompilationResource extends LazyLogging {
     val context = new WorkflowContext(workflowId = WorkflowIdentity(0))
 
     // Compile the pojo using WorkflowCompiler, for editing: an operator's error is returned,
-    // never thrown, and no plan to run is made, so no file is linked and no dataset or model
+    // never thrown, and no plan to run is made, so no file is located and no dataset or model
     // version pinned.
     val compilationResult =
       new WorkflowCompiler(

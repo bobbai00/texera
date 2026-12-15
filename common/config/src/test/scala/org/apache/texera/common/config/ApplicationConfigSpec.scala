@@ -151,6 +151,11 @@ class ApplicationConfigSpec extends AnyFlatSpec with Matchers {
     ifUnset("WORKFLOW_EXECUTION_SERVICE_ENDPOINT")(
       ApplicationConfig.computingUnitEndpoint shouldBe "http://localhost:8085"
     )
+    // Where the Dashboard service reaches the file service, which gives a unit a plan's files:
+    // the address the agent service is given for it too.
+    ifUnset("FILE_SERVICE_ENDPOINT")(
+      ApplicationConfig.fileServiceEndpoint shouldBe "http://localhost:9092"
+    )
   }
 
   "ApplicationConfig AI assistant" should "expose the ai-assistant-server config block" in {

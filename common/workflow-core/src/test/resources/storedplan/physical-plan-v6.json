@@ -1,5 +1,5 @@
 {
-  "formatVersion": 5,
+  "formatVersion": 6,
   "workflowId": {
     "id": "7"
   },
@@ -234,9 +234,8 @@
       "inputs": {
         "files": [
           {
-            "name": "dataset:///ds-1/d4t4/a.csv",
-            "url": "http://texera-rustfs:9000/texera-dataset/a?X-Amz-Signature=5ecr3t",
-            "expiresAtMs": "1763856000000"
+            "name": "dataset:///7/3/a.csv",
+            "place": "datasets/7/3/a.csv"
           }
         ],
         "listing": {

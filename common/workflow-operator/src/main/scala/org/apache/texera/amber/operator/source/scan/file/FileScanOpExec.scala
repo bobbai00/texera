@@ -33,10 +33,11 @@ class FileScanOpExec private[scan] (
     objectMapper.readValue(descString, classOf[FileScanOpDesc])
 
   /**
-    * The tuples of the file `tuple` names, by its first string field, read through the plan's
-    * link to it (see [[FileScanOpDesc]]). No other name is looked up.
+    * The tuples of the file `tuple` names, by its first string field, read where the plan says
+    * the file is in the unit's folder (see [[FileScanOpDesc]]). No other name is looked up.
     *
-    * @throws FileNotFoundException if the plan carries no link to the file
+    * @throws FileNotFoundException if the plan does not name the file, or the file is not in
+    *                               the unit's folder
     */
   override def processTuple(tuple: Tuple, port: Int): Iterator[TupleLike] = {
     val fileName = tuple.getFields.collectFirst { case s: String => s }.get

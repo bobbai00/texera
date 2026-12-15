@@ -65,7 +65,6 @@ import org.apache.texera.amber.engine.common.executionrecord.ExecutionRecorder
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
-import org.apache.texera.amber.operator.FixtureInputs
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.util.HeaderField
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
@@ -106,7 +105,8 @@ import org.apache.texera.web.service.execution.{
   FixtureCompilingService,
   OperatorUpdates,
   RecordingCatalogAccess,
-  RecordingComputingUnits
+  RecordingComputingUnits,
+  RecordingFileService
 }
 import org.apache.texera.web.service.{
   ExecutionResultService,
@@ -1139,7 +1139,7 @@ class WorkflowWebsocketResourceSpec
       extends ExecutionCreator(
         compiling = new FixtureCompilingService(),
         units = units,
-        linker = FixtureInputs.linker,
+        files = new RecordingFileService(),
         replayLogRoot = None,
         warehousesEnabled = false,
         costHints = NoHints,

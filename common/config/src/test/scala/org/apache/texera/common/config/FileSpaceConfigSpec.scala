@@ -48,6 +48,18 @@ class FileSpaceConfigSpec extends AnyFlatSpec with Matchers {
     }
   }
 
+  it should "give each unit a folder of its own there, named by the unit's id" in {
+    FileSpaceConfig.unitFolder(42) shouldBe s"${FileSpaceConfig.unitsMounts}/42"
+    FileSpaceConfig.unitFolder(7) should not be FileSpaceConfig.unitFolder(77)
+    ifUnset("TEXERA_FILE_SPACE_UNITS_MOUNTS") {
+      FileSpaceConfig.unitFolder(42) shouldBe "/var/lib/texera/mounts/42"
+    }
+  }
+
+  it should "wait five seconds for a file a unit was given to show in its folder" in {
+    ifUnset("TEXERA_FILE_SPACE_UNITS_WAIT_SECONDS")(FileSpaceConfig.unitsWaitSeconds shouldBe 5L)
+  }
+
   "A profile's name" should "be one this Texera has" in {
     FileSpaceConfig.profileOf("local") shouldBe Some("local")
     FileSpaceConfig.profileOf(" local ") shouldBe Some("local")

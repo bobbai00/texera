@@ -30,7 +30,6 @@ import org.apache.texera.amber.core.storage.{
   ExecutionNamespace,
   ExecutionTables,
   IcebergCatalogInstance,
-  InputLinker,
   VFSURIFactory
 }
 import org.apache.texera.amber.core.storage.model.VirtualDocument
@@ -126,8 +125,8 @@ object TestUtils {
     * list the fixture dataset version, whose files are kept there too; a UDF's datasets and
     * models are the fixture versions; the site's settings are the defaults; and each operator
     * that runs Python is bound to a fixture environment version, which a spec's unit, running
-    * Python locally, runs in its one Python. A plan made is linked to the fixture server
-    * ([[planText]]), as the Dashboard service links one to the object store.
+    * Python locally, runs in its one Python. A plan made names each fixture file by its
+    * place in the fixture's folder, which stands for the unit's ([[readingFixtureFiles]]).
     */
   val fixtureBindings: CompileFor.Run = CompileFor.Run(
     files = TestOperators.fixtureFileResolver,
@@ -143,13 +142,13 @@ object TestUtils {
 
   /**
     * `config`, the configuration of a run's coordinator, for a spec whose plan is bound to the
-    * fixtures: its workers read links from the fixture server, where the fixture linker links
-    * files, as a computing unit's read them from its object store.
+    * fixtures: its workers read files in the fixture's folder, where the fixture locator says
+    * they are, as a computing unit's read them in the unit's folder of the file space.
     */
-  def readingFixtureLinks(
+  def readingFixtureFiles(
       config: CoordinatorConfig = CoordinatorConfig.default
   ): CoordinatorConfig =
-    config.copy(inputLinkEndpoints = FixtureInputs.linkEndpoints)
+    config.copy(inputFolder = Some(FixtureInputs.unitFolder))
 
   /** The directory the computing unit of a spec mounts datasets and models under. */
   val fixtureUnitMountRoot: Path = Paths.get("/mnt/texera-mounts")
@@ -163,32 +162,28 @@ object TestUtils {
 
   /**
     * The plan of `logicalPlan` made to run under `context`, as the Dashboard service answers an
-    * execution's: compiled as the compiling service compiles it (`PlanToRun.make`), then each
-    * file linked from where the plan says it is kept, by `linker`, and the context's cost hints,
-    * the replay and the replay log added.
+    * execution's: compiled as the compiling service compiles it (`PlanToRun.make`), then the
+    * context's cost hints, the replay and the replay log added.
     */
   def planText(
       context: WorkflowContext,
       logicalPlan: LogicalPlanPojo,
       bindings: CompileFor.Run = fixtureBindings,
       replay: Option[ReplaySource] = None,
-      replayLog: Option[URI] = None,
-      linker: InputLinker = FixtureInputs.linker
+      replayLog: Option[URI] = None
   ): String = {
-    val made = PhysicalPlanCodec.decodeUnlinked(
+    val made = PhysicalPlanCodec.decode(
       PhysicalPlanCodec.fromJson(PlanToRun.make(context, bindings, logicalPlan))
     )
     made.context.costHints = context.costHints
     PhysicalPlanCodec.toJson(
-      PhysicalPlanCodec.encode(
-        ExecutionPlan(made.context, made.plan.linkedBy(linker), replay, replayLog)
-      )
+      PhysicalPlanCodec.encode(ExecutionPlan(made.context, made.plan, replay, replayLog))
     )
   }
 
   /**
     * The workflow of `operators` and `links`, made to run under `context` as a run's is: its plan
-    * made, linked and saved as text ([[planText]]), and the engine's plan read back from that as
+    * made and saved as text ([[planText]]), and the engine's plan read back from that as
     * the fixture unit runs it (`WorkflowExecutionService.mountedUnder`), so a spec runs what a
     * run would. `context` takes the settings and cost hints saved with the plan, the ports whose
     * results are stored among them.
@@ -213,13 +208,13 @@ object TestUtils {
         WorkflowExecutionService.mountedUnder(readBack.plan, Some(fixtureUnitMountRoot))
       )
     } else {
-      // The compile PlanToRun.make makes a run's plan with, linked but not saved: for a run, so
-      // an error throws rather than leaving no physical plan.
+      // The compile PlanToRun.make makes a run's plan with, not saved: for a run, so an error
+      // throws rather than leaving no physical plan.
       val result = new WorkflowCompiler(context, fixtureBindings).compile(logicalPlan)
       context.workflowSettings = context.workflowSettings.copy(
         outputPortsNeedingStorage = result.outputPortsNeedingStorage
       )
-      Workflow(context, result.physicalPlan.get.linkedBy(FixtureInputs.linker))
+      Workflow(context, result.physicalPlan.get)
     }
   }
 
@@ -337,7 +332,7 @@ object TestUtils {
       system,
       workflow.context,
       workflow.physicalPlan,
-      readingFixtureLinks(),
+      readingFixtureFiles(),
       e => completion.updateIfEmpty(Throw(e))
     )
     try {
@@ -522,7 +517,7 @@ object TestUtils {
       system,
       workflow.context,
       workflow.physicalPlan,
-      readingFixtureLinks(),
+      readingFixtureFiles(),
       error => {}
     )
     // Timeout for control-command acks (start/pause/reconfigure/resume).

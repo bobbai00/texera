@@ -55,7 +55,7 @@ import org.apache.texera.amber.operator.udf.python.{
   PythonUDFOpDescV2,
   PythonUdfUiParameterInjector
 }
-import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, StateTransferFunc, TestOperators}
+import org.apache.texera.amber.operator.{LogicalOp, StateTransferFunc, TestOperators}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
@@ -252,7 +252,7 @@ class OperatorUpdatesSpec
       extends ExecutionCreator(
         compiling = new FixtureCompilingService(),
         units = new RecordingComputingUnits(),
-        linker = FixtureInputs.linker,
+        files = new RecordingFileService(),
         replayLogRoot = None,
         warehousesEnabled = false,
         costHints = NoHints,

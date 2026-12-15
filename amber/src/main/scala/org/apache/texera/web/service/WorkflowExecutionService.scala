@@ -58,10 +58,17 @@ object WorkflowExecutionService {
 
   /**
     * The configuration the coordinator of a run of `executionPlan` starts with: this unit's, with
-    * the replay and the replay log the plan holds.
+    * the replay and the replay log the plan holds, and where the unit has its folder of the
+    * file space mounted, in which the run's workers read the plan's input files.
+    *
+    * @param inputFolder None on a unit that has no folder of the file space
     */
-  def coordinatorConfigOf(executionPlan: ExecutionPlan): CoordinatorConfig =
+  def coordinatorConfigOf(
+      executionPlan: ExecutionPlan,
+      inputFolder: Option[Path]
+  ): CoordinatorConfig =
     CoordinatorConfig.default.copy(
+      inputFolder = inputFolder,
       stateRestoreConfOpt = executionPlan.replay.map(replay =>
         StateRestoreConfig(
           readFrom = replay.logLocation,
@@ -186,14 +193,22 @@ class WorkflowExecutionService(
     * go on for the runs after it; a run whose environment cannot be made ready ends FAILED, with
     * why as its error.
     *
-    * @param startedBy the user who asked to start it: only they may change its operators
+    * @param startedBy   the user who asked to start it: only they may change its operators
+    * @param inputFolder where the unit the start was asked of has its folder of the file space
+    *                    mounted, in which the run's operators read their files
+    *                    ([[WorkflowService.inputFolderOf]]); None on a unit that has none, where
+    *                    an operator that reads a file fails when it opens it
     * @return Some(failure) when the run could not be set up, once reported through the error
     *         handler: nothing is kept of it, and its engine, if one was built, is shut down.
     *         None once the run is set up
     */
-  def startPlan(executionPlan: ExecutionPlan, startedBy: Int): Option[Throwable] = {
+  def startPlan(
+      executionPlan: ExecutionPlan,
+      startedBy: Int,
+      inputFolder: Option[Path] = None
+  ): Option[Throwable] = {
     starter = Some(startedBy)
-    Try(setUp(executionPlan, startedBy)) match {
+    Try(setUp(executionPlan, startedBy, inputFolder)) match {
       case Failure(failure) =>
         errorHandler(failure)
         Some(failure)
@@ -209,12 +224,17 @@ class WorkflowExecutionService(
     * it. All of them or none: when a service cannot be built, the engine built before it is shut
     * down.
     */
-  private def setUp(executionPlan: ExecutionPlan, startedBy: Int): RunServices = {
+  private def setUp(
+      executionPlan: ExecutionPlan,
+      startedBy: Int,
+      inputFolder: Option[Path]
+  ): RunServices = {
     val workflow = Workflow(
       workflowContext,
       WorkflowExecutionService.mountedUnder(executionPlan.plan, mountRoot)
     )
-    val coordinatorConfig = WorkflowExecutionService.coordinatorConfigOf(executionPlan)
+    val coordinatorConfig =
+      WorkflowExecutionService.coordinatorConfigOf(executionPlan, inputFolder)
     val client =
       createAmberRuntime(workflowContext, workflow.physicalPlan, coordinatorConfig, errorHandler)
     try {

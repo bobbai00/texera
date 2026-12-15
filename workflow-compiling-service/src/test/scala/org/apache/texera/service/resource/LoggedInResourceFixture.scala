@@ -57,6 +57,15 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
   /** A file of the private dataset, named the way a user names it in an operator. */
   protected val privateDatasetFilePath = "/dataset/owner@test.com/private_dataset/v1/notes.txt"
 
+  /** The private dataset's id, once `insertUsersAndPrivateDataset` has made the dataset. */
+  protected var privateDatasetDid: Integer = _
+
+  /** What every file of the private dataset resolves to begins with: it names the dataset. */
+  protected def privateDatasetUriPrefix: String = s"dataset:///$privateDatasetDid/"
+
+  /** Where the private dataset's versions are in the file space. */
+  protected def privateDatasetPlacePrefix: String = s"datasets/$privateDatasetDid/"
+
   /**
     * The mapper Jersey reads and writes bodies with in production: Dropwizard's, as the service
     * sets it up, so Dropwizard's own modules take part as they do there.
@@ -88,7 +97,7 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
     userDao.insert(owner)
     userDao.insert(otherUser)
 
-    val did = ResourceFixtures.dataset(
+    privateDatasetDid = ResourceFixtures.dataset(
       getDSLContext,
       owner.getUid,
       name = "private_dataset",
@@ -97,7 +106,7 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
     )
     ResourceFixtures.datasetVersion(
       getDSLContext,
-      did,
+      privateDatasetDid,
       owner.getUid,
       name = "v1",
       versionHash = privateDatasetVersionHash

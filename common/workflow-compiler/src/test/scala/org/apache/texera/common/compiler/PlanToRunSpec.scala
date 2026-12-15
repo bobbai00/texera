@@ -20,7 +20,10 @@
 package org.apache.texera.common.compiler
 
 import org.apache.texera.amber.core.executor.{InputFile, OperatorInputs}
-import org.apache.texera.amber.core.storage.{LakeFSDatasetVersionLister, LakeFSInputFileLocator}
+import org.apache.texera.amber.core.storage.{
+  FileSpaceDatasetVersionLister,
+  FileSpaceInputFileLocator
+}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
   OperatorIdentity,
@@ -42,11 +45,14 @@ import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
 import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
+import org.apache.texera.common.config.FileSpaceConfig
 import org.apache.texera.dao.MockTexeraDB
 import org.jooq.exception.DataAccessException
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import java.nio.file.Paths
 
 class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll with MockTexeraDB {
 
@@ -66,8 +72,8 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
       warehouse = Some("warehouse-34")
     )
 
-  // The scan reads a fixture on the local disk, which is where the fixture locator says it is
-  // kept; no operator names a dataset, a model or a Python environment.
+  // The scan reads a fixture on the local disk, at the place the fixture locator gives it in
+  // the file space; no operator names a dataset, a model or a Python environment.
   private val fixtureBindings: CompileFor.Run = CompileFor.Run(
     files = TestOperators.fixtureFileResolver,
     settings = CompileSettings.Default,
@@ -99,9 +105,13 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
     TestOperators.smallCsvScanOpDesc() ::
       List.fill(count)(TestOperators.keywordSearchOpDesc("Region", "Asia"))
 
-  /** The plan `made`, read as the service that links its files reads it. */
+  /** The plan `made`, read as the Dashboard service and a computing unit read it. */
   private def planOf(made: String): ExecutionPlan =
-    PhysicalPlanCodec.decodeUnlinked(PhysicalPlanCodec.fromJson(made))
+    PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(made))
+
+  // The place the fixture locator gives the file the small scan reads.
+  private val scannedPlace: String =
+    FixtureInputs.placeOf(Paths.get(TestOperators.CountrySalesSmallCsvPath))
 
   /** scan -> search -> search-2, and beside them x -> y -> x, a cycle the first three never reach. */
   private def withCycleElsewhere(): LogicalPlanPojo = {
@@ -118,12 +128,16 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
     )
   }
 
-  "PlanToRun.bindingsFor" should "bind a plan to where LakeFS keeps its files, with none of the object store's keys" in {
-    PlanToRun.bindingsFor(7).locator should be theSameInstanceAs LakeFSInputFileLocator
+  "PlanToRun.bindingsFor" should "bind a plan to where its files are in the deployment's file space" in {
+    val locator = PlanToRun.bindingsFor(7).locator
+
+    locator should be theSameInstanceAs FileSpaceInputFileLocator.forDeployment
+    FileSpaceInputFileLocator.forDeployment.root shouldBe Paths.get(FileSpaceConfig.root)
   }
 
-  it should "bind a plan to the listings of the dataset versions LakeFS keeps" in {
-    PlanToRun.bindingsFor(7).lister shouldBe a[LakeFSDatasetVersionLister]
+  it should "bind a plan to the listings of the dataset versions the file space holds" in {
+    // Which versions its user may list, and what of each, is `FileSpaceDatasetVersionListerSpec`'s.
+    PlanToRun.bindingsFor(7).lister shouldBe a[FileSpaceDatasetVersionLister]
   }
 
   it should "bind a plan to the environments of the catalog its user may run in" in {
@@ -163,30 +177,26 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
     planContext.costHints shouldBe None
     executionPlan.replay shouldBe None
     executionPlan.replayLog shouldBe None
-    // The file its scan reads is the one file the plan reads, where the locator says it is
-    // kept, and with no link: a compile holds none of the object store's keys.
+    // The file its scan reads is the one file the plan reads, under the name the scan knows
+    // it by and at the place the locator gives it: the plan holds no link and no secret.
     val scanned = TestOperators.localFileUri(TestOperators.CountrySalesSmallCsvPath)
     executionPlan.plan.operators.flatMap(op => op.inputs.files.map(op.id.logicalOpId -> _)) shouldBe
-      Set(
-        operators.head.operatorIdentifier ->
-          InputFile(scanned.toASCIIString, physicalAddress = scanned.toString)
-      )
+      Set(operators.head.operatorIdentifier -> InputFile(scanned.toASCIIString, scannedPlace))
   }
 
-  it should "make a plan that only reads back as one whose files are still to be linked" in {
+  it should "make a plan a computing unit runs as it is, which says what the unit has to be given" in {
     val operators = searches(1)
 
     val made = PlanToRun.make(newContext(), fixtureBindings, pojo(operators, chain(operators: _*)))
 
-    // A computing unit reads only a plan whose files have their links.
-    val refusal = intercept[IllegalArgumentException] {
-      PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(made))
-    }
-    refusal.getMessage should include("has no link to its file")
-    // Linked, it is one.
-    val unlinked = planOf(made)
-    val linked = unlinked.copy(plan = unlinked.plan.linkedBy(FixtureInputs.linker))
-    PhysicalPlanRoundTrip.assertRoundTrips(linked)
+    // Nothing is added to its files before it is run: it is saved and read back as it is.
+    val plan = planOf(made)
+    PhysicalPlanRoundTrip.assertRoundTrips(plan)
+    // And the files to attach to the unit that runs it are its files' places.
+    plan.plan.inputPlaces shouldBe Seq(scannedPlace)
+    made should include(scannedPlace)
+    made should not include "\"url\""
+    made should not include "expiresAtMs"
   }
 
   it should "save a plan that reads nothing from outside the run with no input" in {
@@ -359,7 +369,7 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
 
   /**
     * The key of each output port of the plan made to run for `workflow` under `context`, as the
-    * service that links the plan's files computes them: from the plan before it is linked.
+    * Dashboard service computes them: from the plan as the compile made it.
     */
   private def keysOf(
       workflow: LogicalPlanPojo,
@@ -402,17 +412,20 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
     scanChanged(portOf("search")) should not be before(portOf("search"))
   }
 
-  it should "change when a file an operator reads is kept elsewhere, as another version of a dataset's file is" in {
+  it should "change when a file an operator reads is at another place, as another version of a dataset's file is" in {
     val before = keysOf(scanThenSearch())
-    // The same workflow, naming the same file, whose bytes the store now keeps at another
-    // address.
-    val moved = fixtureBindings.copy(locator = file => s"${FixtureInputs.locator.locate(file)}.v2")
+    // The same workflow, naming the same file, which is now the next version's.
+    val moved = fixtureBindings.copy(locator = { file =>
+      val place = FixtureInputs.locator.locate(file)
+      place should startWith("datasets/1/1/")
+      place.replaceFirst("^datasets/1/1/", "datasets/1/2/")
+    })
 
     val after = keysOf(scanThenSearch(), bindings = moved)
 
     after(portOf("scan")) should not be before(portOf("scan"))
     after(portOf("search")) should not be before(portOf("search"))
-    // And is the same again once it is kept where it was.
+    // And is the same again once it is where it was.
     keysOf(scanThenSearch()) shouldBe before
   }
 }

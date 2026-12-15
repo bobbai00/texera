@@ -19,12 +19,7 @@
 
 package org.apache.texera.amber.core.storage
 
-import org.apache.texera.amber.core.storage.model.{
-  LakeFSFileDocument,
-  OnVersionedFileResource,
-  ReadonlyLocalFileDocument,
-  VirtualDocument
-}
+import org.apache.texera.amber.core.storage.model.{ReadonlyLocalFileDocument, VirtualDocument}
 import org.apache.iceberg.catalog.TableIdentifier
 import org.apache.texera.amber.core.storage.result.ResultSchema
 import org.apache.texera.amber.core.storage.result.iceberg.IcebergDocument
@@ -41,9 +36,12 @@ import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import java.io.FileNotFoundException
 import java.net.URI
-import java.nio.file.{Files, Paths}
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files, Path}
 import java.util.UUID
+import scala.jdk.StreamConverters._
 
 /**
   * Unit tests for `DocumentFactory`.
@@ -141,25 +139,89 @@ class DocumentFactorySpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
   // openReadonlyDocument -- scheme dispatch
   // ---------------------------------------------------------------------------
 
-  private val versionHash = "97fd4c2a755b69b7c66d322eab40b7e5c2ad5d10"
-
-  "openReadonlyDocument" should "return a LakeFSFileDocument for the dataset scheme" in {
-    val datasetUri = new URI(s"dataset:///repo/$versionHash/file.txt")
-    val doc = DocumentFactory.openReadonlyDocument(datasetUri)
-    doc shouldBe a[LakeFSFileDocument]
-    doc.getURI shouldBe datasetUri
+  /** A folder that stands for the file space, as a service that only reads it has it. */
+  private def withFileSpace[T](test: Path => T): T = {
+    val space = Files.createTempDirectory("doc-factory-space-")
+    try test(space)
+    finally Files.walk(space).toScala(Seq).reverse.foreach(Files.delete)
   }
 
-  it should "return a LakeFSFileDocument for the model scheme and parse its URI components" in {
-    val modelUri = new URI(s"model:///model-1/$versionHash/weights/model.pt")
-    val doc = DocumentFactory.openReadonlyDocument(modelUri)
-    doc shouldBe a[LakeFSFileDocument]
-    doc.getURI shouldBe modelUri
+  private def put(space: Path, place: String, said: String): Path = {
+    val file = place.split("/").foldLeft(space)(_.resolve(_))
+    Files.createDirectories(file.getParent)
+    Files.write(file, said.getBytes(UTF_8))
+  }
 
-    val resource = doc.asInstanceOf[OnVersionedFileResource]
-    resource.getRepositoryName() shouldBe "model-1"
-    resource.getVersionHash() shouldBe versionHash
-    resource.getFileRelativePath() shouldBe Paths.get("weights", "model.pt").toString
+  "openReadonlyDocument" should "open a dataset's file where the file space has it" in
+    withFileSpace { space =>
+      val file = put(space, "datasets/7/3/raw/visits.csv", "id,name")
+
+      val doc =
+        DocumentFactory.openReadonlyDocument(new URI("dataset:///7/3/raw/visits.csv"), space)
+      doc shouldBe a[ReadonlyLocalFileDocument]
+      // The file itself: nothing is fetched, and nothing is copied.
+      doc.getURI shouldBe file.toUri
+      doc.asFile().toPath shouldBe file
+      new String(doc.asInputStream().readAllBytes(), UTF_8) shouldBe "id,name"
+    }
+
+  it should "open a model's file, and one whose names a URI encodes" in
+    withFileSpace { space =>
+      put(space, "models/4/12/weights/model.pt", "w")
+      put(space, "datasets/7/3/my folder/100% a+b ü.csv", "odd")
+
+      val model =
+        DocumentFactory.openReadonlyDocument(new URI("model:///4/12/weights/model.pt"), space)
+      new String(model.asInputStream().readAllBytes(), UTF_8) shouldBe "w"
+      // As FileResolver writes the URI of such a name.
+      val odd = VersionedFile(ResourceType.Dataset, 7, 3, "my folder/100% a+b ü.csv").uri
+      new String(
+        DocumentFactory.openReadonlyDocument(odd, space).asInputStream().readAllBytes(),
+        UTF_8
+      ) shouldBe "odd"
+    }
+
+  it should "keep the two kinds apart: a dataset's URI opens no model's file" in
+    withFileSpace { space =>
+      put(space, "models/7/3/a.csv", "a model's")
+
+      val doc = DocumentFactory.openReadonlyDocument(new URI("dataset:///7/3/a.csv"), space)
+      doc.getURI shouldBe space.resolve("datasets/7/3/a.csv").toUri
+      intercept[FileNotFoundException](doc.asInputStream())
+    }
+
+  it should "refuse a dataset's or a model's URI that names no file of a version" in
+    withFileSpace { space =>
+      put(space, "datasets/7/3/a.csv", "x")
+      for (
+        uri <- Seq(
+          // The URIs of the storage this one replaced: a repository and a commit.
+          "dataset:///repo/97fd4c2a755b69b7c66d322eab40b7e5c2ad5d10/file.txt",
+          "model:///model-1/97fd4c2a755b69b7c66d322eab40b7e5c2ad5d10/weights/model.pt",
+          "dataset:///7/3",
+          "dataset:///7/3/",
+          "dataset:///7/3//a.csv",
+          "dataset:///7/3/../3/a.csv",
+          "dataset:///7/3/%2E%2E/3/a.csv",
+          "dataset:///0/3/a.csv",
+          "dataset:///7/0/a.csv",
+          "dataset://host/7/3/a.csv",
+          "dataset:///7/3/a.csv?x=1",
+          "dataset:///7/3/a.csv#x",
+          "dataset:7/3/a.csv"
+        )
+      ) withClue(uri) {
+        intercept[IllegalArgumentException](
+          DocumentFactory.openReadonlyDocument(new URI(uri), space)
+        ).getMessage should include("is not the URI of a file of a dataset or of a model")
+      }
+    }
+
+  it should "read the file space where file-space.root says it is, unless told another" in {
+    DocumentFactory.fileSpaceRoot.toString shouldBe
+      org.apache.texera.common.config.FileSpaceConfig.root
+    DocumentFactory.openReadonlyDocument(new URI("dataset:///7/3/a.csv")).getURI shouldBe
+      DocumentFactory.fileSpaceRoot.resolve("datasets/7/3/a.csv").toUri
   }
 
   it should "return a ReadonlyLocalFileDocument for the file scheme" in {
@@ -185,20 +247,13 @@ class DocumentFactorySpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
   // openDocument / createDocument / documentExists -- unsupported schemes
   // ---------------------------------------------------------------------------
 
-  "openDocument" should "return a LakeFSFileDocument and no schema for the dataset scheme" in {
-    val datasetUri = new URI(s"dataset:///repo/$versionHash/file.txt")
-    val (doc, schemaOpt) = DocumentFactory.openDocument(datasetUri)
-    doc shouldBe a[LakeFSFileDocument]
-    doc.getURI shouldBe datasetUri
-    schemaOpt shouldBe None
-  }
-
-  it should "return a LakeFSFileDocument and no schema for the model scheme" in {
-    val modelUri = new URI(s"model:///model-1/$versionHash/weights/model.pt")
-    val (doc, schemaOpt) = DocumentFactory.openDocument(modelUri)
-    doc shouldBe a[LakeFSFileDocument]
-    doc.getURI shouldBe modelUri
-    schemaOpt shouldBe None
+  // A dataset's or a model's file is read, never written: only openReadonlyDocument opens one.
+  "openDocument" should "not open a dataset's or a model's file" in {
+    for (uri <- Seq("dataset:///7/3/file.txt", "model:///4/12/weights/model.pt")) withClue(uri) {
+      intercept[UnsupportedOperationException](
+        DocumentFactory.openDocument(new URI(uri))
+      ).getMessage should include("opening the document")
+    }
   }
 
   it should "reject an unsupported scheme" in {

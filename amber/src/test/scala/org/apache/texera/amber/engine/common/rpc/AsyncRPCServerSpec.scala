@@ -196,38 +196,29 @@ class AsyncRPCServerSpec extends AnyFlatSpec with Matchers {
     }
   }
 
-  it should "trace a command that hands an executor a link without the link's signature" in {
-    val actorId = ActorVirtualIdentity("rpc-debug-trace-link")
-    val signature = "X-Amz-Signature=5ecr3t"
-    val fileName = "dataset:///dataset-12/9f3c/people.csv"
+  it should "trace a command that hands an executor a file with where the file is, which is no secret" in {
+    val actorId = ActorVirtualIdentity("rpc-debug-trace-file")
+    val fileName = "dataset:///12/3/people.csv"
     val request = InitializeExecutorRequest(
       totalWorkerCount = 1,
       opExecInitInfo = OpExecWithClassName("org.example.ScanExec", s"""{"fileName":"$fileName"}"""),
       isSource = true,
       loopStartPortUris = Map.empty,
-      inputs = OperatorInputs(files =
-        Seq(
-          InputFile(
-            fileName,
-            s"http://texera-rustfs:9000/texera-dataset/gdm5?$signature",
-            86400000L
-          )
-        )
-      ),
-      inputLinkEndpoints = Seq("http://texera-rustfs:9000")
+      inputs = OperatorInputs(files = Seq(InputFile(fileName, "datasets/12/3/people.csv"))),
+      inputFolder = "/var/lib/texera/mounts/42"
     )
     withCapturedLogs(actorId, Level.DEBUG) { events =>
       val (server, handler, _) = newFixture(actorId)
 
       server.receive(invocation("echoNumber", 15L, request), senderId)
 
-      // The handler is handed the link whole; the trace says where it leads, and not what
-      // signs it.
+      // A plan names a file by its place in the file space, and a unit reads it in its own
+      // folder: neither lets anything else read the file, so the trace says both.
       handler.lastRequest shouldBe request
       events().map(_.getFormattedMessage).filter(_.startsWith("receive command: ")) match {
         case Seq(only) =>
-          only should include("http://texera-rustfs:9000/texera-dataset/gdm5")
-          only should not include signature
+          only should include("datasets/12/3/people.csv")
+          only should include("/var/lib/texera/mounts/42")
         case other =>
           fail(s"expected exactly one command trace, got: $other")
       }
