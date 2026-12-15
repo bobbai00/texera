@@ -28,7 +28,7 @@ datasets, models and environments are stored and how they reach a computing unit
 |---|---|---|
 | 0 | Prove it: the conformance check, and a trial of the candidate filesystems | done on December 14, 2026: [What Stage 0 Found](#what-stage-0-found) |
 | 1 | The file space, and environments mounted from it | done on December 14, 2026: [What Stage 1 Built](#what-stage-1-built) |
-| 2 | Datasets and models are folders; LakeFS and the mounter leave | not started |
+| 2 | Datasets and models are folders; LakeFS and the mounter leave | in progress, two of its five steps done: [What Stage 2 Built](#what-stage-2-built) |
 | 3 | Folders for UDFs, on every node | not started |
 | 4 | Many machines | not started |
 
@@ -686,6 +686,112 @@ On December 14, 2026, on one host, with the images of the stage's tree (`bin/tex
   container.
 - **Done when** the `dataset/*` specs, `workflow/dataset-file.spec.ts` and the demos pass on both stacks with no
   LakeFS running.
+
+## What Stage 2 Built
+
+Stage 2 is in progress. It began on December 14, 2026, and this section grows with it.
+
+### The Order It Follows
+
+The stage above puts an interface between the file service and LakeFS first, and changes what is behind it later.
+That step was dropped: the file service's routes and their specs are that interface already, and a second one
+would have been written to be deleted. The stage goes in five steps, each with its modules' specs passing:
+
+| Step | What | Status |
+|---|---|---|
+| 1 | The module: `VersionedFolders`, `Uploads`, `HardLinks` | done |
+| 2 | The file service keeps datasets and models in the file space | done |
+| 3 | Attaching, and every reader: the attach route and its sweep, the compile side, the Dashboard, the unit, the agent service, pytexera, both frontends | not started |
+| 4 | The columns LakeFS needed are dropped; LakeFS and the mounter are deleted from code, stacks and CI | not started |
+| 5 | Images, both stacks made again from nothing, the end-to-end runs | not started |
+
+**Between steps 2 and 3, a workflow cannot read a dataset or a model made through the file service.** The file
+service writes to the file space, while the compile side and the unit still read through LakeFS's names. Every
+module's specs pass, because each uses its own fixtures. Deploy nothing from a commit between the two.
+
+### The Module
+
+- **Layout** (`VersionedFolders`, one for datasets and one for models): a version is `<kind>/<id>/<version>/`, and
+  its manifest is beside it at `<kind>/<id>/<version>.json`, written last: each file's path, size and SHA-256, and
+  one digest of the list. Staged files are in `staging/<kind>/<id>/files/`, a removal is a mark in
+  `staging/<kind>/<id>/removed/`, and an upload on its way is one file in `staging/<kind>/<id>/uploads/`.
+- **Publishing** builds the folder under its own number: a hard link for each file of the version before that was
+  neither removed nor staged again, and a hard link for each staged file. Each new file is read once, for its
+  SHA-256. A folder under a number no row names is what a publish that was cut off left, and is cleared first.
+  Staging is cleared (`settle`) once the row is written.
+- **Uploads** (`Uploads`): parts are written at their offsets into one file, in any order.
+- **Attaching** is `HardLinks`, the plan's `Links`, behind `Attacher`. `UnitFolders` makes and removes a unit's
+  folder.
+- **A file that has as many names as its filesystem allows is copied** (`FileSpace.link`), when publishing and
+  when attaching. A file space must allow 1,000 names to a file (`Conformance.LinksNeeded`), or copies would be
+  the rule.
+
+### The File Service
+
+- **It opens `file-space.root` when it starts, whatever `file-space.provider` says,** and does not start without
+  it: the short check, the layout, and the tie to its database (`ServiceFileSpace`, now in `common/resource`). So
+  a deployment needs a file space from this step on, where Stage 1 let one do without. On AWS, which has none
+  until Stage 4, the file service does not start.
+- **A version's row** says how many files and bytes it has, and the digest of its manifest: `file_count`,
+  `size_bytes`, and `version_hash`, which step 4 renames to `digest`. Making a version is one transaction: the next
+  number (which holds the resource's row), the folder, then the row. The latest version is the one with the
+  highest number.
+- **Sizes come from rows.** A listed dataset or model is as large as its latest version, and one with no version
+  is listed with size 0. Nothing asks storage.
+- **Every change of staged files holds the resource's row** (`Versions.lock`): an upload that finishes, a removal,
+  a reset, and the making of a version run one after the other for one resource. Reading what is staged holds
+  nothing.
+- **Uploads.** An upload's id is a UUID, and its file is `uploads/<id>`. A part goes to offset
+  `(number - 1) × part size`, and its row keeps the part's SHA-256 (in `etag`, which held the object store's tag).
+  The database still says which parts arrived. Finishing checks the file's size against its rows, then stages it.
+- **A download link is a link to the file service:** `/api/<dataset|model>/download?token=…`. The token is signed
+  with the services' secret for one file of one version, and works for 15 minutes (`DownloadTokens`). It names an
+  audience, so it is not taken for a user's token, nor a user's for it. The route needs no login, because a
+  browser follows a link without one. It streams the file and answers one range (206), or refuses a range the
+  file has no byte of (416).
+- **A file is now served from the app's own origin,** where a signed link to the object store was another origin.
+  So every download is an attachment, with `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that
+  sandboxes it. Only images, video and audio say what they are; everything else is `application/octet-stream`.
+- **A file is not compressed on its way** (`FileService.FileRoutes`): the server would compress it for a client
+  that accepts that, and then send neither the file's length nor ranges of the file's own bytes.
+- **A cover** redirects to such a link, as a path. Jersey would put the service's own address in front of it,
+  which is the wrong one behind a gateway, so the service turns that off.
+- **The clean-up job** (`storage.cleanup.enabled`, off by default) now covers models as well. Each round removes:
+  upload sessions older than the retention, with their files; staged files older than it that no upload in
+  progress is writing; upload files that no session names; and the folders of datasets and models that have no
+  row. With the job off, what a crash leaves behind stays.
+- **Paths** are checked once (`ResourceNaming`): each name at most 255 bytes, the path at most 1,024, no empty
+  name, no `.` or `..`, no NUL.
+- **Deleting** a dataset or a model removes its rows in the transaction and its folders after it.
+- **Went:** `LakeFSExceptionHandler` and `S3ProxyServlet`. `LakeFSFileNode` became `FileNode`. The service writes
+  neither `repository_name` nor `physical_address`; step 4 drops the columns.
+
+### What Answers Differently
+
+- A dataset or model that is created has no `repositoryName` (the field is still in the answer, empty, until
+  step 4).
+- An upload over its limit is refused with 413 and keeps its session, so it can be aborted or restarted.
+- A restart of an upload that fails leaves the upload it would have replaced whole.
+- A part that goes on after the length it announced is a 400.
+- A cover that names a file the version does not have is refused (400) when it is set.
+- The name of a version is checked for its length before the check for "no changes".
+
+### Checked
+
+On December 14 and 15, 2026, on one host. Specs only: no stack runs this step yet.
+
+- `sbt "FileService/test"`: 619 passed, in 25 suites. The resource specs run on a temporary folder where they
+  started a LakeFS container. `DatasetFileInputLinkSpec` still starts one, and goes with the linker in step 3.
+- `FileServiceHttpSpec` serves the routes as the service does and calls them over HTTP: an upload in one request
+  and in parts, a version, links, ranges, a cover. It found three things the other specs could not: a 416 that
+  lost its `Content-Range` to the server's own error page, downloads compressed on their way, and the redirect's
+  address.
+- `sbt "FileSpace/test"`: 246 passed. `"Resource/test"`: 78. `"ComputingUnitManagingService/test"`: 430.
+  `"WorkflowCore/testOnly org.apache.texera.amber.storage.FileResolverSpec"`: 56.
+- `sbt scalafmtCheckAll "scalafixAll --check"` found nothing, and compiles every module.
+- **Not checked:** the four commits of step 2 were built and tested together at the last, not one by one.
+  Parts of one upload sent through two replicas of the file service at once, on a network filesystem. A download
+  through the gateway, which step 5 runs.
 
 ## Stage 3: Folders For UDFs, On Every Node
 
