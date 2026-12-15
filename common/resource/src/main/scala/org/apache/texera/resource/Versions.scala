@@ -21,7 +21,7 @@ package org.apache.texera.resource
 
 import org.apache.texera.dao.jooq.generated.Tables.RESOURCE
 import org.jooq.impl.DSL
-import org.jooq.{DSLContext, Record, TableField}
+import org.jooq.{DSLContext, Field, Record, TableField}
 
 /**
   * The versions of a resource are weak entities: a version is identified by its resource and
@@ -66,4 +66,32 @@ object Versions {
       .fetchOne()
       .value1()
   }
+
+  /**
+    * The size of a resource, as a column to select beside the resource's own: the bytes of its
+    * latest version, as that version's row says, and 0 for a resource with no version. It is
+    * what a listing shows a dataset or a model to hold, whoever lists it.
+    *
+    * @param rid       the resource's id in the query the column is selected in
+    * @param resource  the column of the version table that holds the resource's id
+    * @param number    the column of the version table that holds the version's number
+    * @param sizeBytes the column of the version table that holds the bytes of the version
+    */
+  def latestSize(
+      rid: Field[Integer],
+      resource: TableField[_ <: Record, Integer],
+      number: TableField[_ <: Record, Integer],
+      sizeBytes: TableField[_ <: Record, java.lang.Long]
+  ): Field[java.lang.Long] =
+    DSL.coalesce(
+      DSL.field(
+        DSL
+          .select(sizeBytes)
+          .from(number.getTable)
+          .where(resource.eq(rid))
+          .orderBy(number.desc())
+          .limit(1)
+      ),
+      DSL.inline(java.lang.Long.valueOf(0L))
+    )
 }

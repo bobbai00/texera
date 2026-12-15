@@ -21,6 +21,10 @@ package org.apache.texera.resource
 
 import jakarta.ws.rs.{BadRequestException, ForbiddenException, NotFoundException}
 import org.apache.texera.dao.jooq.generated.Tables.{
+  DATASET,
+  DATASET_VERSION,
+  MODEL,
+  MODEL_VERSION,
   RESOURCE,
   RESOURCE_ACCESS,
   WORKFLOW_COMPUTING_UNIT,
@@ -47,8 +51,8 @@ import scala.jdk.CollectionConverters._
   * What the services of each kind ask of the one access rule: a level on a resource of their
   * own kind, who is a collaborator and who a passer-by, the rule as rows to join, the owner
   * whatever the access list says, a public resource listed once, who reaches a resource, a
-  * refusal as an answer, the resources of a repository, the numbering of versions, and a
-  * computing unit's own rule on top of the one rule.
+  * refusal as an answer, the resources of a repository, the numbering of versions, the size of
+  * a resource by its latest version, and a computing unit's own rule on top of the one rule.
   */
 class ResourceKindsSpec
     extends AnyFlatSpec
@@ -456,6 +460,57 @@ class ResourceKindsSpec
       .orderBy(WORKFLOW_VERSION.VNO)
       .fetch(WORKFLOW_VERSION.VNO)
       .asScala shouldBe (1 to 4 * each).map(Integer.valueOf)
+  }
+
+  "The size of a resource" should "be the bytes of its latest version, whatever the earlier ones held" in {
+    val sized = ResourceFixtures.dataset(ctx, bob.getUid, "sized")
+    val other = ResourceFixtures.dataset(ctx, bob.getUid, "other")
+    val size = Versions.latestSize(
+      DATASET.DID,
+      DATASET_VERSION.DID,
+      DATASET_VERSION.VNO,
+      DATASET_VERSION.SIZE_BYTES
+    )
+    def sizes: Map[Integer, Long] =
+      ctx
+        .select(DATASET.DID, size)
+        .from(DATASET)
+        .fetch()
+        .asScala
+        .map(row => row.value1() -> row.value2().longValue)
+        .toMap
+
+    // No version: a row each all the same, which says 0.
+    sizes shouldBe Map(sized -> 0L, other -> 0L)
+
+    ResourceFixtures.datasetVersion(ctx, sized, bob.getUid, sizeBytes = 100L)
+    sizes shouldBe Map(sized -> 100L, other -> 0L)
+
+    // The latest by its number: not the largest, not the sum, and not another resource's.
+    ResourceFixtures.datasetVersion(ctx, sized, bob.getUid, sizeBytes = 42L)
+    ResourceFixtures.datasetVersion(ctx, other, bob.getUid, sizeBytes = 7L)
+    sizes shouldBe Map(sized -> 42L, other -> 7L)
+
+    // A latest version that holds nothing is 0, not what the one before it held.
+    ResourceFixtures.datasetVersion(ctx, sized, bob.getUid, sizeBytes = 0L)
+    sizes shouldBe Map(sized -> 0L, other -> 7L)
+  }
+
+  it should "be asked of the kind's own versions, and take a name to be selected by" in {
+    // A dataset and a model, each with one version: neither is sized by the other's.
+    val dataset = ResourceFixtures.dataset(ctx, bob.getUid, "d")
+    val model = ResourceFixtures.model(ctx, bob.getUid, "m")
+    ResourceFixtures.datasetVersion(ctx, dataset, bob.getUid, sizeBytes = 11L)
+    ResourceFixtures.modelVersion(ctx, model, bob.getUid, sizeBytes = 2048L)
+    ResourceFixtures.modelVersion(ctx, model, bob.getUid, sizeBytes = 4096L)
+
+    val size = Versions
+      .latestSize(MODEL.MID, MODEL_VERSION.MID, MODEL_VERSION.VNO, MODEL_VERSION.SIZE_BYTES)
+      .as("size")
+    val row = ctx.select(MODEL.MID, size).from(MODEL).fetchOne()
+    row.get(MODEL.MID) shouldBe model
+    row.get(size).longValue shouldBe 4096L
+    row.get("size", classOf[java.lang.Long]).longValue shouldBe 4096L
   }
 
   // --- computing units ---

@@ -182,7 +182,7 @@ object ResourceFixtures {
 
   /**
     * The next version of dataset `did`, numbered after the versions it has and named `v<number>`
-    * unless `name` is given.
+    * unless `name` is given. Its row says it holds `sizeBytes` bytes when that is given.
     */
   def datasetVersion(
       ctx: DSLContext,
@@ -191,7 +191,8 @@ object ResourceFixtures {
       name: String = null,
       versionHash: String = "hash",
       creationTime: Timestamp = null,
-      dvid: Integer = null
+      dvid: Integer = null,
+      sizeBytes: java.lang.Long = null
   ): DatasetVersion = {
     val vno = ctx
       .select(DSL.coalesce(DSL.max(DATASET_VERSION.VNO), Integer.valueOf(0)).plus(1))
@@ -207,6 +208,7 @@ object ResourceFixtures {
     row.setName(Option(name).getOrElse(s"v$vno"))
     row.setVersionHash(versionHash)
     if (creationTime != null) row.setCreationTime(creationTime)
+    if (sizeBytes != null) row.setSizeBytes(sizeBytes)
     row.insert()
     row.into(classOf[DatasetVersion])
   }
@@ -254,7 +256,7 @@ object ResourceFixtures {
 
   /**
     * The next version of model `mid`, numbered after the versions it has and named `v<number>`
-    * unless `name` is given.
+    * unless `name` is given. Its row says it holds `sizeBytes` bytes when that is given.
     */
   def modelVersion(
       ctx: DSLContext,
@@ -263,7 +265,8 @@ object ResourceFixtures {
       name: String = null,
       versionHash: String = "hash",
       creationTime: Timestamp = null,
-      mvid: Integer = null
+      mvid: Integer = null,
+      sizeBytes: java.lang.Long = null
   ): ModelVersion = {
     val vno = ctx
       .select(DSL.coalesce(DSL.max(MODEL_VERSION.VNO), Integer.valueOf(0)).plus(1))
@@ -279,6 +282,7 @@ object ResourceFixtures {
     row.setName(Option(name).getOrElse(s"v$vno"))
     row.setVersionHash(versionHash)
     if (creationTime != null) row.setCreationTime(creationTime)
+    if (sizeBytes != null) row.setSizeBytes(sizeBytes)
     row.insert()
     row.into(classOf[ModelVersion])
   }
