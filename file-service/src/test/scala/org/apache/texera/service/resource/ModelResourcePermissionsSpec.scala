@@ -44,11 +44,13 @@ class ModelResourcePermissionsSpec extends AnyFlatSpec with Matchers {
     Option(m.getAnnotation(classOf[RolesAllowed]))
 
   // Anonymous-readable, mirroring the dataset side. The cover reads do their own
-  // public/grant check, so a private model's cover is still refused.
+  // public/grant check, so a private model's cover is still refused. `downloadFile` is what a
+  // download link leads to: the link's token is what lets its holder read.
   private val publicEndpointMethods: Set[String] = Set(
     "getPublicModel",
     "getPublicPresignedUrl",
     "getPublicPresignedUrlWithS3",
+    "downloadFile",
     "getPublicModelVersionList",
     "retrievePublicModelVersionRootFileNodes",
     "getModelCover",

@@ -23,8 +23,11 @@ import jakarta.ws.rs.BadRequestException
 import org.apache.commons.io.FilenameUtils
 import org.apache.texera.amber.core.storage.RepositoryKind
 import org.apache.texera.dao.SqlStates
+import org.apache.texera.filespace.VersionPlace
 import org.jooq.{DSLContext, Record}
 import org.jooq.exception.DataAccessException
+
+import java.nio.charset.StandardCharsets.UTF_8
 
 /**
   * Naming rules shared by every user-owned resource: what a name may contain, that a name is
@@ -34,6 +37,11 @@ object ResourceNaming {
 
   private val NAME_MAX_LENGTH = 128
   private val NAME_PATTERN = "^[A-Za-z0-9_-]+$".r
+
+  // What a filesystem takes for the name of one file or folder, and what this service takes
+  // for a whole path, which was the longest key of an object before.
+  private val FILE_NAME_MAX_BYTES = 255
+  private val FILE_PATH_MAX_BYTES = 1024
 
   /**
     * Rules:
@@ -78,6 +86,11 @@ object ResourceNaming {
     * applied to a path rather than a name. Rejects empty paths, paths that traverse above the
     * root, and absolute paths, and returns the normalized form.
     *
+    * A file of a version is a file in a folder of the file space (design/file-space.md), so
+    * the normalized path is the names of the folders it is in, then its own: a path that ends
+    * in "/", or holds a character no file name has, names no file. A name is at most
+    * 255 bytes long, and a path 1024.
+    *
     * @throws jakarta.ws.rs.BadRequestException if the path is invalid.
     */
   def validateAndNormalizeFilePathOrThrow(path: String): String = {
@@ -85,13 +98,30 @@ object ResourceNaming {
       throw new BadRequestException("Path cannot be empty")
     }
 
-    val normalized = FilenameUtils.normalize(path, true)
+    val normalized =
+      try FilenameUtils.normalize(path, true)
+      // A NUL character in the path.
+      catch { case _: IllegalArgumentException => null }
     if (normalized == null) {
       throw new BadRequestException("Invalid path")
     }
 
     if (FilenameUtils.getPrefixLength(normalized) > 0) {
       throw new BadRequestException("Absolute paths not allowed")
+    }
+
+    val names =
+      try VersionPlace.names(normalized)
+      catch { case _: IllegalArgumentException => throw new BadRequestException("Invalid path") }
+    if (names.exists(_.getBytes(UTF_8).length > FILE_NAME_MAX_BYTES)) {
+      throw new BadRequestException(
+        s"Invalid path: the name of a file or of a folder is at most $FILE_NAME_MAX_BYTES bytes long"
+      )
+    }
+    if (normalized.getBytes(UTF_8).length > FILE_PATH_MAX_BYTES) {
+      throw new BadRequestException(
+        s"Invalid path: a path is at most $FILE_PATH_MAX_BYTES bytes long"
+      )
     }
     normalized
   }

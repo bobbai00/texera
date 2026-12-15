@@ -25,7 +25,7 @@ import org.jooq.Record
 import java.util.Optional
 
 /**
-  * The presigned-download and multipart-upload delegations shared by every versioned
+  * The download and multipart-upload delegations shared by every versioned
   * file resource. DatasetResource and ModelResource each expose the same endpoints and
   * forwarded them to [[ResourceUploadService]] with their own storage descriptor; the two
   * copies differed only in that descriptor. A mixing-in resource supplies its
@@ -38,19 +38,13 @@ trait ResourceUploadSupport {
 
   protected def resourceStorage: ResourceStorage[_ <: Record, _ <: Record, _ <: Record]
 
-  protected def generatePresignedResponse(
-      encodedUrl: String,
-      repositoryName: String,
-      commitHash: String,
-      uid: Integer
-  ): Response =
-    ResourceUploadService.presignedUrlResponse(
-      resourceStorage,
-      encodedUrl,
-      repositoryName,
-      commitHash,
-      uid
-    )
+  /** A link to the file a logical path names, for a caller who may read it. */
+  protected def generatePresignedResponse(encodedUrl: String, uid: Integer): Response =
+    ResourceUploadService.presignedUrlResponse(resourceStorage, encodedUrl, uid)
+
+  /** The file a link leads to, or the part of it a `Range` header asks for. */
+  protected def downloadByLink(token: String, range: String): Response =
+    ResourceUploadService.downloadResponse(resourceStorage, token, range)
 
   protected def listMultipartUploads(resourceId: Integer, requesterUid: Int): Response =
     ResourceUploadService.listUploads(resourceStorage, resourceId, requesterUid)

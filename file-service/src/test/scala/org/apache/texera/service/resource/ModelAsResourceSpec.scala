@@ -30,7 +30,6 @@ import jakarta.ws.rs.{
   WebApplicationException
 }
 import org.apache.commons.vfs2.FileNotFoundException
-import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
 import org.apache.texera.amber.core.storage.{FileResolver, Models}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum, UserRoleEnum}
@@ -42,7 +41,7 @@ import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.resource.{AccessLevel, ResourceAccess, Resources}
-import org.apache.texera.service.MockLakeFS
+import org.apache.texera.service.MockFileSpace
 import org.apache.texera.service.resource.ModelResource.{
   CreateModelRequest,
   DashboardModel,
@@ -69,7 +68,7 @@ class ModelAsResourceSpec
     extends AnyFlatSpec
     with Matchers
     with MockTexeraDB
-    with MockLakeFS
+    with MockFileSpace
     with ResourceTestHelpers
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
@@ -98,8 +97,8 @@ class ModelAsResourceSpec
     Seq(bob, alice).foreach(users.insert)
   }
 
-  // Every test starts with no resource of any kind. The repositories of the models of the tests
-  // before stay in LakeFS: a mid is never given twice, so neither is a repository's name.
+  // Every test starts with no resource of any kind. The folders of the models of the tests
+  // before stay in the file space: a mid is never given twice, so neither is a folder's name.
   override protected def beforeEach(): Unit = {
     super.beforeEach()
     ctx.deleteFrom(RESOURCE_ACCESS).execute()
@@ -150,13 +149,9 @@ class ModelAsResourceSpec
     )
   }
 
-  /** Puts a file that no version holds yet in the model's repository, past the endpoints. */
+  /** Stages a file for the model's next version, past the endpoints. */
   private def stage(mid: Integer, path: String): Unit =
-    LakeFSStorageClient.writeFileToRepo(
-      Models.find(ctx, mid).get.repositoryName,
-      path,
-      new ByteArrayInputStream(path.getBytes(StandardCharsets.UTF_8))
-    )
+    stageFile(modelFolders, mid, path, path.getBytes(StandardCharsets.UTF_8))
 
   /** The numbers and names of the model's versions, in the order they were made. */
   private def versionsOf(mid: Integer): Seq[(Int, String)] =
@@ -312,7 +307,8 @@ class ModelAsResourceSpec
     resource.getCreatedIn shouldBe null
     (resource.getOwnerUid, resource.getCreatedBy) shouldBe ((bob.getUid, bob.getUid))
     ctx.fetchCount(RESOURCE_ACCESS, RESOURCE_ACCESS.RID.eq(made.model.mid)) shouldBe 0
-    made.model.repositoryName shouldBe s"model-${made.model.mid}"
+    // Nothing is made for it in the file space until a file is uploaded to it.
+    modelFolders.all should not contain made.model.mid.intValue
   }
 
   it should "answer with the fields the model table had as columns" in {

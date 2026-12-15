@@ -25,7 +25,7 @@ import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
-import org.apache.texera.service.MockLakeFS
+import org.apache.texera.service.MockFileSpace
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.BeforeAndAfterAll
@@ -35,7 +35,7 @@ import java.io.ByteArrayInputStream
 /**
   * The fixture the [[ModelResource]] endpoint specs share.
   *
-  * A spec gets the test database and LakeFS, an owner inserted ahead of the spec's
+  * A spec gets the test database and a file space, an owner inserted ahead of the spec's
   * [[extraUsers]], and helpers that create models, upload files and grant access. The helpers
   * act as the owner unless a caller passes another session.
   *
@@ -45,7 +45,7 @@ abstract class ModelResourceTestSupport(ownerUserName: String)
     extends AnyFlatSpec
     with Matchers
     with MockTexeraDB
-    with MockLakeFS
+    with MockFileSpace
     with BeforeAndAfterAll
     with ResourceTestHelpers {
 

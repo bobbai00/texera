@@ -21,15 +21,14 @@ package org.apache.texera.service.util
 
 import com.typesafe.scalalogging.LazyLogging
 import io.dropwizard.lifecycle.Managed
-import io.lakefs.clients.sdk.ApiException
-import io.lakefs.clients.sdk.model.Diff
-import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
 import org.apache.texera.dao.SqlServer
-import org.apache.texera.dao.jooq.generated.tables.Dataset.DATASET
-import org.apache.texera.dao.jooq.generated.tables.DatasetUploadSession.DATASET_UPLOAD_SESSION
-import org.jooq.DSLContext
+import org.apache.texera.dao.jooq.generated.tables.Resource.RESOURCE
+import org.apache.texera.filespace.{StagedChange, VersionedFolders}
+import org.apache.texera.resource.Versions
+import org.apache.texera.service.resource.ResourceStorage
+import org.jooq.{DSLContext, Record}
 
-import java.time.OffsetDateTime
+import java.time.{Instant, OffsetDateTime}
 import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
 import scala.jdk.CollectionConverters._
 
@@ -37,43 +36,47 @@ import scala.jdk.CollectionConverters._
   * Summary of one cleanup round.
   *
   * @param sessionsDeleted Number of abandoned upload session rows deleted.
-  * @param objectsReset    Number of staged (uncommitted) objects reset in LakeFS.
+  * @param filesReset      Number of staged (uncommitted) files taken out of staging.
+  * @param uploadsRemoved  Number of upload files removed that no session named.
+  * @param foldersRemoved  Number of deleted resources whose leftover folders were removed.
   * @param errors          Number of failures encountered (each is retried next round).
   */
-case class CleanupReport(sessionsDeleted: Int, objectsReset: Int, errors: Int)
+case class CleanupReport(
+    sessionsDeleted: Int,
+    filesReset: Int,
+    uploadsRemoved: Int,
+    foldersRemoved: Int,
+    errors: Int
+) {
+  def +(other: CleanupReport): CleanupReport =
+    CleanupReport(
+      sessionsDeleted + other.sessionsDeleted,
+      filesReset + other.filesReset,
+      uploadsRemoved + other.uploadsRemoved,
+      foldersRemoved + other.foldersRemoved,
+      errors + other.errors
+    )
+}
 
 object StagedFileCleanupJob {
   private[util] val DefaultSessionCleanupBatchSize = 500
 
-  /**
-    * Whether a failed LakeFS multipart abort means "this upload is already gone", which the
-    * cleanup job treats as success rather than as an error to retry.
-    *
-    * Two shapes have to be recognised because LakeFS does not normalise its object store's
-    * answer:
-    *
-    *   - `404` — LakeFS itself has no record of the upload.
-    *   - `500` whose body carries the object store's `NoSuchUpload` — LakeFS forwarded the
-    *     abort and the store reported the upload gone. LakeFS wraps that backend status in a
-    *     500 rather than passing the 404 through.
-    *
-    * The second case is what a spec-conforming store returns: `AbortMultipartUpload` on an
-    * unknown upload id is a `NoSuchUpload` error in the S3 API. (MinIO, the store Texera used
-    * before RustFS, answered such an abort with success instead, so this path never ran.)
-    * Matching on the `NoSuchUpload` code rather than on the bare 500 keeps every other server
-    * error an error, so a store that is merely unreachable still rolls the transaction back
-    * and is retried next round.
-    */
-  private[util] def isAlreadyAborted(e: ApiException): Boolean =
-    e.getCode == 404 ||
-      (e.getCode == 500 && Option(e.getResponseBody).exists(_.contains("NoSuchUpload")))
+  // How many ids one query asks for at once: a statement takes a bounded number of values.
+  private val IdsPerQuery = 1000
+
+  /** When what is staged at a path of a resource was written, if anything is. */
+  private[util] type StagedAt = (VersionedFolders, Int, String) => Option[Instant]
 }
 
 /**
-  * Periodically cleans up uploaded but uncommitted dataset files:
+  * Periodically cleans up uploaded but uncommitted files of datasets and of models, in the
+  * file space (design/file-space.md):
   *   1. Aborts and deletes abandoned multipart upload sessions older than the retention window.
-  *   2. Resets staged (uncommitted) LakeFS objects older than the retention window, skipping
-  *      objects that belong to still-active upload sessions.
+  *   2. Takes out of staging the files that were staged longer ago than the retention window,
+  *      skipping those whose path has a still-active upload session.
+  *   3. Removes the upload files older than the retention window that no session names: what
+  *      an upload left when the service stopped under it.
+  *   4. Removes the folders of resources that were deleted, where deleting them failed.
   *
   * @param retentionHours  Age (in hours) after which uncommitted uploads are cleaned up.
   * @param intervalMinutes Delay (in minutes) between cleanup rounds.
@@ -84,6 +87,7 @@ class StagedFileCleanupJob(
     sessionCleanupBatchSize: Int = StagedFileCleanupJob.DefaultSessionCleanupBatchSize
 ) extends Managed
     with LazyLogging {
+  import StagedFileCleanupJob._
 
   require(retentionHours > 0, s"retentionHours must be > 0 (got $retentionHours)")
   require(intervalMinutes > 0, s"intervalMinutes must be > 0 (got $intervalMinutes)")
@@ -129,176 +133,213 @@ class StagedFileCleanupJob(
   }
 
   /**
-    * Runs a single cleanup round. Idempotent: rows/objects already cleaned up are not
+    * Runs a single cleanup round. Idempotent: rows/files already cleaned up are not
     * revisited, and failures are retried on the next round.
     *
-    * @param now The reference time used to evaluate the retention window.
+    * @param now      The reference time used to evaluate the retention window.
+    * @param stagedAt When a staged file was written: a spec stands in a file that is staged
+    *                 again while the round runs.
     * @return Summary counts for this round.
     */
   private[util] def runCleanupOnce(
       now: OffsetDateTime = OffsetDateTime.now(),
-      mtimeOf: (String, String) => Long = LakeFSStorageClient.getStagedObjectMtime
+      stagedAt: StagedAt = _.stagedAt(_, _)
   ): CleanupReport = {
     val cutoff = now.minusHours(retentionHours.toLong)
-    val cutoffEpochSecond = cutoff.toEpochSecond
-    var sessionsDeleted = 0
-    var objectsReset = 0
-    var errors = 0
-
     val ctx = SqlServer.getInstance().createDSLContext()
 
-    // Map each dataset id to its LakeFS repository name (same mapping DatasetResource uses
-    // via dataset.getRepositoryName).
-    val repoNameByDid: Map[Integer, String] = ctx
-      .select(DATASET.DID, DATASET.REPOSITORY_NAME)
-      .from(DATASET)
-      .where(DATASET.REPOSITORY_NAME.isNotNull)
-      .fetch()
-      .asScala
-      .map(record => record.get(DATASET.DID) -> record.get(DATASET.REPOSITORY_NAME))
-      .toMap
+    val report = Seq(
+      cleanUp(ctx, ResourceStorage.Dataset, cutoff, stagedAt),
+      cleanUp(ctx, ResourceStorage.Model, cutoff, stagedAt)
+    ).reduce(_ + _)
+
+    logger.debug(
+      s"Staged file cleanup round finished: sessionsDeleted=${report.sessionsDeleted}, " +
+        s"filesReset=${report.filesReset}, uploadsRemoved=${report.uploadsRemoved}, " +
+        s"foldersRemoved=${report.foldersRemoved}, errors=${report.errors}"
+    )
+    report
+  }
+
+  // One round for the resources of one kind.
+  private def cleanUp[R <: Record, S <: Record, P <: Record](
+      ctx: DSLContext,
+      s: ResourceStorage[R, S, P],
+      cutoff: OffsetDateTime,
+      stagedAt: StagedAt
+  ): CleanupReport = {
+    val label = s.kind.label
+    val folders = s.folders
+    val uploads = s.uploads
+    def old(written: Option[Instant]): Boolean = written.exists(_.isBefore(cutoff.toInstant))
+
+    var sessionsDeleted = 0
+    var filesReset = 0
+    var uploadsRemoved = 0
+    var foldersRemoved = 0
+    var errors = 0
 
     // Path 1: abort and delete abandoned multipart upload sessions.
     val expiredSessions = ctx
-      .selectFrom(DATASET_UPLOAD_SESSION)
-      .where(DATASET_UPLOAD_SESSION.CREATED_AT.lt(cutoff))
-      .orderBy(DATASET_UPLOAD_SESSION.CREATED_AT.asc())
+      .selectFrom(s.sessionTable)
+      .where(s.sessionCreatedAt.lt(cutoff))
+      .orderBy(s.sessionCreatedAt.asc())
       .limit(sessionCleanupBatchSize)
       .fetch()
       .asScala
       .toList
 
     expiredSessions.foreach { session =>
+      val id = session.get(s.sessionResourceId)
+      val upload = session.get(s.sessionUploadId)
       try {
-        // Delete the row and abort the multipart in one transaction, deleting FIRST. LakeFS is
-        // external and cannot truly enroll in a DB transaction, but the abort is idempotent
-        // (re-aborting an already-aborted upload is treated as success below, see
-        // `isAlreadyAborted`), so the only risk is the abort failing AFTER the delete is staged.
-        // By staging the delete first and letting a genuine abort failure roll the whole
-        // transaction back, the session row survives and the next round retries — never leaving
-        // an orphaned multipart behind.
+        // Delete the row and remove the upload's file in one transaction, deleting FIRST. The
+        // file space cannot enroll in a DB transaction, but removing a file is idempotent (one
+        // that is gone already is no failure), so the only risk is the removal failing AFTER
+        // the delete is staged. By staging the delete first and letting a genuine failure roll
+        // the whole transaction back, the session row survives and the next round retries —
+        // never leaving an upload's file behind that a session still names.
         SqlServer.withTransaction(ctx) { txn =>
-          txn
-            .deleteFrom(DATASET_UPLOAD_SESSION)
-            .where(DATASET_UPLOAD_SESSION.UPLOAD_ID.eq(session.getUploadId))
-            .execute()
-          repoNameByDid.get(session.getDid) match {
-            case Some(repoName) =>
-              try {
-                LakeFSStorageClient.abortPresignedMultipartUploads(
-                  repoName,
-                  session.getFilePath,
-                  session.getUploadId,
-                  session.getPhysicalAddress
-                )
-              } catch {
-                // Already aborted (or never materialized): safe to delete the session row.
-                case e: ApiException if StagedFileCleanupJob.isAlreadyAborted(e) =>
-                  logger.debug(
-                    s"Multipart upload ${session.getUploadId} not found in LakeFS; " +
-                      "treating as already aborted"
-                  )
-              }
-            case None =>
-              // Dataset row gone or repository_name is NULL: the multipart lived in that
-              // repository's namespace, so there is nothing left to abort.
-              logger.debug(
-                s"No repository for dataset ${session.getDid}; " +
-                  s"deleting orphan upload session ${session.getUploadId}"
-              )
-          }
+          txn.deleteFrom(s.sessionTable).where(s.sessionUploadId.eq(upload)).execute()
+          if (!uploads.abort(id, upload))
+            logger.debug(s"Upload $upload of $label $id has no file; treating as already aborted")
         }
         sessionsDeleted += 1
       } catch {
         case t: Throwable =>
           logger.warn(
-            s"Failed to clean up upload session ${session.getUploadId} " +
-              s"(did=${session.getDid}, path=${session.getFilePath}); will retry next round",
+            s"Failed to clean up upload session $upload " +
+              s"($label=$id, path=${session.get(s.sessionFilePath)}); will retry next round",
             t
           )
           errors += 1
       }
     }
 
-    // Path 2: reset staged (uncommitted) objects older than the retention window.
-    repoNameByDid.foreach {
-      case (did, repoName) =>
-        try {
-          val stagedObjects = LakeFSStorageClient.retrieveUncommittedObjects(repoName)
-          // diffBranch carries no mtime, so old write candidates need statObject calls.
-          // Re-check immediately before reset so a new upload to the same path is not judged
-          // by stale session/mtime reads from earlier in the cleanup round.
-          stagedObjects.foreach { diff =>
-            val path = diff.getPath
-            val isObjectWrite =
-              diff.getType == Diff.TypeEnum.ADDED || diff.getType == Diff.TypeEnum.CHANGED
-            if (!isObjectWrite) {
-              // E.g. a staged deletion of a committed file: there is no object behind it and
-              // it consumes no storage, so leaving it is correct and cheap.
-              logger.debug(s"Skipping staged ${diff.getType} entry '$path' in '$repoName'")
-            } else {
-              try {
-                val mtime = mtimeOf(repoName, path)
-                if (
-                  mtime < cutoffEpochSecond &&
-                  !hasActiveUploadSession(ctx, did, path, cutoff)
-                ) {
-                  val latestMtime = mtimeOf(repoName, path)
-                  if (latestMtime < cutoffEpochSecond) {
-                    LakeFSStorageClient.resetObjectUploadOrDeletion(repoName, path)
-                    objectsReset += 1
-                  }
+    // The resources that have folders, and those among them that are still there: a folder is
+    // made only for a resource whose row is committed, so a row read after the folders are
+    // listed is there for every one that was not deleted.
+    val (kept, deleted) =
+      try {
+        val withFolders = folders.all
+        val there = resourcesAmong(ctx, withFolders)
+        withFolders.partition(there)
+      } catch {
+        case t: Throwable =>
+          logger.warn(s"Failed to list the folders of ${label}s", t)
+          errors += 1
+          (Seq.empty[Int], Seq.empty[Int])
+      }
+
+    kept.foreach { id =>
+      // Path 2: take out of staging the files staged longer ago than the retention window.
+      try {
+        folders
+          .staged(id, s.latestVersion(ctx, id))
+          // A staged removal of a published file has no file behind it and takes no storage,
+          // so leaving it is correct and cheap.
+          .filter(_.change != StagedChange.Removed)
+          .foreach { change =>
+            val path = change.path
+            try {
+              if (
+                old(stagedAt(folders, id, path)) && !hasActiveUploadSession(
+                  ctx,
+                  s,
+                  id,
+                  path,
+                  cutoff
+                )
+              ) {
+                // Under the resource's row, as whatever changes what is staged, and looked at
+                // again once it is held: a file staged at the path meanwhile is a new one.
+                SqlServer.withTransaction(ctx) { txn =>
+                  Versions.lock(txn, id)
+                  if (old(stagedAt(folders, id, path)) && folders.unstage(id, path)) filesReset += 1
                 }
-              } catch {
-                // Concurrently committed/reset, or already cleaned by another round: the
-                // object is gone, which is the desired end state for an idempotent job.
-                case e: ApiException if e.getCode == 404 =>
-                  logger.debug(
-                    s"Staged object '$path' not found in repo '$repoName'; " +
-                      "treating as already cleaned"
-                  )
-                case t: Throwable =>
-                  logger.warn(
-                    s"Failed to clean up staged object '$path' in repo '$repoName'",
-                    t
-                  )
-                  errors += 1
               }
+            } catch {
+              case t: Throwable =>
+                logger.warn(s"Failed to clean up staged file '$path' of $label $id", t)
+                errors += 1
             }
           }
-        } catch {
-          // The dataset's LakeFS repository was deleted out-of-band (a supported state):
-          // nothing staged to clean up there.
-          case e: ApiException if e.getCode == 404 =>
-            logger.debug(s"Repository '$repoName' not found in LakeFS; skipping")
-          case t: Throwable =>
-            logger.warn(s"Failed to clean up staged objects in repo '$repoName'", t)
-            errors += 1
+      } catch {
+        case t: Throwable =>
+          logger.warn(s"Failed to clean up the staged files of $label $id", t)
+          errors += 1
+      }
+
+      // Path 3: remove the upload files no session names. One that is being written has no
+      // session yet, or needs none (an upload in one request): it is younger than the window.
+      try {
+        val unfinished = uploads.list(id)
+        if (unfinished.nonEmpty) {
+          val named = ctx
+            .select(s.sessionUploadId)
+            .from(s.sessionTable)
+            .where(s.sessionResourceId.eq(id))
+            .fetch(s.sessionUploadId)
+            .asScala
+            .toSet
+          unfinished
+            .filter(upload => !named(upload.upload) && old(Some(upload.written)))
+            .foreach(upload => if (uploads.abort(id, upload.upload)) uploadsRemoved += 1)
         }
+      } catch {
+        case t: Throwable =>
+          logger.warn(s"Failed to clean up the uploads of $label $id", t)
+          errors += 1
+      }
     }
 
-    logger.debug(
-      s"Staged file cleanup round finished: sessionsDeleted=$sessionsDeleted, " +
-        s"objectsReset=$objectsReset, errors=$errors"
-    )
-    CleanupReport(sessionsDeleted, objectsReset, errors)
+    // Path 4: remove what a deleted resource left.
+    deleted.foreach { id =>
+      try {
+        folders.delete(id)
+        foldersRemoved += 1
+      } catch {
+        case t: Throwable =>
+          logger.warn(s"Failed to remove the folders of deleted $label $id", t)
+          errors += 1
+      }
+    }
+
+    CleanupReport(sessionsDeleted, filesReset, uploadsRemoved, foldersRemoved, errors)
   }
 
-  private def hasActiveUploadSession(
+  // Those of `ids` that name a resource. Ids are never given twice, so a folder whose id
+  // names none is a deleted resource's.
+  private def resourcesAmong(ctx: DSLContext, ids: Seq[Int]): Set[Int] =
+    ids
+      .grouped(IdsPerQuery)
+      .flatMap { some =>
+        ctx
+          .select(RESOURCE.RID)
+          .from(RESOURCE)
+          .where(RESOURCE.RID.in(some.map(Integer.valueOf).asJava))
+          .fetch(RESOURCE.RID)
+          .asScala
+          .map(_.intValue)
+      }
+      .toSet
+
+  private def hasActiveUploadSession[R <: Record, S <: Record, P <: Record](
       ctx: DSLContext,
-      did: Integer,
+      s: ResourceStorage[R, S, P],
+      id: Int,
       path: String,
       cutoff: OffsetDateTime
   ): Boolean =
     ctx.fetchExists(
       ctx
         .selectOne()
-        .from(DATASET_UPLOAD_SESSION)
+        .from(s.sessionTable)
         .where(
-          DATASET_UPLOAD_SESSION.DID
-            .eq(did)
-            .and(DATASET_UPLOAD_SESSION.FILE_PATH.eq(path))
-            .and(DATASET_UPLOAD_SESSION.CREATED_AT.ge(cutoff))
+          s.sessionResourceId
+            .eq(Integer.valueOf(id))
+            .and(s.sessionFilePath.eq(path))
+            .and(s.sessionCreatedAt.ge(cutoff))
         )
     )
 }

@@ -24,7 +24,7 @@ import jakarta.ws.rs.core._
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
-import org.apache.texera.service.`type`.LakeFSFileNode
+import org.apache.texera.service.`type`.FileNode
 
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
@@ -39,7 +39,7 @@ class ModelUploadResourceSpec extends ModelResourceTestSupport("model_upload_use
   lazy val collaboratorSession = new SessionUser(collaboratorUser)
 
   // ---------- helpers ----------
-  /** Creates a fresh model (provisions its LakeFS repo) and returns it. */
+  /** Creates a fresh model and returns it. */
   private def newModel(): ModelResource.DashboardModel =
     createModelFixture(uniqueName("upload-model"), "for upload tests")
 
@@ -220,7 +220,7 @@ class ModelUploadResourceSpec extends ModelResourceTestSupport("model_upload_use
     val expected =
       s"/model/${ownerUser.getEmail}/${model.model.name}/$versionName/weights.bin"
 
-    def pathsOf(nodes: List[LakeFSFileNode]): List[String] =
+    def pathsOf(nodes: List[FileNode]): List[String] =
       nodes.flatMap(n => n.getFilePath :: pathsOf(n.getChildren))
 
     pathsOf(created.fileNodes) should contain(expected)
@@ -235,14 +235,14 @@ class ModelUploadResourceSpec extends ModelResourceTestSupport("model_upload_use
   // ===========================================================================
   // Input validation and version scoping
   // ===========================================================================
-  "createModelVersion" should "reject an over-long name without committing to LakeFS" in {
+  "createModelVersion" should "reject an over-long name without making a version" in {
     val model = newModel()
     val mid = model.model.mid
 
     upload(mid, "weights.pt", Array.fill[Byte](32)(0x1))
 
-    // The insert happens after the LakeFS commit, so an unchecked name would strand the
-    // staged file behind a commit no version points at.
+    // The row is written after the version's folder is built, so an unchecked name would
+    // leave a folder no version points at.
     val tooLong = "x" * 200
     val thrown = intercept[BadRequestException] {
       modelResource.createModelVersion(tooLong, mid, sessionUser)
@@ -258,7 +258,7 @@ class ModelUploadResourceSpec extends ModelResourceTestSupport("model_upload_use
       .map(_.getName) should contain("weights.pt")
   }
 
-  it should "reject a description containing a slash without committing to LakeFS" in {
+  it should "reject a description containing a slash without making a version" in {
     val model = newModel()
     val mid = model.model.mid
 
@@ -282,7 +282,7 @@ class ModelUploadResourceSpec extends ModelResourceTestSupport("model_upload_use
     modelResource.createModelVersion("va", modelA.model.mid, sessionUser)
     val versionOfB = modelResource.createModelVersion("vb", modelB.model.mid, sessionUser)
 
-    // An unscoped lookup would resolve B's version through A's repository and 500 in LakeFS.
+    // An unscoped lookup would read B's version from A's folders, where it is not.
     intercept[NotFoundException] {
       modelResource.retrieveModelVersionRootFileNodes(
         modelA.model.mid,

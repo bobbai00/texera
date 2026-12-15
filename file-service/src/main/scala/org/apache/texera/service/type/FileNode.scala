@@ -19,23 +19,23 @@
 
 package org.apache.texera.service.`type`
 
-import io.lakefs.clients.sdk.model.ObjectStats
 import org.apache.texera.amber.core.storage.ResourceType
+import org.apache.texera.filespace.VersionFile
 
 import scala.collection.mutable
 
-// LakeFSFileNode represents a unique file in a versioned resource (dataset or model).
-// Its full path is in the format of:
+// FileNode represents a unique file in a versioned resource (dataset or model), or a folder
+// of files in one. Its full path is in the format of:
 // /<resourceType>/ownerEmail/resourceName/versionName/fileRelativePath
 // e.g. /dataset/bob@texera.com/twitterDataset/v1/california/irvine/tw1.csv
 //      /model/bob@texera.com/sentimentModel/v1/model.pt
-class LakeFSFileNode(
+class FileNode(
     val name: String, // direct name of this node
     val nodeType: String, // "file" or "directory"
-    val parent: LakeFSFileNode, // the parent node
+    val parent: FileNode, // the parent node
     val ownerEmail: String,
     val size: Option[Long] = None, // size of the file in bytes, None if directory
-    var children: Option[List[LakeFSFileNode]] = None // Only populated if 'type' is 'directory'
+    var children: Option[List[FileNode]] = None // Only populated if 'type' is 'directory'
 ) {
 
   // Ensure the type is either "file" or "directory"
@@ -46,18 +46,18 @@ class LakeFSFileNode(
 
   def getNodeType: String = nodeType
 
-  def getParent: LakeFSFileNode = parent
+  def getParent: FileNode = parent
 
   def getOwnerEmail: String = ownerEmail
 
   def getSize: Option[Long] = size
 
-  def getChildren: List[LakeFSFileNode] = children.getOrElse(List())
+  def getChildren: List[FileNode] = children.getOrElse(List())
 
   // Method to get the full file path
   def getFilePath: String = {
     val pathComponents = new mutable.ArrayBuffer[String]()
-    var currentNode: LakeFSFileNode = this
+    var currentNode: FileNode = this
     while (currentNode != null) {
       if (currentNode.parent != null) { // Skip the root node to avoid double slashes
         pathComponents.prepend(currentNode.name)
@@ -68,66 +68,67 @@ class LakeFSFileNode(
   }
 }
 
-object LakeFSFileNode {
+object FileNode {
 
   /**
-    * Converts a map of LakeFS committed objects into a structured file node tree.
+    * Converts the files of versions, as their manifests list them, into a structured file node
+    * tree.
     *
     * The tree is rooted at the resource-type segment (`dataset` or `model`), which
-    * [[LakeFSFileNode.getFilePath]] emits as the first path component. That prefix is
+    * [[FileNode.getFilePath]] emits as the first path component. That prefix is
     * what `FileResolver` keys on to pick the backing table, so it must match the
     * resource the objects actually came from.
     *
-    * @param resourceType The resource type the objects belong to (dataset or model).
-    * @param map A mapping from `(ownerEmail, resourceName, versionName)` to a list of committed objects.
+    * @param resourceType The resource type the files belong to (dataset or model).
+    * @param map A mapping from `(ownerEmail, resourceName, versionName)` to the version's files.
     * @return A list of root-level file nodes.
     */
-  def fromLakeFSRepositoryCommittedObjects(
+  def ofVersions(
       resourceType: ResourceType.Value,
-      map: Map[(String, String, String), List[ObjectStats]]
-  ): List[LakeFSFileNode] = {
-    val rootNode = new LakeFSFileNode("/", "directory", null, "")
+      map: Map[(String, String, String), Seq[VersionFile]]
+  ): List[FileNode] = {
+    val rootNode = new FileNode("/", "directory", null, "")
 
     // Root the tree at the resource-type prefix node (a directory node named e.g. "dataset").
     val resourceTypeNode =
-      new LakeFSFileNode(resourceType.toString, "directory", rootNode, "")
+      new FileNode(resourceType.toString, "directory", rootNode, "")
     rootNode.children = Some(List(resourceTypeNode))
 
     // Owner level nodes map
-    val ownerNodes = mutable.Map[String, LakeFSFileNode]()
+    val ownerNodes = mutable.Map[String, FileNode]()
 
     map.foreach {
       case ((ownerEmail, resourceName, versionName), objects) =>
         val ownerNode = ownerNodes.getOrElseUpdate(
           ownerEmail, {
-            val newNode = new LakeFSFileNode(ownerEmail, "directory", resourceTypeNode, ownerEmail)
+            val newNode = new FileNode(ownerEmail, "directory", resourceTypeNode, ownerEmail)
             resourceTypeNode.children = Some(resourceTypeNode.getChildren :+ newNode)
             newNode
           }
         )
 
         val resourceNode = ownerNode.getChildren.find(_.getName == resourceName).getOrElse {
-          val newNode = new LakeFSFileNode(resourceName, "directory", ownerNode, ownerEmail)
+          val newNode = new FileNode(resourceName, "directory", ownerNode, ownerEmail)
           ownerNode.children = Some(ownerNode.getChildren :+ newNode)
           newNode
         }
 
         val versionNode = resourceNode.getChildren.find(_.getName == versionName).getOrElse {
-          val newNode = new LakeFSFileNode(versionName, "directory", resourceNode, ownerEmail)
+          val newNode = new FileNode(versionName, "directory", resourceNode, ownerEmail)
           resourceNode.children = Some(resourceNode.getChildren :+ newNode)
           newNode
         }
 
         // Directories only. Registering leaves would let "model" be reused as the parent of
         // "model/weights.bin", dropping the object it stands for from the tree and the size.
-        val directoryMap = mutable.Map[String, LakeFSFileNode]()
+        val directoryMap = mutable.Map[String, FileNode]()
         directoryMap("") = versionNode // Root of the resource version
 
-        // Process each object (file or directory) from LakeFS
+        // Each file, under the folders its path names
         objects.foreach { obj =>
-          val pathParts = obj.getPath.split("/").toList
+          val pathParts = obj.path.split("/").toList
           var currentPath = ""
-          var parentNode: LakeFSFileNode = versionNode
+          var parentNode: FileNode = versionNode
           //TODO: To check the logic of promoting the leaf vs duplicating the leaf
           pathParts.zipWithIndex.foreach {
             case (part, idx) =>
@@ -137,11 +138,11 @@ object LakeFSFileNode {
               // the leaf.
               val isFile = idx == pathParts.length - 1
               val nodeType = if (isFile) "file" else "directory"
-              val fileSize = if (isFile) Some(obj.getSizeBytes.longValue()) else None
+              val fileSize = if (isFile) Some(obj.size) else None
 
               val node = directoryMap.getOrElse(
                 currentPath, {
-                  val newNode = new LakeFSFileNode(part, nodeType, parentNode, ownerEmail, fileSize)
+                  val newNode = new FileNode(part, nodeType, parentNode, ownerEmail, fileSize)
                   parentNode.children = Some(parentNode.getChildren :+ newNode)
                   if (!isFile) directoryMap(currentPath) = newNode
                   newNode
@@ -154,7 +155,7 @@ object LakeFSFileNode {
     }
 
     // Sorting function to sort children of a node alphabetically in descending order
-    def sortChildren(node: LakeFSFileNode): Unit = {
+    def sortChildren(node: FileNode): Unit = {
       node.children = Some(node.getChildren.sortBy(_.getName)(Ordering.String.reverse))
       node.getChildren.foreach(sortChildren)
     }
@@ -166,13 +167,13 @@ object LakeFSFileNode {
   }
 
   /**
-    * Traverses a given list of LakeFSFileNode and returns the total size of all files.
+    * Traverses a given list of FileNode and returns the total size of all files.
     *
-    * @param nodes List of root-level LakeFSFileNode.
+    * @param nodes List of root-level FileNode.
     * @return Total size in bytes.
     */
-  def calculateTotalSize(nodes: List[LakeFSFileNode]): Long = {
-    def traverse(node: LakeFSFileNode): Long = {
+  def calculateTotalSize(nodes: List[FileNode]): Long = {
+    def traverse(node: FileNode): Long = {
       val fileSize = node.getSize.getOrElse(0L)
       val childrenSize = node.getChildren.map(traverse).sum
       fileSize + childrenSize

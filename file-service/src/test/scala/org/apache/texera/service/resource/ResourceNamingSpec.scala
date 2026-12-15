@@ -25,7 +25,8 @@ import org.scalatest.matchers.should.Matchers
 
 // Focused unit tests for ResourceNaming's pure validators: validateAndNormalizeFilePathOrThrow,
 // which guards every upload/lookup path, and validateVersionDescription. These call the helpers
-// directly and avoid the heavy DatasetResourceSpec integration harness (DB + LakeFS).
+// directly and avoid the heavy DatasetResourceSpec integration harness (a database and a
+// file space).
 class ResourceNamingSpec extends AnyFlatSpec with Matchers {
 
   "validateAndNormalizeFilePathOrThrow" should "reject a null path" in {
@@ -75,6 +76,61 @@ class ResourceNamingSpec extends AnyFlatSpec with Matchers {
     ResourceNaming.validateAndNormalizeFilePathOrThrow(
       "a/./b/../c.csv"
     ) shouldBe "a/c.csv"
+  }
+
+  it should "reject a path that ends in a slash: it names a folder, and no file" in {
+    Seq("folder/", "a/b/", "a//b.csv/").foreach { path =>
+      withClue(s"'$path': ") {
+        intercept[BadRequestException] {
+          ResourceNaming.validateAndNormalizeFilePathOrThrow(path)
+        }.getMessage shouldBe "Invalid path"
+      }
+    }
+  }
+
+  it should "reject a path that holds a character no file name has" in {
+    val ex = intercept[BadRequestException] {
+      ResourceNaming.validateAndNormalizeFilePathOrThrow(s"a/${0.toChar}b.bin")
+    }
+    ex.getMessage shouldBe "Invalid path"
+  }
+
+  it should "accept a name of 255 bytes, and reject one of 256" in {
+    ResourceNaming.validateAndNormalizeFilePathOrThrow("x" * 255) shouldBe "x" * 255
+    ResourceNaming.validateAndNormalizeFilePathOrThrow(s"folder/${"x" * 255}") shouldBe
+      s"folder/${"x" * 255}"
+
+    Seq("x" * 256, s"${"x" * 256}/file.csv", s"folder/${"x" * 256}").foreach { path =>
+      intercept[BadRequestException] {
+        ResourceNaming.validateAndNormalizeFilePathOrThrow(path)
+      }.getMessage should include("at most 255 bytes long")
+    }
+  }
+
+  it should "count a name in bytes of UTF-8, as a filesystem does, and not in characters" in {
+    // Each of these letters is two bytes long.
+    val twoBytes = new String(Character.toChars(0xe9))
+    val at = twoBytes * 127 + "a"
+    at.getBytes("UTF-8").length shouldBe 255
+    ResourceNaming.validateAndNormalizeFilePathOrThrow(at) shouldBe at
+
+    val over = twoBytes * 128
+    over.length shouldBe 128
+    intercept[BadRequestException] {
+      ResourceNaming.validateAndNormalizeFilePathOrThrow(over)
+    }.getMessage should include("at most 255 bytes long")
+  }
+
+  it should "accept a path of 1024 bytes, and reject one of 1025" in {
+    val at = Seq("a" * 255, "b" * 255, "c" * 255, "d" * 254, "e").mkString("/")
+    at.length shouldBe 1024
+    ResourceNaming.validateAndNormalizeFilePathOrThrow(at) shouldBe at
+
+    val over = Seq("a" * 255, "b" * 255, "c" * 255, "d" * 255, "e").mkString("/")
+    over.length shouldBe 1025
+    intercept[BadRequestException] {
+      ResourceNaming.validateAndNormalizeFilePathOrThrow(over)
+    }.getMessage should include("at most 1024 bytes long")
   }
 
   "validateVersionDescription" should "reject a description containing a slash anywhere" in {

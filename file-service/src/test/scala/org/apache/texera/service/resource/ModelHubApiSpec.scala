@@ -62,6 +62,24 @@ class ModelHubApiSpec extends ModelResourceTestSupport("model_hub_owner") {
       response.getEntity.asInstanceOf[Map[String, String]]("url")
     )
 
+  private val DownloadLink = "/api/model/download?token="
+
+  /** What a link to a cover leads to: the download route's answer. */
+  private def follow(link: String): Response = {
+    link should startWith(DownloadLink)
+    modelResource.downloadFile(link.stripPrefix(DownloadLink), null)
+  }
+
+  /** The answer is the cover `commitVersionWithCover` uploads, as an image a page shows. */
+  private def shouldBeTheCover(cover: Response): Unit = {
+    cover.getStatus shouldEqual 200
+    cover.getMediaType.toString shouldBe "image/jpeg"
+    cover.getHeaderString("Content-Length") shouldBe "512"
+    val bytes = new java.io.ByteArrayOutputStream()
+    cover.getEntity.asInstanceOf[jakarta.ws.rs.core.StreamingOutput].write(bytes)
+    bytes.toByteArray.toSeq shouldBe Seq.fill[Byte](512)(0xff.toByte)
+  }
+
   private def setPublic(mid: Integer, isPublic: Boolean): Unit =
     Resources.update(getDSLContext, mid, isPublic = Some(isPublic))
 
@@ -115,6 +133,16 @@ class ModelHubApiSpec extends ModelResourceTestSupport("model_hub_owner") {
     }
   }
 
+  it should "reject a well-formed path pointing at a file the version does not have" in {
+    val mid = newModel(isPublic = false).model.mid
+    val version = commitVersionWithCover(mid)
+
+    assertThrows[BadRequestException] {
+      setCover(mid, s"${version.getName}/missing.jpg")
+    }
+    Models.find(getDSLContext, mid).get.coverImage shouldBe null
+  }
+
   it should "reject a caller with only read access" in {
     val mid = newModel(isPublic = false).model.mid
     val version = commitVersionWithCover(mid)
@@ -128,7 +156,7 @@ class ModelHubApiSpec extends ModelResourceTestSupport("model_hub_owner") {
   // ===========================================================================
   // cover image: reading it
   // ===========================================================================
-  "getModelCover" should "redirect a logged-out visitor to the presigned URL of a public model" in {
+  "getModelCover" should "redirect a logged-out visitor to a link to the cover of a public model" in {
     val mid = newModel(isPublic = true).model.mid
     val version = commitVersionWithCover(mid)
     setCover(mid, s"${version.getName}/cover.jpg")
@@ -136,7 +164,7 @@ class ModelHubApiSpec extends ModelResourceTestSupport("model_hub_owner") {
     val response = modelResource.getModelCover(mid, Optional.empty())
 
     response.getStatus shouldEqual 307
-    response.getHeaderString("Location") should not be null
+    shouldBeTheCover(follow(response.getHeaderString("Location")))
   }
 
   it should "return 404 when no cover image is set" in {
@@ -163,7 +191,7 @@ class ModelHubApiSpec extends ModelResourceTestSupport("model_hub_owner") {
     }
   }
 
-  "getModelCoverUrl" should "return the presigned URL to the owner of a private model" in {
+  "getModelCoverUrl" should "return a link to the cover to the owner of a private model" in {
     val mid = newModel(isPublic = false).model.mid
     val version = commitVersionWithCover(mid)
     setCover(mid, s"${version.getName}/cover.jpg")
@@ -171,10 +199,11 @@ class ModelHubApiSpec extends ModelResourceTestSupport("model_hub_owner") {
     val response = modelResource.getModelCoverUrl(mid, Optional.of(sessionUser))
 
     response.getStatus shouldEqual 200
-    urlOf(response) shouldBe defined
+    // The link is what lets its holder read: a page shows the cover from it with no token.
+    shouldBeTheCover(follow(urlOf(response).get))
   }
 
-  it should "return the presigned URL to a read-grantee of a private model" in {
+  it should "return a link to the cover to a read-grantee of a private model" in {
     val mid = newModel(isPublic = false).model.mid
     val version = commitVersionWithCover(mid)
     setCover(mid, s"${version.getName}/cover.jpg")

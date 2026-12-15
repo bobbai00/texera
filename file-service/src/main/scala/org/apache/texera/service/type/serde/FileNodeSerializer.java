@@ -22,25 +22,25 @@ package org.apache.texera.service.type.serde;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
-import org.apache.texera.service.type.LakeFSFileNode;
+import org.apache.texera.service.type.FileNode;
 import scala.collection.immutable.List;
 import scala.jdk.javaapi.CollectionConverters;
 
 import java.io.IOException;
 
 // this class is used to serialize the FileNode as JSON. So that FileNodes can be inspected by the frontend through JSON.
-public class LakeFSFileNodeSerializer extends StdSerializer<LakeFSFileNode> {
+public class FileNodeSerializer extends StdSerializer<FileNode> {
 
-    public LakeFSFileNodeSerializer() {
+    public FileNodeSerializer() {
         this(null);
     }
 
-    public LakeFSFileNodeSerializer(Class<LakeFSFileNode> t) {
+    public FileNodeSerializer(Class<FileNode> t) {
         super(t);
     }
 
     @Override
-    public void serialize(LakeFSFileNode value, JsonGenerator gen, SerializerProvider provider) throws IOException {
+    public void serialize(FileNode value, JsonGenerator gen, SerializerProvider provider) throws IOException {
         gen.writeStartObject();
         gen.writeStringField("name", value.getName());
         gen.writeStringField("type", value.getNodeType());
@@ -52,8 +52,8 @@ public class LakeFSFileNodeSerializer extends StdSerializer<LakeFSFileNode> {
         if (value.getNodeType().equals("directory")) {
             gen.writeFieldName("children");
             gen.writeStartArray();
-            List<LakeFSFileNode> children = value.getChildren();
-            for (LakeFSFileNode child : CollectionConverters.asJava(children)) {
+            List<FileNode> children = value.getChildren();
+            for (FileNode child : CollectionConverters.asJava(children)) {
                 serialize(child, gen, provider); // Recursively serialize children
             }
             gen.writeEndArray();

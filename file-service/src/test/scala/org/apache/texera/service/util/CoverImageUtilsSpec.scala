@@ -24,8 +24,9 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 /**
-  * The extension allowlist is a security control: a cover path is served to the browser
-  * as a presigned URL, so an active document (.svg, .html) is a stored-XSS vector.
+  * The extension allowlist is a security control: a cover is served to the browser by a link
+  * to this service, from the origin of the app, so an active document (.svg, .html) is a
+  * stored-XSS vector.
   */
 class CoverImageUtilsSpec extends AnyFlatSpec with Matchers {
 

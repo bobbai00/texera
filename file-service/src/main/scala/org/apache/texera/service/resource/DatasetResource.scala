@@ -24,9 +24,7 @@ import io.dropwizard.auth.Auth
 import jakarta.annotation.security.{PermitAll, RolesAllowed}
 import jakarta.ws.rs._
 import jakarta.ws.rs.core._
-import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.common.util.EmailUtil
-import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
 import org.apache.texera.amber.core.storage.{DatasetEntry, Datasets, ResourceType}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.SqlServer
@@ -38,11 +36,10 @@ import org.apache.texera.dao.jooq.generated.tables.DatasetVersion.DATASET_VERSIO
 import org.apache.texera.dao.jooq.generated.tables.User.USER
 import org.apache.texera.dao.jooq.generated.tables.pojos.DatasetVersion
 import org.apache.texera.resource.{AccessLevel, Resources, Versions}
-import org.apache.texera.service.`type`.{Diff, ExistingUploadFilesRequest, LakeFSFileNode}
+import org.apache.texera.service.`type`.{Diff, ExistingUploadFilesRequest, FileNode}
 import org.apache.texera.service.resource.DatasetResource.{context, _}
 import org.apache.texera.service.util.CoverImageUtils
 import org.apache.texera.service.util.CoverImageUtils.CoverImageRequest
-import org.apache.texera.service.util.S3StorageClient
 import org.jooq.impl.DSL
 import org.jooq.{DSLContext, EnumType}
 
@@ -52,7 +49,6 @@ import java.util
 import java.util.Optional
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
-import org.apache.texera.service.util.LakeFSExceptionHandler.withLakeFSErrorHandling
 
 object DatasetResource {
 
@@ -87,7 +83,8 @@ object DatasetResource {
   }
 
   /**
-    * Helper function to get the latest dataset version from the DB
+    * Helper function to get the latest dataset version from the DB: the one its versions were
+    * numbered up to, which is the one the next version is built from.
     */
   private def getLatestDatasetVersion(
       ctx: DSLContext,
@@ -96,7 +93,7 @@ object DatasetResource {
     ctx
       .selectFrom(DATASET_VERSION)
       .where(DATASET_VERSION.DID.eq(did))
-      .orderBy(DATASET_VERSION.CREATION_TIME.desc())
+      .orderBy(DATASET_VERSION.VNO.desc())
       .limit(1)
       .fetchOptionalInto(classOf[DatasetVersion])
       .toScala
@@ -231,7 +228,7 @@ object DatasetResource {
 
   case class DashboardDatasetVersion(
       datasetVersion: DatasetVersion,
-      fileNodes: List[LakeFSFileNode]
+      fileNodes: List[FileNode]
   )
 
   case class CreateDatasetRequest(
@@ -250,7 +247,7 @@ object DatasetResource {
   case class DatasetNameModification(did: Integer, name: String)
 
   case class DatasetVersionRootFileNodesResponse(
-      fileNodes: List[LakeFSFileNode],
+      fileNodes: List[FileNode],
       size: Long
   )
 }
@@ -311,9 +308,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       Datasets.ownerEmailOf(ctx, did),
       level.privilege,
       level == AccessLevel.Own,
-      withLakeFSErrorHandling(s"retrieving the size of dataset '${targetDataset.name}'") {
-        LakeFSStorageClient.retrieveRepositorySize(targetDataset.repositoryName)
-      },
+      resourceStorage.sizeOf(ctx, did),
       contributors = DatasetResource.getContributorsByDid(ctx, did)
     )
   }
@@ -336,7 +331,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
 
       validateDatasetName(datasetName)
       ResourceNaming.requireNameAvailable(ctx, Datasets, uid, datasetName, excludingId = None)
-      // Checked before anything is created, so a bad contributor leaves no row or repository behind.
+      // Checked before anything is created, so a bad contributor leaves no row behind.
       val savedContributors = request.contributors.getOrElse(Nil)
       DatasetResource.validateContributors(savedContributors)
 
@@ -356,45 +351,18 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         )
       }
 
-      // Initialize the repository in LakeFS
-      val repositoryName = s"dataset-$did"
-      try {
-        withLakeFSErrorHandling(s"creating the repository of dataset '$datasetName'") {
-          LakeFSStorageClient.initRepo(repositoryName)
-        }
-      } catch {
-        case e: Exception =>
-          // take the dataset back so a failed LakeFS init leaves no orphan row
-          Datasets.delete(ctx, did)
-          e match {
-            case web: WebApplicationException => throw web
-            case other =>
-              throw new WebApplicationException(
-                s"Failed to create the dataset: ${other.getMessage}"
-              )
-          }
-      }
+      // A dataset's files are folders named by its id, made when the first file is staged:
+      // a new dataset has none, and nothing to make in the file space.
+      DatasetResource.insertContributors(ctx, did, savedContributors)
 
-      LakeFSStorageClient.withRepoRollback(repositoryName) {
-        // After the LakeFS call so placeholder inserts don't hold user-table locks across it.
-        DatasetResource.insertContributors(ctx, did, savedContributors)
-
-        // update repository name of the created dataset
-        ctx
-          .update(DATASET)
-          .set(DATASET.REPOSITORY_NAME, repositoryName)
-          .where(DATASET.DID.eq(did))
-          .execute()
-
-        DashboardDataset(
-          getDatasetByID(ctx, did),
-          user.getEmail,
-          AccessLevel.Own.privilege,
-          isOwner = true,
-          0,
-          savedContributors
-        )
-      }
+      DashboardDataset(
+        getDatasetByID(ctx, did),
+        user.getEmail,
+        AccessLevel.Own.privilege,
+        isOwner = true,
+        0,
+        savedContributors
+      )
     }
   }
 
@@ -408,33 +376,22 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       @Auth user: SessionUser
   ): DashboardDatasetVersion = {
     val uid = user.getUid
-    withTransaction(context) { ctx =>
+    val created = withTransaction(context) { ctx =>
       if (Datasets.levelOf(ctx, did, uid) < AccessLevel.Write) {
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
 
       ResourceNaming.validateVersionDescription(versionName)
 
-      val dataset = getDatasetByID(ctx, did)
-      val datasetName = dataset.name
-      val repositoryName = dataset.repositoryName
-
-      // Check if there are any changes in LakeFS before creating a new version
-      val diffs = withLakeFSErrorHandling {
-        LakeFSStorageClient.retrieveUncommittedObjects(repoName = repositoryName)
-      }
-
-      if (diffs.isEmpty) {
-        throw new WebApplicationException(
-          "No changes detected in dataset. Version creation aborted.",
-          Response.Status.BAD_REQUEST
-        )
-      }
-
       // The version's number within the dataset, which its name starts with. Taking it holds
       // the dataset's resource row until this transaction ends, so two versions made at once
-      // are numbered, and committed, one after the other.
+      // are numbered, and published, one after the other, and nothing changes what is staged
+      // for the dataset while a version is built from it.
       val versionNumber = Versions.next(ctx, did, DATASET_VERSION.DID, DATASET_VERSION.VNO)
+
+      // Read once the row is held: a dataset deleted while this waited for it is gone.
+      val dataset = getDatasetByID(ctx, did)
+      val datasetName = dataset.name
 
       val sanitizedVersionName = Option(versionName).filter(_.nonEmpty).getOrElse("")
       val newVersionName = if (sanitizedVersionName.isEmpty) {
@@ -443,8 +400,8 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         s"v$versionNumber - $sanitizedVersionName"
       }
 
-      // Before the commit: the commit is outside this transaction, so a name the insert
-      // rejects would leave a commit no version points at and strand the staged files.
+      // Before the version's folder is built: a name the insert rejects would leave a folder
+      // no version points at.
       // Code points, not String.length: VARCHAR(n) counts characters, so an emoji counts once.
       val newVersionNameLength = newVersionName.codePointCount(0, newVersionName.length)
       if (newVersionNameLength > MAX_VERSION_NAME_LENGTH) {
@@ -454,29 +411,20 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         )
       }
 
-      // Create a commit in LakeFS
-      val commit = withLakeFSErrorHandling {
-        LakeFSStorageClient.createCommit(
-          repoName = repositoryName,
-          branch = "main",
-          commitMessage = s"Created dataset version: $newVersionName"
-        )
-      }
+      // The version's folder, from the version before it and what is staged: refused when
+      // nothing is staged.
+      val manifest = ResourceUploadService.publishVersion(resourceStorage, did, versionNumber)
 
-      if (commit == null || commit.getId == null) {
-        throw new WebApplicationException(
-          "Failed to create commit in LakeFS. Version creation aborted.",
-          Response.Status.INTERNAL_SERVER_ERROR
-        )
-      }
-
-      // Create a new dataset version entry in the database
+      // The version's row, which is what makes the version exist: it says what the version
+      // holds, with the digest of its manifest.
       val datasetVersion = new DatasetVersion()
       datasetVersion.setDid(did)
       datasetVersion.setVno(versionNumber)
       datasetVersion.setCreatorUid(uid)
       datasetVersion.setName(newVersionName)
-      datasetVersion.setVersionHash(commit.getId) // Store LakeFS version hash
+      datasetVersion.setVersionHash(manifest.digest)
+      datasetVersion.setFileCount(manifest.files.size)
+      datasetVersion.setSizeBytes(manifest.size)
 
       val insertedVersion = ctx
         .insertInto(DATASET_VERSION)
@@ -485,20 +433,25 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         .fetchOne()
         .into(classOf[DatasetVersion])
 
-      // Retrieve committed file structure
-      val fileNodes = withLakeFSErrorHandling {
-        LakeFSStorageClient.retrieveObjectsOfVersion(repositoryName, commit.getId)
-      }
-
       DashboardDatasetVersion(
         insertedVersion,
-        LakeFSFileNode
-          .fromLakeFSRepositoryCommittedObjects(
+        FileNode
+          .ofVersions(
             resourceType,
-            Map((Datasets.ownerEmailOf(ctx, did), datasetName, newVersionName) -> fileNodes)
+            Map((Datasets.ownerEmailOf(ctx, did), datasetName, newVersionName) -> manifest.files)
           )
       )
     }
+
+    // The version is there. What it took from staging is cleared next, and a failure of that
+    // is no failure of the version: what is left staged is the version's own files, which the
+    // next version takes for no change.
+    try ResourceUploadService.settleVersion(resourceStorage, did, created.datasetVersion.getVno)
+    catch {
+      case e: Exception =>
+        logger.warn(s"Staging of dataset $did was not cleared after its new version", e)
+    }
+    created
   }
 
   @DELETE
@@ -512,19 +465,19 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         // throw the exception that user has no access to certain dataset
         throw new ForbiddenException(ERR_USER_HAS_NO_ACCESS_TO_DATASET_MESSAGE)
       }
-      withLakeFSErrorHandling(s"deleting the repository of dataset '${dataset.name}'") {
-        LakeFSStorageClient.deleteRepo(dataset.repositoryName)
-      }
-      // delete the directory on S3
-      if (S3StorageClient.directoryExists(StorageConfig.lakefsBucketName, dataset.repositoryName)) {
-        S3StorageClient.deleteDirectory(StorageConfig.lakefsBucketName, dataset.repositoryName)
-      }
 
-      // delete the dataset from the DB: its resource row, and its own row with it
+      // delete the dataset from the DB: its resource row, and its own row with it. This waits
+      // for whatever is changing what is staged for the dataset, which holds that row.
       Datasets.delete(ctx, dataset.did)
-
-      Response.ok().build()
     }
+
+    // With its rows gone the dataset is gone, and nothing reads its folders: they go next.
+    // What a failure here leaves, the clean-up job removes.
+    try resourceStorage.folders.delete(did)
+    catch {
+      case e: Exception => logger.warn(s"The folders of deleted dataset $did were not removed", e)
+    }
+    Response.ok().build()
   }
 
   @POST
@@ -630,7 +583,6 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       did,
       encodedFilePath,
       fileStream,
-      headers,
       user.getUid
     )
   }
@@ -640,12 +592,10 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   @Path("/presign-download")
   def getPresignedUrl(
       @QueryParam("filePath") encodedUrl: String,
-      @QueryParam("repositoryName") repositoryName: String,
-      @QueryParam("commitHash") commitHash: String,
       @Auth user: SessionUser
   ): Response = {
     val uid = user.getUid
-    generatePresignedResponse(encodedUrl, repositoryName, commitHash, uid)
+    generatePresignedResponse(encodedUrl, uid)
   }
 
   @GET
@@ -653,35 +603,44 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   @Path("/presign-download-s3")
   def getPresignedUrlWithS3(
       @QueryParam("filePath") encodedUrl: String,
-      @QueryParam("repositoryName") repositoryName: String,
-      @QueryParam("commitHash") commitHash: String,
       @Auth user: SessionUser
   ): Response = {
     val uid = user.getUid
-    generatePresignedResponse(encodedUrl, repositoryName, commitHash, uid)
+    generatePresignedResponse(encodedUrl, uid)
   }
 
   @GET
   @PermitAll
   @Path("/public-presign-download")
   def getPublicPresignedUrl(
-      @QueryParam("filePath") encodedUrl: String,
-      @QueryParam("repositoryName") repositoryName: String,
-      @QueryParam("commitHash") commitHash: String
+      @QueryParam("filePath") encodedUrl: String
   ): Response = {
-    generatePresignedResponse(encodedUrl, repositoryName, commitHash, null)
+    generatePresignedResponse(encodedUrl, null)
   }
 
   @GET
   @PermitAll
   @Path("/public-presign-download-s3")
   def getPublicPresignedUrlWithS3(
-      @QueryParam("filePath") encodedUrl: String,
-      @QueryParam("repositoryName") repositoryName: String,
-      @QueryParam("commitHash") commitHash: String
+      @QueryParam("filePath") encodedUrl: String
   ): Response = {
-    generatePresignedResponse(encodedUrl, repositoryName, commitHash, null)
+    generatePresignedResponse(encodedUrl, null)
   }
+
+  /**
+    * A file of a version of a dataset, by a link one of the routes above made: the link's
+    * token is what lets the caller read, so the route asks for no other.
+    *
+    * @param range the part of the file to answer with, as a `Range` header names one
+    */
+  @GET
+  @PermitAll
+  @Path("/download")
+  @Produces(Array(MediaType.WILDCARD))
+  def downloadFile(
+      @QueryParam("token") token: String,
+      @HeaderParam("Range") range: String
+  ): Response = downloadByLink(token, range)
 
   @DELETE
   @RolesAllowed(Array("REGULAR", "ADMIN"))
@@ -820,8 +779,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       ResourceStorage.Dataset,
       did,
       user.getUid,
-      request,
-      ctx => getLatestDatasetVersion(ctx, did).map(_.getVersionHash)
+      request
     )
   }
 
@@ -858,35 +816,20 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
   ): List[DashboardDataset] = {
     val uid = user.getUid
     withTransaction(context)(ctx => {
-      ResourceSharing
-        .reached(ctx, Datasets, uid, withPublic = true)
-        .flatMap { reached =>
-          val dataset = Datasets.entryIn(reached.row)
-          val listed = DashboardDataset(
-            isOwner = reached.level == AccessLevel.Own,
+      val reached = ResourceSharing.reached(ctx, Datasets, uid, withPublic = true)
+      // Each with its size, which is its latest version's and a row's to say.
+      val datasets = reached.map(one => Datasets.entryIn(one.row))
+      val sizes = resourceStorage.sizes(ctx, datasets.map(_.did))
+      reached.zip(datasets).map {
+        case (one, dataset) =>
+          DashboardDataset(
+            isOwner = one.level == AccessLevel.Own,
             dataset = dataset,
-            accessPrivilege = reached.level.privilege,
-            ownerEmail = reached.ownerEmail,
-            size = 0
+            accessPrivilege = one.level.privilege,
+            ownerEmail = one.ownerEmail,
+            size = sizes.getOrElse(dataset.did, 0L)
           )
-          if (reached.shared) Some(listed)
-          else
-            // A dataset the user sees only because it is public is listed with its size, and
-            // left out when LakeFS cannot size it.
-            try {
-              Some(
-                listed
-                  .copy(size = LakeFSStorageClient.retrieveRepositorySize(dataset.repositoryName))
-              )
-            } catch {
-              case e: io.lakefs.clients.sdk.ApiException =>
-                logger.error(
-                  s"LakeFS ApiException for dataset repository '${dataset.repositoryName}': ${e.getMessage}",
-                  e
-                )
-                None
-            }
-        }
+      }
     })
   }
 
@@ -943,12 +886,12 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         latestVersion,
         ResourceUploadService
           .versionRootFileNodes(
-            resourceType,
+            resourceStorage,
+            did,
+            latestVersion.getVno,
             Datasets.ownerEmailOf(ctx, did),
             dataset.name,
-            latestVersion.getName,
-            dataset.repositoryName,
-            latestVersion.getVersionHash
+            latestVersion.getName
           )
           ._1
       )
@@ -996,8 +939,9 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       }
 
       ResourceUploadService.versionZipResponse(
-        dataset.repositoryName,
-        datasetVersion.getVersionHash,
+        resourceStorage,
+        did,
+        datasetVersion.getVno,
         dataset.name,
         datasetVersion.getName
       )
@@ -1084,12 +1028,12 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
     val dataset = getDashboardDataset(ctx, did, uid)
     val datasetVersion = getDatasetVersionByID(ctx, did, dvid)
     val (nodes, size) = ResourceUploadService.versionRootFileNodes(
-      resourceType,
+      resourceStorage,
+      did,
+      datasetVersion.getVno,
       dataset.ownerEmail,
       dataset.dataset.name,
-      datasetVersion.getName,
-      dataset.dataset.repositoryName,
-      datasetVersion.getVersionHash
+      datasetVersion.getName
     )
     DatasetVersionRootFileNodesResponse(nodes, size)
   }
@@ -1130,13 +1074,13 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       val normalized =
         CoverImageUtils.validatePathOrThrow(request.coverImage, COVER_IMAGE_MAX_PATH_LENGTH)
 
-      val document = CoverImageUtils.openCoverOrBadRequest(
-        resourceType,
+      val cover = CoverImageUtils.openCoverOrBadRequest(
+        resourceStorage,
         Datasets.ownerEmailOf(ctx, did),
         dataset.name,
         normalized
       )
-      CoverImageUtils.requireWithinSizeLimit(CoverImageUtils.fileSizeOf(document, normalized))
+      CoverImageUtils.requireWithinSizeLimit(CoverImageUtils.fileSizeOf(cover))
 
       ctx
         .update(DATASET)
@@ -1149,7 +1093,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
 
   /**
     * Get the cover image for a dataset.
-    * Returns a 307 redirect to the presigned S3 URL.
+    * Returns a 307 redirect to a download link for it.
     *
     * @param did Dataset ID
     * @return 307 Temporary Redirect to cover image
@@ -1168,18 +1112,18 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
         throw new NotFoundException("No cover image")
       )
 
-      val document = CoverImageUtils
-        .openCover(resourceType, Datasets.ownerEmailOf(ctx, did), dataset.name, coverImage)
+      val cover = CoverImageUtils
+        .openCover(resourceStorage, Datasets.ownerEmailOf(ctx, did), dataset.name, coverImage)
         .getOrElse(throw new NotFoundException("No cover image"))
 
       Response
-        .temporaryRedirect(new URI(CoverImageUtils.presignedUrl(document, coverImage)))
+        .temporaryRedirect(new URI(CoverImageUtils.presignedUrl(resourceStorage, cover)))
         .build()
     }
   }
 
   /**
-    * Get a presigned S3 URL for the dataset cover image as JSON.
+    * Get a download link for the dataset cover image as JSON.
     * JWT-aware variant of GET /{did}/cover; required for private datasets
     * since `<img src>` cannot attach the Authorization header.
     */
@@ -1199,8 +1143,8 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
           Response.ok(Map("url" -> null)).build()
         case Some(coverImage) =>
           val url = CoverImageUtils
-            .openCover(resourceType, Datasets.ownerEmailOf(ctx, did), dataset.name, coverImage)
-            .map(CoverImageUtils.presignedUrl(_, coverImage))
+            .openCover(resourceStorage, Datasets.ownerEmailOf(ctx, did), dataset.name, coverImage)
+            .map(CoverImageUtils.presignedUrl(resourceStorage, _))
           Response.ok(Map("url" -> url.orNull)).build()
       }
     }

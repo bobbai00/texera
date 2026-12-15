@@ -710,6 +710,9 @@ CREATE TABLE IF NOT EXISTS dataset
 -- dataset_version
 -- A weak entity: a version is identified by its dataset and vno, numbered 1, 2, 3... within the
 -- dataset in the order they are made (Versions.next). dvid is the key other tables refer to.
+-- Its files are a folder of the file space, datasets/<did>/<vno> (design/file-space.md), and the
+-- row is what makes the version exist: version_hash is the digest of the folder's manifest, and
+-- file_count and size_bytes are what the manifest lists.
 CREATE TABLE IF NOT EXISTS dataset_version
 (
     dvid          SERIAL PRIMARY KEY,
@@ -718,6 +721,8 @@ CREATE TABLE IF NOT EXISTS dataset_version
     creator_uid   INT NOT NULL,
     name          VARCHAR(128) NOT NULL,
     version_hash  VARCHAR(64) NOT NULL,
+    file_count    INT NOT NULL DEFAULT 0,
+    size_bytes    BIGINT NOT NULL DEFAULT 0,
     creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (did) REFERENCES dataset(did) ON DELETE CASCADE,
     UNIQUE (did, vno)
@@ -805,6 +810,7 @@ CREATE TABLE IF NOT EXISTS model
 -- model_version
 -- A weak entity: a version is identified by its model and vno, numbered 1, 2, 3... within the
 -- model in the order they are made (Versions.next). mvid is the key other tables refer to.
+-- Its files are a folder of the file space, models/<mid>/<vno>, as a dataset version's are.
 CREATE TABLE IF NOT EXISTS model_version
 (
     mvid          SERIAL PRIMARY KEY,
@@ -813,6 +819,8 @@ CREATE TABLE IF NOT EXISTS model_version
     creator_uid   INT NOT NULL,
     name          VARCHAR(128) NOT NULL,
     version_hash  VARCHAR(64) NOT NULL,
+    file_count    INT NOT NULL DEFAULT 0,
+    size_bytes    BIGINT NOT NULL DEFAULT 0,
     creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (mid) REFERENCES model(mid) ON DELETE CASCADE,
     UNIQUE (mid, vno),

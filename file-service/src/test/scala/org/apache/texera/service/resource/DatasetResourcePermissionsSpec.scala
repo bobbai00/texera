@@ -47,9 +47,12 @@ class DatasetResourcePermissionsSpec extends AnyFlatSpec with Matchers {
 
   // Public read endpoints for anonymous hub visitors browsing public datasets.
   // These MUST stay @PermitAll or the public hub breaks for logged-out users.
+  // `downloadFile` is what a download link leads to: the link's token is what lets its holder
+  // read, and a browser that follows a link sends no other.
   private val publicEndpointMethods: Set[String] = Set(
     "getPublicPresignedUrl",
     "getPublicPresignedUrlWithS3",
+    "downloadFile",
     "getPublicDatasetVersionList",
     "retrievePublicDatasetVersionRootFileNodes",
     "getPublicDataset",

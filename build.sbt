@@ -242,7 +242,7 @@ lazy val ComputingUnitManagingService = (project in file("computing-unit-managin
   .settings(computingUnitSharingTestSettings)
 lazy val FileService = (project in file("file-service"))
   .settings(commonModuleSettings)
-  .dependsOn(WorkflowCore, Auth, Config, Resource, Util, Observability)
+  .dependsOn(WorkflowCore, Auth, Config, Resource, Util, Observability, FileSpace)
   .configs(Test)
   .dependsOn(DAO % "test->test") // test scope dependency
   .dependsOn(WorkflowCore % "test->test") // reuse RustFSContainer in MockLakeFS

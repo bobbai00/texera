@@ -19,33 +19,33 @@
 
 package org.apache.texera.service.`type`
 
-import io.lakefs.clients.sdk.model.ObjectStats
 import org.apache.texera.amber.core.storage.ResourceType
+import org.apache.texera.filespace.VersionFile
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-// Unit tests for LakeFSFileNode: the instance helpers getFilePath, the
+// Unit tests for FileNode: the instance helpers getFilePath, the
 // constructor's nodeType require guard, and the companion helpers
-// calculateTotalSize / fromLakeFSRepositoryCommittedObjects. The LakeFS
-// factory is fixtured with lightweight ObjectStats POJOs.
-class LakeFSFileNodeSpec extends AnyFlatSpec with Matchers {
+// calculateTotalSize / ofVersions. The factory is given files as a
+// version's manifest lists them.
+class FileNodeSpec extends AnyFlatSpec with Matchers {
 
   // -- constructor require guard ----------------------------------------------
 
-  "LakeFSFileNode constructor" should "accept nodeType 'file'" in {
-    val root = new LakeFSFileNode("/", "directory", null, "")
-    val node = new LakeFSFileNode("a.csv", "file", root, "alice", Some(1L))
+  "FileNode constructor" should "accept nodeType 'file'" in {
+    val root = new FileNode("/", "directory", null, "")
+    val node = new FileNode("a.csv", "file", root, "alice", Some(1L))
     node.getNodeType shouldBe "file"
   }
 
   it should "accept nodeType 'directory'" in {
-    val node = new LakeFSFileNode("/", "directory", null, "")
+    val node = new FileNode("/", "directory", null, "")
     node.getNodeType shouldBe "directory"
   }
 
   it should "reject any other nodeType" in {
     val ex = intercept[IllegalArgumentException] {
-      new LakeFSFileNode("weird", "symlink", null, "")
+      new FileNode("weird", "symlink", null, "")
     }
     ex.getMessage should include("type must be 'file' or 'directory'")
   }
@@ -53,15 +53,15 @@ class LakeFSFileNodeSpec extends AnyFlatSpec with Matchers {
   // -- getFilePath ------------------------------------------------------------
 
   "getFilePath" should "return just '/' for the root node" in {
-    val root = new LakeFSFileNode("/", "directory", null, "")
+    val root = new FileNode("/", "directory", null, "")
     root.getFilePath shouldBe "/"
   }
 
   it should "walk parents to build an absolute path and skip the root" in {
-    val root = new LakeFSFileNode("/", "directory", null, "")
-    val a = new LakeFSFileNode("a", "directory", root, "owner")
-    val b = new LakeFSFileNode("b", "directory", a, "owner")
-    val c = new LakeFSFileNode("c.csv", "file", b, "owner", Some(10L))
+    val root = new FileNode("/", "directory", null, "")
+    val a = new FileNode("a", "directory", root, "owner")
+    val b = new FileNode("b", "directory", a, "owner")
+    val c = new FileNode("c.csv", "file", b, "owner", Some(10L))
 
     a.getFilePath shouldBe "/a"
     b.getFilePath shouldBe "/a/b"
@@ -71,32 +71,32 @@ class LakeFSFileNodeSpec extends AnyFlatSpec with Matchers {
   // -- calculateTotalSize -----------------------------------------------------
 
   "calculateTotalSize" should "return 0 for an empty list" in {
-    LakeFSFileNode.calculateTotalSize(List.empty) shouldBe 0L
+    FileNode.calculateTotalSize(List.empty) shouldBe 0L
   }
 
   it should "sum file sizes recursively across the tree, ignoring directories" in {
-    val root = new LakeFSFileNode("/", "directory", null, "")
-    val f1 = new LakeFSFileNode("f1", "file", root, "owner", Some(100L))
-    val dir = new LakeFSFileNode("dir", "directory", root, "owner")
-    val f2 = new LakeFSFileNode("f2", "file", dir, "owner", Some(50L))
-    val f3 = new LakeFSFileNode("f3", "file", dir, "owner", Some(25L))
+    val root = new FileNode("/", "directory", null, "")
+    val f1 = new FileNode("f1", "file", root, "owner", Some(100L))
+    val dir = new FileNode("dir", "directory", root, "owner")
+    val f2 = new FileNode("f2", "file", dir, "owner", Some(50L))
+    val f3 = new FileNode("f3", "file", dir, "owner", Some(25L))
     dir.children = Some(List(f2, f3))
 
-    LakeFSFileNode.calculateTotalSize(List(f1, dir)) shouldBe 175L
+    FileNode.calculateTotalSize(List(f1, dir)) shouldBe 175L
   }
 
-  // -- fromLakeFSRepositoryCommittedObjects -----------------------------------
+  // -- ofVersions -----------------------------------
 
-  private def objStats(path: String, size: Long): ObjectStats =
-    new ObjectStats().path(path).sizeBytes(size)
+  private def objStats(path: String, size: Long): VersionFile =
+    VersionFile(path, size, sha256 = "")
 
-  "fromLakeFSRepositoryCommittedObjects" should "build a sorted owner/dataset/version tree" in {
+  "ofVersions" should "build a sorted owner/dataset/version tree" in {
     val objects = List(
       objStats("a/x.csv", 1L),
       objStats("b/1.csv", 2L),
       objStats("b/2.csv", 3L)
     )
-    val roots = LakeFSFileNode.fromLakeFSRepositoryCommittedObjects(
+    val roots = FileNode.ofVersions(
       ResourceType.Dataset,
       Map(("bob@texera.com", "twitter", "v1") -> objects)
     )
@@ -128,14 +128,14 @@ class LakeFSFileNodeSpec extends AnyFlatSpec with Matchers {
     file1.getFilePath shouldBe "/dataset/bob@texera.com/twitter/v1/b/1.csv"
 
     // Total size equals the sum of the three files.
-    LakeFSFileNode.calculateTotalSize(roots) shouldBe 6L
+    FileNode.calculateTotalSize(roots) shouldBe 6L
   }
 
   it should "root a model tree at the model prefix, not dataset" in {
     // The prefix is not cosmetic: FileResolver keys on the leading path segment to
     // choose the backing table, so a model file rooted at "dataset" would resolve
     // against the dataset table.
-    val roots = LakeFSFileNode.fromLakeFSRepositoryCommittedObjects(
+    val roots = FileNode.ofVersions(
       ResourceType.Model,
       Map(("bob@texera.com", "sentiment", "v1") -> List(objStats("model.pt", 4L)))
     )
@@ -150,7 +150,7 @@ class LakeFSFileNodeSpec extends AnyFlatSpec with Matchers {
   it should "treat a repeated final path segment as one directory and one file" in {
     // Deciding file-vs-directory by value made the intermediate "model" the leaf, so the
     // size was double-counted and a "file" node carried children.
-    val roots = LakeFSFileNode.fromLakeFSRepositoryCommittedObjects(
+    val roots = FileNode.ofVersions(
       ResourceType.Model,
       Map(("bob@texera.com", "sentiment", "v1") -> List(objStats("model/model", 7L)))
     )
@@ -167,13 +167,13 @@ class LakeFSFileNodeSpec extends AnyFlatSpec with Matchers {
     leaf.getFilePath shouldBe "/model/bob@texera.com/sentiment/v1/model/model"
 
     // counted once, not twice
-    LakeFSFileNode.calculateTotalSize(roots) shouldBe 7L
+    FileNode.calculateTotalSize(roots) shouldBe 7L
   }
 
   it should "keep every object when a name is both an object and a directory prefix" in {
     // Both keys can exist in one version and a tree cannot name both, so they surface as
     // two siblings called "model". Untidy, but nothing is dropped.
-    val roots = LakeFSFileNode.fromLakeFSRepositoryCommittedObjects(
+    val roots = FileNode.ofVersions(
       ResourceType.Model,
       Map(
         ("bob@texera.com", "sentiment", "v1") -> List(
@@ -199,6 +199,6 @@ class LakeFSFileNodeSpec extends AnyFlatSpec with Matchers {
       "/model/bob@texera.com/sentiment/v1/model/weights.bin"
 
     // Both objects are counted: 3 + 5.
-    LakeFSFileNode.calculateTotalSize(roots) shouldBe 8L
+    FileNode.calculateTotalSize(roots) shouldBe 8L
   }
 }

@@ -24,7 +24,6 @@ import io.dropwizard.jackson.Jackson
 import jakarta.ws.rs.core.Response
 import jakarta.ws.rs.{BadRequestException, ForbiddenException, HeaderParam, NotFoundException}
 import org.apache.commons.vfs2.FileNotFoundException
-import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
 import org.apache.texera.amber.core.storage.{Datasets, FileResolver}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum, UserRoleEnum}
@@ -35,7 +34,7 @@ import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.resource.{AccessLevel, ResourceAccess, Resources}
-import org.apache.texera.service.MockLakeFS
+import org.apache.texera.service.MockFileSpace
 import org.apache.texera.service.resource.DatasetResource.{
   CreateDatasetRequest,
   DashboardDataset,
@@ -59,7 +58,7 @@ class DatasetAsResourceSpec
     extends AnyFlatSpec
     with Matchers
     with MockTexeraDB
-    with MockLakeFS
+    with MockFileSpace
     with ResourceTestHelpers
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
@@ -88,8 +87,8 @@ class DatasetAsResourceSpec
     Seq(bob, alice).foreach(users.insert)
   }
 
-  // Every test starts with no resource of any kind. The repositories of the datasets of the
-  // tests before stay in LakeFS: a did is never given twice, so neither is a repository's name.
+  // Every test starts with no resource of any kind. The folders of the datasets of the tests
+  // before stay in the file space: a did is never given twice, so neither is a folder's name.
   override protected def beforeEach(): Unit = {
     super.beforeEach()
     ctx.deleteFrom(RESOURCE_ACCESS).execute()
@@ -138,13 +137,9 @@ class DatasetAsResourceSpec
     )
   }
 
-  /** Puts a file that no version holds yet in the dataset's repository, past the endpoints. */
+  /** Stages a file for the dataset's next version, past the endpoints. */
   private def stage(did: Integer, path: String): Unit =
-    LakeFSStorageClient.writeFileToRepo(
-      Datasets.find(ctx, did).get.repositoryName,
-      path,
-      new ByteArrayInputStream(path.getBytes(StandardCharsets.UTF_8))
-    )
+    stageFile(datasetFolders, did, path, path.getBytes(StandardCharsets.UTF_8))
 
   /** The numbers and names of the dataset's versions, in the order they were made. */
   private def versionsOf(did: Integer): Seq[(Int, String)] =
@@ -293,7 +288,8 @@ class DatasetAsResourceSpec
     resource.getCreatedIn shouldBe null
     (resource.getOwnerUid, resource.getCreatedBy) shouldBe ((bob.getUid, bob.getUid))
     ctx.fetchCount(RESOURCE_ACCESS, RESOURCE_ACCESS.RID.eq(made.dataset.did)) shouldBe 0
-    made.dataset.repositoryName shouldBe s"dataset-${made.dataset.did}"
+    // Nothing is made for it in the file space until a file is uploaded to it.
+    datasetFolders.all should not contain made.dataset.did.intValue
   }
 
   it should "answer with the fields the dataset table had as columns" in {

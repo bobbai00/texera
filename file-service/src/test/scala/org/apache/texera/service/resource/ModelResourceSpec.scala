@@ -26,6 +26,8 @@ import org.apache.texera.dao.ResourceFixtures
 import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 
+import java.nio.file.Files
+
 class ModelResourceSpec extends ModelResourceTestSupport("model_user") {
 
   private val otherUser: User = mkUser("model_user2")
@@ -70,8 +72,9 @@ class ModelResourceSpec extends ModelResourceTestSupport("model_user") {
     created.model.isDownloadable shouldBe true
     created.model.framework shouldEqual "pytorch"
     created.model.format shouldEqual "torchscript"
-    // the LakeFS repository is named after the created model's id
-    created.model.repositoryName shouldEqual s"model-${created.model.mid}"
+    // nothing is made for it in the file space until a file is uploaded to it
+    created.size shouldEqual 0
+    modelFolders.all should not contain created.model.mid.intValue
   }
 
   it should "default the framework to pytorch when none is provided" in {
@@ -152,12 +155,25 @@ class ModelResourceSpec extends ModelResourceTestSupport("model_user") {
   // ===========================================================================
   // getModel / listModels
   // ===========================================================================
-  "getModel" should "return the dashboard model including its LakeFS repository size" in {
+  "getModel" should "return the dashboard model with the size of its latest version" in {
     val created = createModelFixture("get-model", "for get")
+    val mid = created.model.mid
+    // A model that has no version has no size, whatever is staged for it.
+    upload(mid, "model.pt", Array.fill[Byte](10)(1))
+    modelResource.getModel(mid, sessionUser).size shouldEqual 0L
 
-    val dashboard = modelResource.getModel(created.model.mid, sessionUser)
-    dashboard.model.mid shouldEqual created.model.mid
-    dashboard.size should be >= 0L
+    upload(mid, "tokenizer/vocab.txt", Array.fill[Byte](32)(2))
+    modelResource.createModelVersion("", mid, sessionUser)
+    val dashboard = modelResource.getModel(mid, sessionUser)
+    dashboard.model.mid shouldEqual mid
+    dashboard.size shouldEqual 42L
+
+    // The next version leaves one file out and takes a new one.
+    modelResource.deleteModelFile(mid, urlEnc("model.pt"), sessionUser)
+    upload(mid, "model.onnx", Array.fill[Byte](100)(3))
+    modelResource.createModelVersion("", mid, sessionUser)
+    modelResource.getModel(mid, sessionUser).size shouldEqual 132L
+    modelResource.listModels(sessionUser).find(_.model.mid == mid).map(_.size) shouldBe Some(132L)
   }
 
   it should "forbid a stranger from getting a private model" in {
@@ -180,10 +196,20 @@ class ModelResourceSpec extends ModelResourceTestSupport("model_user") {
   // ===========================================================================
   "deleteModel" should "delete a model successfully if the user owns it" in {
     val created = createModelFixture("delete-model", "for delete")
+    val mid = created.model.mid
+    // A version of it, and a file staged for the next.
+    upload(mid, "model.pt", Array.fill[Byte](10)(1))
+    modelResource.createModelVersion("", mid, sessionUser)
+    upload(mid, "waiting.pt", Array.fill[Byte](10)(2))
+    modelFolders.all should contain(mid.intValue)
 
-    val response = modelResource.deleteModel(created.model.mid, sessionUser)
+    val response = modelResource.deleteModel(mid, sessionUser)
     response.getStatus shouldEqual 200
-    Models.find(getDSLContext, created.model.mid) shouldBe None
+    Models.find(getDSLContext, mid) shouldBe None
+    // Its folders went with it: the versions, and what was staged.
+    modelFolders.all should not contain mid.intValue
+    Files.exists(modelFolders.folderOf(mid, 1)) shouldBe false
+    Files.exists(stagedFile(modelFolders, mid, "waiting.pt")) shouldBe false
   }
 
   it should "refuse to delete a model not owned by the user" in {
@@ -196,21 +222,28 @@ class ModelResourceSpec extends ModelResourceTestSupport("model_user") {
     Models.find(getDSLContext, created.model.mid) shouldBe defined
   }
 
-  it should "surface a LakeFS 404 as NotFoundException when deleting a model whose repo is missing" in {
+  it should "delete a model that has no file" in {
     val mid = ResourceFixtures.model(
       getDSLContext,
       ownerUser.getUid,
-      name = "delete-model-no-repo",
-      description = "for lakefs 404 mapping test",
+      name = "delete-model-no-file",
+      description = "for the delete of a model nothing was uploaded to",
       isPublic = true,
       isDownloadable = true,
-      repositoryName = "delete-model-no-repo",
+      repositoryName = "delete-model-no-file",
       framework = "pytorch"
     )
-    // intentionally no repo created in LakeFS
+    // Nothing was staged for it, so it has no folder in the file space.
+    modelFolders.all should not contain mid.intValue
 
+    modelResource.deleteModel(mid, sessionUser).getStatus shouldEqual 200
+
+    Models.find(getDSLContext, mid) shouldBe None
+  }
+
+  it should "answer 404 for a model that is not there" in {
     val ex = intercept[NotFoundException] {
-      modelResource.deleteModel(mid, sessionUser)
+      modelResource.deleteModel(Integer.valueOf(Int.MaxValue), sessionUser)
     }
     assertStatus(ex, 404)
   }

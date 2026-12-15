@@ -22,21 +22,31 @@ package org.apache.texera.service.util
 import jakarta.ws.rs.BadRequestException
 import org.apache.commons.io.FilenameUtils
 import org.apache.commons.vfs2.FileNotFoundException
-import org.apache.texera.amber.core.storage.model.OnVersionedFileResource
-import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
-import org.apache.texera.amber.core.storage.{DocumentFactory, FileResolver, ResourceType}
-import org.apache.texera.service.resource.ResourceNaming
-import org.apache.texera.service.util.LakeFSExceptionHandler.withLakeFSErrorHandling
+import org.apache.texera.amber.core.storage.FileResolver
+import org.apache.texera.filespace.VersionPlace
+import org.apache.texera.service.resource.{ResourceNaming, ResourceStorage, ResourceUploadService}
+import org.jooq.Record
+
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.{Files, Path}
 
 /**
   * Resource-agnostic halves of the cover-image endpoints, shared by datasets and models.
-  * The extension allowlist is a security control: a cover is served to the browser as a
-  * presigned URL, so a duplicated allowlist that drifts is a real risk.
+  * The extension allowlist is a security control: a cover is served to the browser from a
+  * download link, so a duplicated allowlist that drifts is a real risk.
   */
 object CoverImageUtils {
 
   /** Committed image, relative to the resource root, e.g. "v1 - init/cover.jpg". */
   case class CoverImageRequest(coverImage: String)
+
+  /**
+    * The image a cover path names: a file of a published version.
+    *
+    * @param path the file's path in the version
+    * @param file the file itself, in the file space
+    */
+  final case class CoverImage(version: VersionPlace, path: String, file: Path)
 
   val SIZE_LIMIT_BYTES: Long = 10 * 1024 * 1024 // 10 MB
 
@@ -73,38 +83,40 @@ object CoverImageUtils {
   }
 
   /**
-    * Opens the committed image at the cover path, or None if it no longer resolves.
+    * Finds the committed image at the cover path, or None if it no longer resolves: the
+    * version is gone, or it holds no such file.
     * An Option because FileResolver's IOException has no mapper and would otherwise be
     * an opaque 500 on every card render; callers decide what an unresolvable cover means.
     */
   def openCover(
-      resourceType: ResourceType.Value,
+      storage: ResourceStorage[_ <: Record, _ <: Record, _ <: Record],
       ownerEmail: String,
       resourceName: String,
       normalized: String
-  ): Option[OnVersionedFileResource] =
+  ): Option[CoverImage] =
     try {
-      Some(
-        DocumentFactory
-          .openReadonlyDocument(
-            FileResolver.resolveVersionedResource(
-              s"$resourceType/$ownerEmail/$resourceName/$normalized"
-            )
-          )
-          .asInstanceOf[OnVersionedFileResource]
+      val named = FileResolver.resolveVersionedFile(
+        s"${storage.resourceType}/$ownerEmail/$resourceName/$normalized",
+        reader = None
+      )
+      val folders = storage.folders
+      val file = folders.fileOf(named.id, named.version, named.path)
+      Option.when(Files.isRegularFile(file, NOFOLLOW_LINKS))(
+        CoverImage(VersionPlace(folders.kind, named.id, named.version), named.path, file)
       )
     } catch {
-      case _: FileNotFoundException => None
+      // The second: a path that names no file in a folder.
+      case _: FileNotFoundException | _: IllegalArgumentException => None
     }
 
   /** Write-path reading of an unresolvable cover: the client sent a bad path. */
   def openCoverOrBadRequest(
-      resourceType: ResourceType.Value,
+      storage: ResourceStorage[_ <: Record, _ <: Record, _ <: Record],
       ownerEmail: String,
       resourceName: String,
       normalized: String
-  ): OnVersionedFileResource =
-    openCover(resourceType, ownerEmail, resourceName, normalized).getOrElse(
+  ): CoverImage =
+    openCover(storage, ownerEmail, resourceName, normalized).getOrElse(
       throw new BadRequestException(s"No committed file at cover image path '$normalized'")
     )
 
@@ -115,22 +127,11 @@ object CoverImageUtils {
       )
     }
 
-  def fileSizeOf(document: OnVersionedFileResource, normalized: String): Long =
-    withLakeFSErrorHandling(s"reading the size of cover image '$normalized'") {
-      LakeFSStorageClient.getFileSize(
-        document.getRepositoryName(),
-        document.getVersionHash(),
-        document.getFileRelativePath()
-      )
-    }
+  def fileSizeOf(cover: CoverImage): Long = Files.size(cover.file)
 
-  /** Presigned S3 URL for an already-authorized cover image. */
-  def presignedUrl(document: OnVersionedFileResource, normalized: String): String =
-    withLakeFSErrorHandling(s"generating a presigned URL for cover image '$normalized'") {
-      LakeFSStorageClient.getFilePresignedUrl(
-        document.getRepositoryName(),
-        document.getVersionHash(),
-        document.getFileRelativePath()
-      )
-    }
+  /** A download link for an already-authorized cover image, as a file's own link is made. */
+  def presignedUrl(
+      storage: ResourceStorage[_ <: Record, _ <: Record, _ <: Record],
+      cover: CoverImage
+  ): String = ResourceUploadService.downloadLink(storage, cover.version, cover.path)
 }

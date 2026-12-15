@@ -20,10 +20,8 @@
 package org.apache.texera.service.resource
 
 import ch.qos.logback.classic.{Level, Logger}
-import io.lakefs.clients.sdk.ApiException
 import jakarta.ws.rs._
 import jakarta.ws.rs.core._
-import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
 import org.apache.texera.amber.core.storage.{DatasetEntry, Datasets}
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
@@ -35,9 +33,10 @@ import org.apache.texera.dao.jooq.generated.tables.DatasetUploadSessionPart.DATA
 import org.apache.texera.dao.jooq.generated.tables.Resource.RESOURCE
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.{DatasetVersion, User}
+import org.apache.texera.filespace.Uploads
 import org.apache.texera.resource.Resources
-import org.apache.texera.service.MockLakeFS
-import org.apache.texera.service.`type`.{ExistingUploadFile, ExistingUploadFilesRequest}
+import org.apache.texera.service.MockFileSpace
+import org.apache.texera.service.`type`.{ExistingUploadFile, ExistingUploadFilesRequest, FileNode}
 import org.apache.texera.service.util.CoverImageUtils
 import org.apache.texera.service.util.S3StorageClient
 import org.jooq.SQLDialect
@@ -51,10 +50,10 @@ import org.slf4j.LoggerFactory
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, IOException, InputStream}
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Paths}
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.sql.Timestamp
-import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.{CountDownLatch, CyclicBarrier, TimeUnit}
 import java.util.{Collections, Date, Locale, Optional}
 import scala.concurrent.duration._
 import scala.concurrent.{Await, ExecutionContext, Future}
@@ -67,7 +66,7 @@ class DatasetResourceSpec
     extends AnyFlatSpec
     with Matchers
     with MockTexeraDB
-    with MockLakeFS
+    with MockFileSpace
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
 
@@ -169,31 +168,57 @@ class DatasetResourceSpec
   /** The dataset of the multipart tests, owned by `ownerUser`; made in `beforeAll`. */
   private var multipartDataset: DatasetEntry = _
 
-  // Test fixtures for cover image tests. Creates file in LakeFS and DatasetVersion record.
+  // Test fixtures for cover image tests. Puts a file into the file space, and makes the
+  // version of the suite's dataset that holds it.
   private val testCoverImagePath = "v1/test-cover.jpg"
   private val testImageBytes: Array[Byte] = Array.fill[Byte](1024)(0xff.toByte)
 
   private lazy val testDatasetVersion: DatasetVersion = {
-    try {
-      LakeFSStorageClient.initRepo(baseDataset.repositoryName)
-    } catch {
-      case e: ApiException if e.getCode == 409 =>
-    }
-
-    LakeFSStorageClient.writeFileToRepo(
-      baseDataset.repositoryName,
-      "test-cover.jpg",
-      new ByteArrayInputStream(testImageBytes)
-    )
-
-    ResourceFixtures.datasetVersion(
-      getDSLContext,
-      baseDataset.did,
-      ownerUser.getUid,
-      name = "v1",
-      versionHash = "main"
-    )
+    stageFile(datasetFolders, baseDataset.did, "test-cover.jpg", testImageBytes)
+    publishDatasetVersion(getDSLContext, baseDataset.did, ownerUser.getUid, name = "v1")
   }
+
+  /** The logical path of a file of a version of a dataset, as a client names one. */
+  private def logicalPath(dataset: DatasetEntry, versionName: String, file: String): String =
+    s"/dataset/${Datasets.ownerEmailOf(getDSLContext, dataset.did)}/${dataset.name}/$versionName/$file"
+
+  /** What a response streams, read to its end. */
+  private def bodyOf(resp: Response): Array[Byte] = {
+    val out = new ByteArrayOutputStream()
+    resp.getEntity.asInstanceOf[StreamingOutput].write(out)
+    out.toByteArray
+  }
+
+  /** The link a presign route answered with. */
+  private def linkIn(resp: Response): String = {
+    resp.getStatus shouldEqual 200
+    val link = entityAsScalaMap(resp)("presignedUrl").toString
+    link should startWith(DownloadLink)
+    link
+  }
+
+  private val DownloadLink = "/api/dataset/download?token="
+
+  private def text(content: String): Array[Byte] = content.getBytes(StandardCharsets.UTF_8)
+
+  private def hex(bytes: Array[Byte]): String = bytes.map(byte => f"${byte & 0xff}%02x").mkString
+
+  /** The files under some nodes of a file tree, whatever folders they are in. */
+  private def filesIn(nodes: List[FileNode]): List[FileNode] =
+    nodes.flatMap(node => if (node.getNodeType == "file") List(node) else filesIn(node.getChildren))
+
+  /** What is staged for the next version of a dataset, as its diff route says. */
+  private def diffOf(
+      dataset: DatasetEntry,
+      user: SessionUser = sessionUser
+  ): List[(String, String, Option[Long])] =
+    datasetResource
+      .getDatasetDiff(dataset.did, user)
+      .map(diff => (diff.path, diff.diffType, diff.sizeBytes))
+
+  /** What a download link leads to, as the route it names answers: all of it, or a range. */
+  private def follow(link: String, range: String = null): Response =
+    datasetResource.downloadFile(link.stripPrefix(DownloadLink), range)
 
   // ---------- fixtures / resource ----------
 
@@ -283,12 +308,6 @@ class DatasetResourceSpec
   override protected def beforeEach(): Unit = {
     super.beforeEach()
 
-    // Multipart repo must exist for presigned multipart init to succeed.
-    // If it already exists, ignore 409.
-    try LakeFSStorageClient.initRepo(multipartDataset.repositoryName)
-    catch {
-      case e: ApiException if e.getCode == 409 => // ok
-    }
     // Ensure max upload size setting does not leak between tests
     clearMaxUploadMiB()
   }
@@ -412,13 +431,22 @@ class DatasetResourceSpec
       isPublic = true,
       isDownloadable = true
     )
-
-    LakeFSStorageClient.initRepo(dataset.repositoryName)
+    // A version of it, and a file staged for the next.
+    stageFile(datasetFolders, dataset.did, "kept.csv", "published".getBytes(StandardCharsets.UTF_8))
+    val version = publishDatasetVersion(getDSLContext, dataset.did, ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "waiting.csv", "staged".getBytes(StandardCharsets.UTF_8))
+    Files.isRegularFile(
+      datasetFolders.fileOf(dataset.did, version.getVno, "kept.csv")
+    ) shouldBe true
 
     val response = datasetResource.deleteDataset(dataset.did, sessionUser)
 
     response.getStatus shouldEqual 200
     storedDataset(dataset.did) shouldBe null
+    // Its folders went with it: the versions, and what was staged.
+    datasetFolders.all should not contain dataset.did.intValue
+    Files.exists(datasetFolders.folderOf(dataset.did, version.getVno)) shouldBe false
+    Files.exists(stagedFile(datasetFolders, dataset.did, "waiting.csv")) shouldBe false
   }
 
   it should "refuse to delete dataset if not owned by user" in {
@@ -430,38 +458,75 @@ class DatasetResourceSpec
       isPublic = true,
       isDownloadable = true
     )
-
-    LakeFSStorageClient.initRepo(dataset.repositoryName)
+    stageFile(datasetFolders, dataset.did, "kept.csv", "staged".getBytes(StandardCharsets.UTF_8))
 
     assertThrows[ForbiddenException] {
       datasetResource.deleteDataset(dataset.did, sessionUser2)
     }
 
     storedDataset(dataset.did) should not be null
+    stagedBytes(datasetFolders, dataset.did, "kept.csv").map(new String(_)) shouldBe Some("staged")
   }
 
-  it should "surface a LakeFS 404 as NotFoundException when deleting a dataset whose repo is missing" in {
+  it should "delete a dataset that has no file" in {
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = "delete-ds-no-repo",
-      repositoryName = "delete-ds-no-repo",
-      description = "for lakefs 404 mapping test",
+      name = "delete-ds-no-file",
+      repositoryName = "delete-ds-no-file",
+      description = "for the delete of a dataset nothing was uploaded to",
       isPublic = true,
       isDownloadable = true
     )
-    // intentionally no LakeFSStorageClient.initRepo: the repository does not exist in LakeFS
+    // Nothing was staged for it, so it has no folder in the file space.
+    datasetFolders.all should not contain dataset.did.intValue
 
+    datasetResource.deleteDataset(dataset.did, sessionUser).getStatus shouldEqual 200
+
+    storedDataset(dataset.did) shouldBe null
+  }
+
+  it should "answer 404 for a dataset that is not there" in {
     val ex = intercept[NotFoundException] {
-      datasetResource.deleteDataset(dataset.did, sessionUser)
+      datasetResource.deleteDataset(Integer.valueOf(Int.MaxValue), sessionUser)
     }
     assertStatus(ex, 404)
   }
 
-  "getDataset" should "return the dashboard dataset including its LakeFS repository size" in {
-    testDatasetVersion // ensures the LakeFS repo for baseDataset exists
-    val dashboardDataset = datasetResource.getDataset(baseDataset.did, sessionUser)
-    dashboardDataset.dataset.did shouldEqual baseDataset.did
-    dashboardDataset.size should be >= 0L
+  "getDataset" should "return the dashboard dataset with the size of its latest version" in {
+    val dataset = insertDataset(
+      ownerUid = ownerUser.getUid,
+      name = "sized-ds",
+      repositoryName = "sized-ds",
+      description = "for the size of a dataset"
+    )
+    stageFile(datasetFolders, dataset.did, "a.csv", Array.fill[Byte](10)(1))
+    stageFile(datasetFolders, dataset.did, "folder/b.csv", Array.fill[Byte](32)(2))
+    publishDatasetVersion(getDSLContext, dataset.did, ownerUser.getUid)
+
+    val first = datasetResource.getDataset(dataset.did, sessionUser)
+    first.dataset.did shouldEqual dataset.did
+    first.size shouldEqual 42L
+
+    // A file staged for the next version is in no version yet.
+    stageFile(datasetFolders, dataset.did, "c.csv", Array.fill[Byte](100)(3))
+    datasetResource.getDataset(dataset.did, sessionUser).size shouldEqual 42L
+
+    // The next version drops one file and takes the staged one.
+    datasetResource.deleteDatasetFile(dataset.did, urlEnc("a.csv"), sessionUser)
+    publishDatasetVersion(getDSLContext, dataset.did, ownerUser.getUid)
+    datasetResource.getDataset(dataset.did, sessionUser).size shouldEqual 132L
+  }
+
+  it should "size a dataset that has no version as empty" in {
+    val dataset = insertDataset(
+      ownerUid = ownerUser.getUid,
+      name = "unsized-ds",
+      repositoryName = "unsized-ds",
+      description = "for the size of a dataset that has no version"
+    )
+    stageFile(datasetFolders, dataset.did, "waiting.csv", Array.fill[Byte](10)(1))
+
+    datasetResource.getDataset(dataset.did, sessionUser).size shouldEqual 0L
   }
 
   "updateDatasetContributors" should "replace the contributor list of the dataset" in {
@@ -764,10 +829,9 @@ class DatasetResourceSpec
     }
   }
 
-  it should "reject an invalid contributor before creating a dataset row or LakeFS repository" in {
-    // The id the next dataset would get (a dataset's id is its resource row's); the old order
-    // inserted the row and created `dataset-<id>` before checking contributors, then left that
-    // repository behind.
+  it should "reject an invalid contributor before creating a dataset row" in {
+    // The id the next dataset would get (a dataset's id is its resource row's): a contributor
+    // is checked before the row is made, so the id is not taken.
     val didSequence =
       getDSLContext.fetchValue("select pg_get_serial_sequence('texera_db.resource', 'rid')")
     def nextDid(): Int =
@@ -791,10 +855,7 @@ class DatasetResourceSpec
     }
 
     nextDid() shouldBe didBefore
-    val notFound = intercept[ApiException] {
-      LakeFSStorageClient.retrieveUncommittedObjects(s"dataset-$didBefore")
-    }
-    notFound.getCode shouldEqual 404
+    datasetFolders.all should not contain didBefore
   }
 
   it should "reject two contributors sharing the same email, case-insensitively" in {
@@ -829,25 +890,13 @@ class DatasetResourceSpec
       isPublic = true,
       isDownloadable = true
     )
-    LakeFSStorageClient.initRepo(repoName)
 
     val committed = "committed".getBytes(StandardCharsets.UTF_8)
-    LakeFSStorageClient.writeFileToRepo(
-      repoName,
-      "committed.csv",
-      new ByteArrayInputStream(committed)
-    )
-    val commit = LakeFSStorageClient.createCommit(repoName, "main", "commit existing file")
-    val version = ResourceFixtures.datasetVersion(
-      getDSLContext,
-      dataset.did,
-      ownerUser.getUid,
-      name = "v1",
-      versionHash = commit.getId
-    )
+    stageFile(datasetFolders, dataset.did, "committed.csv", committed)
+    publishDatasetVersion(getDSLContext, dataset.did, ownerUser.getUid)
 
     val staged = "staged".getBytes(StandardCharsets.UTF_8)
-    LakeFSStorageClient.writeFileToRepo(repoName, "staged.csv", new ByteArrayInputStream(staged))
+    stageFile(datasetFolders, dataset.did, "staged.csv", staged)
 
     val resp = datasetResource.findExistingUploadFiles(
       dataset.did,
@@ -879,22 +928,10 @@ class DatasetResourceSpec
       isPublic = true,
       isDownloadable = true
     )
-    LakeFSStorageClient.initRepo(repoName)
 
     val committed = "committed".getBytes(StandardCharsets.UTF_8)
-    LakeFSStorageClient.writeFileToRepo(
-      repoName,
-      "committed.csv",
-      new ByteArrayInputStream(committed)
-    )
-    val commit = LakeFSStorageClient.createCommit(repoName, "main", "commit normalized file")
-    val version = ResourceFixtures.datasetVersion(
-      getDSLContext,
-      dataset.did,
-      ownerUser.getUid,
-      name = "v1",
-      versionHash = commit.getId
-    )
+    stageFile(datasetFolders, dataset.did, "committed.csv", committed)
+    publishDatasetVersion(getDSLContext, dataset.did, ownerUser.getUid)
 
     val requestPath = "folder/../committed.csv"
     val resp = datasetResource.findExistingUploadFiles(
@@ -919,7 +956,6 @@ class DatasetResourceSpec
       isPublic = true,
       isDownloadable = true
     )
-    LakeFSStorageClient.initRepo(repoName)
 
     val resp = datasetResource.findExistingUploadFiles(
       dataset.did,
@@ -959,18 +995,61 @@ class DatasetResourceSpec
     assertStatus(ex, 403)
   }
 
-  it should "surface a LakeFS 404 as NotFoundException when checking a missing repo" in {
-    val repoName = s"existing-upload-missing-repo-${System.nanoTime()}"
+  it should "match nothing for a dataset that has no file" in {
+    val repoName = s"existing-upload-no-file-${System.nanoTime()}"
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = repoName,
       repositoryName = repoName,
-      description = "existing upload missing repo check",
+      description = "existing upload check of a dataset nothing was uploaded to"
+    )
+
+    val resp = datasetResource.findExistingUploadFiles(
+      dataset.did,
+      ExistingUploadFilesRequest(List(ExistingUploadFile("missing.csv", 1L))),
+      sessionUser
+    )
+
+    resp.getStatus shouldEqual 200
+    mapListOfStrings(entityAsScalaMap(resp)("filePaths")) shouldBe empty
+  }
+
+  it should "not count a staged removal as a match, nor take the published file back" in {
+    val repoName = s"existing-upload-removed-${System.nanoTime()}"
+    val dataset = insertDataset(
+      ownerUid = ownerUser.getUid,
+      name = repoName,
+      repositoryName = repoName,
+      description = "existing upload check beside a staged removal"
+    )
+    val committed = "committed".getBytes(StandardCharsets.UTF_8)
+    stageFile(datasetFolders, dataset.did, "committed.csv", committed)
+    publishDatasetVersion(getDSLContext, dataset.did, ownerUser.getUid)
+    datasetResource.deleteDatasetFile(dataset.did, urlEnc("committed.csv"), sessionUser)
+
+    val resp = datasetResource.findExistingUploadFiles(
+      dataset.did,
+      ExistingUploadFilesRequest(List(ExistingUploadFile("committed.csv", committed.length))),
+      sessionUser
+    )
+
+    // The latest version still holds the file, which is what a match says.
+    mapListOfStrings(entityAsScalaMap(resp)("filePaths")) shouldEqual List("committed.csv")
+  }
+
+  it should "answer 404 when the files of the latest version are not in the file space" in {
+    val repoName = s"existing-upload-missing-files-${System.nanoTime()}"
+    val dataset = insertDataset(
+      ownerUid = ownerUser.getUid,
+      name = repoName,
+      repositoryName = repoName,
+      description = "existing upload check of a version that has no folder",
       isPublic = true,
       isDownloadable = true
     )
 
-    val version = ResourceFixtures.datasetVersion(
+    // A row that names a version nothing published: its folder is not there.
+    ResourceFixtures.datasetVersion(
       getDSLContext,
       dataset.did,
       ownerUser.getUid,
@@ -991,25 +1070,7 @@ class DatasetResourceSpec
     assertStatus(ex, 404)
   }
 
-  it should "surface a LakeFS 404 as NotFoundException when the dataset repo is missing" in {
-    val dataset = insertDataset(
-      ownerUid = ownerUser.getUid,
-      name = "get-ds-no-repo",
-      repositoryName = "get-ds-no-repo",
-      description = "for lakefs 404 mapping test on getDataset",
-      isPublic = true,
-      isDownloadable = true
-    )
-    // intentionally no LakeFSStorageClient.initRepo: the repository does not exist in LakeFS
-
-    val ex = intercept[NotFoundException] {
-      datasetResource.getDataset(dataset.did, sessionUser)
-    }
-    assertStatus(ex, 404)
-  }
-
-  "uploadOneFileToDataset" should "stream a small file and complete the multipart upload" in {
-    testDatasetVersion // ensures the LakeFS repo for baseDataset exists
+  "uploadOneFileToDataset" should "stream a small file and stage it for the next version" in {
     val payload = tinyBytes(0x5a, 2048)
     val resp = datasetResource.uploadOneFileToDataset(
       baseDataset.did,
@@ -1020,10 +1081,71 @@ class DatasetResourceSpec
       sessionUser
     )
     resp.getStatus shouldEqual 200
+    stagedBytes(datasetFolders, baseDataset.did, "upload-one-shot/sample.bin")
+      .map(_.toSeq) shouldBe Some(payload.toSeq)
+    // The upload it was written into is no upload any more.
+    new Uploads(datasetFolders).list(baseDataset.did) shouldBe empty
+  }
+
+  it should "stage an empty file" in {
+    val resp = datasetResource.uploadOneFileToDataset(
+      baseDataset.did,
+      urlEnc("upload-one-shot/empty.bin"),
+      "an empty file",
+      new ByteArrayInputStream(Array.emptyByteArray),
+      mkHeaders(0L),
+      sessionUser
+    )
+    resp.getStatus shouldEqual 200
+    stagedBytes(datasetFolders, baseDataset.did, "upload-one-shot/empty.bin")
+      .map(_.length) shouldBe Some(0)
+  }
+
+  it should "refuse a path that names no file in a folder, and stage nothing" in {
+    Seq("../escape.bin", "/absolute.bin", "folder/", s"a/${0.toChar}b.bin", "x" * 256).foreach {
+      path =>
+        withClue(s"'$path': ") {
+          val ex = intercept[BadRequestException] {
+            datasetResource.uploadOneFileToDataset(
+              baseDataset.did,
+              urlEnc(path),
+              "a bad path",
+              new ByteArrayInputStream(tinyBytes(0x01)),
+              mkHeaders(1L),
+              sessionUser
+            )
+          }
+          assertStatus(ex, 400)
+        }
+    }
+    new Uploads(datasetFolders).list(baseDataset.did) shouldBe empty
+  }
+
+  it should "refuse a file where a folder is staged, with a conflict" in {
+    val dataset = insertDataset(
+      ownerUid = ownerUser.getUid,
+      name = "upload-one-shot-conflict",
+      repositoryName = "upload-one-shot-conflict"
+    )
+    stageFile(datasetFolders, dataset.did, "folder/inner.bin", tinyBytes(0x01))
+
+    val ex = intercept[WebApplicationException] {
+      datasetResource.uploadOneFileToDataset(
+        dataset.did,
+        urlEnc("folder"),
+        "a file where a folder is",
+        new ByteArrayInputStream(tinyBytes(0x02)),
+        mkHeaders(1L),
+        sessionUser
+      )
+    }
+    assertStatus(ex, 409)
+    stagedBytes(datasetFolders, dataset.did, "folder/inner.bin").map(_.toSeq) shouldBe
+      Some(tinyBytes(0x01).toSeq)
+    new Uploads(datasetFolders).list(dataset.did) shouldBe empty
   }
 
   it should "abort and wrap a mid-stream failure in a WebApplicationException" in {
-    testDatasetVersion
     val payload = tinyBytes(0x33, 4096)
     val ex = intercept[WebApplicationException] {
       datasetResource.uploadOneFileToDataset(
@@ -1037,6 +1159,9 @@ class DatasetResourceSpec
     }
     assertStatus(ex, 500)
     ex.getMessage should include("Failed to upload file to dataset")
+    // Nothing of it is staged, and what was written of it is gone.
+    stagedBytes(datasetFolders, baseDataset.did, "upload-one-shot/flaky.bin") shouldBe None
+    new Uploads(datasetFolders).list(baseDataset.did) shouldBe empty
   }
 
   it should "rethrow WebApplicationExceptions unchanged when the user has no write access" in {
@@ -1053,94 +1178,141 @@ class DatasetResourceSpec
     assertStatus(ex, 403)
   }
 
-  /** Temp files the lakeFS SDK writes for a direct download, by name. */
-  private def sdkTempFiles(): Set[String] =
-    Option(new java.io.File(System.getProperty("java.io.tmpdir")).list())
-      .map(_.toSet)
-      .getOrElse(Set.empty[String])
-      .filter(_.startsWith("download-"))
+  /** The entries of a ZIP, by name, each with its bytes. */
+  private def unzipped(zip: Array[Byte]): Map[String, Seq[Byte]] = {
+    val in = new java.util.zip.ZipInputStream(new ByteArrayInputStream(zip))
+    try Iterator
+      .continually(in.getNextEntry)
+      .takeWhile(_ != null)
+      .map(entry => entry.getName -> in.readAllBytes().toSeq)
+      .toMap
+    finally in.close()
+  }
 
   "getDatasetVersionZip" should "zip all files of a dataset version" in {
     val version = testDatasetVersion
     val resp =
       datasetResource.getDatasetVersionZip(baseDataset.did, version.getDvid, null, sessionUser)
     resp.getStatus shouldEqual 200
-    val out = new ByteArrayOutputStream()
-    resp.getEntity.asInstanceOf[StreamingOutput].write(out)
-    out.size() should be > 0
+    unzipped(bodyOf(resp)).get("test-cover.jpg") shouldBe Some(testImageBytes.toSeq)
   }
 
-  it should "leave none of the downloaded files behind in the temp directory" in {
-    val version = testDatasetVersion
-    val before = sdkTempFiles()
+  it should "hold each file of the version at its path, and none of another version" in {
+    val dataset = insertDataset(
+      ownerUid = ownerUser.getUid,
+      name = "zipped-ds",
+      repositoryName = "zipped-ds"
+    )
+    stageFile(datasetFolders, dataset.did, "a.csv", "a".getBytes(StandardCharsets.UTF_8))
+    stageFile(datasetFolders, dataset.did, "folder/b c.csv", "bc".getBytes(StandardCharsets.UTF_8))
+    val first = publishDatasetVersion(getDSLContext, dataset.did, ownerUser.getUid)
+    datasetResource.deleteDatasetFile(dataset.did, urlEnc("a.csv"), sessionUser)
+    stageFile(datasetFolders, dataset.did, "d.csv", "d".getBytes(StandardCharsets.UTF_8))
+    val second = publishDatasetVersion(getDSLContext, dataset.did, ownerUser.getUid)
 
-    val resp =
-      datasetResource.getDatasetVersionZip(baseDataset.did, version.getDvid, null, sessionUser)
-    resp.getEntity.asInstanceOf[StreamingOutput].write(new ByteArrayOutputStream())
+    def zipOf(dvid: Integer): Map[String, String] =
+      unzipped(
+        bodyOf(datasetResource.getDatasetVersionZip(dataset.did, dvid, null, sessionUser))
+      ).view.mapValues(bytes => new String(bytes.toArray, StandardCharsets.UTF_8)).toMap
 
-    (sdkTempFiles() -- before) shouldBe empty
+    zipOf(first.getDvid) shouldBe Map("a.csv" -> "a", "folder/b c.csv" -> "bc")
+    zipOf(second.getDvid) shouldBe Map("folder/b c.csv" -> "bc", "d.csv" -> "d")
+    // The latest is the one its versions were numbered up to.
+    val latest = datasetResource.getDatasetVersionZip(dataset.did, null, true, sessionUser)
+    unzipped(bodyOf(latest)).keySet shouldBe Set("folder/b c.csv", "d.csv")
+    latest.getHeaderString("Content-Disposition") shouldBe
+      s"""attachment; filename="zipped-ds-${second.getName}.zip""""
   }
 
-  "getPresignedUrl" should "generate a presigned URL for an existing file" in {
+  "getPresignedUrl" should "answer with a link that downloads the file" in {
     testDatasetVersion
     val resp = datasetResource.getPresignedUrl(
-      urlEnc("test-cover.jpg"),
-      baseDataset.repositoryName,
-      "main",
+      urlEnc(logicalPath(baseDataset, "v1", "test-cover.jpg")),
       sessionUser
     )
-    resp.getStatus shouldEqual 200
-    entityAsScalaMap(resp).get("presignedUrl") should not be None
+
+    val downloaded = follow(linkIn(resp))
+    downloaded.getStatus shouldEqual 200
+    bodyOf(downloaded).toSeq shouldBe testImageBytes.toSeq
   }
 
-  it should "surface a LakeFS 404 as NotFoundException for a nonexistent file" in {
+  it should "answer 404 for a file the version does not have" in {
     testDatasetVersion
     val ex = intercept[NotFoundException] {
       datasetResource.getPresignedUrl(
-        urlEnc("does-not-exist.bin"),
-        baseDataset.repositoryName,
-        "main",
+        urlEnc(logicalPath(baseDataset, "v1", "does-not-exist.bin")),
         sessionUser
       )
     }
     assertStatus(ex, 404)
   }
 
-  "listDatasets" should "include a dataset whose LakeFS repo exists" in {
+  it should "answer 404 for a version the dataset does not have" in {
+    testDatasetVersion
+    val ex = intercept[NotFoundException] {
+      datasetResource.getPresignedUrl(
+        urlEnc(logicalPath(baseDataset, "v999", "test-cover.jpg")),
+        sessionUser
+      )
+    }
+    assertStatus(ex, 404)
+  }
+
+  it should "refuse a request that names no file" in {
+    Seq(null, "").foreach { path =>
+      assertStatus(
+        intercept[BadRequestException](datasetResource.getPresignedUrl(path, sessionUser)),
+        400
+      )
+    }
+  }
+
+  "listDatasets" should "include a dataset that has no version, with no size" in {
     val repoName = s"list-ok-${System.nanoTime()}"
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = repoName,
       repositoryName = repoName,
-      description = "list endpoint - healthy dataset",
+      description = "list endpoint - a dataset nothing was uploaded to",
       isPublic = true,
       isDownloadable = true
     )
-    LakeFSStorageClient.initRepo(repoName)
 
     val result = datasetResource.listDatasets(sessionUser)
 
-    result.map(_.dataset.did) should contain(dataset.did)
+    result.find(_.dataset.did == dataset.did).map(_.size) shouldBe Some(0L)
   }
 
-  it should "exclude a dataset whose LakeFS repo has been deleted (orphan DB row)" in {
-    val repoName = s"list-orphan-${System.nanoTime()}"
+  it should "list each dataset with the size of its latest version, its own or not" in {
+    val repoName = s"list-sized-${System.nanoTime()}"
     // Someone else's public dataset, so the caller reaches it only through the public pass.
-    val dataset = insertDataset(
+    val public = insertDataset(
       ownerUid = otherAdminUser.getUid,
       name = repoName,
       repositoryName = repoName,
-      description = "list endpoint - orphan DB row",
+      description = "list endpoint - someone else's public dataset",
       isPublic = true,
       isDownloadable = true
     )
-    LakeFSStorageClient.initRepo(repoName)
-    // Simulate the DB/LakeFS mismatch: delete the repo directly, leaving the DB row.
-    LakeFSStorageClient.deleteRepo(repoName)
+    stageFile(datasetFolders, public.did, "a.csv", Array.fill[Byte](7)(1))
+    publishDatasetVersion(getDSLContext, public.did, otherAdminUser.getUid)
+    // The caller's own, with two versions: the second is the one that counts.
+    val own = insertDataset(
+      ownerUid = ownerUser.getUid,
+      name = s"$repoName-own",
+      repositoryName = s"$repoName-own",
+      description = "list endpoint - the caller's own dataset",
+      isPublic = false
+    )
+    stageFile(datasetFolders, own.did, "a.csv", Array.fill[Byte](5)(1))
+    publishDatasetVersion(getDSLContext, own.did, ownerUser.getUid)
+    stageFile(datasetFolders, own.did, "b.csv", Array.fill[Byte](20)(2))
+    publishDatasetVersion(getDSLContext, own.did, ownerUser.getUid)
 
     val result = datasetResource.listDatasets(sessionUser)
 
-    result.map(_.dataset.did) should not contain dataset.did
+    result.find(_.dataset.did == public.did).map(_.size) shouldBe Some(7L)
+    result.find(_.dataset.did == own.did).map(_.size) shouldBe Some(25L)
   }
 
   it should "deduplicate a dataset accessible via both explicit access and public visibility" in {
@@ -1155,7 +1327,6 @@ class DatasetResourceSpec
       isPublic = true,
       isDownloadable = true
     )
-    LakeFSStorageClient.initRepo(repoName)
     grantAccess(dataset.did, sessionUser.getUid, PrivilegeEnum.READ)
     // The caller's own public dataset is theirs and public at once.
     val own = insertDataset(
@@ -2045,7 +2216,10 @@ class DatasetResourceSpec
     sessionRecord should not be null
     sessionRecord.getNumPartsRequested shouldEqual 3
     sessionRecord.getUploadId should not be null
-    sessionRecord.getPhysicalAddress should not be null
+    // The session's upload is a file of the file space, which its parts are written into.
+    unfinishedUploads(datasetFolders, multipartDataset.did) should contain(
+      sessionRecord.getUploadId
+    )
 
     assertPlaceholdersCreated(sessionRecord.getUploadId, expectedParts = 3)
   }
@@ -2171,7 +2345,7 @@ class DatasetResourceSpec
     m2("completedPartsCount").toString.toInt shouldEqual 0
   }
 
-  it should "restart session when physicalAddress has expired (created_at too old), even if config is unchanged" in {
+  it should "restart a session that has outlived its lifetime (created_at too old), even if config is unchanged" in {
     val filePath = uniqueFilePath("init-expired-restart")
 
     // First init (2 parts)
@@ -2205,6 +2379,61 @@ class DatasetResourceSpec
     val m2 = entityAsScalaMap(r2)
     mapListOfInts(m2("missingParts")) shouldEqual List(1, 2)
     m2("completedPartsCount").toString.toInt shouldEqual 0
+
+    // The file of the session that was given up went with it, and the new one has its own.
+    val unfinished = unfinishedUploads(datasetFolders, multipartDataset.did)
+    unfinished should contain(newUploadId)
+    unfinished should not contain oldUploadId
+  }
+
+  it should "keep the upload it restarts, with its parts and its file, when the restart fails" in {
+    val filePath = uniqueFilePath("init-restart-fails")
+    initUpload(filePath, numParts = 2, lastPartBytes = 123).getStatus shouldEqual 200
+    val uploadId = fetchUploadIdOrFail(filePath)
+    val firstPart = minPartBytes(1.toByte)
+    uploadPart(filePath, 1, firstPart).getStatus shouldEqual 200
+    val uploadsBefore = unfinishedUploads(datasetFolders, multipartDataset.did)
+    uploadsBefore should contain(uploadId)
+
+    // While this trigger is there no session row is written: the restart deletes the row of
+    // the upload it gives up, and fails when it writes the row of the new one.
+    val sessions = getDSLContext.render(DATASET_UPLOAD_SESSION)
+    getDSLContext.execute(
+      "CREATE FUNCTION refuse_a_session() RETURNS trigger LANGUAGE plpgsql AS " +
+        "'BEGIN RAISE EXCEPTION ''no session is written in this test''; END'"
+    )
+    getDSLContext.execute(
+      s"CREATE TRIGGER refuse_a_session BEFORE INSERT ON $sessions " +
+        "FOR EACH ROW EXECUTE PROCEDURE refuse_a_session()"
+    )
+    try {
+      val failed = intercept[Exception] {
+        initUpload(
+          filePath,
+          numParts = 2,
+          lastPartBytes = 123,
+          restart = Optional.of(java.lang.Boolean.TRUE)
+        )
+      }
+      failed.getMessage should include("no session is written in this test")
+    } finally {
+      getDSLContext.execute(s"DROP TRIGGER refuse_a_session ON $sessions")
+      getDSLContext.execute("DROP FUNCTION refuse_a_session()")
+    }
+
+    // The upload is as it was: its row, the part it has, and its file. The file of the upload
+    // that was not begun is gone.
+    fetchUploadIdOrFail(filePath) shouldEqual uploadId
+    fetchPartRows(uploadId).map(row => (row.getPartNumber.intValue, row.getEtag)) should
+      contain theSameElementsAs Seq((1, hex(sha256OfChunks(Seq(firstPart)))), (2, ""))
+    unfinishedUploads(datasetFolders, multipartDataset.did) shouldEqual uploadsBefore
+
+    // And it goes on: the part that was missing is taken, and the file is staged.
+    val lastPart = tinyBytes(2.toByte, 123)
+    uploadPart(filePath, 2, lastPart).getStatus shouldEqual 200
+    finishUpload(filePath).getStatus shouldEqual 200
+    stagedBytes(datasetFolders, multipartDataset.did, filePath).map(_.toSeq) shouldBe
+      Some((firstPart ++ lastPart).toSeq)
   }
 
   it should "be resumable: repeated init with same config keeps uploadId and returns missingParts + completedPartsCount" in {
@@ -2552,9 +2781,14 @@ class DatasetResourceSpec
     assertStatus(intercept[BadRequestException] { initUpload("/absolute.bin", 2) }, 400)
     assertStatus(intercept[BadRequestException] { initUpload("../escape.bin", 2) }, 400)
     // control chars rejected
-    intercept[IllegalArgumentException] {
-      initUpload(s"a/${0.toChar}b.bin", 2)
-    }
+    assertStatus(intercept[BadRequestException] { initUpload(s"a/${0.toChar}b.bin", 2) }, 400)
+    // a path that names a folder, a name too long for a file, a path too long for one
+    assertStatus(intercept[BadRequestException] { initUpload("folder/", 2) }, 400)
+    assertStatus(intercept[BadRequestException] { initUpload("x" * 256, 2) }, 400)
+    assertStatus(
+      intercept[BadRequestException] { initUpload(Seq.fill(5)("y" * 255).mkString("/"), 2) },
+      400
+    )
 
     // now succeed (no intercept, because no throw)
     assert(initUpload("./nope.bin", 2).getStatus == 200)
@@ -2771,31 +3005,86 @@ class DatasetResourceSpec
     fetchPartRows(uploadId).find(_.getPartNumber == 1).get.getEtag shouldEqual ""
   }
 
-  it should "not store more bytes than declared Content-Length (send 2x bytes, claim x)" in {
+  it should "refuse a part that goes on after its declared Content-Length (send 2x bytes, claim x)" in {
     val filePath = uniqueFilePath("part-body-gt-cl")
     val declared: Int = 1024
     initUpload(filePath, numParts = 1, lastPartBytes = declared, partSizeBytes = declared)
+    val uploadId = fetchUploadIdOrFail(filePath)
 
     val first = Array.fill[Byte](declared)(1.toByte)
     val extra = Array.fill[Byte](declared)(2.toByte)
     val sent = first ++ extra // 2x bytes sent
 
-    uploadPart(
-      filePath,
-      partNumber = 1,
-      bytes = sent,
-      contentLengthOverride = Some(declared.toLong) // claim only x
-    ).getStatus shouldEqual 200
+    val ex = intercept[BadRequestException] {
+      uploadPart(
+        filePath,
+        partNumber = 1,
+        bytes = sent,
+        contentLengthOverride = Some(declared.toLong) // claim only x
+      )
+    }
+    assertStatus(ex, 400)
+    ex.getMessage should include("Part 1 was not received as it was announced")
+    // The part does not count as written, and nothing past what it declared is in the file.
+    fetchPartRows(uploadId).find(_.getPartNumber == 1).get.getEtag shouldEqual ""
+    new Uploads(datasetFolders).size(multipartDataset.did, uploadId) should be <= declared.toLong
+
+    // Sent again as it was announced, the part is taken, and the file is what was declared.
+    uploadPart(filePath, 1, first).getStatus shouldEqual 200
+    finishUpload(filePath).getStatus shouldEqual 200
+    val staged = stagedFile(datasetFolders, multipartDataset.did, filePath)
+    Files.size(staged) shouldEqual declared.toLong
+    sha256OfFile(staged).toSeq shouldEqual sha256OfChunks(Seq(first)).toSeq
+  }
+
+  it should "refuse a part that ends before its declared Content-Length, and take it when sent again" in {
+    val filePath = uniqueFilePath("part-body-lt-cl")
+    val declared: Int = 1024
+    initUpload(filePath, numParts = 1, lastPartBytes = declared, partSizeBytes = declared)
+    val uploadId = fetchUploadIdOrFail(filePath)
+    val whole = Array.fill[Byte](declared)(7.toByte)
+
+    val ex = intercept[BadRequestException] {
+      uploadPart(
+        filePath,
+        partNumber = 1,
+        bytes = whole.take(declared / 2),
+        contentLengthOverride = Some(declared.toLong)
+      )
+    }
+    assertStatus(ex, 400)
+    fetchPartRows(uploadId).find(_.getPartNumber == 1).get.getEtag shouldEqual ""
+    // Half a file is no file to stage.
+    assertStatus(intercept[WebApplicationException] { finishUpload(filePath) }, 409)
+
+    uploadPart(filePath, 1, whole).getStatus shouldEqual 200
+    finishUpload(filePath).getStatus shouldEqual 200
+    stagedBytes(datasetFolders, multipartDataset.did, filePath).map(_.toSeq) shouldBe
+      Some(whole.toSeq)
+  }
+
+  it should "write each part at its place in the file, in whatever order the parts come" in {
+    val filePath = uniqueFilePath("part-out-of-order")
+    initUpload(filePath, numParts = 3, lastPartBytes = 123).getStatus shouldEqual 200
+    val uploadId = fetchUploadIdOrFail(filePath)
+
+    val part1 = minPartBytes(1.toByte)
+    val part2 = minPartBytes(2.toByte)
+    val part3 = Array.fill[Byte](123)(3.toByte)
+
+    uploadPart(filePath, 3, part3).getStatus shouldEqual 200
+    uploadPart(filePath, 1, part1).getStatus shouldEqual 200
+    uploadPart(filePath, 2, part2).getStatus shouldEqual 200
+
+    // A part's row holds the SHA-256 of the part as it was written.
+    fetchPartRows(uploadId).sortBy(_.getPartNumber).map(_.getEtag) shouldEqual
+      Seq(part1, part2, part3).map(part => hex(sha256OfChunks(Seq(part))))
 
     finishUpload(filePath).getStatus shouldEqual 200
-    // If anything "accepted" the extra bytes, the committed object would exceed declared size.
-    val repoName = multipartDataset.repositoryName
-    val downloaded = LakeFSStorageClient.getFileFromRepo(repoName, "main", filePath)
-    Files.size(Paths.get(downloaded.toURI)) shouldEqual declared.toLong
-
-    val expected = sha256OfChunks(Seq(first))
-    val got = sha256OfFile(Paths.get(downloaded.toURI))
-    got.toSeq shouldEqual expected
+    sha256OfFile(stagedFile(datasetFolders, multipartDataset.did, filePath)).toSeq shouldEqual
+      sha256OfChunks(Seq(part1, part2, part3)).toSeq
+    // Its file was staged: it is no upload any more.
+    unfinishedUploads(datasetFolders, multipartDataset.did) should not contain uploadId
   }
 
   it should "reject null/empty filePath param early without depending on error text" in {
@@ -2969,7 +3258,8 @@ class DatasetResourceSpec
 
     val n = 16
     val bytes1: Array[Byte] = Array.tabulate[Byte](n)(i => (i + 1).toByte)
-    val bytes2: Array[Byte] = Array.tabulate[Byte](n)(i => (i + 1).toByte)
+    // Other bytes under the same number: a part that was written is not written again.
+    val bytes2: Array[Byte] = Array.tabulate[Byte](n)(i => (n - i).toByte)
 
     uploadPart(filePath, 1, bytes1).getStatus shouldEqual 200
     val etag1 = fetchPartRows(uploadId).find(_.getPartNumber == 1).get.getEtag
@@ -2978,14 +3268,12 @@ class DatasetResourceSpec
     val etag2 = fetchPartRows(uploadId).find(_.getPartNumber == 1).get.getEtag
 
     etag2 shouldEqual etag1
+    etag1 shouldEqual hex(sha256OfChunks(Seq(bytes1)))
 
     finishUpload(filePath).getStatus shouldEqual 200
 
-    val repoName = multipartDataset.repositoryName
-    val downloaded = LakeFSStorageClient.getFileFromRepo(repoName, "main", filePath)
-    val gotBytes = Files.readAllBytes(Paths.get(downloaded.toURI))
-
-    gotBytes.toSeq shouldEqual bytes1.toSeq
+    stagedBytes(datasetFolders, multipartDataset.did, filePath).map(_.toSeq) shouldBe
+      Some(bytes1.toSeq)
   }
 
   // ---------------------------------------------------------------------------
@@ -2997,7 +3285,7 @@ class DatasetResourceSpec
     assertStatus(ex, 404)
   }
 
-  it should "not commit an oversized upload if the max upload size is tightened before finish (server-side rollback)" in {
+  it should "not stage an oversized upload if the max upload size is tightened before finish" in {
     val filePath = uniqueFilePath("finish-max-tightened")
     val twoMiB: Long = 2L * 1024L * 1024L
 
@@ -3026,15 +3314,19 @@ class DatasetResourceSpec
     }
     ex.getResponse.getStatus shouldEqual 413
 
-    // Oversized objects must not remain accessible after finish (rollback happened).
-    val repoName = multipartDataset.repositoryName
-    val notFound = intercept[ApiException] {
-      LakeFSStorageClient.getFileFromRepo(repoName, "main", filePath)
-    }
-    notFound.getCode shouldEqual 404
+    // An oversized file is not staged.
+    stagedBytes(datasetFolders, multipartDataset.did, filePath) shouldBe None
 
-    // Session still available.
-    fetchSession(filePath) should not be null
+    // Session still available, with its file: the client aborts it, or the limit is raised
+    // and the same finish goes through.
+    val uploadId = fetchUploadIdOrFail(filePath)
+    unfinishedUploads(datasetFolders, multipartDataset.did) should contain(uploadId)
+
+    setMaxUploadMiB(3)
+    finishUpload(filePath).getStatus shouldEqual 200
+    stagedBytes(datasetFolders, multipartDataset.did, filePath).map(_.length) shouldBe
+      Some(twoMiB.toInt)
+    unfinishedUploads(datasetFolders, multipartDataset.did) should not contain uploadId
   }
 
   it should "reject finish when no parts were uploaded (all placeholders empty) without checking messages" in {
@@ -3259,7 +3551,7 @@ class DatasetResourceSpec
     fetchPartRows(uploadId).find(_.getPartNumber == 1).get.getEtag should not equal ""
   }
 
-  it should "not delete session/parts if finalize fails downstream (simulate by corrupting an ETag)" in {
+  it should "not delete session/parts if the finish fails (the upload's file does not hold what its rows say)" in {
     val filePath = uniqueFilePath("netfail-finish")
     initUpload(filePath, numParts = 2).getStatus shouldEqual 200
 
@@ -3268,20 +3560,17 @@ class DatasetResourceSpec
 
     val uploadId = fetchUploadIdOrFail(filePath)
 
-    getDSLContext
-      .update(DATASET_UPLOAD_SESSION_PART)
-      .set(DATASET_UPLOAD_SESSION_PART.ETAG, "definitely-not-a-real-etag")
-      .where(
-        DATASET_UPLOAD_SESSION_PART.UPLOAD_ID
-          .eq(uploadId)
-          .and(DATASET_UPLOAD_SESSION_PART.PART_NUMBER.eq(1))
-      )
-      .execute()
+    // The rows say that both parts were written, and the file holds a few bytes.
+    Files.write(uploadFile(datasetFolders, multipartDataset.did, uploadId), tinyBytes(9.toByte, 16))
 
-    intercept[Throwable] { finishUpload(filePath) }
+    val ex = intercept[WebApplicationException] { finishUpload(filePath) }
+    assertStatus(ex, 500)
+    ex.getMessage should include("Upload session does not match its file")
+    ex.getMessage should include("Restart the upload")
 
     fetchSession(filePath) should not be null
     fetchPartRows(uploadId).nonEmpty shouldEqual true
+    stagedBytes(datasetFolders, multipartDataset.did, filePath) shouldBe None
   }
 
   it should "allow abort + re-init after part 1 succeeded but part 2 drops mid-flight; then complete successfully" in {
@@ -3318,6 +3607,7 @@ class DatasetResourceSpec
       abortUpload(filePath).getStatus shouldEqual 200
       fetchSession(filePath) shouldBe null
       fetchPartRows(uploadId) shouldBe empty
+      unfinishedUploads(datasetFolders, multipartDataset.did) should not contain uploadId
     }
 
     def reinitAndFinishHappy(filePath: String): Unit = {
@@ -3326,6 +3616,9 @@ class DatasetResourceSpec
       uploadPart(filePath, 2, tinyBytes(8.toByte, n = 321)).getStatus shouldEqual 200
       finishUpload(filePath).getStatus shouldEqual 200
       fetchSession(filePath) shouldBe null
+      // What is staged is what the upload after the failure sent, and nothing of the one before.
+      stagedBytes(datasetFolders, multipartDataset.did, filePath).map(_.toSeq) shouldBe
+        Some((minPartBytes(7.toByte) ++ tinyBytes(8.toByte, n = 321)).toSeq)
     }
 
     withClue("scenario (1): part1 mid-flight drop") {
@@ -3377,19 +3670,17 @@ class DatasetResourceSpec
       uploadPart(filePath, 2, tinyBytes(2.toByte)).getStatus shouldEqual 200
 
       val uploadId = fetchUploadIdOrFail(filePath)
-      getDSLContext
-        .update(DATASET_UPLOAD_SESSION_PART)
-        .set(DATASET_UPLOAD_SESSION_PART.ETAG, "definitely-not-a-real-etag")
-        .where(
-          DATASET_UPLOAD_SESSION_PART.UPLOAD_ID
-            .eq(uploadId)
-            .and(DATASET_UPLOAD_SESSION_PART.PART_NUMBER.eq(1))
-        )
-        .execute()
+      // The upload's file is cut short behind the service: it no longer holds what its rows
+      // say, so the finish is refused.
+      Files.write(
+        uploadFile(datasetFolders, multipartDataset.did, uploadId),
+        tinyBytes(9.toByte, 16)
+      )
 
       intercept[Throwable] { finishUpload(filePath) }
       fetchSession(filePath) should not be null
       fetchPartRows(uploadId).nonEmpty shouldEqual true
+      stagedBytes(datasetFolders, multipartDataset.did, filePath) shouldBe None
 
       abortAndAssertClean(filePath, uploadId)
       reinitAndFinishHappy(filePath)
@@ -3415,11 +3706,7 @@ class DatasetResourceSpec
 
     val expected = sha256OfChunks(Seq(part1, part2, part3))
 
-    val repoName = multipartDataset.repositoryName
-    val ref = "main"
-    val downloaded = LakeFSStorageClient.getFileFromRepo(repoName, ref, filePath)
-
-    val got = sha256OfFile(Paths.get(downloaded.toURI))
+    val got = sha256OfFile(stagedFile(datasetFolders, multipartDataset.did, filePath))
     got.toSeq shouldEqual expected.toSeq
   }
 
@@ -3442,11 +3729,7 @@ class DatasetResourceSpec
 
     finishUpload(filePath).getStatus shouldEqual 200
 
-    val repoName = multipartDataset.repositoryName
-    val ref = "main"
-    val downloaded = LakeFSStorageClient.getFileFromRepo(repoName, ref, filePath)
-
-    val gotHash = sha256OfFile(Paths.get(downloaded.toURI))
+    val gotHash = sha256OfFile(stagedFile(datasetFolders, multipartDataset.did, filePath))
     gotHash.toSeq should not equal intendedHash.toSeq
 
     val corruptHash = sha256OfChunks(Seq(part1, part2corrupt, part3))
@@ -3696,86 +3979,118 @@ class DatasetResourceSpec
     Option(entityAsScalaMap(response)("url")) shouldBe empty
   }
 
-  "LakeFS error handling" should "return 500 when ETag is invalid, with the message included in the error response body" in {
-    val filePath = uniqueFilePath("error-body")
+  "An upload whose file is gone" should "answer its finish with 500 and say to restart, and be aborted as any other" in {
+    val filePath = uniqueFilePath("lost-upload-finish")
 
     initUpload(filePath, 2).getStatus shouldEqual 200
     uploadPart(filePath, 1, minPartBytes(1.toByte)).getStatus shouldEqual 200
     uploadPart(filePath, 2, tinyBytes(2.toByte)).getStatus shouldEqual 200
 
     val uploadId = fetchUploadIdOrFail(filePath)
-    getDSLContext
-      .update(DATASET_UPLOAD_SESSION_PART)
-      .set(DATASET_UPLOAD_SESSION_PART.ETAG, "BAD")
-      .where(DATASET_UPLOAD_SESSION_PART.UPLOAD_ID.eq(uploadId))
-      .execute()
+    Files.delete(uploadFile(datasetFolders, multipartDataset.did, uploadId))
 
     val ex = intercept[WebApplicationException] {
       finishUpload(filePath)
     }
 
     ex.getResponse.getStatus shouldEqual 500
-    Option(ex.getResponse.getEntity).map(_.toString).getOrElse("") should include(
-      "LakeFS request failed due to an unexpected server error."
-    )
+    ex.getMessage should include("Upload session has lost its file. Restart the upload.")
+    stagedBytes(datasetFolders, multipartDataset.did, filePath) shouldBe None
 
-    abortUpload(filePath)
-  }
-
-  it should "return 400 when physicalAddress is invalid" in {
-    val filePath = uniqueFilePath("missing-physical-address")
-
-    initUpload(filePath, 2).getStatus shouldEqual 200
-    uploadPart(filePath, 1, minPartBytes(1.toByte)).getStatus shouldEqual 200
-    uploadPart(filePath, 2, tinyBytes(2.toByte)).getStatus shouldEqual 200
-
-    val uploadId = fetchUploadIdOrFail(filePath)
-
-    getDSLContext
-      .update(DATASET_UPLOAD_SESSION)
-      .set(DATASET_UPLOAD_SESSION.PHYSICAL_ADDRESS, "BAD")
-      .where(DATASET_UPLOAD_SESSION.UPLOAD_ID.eq(uploadId))
-      .execute()
-
-    val ex = intercept[WebApplicationException] { finishUpload(filePath) }
-    ex.getResponse.getStatus shouldEqual 400
-    Option(ex.getResponse.getEntity).map(_.toString).getOrElse("") should include(
-      "LakeFS rejected the request"
-    )
-
-    intercept[WebApplicationException] {
-      abortUpload(filePath)
-    }.getResponse.getStatus shouldEqual 400
-
-    // DB session is cleaned up
+    // The session is still there to abort, and aborting one whose file is gone succeeds.
+    fetchSession(filePath) should not be null
+    abortUpload(filePath).getStatus shouldEqual 200
     fetchSession(filePath) shouldBe null
     fetchPartRows(uploadId) shouldBe empty
   }
 
-  // ===========================================================================
-  // Pagination test – verify that listing APIs return more than the default (100 items)
-  // ===========================================================================
+  it should "answer a part with 404, and take the upload again after a restart" in {
+    val filePath = uniqueFilePath("lost-upload-part")
 
-  "LakeFS pagination" should "return all files when count exceeds one page for both uncommitted and committed objects" taggedAs Slow in {
-    val repoName =
-      s"pagination-${System.nanoTime()}-${Random.alphanumeric.take(6).mkString.toLowerCase}"
-    LakeFSStorageClient.initRepo(repoName)
+    initUpload(filePath, 2).getStatus shouldEqual 200
+    val uploadId = fetchUploadIdOrFail(filePath)
+    Files.delete(uploadFile(datasetFolders, multipartDataset.did, uploadId))
 
-    val totalFiles = 110
-    (1 to totalFiles).foreach { i =>
-      LakeFSStorageClient.writeFileToRepo(
-        repoName,
-        s"file-$i.txt",
-        new ByteArrayInputStream(s"content-$i".getBytes(StandardCharsets.UTF_8))
+    val ex = intercept[NotFoundException] { uploadPart(filePath, 1, minPartBytes(1.toByte)) }
+    assertStatus(ex, 404)
+    // Nothing was made in the lost file's place, and the part does not count as written.
+    Files.exists(uploadFile(datasetFolders, multipartDataset.did, uploadId)) shouldBe false
+    fetchPartRows(uploadId).find(_.getPartNumber == 1).get.getEtag shouldEqual ""
+
+    // A restart gives the upload a new file.
+    initUpload(filePath, 2, restart = Optional.of(java.lang.Boolean.TRUE)).getStatus shouldEqual 200
+    fetchUploadIdOrFail(filePath) should not equal uploadId
+    uploadPart(filePath, 1, minPartBytes(1.toByte)).getStatus shouldEqual 200
+    uploadPart(filePath, 2, tinyBytes(2.toByte)).getStatus shouldEqual 200
+    finishUpload(filePath).getStatus shouldEqual 200
+    stagedBytes(datasetFolders, multipartDataset.did, filePath).map(_.length) shouldBe
+      Some(MinNonFinalPartBytes + 1)
+  }
+
+  "abort" should "remove the file of the upload with its session" in {
+    val filePath = uniqueFilePath("abort-removes-file")
+    initUpload(filePath, 2).getStatus shouldEqual 200
+    uploadPart(filePath, 1, minPartBytes(1.toByte)).getStatus shouldEqual 200
+    val uploadId = fetchUploadIdOrFail(filePath)
+    unfinishedUploads(datasetFolders, multipartDataset.did) should contain(uploadId)
+
+    abortUpload(filePath).getStatus shouldEqual 200
+
+    unfinishedUploads(datasetFolders, multipartDataset.did) should not contain uploadId
+    stagedBytes(datasetFolders, multipartDataset.did, filePath) shouldBe None
+  }
+
+  "finish" should "refuse a file where a folder is staged, with a conflict, and keep the upload" in {
+    val taken = s"finish-conflict-${System.nanoTime()}"
+    stageFile(datasetFolders, multipartDataset.did, s"$taken/inner.bin", tinyBytes(1.toByte))
+    initUpload(taken, numParts = 1, lastPartBytes = 8, partSizeBytes = 8).getStatus shouldEqual 200
+    uploadPart(taken, 1, tinyBytes(2.toByte, 8)).getStatus shouldEqual 200
+
+    val ex = intercept[WebApplicationException] { finishUpload(taken) }
+    assertStatus(ex, 409)
+
+    fetchSession(taken) should not be null
+    stagedBytes(datasetFolders, multipartDataset.did, s"$taken/inner.bin").map(_.toSeq) shouldBe
+      Some(tinyBytes(1.toByte).toSeq)
+    // Once the folder's file is taken back, the same finish goes through.
+    datasetResource
+      .resetDatasetFileDiff(
+        multipartDataset.did,
+        urlEnc(s"$taken/inner.bin"),
+        multipartOwnerSessionUser
       )
-    }
+      .getStatus shouldEqual 200
+    finishUpload(taken).getStatus shouldEqual 200
+    stagedBytes(datasetFolders, multipartDataset.did, taken).map(_.length) shouldBe Some(8)
+  }
 
-    // before commit: 110 files should appear as uncommitted diffs
-    LakeFSStorageClient.retrieveUncommittedObjects(repoName).size shouldEqual totalFiles
+  // ===========================================================================
+  // A version of many files, in folders: what is staged, then what the version holds
+  // ===========================================================================
 
-    // after commit: 110 files should appear as committed objects
-    val commit = LakeFSStorageClient.createCommit(repoName, "main", "commit all files")
-    LakeFSStorageClient.retrieveObjectsOfVersion(repoName, commit.getId).size shouldEqual totalFiles
+  "A version of many files" should "list each of them as staged, then as a file of the version" in {
+    val dataset = seedDataset(s"many-files-${System.nanoTime()}", ownerUser.getUid)
+    val paths = (1 to 250).map(i => s"folder-${i % 7}/sub-${i % 3}/file-$i.txt").toList
+    val bytes = paths.map(_.length.toLong).sum
+    paths.foreach(path => stageFile(datasetFolders, dataset.did, path, text(path)))
+
+    // before the version: each file is a staged change
+    diffOf(dataset) should contain theSameElementsAs
+      paths.map(path => (path, "added", Some(path.length.toLong)))
+
+    // after it: each is a file of the version at its path, and nothing is staged
+    val version = createVersion(dataset, null).datasetVersion
+    version.getFileCount shouldBe paths.size
+    version.getSizeBytes shouldBe bytes
+    val nodes = datasetResource.retrieveDatasetVersionRootFileNodes(
+      dataset.did,
+      version.getDvid,
+      sessionUser
+    )
+    filesIn(nodes.fileNodes).map(_.getFilePath) should contain theSameElementsAs
+      paths.map(logicalPath(dataset, version.getName, _))
+    nodes.size shouldBe bytes
+    diffOf(dataset) shouldBe empty
   }
 
   // ===========================================================================
@@ -3804,70 +4119,78 @@ class DatasetResourceSpec
       isDownloadable = true
     )
 
-    LakeFSStorageClient.initRepo(repositoryName)
     files.foreach {
-      case (path, content) =>
-        LakeFSStorageClient.writeFileToRepo(
-          repositoryName,
-          path,
-          new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))
-        )
+      case (path, content) => stageFile(datasetFolders, dataset.did, path, text(content))
     }
-    // The file-node reads list COMMITTED objects, so commit before pinning the hash.
-    val commit = LakeFSStorageClient.createCommit(repositoryName, "main", s"seed $prefix")
-
-    val version = ResourceFixtures.datasetVersion(
-      getDSLContext,
-      dataset.did,
-      ownerUser.getUid,
-      name = "v1",
-      versionHash = commit.getId
-    )
+    // The version holds what was staged: its folder, and the row that makes it a version.
+    val version = publishDatasetVersion(getDSLContext, dataset.did, ownerUser.getUid, name = "v1")
 
     (dataset, version)
   }
 
-  "getPublicPresignedUrl" should "hand an anonymous caller a presigned URL for a public dataset's file" in {
+  "getPublicPresignedUrl" should "hand an anonymous caller a link that downloads a public dataset's file" in {
     val (dataset, version) =
       seedDatasetWithVersion("public-presign", Seq("data/report.csv" -> "a,b"))
 
     val response = datasetResource.getPublicPresignedUrl(
-      urlEnc("data/report.csv"),
-      dataset.repositoryName,
-      version.getVersionHash
+      urlEnc(logicalPath(dataset, version.getName, "data/report.csv"))
     )
 
-    response.getStatus shouldEqual 200
-    // The address is a physical object URL, so assert it belongs to this dataset and
-    // is actually signed — never on the mock's port or on the logical file name.
-    val presigned = entityAsScalaMap(response)("presignedUrl").toString
-    presigned should include(dataset.repositoryName)
-    presigned should include("X-Amz-Signature")
+    // The link leads to this service, and names neither the caller nor where the file is.
+    val link = linkIn(response)
+    link should not include dataset.name
+    link should not include "report.csv"
+    new String(bodyOf(follow(link)), StandardCharsets.UTF_8) shouldBe "a,b"
   }
 
-  it should "reject a request that supplies a repository name without a commit hash" in {
-    val (dataset, _) = seedDatasetWithVersion("public-presign-half", Seq("f.txt" -> "x"))
+  it should "refuse an anonymous caller a private dataset's file" in {
+    val (dataset, version) =
+      seedDatasetWithVersion("public-presign-private", Seq("f.txt" -> "x"), isPublic = false)
 
-    val response =
-      datasetResource.getPublicPresignedUrl(urlEnc("f.txt"), dataset.repositoryName, null)
-
-    response.getStatus shouldEqual 400
+    val ex = intercept[ForbiddenException] {
+      datasetResource.getPublicPresignedUrl(urlEnc(logicalPath(dataset, version.getName, "f.txt")))
+    }
+    assertStatus(ex, 403)
   }
 
-  "getPublicPresignedUrlWithS3" should "hand an anonymous caller a presigned URL for a public dataset's file" in {
+  it should "refuse a path that names a model" in {
+    val (dataset, version) = seedDatasetWithVersion("public-presign-kind", Seq("f.txt" -> "x"))
+    val asModel =
+      logicalPath(dataset, version.getName, "f.txt").replaceFirst("/dataset/", "/model/")
+
+    // No model has that owner and name: the path names nothing.
+    assertStatus(
+      intercept[NotFoundException](datasetResource.getPublicPresignedUrl(urlEnc(asModel))),
+      404
+    )
+  }
+
+  "getPresignedUrl" should "refuse a signed-in caller a dataset that is not shared with them" in {
+    val (dataset, version) =
+      seedDatasetWithVersion("presign-private", Seq("f.txt" -> "x"), isPublic = false)
+    val path = urlEnc(logicalPath(dataset, version.getName, "f.txt"))
+
+    assertStatus(
+      intercept[ForbiddenException](datasetResource.getPresignedUrl(path, sessionUser2)),
+      403
+    )
+
+    grantAccess(dataset.did, sessionUser2.getUid, PrivilegeEnum.READ)
+    new String(
+      bodyOf(follow(linkIn(datasetResource.getPresignedUrl(path, sessionUser2)))),
+      StandardCharsets.UTF_8
+    ) shouldBe "x"
+  }
+
+  "getPublicPresignedUrlWithS3" should "hand an anonymous caller a link that downloads a public dataset's file" in {
     val (dataset, version) =
       seedDatasetWithVersion("public-presign-s3", Seq("model.bin" -> "weights"))
 
     val response = datasetResource.getPublicPresignedUrlWithS3(
-      urlEnc("model.bin"),
-      dataset.repositoryName,
-      version.getVersionHash
+      urlEnc(logicalPath(dataset, version.getName, "model.bin"))
     )
 
-    response.getStatus shouldEqual 200
-    val presigned = entityAsScalaMap(response)("presignedUrl").toString
-    presigned should include(dataset.repositoryName)
-    presigned should include("X-Amz-Signature")
+    new String(bodyOf(follow(linkIn(response))), StandardCharsets.UTF_8) shouldBe "weights"
   }
 
   it should "decode a percent-encoded file path before resolving it" in {
@@ -3877,16 +4200,13 @@ class DatasetResourceSpec
 
     // The encoded form differs from the raw path, so this only resolves if the
     // endpoint decodes the query parameter first.
-    val encoded = urlEnc(filePath)
-    encoded should not equal filePath
+    val raw = logicalPath(dataset, version.getName, filePath)
+    val encoded = urlEnc(raw)
+    encoded should not equal raw
 
-    val response = datasetResource.getPublicPresignedUrlWithS3(
-      encoded,
-      dataset.repositoryName,
-      version.getVersionHash
-    )
+    val response = datasetResource.getPublicPresignedUrlWithS3(encoded)
 
-    response.getStatus shouldEqual 200
+    new String(bodyOf(follow(linkIn(response))), StandardCharsets.UTF_8) shouldBe "encoded"
   }
 
   "getPublicDataset" should "return the dashboard dataset for a public dataset" in {
@@ -4019,17 +4339,12 @@ class DatasetResourceSpec
   // repository holds one staged (uncommitted) file and no version row yet.
   private def seedDatasetWithStagedFile(prefix: String): DatasetEntry = {
     val dataset = seedDataset(s"$prefix-${System.nanoTime()}", ownerUser.getUid)
-    LakeFSStorageClient.initRepo(dataset.repositoryName)
-    stageFile(dataset, "staged.txt")
+    stageContent(dataset, "staged.txt")
     dataset
   }
 
-  private def stageFile(dataset: DatasetEntry, path: String): Unit =
-    LakeFSStorageClient.writeFileToRepo(
-      dataset.repositoryName,
-      path,
-      new ByteArrayInputStream("content".getBytes(StandardCharsets.UTF_8))
-    )
+  private def stageContent(dataset: DatasetEntry, path: String): Unit =
+    stageFile(datasetFolders, dataset.did, path, text("content"))
 
   private def createVersion(
       dataset: DatasetEntry,
@@ -4045,10 +4360,10 @@ class DatasetResourceSpec
 
     createVersion(dataset, null).datasetVersion.getName shouldBe "v1"
 
-    stageFile(dataset, "second.txt")
+    stageContent(dataset, "second.txt")
     createVersion(dataset, "second upload").datasetVersion.getName shouldBe "v2 - second upload"
 
-    stageFile(dataset, "third.txt")
+    stageContent(dataset, "third.txt")
     createVersion(dataset, "").datasetVersion.getName shouldBe "v3"
   }
 
@@ -4071,9 +4386,7 @@ class DatasetResourceSpec
 
     // Nothing was committed: the file is still staged, so the dataset page keeps showing it
     // as a pending change.
-    LakeFSStorageClient
-      .retrieveUncommittedObjects(dataset.repositoryName)
-      .map(_.getPath) shouldBe List("staged.txt")
+    diffOf(dataset) shouldBe List(("staged.txt", "added", Some(7L)))
 
     // The user can fix the description and retry; no version row was created, so it is still v1.
     createVersion(dataset, "shorter").datasetVersion.getName shouldBe "v1 - shorter"
@@ -4102,6 +4415,7 @@ class DatasetResourceSpec
       createVersion(dataset, "empty")
     }
     assertStatus(ex, 400)
+    ex.getMessage should include("No changes detected in dataset")
     datasetResource.getDatasetVersionList(dataset.did, sessionUser) should have size 1
   }
 
@@ -4115,10 +4429,293 @@ class DatasetResourceSpec
 
     // Nothing was committed: the file is still staged and no version row exists, so the retry
     // with a usable description succeeds as the first version.
-    LakeFSStorageClient
-      .retrieveUncommittedObjects(dataset.repositoryName)
-      .map(_.getPath) shouldBe List("staged.txt")
+    diffOf(dataset) shouldBe List(("staged.txt", "added", Some(7L)))
     val retried = createVersion(dataset, "2024-01 snapshot")
     retried.datasetVersion.getName shouldBe "v1 - 2024-01 snapshot"
+  }
+
+  it should "record in the version's row what the version holds: the digest of its manifest, its files, its bytes" in {
+    val dataset = seedDatasetWithStagedFile("version-row")
+    stageFile(datasetFolders, dataset.did, "folder/second.txt", text("more"))
+
+    val version = createVersion(dataset, null).datasetVersion
+
+    val manifest = datasetFolders.manifest(dataset.did, version.getVno).get
+    manifest.files.map(file => file.path -> file.size) shouldBe
+      Seq("folder/second.txt" -> 4L, "staged.txt" -> 7L)
+    version.getVno shouldBe 1
+    version.getVersionHash shouldBe manifest.digest
+    version.getFileCount shouldBe 2
+    version.getSizeBytes shouldBe 11L
+  }
+
+  it should "answer with the files of the new version, and leave nothing staged" in {
+    val dataset = seedDatasetWithStagedFile("version-answer")
+
+    val created = createVersion(dataset, null)
+
+    filesIn(created.fileNodes).map(_.getFilePath) shouldBe
+      List(logicalPath(dataset, "v1", "staged.txt"))
+    diffOf(dataset) shouldBe empty
+    stagedBytes(datasetFolders, dataset.did, "staged.txt") shouldBe None
+    // A published file is read, and written by no one.
+    val published = datasetFolders.fileOf(dataset.did, 1, "staged.txt")
+    new String(Files.readAllBytes(published), StandardCharsets.UTF_8) shouldBe "content"
+    Files.isWritable(published) shouldBe false
+  }
+
+  it should "build a version on the one before: what was kept, what changed, and not what was removed" in {
+    val dataset = seedDataset(s"version-next-${System.nanoTime()}", ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "kept.txt", text("kept"))
+    stageFile(datasetFolders, dataset.did, "changed.txt", text("before"))
+    stageFile(datasetFolders, dataset.did, "removed.txt", text("removed"))
+    val first = createVersion(dataset, null).datasetVersion
+
+    stageFile(datasetFolders, dataset.did, "changed.txt", text("after!"))
+    stageFile(datasetFolders, dataset.did, "added.txt", text("added"))
+    datasetResource
+      .deleteDatasetFile(dataset.did, urlEnc("removed.txt"), sessionUser)
+      .getStatus shouldEqual 200
+    val second = createVersion(dataset, null).datasetVersion
+
+    def filesOf(version: DatasetVersion): Map[String, String] =
+      datasetFolders
+        .manifest(dataset.did, version.getVno)
+        .get
+        .files
+        .map { file =>
+          val bytes =
+            Files.readAllBytes(datasetFolders.fileOf(dataset.did, version.getVno, file.path))
+          file.path -> new String(bytes, StandardCharsets.UTF_8)
+        }
+        .toMap
+    filesOf(second) shouldBe Map(
+      "added.txt" -> "added",
+      "changed.txt" -> "after!",
+      "kept.txt" -> "kept"
+    )
+    // The version before is as it was.
+    filesOf(first) shouldBe
+      Map("changed.txt" -> "before", "kept.txt" -> "kept", "removed.txt" -> "removed")
+    second.getVno shouldBe 2
+    second.getFileCount shouldBe 3
+    second.getSizeBytes shouldBe 15L
+    // A file that did not change is stored once: one file, under a name in each version.
+    Files.isSameFile(
+      datasetFolders.fileOf(dataset.did, 1, "kept.txt"),
+      datasetFolders.fileOf(dataset.did, 2, "kept.txt")
+    ) shouldBe true
+    Files.isSameFile(
+      datasetFolders.fileOf(dataset.did, 1, "changed.txt"),
+      datasetFolders.fileOf(dataset.did, 2, "changed.txt")
+    ) shouldBe false
+  }
+
+  it should "refuse a version in which a file would be where the version before has a folder" in {
+    val dataset = seedDataset(s"version-conflict-${System.nanoTime()}", ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "data/part.csv", text("part"))
+    createVersion(dataset, null)
+    // The version before has the folder `data`, and a file by that name is staged for the next.
+    stageFile(datasetFolders, dataset.did, "data", text("a file"))
+
+    val ex = intercept[WebApplicationException] { createVersion(dataset, null) }
+    assertStatus(ex, 409)
+    datasetResource.getDatasetVersionList(dataset.did, sessionUser) should have size 1
+    diffOf(dataset) shouldBe List(("data", "added", Some(6L)))
+
+    // Leaving the folder's file out of the next version settles it, under the same number.
+    datasetResource
+      .deleteDatasetFile(dataset.did, urlEnc("data/part.csv"), sessionUser)
+      .getStatus shouldEqual 200
+    val second = createVersion(dataset, null).datasetVersion
+    second.getVno shouldBe 2
+    datasetFolders.manifest(dataset.did, 2).get.files.map(_.path) shouldBe Seq("data")
+  }
+
+  it should "refuse a caller who may not write the dataset, and make no version" in {
+    val dataset = seedDatasetWithStagedFile("version-forbidden")
+    grantAccess(dataset.did, sessionUser2.getUid, PrivilegeEnum.READ)
+
+    assertThrows[ForbiddenException] {
+      datasetResource.createDatasetVersion(null, dataset.did, sessionUser2)
+    }
+
+    datasetResource.getDatasetVersionList(dataset.did, sessionUser) shouldBe empty
+    datasetFolders.manifest(dataset.did, 1) shouldBe None
+    diffOf(dataset) shouldBe List(("staged.txt", "added", Some(7L)))
+  }
+
+  // ---------------------------------------------------------------------------
+  // What is staged for the next version: the diff, taking a change back, leaving a file out
+  // ---------------------------------------------------------------------------
+
+  "getDatasetDiff" should "say what the next version would add, change and remove" in {
+    val dataset = seedDataset(s"diff-${System.nanoTime()}", ownerUser.getUid)
+    diffOf(dataset) shouldBe empty
+
+    stageFile(datasetFolders, dataset.did, "changed.txt", text("before"))
+    stageFile(datasetFolders, dataset.did, "removed.txt", text("removed"))
+    diffOf(dataset) shouldBe
+      List(("changed.txt", "added", Some(6L)), ("removed.txt", "added", Some(7L)))
+    createVersion(dataset, null)
+    diffOf(dataset) shouldBe empty
+
+    stageFile(datasetFolders, dataset.did, "changed.txt", text("after!!"))
+    stageFile(datasetFolders, dataset.did, "folder/added.txt", text("added"))
+    datasetResource
+      .deleteDatasetFile(dataset.did, urlEnc("removed.txt"), sessionUser)
+      .getStatus shouldEqual 200
+
+    diffOf(dataset) shouldBe List(
+      ("changed.txt", "changed", Some(7L)),
+      ("folder/added.txt", "added", Some(5L)),
+      ("removed.txt", "removed", Some(7L))
+    )
+    datasetResource.getDatasetDiff(dataset.did, sessionUser).map(_.pathType).distinct shouldBe
+      List("object")
+  }
+
+  it should "be read by whoever may read the dataset, and by no one else" in {
+    val dataset = seedDataset(s"diff-access-${System.nanoTime()}", ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "a.txt", text("a"))
+
+    assertStatus(intercept[ForbiddenException](diffOf(dataset, sessionUser2)), 403)
+
+    grantAccess(dataset.did, sessionUser2.getUid, PrivilegeEnum.READ)
+    diffOf(dataset, sessionUser2) shouldBe List(("a.txt", "added", Some(1L)))
+  }
+
+  "resetDatasetFileDiff" should "take back a staged file, a staged change and a staged removal" in {
+    val dataset = seedDataset(s"reset-${System.nanoTime()}", ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "changed.txt", text("before"))
+    stageFile(datasetFolders, dataset.did, "removed.txt", text("removed"))
+    createVersion(dataset, null)
+    stageFile(datasetFolders, dataset.did, "changed.txt", text("after"))
+    stageFile(datasetFolders, dataset.did, "folder/added.txt", text("added"))
+    datasetResource.deleteDatasetFile(dataset.did, urlEnc("removed.txt"), sessionUser)
+
+    Seq("changed.txt", "folder/added.txt", "removed.txt").foreach { path =>
+      datasetResource
+        .resetDatasetFileDiff(dataset.did, urlEnc(path), sessionUser)
+        .getStatus shouldEqual 200
+    }
+
+    diffOf(dataset) shouldBe empty
+    // With nothing staged there is no next version, and the latest has the files it had.
+    assertStatus(intercept[WebApplicationException](createVersion(dataset, null)), 400)
+    datasetFolders.manifest(dataset.did, 1).get.files.map(_.path) shouldBe
+      Seq("changed.txt", "removed.txt")
+  }
+
+  it should "answer 200 for a path nothing is staged at" in {
+    val dataset = seedDataset(s"reset-nothing-${System.nanoTime()}", ownerUser.getUid)
+
+    datasetResource
+      .resetDatasetFileDiff(dataset.did, urlEnc("nothing.txt"), sessionUser)
+      .getStatus shouldEqual 200
+  }
+
+  it should "refuse a caller who may not write the dataset, and a path that names no file" in {
+    val dataset = seedDataset(s"reset-refused-${System.nanoTime()}", ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "a.txt", text("a"))
+    grantAccess(dataset.did, sessionUser2.getUid, PrivilegeEnum.READ)
+
+    assertStatus(
+      intercept[ForbiddenException](
+        datasetResource.resetDatasetFileDiff(dataset.did, urlEnc("a.txt"), sessionUser2)
+      ),
+      403
+    )
+    Seq(urlEnc("../a.txt"), urlEnc("/a.txt"), "", null).foreach { path =>
+      assertStatus(
+        intercept[BadRequestException](
+          datasetResource.resetDatasetFileDiff(dataset.did, path, sessionUser)
+        ),
+        400
+      )
+    }
+    diffOf(dataset) shouldBe List(("a.txt", "added", Some(1L)))
+  }
+
+  "deleteDatasetFile" should "take a staged file out of staging, and mark a published one as removed" in {
+    val dataset = seedDataset(s"delete-file-${System.nanoTime()}", ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "published.txt", text("published"))
+    createVersion(dataset, null)
+    stageFile(datasetFolders, dataset.did, "staged.txt", text("staged"))
+
+    datasetResource
+      .deleteDatasetFile(dataset.did, urlEnc("staged.txt"), sessionUser)
+      .getStatus shouldEqual 200
+    diffOf(dataset) shouldBe empty
+
+    datasetResource
+      .deleteDatasetFile(dataset.did, urlEnc("published.txt"), sessionUser)
+      .getStatus shouldEqual 200
+    diffOf(dataset) shouldBe List(("published.txt", "removed", Some(9L)))
+    // The published version keeps its file: a version never changes.
+    Files.isRegularFile(datasetFolders.fileOf(dataset.did, 1, "published.txt")) shouldBe true
+  }
+
+  it should "answer 404 for a file that is neither staged nor in the latest version" in {
+    val dataset = seedDataset(s"delete-file-missing-${System.nanoTime()}", ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "a.txt", text("a"))
+
+    val ex = intercept[NotFoundException] {
+      datasetResource.deleteDatasetFile(dataset.did, urlEnc("b.txt"), sessionUser)
+    }
+    assertStatus(ex, 404)
+    diffOf(dataset) shouldBe List(("a.txt", "added", Some(1L)))
+  }
+
+  it should "refuse a caller who may not write the dataset, and a path that names no file" in {
+    val dataset = seedDataset(s"delete-file-refused-${System.nanoTime()}", ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "a.txt", text("a"))
+    grantAccess(dataset.did, sessionUser2.getUid, PrivilegeEnum.READ)
+
+    assertStatus(
+      intercept[ForbiddenException](
+        datasetResource.deleteDatasetFile(dataset.did, urlEnc("a.txt"), sessionUser2)
+      ),
+      403
+    )
+    Seq(urlEnc("../a.txt"), urlEnc("folder/"), "", null).foreach { path =>
+      assertStatus(
+        intercept[BadRequestException](
+          datasetResource.deleteDatasetFile(dataset.did, path, sessionUser)
+        ),
+        400
+      )
+    }
+    diffOf(dataset) shouldBe List(("a.txt", "added", Some(1L)))
+  }
+
+  it should "refuse a change that waited for the dataset's row while the dataset was deleted" in {
+    val dataset = seedDataset(s"delete-file-raced-${System.nanoTime()}", ownerUser.getUid)
+    stageFile(datasetFolders, dataset.did, "a.txt", text("a"))
+    val deleted = new CountDownLatch(1)
+    val commit = new CountDownLatch(1)
+
+    // Another request deletes the dataset: its rows are gone in a transaction that is open.
+    val deleting = Future {
+      getDSLContext.transaction { configuration =>
+        Datasets.delete(DSL.using(configuration), dataset.did)
+        deleted.countDown()
+        commit.await(60, TimeUnit.SECONDS)
+      }
+    }
+    deleted.await(60, TimeUnit.SECONDS) shouldBe true
+
+    // The change may write the dataset as far as it can see, and waits for the dataset's row.
+    val change = Future {
+      datasetResource.deleteDatasetFile(dataset.did, urlEnc("a.txt"), sessionUser)
+    }
+    Thread.sleep(500)
+    change.isCompleted shouldBe false
+
+    commit.countDown()
+    Await.result(deleting, 60.seconds)
+    // The row it waited for is gone, and so is what the caller could write: nothing changed.
+    assertStatus(intercept[ForbiddenException](Await.result(change, 60.seconds)), 403)
+    stagedBytes(datasetFolders, dataset.did, "a.txt").map(new String(_)) shouldBe Some("a")
   }
 }

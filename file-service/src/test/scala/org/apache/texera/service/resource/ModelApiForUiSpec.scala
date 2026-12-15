@@ -20,7 +20,6 @@
 package org.apache.texera.service.resource
 
 import jakarta.ws.rs._
-import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.service.`type`.{ExistingUploadFile, ExistingUploadFilesRequest}
@@ -393,7 +392,7 @@ class ModelApiForUiSpec extends ModelResourceTestSupport("model_ui_owner") {
   // ===========================================================================
   // listing sizes
   // ===========================================================================
-  "listModels" should "report the repository size of an owned model" in {
+  "listModels" should "report the size of the latest version of an owned model" in {
     val model = newModel()
     upload(model.model.mid, "sized.pt", Array.fill[Byte](4096)(0x6))
     modelResource.createModelVersion("v1", model.model.mid, sessionUser)
@@ -404,17 +403,30 @@ class ModelApiForUiSpec extends ModelResourceTestSupport("model_ui_owner") {
       .getOrElse(fail("the owned model should be listed"))
 
     listed.isOwner shouldBe true
-    listed.size should be >= 4096L
+    listed.size shouldEqual 4096L
   }
 
-  it should "still list a model whose repository size cannot be read" in {
-    // An unreadable size degrades to 0 rather than dropping the row.
+  it should "list a model that has no version, with no size" in {
+    // Whatever is staged for it is in no version yet.
     val model = newModel()
-    LakeFSStorageClient.deleteRepo(model.model.repositoryName)
+    upload(model.model.mid, "waiting.pt", Array.fill[Byte](64)(0x6))
 
     val listed = modelResource.listModels(sessionUser).find(_.model.mid == model.model.mid)
 
     listed should not be empty
     listed.get.size shouldEqual 0L
+  }
+
+  it should "report the size of someone else's public model, as it does of one's own" in {
+    val model = newModel(isPublic = true)
+    upload(model.model.mid, "sized.pt", Array.fill[Byte](512)(0x6))
+    modelResource.createModelVersion("v1", model.model.mid, sessionUser)
+
+    // A picker of a model to read lists the public ones with the caller's own.
+    val listed = modelResource
+      .listModels(strangerSession, includePublic = true)
+      .find(_.model.mid == model.model.mid)
+
+    listed.map(l => (l.isOwner, l.size)) shouldBe Some((false, 512L))
   }
 }
