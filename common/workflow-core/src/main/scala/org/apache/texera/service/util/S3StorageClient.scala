@@ -37,7 +37,7 @@ import scala.jdk.CollectionConverters._
 object S3StorageClient {
   val MINIMUM_NUM_OF_MULTIPART_S3_PART: Long = 5L * 1024 * 1024 // 5 MiB
   val MAXIMUM_NUM_OF_MULTIPART_S3_PARTS = 10_000
-  //Keep on sync with LakeFS https://github.com/treeverse/lakeFS/pull/10180
+  // How long an upload session of the file service lasts, from when it was created.
   val PHYSICAL_ADDRESS_EXPIRATION_TIME_HRS = 24
   // S3 DeleteObjects accepts at most 1000 keys per request.
   val MAX_KEYS_PER_DELETE_REQUEST = 1000

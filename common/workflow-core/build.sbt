@@ -127,8 +127,7 @@ libraryDependencies ++= Seq(
   "com.novocode" % "junit-interface" % "0.11" % Test,               // SBT interface for JUnit
   // RustFS has no dedicated testcontainers-scala module; RustFSContainer builds it on the
   // GenericContainer that testcontainers-scala-core (pulled in by -scalatest) provides.
-  "com.dimafeng" %% "testcontainers-scala-scalatest" % testcontainersVersion % Test,   // Testcontainers ScalaTest integration
-  "com.dimafeng" %% "testcontainers-scala-postgresql" % testcontainersVersion % Test   // Postgres Testcontainer (LakeFS metadata store)
+  "com.dimafeng" %% "testcontainers-scala-scalatest" % testcontainersVersion % Test    // Testcontainers ScalaTest integration
 )
 
 
@@ -295,7 +294,6 @@ libraryDependencies ++= Seq(
   // commons-vfs2 pulls hadoop-hdfs-client (for its HDFS provider), which drags in the
   // Hadoop client stack and, via 3.5.0, the Jersey 2.x/JAXB web stack; exclude it here too.
   "org.apache.commons" % "commons-vfs2" % "2.9.0" excludeAll(excludeHadoopJersey2Stack: _*), // for FileResolver throw VFS-related exceptions
-  "io.lakefs" % "sdk" % "1.51.0",                                     // for lakeFS api calls
   "com.typesafe" % "config" % "1.4.6",                                 // config reader
   "org.apache.commons" % "commons-jcs3-core" % "3.2",                 // Apache Commons JCS
   "software.amazon.awssdk" % "s3" % "2.29.51" excludeAll(
