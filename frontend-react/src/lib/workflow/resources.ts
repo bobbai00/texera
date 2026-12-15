@@ -70,7 +70,7 @@ export function keptParameters(parameters: unknown): UdfParameter[] {
 /** What the value of a setting names, as the server reads the kind of setting it is: nothing for most. */
 function pathsIn(field: PropertyField, value: unknown): ResourcePath[] {
   // A parameter takes a version as a whole: a path that goes on to a file names none
-  // (FileResolver.resolveRepositoryVersion).
+  // (FileResolver.resolveVersion).
   if (field.key === udfParametersProperty) {
     return keptParameters(value).flatMap(parameter => {
       const path = parameter.inputType ? parseResourcePath(parameter.value) : undefined;
