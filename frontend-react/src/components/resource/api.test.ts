@@ -503,7 +503,11 @@ describe("versionListQuery", () => {
   });
 
   it.each([
-    ["fails", () => HttpResponse.json({ code: 500, message: "LakeFS is down" }, { status: 500 }), "LakeFS is down"],
+    [
+      "fails",
+      () => HttpResponse.json({ code: 500, message: "The file space is not mounted" }, { status: 500 }),
+      "The file space is not mounted",
+    ],
     ["sends an answer that cannot be read", () => HttpResponse.text("["), "could not be read"],
   ])("fails with why when the server %s", async (_, response, message) => {
     server.use(http.get("/api/dataset/:did/version/list", response));

@@ -163,7 +163,7 @@ export async function createVersion({ kind, id }: VersionedRef, description: str
   return fromVersionAnswer(made[words[kind].version]);
 }
 
-/** A link to a file of a version on the storage server, which the File Service signs: it grants access for a while. */
+/** A link to a file of a version, which the File Service gives to itself and signs: it grants access for a while. */
 async function fileLink(kind: VersionedKind, file: ResourceFile): Promise<string> {
   // Encoded twice, as for uploads: the server decodes this path twice too.
   const { presignedUrl } = await api<{ presignedUrl: string }>(`/${kind}/presign-download`, {
@@ -172,12 +172,12 @@ async function fileLink(kind: VersionedKind, file: ResourceFile): Promise<string
   return presignedUrl;
 }
 
-/** Downloads a file of a version: the server gives a link to it on the storage server, and the file is saved. */
+/** Downloads a file of a version: the File Service gives a link to it, and the file is saved. */
 export async function downloadVersionFile(kind: VersionedKind, file: ResourceFile): Promise<void> {
   await downloadFile(await fileLink(kind, file), file.name);
 }
 
-/** How long a link that LakeFS signs is used for: less than the 15 minutes it lasts. */
+/** How long a link that the File Service signs is used for: less than the 15 minutes it lasts. */
 const linkUseMs = 10 * 60_000;
 
 /**

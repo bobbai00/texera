@@ -215,7 +215,11 @@ describe("ModelPage", () => {
 
   it("shows the server's message when a file of the model cannot be read", async () => {
     const { mid } = addFinder();
-    server.use(http.get("http://storage.test/texera-model/:mvid", () => HttpResponse.xml("<Error/>", { status: 403 })));
+    server.use(
+      http.get("/api/model/download", () =>
+        HttpResponse.json({ code: 404, message: "The file is no longer there." }, { status: 404 })
+      )
+    );
 
     renderApp(`/models/${mid}`, { session: sessionFor(admin) });
 

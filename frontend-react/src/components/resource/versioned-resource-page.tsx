@@ -188,7 +188,7 @@ function VersionFiles({
   );
 }
 
-/** What is in a file of a version, read from its link on the storage server. */
+/** What is in a file of a version, read from the link the File Service gives to it. */
 function VersionFilePreview({
   resource,
   file,

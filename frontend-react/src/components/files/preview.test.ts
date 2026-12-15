@@ -32,7 +32,7 @@ vi.mock("read-excel-file", () => ({
     ]),
 }));
 
-/** Where the files of these tests are: a storage server, which honors a range when `ranges` is true. */
+/** Where the files of these tests are: a server of files by link, which honors a range when `ranges` is true. */
 const storage = "http://storage.test/preview";
 
 /** Serves a file, and keeps the range each request asked for. */
@@ -197,7 +197,7 @@ describe("a preview of anything else", () => {
     }
   });
 
-  it("is a PDF typed as one, which the storage server does not do", async () => {
+  it("is a PDF typed as one, which the server of its link does not do", async () => {
     const { size } = serve("%PDF-1.7\n");
 
     const shown = await preview("paper.pdf", size);
@@ -211,7 +211,7 @@ describe("a preview of anything else", () => {
     expect(await preview("penguins.parquet", 10)).toEqual({ kind: "none", reason: "binary" });
   });
 
-  it("says the file could not be read when the storage server does not give it", async () => {
+  it("says the file could not be read when its link does not give it", async () => {
     server.use(http.get(`${storage}/file`, () => HttpResponse.xml("<Error/>", { status: 403 })));
 
     await expect(preview("penguins.csv", 10)).rejects.toThrow("penguins.csv could not be read.");

@@ -34,7 +34,7 @@ export type FilePreview =
   /** A file whose text whoever keeps it did not give, as a repository's file that is not text, and why. */
   | { kind: "withheld"; reason: string };
 
-/** The file as the preview needs it: its name and size from the file tree, and its link on the storage server. */
+/** The file as the preview needs it: its name and size from the file tree, and the link the File Service gave to it. */
 export interface PreviewSource {
   name: string;
   size: number;
@@ -56,7 +56,7 @@ export async function readPreview(source: PreviewSource): Promise<FilePreview> {
       return { kind: "none", reason: "binary" };
     case "pdf":
       if (source.size > previewLimits.pdf) return { kind: "none", reason: "too big" };
-      // Typed here: the storage server says every file is "binary/octet-stream", which the browser would save.
+      // Typed here: the File Service says a PDF is "application/octet-stream", which the browser would save.
       return { kind: "pdf", pdf: new Blob([await readAll(source)], { type: "application/pdf" }) };
     case "spreadsheet": {
       if (source.size > previewLimits.spreadsheet) return { kind: "none", reason: "too big" };

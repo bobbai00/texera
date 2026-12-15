@@ -66,7 +66,7 @@ const resnet = { kind: "model", owner: "texera", name: "resnet", version: "v3" }
 
 describe("resourcesOf", () => {
   // What the server reads in a path, by the kind of setting that holds it: a scan reads a file (FileResolver), a
-  // lister lists a version of a dataset (LakeFSDatasetVersionLister), and a parameter takes a version as a whole
+  // lister lists a version of a dataset (FileSpaceDatasetVersionLister), and a parameter takes a version as a whole
   // (FileResolver.resolveRepositoryVersion).
   it.each<[string, () => ResourcePath[], ResourcePath[]]>([
     [

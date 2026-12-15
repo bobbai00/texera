@@ -83,7 +83,7 @@ function pathsIn(field: PropertyField, value: unknown): ResourcePath[] {
   // A scan reads a file, of a version of a dataset or of a model: a path that stops at the version names none
   // (FileResolver.resolveForUser).
   if (kind === "datasetFile") return path?.file ? [path] : [];
-  // A lister lists a version of a dataset, as far as the version that the path names (LakeFSDatasetVersionLister).
+  // A lister lists a version of a dataset, as far as the version that the path names (FileSpaceDatasetVersionLister).
   return path?.kind === "dataset" ? [versionOf(path)] : [];
 }
 

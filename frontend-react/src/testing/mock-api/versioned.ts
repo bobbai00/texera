@@ -40,7 +40,7 @@ export interface MockVersionedRecord {
   name: string;
   /** In the order they were made. */
   versions: MockVersionFiles[];
-  /** The files uploaded since the last version, by path: what the next version commits (LakeFS's branch main). */
+  /** The files uploaded since the last version, by path: what the next version takes (the server's staging). */
   staged: Record<string, Uint8Array<ArrayBuffer>>;
   /** The multipart uploads in progress, by file path. */
   uploads: Record<string, MockUpload>;
@@ -53,7 +53,7 @@ export interface MockUpload {
   parts: Record<number, Uint8Array<ArrayBuffer>>;
 }
 
-/** A file or folder of a version, as LakeFSFileNodeSerializer.java writes it. */
+/** A file or folder of a version, as FileNodeSerializer.java writes it. */
 type FileNodeJson =
   | { type: "file"; name: string; parentDir: string; size: number }
   | { type: "directory"; name: string; parentDir: string; children: FileNodeJson[] };
@@ -81,8 +81,34 @@ export interface VersionedKind<R extends MockVersionedRecord, V extends MockVers
   versionKey: string;
 }
 
-/** Where the links of presign-download point: the storage server, which LakeFS signs them for. */
-export const storageOf = (kind: "dataset" | "model") => `http://storage.test/texera-${kind}`;
+/**
+ * A link to a file of a version, as presign-download answers one: to the File Service itself, by a path, with a token
+ * that says which file. The server signs its token; this one only names the version and the file.
+ */
+const linkTo = (kind: "dataset" | "model", versionId: number, filePath: string) =>
+  `/api/${kind}/download?token=${encodeURIComponent(`${versionId}.${filePath}`)}`;
+
+/**
+ * What the server says a file is, by its extension: what a browser shows from a link as what it is, and everything
+ * else as bytes to save (ResourceUploadService.scala).
+ */
+const shownAs: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  avif: "image/avif",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+};
 const mebibyte = 1024 * 1024;
 
 export function versionedHandlers<R extends MockVersionedRecord, V extends MockVersionFiles>(
@@ -91,7 +117,6 @@ export function versionedHandlers<R extends MockVersionedRecord, V extends MockV
 ) {
   const { kind, word } = of;
   const noAccess = `User has no access to this ${kind}`;
-  const storage = storageOf(kind);
 
   function resourceOf(record: R): MockResource {
     return db.resources.find(resource => resource.type === kind && resource.id === of.idOf(record))!;
@@ -140,37 +165,52 @@ export function versionedHandlers<R extends MockVersionedRecord, V extends MockV
     http.get(`/api/${kind}/presign-download`, ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
-      const [, , ownerEmail, name, versionName, ...path] = filePathOf(new URL(request.url)).split("/");
+      const logicalPath = filePathOf(new URL(request.url));
+      const notFound = () => errorResponse(404, `File '${logicalPath}' not found`);
+      const [, , ownerEmail, name, versionName, ...path] = logicalPath.split("/");
       const owner = db.users.find(candidate => candidate.email === ownerEmail);
       const record = of
         .records(db)
         .find(candidate => candidate.name === name && resourceOf(candidate).ownerUid === owner?.uid);
       const version = record && of.versionsOf(record).find(candidate => candidate.name === versionName);
-      const filePath = path.join("/");
-      if (!record || !version?.files[filePath]) {
-        return HttpResponse.json(
-          { message: `Error while generating a presigned URL for file '${filePath}': LakeFS resource not found.` },
-          { status: 404 }
-        );
-      }
+      if (!record || !version) return notFound();
+      // Whether the user may read is asked before whether the version has the file.
       const resource = resourceOf(record);
       if (!resource.isPublic && privilegeOf(db, resource, user.uid) === "NONE") return errorResponse(403, noAccess);
-      const link = `${storage}/${of.versionIdOf(version)}?path=${encodeURIComponent(filePath)}`;
-      return HttpResponse.json({ presignedUrl: link });
+      const filePath = path.join("/");
+      if (!version.files[filePath]) return notFound();
+      return HttpResponse.json({ presignedUrl: linkTo(kind, of.versionIdOf(version), filePath) });
     }),
 
-    // A presigned link: the file itself, from the storage server. The link grants access, so it needs no token. The
-    // server calls every file "binary/octet-stream", and sends part of one for a range, as S3 does.
-    http.get<{ version: string }>(`${storage}/:version`, ({ request, params }) => {
+    // GET /{kind}/download?token=… -> the file itself, or the part of it a Range header asks for. The link's token
+    // is what lets the caller read, so the route asks for no other. The server says what a browser shows from a link
+    // is what it is, and that everything else is bytes to save.
+    http.get(`/api/${kind}/download`, ({ request }) => {
+      const [, versionId, filePath] = /^(\d+)\.(.+)$/s.exec(new URL(request.url).searchParams.get("token") ?? "") ?? [];
+      if (versionId === undefined) return errorResponse(403, "The download link is not valid, or has run out.");
       const version = of
         .records(db)
         .flatMap(of.versionsOf)
-        .find(candidate => of.versionIdOf(candidate) === Number(params.version));
-      const file = version?.files[new URL(request.url).searchParams.get("path") ?? ""];
-      if (!file) return HttpResponse.xml("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
-      const headers = { "Content-Type": "binary/octet-stream" };
+        .find(candidate => of.versionIdOf(candidate) === Number(versionId));
+      const file = version?.files[filePath];
+      if (!file) return errorResponse(404, "The file is no longer there.");
+      const name = filePath.split("/").at(-1)!;
+      const extension = name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "";
+      const headers = {
+        "Content-Type": shownAs[extension] ?? "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        "Accept-Ranges": "bytes",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      };
       const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("Range") ?? "");
-      if (!range) return new HttpResponse(file, { headers });
+      if (!range || Number(range[2]) < Number(range[1])) return new HttpResponse(file, { headers });
+      if (Number(range[1]) >= file.length) {
+        return HttpResponse.text(`The file has ${file.length} bytes, and none of those the request asked for.`, {
+          status: 416,
+          headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes */${file.length}` },
+        });
+      }
       const [start, end] = [Number(range[1]), Math.min(Number(range[2]), file.length - 1)];
       return new HttpResponse(file.slice(start, end + 1), {
         status: 206,
@@ -354,7 +394,7 @@ export function unsupportedMediaType(request: Request, type: string): Response |
   }
 }
 
-/** The files and folders at one level of a version, as LakeFSFileNode.scala lists them: in reverse order of name. */
+/** The files and folders at one level of a version, as FileNode.scala lists them: in reverse order of name. */
 function fileNodes(parentDir: string, files: Record<string, Uint8Array>): FileNodeJson[] {
   const nodes: FileNodeJson[] = [];
   const folders: Record<string, Record<string, Uint8Array>> = {};

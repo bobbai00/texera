@@ -25,9 +25,9 @@ import { server } from "@/testing/server";
 import { signInAs } from "@/testing/session";
 import { downloadFile } from "./download";
 
-// A presigned URL as LakeFS gives it: on the storage server, with the grant in its query.
-const storageUrl = "http://127.0.0.1:19000/texera-dataset/iris/data.csv";
-const presignedUrl = `${storageUrl}?X-Amz-Signature=abc123`;
+// A link as the File Service gives one: to itself, by a path, with the grant in its query.
+const download = "/api/dataset/download";
+const link = `${download}?token=eyJ2IjoxfQ.c2lnbmVk`;
 
 describe("downloadFile", () => {
   let saved: SavedFile[];
@@ -37,42 +37,47 @@ describe("downloadFile", () => {
   });
 
   it("saves the file under its name", async () => {
-    server.use(http.get(storageUrl, () => HttpResponse.text("sepal_length,species\n5.1,setosa\n")));
+    server.use(http.get(download, () => HttpResponse.text("sepal_length,species\n5.1,setosa\n")));
 
-    await downloadFile(presignedUrl, "data.csv");
+    await downloadFile(link, "data.csv");
 
     expect(saved.map(file => file.fileName)).toEqual(["data.csv"]);
     expect(await saved[0].blob.text()).toBe("sepal_length,species\n5.1,setosa\n");
   });
 
-  it("sends no Texera token to the storage server", async () => {
+  it("asks for the file by the link's own token, and sends no Texera token with it", async () => {
     signInAs(admin);
-    let authorization: string | null = "not called";
+    let asked: { token: string | null; authorization: string | null } | undefined;
     server.use(
-      http.get(storageUrl, ({ request }) => {
-        authorization = request.headers.get("Authorization");
+      http.get(download, ({ request }) => {
+        asked = {
+          token: new URL(request.url).searchParams.get("token"),
+          authorization: request.headers.get("Authorization"),
+        };
         return HttpResponse.text("5.1");
       })
     );
 
-    await downloadFile(presignedUrl, "data.csv");
+    await downloadFile(link, "data.csv");
 
-    expect(authorization).toBeNull();
+    expect(asked).toEqual({ token: "eyJ2IjoxfQ.c2lnbmVk", authorization: null });
   });
 
-  it("fails with a message when the storage server refuses", async () => {
+  it("fails with a message when the link has run out", async () => {
     server.use(
-      http.get(storageUrl, () => HttpResponse.xml("<Error><Code>AccessDenied</Code></Error>", { status: 403 }))
+      http.get(download, () =>
+        HttpResponse.json({ code: 403, message: "The download link is not valid, or has run out." }, { status: 403 })
+      )
     );
 
-    await expect(downloadFile(presignedUrl, "data.csv")).rejects.toThrow("Could not download data.csv.");
+    await expect(downloadFile(link, "data.csv")).rejects.toThrow("Could not download data.csv.");
     expect(saved).toEqual([]);
   });
 
-  it("fails with a message when the storage server cannot be reached", async () => {
-    server.use(http.get(storageUrl, () => HttpResponse.error()));
+  it("fails with a message when the File Service cannot be reached", async () => {
+    server.use(http.get(download, () => HttpResponse.error()));
 
-    await expect(downloadFile(presignedUrl, "data.csv")).rejects.toThrow("Could not download data.csv.");
+    await expect(downloadFile(link, "data.csv")).rejects.toThrow("Could not download data.csv.");
     expect(saved).toEqual([]);
   });
 });

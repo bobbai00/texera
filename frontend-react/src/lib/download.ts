@@ -18,10 +18,10 @@
  */
 
 /**
- * Downloads a file from a presigned storage URL and saves it under fileName.
+ * Downloads a file from a link the File Service gave to it, and saves it under fileName.
  *
- * The URL is on another origin (the S3 server), where a link's `download` name is ignored, so the
- * file is fetched and saved from memory. The request carries no Texera token: the URL grants access.
+ * The file is fetched and saved from memory. The request carries no Texera token: the link's own token
+ * grants access.
  */
 export async function downloadFile(url: string, fileName: string): Promise<void> {
   const failure = `Could not download ${fileName}.`;

@@ -218,10 +218,7 @@ describe("DatasetPage", () => {
       http.get("/api/dataset/presign-download", ({ request }) => {
         // Only iris.csv fails: the file shown first, notes/README.md, is read as usual.
         if (!new URL(request.url).searchParams.get("filePath")?.includes("iris.csv")) return;
-        return HttpResponse.json(
-          { message: "Error while generating a presigned URL for file 'iris.csv'" },
-          { status: 500 }
-        );
+        return HttpResponse.json({ code: 404, message: "File 'iris.csv' not found" }, { status: 404 });
       })
     );
     const iris = addIris();
@@ -229,9 +226,7 @@ describe("DatasetPage", () => {
 
     await user.click(await screen.findByRole("button", { name: "Download iris.csv" }));
 
-    expect(await within(filesSection()).findByRole("alert")).toHaveTextContent(
-      "Error while generating a presigned URL for file 'iris.csv'"
-    );
+    expect(await within(filesSection()).findByRole("alert")).toHaveTextContent("File 'iris.csv' not found");
   });
 
   it("makes a version of uploaded files, then shows it", async () => {
@@ -473,7 +468,9 @@ describe("what is in a file of a dataset", () => {
   it("says why a file could not be read", async () => {
     const iris = addIris();
     server.use(
-      http.get("http://storage.test/texera-dataset/:dvid", () => HttpResponse.xml("<Error/>", { status: 403 }))
+      http.get("/api/dataset/download", () =>
+        HttpResponse.json({ code: 403, message: "The download link is not valid, or has run out." }, { status: 403 })
+      )
     );
 
     renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });

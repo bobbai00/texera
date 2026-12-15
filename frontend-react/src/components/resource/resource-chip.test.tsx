@@ -266,7 +266,7 @@ describe("ResourceChip", () => {
 
   it.each([
     ["the search fails", "/api/dashboard/search", "The search is down"],
-    ["the versions cannot be listed", "/api/dataset/:did/version/list", "LakeFS is down"],
+    ["the versions cannot be listed", "/api/dataset/:did/version/list", "The file space is not mounted"],
   ])("says why when %s", async (_, path, message) => {
     addPenguins();
     server.use(http.get(path, () => HttpResponse.json({ code: 500, message }, { status: 500 })));

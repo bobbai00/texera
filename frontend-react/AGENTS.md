@@ -140,7 +140,7 @@ for the layout and the commands.
     under its name.
 - **The files of a resource** (`components/files/`), a dataset's or a model's version or an external resource's
   repository, are a tree (`files.ts`, `FileTree`). What kind a file is, and so how it is shown, is the table in
-  `file-kinds.ts`, by its extension, since the storage server types every file the same. `preview.ts` reads what is
+  `file-kinds.ts`, by its extension, since the File Service types nearly every file the same. `preview.ts` reads what is
   shown: of a version's file, only the start of its text, with a range request, so a file of any size is shown at
   once, and images, videos and sound stream from the file's link; of a repository's file, the text the catalog gives,
   as code or as Markdown. A kind is added there and drawn in `file-preview.tsx`.

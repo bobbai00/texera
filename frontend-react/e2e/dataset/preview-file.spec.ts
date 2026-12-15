@@ -20,7 +20,7 @@
 import { textFile } from "../support/backend.ts";
 import { expect, test } from "../support/fixtures.ts";
 
-// The browser reads the file from the storage server, another origin, with the link the File Service signs.
+// The browser reads the file from the File Service, with the link it gives to the file and signs.
 test("user looks inside a CSV file of a dataset, and sees its rows as a table", async ({ app, backend }) => {
   const dataset = await backend.createDataset(backend.datasetName("preview"));
   await backend.uploadFile(dataset, textFile("iris.csv", "sepal_length,species\n5.1,setosa\n4.9,versicolor\n"));
