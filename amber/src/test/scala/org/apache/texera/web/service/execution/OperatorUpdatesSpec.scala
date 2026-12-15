@@ -21,7 +21,7 @@ package org.apache.texera.web.service.execution
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import io.dropwizard.setup.Bootstrap
-import org.apache.texera.amber.core.executor.{OpExecWithClassName, OpExecWithCode}
+import org.apache.texera.amber.core.executor.{InputVersion, OpExecWithClassName, OpExecWithCode}
 import org.apache.texera.amber.core.storage.{ExecutionTables, RepositoryVersionResolver}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.virtualidentity.{
@@ -36,8 +36,7 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalOp,
   PhysicalPlanCodec,
   PortIdentity,
-  PythonEnvironmentRef,
-  RepositoryMounts
+  PythonEnvironmentRef
 }
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.operator.filter.{
@@ -85,7 +84,9 @@ import org.apache.texera.web.service.execution.ComputingUnitClient.{
   Unanswered,
   Unreached
 }
+import org.apache.texera.web.service.execution.FileServiceClient.{AttachRefused, AttachUnanswered}
 import org.apache.texera.web.service.execution.RecordingComputingUnits.Handed
+import org.apache.texera.web.service.execution.RecordingFileService.Attached
 import org.apache.texera.web.service.execution.WorkflowCompilingService.CompileRefused
 import org.apache.texera.web.{TexeraWebApplication, TexeraWebConfiguration}
 import org.jooq.exception.DataAccessException
@@ -233,6 +234,9 @@ class OperatorUpdatesSpec
   /** The unit's side of every change the suite asks for. */
   private val handedOver = new RecordingComputingUnits(unitAnswer)
 
+  /** The file service's side of every change the suite asks for, unless a case gives its own. */
+  private val givenFiles = new RecordingFileService()
+
   /** Runs `body` while the execution's unit answers `answer` to a change it is handed. */
   private def whileUnitAnswers[T](answer: Handover)(body: => T): T = {
     unitAnswer = answer
@@ -279,19 +283,21 @@ class OperatorUpdatesSpec
     * up as the case needs: `reconfiguration` stands in for the answer of the operator a change
     * is made to. `resolverUsers` records the user each change was bound for: a resolver is
     * asked for on every change the service is asked to make, whether or not it names a dataset
-    * or a model.
+    * or a model. `files` is the file service the execution's unit is given a change's datasets
+    * and models by.
     */
   private class FixtureUpdates(
       resolver: RepositoryVersionResolver = TestOperators.fixtureRepositoryResolver,
       reconfiguration: Option[() => Reconfiguration] = None,
       val resolverUsers: mutable.ListBuffer[Integer] = mutable.ListBuffer.empty,
-      compiling: Option[WorkflowCompilingService] = None
+      compiling: Option[WorkflowCompilingService] = None,
+      files: FileServiceClient = givenFiles
   ) extends OperatorUpdates(
         compiling = compiling.getOrElse(
           new FixtureCompilingService(
             repositoriesFor = uid => {
               resolverUsers += uid
-              Some(resolver)
+              resolver
             },
             reconfigure = (current, changed, workflowId, executionId) =>
               reconfiguration.fold(
@@ -299,7 +305,8 @@ class OperatorUpdatesSpec
               )(_())
           )
         ),
-        units = handedOver
+        units = handedOver,
+        files = files
       )
 
   private def sessionUser(uid: Int): SessionUser = {
@@ -547,10 +554,14 @@ class OperatorUpdatesSpec
       as
     )
 
-  private def datasetParameter(value: String): UiUDFParameter = {
+  private def datasetParameter(value: String): UiUDFParameter =
+    versionParameter("DATA", "dataset", value)
+
+  /** A parameter `name` of a UDF that names a version of a dataset or of a model (`inputType`). */
+  private def versionParameter(name: String, inputType: String, value: String): UiUDFParameter = {
     val parameter = new UiUDFParameter
-    parameter.attribute = new Attribute("DATA", AttributeType.STRING)
-    parameter.inputType = "dataset"
+    parameter.attribute = new Attribute(name, AttributeType.STRING)
+    parameter.inputType = inputType
     parameter.value = value
     parameter
   }
@@ -582,7 +593,7 @@ class OperatorUpdatesSpec
       ExecutionIdentity(execution.eid),
       udfOpId,
       OpExecWithCode(changedCode("v2"), "python"),
-      None,
+      Nil,
       PythonEnvironmentRef.Default
     )
     // Bound as the creator may read.
@@ -609,15 +620,187 @@ class OperatorUpdatesSpec
 
     val update = decoded(made(post(execution.eid, changed)))
 
-    update.repositoryMounts shouldBe Some(RepositoryMounts(Set("dataset-1:d4t4")))
-    // The code names the repository commit: the unit that runs it knows where it mounts it.
+    update.versions shouldBe Seq(InputVersion("/dataset/owner@x.com/sales/v1", "datasets/1/1"))
+    // The code names the version's place in the file space: the unit that runs it puts its
+    // own folder of the space in front.
     update.opExecInitInfo shouldBe OpExecWithCode(
       PythonUdfUiParameterInjector.inject(
         changedCode("v2"),
-        List(datasetParameter("dataset-1:d4t4"))
+        List(datasetParameter("datasets/1/1"))
       ),
       "python"
     )
+  }
+
+  // --- the datasets and models a change reads, given to the unit ---
+
+  /** What the file service is asked, to give the execution's unit `versions`, each whole. */
+  private def askedToGive(versions: Seq[String], uid: Int = creatorUid): Attached =
+    Attached(
+      unitCuid,
+      Nil,
+      versions,
+      FixtureCompilingService.authorizationOf(uid),
+      ExecutionCreator.AttachDeadline
+    )
+
+  /** A change of the UDF's code that names the fixture dataset version in a parameter. */
+  private def udfReadingSales(): PythonUDFOpDescV2 =
+    udf(
+      code = changedCode("v2"),
+      parameters = List(datasetParameter("/dataset/owner@x.com/sales/v1"))
+    )
+
+  it should "have the unit given each version a change names, whole, with the caller's own token, before the unit is handed the change" in {
+    val execution = created()
+    val before = handedOver.updates.size
+    val handedWhenAsked = mutable.ListBuffer.empty[Int]
+    val files = new RecordingFileService(handedWhenAsked += handedOver.updates.size - before)
+
+    made(post(execution.eid, udfReadingSales(), updates = new FixtureUpdates(files = files)))
+
+    // The version by its place, and no file beside it: a change gives an operator no file.
+    files.attaches shouldBe Seq(askedToGive(Seq("datasets/1/1")))
+    // Asked first: once the run resumes, the code opens the version in the unit's folder.
+    handedWhenAsked.toList shouldBe List(0)
+    handedOver.updates.drop(before) should have size 1
+  }
+
+  it should "have the unit given a model beside a dataset, each once and in order, however many parameters name it" in {
+    val execution = created()
+    val files = new RecordingFileService()
+    val changed = udf(
+      code = changedCode("v2"),
+      parameters = List(
+        versionParameter("WEIGHTS", "model", "/model/owner@x.com/iris/v2"),
+        versionParameter("DATA", "dataset", "/dataset/owner@x.com/sales/v1"),
+        versionParameter("AGAIN", "dataset", "/dataset/owner@x.com/sales/v1")
+      )
+    )
+
+    val update =
+      decoded(made(post(execution.eid, changed, updates = new FixtureUpdates(files = files))))
+
+    update.versions shouldBe Seq(
+      InputVersion("/dataset/owner@x.com/sales/v1", "datasets/1/1"),
+      InputVersion("/model/owner@x.com/iris/v2", "models/2/2")
+    )
+    files.attaches shouldBe Seq(askedToGive(Seq("datasets/1/1", "models/2/2")))
+  }
+
+  it should "ask the file service for nothing when a change names no dataset or model" in {
+    val execution = created()
+    val files = new RecordingFileService()
+    val updates = new FixtureUpdates(files = files)
+
+    decoded(
+      made(post(execution.eid, udf(code = changedCode("v2")), updates = updates))
+    ).versions shouldBe
+      empty
+    made(post(execution.eid, limit("limit", 9), updates = updates))
+
+    files.attaches shouldBe empty
+  }
+
+  it should "answer the file service's refusal, with its status and reason, and hand the unit no change" in {
+    val execution = created()
+    val before = handedOver.updates.size
+    Seq(
+      403 -> "Version 1 of dataset 1 is not there, or you may not read it.",
+      404 -> "A file to attach to computing unit 9 is not there: raw/visits.csv.",
+      409 -> s"Computing unit $unitCuid has ended.",
+      503 -> s"Computing unit $unitCuid is busy: what it may no longer read is being taken from it. Try again in a moment."
+    ).foreach {
+      case (status, reason) =>
+        withClue(s"$status: ") {
+          val files = new RecordingFileService(throw new AttachRefused(status, reason))
+
+          refused(status) {
+            post(execution.eid, udfReadingSales(), updates = new FixtureUpdates(files = files))
+          } shouldBe s"The change to execution ${execution.eid} could not be applied: its " +
+            s"computing unit was not given the datasets and models the operator reads. $reason"
+          files.attaches shouldBe Seq(askedToGive(Seq("datasets/1/1")))
+        }
+    }
+    handedOver.updates.drop(before) shouldBe empty
+  }
+
+  it should "answer 500, and nothing of the file service's answer, when the file service fails or does not read the request" in {
+    val execution = created()
+    val before = handedOver.updates.size
+    Seq(500, 400, 401, 502).foreach { status =>
+      withClue(s"$status: ") {
+        val failed = new AttachRefused(status, "an answer that is the service's own")
+        val updates = new FixtureUpdates(files = new RecordingFileService(throw failed))
+
+        val failure = intercept[InternalServerErrorException] {
+          post(execution.eid, udfReadingSales(), updates = updates)
+        }
+
+        failure.getMessage shouldBe s"The change to execution ${execution.eid} could not be " +
+          "applied: its computing unit could not be given the datasets and models the " +
+          "operator reads."
+        failure.getCause shouldBe failed
+      }
+    }
+    handedOver.updates.drop(before) shouldBe empty
+  }
+
+  it should "answer 503 when the file service cannot be reached, and 504 when it does not answer by the deadline, and hand the unit no change" in {
+    val execution = created()
+    val before = handedOver.updates.size
+    def updatesWhere(unanswered: AttachUnanswered): OperatorUpdates =
+      new FixtureUpdates(files = new RecordingFileService(throw unanswered))
+
+    refused(503) {
+      post(
+        execution.eid,
+        udfReadingSales(),
+        updates = updatesWhere(
+          new AttachUnanswered(
+            timedOut = false,
+            "The file service at http://file-service:9092 could not be reached.",
+            new java.net.ConnectException("refused")
+          )
+        )
+      )
+    } shouldBe s"The change to execution ${execution.eid} could not be applied: the file " +
+      "service could not be reached. Try again in a moment."
+    refused(504) {
+      post(
+        execution.eid,
+        udfReadingSales(),
+        updates = updatesWhere(
+          new AttachUnanswered(
+            timedOut = true,
+            "The file service did not answer within 45 seconds.",
+            new java.net.http.HttpTimeoutException("late")
+          )
+        )
+      )
+    } shouldBe s"The change to execution ${execution.eid} could not be applied: giving its " +
+      "computing unit the datasets and models the operator reads took longer than " +
+      s"${ExecutionCreator.AttachDeadline}."
+
+    handedOver.updates.drop(before) shouldBe empty
+  }
+
+  it should "ask the file service for nothing of a change that is refused before it" in {
+    val execution = created()
+    val files = new RecordingFileService()
+    val updates = new FixtureUpdates(files = files)
+
+    // A version the creator cannot read, and a change by a user who did not create the execution.
+    refused(400) {
+      post(
+        execution.eid,
+        udf(parameters = List(datasetParameter("/dataset/owner@x.com/secret/v1"))),
+        updates = updates
+      )
+    }
+    refused(403)(post(execution.eid, udfReadingSales(), uid = strangerUid, updates = updates))
+
+    files.attaches shouldBe empty
   }
 
   it should "hand over the Python environment the change asks for, for the computing unit to check" in {
@@ -876,6 +1059,7 @@ class OperatorUpdatesSpec
     new OperatorUpdates(
       compiling = new WorkflowCompilingServiceClient(endpoint, connectTimeout = 2.seconds),
       units = handedOver,
+      files = givenFiles,
       compileDeadline = deadline
     )
 

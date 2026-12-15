@@ -26,6 +26,7 @@ import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.testkit.TestKit
 import org.apache.texera.amber.core.executor.{
   InputFile,
+  InputVersion,
   OpExecWithClassName,
   OpExecWithCode,
   OperatorInputs
@@ -51,7 +52,6 @@ import org.apache.texera.amber.core.workflow.{
   PortIdentity,
   PythonEnvironmentRef,
   ReplaySource,
-  RepositoryMounts,
   WorkflowContext,
   WorkflowSettings
 }
@@ -110,7 +110,7 @@ import org.scalatest.time.{Millis, Seconds, Span}
 
 import java.lang.reflect.{InvocationHandler, Method, Proxy}
 import java.net.URI
-import java.nio.file.{Path, Paths}
+import java.nio.file.Paths
 import java.time.Instant
 import scala.collection.concurrent.TrieMap
 import scala.collection.mutable
@@ -139,7 +139,7 @@ import scala.reflect.ClassTag
   *
   *   - `startPlan`, the start of a run from the plan its start carried. Its runs are built as a
   *     computing unit builds one to start it (`UnitRun`), on a plan encoded and read back
-  *     here, for a unit that mounts under `unitMountRoot`. Only
+  *     here, for a unit that has its folder of the file space at `unitFolder`. Only
   *     the engine is stood in for, by the `createAmberRuntime` the service is given, which hands
   *     back a client on this suite's actor system that answers nothing unless a test answers it:
   *     every service is built around the plan, and nothing starts. They read nothing from the
@@ -182,14 +182,15 @@ class WorkflowExecutionServiceSpec
   /** The computing unit the fixture execution's plan was made for. */
   private val testCuid: Integer = 9209
 
-  /** A dataset version a plan's code reads, as the plan names it to be mounted. */
-  private val datasetLocator = "dataset-9221:5ha7ed01"
+  /** A dataset version a plan's code reads, as the plan names it: by its place in the file space. */
+  private val datasetPlace = "datasets/9221/3"
+  private val datasetVersion = InputVersion("/dataset/owner@x.com/sales/v3", datasetPlace)
 
-  /** The directory the computing unit of the runs below mounts datasets and models under. */
-  private val unitMountRoot = Paths.get("/mnt/texera-mounts")
+  /** Where the computing unit of the runs below has its folder of the file space mounted. */
+  private val unitFolder = Paths.get("/var/lib/texera/mounts/9209")
 
-  /** Where that unit mounts the dataset version. */
-  private val datasetDirectory = "/mnt/texera-mounts/dataset-9221/5ha7ed01"
+  /** Where that unit has the dataset version. */
+  private val datasetDirectory = "/var/lib/texera/mounts/9209/datasets/9221/3"
 
   /** A UDF source's code with a parameter DATA, whose value, as the injector writes it, is `data`. */
   private def udfReading(data: String): OpExecWithCode = {
@@ -225,7 +226,7 @@ class WorkflowExecutionServiceSpec
       store: ExecutionStateStore,
       errorHandler: Throwable => Unit = (_: Throwable) => ()
   ): WorkflowExecutionService =
-    new WorkflowExecutionService(runContext(), null, store, errorHandler, None)
+    new WorkflowExecutionService(runContext(), null, store, errorHandler)
 
   /** A state as the run of the fixture execution announces it, naming that execution. */
   private def stateEvent(state: String): WorkflowStateEvent =
@@ -526,7 +527,6 @@ class WorkflowExecutionServiceSpec
   private final class UnitRun(
       executionPlan: ExecutionPlan,
       environments: Option[PythonEnvironments] = None,
-      mountRoot: Option[Path] = Some(unitMountRoot),
       newEngine: () => UnansweredClient = () => new UnansweredClient
   ) {
     val errors: ListBuffer[Throwable] = ListBuffer.empty
@@ -544,7 +544,6 @@ class WorkflowExecutionServiceSpec
       resultService,
       store,
       errors += _,
-      mountRoot,
       environments.getOrElse(PythonEnvironments.forThisUnit),
       createAmberRuntime = (context, plan, config, _) => {
         engineWorkflow = Some(EngineWorkflow(context, plan))
@@ -572,7 +571,6 @@ class WorkflowExecutionServiceSpec
     val executionPlan =
       readBack(sourcePlan(Some(replaySource), Some(replayLogLocation)))
     val run = new UnitRun(executionPlan)
-    val unitFolder = Paths.get("/var/lib/texera/mounts/42")
     try {
       // Nobody started it yet.
       run.service.startedBy shouldBe None
@@ -635,8 +633,8 @@ class WorkflowExecutionServiceSpec
   /** A plan of `storedSource` alone, a UDF in Default whose code reads the dataset version. */
   private def datasetReadingPlan(): ExecutionPlan = {
     val reading = storedSource.copy(
-      opExecInitInfo = udfReading(datasetLocator),
-      repositoryMounts = Some(RepositoryMounts(Set(datasetLocator))),
+      opExecInitInfo = udfReading(datasetPlace),
+      inputs = storedSource.inputs.withVersions(Seq(datasetVersion)),
       pythonEnvironment = PythonEnvironmentRef.Bound(
         TestOperators.fixtureEnvironment(PythonEnvironmentRef.Default)
       )
@@ -644,32 +642,52 @@ class WorkflowExecutionServiceSpec
     readBack(ExecutionPlan(sourcePlanContext(), PhysicalPlan(Set(reading), Set.empty)))
   }
 
-  it should "run a plan's code with the directory this unit mounts each dataset at" in {
+  it should "run a plan's code with the directory each dataset is at in the folder of the unit its start names" in {
     val executionPlan = datasetReadingPlan()
     val run = new UnitRun(executionPlan)
     try {
-      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe
+      run.service.startPlan(executionPlan, testUid.intValue(), Some(unitFolder)) shouldBe
         None
       run.errors shouldBe empty
-      // The engine and the services around the run hold the one plan, which names the mount.
+      // The engine and the services around the run hold the one plan, whose code names the
+      // directory, and whose operator still says what it reads by its place: a worker is told
+      // both.
       val started = run.engineWorkflow.getOrElse(fail("the engine was not built")).physicalPlan
       started.getOperator(storedSource.id).opExecInitInfo shouldBe udfReading(datasetDirectory)
-      started.getOperator(storedSource.id).repositoryMounts shouldBe
-        Some(RepositoryMounts(Set(datasetLocator)))
+      started.getOperator(storedSource.id).inputs.versions shouldBe Seq(datasetVersion)
       run.service.services.get.workflow.physicalPlan shouldBe started
+      // The folder the workers read the plan's files in is the one the code reads in.
+      run.coordinatorConfig.flatMap(_.inputFolder) shouldBe Some(unitFolder)
     } finally run.close()
   }
 
-  it should "refuse a plan that reads a dataset on a unit that mounts none, through the error handler, before it builds the engine" in {
+  it should "give the code of two runs the folder of the unit each start names" in {
+    // A unit of a single-node deployment runs for every unit a request names: the folder is
+    // the start's, and nothing of the service's.
+    val otherFolder = Paths.get("/var/lib/texera/mounts/9210")
+    Seq(unitFolder, otherFolder).foreach { folder =>
+      val executionPlan = datasetReadingPlan()
+      val run = new UnitRun(executionPlan)
+      try {
+        run.service.startPlan(executionPlan, testUid.intValue(), Some(folder)) shouldBe None
+        run.engineWorkflow.get.physicalPlan
+          .getOperator(storedSource.id)
+          .opExecInitInfo shouldBe udfReading(folder.resolve(datasetPlace).toString)
+      } finally run.close()
+    }
+  }
+
+  it should "refuse a plan whose code reads a dataset on a unit that has no folder of the file space, through the error handler, before it builds the engine" in {
     val executionPlan = datasetReadingPlan()
-    val run = new UnitRun(executionPlan, mountRoot = None)
+    val run = new UnitRun(executionPlan)
     try {
       val failure = run.service
-        .startPlan(executionPlan, testUid.intValue())
+        .startPlan(executionPlan, testUid.intValue(), inputFolder = None)
         .getOrElse(fail("the run started"))
       failure shouldBe an[IllegalStateException]
       failure.getMessage shouldBe s"Operator stored-text reads datasets or models " +
-        s"($datasetLocator), which this computing unit cannot mount."
+        s"($datasetPlace), and this computing unit has no folder of the file space to read " +
+        "them in."
       run.errors shouldBe Seq(failure)
       run.engineWorkflow shouldBe None
       run.service.services shouldBe None
@@ -816,11 +834,34 @@ class WorkflowExecutionServiceSpec
     recorder.changes shouldBe Seq(StateChange("FAILED", Seq(error), None))
   }
 
-  it should "give a change the Dashboard made the directory this unit mounts its dataset at, as it gives the plan" in {
+  it should "give a change the Dashboard made the directory its dataset is at in the unit's folder, as it gives the plan" in {
     val executionPlan = readBack(sourcePlan())
     val changed = storedSource.copy(
-      opExecInitInfo = udfReading(datasetLocator),
-      repositoryMounts = Some(RepositoryMounts(Set(datasetLocator)))
+      opExecInitInfo = udfReading(datasetPlace),
+      inputs = storedSource.inputs.withVersions(Seq(datasetVersion))
+    )
+    val change = PhysicalPlanCodec.updateToJson(
+      PhysicalPlanCodec.encodeUpdate(ExecutionIdentity(testEid.longValue()), changed)
+    )
+    val run = new UnitRun(executionPlan)
+    try {
+      run.service.startPlan(executionPlan, testUid.intValue(), Some(unitFolder)) shouldBe None
+
+      run.service.services.get.reconfiguration
+        .applyUpdate(change, Some(testUid.intValue())) shouldBe
+        Right(storedSource.id.logicalOpId.id)
+      // In the folder the run was started with: the one its workers read in.
+      val queued = run.store.reconfigurationStore.getState.unscheduledReconfigurations
+      queued.map(_.opExecInitInfo) shouldBe List(udfReading(datasetDirectory))
+      queued.map(_.inputs.versions) shouldBe List(Seq(datasetVersion))
+    } finally run.close()
+  }
+
+  it should "refuse a change whose code reads a dataset to a run that was started with no folder of the file space" in {
+    val executionPlan = readBack(sourcePlan())
+    val changed = storedSource.copy(
+      opExecInitInfo = udfReading(datasetPlace),
+      inputs = storedSource.inputs.withVersions(Seq(datasetVersion))
     )
     val change = PhysicalPlanCodec.updateToJson(
       PhysicalPlanCodec.encodeUpdate(ExecutionIdentity(testEid.longValue()), changed)
@@ -831,9 +872,11 @@ class WorkflowExecutionServiceSpec
 
       run.service.services.get.reconfiguration
         .applyUpdate(change, Some(testUid.intValue())) shouldBe
-        Right(storedSource.id.logicalOpId.id)
-      run.store.reconfigurationStore.getState.unscheduledReconfigurations
-        .map(_.opExecInitInfo) shouldBe List(udfReading(datasetDirectory))
+        Left(
+          s"Operator stored-text reads datasets or models ($datasetPlace), and this computing " +
+            "unit has no folder of the file space to read them in."
+        )
+      run.store.reconfigurationStore.getState.unscheduledReconfigurations shouldBe empty
     } finally run.close()
   }
 
@@ -1135,7 +1178,6 @@ class WorkflowExecutionServiceSpec
   }
 
   it should "tell the coordinator where the unit has its folder of the file space, and change nothing else" in {
-    val unitFolder = Paths.get("/var/lib/texera/mounts/42")
     val config = WorkflowExecutionService.coordinatorConfigOf(
       ExecutionPlan(sourcePlanContext(), PhysicalPlan(Set(storedSource), Set.empty)),
       Some(unitFolder)
@@ -1156,43 +1198,66 @@ class WorkflowExecutionServiceSpec
     } finally run.close()
   }
 
-  "WorkflowExecutionService.mountedUnder" should
-    "give each operator's code the directory this unit mounts what it reads at, and leave the rest of the plan as it is" in {
-    val readsNothing = sourceOp("reads-nothing")
-    val readsADataset = sourceOp("reads-a-dataset").copy(
-      opExecInitInfo = udfReading(datasetLocator),
-      repositoryMounts = Some(RepositoryMounts(Set(datasetLocator)))
+  /** `op`, a UDF whose code reads the dataset version, as its plan names it. */
+  private def readingTheDataset(op: PhysicalOp): PhysicalOp =
+    op.copy(
+      opExecInitInfo = udfReading(datasetPlace),
+      inputs = op.inputs.withVersions(Seq(datasetVersion))
     )
+
+  "WorkflowExecutionService.mountedUnder" should
+    "give each operator's code the directory what it reads is at in the unit's folder, and leave the rest of the plan as it is" in {
+    val readsNothing = sourceOp("reads-nothing")
+    val readsADataset = readingTheDataset(sourceOp("reads-a-dataset"))
     val plan = PhysicalPlan(Set(readsNothing, readsADataset), Set.empty)
 
-    WorkflowExecutionService.mountedUnder(plan, Some(unitMountRoot)) shouldBe
+    // The operator goes on saying what it reads by its place, whatever unit runs it.
+    WorkflowExecutionService.mountedUnder(plan, Some(unitFolder)) shouldBe
       PhysicalPlan(
         Set(readsNothing, readsADataset.copy(opExecInitInfo = udfReading(datasetDirectory))),
         Set.empty
       )
   }
 
-  it should "return a plan that mounts nothing as it is, on a unit that mounts nothing" in {
-    val plan = PhysicalPlan(Set(sourceOp("reads-nothing")), Set.empty)
+  it should "return a plan whose code reads no dataset or model as it is, on a unit that has no folder of the file space" in {
+    // A scan's file is no version the code reads: it is opened where its executor is told.
+    val scans = sourceOp("scans").withInputs(
+      OperatorInputs(files = Seq(InputFile("dataset:///9221/3/a.csv", s"$datasetPlace/a.csv")))
+    )
+    val plan = PhysicalPlan(Set(sourceOp("reads-nothing"), scans), Set.empty)
 
     WorkflowExecutionService.mountedUnder(plan, None) shouldBe plan
+    WorkflowExecutionService.mountedUnder(plan, Some(unitFolder)) shouldBe plan
   }
 
-  it should "refuse a plan that reads a dataset on a unit that mounts nothing" in {
-    val plan = PhysicalPlan(
-      Set(
-        sourceOp("reads-a-dataset").copy(
-          opExecInitInfo = udfReading(datasetLocator),
-          repositoryMounts = Some(RepositoryMounts(Set(datasetLocator)))
-        )
-      ),
-      Set.empty
-    )
+  it should "refuse a plan whose code reads a dataset on a unit that has no folder of the file space" in {
+    val plan = PhysicalPlan(Set(readingTheDataset(sourceOp("reads-a-dataset"))), Set.empty)
 
     val failure = the[IllegalStateException] thrownBy
       WorkflowExecutionService.mountedUnder(plan, None)
 
     failure.getMessage shouldBe s"Operator reads-a-dataset reads datasets or models " +
-      s"($datasetLocator), which this computing unit cannot mount."
+      s"($datasetPlace), and this computing unit has no folder of the file space to read them in."
+  }
+
+  it should "refuse a plan that gives as a version's place what is none, so that no code is given a directory outside the unit's folder" in {
+    Seq("../../etc", "datasets/9221/3/../../..", "mounts/9210/datasets/9221/3", "/etc").foreach {
+      place =>
+        withClue(s"$place: ") {
+          val op = sourceOp("reads-a-dataset").copy(
+            opExecInitInfo = udfReading(place),
+            inputs = OperatorInputs(versions = Seq(datasetVersion.copy(place = place)))
+          )
+
+          val failure = the[IllegalArgumentException] thrownBy
+            WorkflowExecutionService.mountedUnder(
+              PhysicalPlan(Set(op), Set.empty),
+              Some(unitFolder)
+            )
+
+          failure.getMessage shouldBe s"Operator reads-a-dataset reads '$place', which is " +
+            "not the place of a version of a dataset or of a model in the file space."
+        }
+    }
   }
 }

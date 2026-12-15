@@ -94,7 +94,7 @@ class InputBinderSpec extends AnyFlatSpec {
           settings,
           locator,
           lister,
-          repositories = Some(versionPath => fail(s"asked to pin $versionPath")),
+          repositories = versionPath => fail(s"asked to pin $versionPath"),
           environments = name => fail(s"asked to resolve the environment $name")
         )
       case None => CompileFor.Editing(files, settings)

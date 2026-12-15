@@ -84,7 +84,7 @@ class ExecutionRuntimeServiceSpec
         stateStore = null,
         workflow = null,
         startedBy = 1,
-        mountRoot = None
+        inputFolder = None
       ) {
     var resumeCallCount = 0
 

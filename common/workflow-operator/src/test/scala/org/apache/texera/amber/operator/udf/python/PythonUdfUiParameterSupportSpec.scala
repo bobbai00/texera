@@ -23,6 +23,7 @@ import org.apache.texera.amber.operator.udf.{UdfRepositoryDirectories, UiUDFPara
 
 import org.apache.commons.vfs2.FileNotFoundException
 import org.apache.texera.amber.core.executor.{
+  InputVersion,
   JavaRuntimeCompilation,
   OpExecInitInfo,
   OpExecWithCode
@@ -31,7 +32,7 @@ import org.apache.texera.amber.operator.TestOperators
 import org.apache.texera.amber.operator.udf.java.JavaUDFOpDesc
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
-import org.apache.texera.amber.core.workflow.{BoundResources, PhysicalOp, RepositoryMounts}
+import org.apache.texera.amber.core.workflow.{BoundResources, PhysicalOp}
 import org.apache.texera.amber.operator.udf.r.{
   RUDFOpDesc,
   RUDFSourceOpDesc,
@@ -58,9 +59,11 @@ class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
       |        yield tuple_
       |""".stripMargin
 
-  // The two versions the fixtures' resolver pins: to `dataset-1:d4t4` and to `model-1:m0d3l`.
+  // The two versions the fixtures' resolver pins: to `datasets/1/1` and to `models/2/2`.
   private val datasetPath = "/dataset/owner@x.com/sales/v1"
   private val modelPath = "/model/owner@x.com/iris/v2"
+  private val bothVersions =
+    Seq(InputVersion(datasetPath, "datasets/1/1"), InputVersion(modelPath, "models/2/2"))
 
   private def parameter(
       name: String,
@@ -81,8 +84,8 @@ class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
   private def modelParameter(value: String = modelPath): UiUDFParameter =
     parameter("MODEL", AttributeType.STRING, "model", value)
 
-  // A directory a computing unit has datasets and models under.
-  private val unitMountRoot = Paths.get("/mnt/texera-mounts")
+  // Where a computing unit has its folder of the file space mounted.
+  private val unitFolder = Paths.get("/var/lib/texera/mounts/42")
 
   /** Binds `op` as a plan made to run does, with the fixtures' resolver. */
   private def bind(op: PhysicalOp): BoundResources =
@@ -90,23 +93,23 @@ class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
       .getOrElse(fail("an operator that names a dataset or model must hold a binding"))
       .bind(TestOperators.fixtureRepositoryResolver)
 
-  /** What a worker of a unit that mounts under `root` is handed for `op`, bound as `bound`. */
+  /** What a worker of a unit that has its folder at `folder` is handed for `op`, bound as `bound`. */
   private def handedToWorkers(
       op: PhysicalOp,
       bound: BoundResources,
-      root: Path = unitMountRoot
+      folder: Path = unitFolder
   ): OpExecInitInfo =
     UdfRepositoryDirectories
-      .mountedUnder(Some(root))(
+      .mountedUnder(Some(folder))(
         op.copy(
           opExecInitInfo = bound.opExecInitInfo,
-          repositoryMounts = Some(RepositoryMounts(bound.mountLocators))
+          inputs = op.inputs.withVersions(bound.versions)
         )
       )
       .opExecInitInfo
 
-  private def pinned(name: String, inputType: String, locator: String): UiUDFParameter =
-    parameter(name, AttributeType.STRING, inputType, locator)
+  private def pinned(name: String, inputType: String, place: String): UiUDFParameter =
+    parameter(name, AttributeType.STRING, inputType, place)
 
   private def mounted(name: String, inputType: String, directory: String): UiUDFParameter =
     parameter(name, AttributeType.STRING, inputType, Paths.get(directory).toString)
@@ -121,20 +124,20 @@ class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
   private def compile(udf: PythonUDFOpDescV2): PhysicalOp =
     udf.getPhysicalOp(WorkflowIdentity(1L), ExecutionIdentity(1L))
 
-  "A Python UDF's binding" should "hand workers the mount directory of every resource it names" in {
+  "A Python UDF's binding" should "hand workers the directory of every resource it names" in {
     val count = parameter("count", AttributeType.INTEGER, "", "7")
     val op = compile(udfWith(data(), modelParameter(), count))
 
     val pinnedOp = bind(op)
 
-    pinnedOp.mountLocators shouldBe Set("dataset-1:d4t4", "model-1:m0d3l")
-    // The plan names each repository commit, wherever a unit mounts it.
+    pinnedOp.versions shouldBe bothVersions
+    // The plan names each version's place in the file space, whichever unit runs it.
     pinnedOp.opExecInitInfo shouldBe OpExecWithCode(
       PythonUdfUiParameterInjector.inject(
         code,
         List(
-          pinned("DATA", "dataset", "dataset-1:d4t4"),
-          pinned("MODEL", "model", "model-1:m0d3l"),
+          pinned("DATA", "dataset", "datasets/1/1"),
+          pinned("MODEL", "model", "models/2/2"),
           count
         )
       ),
@@ -144,8 +147,8 @@ class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
       PythonUdfUiParameterInjector.inject(
         code,
         List(
-          mounted("DATA", "dataset", "/mnt/texera-mounts/dataset-1/d4t4"),
-          mounted("MODEL", "model", "/mnt/texera-mounts/model-1/m0d3l"),
+          mounted("DATA", "dataset", "/var/lib/texera/mounts/42/datasets/1/1"),
+          mounted("MODEL", "model", "/var/lib/texera/mounts/42/models/2/2"),
           count
         )
       ),
@@ -158,13 +161,35 @@ class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
     )
   }
 
-  it should "hand workers each mount directory under the root of the unit that runs them" in {
+  it should "hand workers each directory under the folder of the unit that runs them" in {
     val op = compile(udfWith(data()))
 
     handedToWorkers(op, bind(op), Paths.get("/unit/root")) shouldBe OpExecWithCode(
       PythonUdfUiParameterInjector.inject(
         code,
-        List(mounted("DATA", "dataset", "/unit/root/dataset-1/d4t4"))
+        List(mounted("DATA", "dataset", "/unit/root/datasets/1/1"))
+      ),
+      "python"
+    )
+  }
+
+  it should "name a version once, in the order of the names, when several parameters name it" in {
+    val again = parameter("AGAIN", AttributeType.STRING, "dataset", datasetPath)
+    // The model first: a plan holds the versions in the order of their names, not of the
+    // parameters.
+    val op = compile(udfWith(modelParameter(), data(), again))
+
+    val pinnedOp = bind(op)
+
+    pinnedOp.versions shouldBe bothVersions
+    handedToWorkers(op, pinnedOp) shouldBe OpExecWithCode(
+      PythonUdfUiParameterInjector.inject(
+        code,
+        List(
+          mounted("MODEL", "model", "/var/lib/texera/mounts/42/models/2/2"),
+          mounted("DATA", "dataset", "/var/lib/texera/mounts/42/datasets/1/1"),
+          mounted("AGAIN", "dataset", "/var/lib/texera/mounts/42/datasets/1/1")
+        )
       ),
       "python"
     )
@@ -211,13 +236,13 @@ class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
       descriptor.uiParameters =
         Nil // A later edit must not change the compiled binding's parameters.
       val pinnedOp = bind(op)
-      pinnedOp.mountLocators shouldBe Set("dataset-1:d4t4", "model-1:m0d3l")
+      pinnedOp.versions shouldBe bothVersions
       handedToWorkers(op, pinnedOp) shouldBe OpExecWithCode(
         RUdfUiParameterInjector.inject(
           rCode,
           List(
-            mounted("DATA", "dataset", "/mnt/texera-mounts/dataset-1/d4t4"),
-            mounted("MODEL", "model", "/mnt/texera-mounts/model-1/m0d3l")
+            mounted("DATA", "dataset", "/var/lib/texera/mounts/42/datasets/1/1"),
+            mounted("MODEL", "model", "/var/lib/texera/mounts/42/models/2/2")
           )
         ),
         if (tuple) "r-tuple" else "r-table"
@@ -226,7 +251,7 @@ class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
     }
   }
 
-  "A Java UDF's binding" should "initialize fields with the selected resource mount directories" in {
+  "A Java UDF's binding" should "initialize fields with the directories of the selected resources" in {
     for (workers <- Seq(1, 2)) {
       val descriptor = new JavaUDFOpDesc
       descriptor.code = """import org.apache.texera.amber.operator.udf.java.UiParameter;
@@ -240,16 +265,16 @@ class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
       val op = descriptor.getPhysicalOp(WorkflowIdentity(1), ExecutionIdentity(1))
       descriptor.uiParameters = Nil
       val pinnedOp = bind(op)
-      pinnedOp.mountLocators shouldBe Set("dataset-1:d4t4", "model-1:m0d3l")
+      pinnedOp.versions shouldBe bothVersions
       val OpExecWithCode(code, language) = handedToWorkers(op, pinnedOp): @unchecked
       language shouldBe "java"
       val cls = JavaRuntimeCompilation.compileCode(code)
       val instance = cls.getDeclaredConstructor().newInstance()
       cls.getField("data").get(instance) shouldBe Paths
-        .get("/mnt/texera-mounts/dataset-1/d4t4")
+        .get("/var/lib/texera/mounts/42/datasets/1/1")
         .toString
       cls.getField("model").get(instance) shouldBe Paths
-        .get("/mnt/texera-mounts/model-1/m0d3l")
+        .get("/var/lib/texera/mounts/42/models/2/2")
         .toString
     }
   }

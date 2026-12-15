@@ -254,7 +254,6 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
         _,
         _,
         _,
-        Some(TestUtils.fixtureUnitMountRoot),
         createAmberRuntime = (context, plan, coordinatorConfig, onError) =>
           new AmberClient(
             system,

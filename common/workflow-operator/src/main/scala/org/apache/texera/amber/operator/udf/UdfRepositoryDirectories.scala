@@ -20,24 +20,24 @@
 package org.apache.texera.amber.operator.udf
 
 import org.apache.texera.amber.core.executor.OpExecWithCode
-import org.apache.texera.amber.core.workflow.{PhysicalOp, RepositoryMounts}
+import org.apache.texera.amber.core.workflow.PhysicalOp
 import org.apache.texera.amber.operator.udf.java.JavaUdfUiParameterInjector
 import org.apache.texera.amber.operator.udf.python.PythonUdfUiParameterInjector
 import org.apache.texera.amber.operator.udf.r.RUdfUiParameterInjector
+import org.apache.texera.filespace.VersionPlace
 
 import _root_.java.nio.file.Path
 
 /**
-  * Gives the code of a UDF the directories its datasets and models are mounted at.
+  * Gives the code of a UDF the directories of the datasets and models it reads.
   *
-  * A plan is made for no computing unit in particular, and each unit mounts repositories under a
-  * directory of its own. So a plan's code holds, as the value of a parameter that names a
-  * dataset or model, the locator of the repository it was pinned to ([[UdfUiParameterSupport]]),
-  * and the unit that runs the plan puts the directory it mounts that repository at in the
-  * locator's place, before a worker is handed the code.
-  *
-  * No computing unit mounts one: a compile for a run names none, and a unit refuses a plan that
-  * does (design/file-space.md).
+  * A plan is made for no computing unit in particular, and each unit has its own folder of the
+  * file space, which every one of its machines mounts read-only at one path
+  * (design/file-space.md). So a plan's code holds, as the value of a parameter that names a
+  * dataset or model, the place in the space of the version it was pinned to
+  * ([[UdfUiParameterSupport]]), and the unit that runs the plan puts its folder in front of the
+  * place, before a worker is handed the code. The unit was given the version, whole, before it
+  * was handed the plan: the directory holds the version's files and nothing else.
   */
 object UdfRepositoryDirectories {
 
@@ -50,40 +50,50 @@ object UdfRepositoryDirectories {
   )
 
   /**
-    * `op` with the directory each repository it reads is mounted at, under `root`, in the place
-    * of the repository's locator in its code. An operator that reads none is returned as it is.
+    * `op` with the directory of each version it reads, under `folder`, in the place of the
+    * version's place in its code. An operator that reads none is returned as it is.
     *
-    * @param root the directory the unit mounts repositories under; None on a unit that mounts none
-    * @throws IllegalStateException    if `op` reads a repository and the unit mounts none
-    * @throws IllegalArgumentException if `op` is not a UDF whose code holds the locator of each
-    *                                  repository it reads
+    * @param folder where the unit has its folder of the file space mounted; None on a unit that
+    *               has none
+    * @throws IllegalStateException    if `op` reads a version and the unit has no folder
+    * @throws IllegalArgumentException if `op` is not a UDF whose code holds the place of each
+    *                                  version it reads, or what it reads is at no place of a
+    *                                  version: the code is given no directory outside `folder`
     */
-  def mountedUnder(root: Option[Path])(op: PhysicalOp): PhysicalOp =
-    op.repositoryMounts.fold(op) { mounts =>
+  def mountedUnder(folder: Option[Path])(op: PhysicalOp): PhysicalOp =
+    if (op.inputs.versions.isEmpty) op
+    else {
       val name = op.id.logicalOpId.id
-      val locators = mounts.locators.toSeq.sorted
-      val unitRoot = root.getOrElse(
+      val places = op.inputs.versions.map(_.place).distinct.sorted
+      val unitFolder = folder.getOrElse(
         throw new IllegalStateException(
-          s"Operator $name reads datasets or models (${locators.mkString(", ")}), which this " +
-            "computing unit cannot mount."
+          s"Operator $name reads datasets or models (${places.mkString(", ")}), and this " +
+            "computing unit has no folder of the file space to read them in."
         )
       )
       op.opExecInitInfo match {
         case OpExecWithCode(code, language) if writtenIn.contains(language) =>
           val written = writtenIn(language)
-          val mounted = locators.foldLeft(code) { (mounting, locator) =>
-            if (!mounting.contains(written(locator))) {
+          val mounted = places.foldLeft(code) { (mounting, place) =>
+            val version = VersionPlace
+              .parse(place)
+              .getOrElse(
+                throw new IllegalArgumentException(
+                  s"Operator $name reads '$place', which is not the place of a version of a " +
+                    "dataset or of a model in the file space."
+                )
+              )
+            if (!mounting.contains(written(place))) {
               throw new IllegalArgumentException(
-                s"The code of operator $name does not name $locator, which its plan says it reads."
+                s"The code of operator $name does not name $place, which its plan says it reads."
               )
             }
-            val directory = RepositoryMounts.directory(unitRoot, locator).toString
-            mounting.replace(written(locator), written(directory))
+            mounting.replace(written(place), written(version.in(unitFolder).toString))
           }
           op.copy(opExecInitInfo = OpExecWithCode(mounted, language))
         case _ =>
           throw new IllegalArgumentException(
-            s"Operator $name reads datasets or models (${locators.mkString(", ")}), but it is no " +
+            s"Operator $name reads datasets or models (${places.mkString(", ")}), but it is no " +
               "UDF whose code names them."
           )
       }

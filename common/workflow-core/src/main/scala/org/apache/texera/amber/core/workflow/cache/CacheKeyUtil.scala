@@ -53,8 +53,9 @@ case class StorageCacheKey(json: String, hash: String)
   *   - all operators in the sub-DAG (sorted),
   *   - their exec init info (proto string),
   *   - what they read from outside the execution: their files, each by its name and its place
-  *     in the file space, what a File Lister lists, the datasets and models their code mounts, each
-  *     pinned to a commit, and the packages of the Python environment they execute in,
+  *     in the file space, what a File Lister lists, the versions of datasets and of models
+  *     their code reads as folders, each by its name and its place, and the packages of the
+  *     Python environment they execute in,
   *   - their output schemas (string form when available),
   *   - all edges between those operators (sorted).
   *
@@ -166,11 +167,6 @@ object CacheKeyUtil {
     if (op.inputs != OperatorInputs.defaultInstance) {
       node.set[JsonNode]("inputs", serializeInputs(op.inputs))
     }
-    op.repositoryMounts.foreach { mounts =>
-      val locators = objectMapper.createArrayNode()
-      mounts.locators.toSeq.sorted.foreach(locators.add)
-      node.set[JsonNode]("repositoryMounts", locators)
-    }
     op.pythonEnvironment match {
       // The build a worker runs names all it is made from: the version, every build under it,
       // and the release's own packages, so a result is reused only where the same Python ran.
@@ -234,6 +230,17 @@ object CacheKeyUtil {
       node.set[JsonNode]("listing", listed)
     }
     inputs.csvParserMaxColumns.foreach(limit => node.put("csvParserMaxColumns", limit))
+    // Only where the code reads one: an operator that reads none is hashed as it was.
+    if (inputs.versions.nonEmpty) {
+      val versions = objectMapper.createArrayNode()
+      inputs.versions.sortBy(_.name).foreach { version =>
+        val versionNode = objectMapper.createObjectNode()
+        versionNode.put("name", version.name)
+        versionNode.put("place", version.place)
+        versions.add(versionNode)
+      }
+      node.set[JsonNode]("versions", versions)
+    }
     node
   }
 

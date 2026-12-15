@@ -258,7 +258,7 @@ class ClusterListenerSpec
     WorkflowService
       .getOrCreate(WorkflowIdentity(wid), computingUnitId = 1)
       .executionService
-      .onNext(new WorkflowExecutionService(context, null, store, _ => (), None))
+      .onNext(new WorkflowExecutionService(context, null, store, _ => ()))
     (store, recorder)
   }
 

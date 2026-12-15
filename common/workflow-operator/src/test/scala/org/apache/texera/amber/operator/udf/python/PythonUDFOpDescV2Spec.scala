@@ -94,7 +94,7 @@ class PythonUDFOpDescV2Spec extends AnyFlatSpec with UdfDescriptorSpecSupport {
     d.uiParameters = List(uiParameter("count", "7"))
     val physical = buildPhysicalOp(d)
     physical.resourceBinding shouldBe None
-    physical.repositoryMounts shouldBe None
+    physical.inputs.versions shouldBe empty
   }
 
   it should "leave a resource parameter to the plan made to run, compiling without resolving it" in {

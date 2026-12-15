@@ -39,19 +39,21 @@ import org.apache.texera.common.compiler.model.LogicalPlanPojo
   *
   * The workflow compiling service makes the plan of each execution the Dashboard service
   * creates, with the access of the user who creates it. The plan made here holds no secret: it
-  * says where in the file space each file its operators read is. The Dashboard service has the
-  * file service attach those files to the computing unit that runs the execution, adds what
+  * says where in the file space each file its operators read is, and each version of a dataset
+  * or of a model their code reads as a folder. The Dashboard service has the file service
+  * attach those files and versions to the computing unit that runs the execution, adds what
   * else the run needs and hands the plan to the unit.
   */
 object PlanToRun {
 
   /**
     * What pins the dataset and model versions the code of operators names in its parameters,
-    * for user `uid`: nothing. A computing unit is given the files its scans read, and no folder
-    * of a dataset or of a model (design/file-space.md), so a plan made to run names none, and
-    * neither does a change to a running operator.
+    * for user `uid`: each version that user may read, to its place in the file space
+    * (design/file-space.md). A plan made to run is pinned with it, and so is a change to a
+    * running operator.
     */
-  def repositoriesFor(uid: Integer): Option[RepositoryVersionResolver] = None
+  def repositoriesFor(uid: Integer): RepositoryVersionResolver =
+    RepositoryVersionResolver.forUser(uid)
 
   /**
     * What a plan made to run for user `uid` is bound to: the files and the dataset versions
@@ -77,10 +79,9 @@ object PlanToRun {
     * is neither compiled nor checked. The run's ids stamp every operator. The compile finds the
     * files the operators read and where in the file space each is, lists the dataset versions
     * File Listers name, resolves the Python environments, pins the datasets and models the
-    * operators' code names where `bindings` has what pins them and refuses them where it has
-    * not, names where each output port is stored, and finds the output ports whose
-    * results are stored, which are saved with the settings in place of any the run's settings
-    * name. The run's context is left as it is.
+    * operators' code names, names where each output port is stored, and finds the output ports
+    * whose results are stored, which are saved with the settings in place of any the run's
+    * settings name. The run's context is left as it is.
     *
     * @param bindings what the plan is bound to, for the run's user ([[bindingsFor]])
     * @param target   the operator the run executes up to; None for the whole workflow

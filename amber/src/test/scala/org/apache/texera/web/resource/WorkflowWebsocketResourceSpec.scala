@@ -391,8 +391,7 @@ class WorkflowWebsocketResourceSpec
       new WorkflowContext(),
       null,
       new ExecutionStateStore(),
-      (_: Throwable) => (),
-      None
+      (_: Throwable) => ()
     )
 
   /** A session state holding `workflow`, with `execution` published into it when given. */
@@ -1155,7 +1154,11 @@ class WorkflowWebsocketResourceSpec
 
   /** The Dashboard's making of a change to a paused operator, for the units `units`. */
   private class FixtureUpdates(units: ComputingUnitClient)
-      extends OperatorUpdates(compiling = new FixtureCompilingService(), units = units)
+      extends OperatorUpdates(
+        compiling = new FixtureCompilingService(),
+        units = units,
+        files = new RecordingFileService()
+      )
 
   private def userOf(uid: Int): User = {
     val user = new User
@@ -1262,7 +1265,6 @@ class WorkflowWebsocketResourceSpec
           _,
           _,
           _,
-          Some(TestUtils.fixtureUnitMountRoot),
           createAmberRuntime = (context, plan, _, _) => {
             engines += EngineWorkflow(context, plan)
             new TestAmberClient

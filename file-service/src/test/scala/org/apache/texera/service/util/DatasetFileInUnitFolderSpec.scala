@@ -20,12 +20,18 @@
 package org.apache.texera.service.util
 
 import jakarta.ws.rs.ForbiddenException
-import org.apache.texera.amber.core.executor.{ExecutorInputs, InputFile, OperatorInputs}
+import org.apache.texera.amber.core.executor.{
+  ExecutorInputs,
+  InputFile,
+  InputVersion,
+  OperatorInputs
+}
 import org.apache.texera.amber.core.storage.{
   FileResolver,
   FileSpaceDatasetVersionLister,
   FileSpaceInputFileLocator,
   ListedFile,
+  RepositoryVersionResolver,
   ResourceType,
   VersionedFile
 }
@@ -34,7 +40,7 @@ import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
-import org.apache.texera.filespace.UnitFolders
+import org.apache.texera.filespace.{UnitFolders, VersionPlace}
 import org.apache.texera.service.MockFileSpace
 import org.apache.texera.service.resource.ComputingUnitAttachmentResource
 import org.apache.texera.service.resource.ComputingUnitAttachmentResource.AttachRequest
@@ -46,15 +52,18 @@ import java.io.FileNotFoundException
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import java.time.Duration
+import scala.jdk.CollectionConverters._
 
 /**
   * A dataset's files, located, given to a computing unit and read as a run reads them, in a
   * file space in a temporary folder (design/file-space.md): the compiling service's half
   * ([[FileResolver]]: the file a name is of, for a user; [[FileSpaceInputFileLocator]]: the
   * file's place in the space; [[FileSpaceDatasetVersionLister]]: the files of a version, each
-  * with its place), the file service's half ([[ComputingUnitAttachmentResource]]: the files
-  * at the places a request names, given to a unit) and the computing unit's half
-  * ([[ExecutorInputs]]: a file's bytes, in the unit's own folder alone).
+  * with its place; [[RepositoryVersionResolver]]: the version a parameter of a UDF's code
+  * names, with its place), the file service's half ([[ComputingUnitAttachmentResource]]: the
+  * files at the places a request names, and all of the versions it names, given to a unit) and
+  * the computing unit's half ([[ExecutorInputs]]: a file's bytes, in the unit's own folder
+  * alone; a version's folder there, as code is given it).
   */
 class DatasetFileInUnitFolderSpec
     extends AnyFlatSpec
@@ -73,6 +82,8 @@ class DatasetFileInUnitFolderSpec
 
   private val owner = user("unit_folder_owner")
   private val reader = user("unit_folder_reader")
+  // The dataset is never shared with this one.
+  private val stranger = user("unit_folder_stranger")
 
   private val fileRelativePath = "2026/people & places.csv"
   private val content = "id,name\n1,Ada\n2,Grace\n" * 4099
@@ -80,11 +91,13 @@ class DatasetFileInUnitFolderSpec
   private val notes = "kept beside the people"
 
   private var did: Int = _
-  // Three units of the owner's, and one of the reader's.
+  // Four units of the owner's, one of the reader's and one of the stranger's.
   private var cuid: Int = _
   private var notGivenCuid: Int = _
   private var listedCuid: Int = _
+  private var wholeCuid: Int = _
   private var readerCuid: Int = _
+  private var strangerCuid: Int = _
 
   private lazy val unitFolders = new UnitFolders(fileSpace)
   private lazy val locator = new FileSpaceInputFileLocator(fileSpaceRoot)
@@ -94,7 +107,7 @@ class DatasetFileInUnitFolderSpec
     super.beforeAll()
     initializeDBAndReplaceDSLContext()
     val users = new UserDao(getDSLContext.configuration())
-    Seq(owner, reader).foreach(users.insert)
+    Seq(owner, reader, stranger).foreach(users.insert)
     did = ResourceFixtures.dataset(getDSLContext, owner.getUid, "people")
     Seq(fileRelativePath -> content, notesRelativePath -> notes).foreach {
       case (file, text) => stageFile(datasetFolders, did, file, text.getBytes(UTF_8))
@@ -108,7 +121,9 @@ class DatasetFileInUnitFolderSpec
     cuid = unit(owner, "unit-given-a-file")
     notGivenCuid = unit(owner, "unit-given-nothing")
     listedCuid = unit(owner, "unit-given-a-listing")
+    wholeCuid = unit(owner, "unit-given-a-version")
     readerCuid = unit(reader, "unit-of-the-reader")
+    strangerCuid = unit(stranger, "unit-of-the-stranger")
   }
 
   override protected def afterAll(): Unit =
@@ -126,8 +141,32 @@ class DatasetFileInUnitFolderSpec
 
   /** Gives `unit` the files at `places`, as the Dashboard service asks for a run of `user`'s. */
   private def give(unit: Int, places: Seq[String], user: User = owner): Unit =
-    attachments.attach(unit, AttachRequest(places.toList), new SessionUser(user)).getStatus shouldBe
-      204
+    attachments
+      .attach(unit, AttachRequest(places.toList, null), new SessionUser(user))
+      .getStatus shouldBe 204
+
+  /** Gives `unit` all of the versions at `places`, as it is asked for the code of a run's UDFs. */
+  private def giveWhole(unit: Int, places: Seq[String], user: User = owner): Unit =
+    attachments
+      .attach(unit, AttachRequest(null, places.toList), new SessionUser(user))
+      .getStatus shouldBe 204
+
+  /** The folder code on `unit` is given for the version at `place`, as the unit makes it. */
+  private def folderIn(unit: Int, place: String): Path =
+    VersionPlace.parse(place).get.in(folderOf(unit))
+
+  /** The files under `folder`, each by its path in it. */
+  private def filesIn(folder: Path): Seq[String] = {
+    val walk = Files.walk(folder)
+    try walk
+      .iterator()
+      .asScala
+      .filter(Files.isRegularFile(_))
+      .map(folder.relativize(_).toString)
+      .toSeq
+      .sorted
+    finally walk.close()
+  }
 
   private def folderOf(unit: Int): Path = unitFolders.folderOf(unit)
 
@@ -187,7 +226,7 @@ class DatasetFileInUnitFolderSpec
 
     intercept[org.apache.commons.vfs2.FileNotFoundException](placeOf(name, reader))
     intercept[ForbiddenException](
-      attachments.attach(readerCuid, AttachRequest(List(place)), new SessionUser(reader))
+      attachments.attach(readerCuid, AttachRequest(List(place), null), new SessionUser(reader))
     ).getMessage shouldBe s"Version 1 of dataset $did is not there, or you may not read it."
     intercept[FileNotFoundException](readOn(readerCuid, name, place)).getMessage shouldBe
       notGiven(name, place)
@@ -236,6 +275,56 @@ class DatasetFileInUnitFolderSpec
       Seq(content, notes)
   }
 
+  "A version of the dataset that a parameter of a UDF's code names" should
+    "be pinned to its place, where a unit given it whole has every file of it" in {
+    val pinned = RepositoryVersionResolver.forUser(owner.getUid).resolve(versionPath())
+
+    pinned shouldBe InputVersion(versionPath(), s"datasets/$did/1")
+    giveWhole(wholeCuid, Seq(pinned.place))
+
+    // The folder the unit's code is given holds the version's files, by their paths in it.
+    val folder = folderIn(wholeCuid, pinned.place)
+    folder shouldBe folderOf(wholeCuid).resolve(s"datasets/$did/1")
+    filesIn(folder) shouldBe Seq(fileRelativePath, notesRelativePath).sorted
+    new String(Files.readAllBytes(folder.resolve(fileRelativePath)), UTF_8) shouldBe content
+    new String(Files.readAllBytes(folder.resolve(notesRelativePath)), UTF_8) shouldBe notes
+    // Each is the version's own file, under one more name.
+    Files.isSameFile(
+      folder.resolve(fileRelativePath),
+      fileSpaceRoot.resolve(s"datasets/$did/1/$fileRelativePath")
+    ) shouldBe true
+    // A file of it that a scan names is read there too, as a file the unit was given.
+    readOn(wholeCuid, nameOf(notesRelativePath), placeOf(nameOf(notesRelativePath))) shouldBe notes
+  }
+
+  it should "be no folder of a unit that was not given it" in {
+    Files.exists(folderIn(notGivenCuid, s"datasets/$did/1")) shouldBe false
+  }
+
+  it should "be neither pinned for a user who may not read it nor given to their unit" in {
+    intercept[org.apache.commons.vfs2.FileNotFoundException] {
+      RepositoryVersionResolver.forUser(stranger.getUid).resolve(versionPath())
+    }
+    // A place is no secret: whoever knows it is given nothing for it.
+    intercept[ForbiddenException] {
+      attachments.attach(
+        strangerCuid,
+        AttachRequest(null, List(s"datasets/$did/1")),
+        new SessionUser(stranger)
+      )
+    }.getMessage shouldBe s"Version 1 of dataset $did is not there, or you may not read it."
+    Files.exists(folderIn(strangerCuid, s"datasets/$did/1")) shouldBe false
+    // Nor to a unit of the owner's, by one who may not run on it.
+    intercept[ForbiddenException] {
+      attachments.attach(
+        notGivenCuid,
+        AttachRequest(null, List(s"datasets/$did/1")),
+        new SessionUser(stranger)
+      )
+    }
+    Files.exists(folderIn(notGivenCuid, s"datasets/$did/1")) shouldBe false
+  }
+
   "A later version of the dataset" should
     "be another folder, which changes nothing that a unit was given of an earlier one" in {
     val earlier = nameOf(notesRelativePath)
@@ -263,5 +352,23 @@ class DatasetFileInUnitFolderSpec
       fileSpaceRoot.resolve(s"datasets/$did/1/$fileRelativePath"),
       fileSpaceRoot.resolve(s"datasets/$did/2/$fileRelativePath")
     ) shouldBe true
+  }
+
+  it should "be pinned to a folder of its own, beside the earlier one a unit was given whole" in {
+    val later = RepositoryVersionResolver.forUser(owner.getUid).resolve(versionPath(2))
+
+    later shouldBe InputVersion(versionPath(2), s"datasets/$did/2")
+    // The unit that was given version 1 whole has nothing of version 2 yet.
+    Files.exists(folderIn(wholeCuid, later.place)) shouldBe false
+
+    giveWhole(wholeCuid, Seq(later.place))
+
+    val rewritten = folderIn(wholeCuid, later.place).resolve(notesRelativePath)
+    new String(Files.readAllBytes(rewritten), UTF_8) shouldBe "rewritten"
+    // What code that reads version 1 is given is as it was.
+    new String(
+      Files.readAllBytes(folderIn(wholeCuid, s"datasets/$did/1").resolve(notesRelativePath)),
+      UTF_8
+    ) shouldBe notes
   }
 }

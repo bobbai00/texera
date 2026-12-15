@@ -55,16 +55,17 @@ object CompileFor {
     * [[WorkflowCompilationFailed]], so a plan made to run has none. A file or a dataset version
     * that an operator names and that cannot be found is that operator's error, and so is an
     * environment it cannot run in. Nothing here takes a secret, and the plan holds none: it
-    * says where in the file space each file is, and the files are attached later to the
-    * computing unit that runs it ([[PlanToRun]]).
+    * says where in the file space each file is, and each version of a dataset or of a model
+    * the code of an operator reads; they are attached later to the computing unit that runs it
+    * ([[PlanToRun]]).
     *
     * @param locator      says where in the file space the files `files` resolved are
     * @param lister       lists the dataset versions File Listers name, with each file's place
     *                     in the file space
     * @param repositories pins the dataset and model versions the code of operators names in
-    *                     its parameters. None where a computing unit is given no folder of a
-    *                     dataset or of a model: an operator whose code names one is then
-    *                     refused, as its error ([[ResourceParameterRefused]])
+    *                     its parameters, each to its place in the file space. A version that
+    *                     does not exist, or that the plan's user may not read, is the error of
+    *                     the operator that names it
     * @param environments binds each operator that runs Python to an environment version, and to
     *                     its builds
     */
@@ -73,7 +74,7 @@ object CompileFor {
       settings: CompileSettings,
       locator: InputFileLocator,
       lister: DatasetVersionLister,
-      repositories: Option[RepositoryVersionResolver],
+      repositories: RepositoryVersionResolver,
       environments: PythonEnvironmentResolver
   ) extends CompileFor
 }

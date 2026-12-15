@@ -25,6 +25,7 @@ import org.apache.texera.amber.core.executor.{
   ExecFactory,
   FileListing,
   InputFile,
+  InputVersion,
   OpExecWithClassName,
   OperatorInputs
 }
@@ -44,7 +45,7 @@ import org.apache.texera.amber.core.storage.{
   VFSURIFactory
 }
 import org.apache.texera.amber.core.storage.model.VirtualDocument
-import org.apache.texera.amber.core.tuple.{AttributeType, Schema, Tuple}
+import org.apache.texera.amber.core.tuple.{Attribute, AttributeType, Schema, Tuple}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
   OperatorIdentity,
@@ -74,6 +75,7 @@ import org.apache.texera.amber.operator.source.dataset.FileListerSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.file.{FileScanOpDesc, FileScanSourceOpDesc}
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
+import org.apache.texera.amber.operator.udf.UiUDFParameter
 import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
@@ -750,11 +752,20 @@ class ExecutionResourceSpec
       files = files
     )
 
-  /** What the file service is asked, to give unit `cuid` the files at `places` for user `uid`. */
-  private def askedToGive(cuid: Int, places: Seq[String], uid: Int = creatorUid): Attached =
+  /**
+    * What the file service is asked, to give unit `cuid` the files at `places`, and every file
+    * of the versions at `versions`, for user `uid`.
+    */
+  private def askedToGive(
+      cuid: Int,
+      places: Seq[String],
+      uid: Int = creatorUid,
+      versions: Seq[String] = Nil
+  ): Attached =
     Attached(
       cuid,
       places,
+      versions,
       FixtureCompilingService.authorizationOf(uid),
       ExecutionCreator.AttachDeadline
     )
@@ -1684,7 +1695,211 @@ class ExecutionResourceSpec
     )
 
     planOf(execution).plan.inputPlaces shouldBe empty
+    planOf(execution).plan.inputVersions shouldBe empty
     files.attaches shouldBe empty
+  }
+
+  // --- the unit is given the datasets and models the plan's code reads ---
+
+  /** A parameter `name` of a UDF that names a version of a dataset or of a model (`inputType`). */
+  private def versionParameter(
+      name: String,
+      value: String,
+      inputType: String = "dataset"
+  ): UiUDFParameter = {
+    val parameter = new UiUDFParameter
+    parameter.attribute = new Attribute(name, AttributeType.STRING)
+    parameter.inputType = inputType
+    parameter.value = value
+    parameter
+  }
+
+  /** `source`, then a Python UDF, `udf`, with `parameters`. */
+  private def udfPlanOn(source: LogicalOp, parameters: UiUDFParameter*): LogicalPlanPojo = {
+    val udf = named(TestOperators.pythonOpDesc(), "udf")
+    udf.uiParameters = parameters.toList
+    LogicalPlanPojo(
+      List(source, udf),
+      List(link(source.operatorIdentifier.id, "udf")),
+      List.empty,
+      List.empty
+    )
+  }
+
+  /** A text source, then a Python UDF, `udf`, with `parameters`. */
+  private def udfPlanReading(parameters: UiUDFParameter*): LogicalPlanPojo = {
+    val text = named(new TextInputSourceOpDesc(), "text")
+    text.textInput = "one\ntwo"
+    udfPlanOn(text, parameters: _*)
+  }
+
+  // The fixture versions a UDF's parameter may name, and where the fixtures say they are.
+  private val salesVersionPath = "/dataset/owner@x.com/sales/v1"
+  private val irisVersionPath = "/model/owner@x.com/iris/v2"
+  private val salesPlace = TestOperators.fixtureRepositoryVersions(salesVersionPath)
+  private val irisPlace = TestOperators.fixtureRepositoryVersions(irisVersionPath)
+
+  it should "name each version the code of an operator reads by its place, in what the operator reads, and have the unit given it whole" in {
+    val files = new RecordingFileService()
+
+    val execution = created(
+      post(
+        request(plan =
+          udfPlanReading(
+            versionParameter("WEIGHTS", irisVersionPath, inputType = "model"),
+            versionParameter("DATA", salesVersionPath),
+            // The same version again, under another parameter.
+            versionParameter("AGAIN", salesVersionPath)
+          )
+        ),
+        creator = new FixtureCreator(files = files)
+      )
+    )
+    val plan = planOf(execution)
+
+    // Each version once, by the path a parameter names it by, in the order of the paths.
+    inputsOf(plan, "udf") shouldBe OperatorInputs(versions =
+      Seq(InputVersion(salesVersionPath, salesPlace), InputVersion(irisVersionPath, irisPlace))
+    )
+    inputsOf(plan, "text") shouldBe OperatorInputs()
+    plan.plan.inputVersions shouldBe Seq(salesPlace, irisPlace)
+    plan.plan.inputPlaces shouldBe empty
+    // The creator's unit was given both, whole, in one request, with the creator's own
+    // token, and no file beside them: no scan of the plan reads one.
+    files.attaches shouldBe Seq(
+      askedToGive(unitCuid, Nil, versions = Seq(salesPlace, irisPlace))
+    )
+  }
+
+  it should "have the unit given the files a plan's scans read and the versions its code reads in one request" in {
+    val files = new RecordingFileService()
+
+    val execution = created(
+      post(
+        request(plan =
+          udfPlanOn(
+            named(TestOperators.smallCsvScanOpDesc(), "scan"),
+            versionParameter("DATA", salesVersionPath)
+          )
+        ),
+        creator = new FixtureCreator(files = files)
+      )
+    )
+    val plan = planOf(execution).plan
+
+    plan.inputPlaces should have size 1
+    plan.inputVersions shouldBe Seq(salesPlace)
+    // A scan's file is given alone, and a version the code reads with every file it has.
+    files.attaches shouldBe Seq(
+      askedToGive(unitCuid, plan.inputPlaces, versions = Seq(salesPlace))
+    )
+  }
+
+  it should "have the unit given a plan's versions before the unit is handed the plan, which names them" in {
+    val units = new RecordingComputingUnits()
+    @volatile var handedByThen = -1
+    val files = new RecordingFileService({ handedByThen = units.starts.size })
+
+    val answer = post(
+      request(plan = udfPlanReading(versionParameter("DATA", salesVersionPath))),
+      creator = new FixtureCreator(files = files, units = units)
+    )
+
+    answer.getStatus shouldBe 201
+    val eid = answer.getEntity.asInstanceOf[CreateExecutionResponse].eid
+    handedByThen shouldBe 0
+    val handed = units.planOf(eid).getOrElse(fail("no plan was handed over"))
+    files.attaches.map(_.versions) shouldBe
+      Seq(PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(handed)).plan.inputVersions)
+    // The code is handed over naming the version's place: the unit puts its folder in front.
+    handed should include(salesPlace)
+  }
+
+  /**
+    * A creator bound to the fixtures, but for the datasets and models a UDF names, which are
+    * pinned as the deployment pins them for its user: to the versions the user may read.
+    */
+  private def creatorPinningAsDeployed(files: FileServiceClient): FixtureCreator =
+    new FixtureCreator(
+      bindings = forUser => TestUtils.fixtureBindings.copy(repositories = forUser.repositories),
+      files = files
+    )
+
+  it should "pin a version the creator may read to its place in the file space, and refuse one they may not as the UDF's error, with no unit given it" in {
+    val files = new RecordingFileService()
+    val plan = udfPlanReading(versionParameter("DATA", notesVersionPath))
+    val notesVersionPlace = s"datasets/$notesDid/1"
+
+    // The creator's own, private dataset.
+    val own = planOf(
+      created(post(request(plan = plan), creator = creatorPinningAsDeployed(files)))
+    )
+
+    inputsOf(own, "udf").versions shouldBe Seq(InputVersion(notesVersionPath, notesVersionPlace))
+    files.attaches shouldBe Seq(askedToGive(unitCuid, Nil, versions = Seq(notesVersionPlace)))
+
+    // The reader may read the workflow and run it on a unit of their own, but not the dataset.
+    def createdByReader(): Response =
+      post(
+        request(plan = plan, cuid = readerCuid),
+        uid = readerUid,
+        creator = creatorPinningAsDeployed(files)
+      )
+    val failure = compileFailure(createdByReader())
+
+    failure.operatorErrors.keySet shouldBe Set("udf")
+    failure.operatorErrors("udf").`type` shouldBe COMPILATION_ERROR
+    failure.operatorErrors("udf").message should include(notesVersionPath)
+    // Nothing of the dataset is given away: neither its id nor its version's number.
+    failure.operatorErrors("udf").message should not include notesVersionPlace
+    files.attaches should have size 1
+    row(failure.eid).getOutcome shouldBe 4
+
+    // Once the dataset is shared with the reader, the same request makes a plan that names the
+    // version, and the reader's unit is given it, with the reader's own token.
+    ResourceFixtures.share(
+      getDSLContext,
+      Integer.valueOf(notesDid),
+      Integer.valueOf(readerUid),
+      PrivilegeEnum.READ
+    )
+    try {
+      inputsOf(planOf(created(createdByReader())), "udf").versions shouldBe
+        Seq(InputVersion(notesVersionPath, notesVersionPlace))
+      files.attaches.drop(1) shouldBe
+        Seq(askedToGive(readerCuid, Nil, uid = readerUid, versions = Seq(notesVersionPlace)))
+    } finally {
+      getDSLContext
+        .deleteFrom(RESOURCE_ACCESS)
+        .where(RESOURCE_ACCESS.RID.eq(Integer.valueOf(notesDid)))
+        .execute()
+    }
+  }
+
+  it should "answer as the file service refuses, and record the execution FAILED, when its unit is not given a version the plan's code reads" in {
+    val units = new RecordingComputingUnits()
+    val why = "Version 1 of dataset 1 is not there, or you may not read it."
+    val files = new RecordingFileService(throw new AttachRefused(403, why))
+    val before = executionCount
+    val since = System.currentTimeMillis()
+
+    val failure = intercept[WebApplicationException] {
+      post(
+        request(plan = udfPlanReading(versionParameter("DATA", salesVersionPath))),
+        creator = new FixtureCreator(files = files, units = units)
+      )
+    }
+
+    failure.getResponse.getStatus shouldBe 403
+    executionCount shouldBe before + 1
+    val eid = newestEid.toLong
+    failure.getMessage shouldBe
+      s"Execution $eid could not be created: its computing unit was not given the files it " +
+        s"reads. $why"
+    closedAtCreate(eid, s"its computing unit was not given its files: $why", since)
+    // Asked once, for the version, and no unit has the plan.
+    files.attaches shouldBe Seq(askedToGive(unitCuid, Nil, versions = Seq(salesPlace)))
+    units.starts shouldBe empty
   }
 
   /**

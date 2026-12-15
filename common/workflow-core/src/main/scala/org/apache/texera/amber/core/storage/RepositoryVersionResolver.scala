@@ -19,20 +19,28 @@
 
 package org.apache.texera.amber.core.storage
 
+import org.apache.texera.amber.core.executor.InputVersion
+
+object RepositoryVersionResolver {
+
+  /** The resolver of the versions user `uid` may read, by the catalog's rows. */
+  def forUser(uid: Integer): RepositoryVersionResolver =
+    versionPath => FileResolver.resolveInputVersion(versionPath, uid)
+}
+
 /**
-  * Pins a dataset or model version, named by its version path, to the repository commit a
-  * computing unit has it at ([[org.apache.texera.amber.core.workflow.RepositoryMounts]]).
-  *
-  * No deployment has one: a computing unit is given the files its scans read and no folder of
-  * a dataset or of a model, so a compile for a run is made with none (design/file-space.md).
+  * Pins a dataset or model version that the code of an operator names, by its version path, to
+  * where the version is in the file space (design/file-space.md). The computing unit that runs
+  * the plan is given the whole version, and the code reads it as a folder.
   */
 trait RepositoryVersionResolver {
 
   /**
     * @param versionPath /<dataset|model>/ownerEmail/resourceName/versionName
-    * @return the repository name and the commit hash of that version
+    * @return the version, under that path with its kind in front, and with its place in the
+    *         file space: `datasets/7/3`
     * @throws org.apache.commons.vfs2.FileNotFoundException if the path names no version this
     *                                                       resolver's user may read
     */
-  def resolve(versionPath: String): (String, String)
+  def resolve(versionPath: String): InputVersion
 }

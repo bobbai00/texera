@@ -195,10 +195,7 @@ class WorkflowService(
     val computingUnitId: Int,
     cleanUpTimeout: Int,
     started: java.util.Set[java.lang.Long] = WorkflowService.startedExecutions,
-    // No computing unit mounts a dataset or a model for the code of an operator: a unit is given
-    // the files its scans read, in its folder of the file space (design/file-space.md). So a
-    // run is built with no directory of them, and a plan that names one is refused when it starts.
-    newRun: WorkflowService.NewRun = new WorkflowExecutionService(_, _, _, _, mountRoot = None),
+    newRun: WorkflowService.NewRun = new WorkflowExecutionService(_, _, _, _),
     startRecord: WorkflowContext => ExecutionRecorder = ExecutionRecorder.start
 ) extends SubscriptionManager
     with LazyLogging {

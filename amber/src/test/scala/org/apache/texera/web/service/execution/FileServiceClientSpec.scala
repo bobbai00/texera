@@ -105,6 +105,12 @@ class FileServiceClientSpec extends AnyFlatSpec with Matchers {
 
   private val token = "Bearer the-users-own-token"
   private val places = Seq("datasets/7/3/raw/visits.csv", "models/4/2/a b/weights ü.pt")
+  // The versions the code of a plan's operators reads as folders, each given whole.
+  private val versions = Seq("datasets/9/1", "models/4/2")
+
+  /** The places a request names under `field`, in the order it names them. */
+  private def named(sent: Sent, field: String): List[String] =
+    sent.body.get(field).elements().asScala.map(_.asText()).toList
 
   private def clientOf(endpoint: URI): HttpFileServiceClient =
     new HttpFileServiceClient(endpoint, connectTimeout = 2.seconds)
@@ -114,7 +120,7 @@ class FileServiceClientSpec extends AnyFlatSpec with Matchers {
   "HttpFileServiceClient.attach" should
     "post the files' places to the unit's attach route, with the user's own token, and take a 204 as the files given" in {
     Using.resource(new StubFileService(204)) { service =>
-      clientOf(service.endpoint).attach(7, places, token, 5.seconds)
+      clientOf(service.endpoint).attach(7, places, Nil, token, 5.seconds)
 
       // The token is the user's, as the request to create the execution carried it: the file
       // service checks that this user may run on the unit and may read each version.
@@ -123,14 +129,41 @@ class FileServiceClientSpec extends AnyFlatSpec with Matchers {
       ) shouldBe List(("POST", "/api/attachment/7", token, "application/json"))
       // The places as the route reads them, each as the plan holds it, in the plan's order.
       val body = service.requests.head.body
-      body.fieldNames().asScala.toSet shouldBe Set("files")
-      body.get("files").elements().asScala.map(_.asText()).toList shouldBe places
+      body.fieldNames().asScala.toSet shouldBe Set("files", "versions")
+      named(service.requests.head, "files") shouldBe places
+      // No version is asked for whole: the unit is given those files alone.
+      named(service.requests.head, "versions") shouldBe empty
+    }
+  }
+
+  it should "post the places of the versions a unit is given whole beside the files" in {
+    Using.resource(new StubFileService(204)) { service =>
+      clientOf(service.endpoint).attach(7, places, versions, token, 5.seconds)
+
+      service.requests.map(sent => (sent.method, sent.path, sent.authorization)) shouldBe
+        List(("POST", "/api/attachment/7", token))
+      // Each list as the route reads it, and neither in the other: a version named whole is
+      // given with every file it has, a file alone.
+      named(service.requests.head, "files") shouldBe places
+      named(service.requests.head, "versions") shouldBe versions
+    }
+  }
+
+  it should "post versions alone for a plan whose code reads them and whose scans read no file" in {
+    Using.resource(new StubFileService(204)) { service =>
+      clientOf(service.endpoint).attach(7, Nil, versions, token, 5.seconds)
+
+      // Both lists are sent, so the route reads which of them names nothing.
+      service.requests.head.body.fieldNames().asScala.toSet shouldBe Set("files", "versions")
+      named(service.requests.head, "files") shouldBe empty
+      named(service.requests.head, "versions") shouldBe versions
     }
   }
 
   it should "ask for the unit it is told, at an endpoint that ends in a slash too" in {
     Using.resource(new StubFileService(204)) { service =>
-      clientOf(URI.create(s"${service.endpoint}/")).attach(4711, places.take(1), token, 5.seconds)
+      clientOf(URI.create(s"${service.endpoint}/"))
+        .attach(4711, places.take(1), Nil, token, 5.seconds)
 
       service.requests.map(_.path) shouldBe List("/api/attachment/4711")
     }
@@ -144,7 +177,7 @@ class FileServiceClientSpec extends AnyFlatSpec with Matchers {
       )
     ) { service =>
       val refused = the[AttachRefused] thrownBy
-        clientOf(service.endpoint).attach(7, places, null, 5.seconds)
+        clientOf(service.endpoint).attach(7, places, versions, null, 5.seconds)
 
       refused.status shouldBe 401
       service.requests.map(_.authorization) shouldBe List("")
@@ -156,7 +189,7 @@ class FileServiceClientSpec extends AnyFlatSpec with Matchers {
   /** What an attach comes to at a file service that answers `status` with `body`. */
   private def answered(status: Int, body: String = ""): Either[AttachRefused, Unit] =
     Using.resource(new StubFileService(status, body)) { service =>
-      try Right(clientOf(service.endpoint).attach(7, places, token, 5.seconds))
+      try Right(clientOf(service.endpoint).attach(7, places, versions, token, 5.seconds))
       catch { case refused: AttachRefused => Left(refused) }
     }
 
@@ -207,7 +240,7 @@ class FileServiceClientSpec extends AnyFlatSpec with Matchers {
   it should "be unanswered, and late, when the file service does not answer by the deadline" in {
     Using.resource(new StubFileService(204, delay = 3.seconds)) { service =>
       val unanswered = the[AttachUnanswered] thrownBy
-        clientOf(service.endpoint).attach(7, places, token, 300.millis)
+        clientOf(service.endpoint).attach(7, places, versions, token, 300.millis)
 
       unanswered.timedOut shouldBe true
       unanswered.getMessage shouldBe "The file service did not answer within 300 milliseconds."
@@ -222,7 +255,7 @@ class FileServiceClientSpec extends AnyFlatSpec with Matchers {
     val gone = Using.resource(new StubFileService(204))(_.endpoint)
 
     val unanswered = the[AttachUnanswered] thrownBy
-      clientOf(gone).attach(7, places, token, 5.seconds)
+      clientOf(gone).attach(7, places, versions, token, 5.seconds)
 
     unanswered.timedOut shouldBe false
     unanswered.getMessage shouldBe s"The file service at $gone could not be reached."

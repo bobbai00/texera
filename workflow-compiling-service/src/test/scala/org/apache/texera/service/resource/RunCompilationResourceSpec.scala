@@ -26,6 +26,7 @@ import jakarta.ws.rs.client.Entity
 import jakarta.ws.rs.core.{MediaType, Response}
 import org.apache.texera.amber.core.executor.{
   InputFile,
+  InputVersion,
   OpExecWithClassName,
   OpExecWithCode,
   OperatorInputs
@@ -55,7 +56,7 @@ import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
 import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
-import org.apache.texera.common.compiler.{CompileFor, PlanToRun, ResourceParameterRefused}
+import org.apache.texera.common.compiler.{CompileFor, PlanToRun}
 import org.apache.texera.dao.jooq.generated.Tables.SITE_SETTINGS
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.SiteSettings
@@ -196,6 +197,15 @@ class RunCompilationResourceSpec
     LogicalPlanPojo(List(scan), List.empty, List.empty, List.empty)
   }
 
+  /** Lines of text into a Python UDF, `udf`, whose parameter `DATA` names a dataset version. */
+  private def udfPlanNaming(versionPath: String): LogicalPlanPojo =
+    LogicalPlanPojo(
+      List(text(), udf(parameters = List(datasetParameter(versionPath)))),
+      List(link("text", "udf")),
+      List.empty,
+      List.empty
+    )
+
   /** Lines of text into a Python UDF, `udf`, that runs in the environment picked for it. */
   private def udfPlanIn(picked: Option[Int]): LogicalPlanPojo =
     LogicalPlanPojo(List(text(), udf(picked)), List(link("text", "udf")), List.empty, List.empty)
@@ -210,10 +220,10 @@ class RunCompilationResourceSpec
     op
   }
 
-  // What an operator whose code names a dataset or a model is refused with.
-  private val resourceParameterRefusal =
-    "A parameter of this operator's code names a dataset or a model. A computing unit is given " +
-      "no folder of a dataset or of a model, so the operator cannot run."
+  // The private dataset's version, as a parameter of a UDF's code names it, and as a plan made
+  // for a user who may read it holds it.
+  private val privateVersionPath = "/dataset/owner@test.com/private_dataset/v1"
+  private def privateVersion = InputVersion(privateVersionPath, s"${privateDatasetPlacePrefix}1")
 
   private def datasetParameter(value: String): UiUDFParameter = {
     val parameter = new UiUDFParameter
@@ -415,26 +425,51 @@ class RunCompilationResourceSpec
         "else's and is not shared with you. Pick another, or none."
   }
 
-  it should "refuse a UDF whose parameter names a dataset as the UDF's error, whoever asks" in {
-    val version = "/dataset/owner@test.com/private_dataset/v1"
-    def plan() =
-      LogicalPlanPojo(
-        List(text(), udf(parameters = List(datasetParameter(version)))),
-        List(link("text", "udf")),
-        List.empty,
-        List.empty
-      )
+  it should "pin the dataset version a UDF's parameter names to its place, for a caller who may read it" in {
+    val (plan, body) = planOf(
+      post("/compile/run", runBody(udfPlanNaming(privateVersionPath)), as = owner)
+    )
 
-    // A computing unit is given no folder of a dataset, so nothing is looked up for the
-    // dataset's owner or for a user who may not read it: both are answered alike.
-    Seq(owner, otherUser).foreach { caller =>
-      val refusal =
-        refusalOf(post("/compile/run", runBody(plan()), as = caller), 400, "operatorErrors")
-      refusal.get("operatorErrors").fieldNames().asScala.toList shouldBe List("udf")
-      refusal.get("operatorErrors").get("udf").get("message").asText() shouldBe
-        s"${classOf[ResourceParameterRefused].getName}: $resourceParameterRefusal"
-      refusal.toString should not include privateDatasetPlacePrefix
-    }
+    // The plan says which version the code reads and where it is: what the unit that runs it
+    // is given whole, and the place its code holds in the path's place.
+    val udfOp = plan.plan.operators.find(_.id.logicalOpId.id == "udf").get
+    udfOp.inputs shouldBe OperatorInputs(versions = Seq(privateVersion))
+    plan.plan.inputVersions shouldBe Seq(privateVersion.place)
+    plan.plan.inputPlaces shouldBe empty
+    udfOp.resourceBinding shouldBe None
+    body.get("plan").asText() should include(privateVersion.place)
+    // It holds nothing of the version's bytes.
+    body.toString should not include privateDatasetDigest
+  }
+
+  it should "refuse a dataset version a UDF's parameter names to a caller who may not read it, as the UDF's error" in {
+    val refusal = refusalOf(
+      post("/compile/run", runBody(udfPlanNaming(privateVersionPath)), as = otherUser),
+      400,
+      "operatorErrors"
+    )
+
+    refusal.get("operatorErrors").fieldNames().asScala.toList shouldBe List("udf")
+    val message = refusal.get("operatorErrors").get("udf").get("message").asText()
+    message should startWith("org.apache.commons.vfs2.FileNotFoundException")
+    message should include(privateVersionPath)
+    // Nothing of the dataset is given away, not where its versions are.
+    refusal.toString should not include privateDatasetPlacePrefix
+    refusal.toString should not include privateDatasetDigest
+    // A version that is not there is refused in the same words.
+    val missingPath = "/dataset/owner@test.com/no_such_dataset/v1"
+    val missing = refusalOf(
+      post("/compile/run", runBody(udfPlanNaming(missingPath)), as = otherUser),
+      400,
+      "operatorErrors"
+    )
+    missing
+      .get("operatorErrors")
+      .get("udf")
+      .get("message")
+      .asText()
+      .replace(missingPath, "<p>") shouldBe
+      message.replace(privateVersionPath, "<p>")
   }
 
   it should "compile under the site's CSV column limit as it stands" in {
@@ -678,7 +713,7 @@ class RunCompilationResourceSpec
     update.executionId shouldBe ExecutionIdentity(executionId)
     update.opId shouldBe PhysicalOpIdentity(OperatorIdentity("udf"), "main")
     update shouldBe a[OperatorUpdate]
-    update.repositoryMounts shouldBe None
+    update.versions shouldBe empty
     update.pythonEnvironment shouldBe PythonEnvironmentRef.Default
     update.opExecInitInfo.asInstanceOf[OpExecWithCode].code should include("yield None")
   }
@@ -698,16 +733,21 @@ class RunCompilationResourceSpec
       .limit shouldBe 9
   }
 
-  it should "refuse a change whose parameter names a dataset, whoever asks" in {
-    val version = "/dataset/owner@test.com/private_dataset/v1"
-    def sent() = updateBody(udf(parameters = List(datasetParameter(version))))
+  it should "pin the dataset version a change names for a caller who may read it, and refuse it to one who may not" in {
+    def sent() = updateBody(udf(parameters = List(datasetParameter(privateVersionPath))))
 
-    // As a run's plan is refused it: the running operator cannot be given a folder either.
-    Seq(owner, otherUser).foreach { caller =>
-      val refusal = refusalOf(post("/compile/update", sent(), as = caller), 400)
-      refusal.get("message").asText() shouldBe resourceParameterRefusal
-      refusal.toString should not include privateDatasetPlacePrefix
-    }
+    // As a run's plan is pinned: the change names the version and where it is.
+    val body = jsonOf(post("/compile/update", sent(), as = owner))
+    val update =
+      PhysicalPlanCodec.decodeUpdate(PhysicalPlanCodec.updateFromJson(body.get("update").asText()))
+    update.versions shouldBe Seq(privateVersion)
+    update.opExecInitInfo.asInstanceOf[OpExecWithCode].code should not include privateVersionPath
+
+    // The change's own error, in the resolver's words, with nothing of the dataset given away.
+    val refusal = refusalOf(post("/compile/update", sent(), as = otherUser), 400)
+    refusal.get("message").asText() should include(privateVersionPath)
+    refusal.toString should not include privateDatasetPlacePrefix
+    refusal.toString should not include privateDatasetDigest
   }
 
   it should "refuse a change the operator cannot take while it runs, or a workflow the compiler does not read, with 400, in their words" in {

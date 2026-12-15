@@ -368,7 +368,8 @@ class WorkflowCompilationResourceSpec
     assert(rootNode.get("type").asText() == "success", s"expected success, got $body")
     val ops = rootNode.get("physicalPlan").get("operators")
     assert(ops.size() == 1, s"expected one operator in $body")
-    assert(Option(ops.get(0).get("repositoryMounts")).forall(_.isNull), s"mounts in $body")
+    assert(Option(ops.get(0).get("inputs")).forall(_.isNull), s"inputs in $body")
+    assert(!body.contains(privateDatasetPlacePrefix), s"the dataset's place in $body")
     assert(!body.contains(privateDatasetDigest))
   }
 

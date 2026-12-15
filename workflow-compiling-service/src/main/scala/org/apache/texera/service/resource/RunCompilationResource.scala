@@ -164,8 +164,9 @@ object RunCompilationResource {
   * read it.
   *
   * Nothing here takes a secret, and a plan holds none: it says where in the file space each
-  * file its operators read is, and the Dashboard service has those files attached to the
-  * computing unit that runs it. This service reads the file space, and never writes to it.
+  * file its operators read is, and each version of a dataset or of a model their code reads as
+  * a folder, and the Dashboard service has those attached to the computing unit that runs it.
+  * This service reads the file space, and never writes to it.
   *
   * A request that is refused is answered `{code, message}`: 400 when the workflow or the change
   * is not one a plan can be made of (with `operatorErrors` beside them when operators have
@@ -173,8 +174,7 @@ object RunCompilationResource {
   * have, 504 when a compile takes longer than its deadline, and 503 when too many wait.
   *
   * @param bindingsFor     what a run's plan is bound to, for a user, on a unit with a GPU or not
-  * @param repositoriesFor what pins the dataset and model versions a change names, for a user;
-  *                        None where a run's plan has nothing to pin them with either
+  * @param repositoriesFor what pins the dataset and model versions a change names, for a user
   */
 @Consumes(Array(MediaType.APPLICATION_JSON))
 @Produces(Array(MediaType.APPLICATION_JSON))
@@ -182,7 +182,7 @@ object RunCompilationResource {
 @Path("/compile")
 class RunCompilationResource(
     bindingsFor: (Integer, Boolean) => CompileFor.Run,
-    repositoriesFor: Integer => Option[RepositoryVersionResolver],
+    repositoriesFor: Integer => RepositoryVersionResolver,
     compiles: ExecutorService,
     compileDeadline: FiniteDuration
 ) extends LazyLogging {

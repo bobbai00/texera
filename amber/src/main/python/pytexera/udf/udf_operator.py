@@ -32,7 +32,8 @@ class Resource(Enum):
         model_dir = self.UiParameter("MODEL", AttributeType.STRING, value=Resource.MODEL).value
 
     The property panel offers that resource's browser, and the value the UDF receives
-    is the local directory the chosen version is mounted at.
+    is the directory the chosen version is in, in the computing unit's folder of the
+    file space: every node of the unit has it, read-only.
     """
 
     MODEL = "model"

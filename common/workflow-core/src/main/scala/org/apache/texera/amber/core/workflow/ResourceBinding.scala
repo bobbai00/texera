@@ -19,7 +19,7 @@
 
 package org.apache.texera.amber.core.workflow
 
-import org.apache.texera.amber.core.executor.OpExecInitInfo
+import org.apache.texera.amber.core.executor.{InputVersion, OpExecInitInfo}
 import org.apache.texera.amber.core.storage.RepositoryVersionResolver
 
 /**
@@ -39,7 +39,8 @@ trait ResourceBinding {
 /**
   * What a [[ResourceBinding]] gives.
   *
-  * @param opExecInitInfo the executor, with each version's locator in its path's place
-  * @param mountLocators  the repositories to mount, each a [[RepositoryMounts.locator]]
+  * @param opExecInitInfo the executor, with each version's place in the file space in its
+  *                       path's place
+  * @param versions       the versions the code reads, each once, in the order of their names
   */
-final case class BoundResources(opExecInitInfo: OpExecInitInfo, mountLocators: Set[String])
+final case class BoundResources(opExecInitInfo: OpExecInitInfo, versions: Seq[InputVersion])

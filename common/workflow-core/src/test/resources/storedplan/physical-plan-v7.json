@@ -1,5 +1,5 @@
 {
-  "formatVersion": 6,
+  "formatVersion": 7,
   "workflowId": {
     "id": "7"
   },
@@ -398,10 +398,6 @@
         }
       ],
       "suggestedWorkerNum": 2,
-      "repositoryMounts": [
-        "dataset-1:d4t4",
-        "model-2:m0d3l"
-      ],
       "pythonEnvironment": {
         "name": "nlp ünï",
         "rid": 12,
@@ -420,6 +416,18 @@
           "picked": 12,
           "required": "hugging-face"
         }
+      },
+      "inputs": {
+        "versions": [
+          {
+            "name": "/dataset/a@x.io/ds/v3",
+            "place": "datasets/7/3"
+          },
+          {
+            "name": "/model/a@x.io/onset/v1",
+            "place": "models/9/1"
+          }
+        ]
       },
       "locationRole": "gpu"
     }

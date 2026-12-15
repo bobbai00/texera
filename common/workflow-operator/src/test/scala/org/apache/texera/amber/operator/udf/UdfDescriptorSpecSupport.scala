@@ -19,15 +19,10 @@
 
 package org.apache.texera.amber.operator.udf
 
-import org.apache.texera.amber.core.executor.OpExecWithCode
+import org.apache.texera.amber.core.executor.{InputVersion, OpExecWithCode}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType, Schema}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
-import org.apache.texera.amber.core.workflow.{
-  PhysicalOp,
-  PortIdentity,
-  RepositoryMounts,
-  UnknownPartition
-}
+import org.apache.texera.amber.core.workflow.{PhysicalOp, PortIdentity, UnknownPartition}
 import org.apache.texera.amber.operator.{LogicalOp, PortDescription}
 import org.apache.texera.amber.operator.metadata.OperatorInfo
 import org.apache.texera.amber.util.JSONUtils.objectMapper
@@ -141,10 +136,10 @@ private[udf] trait UdfDescriptorSpecSupport extends Matchers {
 
   /**
     * What compiling leaves when a parameter names a dataset or model: the compile-time view, whose
-    * code holds each version path, nothing to mount, and a binding for the plan made to run.
+    * code holds each version path, no version to read, and a binding for the plan made to run.
     * Forcing that binding, as the plan does, gives `code` in `language` with each version's
-    * locator in its path's place, and the repositories to mount. A computing unit then gives the
-    * code the directory it mounts each repository at, in the locator's place.
+    * place in the file space in its path's place, and the versions the code reads. A computing
+    * unit then gives the code the directory it has each version at, in the place's place.
     *
     * @param inject the injector of the descriptor's language
     */
@@ -156,17 +151,17 @@ private[udf] trait UdfDescriptorSpecSupport extends Matchers {
   ): Unit = {
     val physical = buildPhysicalOp(desc)
     physical.opExecInitInfo shouldBe OpExecWithCode(inject(code, desc.uiParameters), language)
-    physical.repositoryMounts shouldBe None
+    physical.inputs.versions shouldBe empty
     val binding = physical.resourceBinding.getOrElse(
       fail("an operator that names a dataset or model must leave a binding to the plan")
     )
 
-    // Each version pinned to a repository and commit of its own.
+    // Each version pinned to a place of its own.
     val resources = desc.uiParameters.filter(p => Set("dataset", "model").contains(p.inputType))
     val pinned = resources.zipWithIndex.map {
-      case (parameter, i) => parameter.value -> ((s"repository-$i", s"commit-$i"))
+      case (parameter, i) => parameter.value -> s"${parameter.inputType}s/${i + 1}/${i + 3}"
     }.toMap
-    def naming(resource: ((String, String)) => String): List[UiUDFParameter] =
+    def naming(resource: String => String): List[UiUDFParameter] =
       desc.uiParameters.map { parameter =>
         if (!resources.contains(parameter)) parameter
         else {
@@ -178,28 +173,22 @@ private[udf] trait UdfDescriptorSpecSupport extends Matchers {
         }
       }
 
-    val bound = binding.bind(versionPath => pinned(versionPath))
+    val bound = binding.bind(versionPath => InputVersion(versionPath, pinned(versionPath)))
 
-    bound.mountLocators shouldBe pinned.values.map { case (r, c) => s"$r:$c" }.toSet
-    bound.opExecInitInfo shouldBe OpExecWithCode(
-      inject(code, naming { case (repository, commit) => s"$repository:$commit" }),
-      language
-    )
+    bound.versions shouldBe pinned.toSeq.sorted.map {
+      case (name, place) => InputVersion(name, place)
+    }
+    bound.opExecInitInfo shouldBe OpExecWithCode(inject(code, naming(identity)), language)
 
-    val unitRoot = Paths.get("/unit/root")
-    val running = UdfRepositoryDirectories.mountedUnder(Some(unitRoot))(
+    val unitFolder = Paths.get("/unit/root")
+    val running = UdfRepositoryDirectories.mountedUnder(Some(unitFolder))(
       physical.copy(
         opExecInitInfo = bound.opExecInitInfo,
-        repositoryMounts = Some(RepositoryMounts(bound.mountLocators))
+        inputs = physical.inputs.withVersions(bound.versions)
       )
     )
     running.opExecInitInfo shouldBe OpExecWithCode(
-      inject(
-        code,
-        naming {
-          case (repository, commit) => unitRoot.resolve(repository).resolve(commit).toString
-        }
-      ),
+      inject(code, naming(place => unitFolder.resolve(place).toString)),
       language
     )
   }

@@ -112,10 +112,8 @@ message StoredPhysicalOp {
   bool isLoopStart = 11;
   // How many workers to run. Absent: the engine's default.
   optional int32 suggestedWorkerNum = 12;
-  // The datasets and models the operator's code reads, each once, as
-  // "<repositoryName>:<commitHash>". The code names each by this locator: see
-  // UdfRepositoryDirectories.
-  repeated string repositoryMounts = 13;
+  // Was the datasets and models the operator's code reads, which are among its inputs now.
+  reserved 13;
   // The environment version the operator's workers run in. Every operator that runs Python has
   // one; absent: the operator runs none.
   StoredPythonEnvironment pythonEnvironment = 14;
@@ -285,8 +283,10 @@ message StoredOperatorUpdate {
   // The operator that changes: one of the execution's plan.
   PhysicalOpIdentity opId = 3;
   OpExecInitInfo opExecInitInfo = 4;
-  // The datasets and models the new code reads, as StoredPhysicalOp.repositoryMounts has them.
-  repeated string repositoryMounts = 5;
+  reserved 5;
+  // The versions of datasets and of models the new code reads, as OperatorInputs.versions has
+  // them. The rest of what the operator reads stays as its plan states it.
+  repeated InputVersion versions = 7;
   // The environment the changed operator asks for. Absent: nothing, so Default.
   StoredEnvironmentRequest pythonEnvironment = 6;
 }

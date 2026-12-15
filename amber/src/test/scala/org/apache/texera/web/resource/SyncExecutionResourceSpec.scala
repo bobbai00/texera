@@ -433,7 +433,7 @@ class SyncExecutionResourceSpec
       context.executionId = ExecutionIdentity(eid.toLong)
       stateStore.metadataStore.updateState(_.withExecutionId(ExecutionIdentity(eid.toLong)))
     }
-    new WorkflowExecutionService(context, null, stateStore, (_: Throwable) => (), None)
+    new WorkflowExecutionService(context, null, stateStore, (_: Throwable) => ())
   }
 
   private def metrics(
@@ -1256,7 +1256,7 @@ class SyncExecutionResourceSpec
         testCuid,
         3600,
         newRun = (context, _, executionStateStore, errorHandler) =>
-          new WorkflowExecutionService(context, null, executionStateStore, errorHandler, None) {
+          new WorkflowExecutionService(context, null, executionStateStore, errorHandler) {
             @volatile private var starter: Option[Int] = None
 
             override def startedBy: Option[Int] = starter

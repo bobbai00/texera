@@ -51,7 +51,7 @@ import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAg
 import org.apache.texera.amber.engine.architecture.scheduling.ResultReuse
 import org.apache.texera.amber.engine.common.client.AmberClient
 import org.apache.texera.amber.engine.common.executionruntimestate.OperatorMetrics
-import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
+import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
 import org.apache.texera.common.compiler.PlanToRun
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.web.service.WorkflowExecutionService
@@ -193,7 +193,7 @@ class ReuseAcrossExecutionsSpec
       .fold(refusal => fail(s"the unit refuses the plan of execution $eid: $refusal"), identity)
     val workflow = Workflow(
       plan.context,
-      WorkflowExecutionService.mountedUnder(plan.plan, Some(TestUtils.fixtureUnitMountRoot))
+      WorkflowExecutionService.mountedUnder(plan.plan, Some(FixtureInputs.unitFolder))
     )
     TestUtils.makeExecutionNamespace(eid)
     madeEids.add(eid)

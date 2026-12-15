@@ -203,7 +203,6 @@ class ComputingUnitWithoutDatabaseSpec
         _,
         _,
         _,
-        None,
         createAmberRuntime = new AmberClient(system, _, _, _, _)
       )
     )

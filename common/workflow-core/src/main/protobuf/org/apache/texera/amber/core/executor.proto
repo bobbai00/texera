@@ -58,6 +58,9 @@ message OperatorInputs {
   // The most columns a row of a CSV file the operator reads may have: the site's limit when the
   // plan was made; at least 1. Absent: the operator reads no CSV file.
   optional int32 csvParserMaxColumns = 3;
+  // The versions of datasets and of models the operator's code reads as folders, each once, in
+  // the order of their names.
+  repeated InputVersion versions = 4;
 }
 
 // A file an operator reads: a file of one version of a dataset or of a model. The compile that
@@ -68,6 +71,20 @@ message InputFile {
   // The name the operator's executor knows the file by; not empty.
   string name = 1;
   // The file's place in the file space: datasets/7/3/raw/visits.csv.
+  string place = 2;
+}
+
+// A version of a dataset or of a model that an operator's code reads as a folder: the code names
+// it in a parameter. The compile that makes a plan says where the version is in the file space
+// (design/file-space.md), and writes that place into the code as the parameter's value. The
+// computing unit is given the whole version before it is handed the plan, and puts its own folder
+// of the space in front of the place before a worker is handed the code. A place is no secret:
+// it lets nobody read a file.
+message InputVersion {
+  // The version as the parameter names it, and as the path of each of its files starts:
+  // /dataset/ownerEmail/datasetName/versionName; not empty.
+  string name = 1;
+  // The version's place in the file space: datasets/7/3.
   string place = 2;
 }
 

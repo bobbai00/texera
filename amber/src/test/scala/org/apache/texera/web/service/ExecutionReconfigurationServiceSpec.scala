@@ -21,7 +21,13 @@ package org.apache.texera.web.service
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.testkit.TestKit
-import org.apache.texera.amber.core.executor.{OpExecWithClassName, OpExecWithCode}
+import org.apache.texera.amber.core.executor.{
+  InputFile,
+  InputVersion,
+  OpExecWithClassName,
+  OpExecWithCode,
+  OperatorInputs
+}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.virtualidentity.{
   ActorVirtualIdentity,
@@ -37,7 +43,6 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalPlan,
   PhysicalPlanCodec,
   PythonEnvironmentRef,
-  RepositoryMounts,
   WorkflowContext
 }
 import org.apache.texera.amber.engine.architecture.coordinator.{UpdateExecutorCompleted, Workflow}
@@ -148,7 +153,7 @@ class ExecutionReconfigurationServiceSpec
         stateStore,
         workflow = null,
         starterUid,
-        mountRoot = None
+        inputFolder = None
       ) {
     val captured: mutable.ArrayBuffer[WorkflowReconfigureRequest] = mutable.ArrayBuffer.empty
     override protected def dispatch(request: WorkflowReconfigureRequest): Unit =
@@ -176,7 +181,7 @@ class ExecutionReconfigurationServiceSpec
       stateStore,
       mkWorkflow(physicalOps),
       starterUid,
-      mountRoot = None
+      inputFolder = None
     )
     try body(new LiveFixture(sharedClient, stateStore, service))
     finally service.unsubscribeAll()
@@ -246,8 +251,11 @@ class ExecutionReconfigurationServiceSpec
       .withOutputPorts(List(OutputPort()))
       .withStorageLocations(None)
 
-  private val datasetLocator = "dataset-1:abc123"
-  private val unitMountRoot = Paths.get("/mnt/texera-mounts")
+  // A dataset version a change's code reads, as the Dashboard pinned it: by its place in the
+  // file space. And where the unit of the runs below has its folder of the space mounted.
+  private val datasetPlace = "datasets/1/3"
+  private val datasetVersion = InputVersion("/dataset/owner@x.com/sales/v3", datasetPlace)
+  private val unitFolder = Paths.get("/var/lib/texera/mounts/42")
 
   /** The UDF's code with a parameter DATA, whose value, as the injector writes it, is `data`. */
   private def udfReading(data: String): OpExecWithCode = {
@@ -261,8 +269,8 @@ class ExecutionReconfigurationServiceSpec
   /** The change the Dashboard makes of `runningUdf`: code that reads a dataset it pinned. */
   private val changedUdf: PhysicalOp =
     runningUdf.copy(
-      opExecInitInfo = udfReading(datasetLocator),
-      repositoryMounts = Some(RepositoryMounts(Set(datasetLocator)))
+      opExecInitInfo = udfReading(datasetPlace),
+      inputs = runningUdf.inputs.withVersions(Seq(datasetVersion))
     )
 
   /**
@@ -281,20 +289,20 @@ class ExecutionReconfigurationServiceSpec
     )
 
   /**
-    * A service over a running plan of `physicalOps`, on a unit that mounts datasets and models
-    * under `mountRoot`: as a computing unit builds one for a run. It records what resuming would
-    * dispatch, and needs no engine.
+    * A service over a running plan of `physicalOps`, on a unit that has its folder of the file
+    * space at `inputFolder`: as a computing unit builds one for a run. It records what resuming
+    * would dispatch, and needs no engine.
     */
   private class ChangeService(
       stateStore: ExecutionStateStore,
       physicalOps: Set[PhysicalOp] = Set(runningLimit, runningUdf),
-      mountRoot: Option[Path] = Some(unitMountRoot)
+      inputFolder: Option[Path] = Some(unitFolder)
   ) extends ExecutionReconfigurationService(
         client = null,
         stateStore,
         mkWorkflow(physicalOps),
         starterUid,
-        mountRoot
+        inputFolder
       ) {
     val captured: mutable.ArrayBuffer[WorkflowReconfigureRequest] = mutable.ArrayBuffer.empty
     override protected def dispatch(request: WorkflowReconfigureRequest): Unit =
@@ -320,13 +328,13 @@ class ExecutionReconfigurationServiceSpec
     // changes came: a user can change several operators during one pause, so the queue has to
     // accumulate. The rest of the operator stays as the running plan has it, where its output
     // port is stored included, which a change does not carry, and the code holds the directory
-    // this unit mounts the dataset at where the change names the dataset.
-    val readingMounted = udfReading(unitMountRoot.resolve("dataset-1").resolve("abc123").toString)
+    // the dataset is at in this unit's folder where the change names the dataset's place.
+    val readingMounted = udfReading(unitFolder.resolve(datasetPlace).toString)
     val queued = stateStore.reconfigurationStore.getState.unscheduledReconfigurations
     queued shouldBe List(changedUdf.copy(opExecInitInfo = readingMounted), changedLimit)
     queued.head.copy(
       opExecInitInfo = runningUdf.opExecInitInfo,
-      repositoryMounts = None
+      inputs = runningUdf.inputs
     ) shouldBe runningUdf
     runningUdf.storageLocations should have size 1
     queued.map(_.storageLocations) shouldBe
@@ -335,10 +343,39 @@ class ExecutionReconfigurationServiceSpec
     service.performReconfigurationOnResume()
 
     service.captured should have size 1
+    // Each worker is sent its operator's new executor, and the versions its new code reads as
+    // the change names them, by their places: a Python worker reads a file of one by them.
     service.captured.head.reconfiguration shouldBe Seq(
-      UpdateExecutorRequest(runningUdf.id, readingMounted),
-      UpdateExecutorRequest(runningLimit.id, changedExecutor)
+      UpdateExecutorRequest(runningUdf.id, readingMounted, Seq(datasetVersion)),
+      UpdateExecutorRequest(runningLimit.id, changedExecutor, Seq.empty)
     )
+  }
+
+  it should "give the operator the versions its change names in place of those it read, and leave it the files its plan gave it" in {
+    // The running operator reads a file its plan gave it, and its code a model.
+    val file = InputFile("dataset:///1/3/raw/visits.csv", s"$datasetPlace/raw/visits.csv")
+    val modelVersion = InputVersion("/model/owner@x.com/iris/v2", "models/2/2")
+    val running = runningUdf.copy(
+      opExecInitInfo = udfReading(unitFolder.resolve("models/2/2").toString),
+      inputs = OperatorInputs(files = Seq(file), versions = Seq(modelVersion))
+    )
+    val stateStore = new ExecutionStateStore
+    val service = new ChangeService(stateStore, physicalOps = Set(running))
+
+    // The change's code reads the dataset, and the model no longer.
+    service.applyUpdate(changeOf(changedUdf), asStarter) shouldBe Right("udf-a")
+
+    val queued = stateStore.reconfigurationStore.getState.unscheduledReconfigurations
+    queued.map(_.inputs) shouldBe
+      List(OperatorInputs(files = Seq(file), versions = Seq(datasetVersion)))
+
+    // And a change whose code names none leaves the operator reading none.
+    val readsNone = runningUdf.copy(opExecInitInfo = OpExecWithCode(udfCode + "# v2\n", "python"))
+    val later = new ExecutionStateStore
+    new ChangeService(later, physicalOps = Set(running))
+      .applyUpdate(changeOf(readsNone), asStarter) shouldBe Right("udf-a")
+    later.reconfigurationStore.getState.unscheduledReconfigurations.map(_.inputs) shouldBe
+      List(OperatorInputs(files = Seq(file)))
   }
 
   it should "refuse a change it cannot apply, queueing nothing and keeping what was queued" in {
@@ -403,41 +440,41 @@ class ExecutionReconfigurationServiceSpec
   }
 
   it should "refuse a change that reads a dataset this unit cannot give its code" in {
-    val mounts = Some(RepositoryMounts(Set(datasetLocator)))
+    def reading(op: PhysicalOp): PhysicalOp =
+      op.copy(inputs = op.inputs.withVersions(Seq(datasetVersion)))
     val refusals: Seq[(PhysicalOp, Option[Path], Either[String, String])] = Seq(
-      // On a unit that mounts none.
+      // On a unit that has no folder of the file space.
       (
         changedUdf,
         None,
         Left(
-          "Operator udf-a reads datasets or models (dataset-1:abc123), which this computing " +
-            "unit cannot mount."
+          "Operator udf-a reads datasets or models (datasets/1/3), and this computing unit " +
+            "has no folder of the file space to read them in."
         )
       ),
       // Whose code does not name the dataset the change says it reads.
       (
-        runningUdf.copy(repositoryMounts = mounts),
-        Some(unitMountRoot),
+        reading(runningUdf),
+        Some(unitFolder),
         Left(
-          "The code of operator udf-a does not name dataset-1:abc123, which its plan says it " +
-            "reads."
+          "The code of operator udf-a does not name datasets/1/3, which its plan says it reads."
         )
       ),
       // Of an operator that has no code to name it.
       (
-        changedLimit.copy(repositoryMounts = mounts),
-        Some(unitMountRoot),
+        reading(changedLimit),
+        Some(unitFolder),
         Left(
-          "Operator limit-a reads datasets or models (dataset-1:abc123), but it is no UDF " +
-            "whose code names them."
+          "Operator limit-a reads datasets or models (datasets/1/3), but it is no UDF whose " +
+            "code names them."
         )
       )
     )
     refusals.foreach {
-      case (change, unitRoot, refusal) =>
-        withClue(s"${change.id.logicalOpId.id} under $unitRoot: ") {
+      case (change, folder, refusal) =>
+        withClue(s"${change.id.logicalOpId.id} under $folder: ") {
           val stateStore = new ExecutionStateStore
-          val service = new ChangeService(stateStore, mountRoot = unitRoot)
+          val service = new ChangeService(stateStore, inputFolder = folder)
 
           service.applyUpdate(changeOf(change), asStarter) shouldBe refusal
           // Nothing is queued, so a resume does not fail the run on it.
@@ -446,8 +483,8 @@ class ExecutionReconfigurationServiceSpec
           service.captured shouldBe empty
         }
     }
-    // A change that reads nothing needs no mount.
-    val nowhere = new ChangeService(new ExecutionStateStore, mountRoot = None)
+    // A change that reads nothing needs no folder.
+    val nowhere = new ChangeService(new ExecutionStateStore, inputFolder = None)
     nowhere.applyUpdate(changeOf(changedLimit), asStarter) shouldBe Right("limit-a")
   }
 
@@ -480,14 +517,14 @@ class ExecutionReconfigurationServiceSpec
     state.completedReconfigurations shouldBe empty
   }
 
-  it should "send the bound code of a changed operator that names a dataset" in {
+  it should "send the bound code of a changed operator that names a dataset, with the version it names" in {
     val stateStore = new ExecutionStateStore()
     val service = new RecordingService(stateStore)
     val bound = OpExecWithClassName("bound.Class", "")
     // As an accepted change queues it: bound already, holding only data.
     val op = mkPhysicalOp("op-1").copy(
       opExecInitInfo = bound,
-      repositoryMounts = Some(RepositoryMounts(Set(datasetLocator)))
+      inputs = OperatorInputs(versions = Seq(datasetVersion))
     )
     stateStore.reconfigurationStore.updateState(_ =>
       ExecutionReconfigurationStore(unscheduledReconfigurations = List(op))
@@ -495,7 +532,8 @@ class ExecutionReconfigurationServiceSpec
 
     service.performReconfigurationOnResume()
 
-    service.captured.head.reconfiguration.map(_.newExecInitInfo) shouldBe Seq(bound)
+    service.captured.head.reconfiguration shouldBe
+      Seq(UpdateExecutorRequest(op.id, bound, Seq(datasetVersion)))
   }
 
   it should "dispatch one request carrying every pending reconfiguration and reset the store" in {

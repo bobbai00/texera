@@ -23,7 +23,7 @@ import com.fasterxml.jackson.core.StreamReadFeature
 import com.fasterxml.jackson.core.util.{DefaultIndenter, DefaultPrettyPrinter, Separators}
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.google.protobuf.empty.Empty
-import org.apache.texera.amber.core.executor.OperatorInputs
+import org.apache.texera.amber.core.executor.{InputVersion, OperatorInputs}
 import org.apache.texera.filespace.VersionPlace
 import org.apache.texera.amber.core.storedplan.StoredAttribute.{AttributeType => StoredType}
 import org.apache.texera.amber.core.storedplan.StoredPartitionInfo.Kind
@@ -76,7 +76,7 @@ import scala.util.control.NonFatal
 object PhysicalPlanCodec {
 
   /** The version of the format this codec writes, and the only one it reads. */
-  val FormatVersion: Int = 6
+  val FormatVersion: Int = 7
 
   /**
     * The most bytes of UTF-8 a plan's text may be, and an update's: 16 MiB. A plan holds the
@@ -274,7 +274,7 @@ object PhysicalPlanCodec {
       executionId = Some(executionId),
       opId = Some(op.id),
       opExecInitInfo = op.opExecInitInfo,
-      repositoryMounts = encodeMounts(op.repositoryMounts),
+      versions = op.inputs.versions,
       pythonEnvironment = encodeRequest(op.pythonEnvironment match {
         case PythonEnvironmentRef.Bound(_, requested)  => requested
         case requested: PythonEnvironmentRef.Requested => requested
@@ -293,11 +293,12 @@ object PhysicalPlanCodec {
     val opId = stored.opId.getOrElse(refuse("The operator update names no operator."))
     val name = show(opId)
     if (stored.opExecInitInfo.isEmpty) refuse(s"The update of operator $name gives it no executor.")
+    requireVersions(name, stored.versions)
     OperatorUpdate(
       executionId = executionId,
       opId = opId,
       opExecInitInfo = stored.opExecInitInfo,
-      repositoryMounts = decodeMounts(name, stored.repositoryMounts),
+      versions = stored.versions,
       pythonEnvironment = stored.pythonEnvironment
         .map(decodeRequest(name))
         .getOrElse(PythonEnvironmentRef.Default)
@@ -503,7 +504,6 @@ object PhysicalPlanCodec {
       requiresMaterializedExecution = op.requiresMaterializedExecution,
       isLoopStart = op.isLoopStart,
       suggestedWorkerNum = op.suggestedWorkerNum,
-      repositoryMounts = encodeMounts(op.repositoryMounts),
       // an operator that runs Python is bound: requireRunnableUnder refused the plan otherwise
       pythonEnvironment = op.pythonEnvironment match {
         case PythonEnvironmentRef.Bound(environment, requested) =>
@@ -521,9 +521,6 @@ object PhysicalPlanCodec {
       },
       inputs = Option.when(op.inputs != OperatorInputs.defaultInstance)(op.inputs)
     )
-
-  private def encodeMounts(mounts: Option[RepositoryMounts]): Seq[String] =
-    mounts.fold(Seq.empty[String])(_.locators.toSeq.sorted)
 
   private def encodeReplay(replay: ReplaySource): StoredReplaySource = {
     val sourceExecutionId = replay.sourceExecutionId.id
@@ -705,7 +702,6 @@ object PhysicalPlanCodec {
       pythonEnvironment = stored.pythonEnvironment
         .map(decodeEnvironment(name))
         .getOrElse(PythonEnvironmentRef.Default),
-      repositoryMounts = decodeMounts(name, stored.repositoryMounts),
       inputs = inputs,
       storageLocations = storageLocations
     )
@@ -749,16 +745,6 @@ object PhysicalPlanCodec {
     Option.when(requested != PythonEnvironmentRef.Default)(
       StoredEnvironmentRequest(requested.picked, requested.required)
     )
-
-  /** The mounts of operator `operator`, as [[RepositoryMounts]] takes them; none for no locator. */
-  private def decodeMounts(operator: String, locators: Seq[String]): Option[RepositoryMounts] = {
-    requireDistinct(locators)(locator => s"Repository $locator of operator $operator")
-    try Option.when(locators.nonEmpty)(RepositoryMounts(locators.toSet))
-    catch {
-      case e: IllegalArgumentException =>
-        refuse(s"Operator $operator cannot mount what it names: ${e.getMessage}", e)
-    }
-  }
 
   private def decodeReplay(stored: StoredReplaySource): ReplaySource = {
     requireReplay(stored.sourceExecutionId, stored.interaction)
@@ -1106,11 +1092,13 @@ object PhysicalPlanCodec {
 
   /**
     * Fails unless each file operator `operator` reads has a name, and is given once and in the
-    * order of the names; and the operator reads a CSV file, if it reads one, under a limit of at
-    * least one column. Each file says its place in the file space: that of a file of one version
-    * of a dataset or of a model, which is all a computing unit reads in its folder.
+    * order of the names; the operator reads a CSV file, if it reads one, under a limit of at
+    * least one column; and the versions its code reads are ones a plan may name
+    * ([[requireVersions]]). Each file says its place in the file space: that of a file of one
+    * version of a dataset or of a model, which is all a computing unit reads in its folder.
     */
   private def requireInputs(operator: String, inputs: OperatorInputs): Unit = {
+    requireVersions(operator, inputs.versions)
     inputs.files.foreach { file =>
       if (file.name.isEmpty) refuse(s"A file operator $operator reads has no name.")
       if (file.place.isEmpty) {
@@ -1134,6 +1122,35 @@ object PhysicalPlanCodec {
         s"Operator $operator reads CSV files of at most $limit columns, but a row has at least 1."
       )
     }
+  }
+
+  /**
+    * Fails unless each version the code of operator `operator` reads has a name, and is given
+    * once and in the order of the names, and says its place in the file space: that of one
+    * version of a dataset or of a model, so that the code is given no folder outside the one a
+    * computing unit has of the space.
+    */
+  private def requireVersions(operator: String, versions: Seq[InputVersion]): Unit = {
+    versions.foreach { version =>
+      if (version.name.isEmpty) refuse(s"A version operator $operator reads has no name.")
+      if (version.place.isEmpty) {
+        refuse(
+          s"The version ${version.name} of operator $operator does not say where it is kept."
+        )
+      }
+      if (VersionPlace.parse(version.place).isEmpty) {
+        refuse(
+          s"The version ${version.name} of operator $operator is at '${version.place}', which " +
+            "is not the place of a version of a dataset or of a model in the file space."
+        )
+      }
+    }
+    val names = versions.map(_.name)
+    requireDistinct(names)(name => s"The version $name of operator $operator")
+    requireOrdered(
+      names,
+      s"The versions operator $operator reads are not in the order of their names"
+    )(name => s"version $name")
   }
 
   // ----- JSON -----

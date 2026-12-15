@@ -80,16 +80,19 @@ object WorkflowExecutionService {
     )
 
   /**
-    * `plan` as a computing unit that mounts datasets and models under `unitMountRoot` runs it:
-    * the code of each operator that reads any holds the directory the unit mounts it at
+    * `plan` as a computing unit that has its folder of the file space mounted at `inputFolder`
+    * runs it: the code of each operator that reads a version of a dataset or of a model as a
+    * folder holds the directory the version is at in the unit's folder
     * ([[UdfRepositoryDirectories]]). Done once, when the plan is handed to the engine, so a plan
-    * that reads what the unit cannot mount fails before any region runs.
+    * whose code reads one on a unit that has no folder fails before any region runs.
     *
-    * @param unitMountRoot None on a unit that mounts none
-    * @throws IllegalStateException if an operator reads a dataset or model on such a unit
+    * @param inputFolder None on a unit that has no folder of the file space
+    * @throws IllegalStateException    if the code of an operator reads a dataset or a model on
+    *                                  such a unit
+    * @throws IllegalArgumentException if what the plan gives as a version's place is not one
     */
-  def mountedUnder(plan: PhysicalPlan, unitMountRoot: Option[Path]): PhysicalPlan =
-    plan.copy(operators = plan.operators.map(UdfRepositoryDirectories.mountedUnder(unitMountRoot)))
+  def mountedUnder(plan: PhysicalPlan, inputFolder: Option[Path]): PhysicalPlan =
+    plan.copy(operators = plan.operators.map(UdfRepositoryDirectories.mountedUnder(inputFolder)))
 
   /**
     * What a run is made of once it is set up: the plan as this unit runs it, under the run's
@@ -111,9 +114,6 @@ object WorkflowExecutionService {
   * paused, only by the changes the Dashboard made to run
   * ([[ExecutionReconfigurationService.applyUpdate]]).
   *
-  * @param mountRoot            the directory this computing unit mounts datasets and models
-  *                             under; None on a unit that mounts none. A parameter so that a test
-  *                             can name one.
   * @param environments         where the run's environment versions are made ready before its
   *                             engine starts
   * @param createAmberRuntime   hands a plan to the engine and returns the engine's client, which
@@ -124,7 +124,6 @@ class WorkflowExecutionService(
     resultService: ExecutionResultService,
     val executionStateStore: ExecutionStateStore,
     errorHandler: Throwable => Unit,
-    mountRoot: Option[Path],
     environments: PythonEnvironments = PythonEnvironments.forThisUnit,
     createAmberRuntime: (
         WorkflowContext,
@@ -182,9 +181,9 @@ class WorkflowExecutionService(
 
   /**
     * Starts the run from `executionPlan`, the plan its start carried, whose start was taken. A
-    * plan that reads datasets or models fails here on a unit that mounts none
-    * ([[WorkflowExecutionService.mountedUnder]]). The engine and every service around the run are
-    * built on the plan, and the run is READY.
+    * plan whose code reads datasets or models fails here on a unit that has no folder of the
+    * file space ([[WorkflowExecutionService.mountedUnder]]). The engine and every service around
+    * the run are built on the plan, and the run is READY.
     *
     * The engine is asked to start once the environment versions the plan's operators run in are
     * ready on this unit: at once when none runs Python, and otherwise on a thread of the unit's
@@ -195,7 +194,8 @@ class WorkflowExecutionService(
     *
     * @param startedBy   the user who asked to start it: only they may change its operators
     * @param inputFolder where the unit the start was asked of has its folder of the file space
-    *                    mounted, in which the run's operators read their files
+    *                    mounted, in which the run's operators read their files, and their code
+    *                    the versions of datasets and of models it reads as folders
     *                    ([[WorkflowService.inputFolderOf]]); None on a unit that has none, where
     *                    an operator that reads a file fails when it opens it
     * @return Some(failure) when the run could not be set up, once reported through the error
@@ -231,7 +231,7 @@ class WorkflowExecutionService(
   ): RunServices = {
     val workflow = Workflow(
       workflowContext,
-      WorkflowExecutionService.mountedUnder(executionPlan.plan, mountRoot)
+      WorkflowExecutionService.mountedUnder(executionPlan.plan, inputFolder)
     )
     val coordinatorConfig =
       WorkflowExecutionService.coordinatorConfigOf(executionPlan, inputFolder)
@@ -243,7 +243,7 @@ class WorkflowExecutionService(
         executionStateStore,
         workflow,
         startedBy,
-        mountRoot
+        inputFolder
       )
       RunServices(
         workflow,

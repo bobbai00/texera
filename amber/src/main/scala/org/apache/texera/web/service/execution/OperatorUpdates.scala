@@ -36,6 +36,7 @@ import org.apache.texera.web.service.execution.ComputingUnitClient.{
   Unanswered,
   Unreached
 }
+import org.apache.texera.web.service.execution.FileServiceClient.{AttachRefused, AttachUnanswered}
 import org.apache.texera.web.service.execution.WorkflowCompilingService.{
   CompileRefused,
   CompileUnanswered,
@@ -65,6 +66,12 @@ object OperatorUpdates {
     * @param ended whether the row has its closing record
     */
   private case class ExecutionRow(wid: Long, uid: Int, cuid: Option[Int], ended: Boolean)
+
+  /**
+    * A change as the execution's computing unit is handed it, with the versions of datasets and
+    * of models the changed operator's code reads as folders, each by its place in the file space.
+    */
+  private case class Made(text: String, versions: Seq[String])
 }
 
 /**
@@ -88,6 +95,15 @@ object OperatorUpdates {
   *     reached or has too many compiles waiting a 503.
   *  1. The operator made to run must be no larger than a computing unit takes
   *     ([[PhysicalPlanCodec.MaxPlanBytes]]; 400).
+  *  1. The unit is given every file of each version of a dataset or of a model the changed
+  *     operator's code reads as a folder: the file service is asked, with the caller's own
+  *     token, to attach them to the unit ([[FileServiceClient.attach]]), as a create asks for
+  *     what its plan reads. A change whose code reads none asks nothing. A file service that
+  *     refuses is answered with its status and reason: 403 for a version the caller may no
+  *     longer read, 409 for a unit that has ended or has no folder in the file space, 503 for
+  *     a unit that stayed busy. One that cannot be reached is a 503, one that does not answer
+  *     by [[ExecutionCreator.AttachDeadline]] a 504, and one that fails a 500. The unit is
+  *     handed no change then.
   *  1. The operator made to run, as its executor and what its code reads (as
   *     [[PhysicalPlanCodec.encodeUpdate]] writes one), is handed to the execution's computing
   *     unit, for the caller ([[ComputingUnitClient.update]]), and the operator's
@@ -96,13 +112,18 @@ object OperatorUpdates {
   *
   * Refusals are thrown as the JAX-RS exceptions of their status, which the Dashboard answers as
   * `{"code", "message"}`.
+  *
+  * @param files gives the execution's computing unit the versions of datasets and of models
+  *              the changed operator's code reads
   */
 class OperatorUpdates(
     compiling: WorkflowCompilingService = WorkflowCompilingService.forDeployment,
     units: ComputingUnitClient = ComputingUnitClient.forDeployment,
+    files: FileServiceClient = FileServiceClient.forDeployment,
     compileDeadline: FiniteDuration = ExecutionCreator.CompileDeadline
 ) extends LazyLogging {
-  import OperatorUpdates.{ExecutionRow, OperatorIdField}
+  import ExecutionCreator.{AttachDeadline, AttachRefusals}
+  import OperatorUpdates.{ExecutionRow, Made, OperatorIdField}
 
   /**
     * Makes the change `request` asks for to an operator of execution `eid`, for `user`, in the
@@ -131,8 +152,8 @@ class OperatorUpdates(
     if (execution.ended) {
       throw new WebApplicationException(s"Execution $eid has ended.", Response.Status.CONFLICT)
     }
-    val update = madeToRun(UpdateRequest(execution.wid, eid, workflow, changed), authorization)
-    PhysicalPlanCodec.oversizeMiB(update).foreach { mib =>
+    val change = madeToRun(UpdateRequest(execution.wid, eid, workflow, changed), authorization)
+    PhysicalPlanCodec.oversizeMiB(change.text).foreach { mib =>
       throw new BadRequestException(
         String.format(
           Locale.ROOT,
@@ -142,7 +163,16 @@ class OperatorUpdates(
         )
       )
     }
-    units.update(cuid, update, uid) match {
+    // Before the unit is handed the change: once the run resumes, the operator's code opens
+    // each version where the unit has its folder of the file space mounted.
+    if (change.versions.nonEmpty) {
+      attach(eid, cuid, change.versions, authorization)
+      logger.info(
+        s"Computing unit $cuid has the ${change.versions.size} versions of datasets and of " +
+          s"models a change to operator ${operatorId.id} of execution $eid reads."
+      )
+    }
+    units.update(cuid, change.text, uid) match {
       case Taken =>
         logger.info(
           s"Computing unit $cuid took a change to operator ${operatorId.id} of execution $eid, " +
@@ -241,10 +271,57 @@ class OperatorUpdates(
   }
 
   /**
-    * The change `request` asks for, made into the operator to run by the compiling service. What
-    * the service refuses with a 400 or a 404 is refused here with its words.
+    * Has computing unit `cuid` given every file of the versions at `versions`, which the
+    * changed operator's code reads, for the caller: what the file service refuses, or does not
+    * answer, is answered with the statuses the class comment lists.
     */
-  private def madeToRun(request: UpdateRequest, authorization: String): String = {
+  private def attach(eid: Long, cuid: Int, versions: Seq[String], authorization: String): Unit = {
+    def notApplied(why: String, status: Response.Status): WebApplicationException =
+      new WebApplicationException(
+        s"The change to execution $eid could not be applied: $why",
+        status
+      )
+    try files.attach(cuid, Nil, versions, authorization, AttachDeadline)
+    catch {
+      case refused: AttachRefused if AttachRefusals(refused.status) =>
+        logger.info(s"A change to execution $eid failed: ${refused.getMessage}")
+        throw new WebApplicationException(
+          s"The change to execution $eid could not be applied: its computing unit was not " +
+            s"given the datasets and models the operator reads. ${refused.getMessage}",
+          refused.status
+        )
+      case refused: AttachRefused =>
+        logger.warn(
+          s"A change to execution $eid failed: the file service answered ${refused.status} " +
+            "when asked to give its computing unit the datasets and models the operator " +
+            s"reads. ${refused.getMessage}"
+        )
+        throw new InternalServerErrorException(
+          s"The change to execution $eid could not be applied: its computing unit could not " +
+            "be given the datasets and models the operator reads.",
+          refused
+        )
+      case unanswered: AttachUnanswered if unanswered.timedOut =>
+        throw notApplied(
+          "giving its computing unit the datasets and models the operator reads took longer " +
+            s"than $AttachDeadline.",
+          Response.Status.GATEWAY_TIMEOUT
+        )
+      case unanswered: AttachUnanswered =>
+        logger.warn(s"A change to execution $eid failed: ${unanswered.getMessage}", unanswered)
+        throw notApplied(
+          "the file service could not be reached. Try again in a moment.",
+          Response.Status.SERVICE_UNAVAILABLE
+        )
+    }
+  }
+
+  /**
+    * The change `request` asks for, made into the operator to run by the compiling service,
+    * with the versions its code reads. What the service refuses with a 400 or a 404 is refused
+    * here with its words.
+    */
+  private def madeToRun(request: UpdateRequest, authorization: String): Made = {
     val eid = request.executionId
     def notMade(why: String, status: Response.Status): WebApplicationException =
       new WebApplicationException(
@@ -268,7 +345,7 @@ class OperatorUpdates(
             s"execution $eid."
         )
       }
-      made
+      Made(made, update.versions.map(_.place).distinct.sorted)
     } catch {
       case refused: CompileRefused if refused.status == Response.Status.BAD_REQUEST.getStatusCode =>
         throw new BadRequestException(refused.getMessage)

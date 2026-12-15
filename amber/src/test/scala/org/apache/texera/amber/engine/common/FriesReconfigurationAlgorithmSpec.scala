@@ -106,8 +106,9 @@ class FriesReconfigurationAlgorithmSpec extends AnyFlatSpec {
 
   private def reconfigureRequest(opIds: String*): WorkflowReconfigureRequest =
     WorkflowReconfigureRequest(
-      reconfiguration =
-        opIds.map(opId => UpdateExecutorRequest(physicalOpId(opId), OpExecInitInfo.Empty)),
+      reconfiguration = opIds.map(opId =>
+        UpdateExecutorRequest(physicalOpId(opId), OpExecInitInfo.Empty, Seq.empty)
+      ),
       reconfigurationId = "reconfiguration-1"
     )
 

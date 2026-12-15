@@ -184,12 +184,14 @@ class DataProcessorRPCHandlerInitializerSpec extends AnyFlatSpec with RpcHandler
     assert(planned.inputs.listing.contains(listing))
     assert(read(planned) == "Dear Ada,")
 
-    // A change to the operator while its run is paused brings a new descriptor and nothing
-    // else: the operator goes on reading what its plan says.
+    // A change to the operator while its run is paused brings a new descriptor, and for an
+    // operator of code the versions the code reads: the operator goes on reading the files its
+    // plan says.
     initializer.updateExecutor(
       UpdateExecutorRequest(
         PhysicalOpIdentity(OperatorIdentity("dp-rpc-init"), "main"),
-        OpExecWithClassName(classOf[ReadingExec].getName, "as-changed")
+        OpExecWithClassName(classOf[ReadingExec].getName, "as-changed"),
+        Seq.empty
       ),
       rpcContext
     )

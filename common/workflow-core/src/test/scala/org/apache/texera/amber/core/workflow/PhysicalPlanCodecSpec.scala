@@ -22,6 +22,7 @@ package org.apache.texera.amber.core.workflow
 import org.apache.texera.amber.core.executor.{
   FileListing,
   InputFile,
+  InputVersion,
   OpExecInitInfo,
   OpExecWithClassName,
   OpExecWithCode,
@@ -175,6 +176,23 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   // What a plan may not give as a file's place: the object that held a file, or a link to it,
   // as plans had them once; a version or a folder of the space, not a file of a version; a way
   // out of the version; and a place in what a unit is not given file by file.
+  private val notPlacesOfAVersion = Seq(
+    "s3://texera-dataset/dataset-1",
+    "/datasets/7/3",
+    "datasets/7/3/",
+    "datasets/7/3/a.csv",
+    "datasets/7/../8/3",
+    "datasets/7",
+    "datasets/0/3",
+    "datasets/7/-3",
+    "datasets/7/x",
+    "dataset/7/3",
+    "environments/7/3",
+    "mounts/42/datasets/7/3",
+    "../../etc",
+    "dataset-1:d4t4"
+  )
+
   private val notPlacesOfAFile = Seq(
     "s3://texera-dataset/dataset-1/data/gdm5/a",
     "http://texera-rustfs:9000/texera-dataset/a?X-Amz-Signature=5ecr3t",
@@ -240,6 +258,12 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     BoundEnvironment("Default", 1, 1, Seq(EnvironmentBuild("d" * 64, defaultPlace)))
   )
 
+  // The versions the UDF's code reads as folders, in the order of their names.
+  private val udfVersions = Seq(
+    InputVersion("/dataset/a@x.io/ds/v3", "datasets/7/3"),
+    InputVersion("/model/a@x.io/onset ünï/v1", "models/9/1")
+  )
+
   private val udf = withPorts(
     operator("udf", executor = OpExecWithCode("print('héllo')\nyield {'k': 1}\n", "python")).copy(
       locationPreference = Some(RoundRobinPreference),
@@ -249,7 +273,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       isOneToManyOp = true,
       suggestedWorkerNum = Some(3),
       pythonEnvironment = fullEnvironment,
-      repositoryMounts = Some(RepositoryMounts(Set("dataset-1:d4t4", "model-1:m0d3l")))
+      inputs = OperatorInputs(versions = udfVersions)
     ),
     inputs = Seq(
       InputPort(PortIdentity(0), "left", disallowMultiLinks = true) -> everyType,
@@ -399,6 +423,35 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )
   }
 
+  it should "list the places of the versions a plan's code reads once each and in order, however many operators read a version" in {
+    // The local aggregate's code reads the dataset version the UDF's reads, under the name it
+    // has since it was renamed, and a model of its own.
+    val plan = fullPlan.setOperator(
+      fullPlan
+        .getOperator(localAgg.id)
+        .withInputs(
+          OperatorInputs(versions =
+            Seq(
+              InputVersion("/dataset/a@x.io/renamed/v3", "datasets/7/3"),
+              InputVersion("/model/a@x.io/first/v2", "models/10/2")
+            )
+          )
+        )
+    )
+
+    assert(plan.inputVersions == Seq("datasets/7/3", "models/10/2", "models/9/1"))
+    // The same list whatever order the operators are met in.
+    assert(
+      PhysicalPlan(plan.operators.toSeq.reverse.toSet, plan.links).inputVersions ==
+        plan.inputVersions
+    )
+    assert(fullPlan.inputVersions == Seq("datasets/7/3", "models/9/1"))
+    // A file an operator reads is no version its code reads, and a version is no file.
+    assert(planOf(Seq(scan), Nil).inputVersions.isEmpty)
+    assert(planOf(Seq(udf), Nil).inputPlaces.isEmpty)
+    assert(planOf(Seq(operator("op")), Nil).inputVersions.isEmpty)
+  }
+
   it should "save and read back every partitioning, as a requirement and as a fixed rule" in {
     val partitionings: Seq[PartitionInfo] = Seq(
       HashPartition(List("k", "Value")),
@@ -487,7 +540,9 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       operator("op").withSuggestedWorkerNum(16).withPythonEnvironment(fullEnvironment),
       // a version that asked for nothing, with one build, made
       operator("op").withPythonEnvironment(defaultEnvironment),
-      operator("op").copy(repositoryMounts = Some(RepositoryMounts(Set("r:c"))))
+      operator("op").withInputs(
+        OperatorInputs(versions = Seq(InputVersion("/model/o@x.io/m/v1", "models/1/1")))
+      )
     ).foreach { op =>
       withClue(s"$op: ") {
         assertRoundTrips(contextOf(), planOf(Seq(op), Nil))
@@ -507,7 +562,10 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       // a version that holds no file is listed all the same, apart from no listing
       OperatorInputs(listing = Some(FileListing())),
       OperatorInputs(csvParserMaxColumns = Some(1)),
-      scanInputs
+      OperatorInputs(versions = udfVersions),
+      scanInputs,
+      // an operator whose code reads versions, and that reads files too
+      scanInputs.withVersions(udfVersions)
     ).foreach { inputs =>
       withClue(s"$inputs: ") {
         val json =
@@ -953,7 +1011,6 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
         "isLoopStart",
         "suggestedWorkerNum",
         "pythonEnvironment",
-        "repositoryMounts",
         "inputs",
         "storageLocations"
       ),
@@ -992,7 +1049,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       executionId,
       udf.id,
       udf.opExecInitInfo,
-      None,
+      Nil,
       PythonEnvironmentRef.Requested(picked = Some(12))
     )
     Seq[(String, Product, Set[String])](
@@ -1011,7 +1068,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       (
         "OperatorUpdate",
         update,
-        Set("executionId", "opId", "opExecInitInfo", "repositoryMounts", "pythonEnvironment")
+        Set("executionId", "opId", "opExecInitInfo", "versions", "pythonEnvironment")
       )
     ).foreach {
       case (what, value, saved) =>
@@ -1022,7 +1079,8 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     assertAccountedFor(
       "PhysicalOp, in a change to it",
       operator("op").productElementNames.toSeq,
-      saved = Set("id", "opExecInitInfo", "repositoryMounts", "pythonEnvironment"),
+      // of its inputs, the versions its code reads: the rest of them the running operator keeps
+      saved = Set("id", "opExecInitInfo", "inputs", "pythonEnvironment"),
       leftOut = Map(
         "workflowId" -> keptRunning,
         "executionId" -> "the change's, saved once",
@@ -1037,7 +1095,6 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
         "requiresMaterializedExecution" -> keptRunning,
         "isLoopStart" -> keptRunning,
         "suggestedWorkerNum" -> keptRunning,
-        "inputs" -> keptRunning,
         "storageLocations" -> keptRunning,
         "resourceBinding" -> "an operator made to run holds none, and saving one is refused"
       )
@@ -1089,7 +1146,12 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       outputPartitionRule = PartitionRule.Fixed(UnknownPartition()),
       suggestedWorkerNum = Some(2),
       pythonEnvironment = fullEnvironment,
-      repositoryMounts = Some(RepositoryMounts(Set("dataset-1:d4t4", "model-2:m0d3l")))
+      inputs = OperatorInputs(versions =
+        Seq(
+          InputVersion("/dataset/a@x.io/ds/v3", "datasets/7/3"),
+          InputVersion("/model/a@x.io/onset/v1", "models/9/1")
+        )
+      )
     ),
     inputs = Seq(
       InputPort(PortIdentity(0), "in") -> goldenRow,
@@ -1180,20 +1242,20 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   private val goldenPlans: Seq[(String, ExecutionPlan)] = Seq(
-    "physical-plan-v6.json" -> goldenExecutionPlan,
-    "physical-plan-v6-materialized.json" ->
+    "physical-plan-v7.json" -> goldenExecutionPlan,
+    "physical-plan-v7-materialized.json" ->
       ExecutionPlan(goldenMaterializedContext, planOf(Seq(goldenSource), Nil))
   )
 
   // The UDF's code changed while the run is paused; it reads the same datasets and models.
-  private val goldenUpdateFile = "operator-update-v6.json"
+  private val goldenUpdateFile = "operator-update-v7.json"
   private val goldenChangedUdf =
     goldenUdf.copy(opExecInitInfo = OpExecWithCode("yield tuple_  # changed", "python"))
   private val goldenUpdate = OperatorUpdate(
     executionId,
     goldenUdf.id,
     goldenChangedUdf.opExecInitInfo,
-    goldenUdf.repositoryMounts,
+    goldenUdf.inputs.versions,
     PythonEnvironmentRef.Requested(picked = Some(12), required = Some("hugging-face"))
   )
 
@@ -1738,6 +1800,36 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     }
   }
 
+  it should "refuse to save a version with no name or no place, at a place that is not a version's in the file space, given twice or out of the order of the names" in {
+    val version = udfVersions.head
+    def reading(versions: InputVersion*) =
+      save(fullContext, fullPlanWithUdf(_.withInputs(OperatorInputs(versions = versions))))
+    assertRefused(reading(version.copy(name = "")))(
+      "A version operator udf-main reads has no name"
+    )
+    assertRefused(reading(version.copy(place = "")))(
+      s"The version ${version.name} of operator udf-main does not say where it is kept"
+    )
+    // the same name, wherever the version is
+    assertRefused(reading(version, version.copy(place = "datasets/8/1")))(
+      s"The version ${version.name} of operator udf-main appears twice"
+    )
+    assertRefused(reading(version.copy(name = "/model/b"), version.copy(name = "/model/a")))(
+      "The versions operator udf-main reads are not in the order of their names: version " +
+        "/model/b comes before version /model/a."
+    )
+    notPlacesOfAVersion.foreach { place =>
+      withClue(s"'$place': ") {
+        assertRefused(reading(version.copy(place = place)))(
+          s"The version ${version.name} of operator udf-main is at '$place', which is not the " +
+            "place of a version of a dataset or of a model in the file space"
+        )
+      }
+    }
+    // Two names may be one version's: a dataset that was renamed between two parameters.
+    reading(version, version.copy(name = version.name + "-renamed"))
+  }
+
   // ----- what it refuses to read -----
 
   private val valid: StoredPhysicalPlan = PhysicalPlanCodec.encode(fullExecutionPlan)
@@ -1965,9 +2057,9 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       "output port 0 of operator udf-main appears twice"
     )
     assertUnreadable(
-      withStoredOp(udf.id)(_.update(_.repositoryMounts :+= "dataset-1:d4t4"))
+      withStoredOp(udf.id)(_.update(_.inputs.versions :+= udfVersions.last))
     )(
-      "Repository dataset-1:d4t4 of operator udf-main appears twice"
+      s"The version ${udfVersions.last.name} of operator udf-main appears twice"
     )
   }
 
@@ -2000,15 +2092,31 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     }
   }
 
-  it should "refuse mounts that RepositoryMounts refuses, and read an operator that names none as mounting none" in {
-    Seq("no-commit", "../..:d4t4", "dataset-1:../etc").foreach { locator =>
-      assertUnreadable(withStoredOp(udf.id)(_.update(_.repositoryMounts := Seq(locator))))(
-        "udf-main cannot mount",
-        s"Invalid mount locator '$locator'"
-      )
+  it should "refuse a version with no name or no place, at a place that is not a version's in the file space, or out of the order of the names; and read an operator that names none as reading none" in {
+    def reading(edit: OperatorInputs => OperatorInputs) =
+      withStoredOp(udf.id)(_.update(_.inputs.modify(edit)))
+    val versions = valid.operators(indexOf(udf.id)).getInputs.versions
+    assert(versions == udfVersions)
+    assertUnreadable(reading(_.update(_.versions(0).name := "")))(
+      "A version operator udf-main reads has no name"
+    )
+    assertUnreadable(reading(_.update(_.versions(1).place := "")))(
+      s"The version ${udfVersions(1).name} of operator udf-main does not say where it is kept"
+    )
+    assertUnreadable(reading(_.withVersions(versions.reverse)))(
+      "The versions operator udf-main reads are not in the order of their names: version " +
+        s"${udfVersions(1).name} comes before version ${udfVersions(0).name}."
+    )
+    notPlacesOfAVersion.foreach { place =>
+      withClue(s"'$place': ") {
+        assertUnreadable(reading(_.update(_.versions(0).place := place)))(
+          s"The version ${udfVersions(0).name} of operator udf-main is at '$place', which is " +
+            "not the place of a version of a dataset or of a model in the file space"
+        )
+      }
     }
-    val none = PhysicalPlanCodec.decode(withStoredOp(udf.id)(_.update(_.repositoryMounts := Nil)))
-    assert(none.plan.getOperator(udf.id).repositoryMounts.isEmpty)
+    val none = PhysicalPlanCodec.decode(reading(_.withVersions(Nil)))
+    assert(none.plan.getOperator(udf.id).inputs.versions.isEmpty)
   }
 
   it should "refuse an environment version a unit could not run" in {
@@ -2222,7 +2330,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   it should "write each field but one at its default" in {
     val written = compact(parse(validJson))
     Seq(
-      "\"formatVersion\":6",
+      "\"formatVersion\":7",
       // port 0 of an operator is the default of a port's id, and is left out
       "{\"fromOpId\":{\"logicalOpId\":{\"id\":\"scan\"},\"layerName\":\"main\"}," +
         "\"toOpId\":{\"logicalOpId\":{\"id\":\"udf\"},\"layerName\":\"main\"}}",
@@ -2234,7 +2342,9 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       "\"isLoopStart\":true",
       "\"warehouse\":\"lake-wh\"",
       "\"suggestedWorkerNum\":3",
-      "\"repositoryMounts\":[\"dataset-1:d4t4\",\"model-1:m0d3l\"]",
+      "\"inputs\":{\"versions\":[{\"name\":\"/dataset/a@x.io/ds/v3\",\"place\":" +
+        "\"datasets/7/3\"},{\"name\":\"/model/a@x.io/onset ünï/v1\",\"place\":" +
+        "\"models/9/1\"}]}",
       "\"pythonEnvironment\":{\"name\":\"nlp ünï\",\"rid\":12,\"version\":3,\"builds\":[{\"key\":\"" +
         "e" * 64 + "\",\"place\":\"" + nlpPlace + "\"},{\"key\":\"" + "d" * 64 +
         "\",\"place\":\"" + defaultPlace + "\"}],\"requested\":{\"picked\":12,\"required\":" +
@@ -2255,7 +2365,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       save(contextOf(), planOf(Seq(operator("op")), Nil))
     )
     assert(
-      compact(parse(noneOfThem)) == "{\"formatVersion\":6,\"workflowId\":{\"id\":\"7\"}," +
+      compact(parse(noneOfThem)) == "{\"formatVersion\":7,\"workflowId\":{\"id\":\"7\"}," +
         "\"executionId\":{\"id\":\"42\"},\"settings\":{\"dataTransferBatchSize\":400," +
         "\"executionMode\":\"PIPELINED\"},\"operators\":[{\"id\":{\"logicalOpId\":{\"id\":\"op\"}," +
         "\"layerName\":\"main\"},\"opExecInitInfo\":{\"opExecWithClassName\":{\"className\":" +
@@ -2333,17 +2443,18 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
 
   it should "refuse JSON in another format version before looking at its fields" in {
     val laterVersion = editedJson(validJson) {
-      case ("formatVersion", _)  => Some("formatVersion" -> JInt(7))
-      case ("isLoopStart", flag) => Some("aFieldOfVersion7" -> flag)
+      case ("formatVersion", _)  => Some("formatVersion" -> JInt(8))
+      case ("isLoopStart", flag) => Some("aFieldOfVersion8" -> flag)
     }
     assert(
       refusal(PhysicalPlanCodec.fromJson(laterVersion)) ==
-        "The plan is in format version 7, but this reader reads version 6."
+        "The plan is in format version 8, but this reader reads version 7."
     )
     // The versions before: one with no saved results, one whose environments were package lists
     // a unit installed, one whose operators could not run on the nodes of a role, one whose
-    // builds a unit fetched, by their digests, where it now runs them at their places, and one
-    // whose files a unit read through signed links, where it now reads them in its folder.
+    // builds a unit fetched, by their digests, where it now runs them at their places, one
+    // whose files a unit read through signed links, where it now reads them in its folder, and
+    // one whose code read no version of a dataset or of a model as a folder.
     Seq(
       JInt(0) -> "0",
       JInt(1) -> "1",
@@ -2351,21 +2462,22 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       JInt(3) -> "3",
       JInt(4) -> "4",
       JInt(5) -> "5",
-      JString("6") -> "\"6\"",
-      JDouble(6.0) -> "6.0"
+      JInt(6) -> "6",
+      JString("7") -> "\"7\"",
+      JDouble(7.0) -> "7.0"
     ).foreach {
       case (version, written) =>
         val json = editedJson(validJson) {
           case ("formatVersion", _) => Some("formatVersion" -> version)
         }
         assertRefused(PhysicalPlanCodec.fromJson(json))(
-          s"The plan is in format version $written, but this reader reads version 6."
+          s"The plan is in format version $written, but this reader reads version 7."
         )
     }
     val noVersion = editedJson(validJson) { case ("formatVersion", _) => None }
     assert(
       refusal(PhysicalPlanCodec.fromJson(noVersion)) ==
-        "The plan names no format version; this reader reads version 6."
+        "The plan names no format version; this reader reads version 7."
     )
   }
 
@@ -2447,7 +2559,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       executionId,
       op.id,
       op.opExecInitInfo,
-      op.repositoryMounts,
+      op.inputs.versions,
       op.pythonEnvironment match {
         case PythonEnvironmentRef.Bound(_, requested)  => requested
         case requested: PythonEnvironmentRef.Requested => requested
@@ -2461,10 +2573,10 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   it should "save a change to an operator and read it back, from the message and from its JSON" in {
     Seq(
       "new code that reads datasets" -> changedUdf,
-      "new code that reads none" -> changedUdf.copy(repositoryMounts = None),
+      "new code that reads none" -> changedUdf.withInputs(OperatorInputs()),
       "new settings" -> udf.copy(
         opExecInitInfo = OpExecWithClassName("org.example.FilterOpExec", """{"value":"é"}"""),
-        repositoryMounts = None
+        inputs = OperatorInputs()
       ),
       // A change saves the environment the operator as changed asks for, not one it is bound to.
       "an operator that asks for an environment it picked" ->
@@ -2494,7 +2606,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
           "executionId",
           "opId",
           "opExecInitInfo",
-          "repositoryMounts",
+          "versions",
           "pythonEnvironment"
         )
     )
@@ -2504,9 +2616,17 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     Seq("inputPorts", "outputPorts", "links", "schema", "partitionRequirement").foreach { field =>
       assert(!json.contains(s""""$field""""), s"$field is in a change")
     }
-    // mounts that are none are left out
-    val noMounts = assertUpdateRoundTrips(changedUdf.copy(repositoryMounts = None))
-    assert(!noMounts.contains("\"repositoryMounts\""))
+    // versions that are none are left out
+    val noVersions = assertUpdateRoundTrips(changedUdf.withInputs(OperatorInputs()))
+    assert(!noVersions.contains("\"versions\""))
+    // of what the operator reads, only the versions: its files and its listing are the running
+    // operator's, which a change leaves as they are
+    val alsoScanning =
+      assertUpdateRoundTrips(changedUdf.withInputs(scanInputs.withVersions(udfVersions)))
+    assert(alsoScanning.contains("\"versions\""))
+    Seq("files", "listing", "csvParserMaxColumns", "inputs").foreach { field =>
+      assert(!alsoScanning.contains(s""""$field""""), s"$field is in a change")
+    }
     // what it asks for, never the version it is bound to, and nothing when it asks for nothing
     val asked = assertUpdateRoundTrips(changedUdf)
     assert(asked.contains("\"picked\": 12") && asked.contains("\"required\": \"hugging-face\""))
@@ -2538,24 +2658,31 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   private def assertUpdateUnreadable(stored: StoredOperatorUpdate)(expected: String*): Unit =
     assertRefused(PhysicalPlanCodec.decodeUpdate(stored))(expected: _*)
 
-  it should "refuse a change of no execution or operator, with no executor, or with mounts RepositoryMounts refuses" in {
+  it should "refuse a change of no execution or operator, with no executor, or that reads versions a plan may not name" in {
     assertUpdateUnreadable(validUpdate.clearExecutionId)("The operator update names no execution.")
     assertUpdateUnreadable(validUpdate.clearOpId)("The operator update names no operator.")
     assertUpdateUnreadable(validUpdate.withOpExecInitInfo(OpExecInitInfo.Empty))(
       "The update of operator udf-main gives it no executor."
     )
-    assertUpdateUnreadable(validUpdate.update(_.repositoryMounts := Seq("../..:d4t4")))(
-      "udf-main cannot mount",
-      "Invalid mount locator '../..:d4t4'"
+    notPlacesOfAVersion.foreach { place =>
+      withClue(s"'$place': ") {
+        assertUpdateUnreadable(validUpdate.update(_.versions(0).place := place))(
+          s"The version ${udfVersions(0).name} of operator udf-main is at '$place', which is " +
+            "not the place of a version of a dataset or of a model in the file space"
+        )
+      }
+    }
+    assertUpdateUnreadable(validUpdate.update(_.versions(0).name := ""))(
+      "A version operator udf-main reads has no name"
     )
-    assertUpdateUnreadable(validUpdate.update(_.repositoryMounts :+= "dataset-1:d4t4"))(
-      "Repository dataset-1:d4t4 of operator udf-main appears twice"
+    assertUpdateUnreadable(validUpdate.update(_.versions :+= udfVersions.last))(
+      s"The version ${udfVersions.last.name} of operator udf-main appears twice"
+    )
+    assertUpdateUnreadable(validUpdate.withVersions(udfVersions.reverse))(
+      "The versions operator udf-main reads are not in the order of their names"
     )
     assert(
-      PhysicalPlanCodec
-        .decodeUpdate(validUpdate.update(_.repositoryMounts := Nil))
-        .repositoryMounts
-        .isEmpty
+      PhysicalPlanCodec.decodeUpdate(validUpdate.withVersions(Nil)).versions.isEmpty
     )
   }
 
@@ -2580,19 +2707,19 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )("The operator update names no operator.")
     // another version, or none, before anything else
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JInt(7))
-      case ("opId", id)         => Some("aFieldOfVersion7" -> id)
-    })("The operator update is in format version 7, but this reader reads version 6.")
+      case ("formatVersion", _) => Some("formatVersion" -> JInt(8))
+      case ("opId", id)         => Some("aFieldOfVersion8" -> id)
+    })("The operator update is in format version 8, but this reader reads version 7.")
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JInt(5))
-    })("The operator update is in format version 5, but this reader reads version 6.")
+      case ("formatVersion", _) => Some("formatVersion" -> JInt(6))
+    })("The operator update is in format version 6, but this reader reads version 7.")
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JString("6"))
+      case ("formatVersion", _) => Some("formatVersion" -> JString("7"))
     })(
-      "The operator update is in format version \"6\", but this reader reads version 6."
+      "The operator update is in format version \"7\", but this reader reads version 7."
     )
     refused(editedJson(json) { case ("formatVersion", _) => None })(
-      "The operator update names no format version; this reader reads version 6."
+      "The operator update names no format version; this reader reads version 7."
     )
     // not one JSON object
     refused(json.take(json.length / 2))("The operator update is not JSON")

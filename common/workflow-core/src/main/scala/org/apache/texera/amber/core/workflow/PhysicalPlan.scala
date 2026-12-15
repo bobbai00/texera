@@ -209,6 +209,15 @@ case class PhysicalPlan(
   def inputPlaces: Seq[String] =
     operators.toSeq.flatMap(_.inputs.files.map(_.place)).distinct.sorted
 
+  /**
+    * The versions of datasets and of models the code of the plan's operators reads as folders,
+    * each by its place in the file space, once and in order: what the computing unit that runs
+    * the plan is to be given whole before it is handed it.
+    */
+  @JsonIgnore
+  def inputVersions: Seq[String] =
+    operators.toSeq.flatMap(_.inputs.versions.map(_.place)).distinct.sorted
+
   @JsonIgnore
   def getPhysicalOpByWorkerId(workerId: ActorVirtualIdentity): PhysicalOp =
     getOperator(VirtualIdentityUtils.getPhysicalOpId(workerId))

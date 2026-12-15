@@ -28,6 +28,7 @@ import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.amber.core.executor.{
   ExecFactory,
   InputFile,
+  InputVersion,
   OpExecWithClassName,
   OpExecWithCode,
   OperatorExecutor,
@@ -56,7 +57,6 @@ import org.apache.texera.amber.core.workflow.{
   OnRole,
   BoundEnvironment,
   PythonEnvironmentRef,
-  RepositoryMounts,
   SchemaNotAvailableException,
   WorkflowContext
 }
@@ -143,9 +143,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
       settings: CompileSettings = CompileSettings.Default,
       locator: InputFileLocator = FixtureInputs.locator,
       lister: DatasetVersionLister = FixtureInputs.lister,
-      repositories: Option[RepositoryVersionResolver] = Some(
-        TestOperators.fixtureRepositoryResolver
-      ),
+      repositories: RepositoryVersionResolver = TestOperators.fixtureRepositoryResolver,
       environments: PythonEnvironmentResolver = TestOperators.fixtureEnvironment(_),
       context: WorkflowContext = newContext()
   ): WorkflowCompiler =
@@ -1525,7 +1523,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
   private class RecordingResolver(refused: Set[String] = Set.empty)
       extends RepositoryVersionResolver {
     val asked: mutable.ArrayBuffer[String] = mutable.ArrayBuffer.empty
-    override def resolve(versionPath: String): (String, String) = {
+    override def resolve(versionPath: String): InputVersion = {
       asked += versionPath
       if (refused.contains(versionPath)) throw new FileNotFoundException(versionPath)
       TestOperators.fixtureRepositoryResolver.resolve(versionPath)
@@ -1599,8 +1597,12 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
   private def physicalOpOf(result: WorkflowCompilationResult, op: LogicalOp): PhysicalOp =
     result.physicalPlan.get.getPhysicalOpsOfLogicalOp(op.operatorIdentifier).head
 
-  private def pinnedTo(name: String, inputType: String, locator: String): UiUDFParameter =
-    uiParameter(name, inputType, locator)
+  private def pinnedTo(name: String, inputType: String, place: String): UiUDFParameter =
+    uiParameter(name, inputType, place)
+
+  // The two versions as the fixture resolver pins them.
+  private val datasetVersion = InputVersion(datasetVersionPath, "datasets/1/1")
+  private val modelVersion = InputVersion(modelVersionPath, "models/2/2")
 
   "WorkflowCompiler for a run" should
     "pin what each UDF names and keep only the result on the operator" in {
@@ -1609,22 +1611,21 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val downstream = resourceTupleUdf()
 
     val result =
-      runCompiler(repositories = Some(resolver)).compile(resourcePlan(source, downstream))
+      runCompiler(repositories = resolver).compile(resourcePlan(source, downstream))
 
     // No operator of a plan made to run holds a binding for the engine to force.
     assert(result.physicalPlan.get.operators.forall(_.resourceBinding.isEmpty))
     val sourceOp = physicalOpOf(result, source)
-    assert(
-      sourceOp.repositoryMounts.contains(RepositoryMounts(Set("dataset-1:d4t4", "model-1:m0d3l")))
-    )
-    // The code names each repository commit: the plan is made for no unit's mount directory.
+    assert(sourceOp.inputs == OperatorInputs(versions = Seq(datasetVersion, modelVersion)))
+    // The code names each version's place in the file space: the plan is made for no unit's
+    // folder.
     assert(
       sourceOp.opExecInitInfo == OpExecWithCode(
         PythonUdfUiParameterInjector.inject(
           sourceUdfCode,
           List(
-            pinnedTo("DATA", "dataset", "dataset-1:d4t4"),
-            pinnedTo("MODEL", "model", "model-1:m0d3l"),
+            pinnedTo("DATA", "dataset", "datasets/1/1"),
+            pinnedTo("MODEL", "model", "models/2/2"),
             uiParameter("count", "", "7", AttributeType.INTEGER)
           )
         ),
@@ -1632,12 +1633,12 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
       )
     )
     val downstreamOp = physicalOpOf(result, downstream)
-    assert(downstreamOp.repositoryMounts.contains(RepositoryMounts(Set("dataset-1:d4t4"))))
+    assert(downstreamOp.inputs == OperatorInputs(versions = Seq(datasetVersion)))
     assert(
       downstreamOp.opExecInitInfo == OpExecWithCode(
         PythonUdfUiParameterInjector.inject(
           tupleUdfCode,
-          List(pinnedTo("DATA", "dataset", "dataset-1:d4t4"))
+          List(pinnedTo("DATA", "dataset", "datasets/1/1"))
         ),
         "python"
       )
@@ -1645,7 +1646,10 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     assert(
       resolver.asked.sorted == List(datasetVersionPath, datasetVersionPath, modelVersionPath)
     )
-    // Binding changes only the code and what to mount: the schemas are those of the compile.
+    // What the unit that runs the plan is to be given whole, each version once.
+    assert(result.physicalPlan.get.inputVersions == Seq("datasets/1/1", "models/2/2"))
+    assert(result.physicalPlan.get.inputPlaces.isEmpty)
+    // Binding changes only the code and what the code reads: the schemas are those of the compile.
     assert(result.operatorIdToError.isEmpty)
     assert(
       result.operatorIdToOutputSchemas(downstream.operatorIdentifier).values.toList ==
@@ -1658,10 +1662,13 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val resolver = new RecordingResolver
     val csv = csvOp(TestOperators.CountrySalesSmallCsvPath)
 
-    val result = runCompiler(repositories = Some(resolver)).compile(pojo(List(csv), List.empty))
+    val result = runCompiler(repositories = resolver).compile(pojo(List(csv), List.empty))
 
     val op = physicalOpOf(result, csv)
-    assert(op.repositoryMounts.isEmpty && op.resourceBinding.isEmpty)
+    assert(op.inputs.versions.isEmpty && op.resourceBinding.isEmpty)
+    // The file the scan reads is still what it reads.
+    assert(op.inputs.files.nonEmpty)
+    assert(result.physicalPlan.get.inputVersions.isEmpty)
     assert(op.opExecInitInfo.isInstanceOf[OpExecWithClassName])
     assert(resolver.asked.isEmpty)
     assertSavable(result)
@@ -1693,7 +1700,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
           )
         )
       ),
-      runCompiler(repositories = Some(resolver))
+      runCompiler(repositories = resolver)
     )
     // Both schema errors, the Projection's own first: then the UDF's, whose input schema is not
     // available.
@@ -1717,7 +1724,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val failure =
       runFailure(
         resourcePlan(source, resourceTupleUdf()),
-        runCompiler(repositories = Some(resolver))
+        runCompiler(repositories = resolver)
       )
 
     // Only the source names the model.
@@ -1741,7 +1748,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
       val resolver: RepositoryVersionResolver = _ => throw fault
 
       val thrown = intercept[RuntimeException] {
-        runCompiler(repositories = Some(resolver))
+        runCompiler(repositories = resolver)
           .compile(pojo(List(resourceSourceUdf()), List.empty))
       }
 
@@ -1756,7 +1763,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val downstream = resourceTupleUdf()
 
     val failure =
-      runFailure(resourcePlan(source, downstream), runCompiler(repositories = Some(resolver)))
+      runFailure(resourcePlan(source, downstream), runCompiler(repositories = resolver))
 
     assert(failure.operatorErrors.keys.toList == List(source, downstream).map(_.operatorIdentifier))
     failure.operatorErrors.foreach {
@@ -1771,47 +1778,40 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     assert(failure.getMessage == messageListing(failure, 2, List(source, downstream)))
   }
 
-  // What an operator whose code names a dataset or a model is refused with, where the compile
-  // has nothing to pin them with.
-  private val resourceParameterRefusal =
-    "A parameter of this operator's code names a dataset or a model. A computing unit is given " +
-      "no folder of a dataset or of a model, so the operator cannot run."
-
-  it should "refuse each operator whose code names a dataset or a model, with nothing to pin them" in {
-    // As a deployment compiles: a computing unit is given the files its scans read, and no
-    // folder of a dataset or of a model.
-    val source = resourceSourceUdf()
-    val downstream = resourceTupleUdf()
-
-    val failure = runFailure(resourcePlan(source, downstream), runCompiler(repositories = None))
-
-    // Each operator that names one, by itself: one refusal hides no other.
-    assert(failure.operatorErrors.keys.toList == List(source, downstream).map(_.operatorIdentifier))
-    failure.operatorErrors.foreach {
-      case (op, error) =>
-        assert(error.`type` == COMPILATION_ERROR)
-        assert(error.operatorId == op.id)
-        assert(
-          error.message ==
-            s"${classOf[ResourceParameterRefused].getName}: $resourceParameterRefusal"
-        )
-    }
-    assert(failure.getMessage == messageListing(failure, 2, List(source, downstream)))
-    assert(failure.getCause.isInstanceOf[ResourceParameterRefused], failure.getCause)
-  }
-
-  it should "make the plan of a workflow that names no dataset or model, with nothing to pin them" in {
+  it should "look up no version for a workflow whose code names no dataset or model" in {
     // A UDF whose parameters are plain values names none, and neither does a scan.
     val plain = new PythonUDFSourceOpDescV2
     plain.code = sourceUdfCode
     plain.columns = List(new Attribute("a", AttributeType.INTEGER))
     plain.uiParameters = List(uiParameter("count", "", "7", AttributeType.INTEGER))
     val csv = csvOp(TestOperators.CountrySalesSmallCsvPath)
+    val unasked: RepositoryVersionResolver = path => fail(s"asked to pin $path")
 
-    val result = runCompiler(repositories = None).compile(pojo(List(plain, csv), List.empty))
+    val result = runCompiler(repositories = unasked).compile(pojo(List(plain, csv), List.empty))
 
     assert(result.operatorIdToError.isEmpty, s"unexpected errors: ${result.operatorIdToError}")
-    assert(result.physicalPlan.get.operators.forall(_.repositoryMounts.isEmpty))
+    assert(result.physicalPlan.get.operators.forall(_.inputs.versions.isEmpty))
+    assertSavable(result)
+  }
+
+  it should "pin a version two operators name under two paths as each names it, to the one place" in {
+    // A legacy path names the dataset without its kind: the resolver gives the version under
+    // the path with the kind in front, so the plan holds one name for it.
+    val legacyPath = "/owner@x.com/sales/v1"
+    val resolver: RepositoryVersionResolver = {
+      case `legacyPath` | `datasetVersionPath` => datasetVersion
+      case other                               => throw new FileNotFoundException(other)
+    }
+    val source = resourceSourceUdf()
+    source.uiParameters = List(uiParameter("DATA", "dataset", legacyPath))
+    val downstream = resourceTupleUdf()
+
+    val result =
+      runCompiler(repositories = resolver).compile(resourcePlan(source, downstream))
+
+    assert(physicalOpOf(result, source).inputs.versions == Seq(datasetVersion))
+    assert(physicalOpOf(result, downstream).inputs.versions == Seq(datasetVersion))
+    assert(result.physicalPlan.get.inputVersions == Seq("datasets/1/1"))
     assertSavable(result)
   }
 
@@ -1827,7 +1827,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     assert(result.operatorIdToError.isEmpty, s"unexpected errors: ${result.operatorIdToError}")
     val sourceOp = physicalOpOf(result, source)
     assert(sourceOp.resourceBinding.isDefined)
-    assert(sourceOp.repositoryMounts.isEmpty)
+    assert(sourceOp.inputs.versions.isEmpty)
     assert(
       sourceOp.opExecInitInfo == OpExecWithCode(
         PythonUdfUiParameterInjector.inject(sourceUdfCode, source.uiParameters),
@@ -1843,31 +1843,33 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val resolver = new RecordingResolver
     val source = resourceSourceUdf()
     val unbound = physicalOpOf(newCompiler().compile(pojo(List(source), List.empty)), source)
-    val toRun = runCompiler(repositories = Some(resolver)).compile(pojo(List(source), List.empty))
+    val toRun = runCompiler(repositories = resolver).compile(pojo(List(source), List.empty))
     assertSavable(toRun)
     val inPlan = physicalOpOf(toRun, source)
 
-    val bound = WorkflowCompiler.bindResources(unbound, Some(resolver))
+    val bound = WorkflowCompiler.bindResources(unbound, resolver)
 
     assert(bound.resourceBinding.isEmpty)
     assert(bound.opExecInitInfo == inPlan.opExecInitInfo)
-    assert(bound.repositoryMounts.nonEmpty)
-    assert(bound.repositoryMounts == inPlan.repositoryMounts)
+    assert(bound.inputs.versions == Seq(datasetVersion, modelVersion))
+    assert(bound.inputs == inPlan.inputs)
     // An operator with nothing to bind comes back as it is.
-    assert(WorkflowCompiler.bindResources(bound, Some(resolver)) eq bound)
+    assert(WorkflowCompiler.bindResources(bound, resolver) eq bound)
   }
 
-  it should "refuse an operator whose code names a dataset or a model, with nothing to pin them" in {
+  it should "keep what else an operator reads beside the versions it pins, and ask for nothing where there is nothing to pin" in {
     val source = resourceSourceUdf()
+    val files = Seq(InputFile("dataset:///7/3/a.csv", "datasets/7/3/a.csv"))
     val unbound = physicalOpOf(newCompiler().compile(pojo(List(source), List.empty)), source)
+      .withInputs(OperatorInputs(files = files))
 
-    val refusal = intercept[ResourceParameterRefused](WorkflowCompiler.bindResources(unbound, None))
+    val bound = WorkflowCompiler.bindResources(unbound, new RecordingResolver)
 
-    assert(refusal.getMessage == resourceParameterRefusal)
-    // An operator that names none needs nothing to pin them with.
+    assert(bound.inputs == OperatorInputs(files, versions = Seq(datasetVersion, modelVersion)))
+    // An operator that names none is asked nothing about.
     val csv = csvOp(TestOperators.CountrySalesSmallCsvPath)
     val plain = physicalOpOf(newCompiler().compile(pojo(List(csv), List.empty)), csv)
-    assert(WorkflowCompiler.bindResources(plain, None) eq plain)
+    assert(WorkflowCompiler.bindResources(plain, path => fail(s"asked to pin $path")) eq plain)
   }
 
   // -------------------- Python environments --------------------
@@ -2078,7 +2080,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val source = udfIn(Some(nobodys))
     val downstream = resourceTupleUdf()
     val compiler =
-      runCompiler(repositories = Some(refusing), environments = new RecordingEnvironments)
+      runCompiler(repositories = refusing, environments = new RecordingEnvironments)
 
     val failure = runFailure(resourcePlan(source, downstream), compiler)
 

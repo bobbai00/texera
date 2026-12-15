@@ -53,7 +53,6 @@ import org.apache.texera.amber.engine.common.client.AmberClient
 import org.apache.texera.amber.engine.common.executionruntimestate.ExecutionMetadataStore
 import org.apache.texera.amber.engine.e2e.TestUtils.{
   fixtureBindings,
-  fixtureUnitMountRoot,
   readMaterializedResults,
   workflowContext
 }
@@ -246,7 +245,6 @@ class PythonEnvironmentIntegrationSpec
       resultService,
       store,
       failed,
-      Some(fixtureUnitMountRoot),
       environments,
       createAmberRuntime = new AmberClient(system, _, _, _, _)
     )

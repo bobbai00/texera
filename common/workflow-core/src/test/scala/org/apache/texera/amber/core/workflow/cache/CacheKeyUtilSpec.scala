@@ -22,6 +22,7 @@ package org.apache.texera.amber.core.workflow.cache
 import org.apache.texera.amber.core.executor.{
   FileListing,
   InputFile,
+  InputVersion,
   OpExecInitInfo,
   OpExecWithCode,
   OperatorInputs
@@ -42,8 +43,7 @@ import org.apache.texera.amber.core.workflow.{
   PortIdentity,
   BoundEnvironment,
   EnvironmentBuild,
-  PythonEnvironmentRef,
-  RepositoryMounts
+  PythonEnvironmentRef
 }
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -260,19 +260,28 @@ class CacheKeyUtilSpec extends AnyFlatSpec with Matchers {
       not equal base
   }
 
-  it should "change when the commit of a dataset or model the upstream code mounts changes" in {
-    def mounting(locators: String*): String =
-      keyOf(
-        planOf(
-          eid = 41,
-          change = _.copy(repositoryMounts = Some(RepositoryMounts(locators.toSet)))
-        ),
-        "b"
-      ).hash
-    mounting("dataset-1:c0mm1t") should not equal keyOf(planOf(eid = 41), "b").hash
-    mounting("dataset-1:c0mm1t") should not equal mounting("dataset-1:c0mm1t2")
-    mounting("dataset-1:c0mm1t", "model-2:m0d3l") shouldEqual
-      mounting("model-2:m0d3l", "dataset-1:c0mm1t")
+  it should "change when a version of a dataset or of a model the upstream code reads changes" in {
+    def reading(versions: InputVersion*): String =
+      keyOf(planOf(eid = 41, inputs = OperatorInputs(versions = versions)), "b").hash
+    val dataset = InputVersion("/dataset/a@x.io/ds/v3", "datasets/7/3")
+    val model = InputVersion("/model/a@x.io/onset/v1", "models/9/1")
+    reading(dataset) should not equal keyOf(planOf(eid = 41), "b").hash
+    // Another version of the dataset, another dataset under the name, and a model at the number.
+    Seq("datasets/7/4", "datasets/8/3", "models/7/3").foreach { place =>
+      withClue(s"$place: ") {
+        reading(dataset.copy(place = place)) should not equal reading(dataset)
+      }
+    }
+    // The same version under another name, as after its dataset was renamed.
+    reading(dataset.copy(name = "/dataset/a@x.io/renamed/v3")) should not equal reading(dataset)
+    reading(dataset, model) should not equal reading(dataset)
+    // The order the versions come in is not theirs: a plan names them in the order of their names.
+    reading(dataset, model) shouldEqual reading(model, dataset)
+  }
+
+  it should "hash an operator that reads files as it did before a plan could name a version" in {
+    val json = keyOf(planOf(eid = 41, inputs = scanned), "b").json
+    json should not include "\"versions\""
   }
 
   it should "change with the build an upstream operator runs in, not with its environment's name or version" in {
@@ -305,11 +314,11 @@ class CacheKeyUtilSpec extends AnyFlatSpec with Matchers {
   }
 
   it should "hash an operator that reads nothing from outside the execution by its executor and its schemas alone" in {
-    // None of these operators has inputs, mounts or an environment.
+    // None of these operators has inputs or an environment.
     val json = keyOf(linearPlan(), "c").json
     Seq(
       "inputs",
-      "repositoryMounts",
+      "versions",
       "pythonRequirements",
       "environmentBuild",
       "pickedEnvironment",

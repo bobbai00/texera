@@ -80,7 +80,6 @@ import org.apache.texera.common.compiler.{CompileFor, CompileSettings, PlanToRun
 import org.scalatest.Assertions
 
 import java.net.URI
-import java.nio.file.{Path, Paths}
 
 object TestUtils {
 
@@ -133,7 +132,7 @@ object TestUtils {
     settings = CompileSettings.Default,
     locator = FixtureInputs.locator,
     lister = FixtureInputs.lister,
-    repositories = Some(TestOperators.fixtureRepositoryResolver),
+    repositories = TestOperators.fixtureRepositoryResolver,
     environments = TestOperators.fixtureEnvironment(_)
   )
 
@@ -149,9 +148,6 @@ object TestUtils {
       config: CoordinatorConfig = CoordinatorConfig.default
   ): CoordinatorConfig =
     config.copy(inputFolder = Some(FixtureInputs.unitFolder))
-
-  /** The directory the computing unit of a spec mounts datasets and models under. */
-  val fixtureUnitMountRoot: Path = Paths.get("/mnt/texera-mounts")
 
   /** `plan` as a request to create an execution sends it: the JSON the editor holds. */
   def sentPlan(plan: LogicalPlanPojo): JsonNode = objectMapper.readTree(plan.toJson)
@@ -205,7 +201,7 @@ object TestUtils {
       context.costHints = readBack.context.costHints
       Workflow(
         context,
-        WorkflowExecutionService.mountedUnder(readBack.plan, Some(fixtureUnitMountRoot))
+        WorkflowExecutionService.mountedUnder(readBack.plan, Some(FixtureInputs.unitFolder))
       )
     } else {
       // The compile PlanToRun.make makes a run's plan with, not saved: for a run, so an error
@@ -554,7 +550,9 @@ object TestUtils {
     // PAUSED and terminal states.)
     val reconfigured = client.coordinatorInterface.reconfigureWorkflow(
       WorkflowReconfigureRequest(
-        reconfiguration = physicalOps.map(op => UpdateExecutorRequest(op.id, newOpExecInitInfo)),
+        reconfiguration = physicalOps.map(op =>
+          UpdateExecutorRequest(op.id, newOpExecInitInfo, op.inputs.versions)
+        ),
         reconfigurationId = "test-reconfigure-1"
       ),
       ()

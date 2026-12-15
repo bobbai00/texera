@@ -32,7 +32,7 @@ UI parameters use one metadata contract with language-specific syntax and runtim
 | Declaration parsers | `python-ui-udf-parameters-parser.ts`, `r-ui-udf-parameters-parser.ts`, `java-ui-udf-parameters-parser.ts` | Read and edit each language's syntax; delegate metadata policy |
 | Editor synchronization | `UiUdfParametersSyncService` | Observe Yjs and preserve user values by name and resource kind |
 | Compilation | Python/R/Java injector adapters | Validate the shared model and encode values using the appropriate runtime API |
-| Resource binding | `UdfUiParameterSupport`, `UdfRepositoryDirectories` | Pin selected versions when a plan is made to run, with the resolver the compile is given; the computing unit that runs it gives the code each version's directory. A deployment gives the compile no resolver, because a computing unit is given no folder of a dataset or of a model: a plan made to run refuses an operator whose parameter names one |
+| Resource binding | `UdfUiParameterSupport`, `UdfRepositoryDirectories` | Pin selected versions when a plan is made to run, with the resolver the compile is given: each to its place in the file space, which the plan names among what the operator reads. The computing unit is given each version whole before it is handed the plan, and puts its own folder of the file space in front of the place, so the code gets the version's directory |
 | Runtime | PyTexera SDK / `texera-rudf` SDK / JVM | Construct native values and maintain per-operator state |
 
 ```text

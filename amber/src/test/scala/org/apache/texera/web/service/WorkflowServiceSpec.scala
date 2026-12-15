@@ -228,7 +228,7 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
         started = ConcurrentHashMap.newKeySet(),
         newRun = (context, _, executionStateStore, errorHandler) => {
           buildFailure.foreach(failure => throw failure)
-          new WorkflowExecutionService(context, null, executionStateStore, errorHandler, None) {
+          new WorkflowExecutionService(context, null, executionStateStore, errorHandler) {
             override def startPlan(
                 executionPlan: ExecutionPlan,
                 startedBy: Int,
@@ -339,7 +339,7 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
       context.executionId = ExecutionIdentity(eid.toLong)
       stateStore.metadataStore.updateState(_.withExecutionId(ExecutionIdentity(eid.toLong)))
     }
-    new WorkflowExecutionService(context, null, stateStore, (_: Throwable) => (), None)
+    new WorkflowExecutionService(context, null, stateStore, (_: Throwable) => ())
   }
 
   /** What the record of `run` was told: the state and the reason of each change, in order. */

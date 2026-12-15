@@ -45,16 +45,17 @@ import java.util.UUID
   * Changes to the operators of a paused run ([[OperatorUpdate]]), as the Dashboard service made
   * them to run ([[applyUpdate]]).
   *
-  * @param startedBy the user who started the execution: only the changes they ask for apply
-  * @param mountRoot the directory this computing unit mounts datasets and models under; None on
-  *                  a unit that mounts none
+  * @param startedBy   the user who started the execution: only the changes they ask for apply
+  * @param inputFolder where this computing unit has its folder of the file space mounted, in
+  *                    which the code of an operator reads the versions of datasets and of
+  *                    models its plan names; None on a unit that has none
   */
 class ExecutionReconfigurationService(
     client: AmberClient,
     stateStore: ExecutionStateStore,
     workflow: Workflow,
     startedBy: Int,
-    mountRoot: Option[Path]
+    inputFolder: Option[Path]
 ) extends SubscriptionManager
     with LazyLogging {
 
@@ -71,7 +72,7 @@ class ExecutionReconfigurationService(
     *
     * Only the user who started the execution may ask for it, and the change must be this
     * execution's, of an operator the running plan has, keep the Python environment that operator
-    * runs in, and read no dataset or model unless this unit mounts them.
+    * runs in, and read no dataset or model unless this unit has a folder of the file space.
     *
     * @param requester the user who asks for the change; None for a request of no user
     * @return why the change is refused (Left), or the logical operator that changes (Right)
@@ -133,14 +134,16 @@ class ExecutionReconfigurationService(
         (),
         "The operator's Python environment cannot change while the run is paused."
       )
+      // The operator keeps the files its plan gave it: a change replaces its executor, and the
+      // versions of datasets and of models its code reads.
       stored = running.copy(
         opExecInitInfo = update.opExecInitInfo,
-        repositoryMounts = update.repositoryMounts
+        inputs = running.inputs.withVersions(update.versions)
       )
-      // A change that reads what this unit cannot mount is refused here, rather than failing
-      // the run on resume.
+      // A change whose code reads a version on a unit that has no folder of the file space is
+      // refused here, rather than failing the run on resume.
       changed <-
-        try Right(UdfRepositoryDirectories.mountedUnder(mountRoot)(stored))
+        try Right(UdfRepositoryDirectories.mountedUnder(inputFolder)(stored))
         catch {
           case refused @ (_: IllegalStateException | _: IllegalArgumentException) =>
             Left(refused.getMessage)
@@ -167,7 +170,9 @@ class ExecutionReconfigurationService(
 
     val reconfigurationId = UUID.randomUUID().toString
     val updateExecutorRequests =
-      reconfigurations.map(op => UpdateExecutorRequest(op.id, op.opExecInitInfo))
+      reconfigurations.map(op =>
+        UpdateExecutorRequest(op.id, op.opExecInitInfo, op.inputs.versions)
+      )
     dispatch(
       WorkflowReconfigureRequest(
         reconfiguration = updateExecutorRequests,

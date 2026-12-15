@@ -301,9 +301,9 @@ class TestUiParameterSupport:
         with pytest.raises(TypeError, match="must be an AttributeType"):
             operator.UiParameter("count", object())
 
-    def test_resource_parameter_receives_its_mount_directory(self):
+    def test_resource_parameter_receives_the_directory_of_its_version(self):
         operator = _make_param_op(
-            {"MODEL": "/mnt/texera-mounts/model-1/abc123"},
+            {"MODEL": "/var/lib/texera/mounts/42/models/1/2"},
             (
                 "model_parameter",
                 ("MODEL", AttributeType.STRING),
@@ -313,7 +313,7 @@ class TestUiParameterSupport:
 
         operator.open()
 
-        assert operator.model_parameter.value == "/mnt/texera-mounts/model-1/abc123"
+        assert operator.model_parameter.value == "/var/lib/texera/mounts/42/models/1/2"
         assert operator.model_parameter.resource is Resource.MODEL
 
     def test_resource_parameter_rejects_anything_but_a_resource(self):

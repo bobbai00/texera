@@ -21,9 +21,9 @@ package org.apache.texera.amber.operator.udf
 
 import com.fasterxml.jackson.annotation.{JsonProperty, JsonPropertyDescription}
 import com.kjetland.jackson.jsonSchema.annotations.JsonSchemaTitle
-import org.apache.texera.amber.core.executor.OpExecWithCode
+import org.apache.texera.amber.core.executor.{InputVersion, OpExecWithCode}
 import org.apache.texera.amber.core.storage.RepositoryVersionResolver
-import org.apache.texera.amber.core.workflow.{BoundResources, RepositoryMounts, ResourceBinding}
+import org.apache.texera.amber.core.workflow.{BoundResources, ResourceBinding}
 
 /** Shared serialized UI-parameter property, and the datasets and models its values name. */
 trait UdfUiParameterSupport {
@@ -50,8 +50,8 @@ trait UdfUiParameterSupport {
 
   /**
     * What the plan made to run pins for this UDF, None when no parameter names a dataset or
-    * model: each version path resolved to its repository commit, and the code rebuilt with the
-    * commit's locator in the path's place (see [[UdfRepositoryDirectories]]).
+    * model: each version path resolved to the version's place in the file space, and the code
+    * rebuilt with the place in the path's place (see [[UdfRepositoryDirectories]]).
     */
   protected final def resourceBinding(code: String): Option[ResourceBinding] =
     Option.when(Option(uiParameters).exists(_.exists(isResource))) {
@@ -60,24 +60,23 @@ trait UdfUiParameterSupport {
       val language = uiParameterLanguage
       new ResourceBinding {
         override def bind(resolver: RepositoryVersionResolver): BoundResources = {
-          val locators = Set.newBuilder[String]
+          val versions = Seq.newBuilder[InputVersion]
           val bound = parameters.map { parameter =>
             if (!isResource(parameter)) parameter
             else {
-              val (repositoryName, commitHash) =
-                resolver.resolve(selectedVersionPath(parameter))
-              val locator = RepositoryMounts.locator(repositoryName, commitHash)
+              val version = resolver.resolve(selectedVersionPath(parameter))
               val pinned = new UiUDFParameter
               pinned.attribute = parameter.attribute
               pinned.inputType = parameter.inputType
-              pinned.value = locator
-              locators += locator
+              pinned.value = version.place
+              versions += version
               pinned
             }
           }
           BoundResources(
             OpExecWithCode(injectParameterValues(code, bound), language),
-            locators.result()
+            // As a plan holds them: two parameters may name one version.
+            versions.result().distinct.sortBy(_.name)
           )
         }
       }

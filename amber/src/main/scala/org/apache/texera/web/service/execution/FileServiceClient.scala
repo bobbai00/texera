@@ -71,28 +71,37 @@ object FileServiceClient {
 /**
   * The file service, as the Dashboard service asks it to give a computing unit the files a run
   * reads (design/file-space.md). A run reads the files of datasets and of models in its unit's
-  * folder of the file space, where the file service alone puts them. Each request is made for
-  * a user, with the user's own token: the file service gives a unit only what that user may
+  * folder of the file space, where the file service alone puts them: the files its scans read,
+  * and each version the code of an operator reads as a folder. Each request is made for a
+  * user, with the user's own token: the file service gives a unit only what that user may
   * read, and only a unit that user may run workflows on.
   */
 trait FileServiceClient {
 
   /**
-    * Has computing unit `cuid` given the files at `places`. Asked again, the file service
-    * leaves what the unit has and adds what it lacks.
+    * Has computing unit `cuid` given the files at `files`, and every file of the versions at
+    * `versions`. Asked again, the file service leaves what the unit has and adds what it lacks.
     *
-    * @param places        each file by its place in the file space, as a plan holds it:
+    * @param files         each file by its place in the file space, as a plan holds it:
     *                      `datasets/7/3/raw/visits.csv`
+    * @param versions      each version the unit is given whole, by its place in the file
+    *                      space, as a plan holds it: `models/9/1`
     * @param authorization the `Authorization` header of the user the files are read for
     * @throws AttachRefused    if the file service refuses
     * @throws AttachUnanswered if it cannot be reached, or does not answer by the deadline
     */
-  def attach(cuid: Int, places: Seq[String], authorization: String, deadline: FiniteDuration): Unit
+  def attach(
+      cuid: Int,
+      files: Seq[String],
+      versions: Seq[String],
+      authorization: String,
+      deadline: FiniteDuration
+  ): Unit
 }
 
 /**
   * The file service at `endpoint`, asked over HTTP: `POST /api/attachment/{cuid}` with
-  * `{"files": [...]}`, which answers 204 once the unit has the files
+  * `{"files": [...], "versions": [...]}`, which answers 204 once the unit has the files
   * (`org.apache.texera.service.resource.ComputingUnitAttachmentResource`).
   *
   * @param endpoint the service's address, up to its port
@@ -111,13 +120,16 @@ class HttpFileServiceClient(
 
   override def attach(
       cuid: Int,
-      places: Seq[String],
+      files: Seq[String],
+      versions: Seq[String],
       authorization: String,
       deadline: FiniteDuration
   ): Unit = {
     val body = mapper.createObjectNode()
-    val files = body.putArray("files")
-    places.foreach(files.add)
+    val askedFiles = body.putArray("files")
+    files.foreach(askedFiles.add)
+    val askedVersions = body.putArray("versions")
+    versions.foreach(askedVersions.add)
     val request = HttpRequest
       .newBuilder(endpoint.resolve(s"/api/attachment/$cuid"))
       .timeout(Duration.ofMillis(deadline.toMillis))

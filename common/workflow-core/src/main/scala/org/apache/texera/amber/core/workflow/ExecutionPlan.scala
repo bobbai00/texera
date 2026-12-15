@@ -19,7 +19,7 @@
 
 package org.apache.texera.amber.core.workflow
 
-import org.apache.texera.amber.core.executor.OpExecInitInfo
+import org.apache.texera.amber.core.executor.{InputVersion, OpExecInitInfo}
 import org.apache.texera.amber.core.storage.VFSURIFactory
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, PhysicalOpIdentity}
 import org.apache.texera.amber.core.workflow.OutputPort.OutputMode
@@ -92,7 +92,8 @@ final case class CostHints(
   * operator's new executor, and what its new code reads. The rest of the operator, its ports and
   * links included, stays as the running plan has it.
   *
-  * @param repositoryMounts  the datasets and models the new code reads; None when it reads none
+  * @param versions          the versions of datasets and of models the new code reads as
+  *                          folders, as an operator's inputs have them; none when it reads none
   * @param pythonEnvironment the environment the changed operator asks for. Its workers keep the
   *                          interpreter they run, so the engine refuses a change that asks for
   *                          another than the running operator did.
@@ -101,6 +102,6 @@ final case class OperatorUpdate(
     executionId: ExecutionIdentity,
     opId: PhysicalOpIdentity,
     opExecInitInfo: OpExecInitInfo,
-    repositoryMounts: Option[RepositoryMounts],
+    versions: Seq[InputVersion],
     pythonEnvironment: PythonEnvironmentRef.Requested = PythonEnvironmentRef.Default
 )

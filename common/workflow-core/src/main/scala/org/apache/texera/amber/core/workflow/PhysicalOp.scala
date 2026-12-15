@@ -223,8 +223,6 @@ case class PhysicalOp(
     suggestedWorkerNum: Option[Int] = None,
     // the Python environment the operator's workers run in (see PythonEnvironmentRef)
     pythonEnvironment: PythonEnvironmentRef = PythonEnvironmentRef.Default,
-    // the repositories opExecInitInfo's code reads (see RepositoryMounts)
-    repositoryMounts: Option[RepositoryMounts] = None,
     // what the operator reads from outside the run (see ExecutorInputs)
     inputs: OperatorInputs = OperatorInputs.defaultInstance,
     // where each output port is stored when the run stores it: the base URI its result and state

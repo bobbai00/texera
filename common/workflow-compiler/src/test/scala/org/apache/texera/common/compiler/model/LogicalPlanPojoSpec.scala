@@ -222,7 +222,7 @@ class LogicalPlanPojoSpec extends AnyFlatSpec with Matchers {
             settings = CompileSettings.Default,
             locator = FixtureInputs.locator,
             lister = FixtureInputs.lister,
-            repositories = Some(TestOperators.fixtureRepositoryResolver),
+            repositories = TestOperators.fixtureRepositoryResolver,
             environments = TestOperators.fixtureEnvironment(_)
           )
         ).compile(pojo)

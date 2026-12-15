@@ -31,12 +31,14 @@ object RecordingFileService {
     * What the Dashboard service asked the file service to give a computing unit.
     *
     * @param places        the files, each by its place in the file space
+    * @param versions      the versions given whole, each by its place in the file space
     * @param authorization the `Authorization` header the request carried
     * @param deadline      how long the file service was given to answer
     */
   final case class Attached(
       cuid: Int,
       places: Seq[String],
+      versions: Seq[String],
       authorization: String,
       deadline: FiniteDuration
   )
@@ -61,11 +63,12 @@ class RecordingFileService(outcome: => Unit = ()) extends FileServiceClient {
 
   override def attach(
       cuid: Int,
-      places: Seq[String],
+      files: Seq[String],
+      versions: Seq[String],
       authorization: String,
       deadline: FiniteDuration
   ): Unit = {
-    asked.add(Attached(cuid, places, authorization, deadline))
+    asked.add(Attached(cuid, files, versions, authorization, deadline))
     outcome
   }
 }

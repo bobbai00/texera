@@ -176,10 +176,18 @@ object ExecutionCreator {
 
   /**
     * The plan of an execution as its computing unit is handed it, with the saved results it
-    * reads, and the files its operators read, each by its place in the file space
-    * ([[org.apache.texera.amber.core.workflow.PhysicalPlan.inputPlaces]]).
+    * reads, and what its operators read of datasets and of models, each by its place in the
+    * file space: the files its scans read
+    * ([[org.apache.texera.amber.core.workflow.PhysicalPlan.inputPlaces]]), and the versions the
+    * code of its operators reads as folders
+    * ([[org.apache.texera.amber.core.workflow.PhysicalPlan.inputVersions]]).
     */
-  private case class Planned(text: String, read: Seq[SavedResult], inputPlaces: Seq[String])
+  private case class Planned(
+      text: String,
+      read: Seq[SavedResult],
+      inputPlaces: Seq[String],
+      inputVersions: Seq[String]
+  )
 
   /**
     * What a create waits for before it looks for saved results: by each execution before it
@@ -268,15 +276,16 @@ final class WorkflowNotCompiled(
   *     record that fails closes the row as failed, "its plan could not be made" (500).
   *  1. The unit is given the files the plan's operators read: the file service is asked, with
   *     the user's own token, to attach them to the unit ([[FileServiceClient.attach]]), each
-  *     by the place in the file space the plan holds for it. The unit's workers then find
-  *     them in the unit's folder of the file space (design/file-space.md). A plan that reads
-  *     no file asks nothing. A file service that refuses closes the row as failed, "its
-  *     computing unit was not given its files: …" with the service's reason, and the create
-  *     is answered with it: 403 for a version the user may no longer read, 404 for a file that
-  *     is gone, 409 for a unit that has ended or has no folder in the file space, 503 for a
-  *     unit that stayed busy. A service that cannot be reached closes the row too (503), and
-  *     so does one that does not answer by [[ExecutionCreator.AttachDeadline]] (504), or that
-  *     fails (500).
+  *     by the place in the file space the plan holds for it. They are the files its scans
+  *     read, and every file of each version of a dataset or of a model the code of an operator
+  *     reads as a folder. The unit's workers then find them in the unit's folder of the file
+  *     space (design/file-space.md). A plan that reads none asks nothing. A file service that
+  *     refuses closes the row as failed, "its computing unit was not given its files: …" with
+  *     the service's reason, and the create is answered with it: 403 for a version the user
+  *     may no longer read, 404 for a file that is gone, 409 for a unit that has ended or has
+  *     no folder in the file space, 503 for a unit that stayed busy. A service that cannot be
+  *     reached closes the row too (503), and so does one that does not answer by
+  *     [[ExecutionCreator.AttachDeadline]] (504), or that fails (500).
   *  1. The execution's namespace is made in the warehouse it writes into, and on a REST catalog
   *     the token its unit writes there with, which also reads the tables of the saved results
   *     in the plan ([[ExecutionCatalogAccess.open]]). A catalog that cannot do that closes the
@@ -297,7 +306,8 @@ final class WorkflowNotCompiled(
   * looking at the failure.
   *
   * @param units         hands the plan to the execution's computing unit
-  * @param files         gives the execution's computing unit the files its plan reads
+  * @param files         gives the execution's computing unit the files and the versions of
+  *                      datasets and of models its plan reads
   * @param replayLogRoot where runs keep their replay logs; None when they keep none
   * @param background    looks at the user's earlier executions of the workflow, and lets go of
   *                      what gives way to those it closes, off the request's thread
@@ -422,13 +432,20 @@ class ExecutionCreator(
     }
     // Before the unit is handed the plan: a worker opens a file where the unit has its folder
     // of the file space mounted, and fails when the file is not there.
-    if (planned.inputPlaces.nonEmpty) {
+    if (planned.inputPlaces.nonEmpty || planned.inputVersions.nonEmpty) {
       closingOnFailure(eid, warehouse, filesNotAttached)(
-        files.attach(checked.computingUnitId, planned.inputPlaces, authorization, AttachDeadline)
+        files.attach(
+          checked.computingUnitId,
+          planned.inputPlaces,
+          planned.inputVersions,
+          authorization,
+          AttachDeadline
+        )
       )
       logger.info(
         s"Computing unit ${checked.computingUnitId} has the ${planned.inputPlaces.size} files " +
-          s"execution ${eid.id} reads."
+          s"and the ${planned.inputVersions.size} versions of datasets and of models execution " +
+          s"${eid.id} reads."
       )
     }
     val catalogToken = closingOnFailure(eid, warehouse, planNotMade)(
@@ -764,7 +781,7 @@ class ExecutionCreator(
                 s"${compiled.plan.operators.size} operators."
             )
           }
-          Planned(text, read, compiled.plan.inputPlaces)
+          Planned(text, read, compiled.plan.inputPlaces, compiled.plan.inputVersions)
         } else {
           logger.info(
             s"A saved result execution ${eid.id} of workflow ${wid.id} was to read was let go " +

@@ -19,7 +19,12 @@
 
 package org.apache.texera.amber.core.workflow
 
-import org.apache.texera.amber.core.executor.{OpExecInitInfo, OpExecWithCode}
+import org.apache.texera.amber.core.executor.{
+  InputVersion,
+  OpExecInitInfo,
+  OpExecWithCode,
+  OperatorInputs
+}
 import org.apache.texera.amber.core.storage.RepositoryVersionResolver
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType, Schema}
 import org.apache.texera.amber.core.virtualidentity.{
@@ -32,7 +37,6 @@ import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.scalatest.flatspec.AnyFlatSpec
 
 import java.net.URI
-import scala.jdk.CollectionConverters.IteratorHasAsScala
 
 class PhysicalOpSpec extends AnyFlatSpec {
 
@@ -204,15 +208,15 @@ class PhysicalOpSpec extends AnyFlatSpec {
     var forced = 0
     override def bind(resolver: RepositoryVersionResolver): BoundResources = {
       forced += 1
-      BoundResources(OpExecWithCode("bound", "python"), Set("dataset-1:abc123"))
+      BoundResources(OpExecWithCode("bound", "python"), Seq(version))
     }
   }
 
-  private val mounts = RepositoryMounts(Set("dataset-1:abc123"))
+  private val version = InputVersion("/dataset/a@x.io/ds/v1", "datasets/7/1")
 
-  "PhysicalOp" should "name nothing to mount and hold no binding by default" in {
+  "PhysicalOp" should "read no version of a dataset or of a model, and hold no binding, by default" in {
     val op = newOp("a")
-    assert(op.repositoryMounts.isEmpty)
+    assert(op.inputs.versions.isEmpty)
     assert(op.resourceBinding.isEmpty)
   }
 
@@ -223,7 +227,7 @@ class PhysicalOpSpec extends AnyFlatSpec {
     assert(binding.forced == 0)
     // The compile-time view stays as the operator built it until a plan to run binds it.
     assert(op.opExecInitInfo == OpExecInitInfo.Empty)
-    assert(op.repositoryMounts.isEmpty)
+    assert(op.inputs.versions.isEmpty)
     assert(op.withResourceBinding(None).resourceBinding.isEmpty)
   }
 
@@ -346,18 +350,15 @@ class PhysicalOpSpec extends AnyFlatSpec {
     }
   }
 
-  it should "carry what the operator mounts, and leave a binding out without forcing it" in {
+  it should "leave out the versions the operator's code reads, with its other inputs, and a binding without forcing it" in {
     val binding = new CountingBinding
     val op = newOp("a")
-      .copy(repositoryMounts = Some(mounts))
+      .withInputs(OperatorInputs(versions = Seq(version)))
       .withResourceBinding(Some(binding))
     val json = objectMapper.readTree(objectMapper.writeValueAsString(op))
-    val written = json.get("repositoryMounts")
-    assert(
-      written.get("locators").elements().asScala.map(_.asText()).toList == List(
-        "dataset-1:abc123"
-      )
-    )
+    assert(json.has("parallelizable"))
+    assert(!json.has("inputs"), s"the inputs are in $json")
+    assert(!json.toString.contains("datasets/7/1"), s"the version's place is in $json")
     assert(!json.has("resourceBinding"), s"the binding is in $json")
     assert(binding.forced == 0)
   }

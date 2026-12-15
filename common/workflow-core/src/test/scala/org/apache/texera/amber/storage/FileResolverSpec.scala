@@ -19,10 +19,12 @@
 
 package org.apache.texera.amber.storage
 
+import org.apache.texera.amber.core.executor.InputVersion
 import org.apache.texera.amber.core.storage.{
   Datasets,
   FileResolver,
   Models,
+  RepositoryVersionResolver,
   ResourceType,
   VersionedFile
 }
@@ -681,6 +683,108 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
   it should "not resolve a model under the dataset prefix" in {
     assertThrows[FileNotFoundException] {
       FileResolver.resolveVersion("/dataset/test_user@test.com/test_model/v1", testUser.getUid)
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // resolveInputVersion
+  // ---------------------------------------------------------------------------
+
+  "resolveInputVersion" should "give a version under the path it was named by, with its place in the file space" in {
+    assert(
+      FileResolver.resolveInputVersion(
+        "/dataset/test_user@test.com/test_dataset/v2",
+        testUser.getUid
+      ) == InputVersion(
+        "/dataset/test_user@test.com/test_dataset/v2",
+        s"datasets/${didOf("test_dataset")}/2"
+      )
+    )
+    assert(
+      FileResolver.resolveInputVersion("/model/test_user@test.com/test_model/v1", testUser.getUid)
+        == InputVersion(
+          "/model/test_user@test.com/test_model/v1",
+          s"models/${midOf("test_model")}/1"
+        )
+    )
+  }
+
+  it should "name a version by its path with its kind in front, however the path was written" in {
+    val named = InputVersion(
+      "/dataset/test_user@test.com/test_dataset/v1",
+      s"datasets/${didOf("test_dataset")}/1"
+    )
+    Seq(
+      // a legacy path, which names a dataset
+      "/test_user@test.com/test_dataset/v1",
+      "dataset/test_user@test.com/test_dataset/v1",
+      "/dataset/test_user@test.com/test_dataset/v1/",
+      "  /dataset/test_user@test.com/test_dataset/v1  ",
+      "/dataset//test_user@test.com/test_dataset/v1"
+    ).foreach { written =>
+      withClue(s"'$written': ") {
+        assert(FileResolver.resolveInputVersion(written, testUser.getUid) == named)
+      }
+    }
+  }
+
+  it should "give a place the file space reads as that version's" in {
+    Seq(
+      privateDatasetVersionPath -> privateDatasetVersion,
+      privateModelVersionPath -> privateModelVersion
+    )
+      .foreach {
+        case (versionPath, version) =>
+          val resolved = FileResolver.resolveInputVersion(versionPath, testUser.getUid)
+          assert(VersionPlace.parse(resolved.place).contains(version))
+      }
+  }
+
+  it should "resolve a version for whoever resolveVersion resolves it for, and refuse it to the rest alike" in {
+    for (versionPath <- Seq(privateDatasetVersionPath, privateModelVersionPath)) {
+      for (reader <- Seq(testUser, grantedUser)) {
+        assert(
+          FileResolver.resolveInputVersion(versionPath, reader.getUid).place ==
+            FileResolver.resolveVersion(versionPath, reader.getUid).toString
+        )
+      }
+      val unreadable = intercept[FileNotFoundException] {
+        FileResolver.resolveInputVersion(versionPath, otherUser.getUid)
+      }
+      val refused = intercept[FileNotFoundException] {
+        FileResolver.resolveVersion(versionPath, otherUser.getUid)
+      }
+      assert(unreadable.getMessage == refused.getMessage)
+    }
+    assertThrows[FileNotFoundException] {
+      FileResolver.resolveInputVersion(privateDatasetVersionPath, null)
+    }
+  }
+
+  it should "reject what names no version: a file, a path that stops short, nothing, a version that is not there" in {
+    Seq(
+      dataset1TxtFilePath,
+      "/dataset/test_user@test.com/test_dataset",
+      "",
+      null,
+      "/dataset/test_user@test.com/test_dataset/v99",
+      "/dataset/test_user@test.com/test_model/v1"
+    ).foreach { path =>
+      withClue(s"'$path': ") {
+        assertThrows[FileNotFoundException] {
+          FileResolver.resolveInputVersion(path, testUser.getUid)
+        }
+      }
+    }
+  }
+
+  "RepositoryVersionResolver.forUser" should "resolve versions on behalf of the user it was built for" in {
+    assert(
+      RepositoryVersionResolver.forUser(grantedUser.getUid).resolve(privateModelVersionPath) ==
+        InputVersion(privateModelVersionPath, privateModelVersion.toString)
+    )
+    assertThrows[FileNotFoundException] {
+      RepositoryVersionResolver.forUser(otherUser.getUid).resolve(privateModelVersionPath)
     }
   }
 

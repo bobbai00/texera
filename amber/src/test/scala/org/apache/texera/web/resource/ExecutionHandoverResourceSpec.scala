@@ -190,7 +190,7 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
         3600,
         started = ConcurrentHashMap.newKeySet(),
         newRun = (context, _, executionStateStore, errorHandler) =>
-          new WorkflowExecutionService(context, null, executionStateStore, errorHandler, None) {
+          new WorkflowExecutionService(context, null, executionStateStore, errorHandler) {
             override def startPlan(
                 executionPlan: ExecutionPlan,
                 startedBy: Int,
@@ -531,7 +531,7 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
     val service = new EnginelessService()
     val context = new WorkflowContext(WorkflowIdentity(wid), ExecutionIdentity(eid))
     service.executionService.onNext(
-      new WorkflowExecutionService(context, null, new ExecutionStateStore(), _ => (), None) {
+      new WorkflowExecutionService(context, null, new ExecutionStateStore(), _ => ()) {
         override def services: Option[RunServices] =
           changes.map(taking =>
             RunServices(

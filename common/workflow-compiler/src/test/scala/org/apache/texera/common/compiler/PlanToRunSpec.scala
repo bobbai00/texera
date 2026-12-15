@@ -19,6 +19,7 @@
 
 package org.apache.texera.common.compiler
 
+import org.apache.commons.vfs2.FileNotFoundException
 import org.apache.texera.amber.core.executor.{InputFile, OperatorInputs}
 import org.apache.texera.amber.core.storage.{
   FileSpaceDatasetVersionLister,
@@ -79,7 +80,7 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
     settings = CompileSettings.Default,
     locator = FixtureInputs.locator,
     lister = FixtureInputs.lister,
-    repositories = Some(TestOperators.fixtureRepositoryResolver),
+    repositories = TestOperators.fixtureRepositoryResolver,
     environments = TestOperators.fixtureEnvironment(_)
   )
 
@@ -140,10 +141,15 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
     PlanToRun.bindingsFor(7).lister shouldBe a[FileSpaceDatasetVersionLister]
   }
 
-  it should "bind a plan to nothing that pins a dataset or a model for an operator's code" in {
-    // A computing unit is given the files its scans read, and no folder of a dataset or of a
-    // model: an operator whose code names one is refused (`WorkflowCompilerSpec`).
-    PlanToRun.bindingsFor(7).repositories shouldBe None
+  it should "bind a plan to what pins the dataset and model versions its user may read" in {
+    // Which versions those are, and where each is, is `FileResolverSpec`'s. What is no path of
+    // a version is refused in that resolver's words, before anything is looked up.
+    for (repositories <- Seq(PlanToRun.bindingsFor(7).repositories, PlanToRun.repositoriesFor(7))) {
+      val refusal = intercept[FileNotFoundException] {
+        repositories.resolve("/dataset/owner@x.com/sales")
+      }
+      refusal.getMessage should include("'/dataset/owner@x.com/sales' is invalid")
+    }
   }
 
   it should "bind a plan to the environments of the catalog its user may run in" in {

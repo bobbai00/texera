@@ -280,6 +280,9 @@ message InitializeExecutorRequest {
 message UpdateExecutorRequest {
   core.PhysicalOpIdentity targetOpId = 1 [(scalapb.field).no_box = true];
   core.OpExecInitInfo newExecInitInfo = 2;
+  // The versions of datasets and of models the operator's new code reads as folders, in place
+  // of those the code it had read (OperatorInputs.versions).
+  repeated core.InputVersion versions = 3;
 }
 
 message PrepareCheckpointRequest{

@@ -20,6 +20,7 @@
 package org.apache.texera.amber.core.storage
 
 import org.apache.commons.vfs2.FileNotFoundException
+import org.apache.texera.amber.core.executor.InputVersion
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
 import org.apache.texera.dao.jooq.generated.tables.DatasetVersion.DATASET_VERSION
@@ -333,13 +334,26 @@ object FileResolver {
     * @throws org.apache.commons.vfs2.FileNotFoundException if the path names no version, or one
     *                                                       `reader` cannot read
     */
-  def resolveVersion(versionPath: String, reader: Integer): VersionPlace = {
-    val (resourceType, version) = lookupVersion(versionPath, reader)
-    VersionedFile.placeOf(resourceType, version.id, version.number)
+  def resolveVersion(versionPath: String, reader: Integer): VersionPlace =
+    lookupVersion(versionPath, reader)._2
+
+  /**
+    * Resolves a version path to the version as the code of an operator reads it, a folder, on
+    * behalf of `reader`: under the path every path of its files starts with, its kind in front
+    * (`/dataset/ownerEmail/datasetName/versionName`), with its place in the file space
+    * (`datasets/7/3`).
+    *
+    * @throws org.apache.commons.vfs2.FileNotFoundException if the path names no version, or one
+    *                                                       `reader` cannot read
+    */
+  def resolveInputVersion(versionPath: String, reader: Integer): InputVersion = {
+    val (name, place) = lookupVersion(versionPath, reader)
+    InputVersion(name, place.toString)
   }
 
-  // The version `versionPath` names, as `reader` may read it, with the kind of its resource.
-  private def lookupVersion(versionPath: String, reader: Integer): (ResourceType.Value, Version) = {
+  // The version `versionPath` names, as `reader` may read it: its path with its kind in front,
+  // and its place.
+  private def lookupVersion(versionPath: String, reader: Integer): (String, VersionPlace) = {
     // Nothing may follow the version: a longer path names a file, a different request.
     val (resourceType, ownerEmail, resourceName, versionName) =
       parsePrefixedPath(versionPath) match {
@@ -353,8 +367,10 @@ object FileResolver {
       }
 
     try {
-      resourceType ->
+      val version =
         lookup(resourceType, ownerEmail, resourceName, versionName, versionPath, Some(reader))
+      s"/$resourceType/$ownerEmail/$resourceName/$versionName" ->
+        VersionedFile.placeOf(resourceType, version.id, version.number)
     } catch {
       case e: Throwable => throw unwrapNotFound(e)
     }

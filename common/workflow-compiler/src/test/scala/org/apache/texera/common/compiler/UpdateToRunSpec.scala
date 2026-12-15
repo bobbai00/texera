@@ -20,7 +20,7 @@
 package org.apache.texera.common.compiler
 
 import org.apache.commons.vfs2.FileNotFoundException
-import org.apache.texera.amber.core.executor.{OpExecWithClassName, OpExecWithCode}
+import org.apache.texera.amber.core.executor.{InputVersion, OpExecWithClassName, OpExecWithCode}
 import org.apache.texera.amber.core.storage.RepositoryVersionResolver
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.virtualidentity.{
@@ -34,8 +34,7 @@ import org.apache.texera.amber.core.workflow.{
   PhysicalOp,
   PhysicalPlanCodec,
   PythonEnvironmentRef,
-  PortIdentity,
-  RepositoryMounts
+  PortIdentity
 }
 import org.apache.texera.amber.operator.filter.{
   ComparisonType,
@@ -200,9 +199,7 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
   private def make(
       changed: LogicalOp,
       workflow: LogicalPlanPojo = udfPlan(),
-      repositories: Option[RepositoryVersionResolver] = Some(
-        TestOperators.fixtureRepositoryResolver
-      ),
+      repositories: RepositoryVersionResolver = TestOperators.fixtureRepositoryResolver,
       reconfiguration: Option[() => Reconfiguration] = None
   ): String =
     UpdateToRun.make(
@@ -235,7 +232,7 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
       executionId,
       udfOpId,
       OpExecWithCode(changedCode("v2"), "python"),
-      None,
+      Nil,
       PythonEnvironmentRef.Default
     )
   }
@@ -260,15 +257,21 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
 
     val update = decoded(make(changed))
 
-    update.repositoryMounts shouldBe Some(RepositoryMounts(Set("dataset-1:d4t4")))
-    // The code names the repository commit: the unit that runs it knows where it mounts it.
+    update.versions shouldBe Seq(InputVersion("/dataset/owner@x.com/sales/v1", "datasets/1/1"))
+    // The code names the version's place in the file space: the unit that runs it knows where
+    // its folder of the space is.
     update.opExecInitInfo shouldBe OpExecWithCode(
       PythonUdfUiParameterInjector.inject(
         changedCode("v2"),
-        List(datasetParameter("dataset-1:d4t4"))
+        List(datasetParameter("datasets/1/1"))
       ),
       "python"
     )
+  }
+
+  it should "name no version in a change whose code names no dataset or model" in {
+    decoded(make(udf(code = changedCode("v3")))).versions shouldBe empty
+    decoded(make(limit("limit", 9))).versions shouldBe empty
   }
 
   it should "change an operator inside a loop block that refers to no loop variable, and a '$x' literal outside every block" in {
@@ -393,10 +396,10 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
     val thrown = intercept[IllegalStateException] {
       make(
         changed,
-        repositories = Some(versionPath => {
+        repositories = versionPath => {
           asked += versionPath
           throw databaseDown
-        })
+        }
       )
     }
 
@@ -404,30 +407,18 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
     asked.toList shouldBe List("/dataset/owner@x.com/sales/v1")
     // A version that is not there is the change's error, whatever it is thrown as.
     refused(
-      make(changed, repositories = Some(path => throw new FileNotFoundException(s"no $path")))
+      make(changed, repositories = path => throw new FileNotFoundException(s"no $path"))
     ) should include("no /dataset/owner@x.com/sales/v1")
   }
 
   it should "pin nothing for a change that names no dataset or model" in {
-    make(limit("limit", 7), repositories = Some(path => fail(s"asked to pin $path")))
-  }
+    val unasked: RepositoryVersionResolver = path => fail(s"asked to pin $path")
 
-  it should "refuse a change that names a dataset or a model, with nothing to pin them" in {
-    // As a deployment makes a change: a computing unit is given no folder of a dataset or of
-    // a model, so the running operator cannot be given one either.
-    val changed = udf(
-      code = changedCode("v2"),
-      parameters = List(datasetParameter("/dataset/owner@x.com/sales/v1"))
-    )
-
-    refused(make(changed, repositories = None)) shouldBe
-      "A parameter of this operator's code names a dataset or a model. A computing unit is " +
-        "given no folder of a dataset or of a model, so the operator cannot run."
-    // A change that names none is made as it is.
-    decoded(make(udf(code = changedCode("v3")), repositories = None)).opExecInitInfo shouldBe
-      OpExecWithCode(changedCode("v3"), "python")
-    decoded(make(limit("limit", 7), repositories = None)).opId shouldBe
+    decoded(make(limit("limit", 7), repositories = unasked)).opId shouldBe
       PhysicalOpIdentity(OperatorIdentity("limit"), "main")
+    // Nor for a UDF whose parameters are plain values.
+    decoded(make(udf(code = changedCode("v3")), repositories = unasked)).opExecInitInfo shouldBe
+      OpExecWithCode(changedCode("v3"), "python")
   }
 
   it should "refuse an operator the workflow sent does not have, as one that is not there" in {
