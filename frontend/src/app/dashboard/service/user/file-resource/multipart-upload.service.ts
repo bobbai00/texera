@@ -159,7 +159,7 @@ export class MultipartUploadService {
         emitProgress(Math.min(percentage, 99), "uploading", calculateStats(totalUploaded));
       };
 
-      // 1. INIT: ask backend to create a LakeFS multipart upload session
+      // 1. INIT: ask backend to create a multipart upload session
       const init$ = this.postMultipartControl<{ missingParts: number[]; completedPartsCount: number }>(
         endpoint,
         "init",

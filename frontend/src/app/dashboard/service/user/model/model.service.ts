@@ -194,7 +194,7 @@ export class ModelService {
   }
 
   /**
-   * Gets a pre-signed URL that reads one model file straight from the object store; opening it downloads the file
+   * Gets a link to one model file, which the File Service gives to itself and signs; opening it downloads the file
    * under its own name.
    */
   public getModelVersionSingleFilePresignedUrl(filePath: string, isLogin: boolean = true): Observable<string> {

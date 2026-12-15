@@ -351,8 +351,8 @@ export class DownloadService {
     );
   }
 
-  // The presigned URL names the file itself (LakeFS adds the attachment Content-Disposition), so the browser streams
-  // the object straight from storage rather than through a Blob held in this tab.
+  // The link names the file itself (the File Service adds the attachment Content-Disposition), so the browser streams
+  // the file straight from the service rather than through a Blob held in this tab.
   private downloadFromPresignedUrl(presignedUrl$: Observable<string>, filePath: string): Observable<string> {
     return presignedUrl$.pipe(
       switchMap(url => this.checkPresignedUrlServes(url).pipe(map(() => url))),
@@ -367,8 +367,8 @@ export class DownloadService {
     );
   }
 
-  // The browser hides a navigation's response from JS, so a failing storage request would replace Texera with the
-  // storage error page. Reading one byte first lets that failure surface as a toast instead. An empty object answers
+  // The browser hides a navigation's response from JS, so a link that fails would replace Texera with the
+  // service's error. Reading one byte first lets that failure surface as a toast instead. An empty file answers
   // 416 to any range, which still proves the URL works.
   private checkPresignedUrlServes(url: string): Observable<unknown> {
     return this.http

@@ -83,8 +83,8 @@ export class DatasetService {
   }
 
   /**
-   * Gets a pre-signed URL that reads a single file of a dataset version straight from the object store.
-   * The URL carries an attachment Content-Disposition with the file's name, so opening it downloads the file.
+   * Gets a link to a single file of a dataset version, which the File Service gives to itself and signs.
+   * The file comes with an attachment Content-Disposition of its name, so opening the link downloads it.
    * @param filePath Relative file path within the dataset.
    * @param isLogin Determine whether a user is currently logged in
    */
@@ -147,7 +147,7 @@ export class DatasetService {
   }
 
   /**
-   * Deletes a dataset file from LakeFS.
+   * Deletes a dataset file from what waits to become the next version.
    * @param did Dataset ID
    * @param filePath File path to delete
    */
