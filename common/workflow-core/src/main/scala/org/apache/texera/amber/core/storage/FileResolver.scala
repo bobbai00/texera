@@ -32,9 +32,23 @@ import java.nio.file.{InvalidPathException, Paths}
 import scala.jdk.CollectionConverters.IteratorHasAsScala
 
 /**
+  * A file of one version of a dataset or of a model, by what its place in the file space is
+  * named with (design/file-space.md): `<kind>/<id>/<version>/<path>`.
+  *
+  * @param id      the resource's id
+  * @param version the version's number within the resource
+  * @param path    the file's path within the version, its names joined by `/`
+  */
+case class VersionedFile(resourceType: ResourceType.Value, id: Int, version: Int, path: String)
+
+/**
   * Resolves versioned-resource (dataset / model) logical paths to physical URIs.
   */
 object FileResolver {
+
+  // A version as its tables name it: the resource and its repository, the version's number
+  // and its hash.
+  private case class Version(id: Int, repositoryName: String, number: Int, hash: String)
 
   val DATASET_FILE_URI_SCHEME = "dataset"
   val MODEL_FILE_URI_SCHEME = "model"
@@ -63,6 +77,48 @@ object FileResolver {
     */
   def resolveVersionedResource(fileName: String): URI =
     resolveLogicalPath(fileName, reader = None)
+
+  /**
+    * Resolves a versioned-resource logical path to the file it names, for `reader` when one
+    * is given: the same paths as [[resolveForUser]], and the same answer for one that names
+    * nothing.
+    *
+    * @throws org.apache.commons.vfs2.FileNotFoundException if the path does not resolve
+    */
+  def resolveVersionedFile(fileName: String, reader: Option[Integer]): VersionedFile =
+    try {
+      if (isFileResolved(fileName)) throw new FileNotFoundException(fileName)
+      val (resourceType, ownerEmail, resourceName, versionName, file) =
+        parsePrefixedPath(fileName)
+          .filter { case (_, _, _, _, file) => file.nonEmpty }
+          .getOrElse(throw new FileNotFoundException(fileName))
+      val version = lookup(resourceType, ownerEmail, resourceName, versionName, fileName, reader)
+      VersionedFile(resourceType, version.id, version.number, file.mkString("/"))
+    } catch {
+      case e: Throwable =>
+        unwrapNotFound(e) match {
+          case _: FileNotFoundException | _: InvalidPathException =>
+            throw new FileNotFoundException(fileName)
+          case lookupFailure => throw lookupFailure
+        }
+    }
+
+  private def lookup(
+      resourceType: ResourceType.Value,
+      ownerEmail: String,
+      resourceName: String,
+      versionName: String,
+      fileName: String,
+      reader: Option[Integer]
+  ): Version =
+    resourceType match {
+      case ResourceType.Dataset =>
+        lookupDataset(ownerEmail, resourceName, versionName, fileName, reader)
+      case ResourceType.Model =>
+        lookupModel(ownerEmail, resourceName, versionName, fileName, reader)
+      case other =>
+        throw new FileNotFoundException(s"Unsupported resource type $other for file $fileName.")
+    }
 
   /**
     * A name that resolves to nothing is a [[FileNotFoundException]] of that name: one already
@@ -156,18 +212,21 @@ object FileResolver {
           throw new FileNotFoundException(s"Versioned-resource file $fileName not found.")
         )
 
-    val (scheme, repositoryName, versionHash) = resourceType match {
-      case ResourceType.Dataset =>
-        val (repo, hash) = lookupDataset(ownerEmail, resourceName, versionName, fileName, reader)
-        (DATASET_FILE_URI_SCHEME, repo, hash)
-      case ResourceType.Model =>
-        val (repo, hash) = lookupModel(ownerEmail, resourceName, versionName, fileName, reader)
-        (MODEL_FILE_URI_SCHEME, repo, hash)
+    val scheme = resourceType match {
+      case ResourceType.Dataset => DATASET_FILE_URI_SCHEME
+      case ResourceType.Model   => MODEL_FILE_URI_SCHEME
       case other =>
         throw new FileNotFoundException(s"Unsupported resource type $other for file $fileName.")
     }
+    val version = lookup(resourceType, ownerEmail, resourceName, versionName, fileName, reader)
 
-    buildVersionedFileURI(scheme, repositoryName, versionHash, fileRelativePathSegments, fileName)
+    buildVersionedFileURI(
+      scheme,
+      version.repositoryName,
+      version.hash,
+      fileRelativePathSegments,
+      fileName
+    )
   }
 
   /**
@@ -202,8 +261,7 @@ object FileResolver {
   }
 
   /**
-    * Looks up a dataset + version by owner email / name / version name, returning its
-    * (repositoryName, versionHash).
+    * Looks up a dataset + version by owner email / name / version name.
     *
     * @param reader if given, the user who must be able to read the dataset
     * @throws java.io.FileNotFoundException if the dataset or version does not exist, or the
@@ -215,7 +273,7 @@ object FileResolver {
       versionName: String,
       fileName: String,
       reader: Option[Integer]
-  ): (String, String) =
+  ): Version =
     withTransaction(
       SqlServer
         .getInstance()
@@ -231,7 +289,7 @@ object FileResolver {
         .getOrElse(throw new FileNotFoundException(s"Dataset file $fileName not found."))
 
       val datasetVersion = ctx
-        .select(DATASET_VERSION.VERSION_HASH)
+        .select(DATASET_VERSION.VNO, DATASET_VERSION.VERSION_HASH)
         .from(DATASET_VERSION)
         .where(DATASET_VERSION.DID.eq(dataset.did))
         .and(DATASET_VERSION.NAME.eq(versionName))
@@ -240,12 +298,12 @@ object FileResolver {
       if (datasetVersion == null) {
         throw new FileNotFoundException(s"Dataset file $fileName not found.")
       }
-      (dataset.repositoryName, datasetVersion.value1())
+      Version(dataset.did, dataset.repositoryName, datasetVersion.value1(), datasetVersion.value2())
     }
 
   /**
-    * Looks up a model + version by owner email / name / version name, returning its
-    * (repositoryName, versionHash). Mirrors [[lookupDataset]] against the model tables.
+    * Looks up a model + version by owner email / name / version name. Mirrors
+    * [[lookupDataset]] against the model tables.
     *
     * @param reader if given, the user who must be able to read the model
     * @throws java.io.FileNotFoundException if the model or version does not exist, or the
@@ -257,7 +315,7 @@ object FileResolver {
       versionName: String,
       fileName: String,
       reader: Option[Integer]
-  ): (String, String) =
+  ): Version =
     withTransaction(
       SqlServer
         .getInstance()
@@ -271,7 +329,7 @@ object FileResolver {
         .getOrElse(throw new FileNotFoundException(s"Model file $fileName not found."))
 
       val modelVersion = ctx
-        .select(MODEL_VERSION.VERSION_HASH)
+        .select(MODEL_VERSION.VNO, MODEL_VERSION.VERSION_HASH)
         .from(MODEL_VERSION)
         .where(MODEL_VERSION.MID.eq(model.mid))
         .and(MODEL_VERSION.NAME.eq(versionName))
@@ -280,7 +338,7 @@ object FileResolver {
       if (modelVersion == null) {
         throw new FileNotFoundException(s"Model file $fileName not found.")
       }
-      (model.repositoryName, modelVersion.value1())
+      Version(model.mid, model.repositoryName, modelVersion.value1(), modelVersion.value2())
     }
 
   /**
@@ -308,16 +366,9 @@ object FileResolver {
       }
 
     try {
-      resourceType match {
-        case ResourceType.Dataset =>
-          lookupDataset(ownerEmail, resourceName, versionName, versionPath, Some(reader))
-        case ResourceType.Model =>
-          lookupModel(ownerEmail, resourceName, versionName, versionPath, Some(reader))
-        case other =>
-          throw new FileNotFoundException(
-            s"Unsupported resource type $other for version path $versionPath."
-          )
-      }
+      val version =
+        lookup(resourceType, ownerEmail, resourceName, versionName, versionPath, Some(reader))
+      (version.repositoryName, version.hash)
     } catch {
       case e: Throwable => throw unwrapNotFound(e)
     }

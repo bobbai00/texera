@@ -19,7 +19,13 @@
 
 package org.apache.texera.amber.storage
 
-import org.apache.texera.amber.core.storage.FileResolver
+import org.apache.texera.amber.core.storage.{
+  Datasets,
+  FileResolver,
+  Models,
+  ResourceType,
+  VersionedFile
+}
 import org.apache.commons.vfs2.FileNotFoundException
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SqlServer}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
@@ -778,6 +784,93 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
       FileResolver
         .repositoryVersionResolverForUser(otherUser.getUid)
         .resolve(privateModelVersionPath)
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // resolveVersionedFile
+  // ---------------------------------------------------------------------------
+
+  private def didOf(name: String): Int =
+    Datasets.find(getDSLContext, "test_user@test.com", name).get.did
+
+  private def midOf(name: String): Int =
+    Models.find(getDSLContext, "test_user@test.com", name).get.mid
+
+  "resolveVersionedFile" should "name a dataset's file by the dataset's id and the version's number" in {
+    assert(
+      FileResolver.resolveVersionedFile(datasetACsvFilePath, None) ==
+        VersionedFile(ResourceType.Dataset, didOf("test_dataset"), 2, "directory/a.csv")
+    )
+    assert(
+      FileResolver.resolveVersionedFile(dataset1TxtFilePath, None) ==
+        VersionedFile(ResourceType.Dataset, didOf("test_dataset"), 1, "1.txt")
+    )
+  }
+
+  it should "name a model's file by the model's id and the version's number" in {
+    assert(
+      FileResolver.resolveVersionedFile(modelWeightsFilePath, None) ==
+        VersionedFile(ResourceType.Model, midOf("test_model"), 2, "weights/model.pt")
+    )
+  }
+
+  it should "still resolve a legacy unprefixed dataset path" in {
+    assert(
+      FileResolver.resolveVersionedFile(unprefixedDataset1TxtFilePath, None) ==
+        VersionedFile(ResourceType.Dataset, didOf("test_dataset"), 1, "1.txt")
+    )
+  }
+
+  it should "keep a file's names as they are written, not encoded for a URI" in {
+    val named = "/dataset/test_user@test.com/test_dataset/v1/my folder/100%25 a+b.csv"
+
+    assert(
+      FileResolver.resolveVersionedFile(named, None).path == "my folder/100%25 a+b.csv"
+    )
+  }
+
+  it should "resolve a private file for its owner, for a user granted read access, and without a user scope" in {
+    val expected =
+      VersionedFile(ResourceType.Dataset, didOf("private_dataset"), 1, "data.csv")
+
+    assert(
+      FileResolver.resolveVersionedFile(privateDatasetFilePath, Some(testUser.getUid)) == expected
+    )
+    assert(
+      FileResolver
+        .resolveVersionedFile(privateDatasetFilePath, Some(grantedUser.getUid)) == expected
+    )
+    assert(FileResolver.resolveVersionedFile(privateDatasetFilePath, None) == expected)
+    assert(
+      FileResolver.resolveVersionedFile(privateModelFilePath, Some(grantedUser.getUid)) ==
+        VersionedFile(ResourceType.Model, midOf("private_model"), 1, "weights.pt")
+    )
+  }
+
+  it should "not resolve a private file for any other user, and name the path it was given" in {
+    val refused = intercept[FileNotFoundException] {
+      FileResolver.resolveVersionedFile(privateDatasetFilePath, Some(otherUser.getUid))
+    }
+    assert(refused.getMessage.contains(privateDatasetFilePath))
+    assertThrows[FileNotFoundException] {
+      FileResolver.resolveVersionedFile(privateModelFilePath, Some(otherUser.getUid))
+    }
+  }
+
+  it should "not resolve what names no file of a version" in {
+    Seq(
+      missingDatasetFilePath, // no such dataset
+      "/dataset/test_user@test.com/test_dataset/v9/1.txt", // no such version
+      "/dataset/test_user@test.com/test_dataset/v1", // a version, and no file
+      modelNameUnderDatasetPrefix, // a model under the dataset prefix
+      unknownResourceTypeFilePath,
+      "dataset:///test_dataset/v1/1.txt", // a URI already
+      localCsvFilePath,
+      "",
+      null
+    ).foreach { name =>
+      assertThrows[FileNotFoundException](FileResolver.resolveVersionedFile(name, None))
     }
   }
 
