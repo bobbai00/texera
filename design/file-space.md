@@ -28,7 +28,7 @@ datasets, models and environments are stored and how they reach a computing unit
 |---|---|---|
 | 0 | Prove it: the conformance check, and a trial of the candidate filesystems | done on December 14, 2026: [What Stage 0 Found](#what-stage-0-found) |
 | 1 | The file space, and environments mounted from it | done on December 14, 2026: [What Stage 1 Built](#what-stage-1-built) |
-| 2 | Datasets and models are folders; LakeFS and the mounter leave | in progress, two of its five steps done: [What Stage 2 Built](#what-stage-2-built) |
+| 2 | Datasets and models are folders; LakeFS and the mounter leave | in progress, three of its five steps done: [What Stage 2 Built](#what-stage-2-built) |
 | 3 | Folders for UDFs, on every node | not started |
 | 4 | Many machines | not started |
 
@@ -701,13 +701,18 @@ would have been written to be deleted. The stage goes in five steps, each with i
 |---|---|---|
 | 1 | The module: `VersionedFolders`, `Uploads`, `HardLinks` | done |
 | 2 | The file service keeps datasets and models in the file space | done |
-| 3 | Attaching, and every reader: the attach route and its sweep, the compile side, the Dashboard, the unit, the agent service, pytexera, both frontends | in progress: the attach route, its sweep and the units' folders are done |
+| 3 | Attaching, and every reader: the attach route and its sweep, the compile side, the Dashboard, the unit, the agent service, pytexera, both frontends | done |
 | 4 | The columns LakeFS needed are dropped; LakeFS and the mounter are deleted from code, stacks and CI | not started |
 | 5 | Images, both stacks made again from nothing, the end-to-end runs | not started |
 
-**Between steps 2 and 3, a workflow cannot read a dataset or a model made through the file service.** The file
-service writes to the file space, while the compile side and the unit still read through LakeFS's names. Every
-module's specs pass, because each uses its own fixtures. Deploy nothing from a commit between the two.
+**From step 3 on, a workflow reads a dataset or a model that was made through the file service,** on a stack
+that gives the file space to the file service, the compiling service, the unit manager and the units.
+`bin/single-node` and the chart do. `bin/local-dev` does not yet: step 4 changes it when it takes LakeFS out of
+it. A commit between steps 2 and 3 is not one to deploy: there the file service writes to the file space while
+the compile side and the unit still read through LakeFS's names.
+
+**Nothing of Stage 2 has run on a stack yet.** Both test stacks still run the images of Stage 1, until step 5
+builds them again. What is below was checked by the modules' own specs.
 
 ### The Module
 
@@ -800,6 +805,85 @@ module's specs pass, because each uses its own fixtures. Deploy nothing from a c
 - **Every pod of a unit mounts the unit's folder** read-only, through the `MountProvider`: `mounts/<unit>` of the
   space at `<file-space.units.mounts>/<unit>`, which is `/var/lib/texera/mounts/42` for unit 42.
 
+### The Switch
+
+- **A plan names a file by its place in the space.** A scan's file is a name and a place (`InputFile`): the name
+  the workflow shows, and `datasets/7/3/raw/visits.csv`. A plan held a signed link for each file before. Now it
+  holds no secret, and nothing in it runs out. A stored plan is format 6 (`PhysicalPlanCodec.FormatVersion`), and
+  a plan of another format is refused.
+- **The compile side reads the space,** which the compiling service mounts read-only. A file's name resolves to
+  `dataset:///7/3/raw/visits.csv` (`FileResolver`, `VersionedFile`). `FileSpaceInputFileLocator` says where the
+  space keeps it, and `FileSpaceDatasetVersionLister` lists the files of a version, each with its place. Both
+  are wired in `PlanToRun.bindingsFor`.
+- **The Dashboard attaches before it hands a plan over** (`ExecutionCreator`). Once the plan is made, and before
+  the unit is asked to run it, the Dashboard asks the file service to give the unit every file the plan reads
+  (`PhysicalPlan.inputPlaces`), with the user's own token. A plan that reads no file asks nothing. Every file of
+  the plan is attached, also the files of operators that a saved result lets the run skip.
+- **It waits 45 seconds for the answer** (`AttachDeadline`). That is longer than the 30 seconds the file service
+  waits for a busy unit, so that answer arrives. A refusal the user can act on is the create's own answer, with
+  the file service's reason: 403 (a version they may no longer read), 404 (a file that is gone), 409 (a unit that
+  has ended, or has no folder), 503 (a unit that stayed busy). No answer in time is a 504, a file service that
+  cannot be reached a 503, and any other refusal a 500. Each closes the execution with its reason.
+- **In the worst case a create outlasts its route.** Compiling may take 60 seconds, attaching 45, and handing the
+  plan to the unit 30: 135 seconds, where a deployment's route gives a create 120. Left as it is: an attach of a
+  scan's files takes milliseconds for each file.
+- **A listed file's path is in a plan three times:** the path the lister lists, the name the scan knows the file
+  by, and the file's place. Measured at 10,000 files with names of 46 characters: 209 bytes of plan for each file,
+  a plan of 2 MiB, where a plan may be 16 MiB. So the limit on listed files (`constants.max-listed-files`, 10,000)
+  keeps a plan under its own limit while paths are about 500 characters or shorter.
+- **A change to a running operator attaches nothing in this stage** (`OperatorUpdates`). An operator that takes a
+  change while it runs reads no file and no listing (`UpdateToRun`). Stage 3 changes that, with the folders for
+  UDFs.
+- **The unit reads its folder.** The coordinator tells each worker where the unit's folder is
+  (`InitializeExecutorRequest.inputFolder`: `<file-space.units.mounts>/<unit>`), and a worker opens
+  `<folder>/<place>` as an ordinary read-only file (`ExecutorInputs`). On a network filesystem a node may see a
+  new link a moment late, so a worker waits for a file that is not there yet: 5 seconds, or what
+  `file-space.units.wait-seconds` says.
+- **The unit manager hands a unit both settings** when the deployment sets them
+  (`TEXERA_FILE_SPACE_UNITS_MOUNTS`, `TEXERA_FILE_SPACE_UNITS_WAIT_SECONDS`). A unit looks for its folder where
+  the manager has its pods mount it, so a deployment that moves it moves it for both.
+- **Went:** `LakeFSFileDocument`, `LakeFSInputLinker`, `LakeFSDatasetVersionLister`, `InputLinker`, `InputLink`,
+  `LinkDocument`, and the `storage.input-links.*` settings.
+
+### The Other Readers
+
+- **The agent service** reads the start of a file as a browser would (`readFileStart`). It asks the file service
+  for a link, through the gateway and with the user's token, and follows the link with a `Range`. An empty file
+  has no first byte, so its range is answered with 416, which the agent service reads as an empty file. It no
+  longer needs the file service's own address: `FILE_SERVICE_ENDPOINT` left its settings.
+- **pytexera's `DatasetFileDocument`** follows a link that has no origin at the file service's endpoint. It still
+  asks with the user's token. Stage 3 moves it to the unit's folder.
+- **Both frontends** follow such a link at the app's own origin, as they follow any path.
+- **A file's path is encoded twice in the request for a link,** because the file service decodes it once more
+  than a request's parameters are. The React app, pytexera and the agent service do so. The Angular app encodes
+  it once, so there a file whose name has `+` or `%` cannot be downloaded. That is upstream's, and is not fixed
+  here.
+
+### The Dashboard's Sizes
+
+- **The Dashboard's search and the hub read a size where the file service does:** the bytes of the latest
+  version, and 0 with no version. The query that lists the datasets and models selects it
+  (`Versions.latestSize`, `VersionedResourceTables.sizeColumn`).
+- **Before, they asked LakeFS** for the size of each one, and left out what it could not size, with a flag in the
+  answer (`hasMismatch`) and a warning in the Angular app. A dataset made through the file service has no LakeFS
+  repository, so it would never have been listed. The flag, the warning and the tests' stand-in for LakeFS
+  (`LakeFSRepositoryStub`) are gone.
+
+### Providing It To The Services
+
+- **Docker** (`bin/single-node`): the file service mounts the `file_space` volume whole, and the compiling
+  service mounts it read-only. Both start after `file-space-init`. The unit mounts the volume's `mounts`
+  sub-folder read-only at `/var/lib/texera/mounts`, beside `environments`. The Dashboard is told where the file
+  service is (`FILE_SERVICE_ENDPOINT`).
+- **Kubernetes** (the chart, with `fileSpace.enabled`): the file service and the compiling service mount the
+  services' claim, the compiling service read-only. The init container that makes the layout is one helper
+  (`texera.fileSpace.layoutInitContainer`), run by the two services that write the space: the unit manager and
+  the file service. The Dashboard is told where the file service is.
+- **With `fileSpace.enabled: false`, the chart's default, the file service does not start.** It says that the
+  file space's folder is not there. Until Stage 4 that is every deployment but the local kind cluster, AWS
+  included.
+- **`bin/local-dev` is not changed yet.** Step 4 gives it a folder for the file space, kept with its database.
+
 ### What Answers Differently
 
 - A dataset or model that is created has no `repositoryName` (the field is still in the answer, empty, until
@@ -809,6 +893,9 @@ module's specs pass, because each uses its own fixtures. Deploy nothing from a c
 - A part that goes on after the length it announced is a 400.
 - A cover that names a file the version does not have is refused (400) when it is set.
 - The name of a version is checked for its length before the check for "no changes".
+- Creating an execution whose unit cannot be given its files is refused with the file service's reason (403,
+  404, 409 or 503), or with 504 when the file service does not answer in 45 seconds.
+- The Dashboard's search has no `hasMismatch` in its answer, and lists every dataset and model it finds.
 
 ### Checked
 
@@ -838,6 +925,33 @@ Step 3 so far, on December 15: the attach route, its sweep, and the units' folde
   again, and passes with it.
 - **Not checked:** nothing of step 3 ran on a stack. An attach beside a sweep on a network filesystem. Two
   replicas of the file service sweeping at once, which the lock is for.
+
+The rest of step 3, on December 15: the switch, the other readers, the Dashboard's sizes, and the stacks' files.
+
+- `sbt "Config/test"`: 125 passed. `"FileSpace/test"`: 250. `"Resource/test"`: 80. `"WorkflowCore/test"`: 1,295,
+  and 1 pending. `"WorkflowCompiler/test"`: 269. `"WorkflowCompilingService/test"`: 353, and 9 ignored.
+  `"FileService/test"`: 661. `"ComputingUnitManagingService/test"`: 435.
+- `"WorkflowOperator/test"`: 3,178 of 3,180. The two that fail are `OPVersionSpec`, on this host only: JGit does
+  not read the `gpg.format=ssh` of its git configuration.
+- The engine's whole suite (`"WorkflowExecutionService/test"`): 3,405 passed, and one new case failed on its own
+  arithmetic. It was corrected and its spec run again: 177 passed. One case was cancelled, for want of R on this
+  host. After the Dashboard's sizes, every spec under `org.apache.texera.web.resource.dashboard`: 793 passed, in
+  28 suites.
+- `DatasetFileInUnitFolderSpec` took the place of `DatasetFileInputLinkSpec`. In a file space in a temporary
+  folder it locates a dataset's files as the compiling service does, attaches them as the file service does, and
+  reads them as a unit does. No spec of the file service starts a LakeFS container any more. The LakeFS client's
+  own `LakeFSStorageClientMtimeSpec` still does, until step 4 deletes the client.
+- `sbt scalafmtCheckAll "scalafixAll --check"` found nothing.
+- Agent service: `bun test`, 796 passed. `tsc --noEmit` and prettier found nothing.
+- pytexera: the tests of `DatasetFileDocument`, 34 passed. ruff found nothing.
+- React app: `yarn test`, 1,538 passed. `yarn typecheck` found nothing.
+- Angular app: the three spec files that changed, 79 passed. The rest of its suite was not run.
+- `docker compose config` accepts the single-node file, alone and under the end-to-end overlay. `helm template`
+  renders the chart with the file space on (128 documents) and off (125). `bin/k8s/tests/test_helm_values.sh`
+  and `test_lakekeeper_addresses.sh` pass.
+- **Not checked:** nothing of Stage 2 has run on a stack: no download through a gateway, no attach, no run that
+  reads a dataset. The Angular app's suite as a whole. `bin/local-dev`, which this host cannot run. An attach on
+  a network filesystem against the 45 seconds.
 
 ## Stage 3: Folders For UDFs, On Every Node
 
