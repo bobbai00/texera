@@ -28,7 +28,7 @@ datasets, models and environments are stored and how they reach a computing unit
 |---|---|---|
 | 0 | Prove it: the conformance check, and a trial of the candidate filesystems | done on December 14, 2026: [What Stage 0 Found](#what-stage-0-found) |
 | 1 | The file space, and environments mounted from it | done on December 14, 2026: [What Stage 1 Built](#what-stage-1-built) |
-| 2 | Datasets and models are folders; LakeFS and the mounter leave | in progress, three of its five steps done: [What Stage 2 Built](#what-stage-2-built) |
+| 2 | Datasets and models are folders; LakeFS and the mounter leave | in progress: three of its five steps done, and most of the fourth: [What Stage 2 Built](#what-stage-2-built) |
 | 3 | Folders for UDFs, on every node | not started |
 | 4 | Many machines | not started |
 
@@ -702,14 +702,14 @@ would have been written to be deleted. The stage goes in five steps, each with i
 | 1 | The module: `VersionedFolders`, `Uploads`, `HardLinks` | done |
 | 2 | The file service keeps datasets and models in the file space | done |
 | 3 | Attaching, and every reader: the attach route and its sweep, the compile side, the Dashboard, the unit, the agent service, pytexera, both frontends | done |
-| 4 | The columns LakeFS needed are dropped; LakeFS and the mounter are deleted from code, stacks and CI | not started |
+| 4 | The columns LakeFS needed are dropped; LakeFS and the mounter are deleted from code, stacks and CI | in progress: deleted from code, stacks and CI; the columns and the services' licence lists are still to do |
 | 5 | Images, both stacks made again from nothing, the end-to-end runs | not started |
 
 **From step 3 on, a workflow reads a dataset or a model that was made through the file service,** on a stack
 that gives the file space to the file service, the compiling service, the unit manager and the units.
-`bin/single-node` and the chart do. `bin/local-dev` does not yet: step 4 changes it when it takes LakeFS out of
-it. A commit between steps 2 and 3 is not one to deploy: there the file service writes to the file space while
-the compile side and the unit still read through LakeFS's names.
+`bin/single-node` and the chart do, and since step 4 `bin/local-dev` does. A commit between steps 2 and 3 is not
+one to deploy: there the file service writes to the file space while the compile side and the unit still read
+through LakeFS's names.
 
 **Nothing of Stage 2 has run on a stack yet.** Both test stacks still run the images of Stage 1, until step 5
 builds them again. What is below was checked by the modules' own specs.
@@ -869,6 +869,40 @@ builds them again. What is below was checked by the modules' own specs.
   repository, so it would never have been listed. The flag, the warning and the tests' stand-in for LakeFS
   (`LakeFSRepositoryStub`) are gone.
 
+### LakeFS And The Mounter Leave
+
+Step 4 deletes, and decides a few things on its way.
+
+- **A UDF parameter that names a dataset or a model is refused when a run is compiled.** The operator's error
+  reads: "A parameter of this operator's code names a dataset or a model. A computing unit is given no folder of a
+  dataset or of a model, so the operator cannot run." A change to a running operator that names one is refused
+  with the same words (400). With the mounter off, as it was on both stacks, such a plan compiled and the unit
+  refused it when it started. An operator that names none compiles as before.
+- **The code that binds such a parameter stays, behind one switch.** `PlanToRun.repositoriesFor` gives every
+  deployment no resolver, and `WorkflowCompiler.bindResources` refuses without one. The binder, the plan's field
+  (`RepositoryMounts`) and `UdfRepositoryDirectories.mountedUnder` are kept and tested with a resolver, for
+  Stage 3 to turn on with the unit's folder.
+- **Nothing on a unit mounts for an operator.** `RepositoryMountManager`, the region manager's mount step, the
+  mounts of a changed operator and the pin to the unit's main node (`NodePlacement.preferenceOf`) are gone. An
+  operator runs where its own location preference says.
+- **The mount authority is gone from the access-control service** (`ComputingUnitMountResource`, `MounterClient`,
+  `ComputingUnitNodeLocator`), with the Kubernetes client it bundled for one lookup, its service account and its
+  token for the mounter. `bin/mounter`, its image, and the chart's DaemonSet, RBAC and values are deleted, and
+  `kubernetes.conf` loses the mounter's two settings.
+- **A unit's master is always told which unit it is** (`TEXERA_CU_ID`). It was told only with the mounter on. A
+  master starts only what is asked of its own unit, so on Kubernetes a start that names another unit is now
+  refused, as it was on a unit that knew its id.
+- **The LakeFS client is gone:** `LakeFSStorageClient` and its specs, `MockLakeFS`, the `storage.lakefs.*`
+  settings and `io.lakefs:sdk`. `Repositories.idsOf` went with the mount authority, its one caller.
+- **The engine names the JAX-RS API it is written against** (`javax.ws.rs-api` 2.1.1 in `amber/build.sbt`). It
+  had that version only because the LakeFS SDK brought it; Dropwizard's own is 2.0.1, which does not name the 429
+  status one resource answers with. Each service's runtime classpath was exported with and without the SDK:
+  nothing else changes version, and the SDK's own jars are all that leave.
+- **Still to do in this step:** the columns LakeFS needed (`repository_name` of a dataset and of a model, a
+  version's `version_hash`, which becomes `digest`, and an upload session's `physical_address`), and the
+  services' licence lists (`LICENSE-binary`, `NOTICE-binary`). The lists still name the SDK's jars, and the
+  access-control service's is also behind the jars the file-space module brought it in Stage 1.
+
 ### Providing It To The Services
 
 - **Docker** (`bin/single-node`): the file service mounts the `file_space` volume whole, and the compiling
@@ -882,7 +916,23 @@ builds them again. What is below was checked by the modules' own specs.
 - **With `fileSpace.enabled: false`, the chart's default, the file service does not start.** It says that the
   file space's folder is not there. Until Stage 4 that is every deployment but the local kind cluster, AWS
   included.
-- **`bin/local-dev` is not changed yet.** Step 4 gives it a folder for the file space, kept with its database.
+- **No stack runs LakeFS.** The Docker stack has no `lakefs` service, and a new one's Postgres makes no database
+  for it: `sql/texera_lakefs.sql` is deleted. The chart has no `lakefs` subchart, secret, setup job or database,
+  and no service is handed a `STORAGE_LAKEFS_*` setting.
+- **`bin/local-dev` gives the services a folder of the host:**
+  `${XDG_DATA_HOME:-~/.local/share}/texera-local-dev/file-space`, or what `TEXERA_FILE_SPACE_ROOT` says, with the
+  `local` provider and the units' folders under its `mounts`. The script makes the folder when it is about to
+  start a service, and starts no LakeFS. Its tests ran on this host; the script itself did not.
+- **The developers' compose file runs RustFS alone** (`file-service/src/main/resources/docker-compose.yml`, the
+  run configuration `texera-object-store`), and the developers' guide says how to make the folder.
+- **The local cluster publishes the gateway's port alone** (`bin/texera-2-0/k8s/local/up.sh`). The object
+  store's port was published for browsers that followed signed links to it, and no browser reaches the object
+  store any more. The chart's values still expose RustFS on a node port (31000), which nothing needs: left as
+  it is.
+- **CI makes a folder for the file service's boot test** (`build.yml`, the matrix's `file_space`). The
+  workflows cannot run on this host, so that step is unproven until they run.
+- **AWS still names LakeFS** (`bin/texera-2-0/aws`: its bucket, the values it passes, `STORAGE_LAKEFS_*` in
+  `deploy.sh`). The chart ignores those values. Stage 4 gives that deployment the file space.
 
 ### What Answers Differently
 
@@ -896,6 +946,9 @@ builds them again. What is below was checked by the modules' own specs.
 - Creating an execution whose unit cannot be given its files is refused with the file service's reason (403,
   404, 409 or 503), or with 504 when the file service does not answer in 45 seconds.
 - The Dashboard's search has no `hasMismatch` in its answer, and lists every dataset and model it finds.
+- A run whose operator names a dataset or a model in a parameter of its code is refused when it compiles. Before,
+  the unit refused it when it started.
+- On Kubernetes, a unit's master refuses a start that names another unit.
 
 ### Checked
 
@@ -952,6 +1005,28 @@ The rest of step 3, on December 15: the switch, the other readers, the Dashboard
 - **Not checked:** nothing of Stage 2 has run on a stack: no download through a gateway, no attach, no run that
   reads a dataset. The Angular app's suite as a whole. `bin/local-dev`, which this host cannot run. An attach on
   a network filesystem against the 45 seconds.
+
+Step 4 so far, on December 15: LakeFS and the mounter deleted from code, stacks and CI.
+
+- **The mounter's path,** on the tree that held its eleven commits: `sbt "Config/test"`: 124 passed.
+  `"Resource/test"`: 79. `"WorkflowCore/test"`: 1,283, and 1 pending. `"WorkflowCompiler/test"`: 274.
+  `"WorkflowCompilingService/test"`: 353, and 9 ignored. `"ComputingUnitManagingService/test"`: 434.
+  `"AccessControlService/test"`: 71. `"WorkflowOperator/test"`: 3,176 of 3,178, the two of `OPVersionSpec`
+  failing on this host as before. The engine's whole suite: 3,411 passed, and one cancelled for want of R. React
+  app: `yarn typecheck` found nothing, and `resources.test.ts` passed (21).
+- **The LakeFS client,** on the tree that held its seven commits: `"Config/test"`: 124. `"ResultService/test"`:
+  40. `"ComputingUnitManagingService/test"`: 434. `"FileService/test"`: 661, in 27 suites. `"WorkflowCore/test"`:
+  1,248, and 1 pending: 35 fewer, the cases of the client's two specs. `"WorkflowCompiler/test"`: 274.
+  `"WorkflowCompilingService/test"`: 353, and 9 ignored. `"WorkflowOperator/test"`: 3,176 of 3,178, as above. The
+  engine's whole suite: 3,411 passed, and one cancelled.
+- `sbt scalafmtCheckAll "scalafixAll --check"` found nothing, after each of the two.
+- **The stacks' files:** `docker compose config` accepts the single-node file, alone and under the end-to-end
+  overlay, and the developers' file. `helm template` renders the chart with the file space on (136 documents) and
+  off (133), and no line of either names LakeFS or the mounter. `bin/k8s/tests/test_helm_values.sh` and
+  `test_lakekeeper_addresses.sh` pass. `bin/local-dev`'s tests pass: 146 of its shell suite, 50 of its Python one.
+- **Not checked:** nothing of Stage 2 has run on a stack, so no packaged service has started without the SDK's
+  jars. CI's workflows, which need GitHub's runners. `bin/local-dev` itself. The licence check of each service's
+  package: the lists are corrected next.
 
 ## Stage 3: Folders For UDFs, On Every Node
 

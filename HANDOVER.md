@@ -1224,7 +1224,9 @@ placeholders to make it look more interesting".
     `bin/texera-2-0/k8s/local/down.sh` remove both. On a cluster that is kept, empty the node's folder
     (`fileSpace.local.nodePath`) after an uninstall: the manager does not start on the folder of another
     database, and says so.
-11. Next: Stage 2, datasets and models as folders; LakeFS and the mounter leave.
+11. Stage 2 (datasets and models as folders; LakeFS and the mounter leave) is in progress: most of its code is
+    in, checked by the modules' specs, and none of it has run on a stack yet. Both test stacks still run the
+    images of Stage 1. The design note says what is done and what is left, under "What Stage 2 Built".
 
 ## Kubernetes And AWS
 
