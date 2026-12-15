@@ -31,6 +31,7 @@ import java.nio.file.{
   FileAlreadyExistsException,
   Files,
   NoSuchFileException,
+  NotDirectoryException,
   Path
 }
 import java.time.Instant
@@ -83,7 +84,8 @@ final class PathConflictException(message: String) extends IOException(message)
   * told of the folder.
   *
   * What changes a resource's staging, and what publishes it, must not run at once for one
-  * resource: the caller holds the resource's row meanwhile.
+  * resource: the caller holds the resource's row meanwhile. What only reads may run beside
+  * them ([[staged]], [[manifest]]).
   *
   * @param kind    `datasets` or `models`
   * @param threads how many threads write a version's files at once, one to a folder
@@ -105,6 +107,12 @@ final class VersionedFolders(
   private val staging = space.staging.resolve(kind)
 
   // ---- reading ----
+
+  /**
+    * The resources that have a folder here, of versions or of staging, in order: one that has
+    * no row is what a deleted resource left.
+    */
+  def all: Seq[Int] = (Folders.numbered(versions) ++ Folders.numbered(staging)).distinct.sorted
 
   /** The folder of a version. */
   def folderOf(id: Int, version: Int): Path = VersionPlace(kind, id, version).in(space.root)
@@ -211,6 +219,9 @@ final class VersionedFolders(
     * removal of a file the latest version does not have: both are what [[settle]] had yet to
     * clear when the service stopped.
     *
+    * This only reads, and may run while the staging changes: a change that comes or goes
+    * meanwhile is in the answer, or is not.
+    *
     * @param latest the latest version of `id`, if it has one
     */
   def staged(id: Int, latest: Option[Int]): Seq[StagedChange] = {
@@ -222,13 +233,14 @@ final class VersionedFolders(
         case Some(_)                                    => Some(Changed)
         case None                                       => Some(Added)
       }
-      change.map(StagedChange(path, _, Some(Files.size(staged))))
+      // A file that was taken back meanwhile is no longer staged.
+      change.flatMap(kind => sizeOf(staged).map(size => StagedChange(path, kind, Some(size))))
     }
     val removed = (marks(id).map(_._2).toSet -- files).toSeq.flatMap { path =>
       latest
         .map(fileOf(id, _, path))
-        .filter(isFile)
-        .map(published => StagedChange(path, Removed, Some(Files.size(published))))
+        .flatMap(sizeOf)
+        .map(size => StagedChange(path, Removed, Some(size)))
     }
     (waiting ++ removed).sortBy(_.path)
   }
@@ -358,14 +370,12 @@ final class VersionedFolders(
   // The marks of `id`: each with the path it leaves out.
   private def marks(id: Int): Seq[(Path, String)] = {
     val folder = removalsOf(id)
-    if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) Seq.empty
-    else
-      Folders.names(folder).filter(_.matches(MarkName)).flatMap { name =>
-        val mark = folder.resolve(name)
-        Try(new String(Files.readAllBytes(mark), UTF_8)).toOption
-          .filter(path => Try(VersionPlace.names(path)).isSuccess)
-          .map(mark -> _)
-      }
+    namesIn(folder).filter(_.matches(MarkName)).flatMap { name =>
+      val mark = folder.resolve(name)
+      Try(new String(Files.readAllBytes(mark), UTF_8)).toOption
+        .filter(path => Try(VersionPlace.names(path)).isSuccess)
+        .map(mark -> _)
+    }
   }
 
   // Takes the file staged at a path out of staging, and the folders it leaves empty with it.
@@ -433,6 +443,17 @@ object VersionedFolders {
 
   private def isFile(path: Path): Boolean = Files.isRegularFile(path, NOFOLLOW_LINKS)
 
+  // How many bytes a file holds: None for what is no file, or is one no longer.
+  private def sizeOf(path: Path): Option[Long] =
+    if (isFile(path)) Try(Files.size(path)).toOption else None
+
+  // The names in a folder: none for one that is not there, or is there no longer.
+  private def namesIn(folder: Path): Seq[String] =
+    if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) Seq.empty
+    else
+      try Folders.names(folder)
+      catch { case _: NoSuchFileException | _: NotDirectoryException => Seq.empty }
+
   private def positive(id: Int): String = {
     if (id < 1)
       throw new IllegalArgumentException(s"A dataset's or a model's id is from 1: not $id.")
@@ -442,12 +463,12 @@ object VersionedFolders {
   // The paths of the files under a folder, each from the folder. No link is followed.
   private def paths(folder: Path): Seq[String] = {
     def under(folder: Path, prefix: String): Seq[String] =
-      Folders.names(folder).flatMap { name =>
+      namesIn(folder).flatMap { name =>
         val path = folder.resolve(name)
         if (Files.isDirectory(path, NOFOLLOW_LINKS)) under(path, s"$prefix$name/")
         else if (isFile(path)) Seq(s"$prefix$name")
         else Seq.empty
       }
-    if (Files.isDirectory(folder, NOFOLLOW_LINKS)) under(folder, "") else Seq.empty
+    under(folder, "")
   }
 }

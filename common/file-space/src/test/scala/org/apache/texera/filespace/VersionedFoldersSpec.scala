@@ -299,6 +299,36 @@ class VersionedFoldersSpec extends AnyFlatSpec with Matchers with BeforeAndAfter
     Files.exists(root.resolve("datasets/7/1")) shouldBe false
   }
 
+  it should "be read while it changes: a file taken back meanwhile is no longer staged" in {
+    for (path <- Seq("kept.txt", "gone.txt", "folder/gone.txt")) stage(7, path, "first")
+    publish(7, None, 1)
+    stage(7, "kept.txt", "changed")
+    stage(7, "gone.txt", "taken back while the changes are read")
+    stage(7, "folder/gone.txt", "and its folder with it")
+    // Another request takes two of the files back between the listing and the look at each:
+    // at the first look, whichever file it is at.
+    val whileRead = new Posix {
+      override def sameFile(one: Path, other: Path): Boolean = {
+        datasets.unstage(7, "gone.txt")
+        datasets.unstage(7, "folder/gone.txt")
+        super.sameFile(one, other)
+      }
+    }
+
+    val read = new VersionedFolders(space, FileSpace.Datasets, whileRead).staged(7, Some(1))
+
+    read shouldBe Seq(StagedChange("kept.txt", Changed, Some(7)))
+  }
+
+  it should "be nothing for a resource that was deleted meanwhile" in {
+    stage(7, "notes.txt", "first")
+    publish(7, None, 1)
+    datasets.remove(7, "notes.txt", Some(1))
+    datasets.delete(7)
+
+    datasets.staged(7, Some(1)) shouldBe empty
+  }
+
   // ---- publishing ----
 
   "Publishing a version" should "make its folder of the staged files, read-only, with a manifest beside it" in {
@@ -595,5 +625,28 @@ class VersionedFoldersSpec extends AnyFlatSpec with Matchers with BeforeAndAfter
     text(datasets.fileOf(8, 1, "theirs.txt")) shouldBe "of another"
     // A resource that has nothing is deleted too.
     datasets.delete(99)
+  }
+
+  "The resources that have a folder" should "be those with a version or with something staged, of this kind" in {
+    datasets.all shouldBe empty
+
+    stage(12, "staged.txt", "only staged")
+    stage(7, "notes.txt", "first")
+    publish(7, None, 1)
+    stage(3, "weights.bin", "of a model", in = VersionedFolders.models(space))
+
+    datasets.all shouldBe Seq(7, 12)
+    VersionedFolders.models(space).all shouldBe Seq(3)
+
+    datasets.delete(7)
+    datasets.all shouldBe Seq(12)
+  }
+
+  it should "leave out what no resource's id names" in {
+    Files.createDirectories(root.resolve("datasets/lost+found"))
+    Files.write(root.resolve("staging/datasets-notes.txt"), Array.emptyByteArray)
+    stage(7, "notes.txt", "first")
+
+    datasets.all shouldBe Seq(7)
   }
 }
