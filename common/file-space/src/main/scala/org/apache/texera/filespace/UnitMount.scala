@@ -34,14 +34,10 @@ final case class UnitMount(folder: String, at: String) {
 }
 
 object UnitMount {
-  // A name of a folder, which is no way out of the one it is in.
-  private def plain(name: String): Boolean =
-    name.nonEmpty && name != "." && name != ".." && name.indexOf(0) < 0
-
   private def problemOf(folder: String, at: String): Option[String] =
-    if (folder == null || !folder.split("/", -1).forall(plain))
+    if (folder == null || !folder.split("/", -1).forall(Folders.plain))
       Some(s"A unit mounts a folder of the file space, by its path in it: not '$folder'.")
-    else if (at == null || !at.startsWith("/") || !at.drop(1).split("/", -1).forall(plain))
+    else if (at == null || !at.startsWith("/") || !at.drop(1).split("/", -1).forall(Folders.plain))
       Some(s"A unit sees a folder of the file space at a whole path: not '$at'.")
     else None
 }

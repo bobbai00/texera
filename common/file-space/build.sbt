@@ -55,5 +55,6 @@ Compile / scalacOptions ++= Seq(
 libraryDependencies ++= Seq(
   "org.apache.commons" % "commons-compress" % "1.27.1", // tar
   "com.github.luben" % "zstd-jni" % "1.5.6-6",          // zstd
+  "com.fasterxml.jackson.core" % "jackson-databind" % "2.18.8", // a version's manifest
   "org.scalatest" %% "scalatest" % "3.2.15" % Test      // ScalaTest (for unit tests)
 )

@@ -19,13 +19,20 @@
 
 package org.apache.texera.filespace
 
-import java.io.IOException
+import java.io.{ByteArrayInputStream, IOException, InputStream}
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardOpenOption.{CREATE_NEW, WRITE}
 import java.nio.file.attribute.PosixFilePermissions
-import java.nio.file.{FileAlreadyExistsException, Files, NoSuchFileException, Path}
+import java.nio.file.{
+  FileAlreadyExistsException,
+  FileSystemException,
+  Files,
+  NoSuchFileException,
+  Path
+}
 import java.time.{Duration, Instant}
 import java.util
 import java.util.UUID
@@ -127,7 +134,17 @@ final class FileSpace private (val root: Path) {
     * @return false when `file` is there already: it is left as it is
     * @throws IllegalArgumentException if `file` is not in the space
     */
-  def publish(file: Path, bytes: Array[Byte]): Boolean = {
+  def publish(file: Path, bytes: Array[Byte]): Boolean =
+    publish(file, new ByteArrayInputStream(bytes))
+
+  /**
+    * Writes what `bytes` gives, to its end, as `file`: as publishing an array of bytes does.
+    * The stream is left open.
+    *
+    * @return false when `file` is there already: it is left as it is
+    * @throws IllegalArgumentException if `file` is not in the space
+    */
+  def publish(file: Path, bytes: InputStream): Boolean = {
     val named = file.normalize()
     require(named.startsWith(root) && named != root, s"$file is not in the file space at $root.")
     val written = staging.resolve(s"$PublishPrefix${UUID.randomUUID()}")
@@ -136,8 +153,11 @@ final class FileSpace private (val root: Path) {
       Using.resource(
         FileChannel.open(written, util.Set.of(CREATE_NEW, WRITE), ReadOnlyFile)
       ) { channel =>
-        val buffer = java.nio.ByteBuffer.wrap(bytes)
-        while (buffer.hasRemaining) channel.write(buffer)
+        val chunk = new Array[Byte](CopiedAtOnce)
+        Iterator.continually(bytes.read(chunk)).takeWhile(_ != -1).foreach { read =>
+          val buffer = ByteBuffer.wrap(chunk, 0, read)
+          while (buffer.hasRemaining) channel.write(buffer)
+        }
         // On disk before it has its name: a reader that finds the name finds all of it.
         channel.force(true)
       }
@@ -154,18 +174,53 @@ final class FileSpace private (val root: Path) {
   }
 
   /**
+    * Gives `file`, a file of the space, one more name: a hard link, which takes no room, and
+    * is the same file under both names.
+    *
+    * A filesystem lets one file have only so many names. Where it refuses a file that has as
+    * many as a file space must let one have ([[Conformance.LinksNeeded]]), `name` is a copy of
+    * the file: read-only, and whole from the moment a reader finds it. A file with fewer names
+    * was refused for another reason, which is thrown.
+    *
+    * @return whether `name` is a link: false for a copy
+    * @throws java.nio.file.FileAlreadyExistsException if `name` is taken
+    * @throws java.nio.file.NoSuchFileException if `file` is not there, or the folder of `name`
+    * @throws IllegalArgumentException if `name` is not in the space
+    */
+  def link(name: Path, file: Path, posix: Posix = Posix): Boolean = {
+    val named = name.normalize()
+    require(named.startsWith(root) && named != root, s"$name is not in the file space at $root.")
+    try {
+      posix.link(named, file)
+      true
+    } catch {
+      case refused: FileSystemException
+          if refused.getClass == classOf[FileSystemException] &&
+            posix.links(file) >= Conformance.LinksNeeded =>
+        if (!Using.resource(Files.newInputStream(file))(publish(named, _)))
+          throw new FileAlreadyExistsException(named.toString)
+        false
+    }
+  }
+
+  /**
     * Makes `folder`, a folder in the space, with each folder above it that is not there: all may
     * read and enter them, and this user alone writes them. One that is there is left as it is.
     *
+    * @param in the folder of the space that `folder` is made in, which is not made: the space
+    *           itself, or a folder that someone else makes and removes, as a computing unit's
     * @return `folder`
-    * @throws IllegalArgumentException if `folder` is not in the space
+    * @throws IllegalArgumentException if `in` is not in the space, or `folder` is not in `in`
+    * @throws java.nio.file.NoSuchFileException if `in` is not there
     * @throws java.nio.file.FileAlreadyExistsException if a file or a link is where a folder goes:
     *                                                  through a link, it would be made elsewhere
     */
-  def make(folder: Path): Path = {
+  def make(folder: Path, in: Path = root): Path = {
     val made = folder.normalize()
-    require(made.startsWith(root) && made != root, s"$folder is not in the file space at $root.")
-    Iterator.iterate(made)(_.getParent).takeWhile(_ != root).toSeq.reverse.foreach(makeFolder)
+    val top = in.normalize()
+    require(top.startsWith(root), s"$in is not in the file space at $root.")
+    require(made.startsWith(top) && made != top, s"$folder is not in the file space at $top.")
+    Iterator.iterate(made)(_.getParent).takeWhile(_ != top).toSeq.reverse.foreach(makeFolder)
     made
   }
 
@@ -210,6 +265,9 @@ object FileSpace {
 
   // How old a file a cut-off publish left must be before it is cleared: no publish takes this.
   private val LeftAfter = Duration.ofHours(1)
+
+  // How many bytes of a stream are in memory at once while it is written.
+  private val CopiedAtOnce = 1 << 16
 
   private val ReadOnly = PosixFilePermissions.fromString("r--r--r--")
   private val ReadOnlyFile = PosixFilePermissions.asFileAttribute(ReadOnly)

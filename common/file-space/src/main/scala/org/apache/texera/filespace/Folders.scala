@@ -27,7 +27,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{AccessDeniedException, Files, LinkOption, NoSuchFileException, Path}
 import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters._
-import scala.util.Using
+import scala.util.{Try, Using}
 
 /** Folders of the file space, handled without following a link out of them. */
 object Folders {
@@ -40,9 +40,28 @@ object Folders {
   // More than a filesystem takes to write the largest build: one that takes longer is stuck.
   private val SyncEndsWithinMinutes = 30L
 
+  /** Whether `name` is the name of one file or folder, which is no way out of the folder it is in. */
+  def plain(name: String): Boolean =
+    name != null && name.nonEmpty && name != "." && name != ".." &&
+      name.indexOf(0) < 0 && name.indexOf('/') < 0
+
   /** The names in `folder`. */
   def names(folder: Path): Seq[String] =
     Using.resource(Files.newDirectoryStream(folder))(_.asScala.map(_.getFileName.toString).toList)
+
+  /**
+    * The folders in `folder` that a number from 1 names, as the space names the folders of
+    * resources, versions and units: in order. None where `folder` is not there.
+    */
+  def numbered(folder: Path): Seq[Int] =
+    Try(names(folder))
+      .getOrElse(Seq.empty)
+      .filter(_.matches("[1-9][0-9]{0,9}"))
+      .flatMap(name => name.toLongOption.filter(_ <= Int.MaxValue).map(_.toInt))
+      .filter(number =>
+        Files.isDirectory(folder.resolve(number.toString), LinkOption.NOFOLLOW_LINKS)
+      )
+      .sorted
 
   /**
     * Removes `top` and all under it, the folders that cannot be written or listed too. No link

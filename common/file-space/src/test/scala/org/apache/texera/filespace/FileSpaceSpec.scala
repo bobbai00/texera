@@ -26,7 +26,14 @@ import org.scalatest.matchers.should.Matchers
 import java.io.IOException
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.attribute.{FileTime, PosixFilePermissions}
-import java.nio.file.{Files, LinkOption, Path}
+import java.nio.file.{
+  FileAlreadyExistsException,
+  FileSystemException,
+  Files,
+  LinkOption,
+  NoSuchFileException,
+  Path
+}
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
@@ -238,6 +245,138 @@ class FileSpaceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
       space.publish(space.environments.resolve("1/1/build.json"), Array[Byte](1))
 
     Folders.names(space.staging) shouldBe empty
+  }
+
+  it should "write what a stream gives, to its end, and leave the stream open" in {
+    val space = FileSpace.open(root)
+    val file = space.environments.resolve("large.bin")
+    // More than is in memory at once, and no whole number of those.
+    val bytes = Array.tabulate[Byte](200003)(at => (at % 251).toByte)
+    var closed = false
+    val stream = new java.io.ByteArrayInputStream(bytes) {
+      override def close(): Unit = closed = true
+    }
+
+    space.publish(file, stream) shouldBe true
+
+    Files.readAllBytes(file) shouldBe bytes
+    mode(file) shouldBe "r--r--r--"
+    closed shouldBe false
+    Folders.names(space.staging) shouldBe empty
+  }
+
+  // ---- one more name for a file ----
+
+  /** A filesystem on which `full` has as many names as a file may have. */
+  private def refusing(full: Path, has: Int, reason: String = "Too many links"): Posix =
+    new Posix {
+      override def link(name: Path, file: Path): Unit =
+        if (file == full) throw new FileSystemException(name.toString, file.toString, reason)
+        else super.link(name, file)
+      override def links(file: Path): Int = if (file == full) has else super.links(file)
+    }
+
+  "Linking a file of the space" should "give it one more name, and take no room" in {
+    val space = FileSpace.open(root)
+    val file = space.datasets.resolve("file.csv")
+    space.publish(file, "a,b\n".getBytes(UTF_8))
+
+    space.link(space.mounts.resolve("file.csv"), file) shouldBe true
+
+    text(space.mounts.resolve("file.csv")) shouldBe "a,b\n"
+    Files.isSameFile(space.mounts.resolve("file.csv"), file) shouldBe true
+    Files.getAttribute(file, "unix:nlink") shouldBe 2
+  }
+
+  it should "copy a file that has as many names as its filesystem lets one have" in {
+    val space = FileSpace.open(root)
+    val file = space.datasets.resolve("file.csv")
+    space.publish(file, "a,b\n".getBytes(UTF_8))
+    val copy = space.mounts.resolve("file.csv")
+
+    space.link(copy, file, refusing(file, has = 65000)) shouldBe false
+
+    text(copy) shouldBe "a,b\n"
+    mode(copy) shouldBe "r--r--r--"
+    Files.isSameFile(copy, file) shouldBe false
+    Files.getAttribute(file, "unix:nlink") shouldBe 1
+    Folders.names(space.staging) shouldBe empty
+  }
+
+  it should "copy from the number of names a file space must let a file have" in {
+    val space = FileSpace.open(root)
+    val file = space.datasets.resolve("file.csv")
+    space.publish(file, "a,b\n".getBytes(UTF_8))
+
+    space.link(
+      space.mounts.resolve("at"),
+      file,
+      refusing(file, has = Conformance.LinksNeeded)
+    ) shouldBe false
+    // One name fewer: the filesystem refused the file for another reason.
+    a[FileSystemException] should be thrownBy
+      space.link(
+        space.mounts.resolve("below"),
+        file,
+        refusing(file, has = Conformance.LinksNeeded - 1)
+      )
+
+    Folders.names(space.mounts) shouldBe Seq("at")
+  }
+
+  it should "throw what the filesystem refused a file with few names for, and copy nothing" in {
+    val space = FileSpace.open(root)
+    val file = space.datasets.resolve("file.csv")
+    space.publish(file, "a,b\n".getBytes(UTF_8))
+
+    val refused = intercept[FileSystemException] {
+      space.link(
+        space.mounts.resolve("file.csv"),
+        file,
+        refusing(file, has = 1, "Invalid cross-device link")
+      )
+    }
+
+    refused.getReason shouldBe "Invalid cross-device link"
+    Folders.names(space.mounts) shouldBe empty
+    Folders.names(space.staging) shouldBe empty
+  }
+
+  it should "refuse a name that is taken, for a link and for a copy" in {
+    val space = FileSpace.open(root)
+    val file = space.datasets.resolve("file.csv")
+    space.publish(file, "a,b\n".getBytes(UTF_8))
+    val taken = space.mounts.resolve("file.csv")
+    space.publish(taken, "theirs\n".getBytes(UTF_8))
+
+    a[FileAlreadyExistsException] should be thrownBy space.link(taken, file)
+    a[FileAlreadyExistsException] should be thrownBy space.link(
+      taken,
+      file,
+      refusing(file, has = 65000)
+    )
+
+    text(taken) shouldBe "theirs\n"
+    Folders.names(space.staging) shouldBe empty
+  }
+
+  it should "refuse a file that is not there, a folder that is not, and a name outside the space" in {
+    val space = FileSpace.open(root)
+    val file = space.datasets.resolve("file.csv")
+    space.publish(file, "a,b\n".getBytes(UTF_8))
+    val outside = Files.createTempDirectory("file-space-outside-")
+    try {
+      a[NoSuchFileException] should be thrownBy
+        space.link(space.mounts.resolve("file.csv"), space.datasets.resolve("never.csv"))
+      a[NoSuchFileException] should be thrownBy space.link(space.mounts.resolve("7/file.csv"), file)
+      an[IllegalArgumentException] should be thrownBy space.link(outside.resolve("file.csv"), file)
+      an[IllegalArgumentException] should be thrownBy space.link(
+        space.mounts.resolve("../../file.csv"),
+        file
+      )
+      Folders.names(outside) shouldBe empty
+      Folders.names(space.mounts) shouldBe empty
+    } finally Folders.remove(outside)
   }
 
   // ---- a space and its database ----
