@@ -78,10 +78,6 @@ import scala.jdk.CollectionConverters._
 // cpu/memory resolution) is covered by ComputingUnitHelpersSpec.
 class KubernetesClientSpec extends AnyFlatSpec with Matchers {
 
-  private val testAccessControlServiceUrl =
-    "http://access-control-service-svc.texera.svc.cluster.local:9096"
-  private val testPodMountRoot = "/mnt/test-mounts"
-
   private val namespace: String = KubernetesConfig.computeUnitPoolNamespace
 
   /**
@@ -513,14 +509,21 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     val limits = container.getResources.getLimits.asScala.map { case (k, v) => k -> v.toString }
     limits("cpu") shouldBe "2"
     limits("memory") shouldBe "4Gi"
-    // Env values arrive as Any and reach the container as strings.
+    // Env values arrive as Any and reach the container as strings. The master is also told
+    // which unit it is, and nothing else: no login to a database, and no service to ask.
     container.getEnv.asScala.map(e => e.getName -> e.getValue).toMap shouldBe
-      Map("UID" -> "9", "MODE" -> "batch")
+      Map("UID" -> "9", "MODE" -> "batch", "TEXERA_CU_ID" -> "5")
 
-    // The PodSecurity-safe default: no hostPath, so a cluster enforcing `baseline` or
-    // `restricted` on the pool namespace still admits the pod.
-    volumeNames(built) should not contain "texera-mounts"
-    mountNames(container) should not contain "texera-mounts"
+    // No folder of the node: a cluster that enforces `baseline` or `restricted` on the pool
+    // namespace still admits the pod.
+    Option(built.getSpec.getVolumes)
+      .map(_.asScala.toList)
+      .getOrElse(Nil)
+      .filter(
+        _.getHostPath != null
+      ) shouldBe empty
+    val privileged = Option(container.getSecurityContext).flatMap(c => Option(c.getPrivileged))
+    privileged.contains(true) shouldBe false
   }
 
   it should "give the unit the builds of environments from the file space, where they were built, through its provider" in {
@@ -587,50 +590,6 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
 
     volumeNames(built) shouldBe empty
     mountNames(built.getSpec.getContainers.asScala.head) shouldBe empty
-  }
-
-  it should "wire the mount contract into the pod only when mounting is enabled" in {
-    val built = captureCreatedPod(5) { (client, cuid) =>
-      new KubernetesClient(
-        client,
-        mountingEnabled = true,
-        testAccessControlServiceUrl,
-        testPodMountRoot
-      )
-        .createPod(cuid, "2", "4Gi", "1", Map("UID" -> 9, "MODE" -> "batch"))
-    }
-    val container = built.getSpec.getContainers.asScala.head
-
-    // The host directory is scoped to this CU, so one unit can never see another's mounts.
-    val volume = built.getSpec.getVolumes.asScala.find(_.getName == "texera-mounts")
-    volume shouldBe defined
-    volume.get.getHostPath.getPath shouldBe s"${KubernetesConfig.mounterHostRoot}/5"
-    // DirectoryOrCreate: the mounter mounts into a path the kubelet has already created.
-    volume.get.getHostPath.getType shouldBe "DirectoryOrCreate"
-
-    // HostToContainer, not Bidirectional: the pod receives the mount the privileged mounter
-    // makes and must not be able to propagate one back out to the node.
-    val mount = container.getVolumeMounts.asScala.find(_.getName == "texera-mounts")
-    mount shouldBe defined
-    mount.get.getMountPath shouldBe testPodMountRoot
-    mount.get.getMountPropagation shouldBe "HostToContainer"
-
-    // The pod is told which CU it is and where its mounts appear -- and deliberately not
-    // how to reach the mounter.
-    val env = container.getEnv.asScala.map(e => e.getName -> e.getValue).toMap
-    env should contain("TEXERA_CU_ID" -> "5")
-    env should contain("TEXERA_MOUNT_IN_POD_ROOT" -> testPodMountRoot)
-    // Who the pod asks for a mount. Without it the engine cannot request one, and the pod
-    // has no other way to reach a mounter -- which is the point.
-    env should contain(
-      "ACCESS_CONTROL_SERVICE_URL" -> testAccessControlServiceUrl
-    )
-    // What the client adds of its own names no database: a unit is given no login to one.
-    env.keySet.filter(_.startsWith("STORAGE_JDBC")) shouldBe empty
-
-    // Still unprivileged: the whole point of mounting out of pod.
-    val privileged = Option(container.getSecurityContext).flatMap(c => Option(c.getPrivileged))
-    privileged.contains(true) shouldBe false
   }
 
   it should "mount a shared-memory volume only when a size is asked for" in {
@@ -714,13 +673,8 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     when(namespaceable.inNamespace(namespace)).thenReturn(resource)
     val provider = new RecordingProvider
 
-    new KubernetesClient(
-      client,
-      mountingEnabled = true,
-      testAccessControlServiceUrl,
-      testPodMountRoot,
-      Some(provider)
-    ).createWorkerPod(11, 2, "4", "4Gi", "0", Map("UID" -> 9), Some("1Gi"), Some("curated:1"))
+    new KubernetesClient(client, Some(provider))
+      .createWorkerPod(11, 2, "4", "4Gi", "0", Map("UID" -> 9), Some("1Gi"), Some("curated:1"))
     verify(client).resource(captor.capture())
     val built = captor.getValue
 
@@ -740,10 +694,10 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     nodeEnv("TEXERA_UNIT_NODE_HOST").getValueFrom.getFieldRef.getFieldPath shouldBe "status.podIP"
     nodeEnv("TEXERA_UNIT_NODE_ROLES").getValue shouldBe "worker"
     nodeEnv("UID").getValue shouldBe "9"
-    // Not reached through the units' service, and given none of the master's mounts.
+    // Not reached through the units' service, and not told which unit it is: it is asked to
+    // start nothing.
     built.getSpec.getHostname shouldBe null
     built.getSpec.getSubdomain shouldBe null
-    volumeNames(built) should not contain "texera-mounts"
     nodeEnv.keySet should not contain "TEXERA_CU_ID"
     // It has the builds its workers run, as the master has: every machine of a unit mounts
     // the unit's folders.

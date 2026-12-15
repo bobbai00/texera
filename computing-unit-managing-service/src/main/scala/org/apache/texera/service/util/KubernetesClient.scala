@@ -44,17 +44,9 @@ import scala.util.{Failure, Success, Try}
   */
 class KubernetesClient(
     client: io.fabric8.kubernetes.client.KubernetesClient,
-    // A constructor parameter rather than a direct KubernetesConfig read, so the spec can
-    // build a pod both ways: the mount contract below is security- and scheduling-sensitive
-    // and needs asserting on, but the default must stay the PodSecurity-safe one.
-    mountingEnabled: Boolean = KubernetesConfig.mounterEnabled,
-    // By-name: only a deployment that opted into mounting has to supply these.
-    accessControlServiceUrl: => String =
-      MountingEnv.required(EnvironmentalVariable.ENV_ACCESS_CONTROL_SERVICE_URL),
-    podMountRoot: => String = MountingEnv.required(EnvironmentalVariable.ENV_MOUNT_IN_POD_ROOT),
     // How a unit's folders of the file space reach its pods; None where the deployment has no
-    // file space, and a unit is given no folder. A constructor parameter for the same reason
-    // as mountingEnabled: the spec builds a pod each way.
+    // file space, and a unit is given no folder. A constructor parameter rather than a direct
+    // read of the configuration, so the spec can build a pod each way.
     mountProvider: Option[MountProvider] = MountProvider.forThisDeployment
 ) {
 
@@ -370,7 +362,7 @@ class KubernetesClient(
     * @param nodeEnv what the node is told of its place in the unit's cluster
     * @param args    the command it runs instead of the image's own, when not empty
     * @param master  whether it is the master: the one the units' service reaches, and the one
-    *                that receives the unit's mounts
+    *                that is told which unit it is
     */
   private def unitPod(
       cuid: Int,
@@ -392,32 +384,12 @@ class KubernetesClient(
         new EnvVarBuilder().withName(key).withValue(value.toString).build()
     }.toList
 
-    // Which CU this is, where its propagated mounts show up, and who to ask for one. The
-    // pod is deliberately not given the mounter's address: only an authenticated platform
-    // caller may request a mount, so the address would be of no use to code running here
-    // except to probe the node's privileged mounter. The master's only: a mount is made on the
-    // machine of the pod that asks for it.
-    val mounted = mountingEnabled && master
-    lazy val inPodMountRoot = podMountRoot
-    val mounterEnv =
-      if (!mounted) Nil
-      else
-        List(
-          new EnvVarBuilder()
-            .withName(EnvironmentalVariable.ENV_CU_ID)
-            .withValue(cuid.toString)
-            .build(),
-          new EnvVarBuilder()
-            .withName(EnvironmentalVariable.ENV_MOUNT_IN_POD_ROOT)
-            .withValue(inPodMountRoot)
-            .build(),
-          new EnvVarBuilder()
-            .withName(EnvironmentalVariable.ENV_ACCESS_CONTROL_SERVICE_URL)
-            .withValue(accessControlServiceUrl)
-            .build()
-        )
+    // Which unit this is. The master's only: it is the one that is asked to start an
+    // execution, and it starts only what was asked of this unit.
+    val unitEnv =
+      if (master) List(plainEnv(EnvironmentalVariable.ENV_CU_ID, cuid.toString)) else Nil
 
-    val envList = (baseEnv ++ nodeEnv ++ mounterEnv).asJava
+    val envList = (baseEnv ++ nodeEnv ++ unitEnv).asJava
 
     // Setup the resource requirements. No disk of its own: the builds of environments are
     // mounted from the file space (below), not fetched to the pod.
@@ -494,18 +466,6 @@ class KubernetesClient(
         .endSecurityContext()
     }
 
-    // The FUSE mount is performed by the per-node texera-mounter (privileged), not here,
-    // so this pod stays UNPRIVILEGED. It only *receives* the mount via HostToContainer
-    // propagation from a host directory scoped to this CU id (see the hostPath volume below).
-    if (mounted) {
-      containerBuilder
-        .addNewVolumeMount()
-        .withName("texera-mounts")
-        .withMountPath(inPodMountRoot)
-        .withMountPropagation("HostToContainer")
-        .endVolumeMount()
-    }
-
     // Its folders of the file space, as the deployment's storage is mounted: the pod of every
     // node of the unit has them, so a worker of an operator runs on any of them.
     val storage =
@@ -539,21 +499,6 @@ class KubernetesClient(
         .endVolume()
     }
 
-    // Per-CU host directory the mounter mounts into (DirectoryOrCreate so it exists
-    // before the mounter mounts). Scoped by cuid so a CU can only ever see its own mounts.
-    // Guarded because `baseline` and `restricted` forbid hostPath: on a cluster enforcing
-    // either on the pool namespace, an unconditional one makes every CU pod unschedulable.
-    if (mounted) {
-      specBuilder
-        .addNewVolume()
-        .withName("texera-mounts")
-        .withNewHostPath()
-        .withPath(s"${KubernetesConfig.mounterHostRoot}/$cuid")
-        .withType("DirectoryOrCreate")
-        .endHostPath()
-        .endVolume()
-    }
-
     // The master is reached through the units' headless service at its pod's name.
     if (master) {
       specBuilder
@@ -571,19 +516,5 @@ object KubernetesClient
       new KubernetesClientBuilder().build(),
       // Passed explicitly: a companion object extending its companion class may not rely on
       // the class's default constructor arguments.
-      KubernetesConfig.mounterEnabled,
-      MountingEnv.required(EnvironmentalVariable.ENV_ACCESS_CONTROL_SERVICE_URL),
-      MountingEnv.required(EnvironmentalVariable.ENV_MOUNT_IN_POD_ROOT),
       MountProvider.forThisDeployment
     )
-
-private object MountingEnv {
-
-  /** Passed straight through to the pod, so the chart is the only place these are written. */
-  def required(variable: String): String =
-    EnvironmentalVariable
-      .get(variable)
-      .getOrElse(
-        throw new IllegalStateException(s"Mounting is enabled but $variable is unset.")
-      )
-}
