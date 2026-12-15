@@ -28,7 +28,7 @@ datasets, models and environments are stored and how they reach a computing unit
 |---|---|---|
 | 0 | Prove it: the conformance check, and a trial of the candidate filesystems | done on December 14, 2026: [What Stage 0 Found](#what-stage-0-found) |
 | 1 | The file space, and environments mounted from it | done on December 14, 2026: [What Stage 1 Built](#what-stage-1-built) |
-| 2 | Datasets and models are folders; LakeFS and the mounter leave | in progress: four of its five steps done, the stacks' run left: [What Stage 2 Built](#what-stage-2-built) |
+| 2 | Datasets and models are folders; LakeFS and the mounter leave | done on December 15, 2026: [What Stage 2 Built](#what-stage-2-built) |
 | 3 | Folders for UDFs, on every node | not started |
 | 4 | Many machines | not started |
 
@@ -689,7 +689,7 @@ On December 14, 2026, on one host, with the images of the stage's tree (`bin/tex
 
 ## What Stage 2 Built
 
-Stage 2 is in progress. It began on December 14, 2026, and this section grows with it.
+Stage 2 began on December 14, 2026, and was done on December 15.
 
 ### The Order It Follows
 
@@ -703,7 +703,7 @@ would have been written to be deleted. The stage goes in five steps, each with i
 | 2 | The file service keeps datasets and models in the file space | done |
 | 3 | Attaching, and every reader: the attach route and its sweep, the compile side, the Dashboard, the unit, the agent service, pytexera, both frontends | done |
 | 4 | The columns LakeFS needed are dropped; LakeFS and the mounter are deleted from code, stacks and CI | done |
-| 5 | Images, both stacks made again from nothing, the end-to-end runs | not started |
+| 5 | Images, both stacks made again from nothing, the end-to-end runs | done |
 
 **From step 3 on, a workflow reads a dataset or a model that was made through the file service,** on a stack
 that gives the file space to the file service, the compiling service, the unit manager and the units.
@@ -711,8 +711,8 @@ that gives the file space to the file service, the compiling service, the unit m
 one to deploy: there the file service writes to the file space while the compile side and the unit still read
 through LakeFS's names.
 
-**Nothing of Stage 2 has run on a stack yet.** Both test stacks still run the images of Stage 1, until step 5
-builds them again. What is below was checked by the modules' own specs.
+**Both test stacks run the images of Stage 2** (`t20/…:s2`), made again from nothing in step 5. What is below
+was checked by the modules' own specs, and then on the stacks: [Checked](#checked-1) has each run.
 
 ### The Module
 
@@ -925,6 +925,9 @@ Step 4 deletes, and decides a few things on its way.
 - **No stack runs LakeFS.** The Docker stack has no `lakefs` service, and a new one's Postgres makes no database
   for it: `sql/texera_lakefs.sql` is deleted. The chart has no `lakefs` subchart, secret, setup job or database,
   and no service is handed a `STORAGE_LAKEFS_*` setting.
+- **A Docker stack started before this stage still has LakeFS's container,** which the compose files no longer
+  name. `corepack yarn stack:down` removes such containers too (`--remove-orphans`). The volume of builds that
+  Stage 1 stopped using stays until it is removed by name: `docker volume rm texera-react_environment_builds`.
 - **`bin/local-dev` gives the services a folder of the host:**
   `${XDG_DATA_HOME:-~/.local/share}/texera-local-dev/file-space`, or what `TEXERA_FILE_SPACE_ROOT` says, with the
   `local` provider and the units' folders under its `mounts`. The script makes the folder when it is about to
@@ -958,7 +961,7 @@ Step 4 deletes, and decides a few things on its way.
 
 ### Checked
 
-On December 14 and 15, 2026, on one host. Specs only: no stack runs this step yet.
+On December 14 and 15, 2026, on one host. Steps 1 to 4 by the modules' specs, step 5 on both stacks.
 
 - `sbt "FileService/test"`: 619 passed, in 25 suites. The resource specs run on a temporary folder where they
   started a LakeFS container. `DatasetFileInputLinkSpec` still starts one, and goes with the linker in step 3.
@@ -970,8 +973,7 @@ On December 14 and 15, 2026, on one host. Specs only: no stack runs this step ye
   `"WorkflowCore/testOnly org.apache.texera.amber.storage.FileResolverSpec"`: 56.
 - `sbt scalafmtCheckAll "scalafixAll --check"` found nothing, and compiles every module.
 - **Not checked:** the four commits of step 2 were built and tested together at the last, not one by one.
-  Parts of one upload sent through two replicas of the file service at once, on a network filesystem. A download
-  through the gateway, which step 5 runs.
+  Parts of one upload sent through two replicas of the file service at once, on a network filesystem.
 
 Step 3 so far, on December 15: the attach route, its sweep, and the units' folders.
 
@@ -982,8 +984,8 @@ Step 3 so far, on December 15: the attach route, its sweep, and the units' folde
   and when.
 - A test that attaches and detaches four versions of one unit at once failed before `HardLinks` made a folder
   again, and passes with it.
-- **Not checked:** nothing of step 3 ran on a stack. An attach beside a sweep on a network filesystem. Two
-  replicas of the file service sweeping at once, which the lock is for.
+- **Not checked:** an attach beside a sweep on a network filesystem. Two replicas of the file service sweeping
+  at once, which the lock is for.
 
 The rest of step 3, on December 15: the switch, the other readers, the Dashboard's sizes, and the stacks' files.
 
@@ -1008,9 +1010,8 @@ The rest of step 3, on December 15: the switch, the other readers, the Dashboard
 - `docker compose config` accepts the single-node file, alone and under the end-to-end overlay. `helm template`
   renders the chart with the file space on (128 documents) and off (125). `bin/k8s/tests/test_helm_values.sh`
   and `test_lakekeeper_addresses.sh` pass.
-- **Not checked:** nothing of Stage 2 has run on a stack: no download through a gateway, no attach, no run that
-  reads a dataset. The Angular app's suite as a whole. `bin/local-dev`, which this host cannot run. An attach on
-  a network filesystem against the 45 seconds.
+- **Not checked:** the Angular app's suite as a whole. `bin/local-dev`, which this host cannot run. An attach
+  on a network filesystem against the 45 seconds.
 
 Step 4 so far, on December 15: LakeFS and the mounter deleted from code, stacks and CI.
 
@@ -1030,8 +1031,7 @@ Step 4 so far, on December 15: LakeFS and the mounter deleted from code, stacks 
   overlay, and the developers' file. `helm template` renders the chart with the file space on (136 documents) and
   off (133), and no line of either names LakeFS or the mounter. `bin/k8s/tests/test_helm_values.sh` and
   `test_lakekeeper_addresses.sh` pass. `bin/local-dev`'s tests pass: 146 of its shell suite, 50 of its Python one.
-- **Not checked:** nothing of Stage 2 has run on a stack, so no packaged service has started without the SDK's
-  jars. CI's workflows, which need GitHub's runners. `bin/local-dev` itself.
+- **Not checked:** CI's workflows, which need GitHub's runners. `bin/local-dev` itself.
 
 The rest of step 4, on December 15: the licence lists, and the columns.
 
@@ -1051,7 +1051,43 @@ The rest of step 4, on December 15: the licence lists, and the columns.
   was merged in. On the merged tree: the contract's drift check (48 operations, 10 kinds, 17 MCP tools) and its 19
   tests; the MCP server's 25; the agent service's 796; the React app's 1,547 with its type check;
   `"ResourceCatalogService/test"`: 80; the chart rendered as before.
-- **Not checked:** nothing of Stage 2 has run on a stack: step 5 does that, the three tools among it.
+
+Step 5, on December 15: images of the tree at `20eeb392c`, and both stacks made again from nothing.
+
+- **Images:** `bin/texera-2-0/build-images.sh t20/s2` built all seventeen.
+- **Docker:** the stack's containers and every volume of its project were removed, and the stack made again.
+  Its 23 services are up, none of them LakeFS, and each packaged service starts without the SDK's jars. Both
+  demos were loaded through the file service: 30 datasets and models, 18 workflows. `corepack yarn playwright
+  test`, with no model key: 41 passed, 11 skipped, none failed. Of the skipped, 8 ask a model, 1 needs
+  Kubernetes and 2 are the other app's. Among the passed: the `dataset/*` specs in both apps,
+  `workflow/dataset-file.spec.ts`, and the demos' 18 workflows, each executed to its end.
+- **kind:** the cluster deleted and made again, the chart installed at its first revision, no pod of LakeFS. The
+  demos loaded, and the same tests with `E2E_UNIT=kubernetes`: 42 passed, 10 skipped, none failed. The one more
+  is `compute/unit-nodes.spec.ts`.
+- **Through each gateway, by hand,** with one dataset made for it and deleted after:
+  - A dataset's answer has no `repositoryName`. A version's has `digest`, `fileCount` and `sizeBytes`.
+  - A download link is a path of the app's own origin. Followed with no login it answers 200 with the file's
+    length and bytes, as an attachment, with `nosniff` and a sandboxing policy.
+  - A range answers 206 with its bytes, and one past the file's end 416 with `bytes */31`. Asked with
+    `Accept-Encoding: gzip`, the bytes come as they are.
+  - A cover answers 307 with a path, and the path serves the image.
+  - The link sent with a session token that is not one: 401. A link whose own token is not one: 403.
+- **In each unit's pod on kind:** one claim, `texera-file-space-units`, read-only, mounted twice by sub-path:
+  `environments` and `mounts/<cuid>`. The kernel has both read-only, and a write into either fails with "Read-only
+  file system". Under `/var/lib/texera/mounts` the unit sees its own folder alone. No variable names LakeFS or
+  the mounter. After the demos, one unit holds three files, of two datasets and one model, and the one looked at
+  is the same inode as the version's file: a link, not a copy.
+- **A master refuses another unit's start:** sent to a unit's pod through a port-forward, a start that names
+  another unit is answered 409, "This is computing unit 55, not 100055.", and one that names no user 401.
+- **On Docker,** the unit's container has `mounts` and `environments` read-only, and a write into either fails.
+  No container of the stack has a variable that names LakeFS or the mounter. A unit's folder was there while the
+  unit was, and gone after it ended. Postgres held 83 connections after the tests, of the 250 it allows.
+- **The three tools that execute a workflow,** on kind, through `/api/mcp` as one of the demos' people: the
+  server lists 17 tools, `execute_workflow` answered a completed execution of a demo's workflow, `get_execution`
+  read it again, and `read_execution_result` its rows. On the Docker stack `execute_workflow` answers that the
+  shared editing service could not be reached, as the handover says of that stack.
+- **Not checked:** the agent's demos and the other tests that ask a model, which spend credits. CI's workflows.
+  `bin/local-dev` itself. A file space on a network filesystem, which is Stage 4.
 
 ## Stage 3: Folders For UDFs, On Every Node
 

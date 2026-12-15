@@ -1347,9 +1347,22 @@ for a long call: one call that executes and waits a short while, and one that re
     `bin/texera-2-0/k8s/local/down.sh` remove both. On a cluster that is kept, empty the node's folder
     (`fileSpace.local.nodePath`) after an uninstall: the manager does not start on the folder of another
     database, and says so.
-11. Stage 2 (datasets and models as folders; LakeFS and the mounter leave) is in progress: most of its code is
-    in, checked by the modules' specs, and none of it has run on a stack yet. Both test stacks still run the
-    images of Stage 1. The design note says what is done and what is left, under "What Stage 2 Built".
+11. Stage 2 (datasets and models as folders; LakeFS and the mounter leave) was done on December 15, 2026.
+    1. A dataset or a model is a folder of the file space, a version a folder under it. The file service writes
+       them, and a download is a link to the file service itself. Before a run, the Dashboard has the file service
+       attach what the plan reads to the unit: hard links in the unit's own folder, which every node of the unit
+       mounts read-only.
+    2. No stack runs LakeFS or the mounter, and no service names either: the client, the settings, the columns
+       and the licence entries are gone. Only the AWS files still name LakeFS (`bin/texera-2-0/aws`), until
+       Stage 4. A Docker stack that was started before still has LakeFS's container: `corepack yarn stack:down`
+       removes it too, and `docker volume rm texera-react_environment_builds` the volume Stage 1 stopped using.
+    3. Until Stage 3, an operator whose code names a dataset or a model in a parameter is refused when the
+       workflow compiles: a unit is given no whole folder of one yet.
+    4. Checked on images of the stage's tree (`t20/…:s2`), with both stacks made again from nothing: every
+       module's specs; the end-to-end tests that ask no model, of which 41 passed on Docker and 42 on kind, and
+       none failed, the demos' 18 workflows among them; and by hand, a download and a cover through each gateway,
+       the mounts in each unit's pod, and the three tools of "Executing A Workflow From An Agent Outside Texera"
+       on kind. The design note lists each check, and what was not run, under "What Stage 2 Built".
 
 ## Kubernetes And AWS
 
@@ -1410,7 +1423,8 @@ Kubernetes too, and one deployment is up on AWS.
    (`RENDER=<file> install.sh`) and the Terraform only validated.
 9. No file space on AWS yet: since December 14, 2026 a unit runs the builds of environments from the file
    space (The File Space, above), and the only profile that provides one is for a single machine. A
-   deployment made from this checkout would build no environment and run no Python operator. So do not
+   deployment made from this checkout would build no environment and run no Python operator, and since
+   December 15 its file service would not start: datasets and models are folders of the file space too. So do not
    deploy there from these commits until Stage 4 adds the profile for many machines; the deployment that
    is up still runs the images of `e7faefd22`, which fetch their builds. `aws/cluster/storage.tf` no longer
    lets units read the bucket of builds; that change was not applied, and not validated, as this machine
