@@ -73,6 +73,13 @@ export interface Dataset {
   ownerEmail: string;
 }
 
+/** A model, as a test needs to know it. */
+export interface Model {
+  mid: number;
+  name: string;
+  ownerEmail: string;
+}
+
 /** A project, as a test needs to know it. */
 export interface Project {
   rid: number;
@@ -163,8 +170,8 @@ export interface WorkflowContent {
 }
 
 /**
- * Every dataset, workflow, project and environment a test makes has a name that starts with this, so that the tests
- * can delete them all.
+ * Every dataset, model, workflow, project and environment a test makes has a name that starts with this, so that the
+ * tests can delete them all.
  */
 const testDatasetPrefix = "e2e-";
 
@@ -225,18 +232,7 @@ export class Backend {
    * digits, ".", "_" and "-", which need no encoding.
    */
   async uploadFile(dataset: Dataset, file: FilePayload): Promise<void> {
-    const upload = { ownerEmail: dataset.ownerEmail, datasetName: dataset.name, filePath: file.name };
-    const size = file.buffer.length;
-    await this.api.post("/api/dataset/multipart-upload", {
-      params: { type: "init", ...upload, fileSizeBytes: size, partSizeBytes: size },
-      data: {},
-    });
-    await this.api.post("/api/dataset/multipart-upload/part", {
-      params: { ...upload, partNumber: 1 },
-      headers: { "Content-Type": "application/octet-stream" },
-      data: file.buffer,
-    });
-    await this.api.post("/api/dataset/multipart-upload", { params: { type: "finish", ...upload }, data: {} });
+    await this.stage("dataset", dataset, file);
   }
 
   /** Makes a version of everything staged in the dataset. The server names it "v<n> - <description>". */
@@ -245,6 +241,65 @@ export class Backend {
       headers: { "Content-Type": "text/plain" },
       data: description,
     });
+  }
+
+  /** Creates a private model with no versions. A test names it as it names a dataset (datasetName). */
+  async createModel(name: string): Promise<Model> {
+    const response = await this.api.post("/api/model/create", {
+      data: {
+        modelName: name,
+        modelDescription: "",
+        isModelPublic: false,
+        isModelDownloadable: true,
+        framework: "other",
+        format: "",
+      },
+    });
+    const { model, ownerEmail } = (await response.json()) as DashboardModel;
+    return { mid: model.mid, name: model.name, ownerEmail };
+  }
+
+  /** Stages a file in the model, as uploadFile stages one in a dataset. */
+  async uploadModelFile(model: Model, file: FilePayload): Promise<void> {
+    await this.stage("model", model, file);
+  }
+
+  /** Makes a version of everything staged in the model. The server names it "v<n> - <description>". */
+  async createModelVersion(model: Model, description: string): Promise<void> {
+    await this.api.post(`/api/model/${model.mid}/version/create`, {
+      headers: { "Content-Type": "text/plain" },
+      data: description,
+    });
+  }
+
+  /** Lets someone else read a model ("READ"), or change it too ("WRITE"): the account is named by its email. */
+  async shareModel({ mid }: Model, email: string, privilege: Privilege): Promise<void> {
+    await this.api.put(`/api/access/model/grant/${mid}/${encodeURIComponent(email)}/${privilege}`);
+  }
+
+  /** Takes a model back from someone it was shared with. */
+  async unshareModel({ mid }: Model, email: string): Promise<void> {
+    await this.api.delete(`/api/access/model/revoke/${mid}/${encodeURIComponent(email)}`);
+  }
+
+  /** The upload of one file into what is staged of a dataset or of a model, in one part. */
+  private async stage(
+    kind: "dataset" | "model",
+    { name, ownerEmail }: { name: string; ownerEmail: string },
+    file: FilePayload
+  ): Promise<void> {
+    const upload = { ownerEmail, [`${kind}Name`]: name, filePath: file.name };
+    const size = file.buffer.length;
+    await this.api.post(`/api/${kind}/multipart-upload`, {
+      params: { type: "init", ...upload, fileSizeBytes: size, partSizeBytes: size },
+      data: {},
+    });
+    await this.api.post(`/api/${kind}/multipart-upload/part`, {
+      params: { ...upload, partNumber: 1 },
+      headers: { "Content-Type": "application/octet-stream" },
+      data: file.buffer,
+    });
+    await this.api.post(`/api/${kind}/multipart-upload`, { params: { type: "finish", ...upload }, data: {} });
   }
 
   /** A workflow name that no other test uses, e2e-<task>-<random>. */
@@ -386,6 +441,14 @@ export class Backend {
     }
   }
 
+  /** Deletes every model of this user's that a test made, as its name tells. */
+  async deleteTestModels(): Promise<void> {
+    const response = await this.api.get("/api/model/list");
+    for (const { model, isOwner } of (await response.json()) as DashboardModel[]) {
+      if (isOwner && model.name.startsWith(testDatasetPrefix)) await this.api.delete(`/api/model/${model.mid}`);
+    }
+  }
+
   /** The id of the environment that comes with Texera of this key, such as `scikit-learn`, if this Texera has it. */
   async builtinEnvironment(key: string): Promise<number | undefined> {
     const response = await this.api.get("/api/v1/environments", { params: { limit: 200 } });
@@ -486,6 +549,19 @@ export class Backend {
         uri: "http://localhost:8085",
       },
     });
+  }
+
+  /**
+   * The unit the user executes the tests on, which there is once this returns (ensureComputingUnit), with its id:
+   * a test that ends it (terminateUnit) leaves the user as a new backend has them, with no unit.
+   */
+  async testUnit(): Promise<{ cuid: number; name: string }> {
+    await this.ensureComputingUnit();
+    const response = await this.api.get("/api/computing-unit");
+    const units = (await response.json()) as { computingUnit: { cuid: number; name: string } }[];
+    const unit = units.find(({ computingUnit }) => computingUnit.name === testUnitName);
+    if (!unit) throw new Error(`The user has no computing unit named ${testUnitName}.`);
+    return { cuid: unit.computingUnit.cuid, name: testUnitName };
   }
 
   /**
@@ -693,6 +769,13 @@ interface Access {
 /** How the API returns a dataset, with the fields used here. */
 interface DashboardDataset {
   dataset: { did: number; name: string };
+  ownerEmail: string;
+  isOwner: boolean;
+}
+
+/** How the API returns a model, with the fields used here. */
+interface DashboardModel {
+  model: { mid: number; name: string };
   ownerEmail: string;
   isOwner: boolean;
 }
