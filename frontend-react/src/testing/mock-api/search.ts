@@ -110,14 +110,13 @@ export function searchAnswer(found: Found[], query: URLSearchParams) {
   return HttpResponse.json({
     results: matches.slice(start, start + count).map(({ entry }) => entry),
     more: matches.length > start + count,
-    hasMismatch: false,
   });
 }
 
 export function searchHandlers(db: MockDb) {
   return [
     // GET /dashboard/search?resourceType=&query=&orderBy=&start=&count=&owner=…&includePublic=&isPublic=&project=
-    // -> {results, more, hasMismatch}, of only what is in one project when it names one
+    // -> {results, more}, of only what is in one project when it names one
     http.get("/api/dashboard/search", ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
