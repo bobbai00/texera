@@ -143,10 +143,7 @@ object ResourceFixtures {
     row.into(classOf[WorkflowVersion])
   }
 
-  /**
-    * A dataset owned by `owner`, with no version. Its repository is named as the file service
-    * names one, `dataset-<did>`, unless `repositoryName` is given. @return its did
-    */
+  /** A dataset owned by `owner`, with no version. @return its did */
   def dataset(
       ctx: DSLContext,
       owner: Integer,
@@ -154,7 +151,6 @@ object ResourceFixtures {
       description: String = "",
       isPublic: Boolean = false,
       isDownloadable: Boolean = true,
-      repositoryName: String = null,
       createdIn: Integer = null,
       did: Integer = null,
       creationTime: Timestamp = null,
@@ -173,7 +169,6 @@ object ResourceFixtures {
     )
     val row = ctx.newRecord(DATASET)
     row.setDid(rid)
-    row.setRepositoryName(Option(repositoryName).getOrElse(s"dataset-$rid"))
     row.setIsDownloadable(isDownloadable)
     if (coverImage != null) row.setCoverImage(coverImage)
     row.insert()
@@ -189,7 +184,7 @@ object ResourceFixtures {
       did: Integer,
       creator: Integer,
       name: String = null,
-      versionHash: String = "hash",
+      digest: String = "digest",
       creationTime: Timestamp = null,
       dvid: Integer = null,
       sizeBytes: java.lang.Long = null
@@ -206,17 +201,14 @@ object ResourceFixtures {
     row.setVno(vno)
     row.setCreatorUid(creator)
     row.setName(Option(name).getOrElse(s"v$vno"))
-    row.setVersionHash(versionHash)
+    row.setDigest(digest)
     if (creationTime != null) row.setCreationTime(creationTime)
     if (sizeBytes != null) row.setSizeBytes(sizeBytes)
     row.insert()
     row.into(classOf[DatasetVersion])
   }
 
-  /**
-    * A model owned by `owner`, with no version. Its repository is named as the file service
-    * names one, `model-<mid>`, unless `repositoryName` is given. @return its mid
-    */
+  /** A model owned by `owner`, with no version. @return its mid */
   def model(
       ctx: DSLContext,
       owner: Integer,
@@ -224,7 +216,6 @@ object ResourceFixtures {
       description: String = "",
       isPublic: Boolean = false,
       isDownloadable: Boolean = true,
-      repositoryName: String = null,
       createdIn: Integer = null,
       mid: Integer = null,
       creationTime: Timestamp = null,
@@ -245,7 +236,6 @@ object ResourceFixtures {
     )
     val row = ctx.newRecord(MODEL)
     row.setMid(rid)
-    row.setRepositoryName(Option(repositoryName).getOrElse(s"model-$rid"))
     row.setIsDownloadable(isDownloadable)
     if (coverImage != null) row.setCoverImage(coverImage)
     if (framework != null) row.setFramework(framework)
@@ -263,7 +253,7 @@ object ResourceFixtures {
       mid: Integer,
       creator: Integer,
       name: String = null,
-      versionHash: String = "hash",
+      digest: String = "digest",
       creationTime: Timestamp = null,
       mvid: Integer = null,
       sizeBytes: java.lang.Long = null
@@ -280,7 +270,7 @@ object ResourceFixtures {
     row.setVno(vno)
     row.setCreatorUid(creator)
     row.setName(Option(name).getOrElse(s"v$vno"))
-    row.setVersionHash(versionHash)
+    row.setDigest(digest)
     if (creationTime != null) row.setCreationTime(creationTime)
     if (sizeBytes != null) row.setSizeBytes(sizeBytes)
     row.insert()

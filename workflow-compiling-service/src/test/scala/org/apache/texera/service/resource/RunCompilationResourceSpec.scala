@@ -355,8 +355,7 @@ class RunCompilationResourceSpec
     // Nothing of the dataset is given away: not what its files resolve to, nor where they are.
     body.toString should not include privateDatasetUriPrefix
     body.toString should not include privateDatasetPlacePrefix
-    body.toString should not include privateDatasetRepositoryName
-    body.toString should not include privateDatasetVersionHash
+    body.toString should not include privateDatasetDigest
   }
 
   it should "write each operator's error as the editor's compile writes one, upstream operators first" in {

@@ -705,7 +705,7 @@ class ModelResource extends LazyLogging with ResourceUploadSupport {
       modelVersion.setVno(versionNumber)
       modelVersion.setCreatorUid(uid)
       modelVersion.setName(newVersionName)
-      modelVersion.setVersionHash(manifest.digest)
+      modelVersion.setDigest(manifest.digest)
       modelVersion.setFileCount(manifest.files.size)
       modelVersion.setSizeBytes(manifest.size)
 

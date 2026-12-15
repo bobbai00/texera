@@ -287,8 +287,7 @@ class WorkflowToPythonResourceSpec
     val code = exportedCodeOf(postExport(csvScanPlan(privateCsvFilePath), as = otherUser))
     assert(code.contains("import pandas as pd"), s"unexpected script: $code")
     assert(!code.contains(privateDatasetUriPrefix), s"unexpected script: $code")
-    assert(!code.contains(privateDatasetRepositoryName), s"unexpected script: $code")
-    assert(!code.contains(privateDatasetVersionHash), s"unexpected script: $code")
+    assert(!code.contains(privateDatasetDigest), s"unexpected script: $code")
   }
 
   it should "read the site's settings once for an export, as the editing compile does" in {

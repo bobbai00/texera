@@ -284,8 +284,7 @@ class WorkflowCompilationResourceSpec
       s"expected no schema for the operator, got $schemas"
     )
     assert(!body.contains(privateDatasetUriPrefix))
-    assert(!body.contains(privateDatasetRepositoryName))
-    assert(!body.contains(privateDatasetVersionHash))
+    assert(!body.contains(privateDatasetDigest))
   }
 
   it should "return the same operator error for an unreadable file as for a missing one" in {
@@ -370,8 +369,7 @@ class WorkflowCompilationResourceSpec
     val ops = rootNode.get("physicalPlan").get("operators")
     assert(ops.size() == 1, s"expected one operator in $body")
     assert(Option(ops.get(0).get("repositoryMounts")).forall(_.isNull), s"mounts in $body")
-    assert(!body.contains(privateDatasetRepositoryName))
-    assert(!body.contains(privateDatasetVersionHash))
+    assert(!body.contains(privateDatasetDigest))
   }
 
   it should "leave the dataset version a File Lister names to the run, listing nothing while editing" in {
@@ -409,8 +407,7 @@ class WorkflowCompilationResourceSpec
       ),
       s"statements: ${statements.map(_.sql)}"
     )
-    assert(!body.contains(privateDatasetRepositoryName))
-    assert(!body.contains(privateDatasetVersionHash))
+    assert(!body.contains(privateDatasetDigest))
   }
 
   it should "return WorkflowCompilationFailure for a File Scan From Input that no File Lister is upstream of" in {

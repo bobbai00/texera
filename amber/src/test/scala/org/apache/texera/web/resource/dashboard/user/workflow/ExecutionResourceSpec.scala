@@ -256,7 +256,6 @@ class ExecutionResourceSpec
   // A private dataset of the creator's, with one version, and a file of it as a scan names it and
   // as the creator's resolver resolves it.
   private val notesDid = 9631
-  private val notesVersionHash = "5f0c7a1be2d94c3fa6b87d10e4c9a2b35d6e7f80"
   private val notesPath = s"/dataset/$creatorEmail/execution-resource-notes/v1/2026/notes.txt"
   private val notesUri = new URI(s"dataset:///$notesDid/1/2026/notes.txt")
 
@@ -372,15 +371,13 @@ class ExecutionResourceSpec
       getDSLContext,
       Integer.valueOf(creatorUid),
       "execution-resource-notes",
-      repositoryName = s"dataset-$notesDid",
       did = Integer.valueOf(notesDid)
     )
     ResourceFixtures.datasetVersion(
       getDSLContext,
       Integer.valueOf(notesDid),
       Integer.valueOf(creatorUid),
-      name = "v1",
-      versionHash = notesVersionHash
+      name = "v1"
     )
 
     creatorWhid = insertWarehouse(creatorUid, creatorWarehouse)

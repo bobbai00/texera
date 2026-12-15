@@ -59,7 +59,7 @@ import org.apache.texera.service.`type`.FileNode
 import org.apache.texera.service.util.S3StorageClient.{
   MAXIMUM_NUM_OF_MULTIPART_S3_PARTS,
   MINIMUM_NUM_OF_MULTIPART_S3_PART,
-  PHYSICAL_ADDRESS_EXPIRATION_TIME_HRS
+  UPLOAD_SESSION_EXPIRATION_TIME_HRS
 }
 import org.apache.texera.service.util.{ByteRange, DownloadTokens, FileSpaceInstance}
 import org.jooq.exception.DataAccessException
@@ -808,7 +808,7 @@ object ResourceUploadService {
           .and(
             DSL.condition(
               "created_at > current_timestamp - (? * interval '1 hour')",
-              PHYSICAL_ADDRESS_EXPIRATION_TIME_HRS
+              UPLOAD_SESSION_EXPIRATION_TIME_HRS
             )
           )
           .orderBy(s.sessionFilePath.asc())
@@ -917,7 +917,7 @@ object ResourceUploadService {
 
           val isExpired =
             createdAt
-              .plusHours(PHYSICAL_ADDRESS_EXPIRATION_TIME_HRS.toLong)
+              .plusHours(UPLOAD_SESSION_EXPIRATION_TIME_HRS.toLong)
               .isBefore(OffsetDateTime.now(createdAt.getOffset)) // or OffsetDateTime.now()
 
           val conflictConfig =

@@ -665,7 +665,7 @@ class StagedFileCleanupJobSpec
       getDSLContext,
       did,
       ownerUser.getUid,
-      versionHash = manifest.digest
+      digest = manifest.digest
     )
     Files.isRegularFile(stagedFile(datasetFolders, did, "data.bin")) shouldBe true
     stagedPaths(did) shouldBe empty

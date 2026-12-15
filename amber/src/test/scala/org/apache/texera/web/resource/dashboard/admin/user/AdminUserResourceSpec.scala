@@ -122,8 +122,7 @@ class AdminUserResourceSpec
     ResourceFixtures.dataset(
       getDSLContext,
       uid,
-      name,
-      repositoryName = "repo-" + UUID.randomUUID().toString.substring(0, 8)
+      name
     )
     name
   }

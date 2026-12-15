@@ -51,8 +51,7 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
   protected val owner: User = userNamed(1, "owner")
   protected val otherUser: User = userNamed(2, "other_user")
 
-  protected val privateDatasetRepositoryName = "private-dataset-repository"
-  protected val privateDatasetVersionHash = "5f0c7a1be2d94c3fa6b87d10e4c9a2b35d6e7f80"
+  protected val privateDatasetDigest = "5f0c7a1be2d94c3fa6b87d10e4c9a2b35d6e7f80"
 
   /** A file of the private dataset, named the way a user names it in an operator. */
   protected val privateDatasetFilePath = "/dataset/owner@test.com/private_dataset/v1/notes.txt"
@@ -101,15 +100,14 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
       getDSLContext,
       owner.getUid,
       name = "private_dataset",
-      description = "private dataset for test",
-      repositoryName = privateDatasetRepositoryName
+      description = "private dataset for test"
     )
     ResourceFixtures.datasetVersion(
       getDSLContext,
       privateDatasetDid,
       owner.getUid,
       name = "v1",
-      versionHash = privateDatasetVersionHash
+      digest = privateDatasetDigest
     )
   }
 }

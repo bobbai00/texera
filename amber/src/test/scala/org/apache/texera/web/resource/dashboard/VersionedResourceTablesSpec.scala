@@ -100,19 +100,11 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
     ResourceFixtures.workflow(getDSLContext, ownerUid, "a-workflow", isPublic = true)
   }
 
-  private def model(mid: Int, ownerUid: Int, repositoryName: String): ModelEntry =
-    ModelEntry(
-      mid = Integer.valueOf(mid),
-      ownerUid = Integer.valueOf(ownerUid),
-      repositoryName = repositoryName
-    )
+  private def model(mid: Int, ownerUid: Int): ModelEntry =
+    ModelEntry(mid = Integer.valueOf(mid), ownerUid = Integer.valueOf(ownerUid))
 
-  private def dataset(did: Int, ownerUid: Int, repositoryName: String): DatasetEntry =
-    DatasetEntry(
-      did = Integer.valueOf(did),
-      ownerUid = Integer.valueOf(ownerUid),
-      repositoryName = repositoryName
-    )
+  private def dataset(did: Int, ownerUid: Int): DatasetEntry =
+    DatasetEntry(did = Integer.valueOf(did), ownerUid = Integer.valueOf(ownerUid))
 
   /** A query of every column of the rows `kind` lists `uid`. */
   private def rowsListed(kind: VersionedResourceTables[_], uid: Integer, withPublic: Boolean) =
@@ -174,7 +166,7 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
   }
 
   it should "expose the POJO field the hub de-dupes by" in {
-    val d = dataset(11, 22, "dataset-11")
+    val d = dataset(11, 22)
     tables.idOf(d) shouldBe Integer.valueOf(11)
   }
 
@@ -260,7 +252,6 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
       did = privateDid,
       ownerUid = Integer.valueOf(ownerUid),
       name = "private-dataset",
-      repositoryName = s"dataset-$privateDid",
       isPublic = false,
       isDownloadable = true,
       description = "",
@@ -282,7 +273,7 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
   }
 
   "entry" should "wrap the resource in the slot the frontend reads it from" in {
-    val d = dataset(11, 22, "dataset-11")
+    val d = dataset(11, 22)
     val entry = tables.entry(d, "owner@test.com", PrivilegeEnum.READ, isOwner = true, size = 512L)
 
     entry.resourceType shouldBe "dataset"
@@ -314,7 +305,6 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
       "did",
       "ownerUid",
       "name",
-      "repositoryName",
       "isPublic",
       "isDownloadable",
       "description",
@@ -324,7 +314,6 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
     dataset.get("did").asInt shouldBe privateDid.intValue
     dataset.get("ownerUid").asInt shouldBe ownerUid
     dataset.get("name").asText shouldBe "private-dataset"
-    dataset.get("repositoryName").asText shouldBe s"dataset-$privateDid"
     dataset.get("isPublic").asBoolean shouldBe false
     dataset.get("isDownloadable").asBoolean shouldBe true
     dataset.get("description").asText shouldBe ""
@@ -448,7 +437,7 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
   }
 
   it should "expose the POJO field the hub de-dupes by" in {
-    val m = model(31, 42, "model-31")
+    val m = model(31, 42)
     modelTables.idOf(m) shouldBe Integer.valueOf(31)
   }
 
@@ -458,7 +447,6 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
       mid = privateMid,
       ownerUid = Integer.valueOf(ownerUid),
       name = "private-model",
-      repositoryName = s"model-$privateMid",
       isPublic = false,
       isDownloadable = true,
       description = "",
@@ -470,7 +458,7 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
   }
 
   it should "wrap the model in the model slot, leaving the dataset slot empty" in {
-    val m = model(31, 42, "model-31")
+    val m = model(31, 42)
     val entry =
       modelTables.entry(m, "owner@test.com", PrivilegeEnum.WRITE, isOwner = false, size = 2048L)
 
@@ -504,7 +492,6 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
       "mid",
       "ownerUid",
       "name",
-      "repositoryName",
       "isPublic",
       "isDownloadable",
       "description",
@@ -516,7 +503,6 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
     model.get("mid").asInt shouldBe privateMid.intValue
     model.get("ownerUid").asInt shouldBe ownerUid
     model.get("name").asText shouldBe "private-model"
-    model.get("repositoryName").asText shouldBe s"model-$privateMid"
     model.get("isPublic").asBoolean shouldBe false
     model.get("isDownloadable").asBoolean shouldBe true
     model.get("description").asText shouldBe ""

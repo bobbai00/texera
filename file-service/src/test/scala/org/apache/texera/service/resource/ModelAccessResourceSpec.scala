@@ -41,7 +41,6 @@ class ModelAccessResourceSpec extends AccessResourceBehaviors(Models) {
       name,
       description,
       isPublic,
-      repositoryName = name,
       framework = "pytorch"
     )
 

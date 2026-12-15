@@ -21,7 +21,7 @@ package org.apache.texera.web.resource.dashboard
 
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
-import org.apache.texera.dao.jooq.generated.Tables.{MODEL, RESOURCE, RESOURCE_ACCESS}
+import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
@@ -99,12 +99,6 @@ class ModelSearchQueryBuilderSpec
     // The first version is the larger, so the size an entry carries is the latest version's.
     ResourceFixtures.modelVersion(getDSLContext, publicMid, ownerUid, sizeBytes = 4096L)
     ResourceFixtures.modelVersion(getDSLContext, publicMid, ownerUid, sizeBytes = 42L)
-    // As the file service makes a model: it names no repository.
-    getDSLContext
-      .update(MODEL)
-      .setNull(MODEL.REPOSITORY_NAME)
-      .where(MODEL.MID.eq(publicMid))
-      .execute()
   }
 
   private def sqlFor(
@@ -304,8 +298,6 @@ class ModelSearchQueryBuilderSpec
     found.model.ownerUid shouldBe ownerUid
     found.model.name shouldBe "public_model"
     found.model.description shouldBe "description of public_model"
-    // As the file service makes a model, it names no repository, and is listed all the same.
-    found.model.repositoryName shouldBe null
     found.model.isPublic shouldBe true
     found.model.isDownloadable shouldBe false
     found.model.coverImage shouldBe "public_model.png"

@@ -59,7 +59,6 @@ class UnitStartReadsNoPostgresSpec
   // and as the creator's resolver resolves it. No file space holds the dataset: the file's
   // bytes are a fixture file's, at the place in the fixture's folder that the plan names.
   private val notesDid = 9787
-  private val notesVersionHash = "5f0c7a1be2d94c3fa6b87d10e4c9a2b35d6e7f80"
   private val notesPath = s"/dataset/$creatorEmail/unit-start-notes/v1/2026/notes.txt"
   private val notesUri = new URI(s"dataset:///$notesDid/1/2026/notes.txt")
 
@@ -69,15 +68,13 @@ class UnitStartReadsNoPostgresSpec
       getDSLContext,
       creatorUid,
       name = "unit-start-notes",
-      repositoryName = s"dataset-$notesDid",
       did = notesDid
     )
     ResourceFixtures.datasetVersion(
       getDSLContext,
       notesDid,
       creatorUid,
-      name = "v1",
-      versionHash = notesVersionHash
+      name = "v1"
     )
   }
 

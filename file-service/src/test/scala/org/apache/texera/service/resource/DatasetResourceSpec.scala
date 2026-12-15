@@ -162,9 +162,6 @@ class DatasetResourceSpec
   // ---------------------------------------------------------------------------
   // Multipart fixtures
   // ---------------------------------------------------------------------------
-  private val multipartRepoName: String =
-    s"multipart-ds-${System.nanoTime()}-${Random.alphanumeric.take(6).mkString.toLowerCase}"
-
   /** The dataset of the multipart tests, owned by `ownerUser`; made in `beforeAll`. */
   private var multipartDataset: DatasetEntry = _
 
@@ -224,12 +221,11 @@ class DatasetResourceSpec
 
   /**
     * Makes a dataset as the service makes one, its resource row and its own row, and answers
-    * with it as the service reads it. Its repository is named, and made by no one.
+    * with it as the service reads it.
     */
   private def insertDataset(
       ownerUid: Integer,
       name: String,
-      repositoryName: String,
       description: String = "",
       isPublic: Boolean = true,
       isDownloadable: Boolean = true
@@ -241,8 +237,7 @@ class DatasetResourceSpec
         name,
         description,
         isPublic,
-        isDownloadable,
-        repositoryName
+        isDownloadable
       )
     )
 
@@ -289,13 +284,11 @@ class DatasetResourceSpec
     baseDataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "test-dataset",
-      repositoryName = "test-dataset",
       description = "dataset for test"
     )
     multipartDataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "multipart-ds",
-      repositoryName = multipartRepoName,
       description = "dataset for multipart upload tests"
     )
 
@@ -426,7 +419,6 @@ class DatasetResourceSpec
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "delete-ds",
-      repositoryName = "delete-ds",
       description = "for delete test",
       isPublic = true,
       isDownloadable = true
@@ -453,7 +445,6 @@ class DatasetResourceSpec
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "user1-ds",
-      repositoryName = "user1-ds",
       description = "for forbidden test",
       isPublic = true,
       isDownloadable = true
@@ -472,7 +463,6 @@ class DatasetResourceSpec
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "delete-ds-no-file",
-      repositoryName = "delete-ds-no-file",
       description = "for the delete of a dataset nothing was uploaded to",
       isPublic = true,
       isDownloadable = true
@@ -496,7 +486,6 @@ class DatasetResourceSpec
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "sized-ds",
-      repositoryName = "sized-ds",
       description = "for the size of a dataset"
     )
     stageFile(datasetFolders, dataset.did, "a.csv", Array.fill[Byte](10)(1))
@@ -521,7 +510,6 @@ class DatasetResourceSpec
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "unsized-ds",
-      repositoryName = "unsized-ds",
       description = "for the size of a dataset that has no version"
     )
     stageFile(datasetFolders, dataset.did, "waiting.csv", Array.fill[Byte](10)(1))
@@ -881,11 +869,10 @@ class DatasetResourceSpec
   }
 
   "findExistingUploadFiles" should "match committed and staged files by path and size" in {
-    val repoName = s"existing-upload-${System.nanoTime()}"
+    val datasetName = s"existing-upload-${System.nanoTime()}"
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = repoName,
-      repositoryName = repoName,
+      name = datasetName,
       description = "existing upload checks",
       isPublic = true,
       isDownloadable = true
@@ -919,11 +906,10 @@ class DatasetResourceSpec
   }
 
   it should "return the original request path when matching a normalized path" in {
-    val repoName = s"existing-upload-normalized-${System.nanoTime()}"
+    val datasetName = s"existing-upload-normalized-${System.nanoTime()}"
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = repoName,
-      repositoryName = repoName,
+      name = datasetName,
       description = "existing upload normalized path checks",
       isPublic = true,
       isDownloadable = true
@@ -947,11 +933,10 @@ class DatasetResourceSpec
   }
 
   it should "treat a missing files list as empty" in {
-    val repoName = s"existing-upload-empty-${System.nanoTime()}"
+    val datasetName = s"existing-upload-empty-${System.nanoTime()}"
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = repoName,
-      repositoryName = repoName,
+      name = datasetName,
       description = "existing upload empty request check",
       isPublic = true,
       isDownloadable = true
@@ -996,11 +981,10 @@ class DatasetResourceSpec
   }
 
   it should "match nothing for a dataset that has no file" in {
-    val repoName = s"existing-upload-no-file-${System.nanoTime()}"
+    val datasetName = s"existing-upload-no-file-${System.nanoTime()}"
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = repoName,
-      repositoryName = repoName,
+      name = datasetName,
       description = "existing upload check of a dataset nothing was uploaded to"
     )
 
@@ -1015,11 +999,10 @@ class DatasetResourceSpec
   }
 
   it should "not count a staged removal as a match, nor take the published file back" in {
-    val repoName = s"existing-upload-removed-${System.nanoTime()}"
+    val datasetName = s"existing-upload-removed-${System.nanoTime()}"
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = repoName,
-      repositoryName = repoName,
+      name = datasetName,
       description = "existing upload check beside a staged removal"
     )
     val committed = "committed".getBytes(StandardCharsets.UTF_8)
@@ -1038,11 +1021,10 @@ class DatasetResourceSpec
   }
 
   it should "answer 404 when the files of the latest version are not in the file space" in {
-    val repoName = s"existing-upload-missing-files-${System.nanoTime()}"
+    val datasetName = s"existing-upload-missing-files-${System.nanoTime()}"
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = repoName,
-      repositoryName = repoName,
+      name = datasetName,
       description = "existing upload check of a version that has no folder",
       isPublic = true,
       isDownloadable = true
@@ -1054,7 +1036,7 @@ class DatasetResourceSpec
       dataset.did,
       ownerUser.getUid,
       name = "v1",
-      versionHash = "missing-version"
+      digest = "missing-version"
     )
 
     val ex = intercept[NotFoundException] {
@@ -1124,8 +1106,7 @@ class DatasetResourceSpec
   it should "refuse a file where a folder is staged, with a conflict" in {
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = "upload-one-shot-conflict",
-      repositoryName = "upload-one-shot-conflict"
+      name = "upload-one-shot-conflict"
     )
     stageFile(datasetFolders, dataset.did, "folder/inner.bin", tinyBytes(0x01))
 
@@ -1200,8 +1181,7 @@ class DatasetResourceSpec
   it should "hold each file of the version at its path, and none of another version" in {
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = "zipped-ds",
-      repositoryName = "zipped-ds"
+      name = "zipped-ds"
     )
     stageFile(datasetFolders, dataset.did, "a.csv", "a".getBytes(StandardCharsets.UTF_8))
     stageFile(datasetFolders, dataset.did, "folder/b c.csv", "bc".getBytes(StandardCharsets.UTF_8))
@@ -1268,11 +1248,10 @@ class DatasetResourceSpec
   }
 
   "listDatasets" should "include a dataset that has no version, with no size" in {
-    val repoName = s"list-ok-${System.nanoTime()}"
+    val datasetName = s"list-ok-${System.nanoTime()}"
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = repoName,
-      repositoryName = repoName,
+      name = datasetName,
       description = "list endpoint - a dataset nothing was uploaded to",
       isPublic = true,
       isDownloadable = true
@@ -1284,12 +1263,11 @@ class DatasetResourceSpec
   }
 
   it should "list each dataset with the size of its latest version, its own or not" in {
-    val repoName = s"list-sized-${System.nanoTime()}"
+    val datasetName = s"list-sized-${System.nanoTime()}"
     // Someone else's public dataset, so the caller reaches it only through the public pass.
     val public = insertDataset(
       ownerUid = otherAdminUser.getUid,
-      name = repoName,
-      repositoryName = repoName,
+      name = datasetName,
       description = "list endpoint - someone else's public dataset",
       isPublic = true,
       isDownloadable = true
@@ -1299,8 +1277,7 @@ class DatasetResourceSpec
     // The caller's own, with two versions: the second is the one that counts.
     val own = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = s"$repoName-own",
-      repositoryName = s"$repoName-own",
+      name = s"$datasetName-own",
       description = "list endpoint - the caller's own dataset",
       isPublic = false
     )
@@ -1316,13 +1293,12 @@ class DatasetResourceSpec
   }
 
   it should "deduplicate a dataset accessible via both explicit access and public visibility" in {
-    val repoName = s"list-dedup-${System.nanoTime()}"
+    val datasetName = s"list-dedup-${System.nanoTime()}"
     // Someone else's public dataset that is also shared with the caller: the caller reaches it
     // both as shared with them and as public, and it is listed once, as shared.
     val dataset = insertDataset(
       ownerUid = otherAdminUser.getUid,
-      name = repoName,
-      repositoryName = repoName,
+      name = datasetName,
       description = "list endpoint - dedup",
       isPublic = true,
       isDownloadable = true
@@ -1331,8 +1307,7 @@ class DatasetResourceSpec
     // The caller's own public dataset is theirs and public at once.
     val own = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = s"$repoName-own",
-      repositoryName = s"$repoName-own",
+      name = s"$datasetName-own",
       description = "list endpoint - dedup",
       isPublic = true,
       isDownloadable = true
@@ -1354,7 +1329,6 @@ class DatasetResourceSpec
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "rename-before",
-      repositoryName = "rename-before-repo",
       description = "for rename happy path",
       isPublic = true,
       isDownloadable = true
@@ -1373,7 +1347,6 @@ class DatasetResourceSpec
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "rename-forbidden",
-      repositoryName = "rename-forbidden-repo",
       description = "for rename forbidden test",
       isPublic = true,
       isDownloadable = true
@@ -1400,31 +1373,10 @@ class DatasetResourceSpec
     }
   }
 
-  it should "leave repository_name unchanged after rename" in {
-    val dataset = insertDataset(
-      ownerUid = ownerUser.getUid,
-      name = "rename-keeps-repo",
-      repositoryName = "rename-keeps-repo-stable",
-      description = "for repo-name invariance test",
-      isPublic = true,
-      isDownloadable = true
-    )
-
-    datasetResource.updateDatasetName(
-      DatasetResource.DatasetNameModification(dataset.did, "rename-keeps-repo-renamed"),
-      sessionUser
-    )
-
-    val reloaded = storedDataset(dataset.did)
-    reloaded.name shouldEqual "rename-keeps-repo-renamed"
-    reloaded.repositoryName shouldEqual "rename-keeps-repo-stable"
-  }
-
   it should "refuse to rename dataset to an invalid name" in {
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "rename-invalid-src",
-      repositoryName = "rename-invalid-src-repo",
       description = "for rename invalid-name test",
       isPublic = true,
       isDownloadable = true
@@ -1448,7 +1400,6 @@ class DatasetResourceSpec
     val existing = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "rename-dup-existing",
-      repositoryName = "rename-dup-existing-repo",
       description = "existing dataset for duplicate rename test",
       isPublic = true,
       isDownloadable = true
@@ -1457,7 +1408,6 @@ class DatasetResourceSpec
     val renamed = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "rename-dup-source",
-      repositoryName = "rename-dup-source-repo",
       description = "dataset being renamed in duplicate rename test",
       isPublic = true,
       isDownloadable = true
@@ -1477,7 +1427,6 @@ class DatasetResourceSpec
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "rename-self-noop",
-      repositoryName = "rename-self-noop-repo",
       description = "for rename-to-self test",
       isPublic = true,
       isDownloadable = true
@@ -1496,7 +1445,6 @@ class DatasetResourceSpec
     val otherOwners = insertDataset(
       ownerUid = otherAdminUser.getUid,
       name = "rename-cross-owner",
-      repositoryName = "rename-cross-owner-repo",
       description = "other owner's dataset for cross-owner rename test",
       isPublic = true,
       isDownloadable = true
@@ -1505,7 +1453,6 @@ class DatasetResourceSpec
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "rename-cross-source",
-      repositoryName = "rename-cross-source-repo",
       description = "dataset being renamed in cross-owner rename test",
       isPublic = true,
       isDownloadable = true
@@ -1524,7 +1471,6 @@ class DatasetResourceSpec
     insertDataset(
       ownerUid = ownerUser.getUid,
       name = "db-unique-ds",
-      repositoryName = "db-unique-ds-repo",
       description = "first dataset for unique constraint test",
       isPublic = true,
       isDownloadable = true
@@ -1534,7 +1480,6 @@ class DatasetResourceSpec
       insertDataset(
         ownerUid = ownerUser.getUid,
         name = "db-unique-ds",
-        repositoryName = "db-unique-ds-repo-2",
         description = "duplicate dataset for unique constraint test",
         isPublic = true,
         isDownloadable = true
@@ -1551,16 +1496,14 @@ class DatasetResourceSpec
   it should "let another owner, and a resource of another kind, have the same name" in {
     insertDataset(
       ownerUid = ownerUser.getUid,
-      name = "db-shared-name",
-      repositoryName = "db-shared-name-repo"
+      name = "db-shared-name"
     )
 
     // The name is unique among one owner's datasets: the paths of a dataset's files name its
     // owner and it, and nothing else.
     insertDataset(
       ownerUid = otherAdminUser.getUid,
-      name = "db-shared-name",
-      repositoryName = "db-shared-name-repo-2"
+      name = "db-shared-name"
     ).name shouldEqual "db-shared-name"
     ResourceFixtures.workflow(getDSLContext, ownerUser.getUid, "db-shared-name") should not be null
   }
@@ -1569,7 +1512,6 @@ class DatasetResourceSpec
     val existing = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "race-existing",
-      repositoryName = "race-existing-repo",
       description = "existing dataset for constraint-translation test",
       isPublic = true,
       isDownloadable = true
@@ -1578,7 +1520,6 @@ class DatasetResourceSpec
     val victim = insertDataset(
       ownerUid = ownerUser.getUid,
       name = "race-victim",
-      repositoryName = "race-victim-repo",
       description = "dataset whose rename loses the race",
       isPublic = true,
       isDownloadable = true
@@ -1644,7 +1585,6 @@ class DatasetResourceSpec
     insertDataset(
       ownerUid = ownerUid,
       name = name,
-      repositoryName = s"$name-repo",
       description = description,
       isPublic = isPublic,
       isDownloadable = isDownloadable
@@ -1673,7 +1613,7 @@ class DatasetResourceSpec
       did,
       storedDataset(did).ownerUid,
       name = name,
-      versionHash = s"hash-$did-$name",
+      digest = s"digest-$did-$name",
       creationTime = creationTime
     )
   }
@@ -2116,7 +2056,7 @@ class DatasetResourceSpec
   }
 
   private def expireUploadSession(uploadId: String): Unit = {
-    val expiredHoursAgo = S3StorageClient.PHYSICAL_ADDRESS_EXPIRATION_TIME_HRS + 1
+    val expiredHoursAgo = S3StorageClient.UPLOAD_SESSION_EXPIRATION_TIME_HRS + 1
     getDSLContext
       .update(DATASET_UPLOAD_SESSION)
       .set(
@@ -2359,7 +2299,7 @@ class DatasetResourceSpec
     uploadPart(filePath, 1, minPartBytes(1.toByte)).getStatus shouldEqual 200
     fetchPartRows(oldUploadId).find(_.getPartNumber == 1).get.getEtag.trim should not be ""
 
-    // Age the session so it is definitely expired (> PHYSICAL_ADDRESS_EXPIRATION_TIME_HRS)
+    // Age the session so it is definitely expired (> UPLOAD_SESSION_EXPIRATION_TIME_HRS)
     expireUploadSession(oldUploadId)
 
     // Same init config again -> should restart because it's expired
@@ -4107,13 +4047,12 @@ class DatasetResourceSpec
       files: Seq[(String, String)],
       isPublic: Boolean = true
   ): (DatasetEntry, DatasetVersion) = {
-    val repositoryName =
+    val datasetName =
       s"$prefix-${System.nanoTime()}-${Random.alphanumeric.take(6).mkString.toLowerCase}"
 
     val dataset = insertDataset(
       ownerUid = ownerUser.getUid,
-      name = repositoryName,
-      repositoryName = repositoryName,
+      name = datasetName,
       description = "dataset for public-read tests",
       isPublic = isPublic,
       isDownloadable = true
@@ -4444,7 +4383,7 @@ class DatasetResourceSpec
     manifest.files.map(file => file.path -> file.size) shouldBe
       Seq("folder/second.txt" -> 4L, "staged.txt" -> 7L)
     version.getVno shouldBe 1
-    version.getVersionHash shouldBe manifest.digest
+    version.getDigest shouldBe manifest.digest
     version.getFileCount shouldBe 2
     version.getSizeBytes shouldBe 11L
   }

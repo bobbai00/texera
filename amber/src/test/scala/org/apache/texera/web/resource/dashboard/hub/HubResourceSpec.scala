@@ -1456,12 +1456,6 @@ class HubResourceSpec extends DatabaseFlatSpec() with MockFactory {
   it should "list each dataset with the size of its latest version, and one with no version with 0" in {
     val sized = seedDataset(820870, "ds_sized")
     val unversioned = seedDataset(820871, "ds_no_version")
-    // As the file service makes a dataset: it names no repository.
-    getDSLContext
-      .update(DATASET)
-      .setNull(DATASET.REPOSITORY_NAME)
-      .where(DATASET.DID.in(sized, unversioned))
-      .execute()
     ResourceFixtures.datasetVersion(
       getDSLContext,
       sized,

@@ -83,7 +83,6 @@ class DatasetStatisticsUtilsSpec extends DatabaseFlatSpec(cleanupBeforeEach = fa
       name = "stats_ds_" + UUID.randomUUID().toString.substring(0, 8),
       isPublic = isPublic,
       isDownloadable = isDownloadable,
-      repositoryName = "repo-" + UUID.randomUUID().toString.substring(0, 8),
       creationTime = creationTime
     )
     Datasets.find(getDSLContext, did).get

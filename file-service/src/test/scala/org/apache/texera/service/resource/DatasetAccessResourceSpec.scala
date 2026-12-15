@@ -40,8 +40,7 @@ class DatasetAccessResourceSpec extends AccessResourceBehaviors(Datasets) {
       ownerUid,
       name,
       description,
-      isPublic,
-      repositoryName = name
+      isPublic
     )
 
   override protected def isPublicOf(id: Integer): Option[java.lang.Boolean] =

@@ -28,9 +28,9 @@ import org.jooq.{DSLContext, Field, Record, Table, TableField}
 import java.sql.Timestamp
 
 /**
-  * A kind of resource whose files are in a repository of its own: a dataset, a model. The kind's
-  * table holds the repository and what else is the kind's own; the name, the description, the
-  * owner and whether it is public are its resource row's.
+  * A kind of resource that keeps versions of files: a dataset, a model. The kind's table holds
+  * what is the kind's own; the name, the description, the owner and whether it is public are its
+  * resource row's.
   *
   * @param label how a message names one ("dataset", "model")
   * @param id    the kind's id column, which is the rid of its resource row
@@ -38,8 +38,7 @@ import java.sql.Timestamp
 abstract class RepositoryKind[R <: Record](
     val kind: ResourceKindEnum,
     val label: String,
-    val id: TableField[R, Integer],
-    val repositoryName: TableField[R, String]
+    val id: TableField[R, Integer]
 ) {
   val table: Table[R] = id.getTable
 
@@ -110,7 +109,6 @@ case class DatasetEntry(
     did: Integer = null,
     ownerUid: Integer = null,
     name: String = null,
-    repositoryName: String = null,
     isPublic: java.lang.Boolean = null,
     isDownloadable: java.lang.Boolean = null,
     description: String = null,
@@ -123,8 +121,7 @@ object Datasets
     extends RepositoryKind[DatasetRecord](
       ResourceKindEnum.DATASET,
       "dataset",
-      DATASET.DID,
-      DATASET.REPOSITORY_NAME
+      DATASET.DID
     ) {
 
   /** The dataset in a row of [[joined]], with null for each column the row does not hold. */
@@ -133,7 +130,6 @@ object Datasets
       did = read(row, DATASET.DID),
       ownerUid = read(row, RESOURCE.OWNER_UID),
       name = read(row, RESOURCE.NAME),
-      repositoryName = read(row, DATASET.REPOSITORY_NAME),
       isPublic = read(row, RESOURCE.IS_PUBLIC),
       isDownloadable = read(row, DATASET.IS_DOWNLOADABLE),
       description = read(row, RESOURCE.DESCRIPTION),
@@ -195,7 +191,6 @@ case class ModelEntry(
     mid: Integer = null,
     ownerUid: Integer = null,
     name: String = null,
-    repositoryName: String = null,
     isPublic: java.lang.Boolean = null,
     isDownloadable: java.lang.Boolean = null,
     description: String = null,
@@ -210,8 +205,7 @@ object Models
     extends RepositoryKind[ModelRecord](
       ResourceKindEnum.MODEL,
       "model",
-      MODEL.MID,
-      MODEL.REPOSITORY_NAME
+      MODEL.MID
     ) {
 
   /** The model in a row of [[joined]], with null for each column the row does not hold. */
@@ -220,7 +214,6 @@ object Models
       mid = read(row, MODEL.MID),
       ownerUid = read(row, RESOURCE.OWNER_UID),
       name = read(row, RESOURCE.NAME),
-      repositoryName = read(row, MODEL.REPOSITORY_NAME),
       isPublic = read(row, RESOURCE.IS_PUBLIC),
       isDownloadable = read(row, MODEL.IS_DOWNLOADABLE),
       description = read(row, RESOURCE.DESCRIPTION),

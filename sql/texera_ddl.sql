@@ -725,7 +725,6 @@ CREATE INDEX idx_execution_environment_bid ON execution_environment (bid) WHERE 
 CREATE TABLE IF NOT EXISTS dataset
 (
     did             INT PRIMARY KEY,
-    repository_name VARCHAR(128),
     is_downloadable BOOLEAN NOT NULL DEFAULT TRUE,
     cover_image     varchar(255),
     FOREIGN KEY (did) REFERENCES resource(rid) ON DELETE CASCADE
@@ -735,7 +734,7 @@ CREATE TABLE IF NOT EXISTS dataset
 -- A weak entity: a version is identified by its dataset and vno, numbered 1, 2, 3... within the
 -- dataset in the order they are made (Versions.next). dvid is the key other tables refer to.
 -- Its files are a folder of the file space, datasets/<did>/<vno> (design/file-space.md), and the
--- row is what makes the version exist: version_hash is the digest of the folder's manifest, and
+-- row is what makes the version exist: digest is the SHA-256 of the folder's manifest, and
 -- file_count and size_bytes are what the manifest lists.
 CREATE TABLE IF NOT EXISTS dataset_version
 (
@@ -744,7 +743,7 @@ CREATE TABLE IF NOT EXISTS dataset_version
     vno           INT NOT NULL,
     creator_uid   INT NOT NULL,
     name          VARCHAR(128) NOT NULL,
-    version_hash  VARCHAR(64) NOT NULL,
+    digest        VARCHAR(64) NOT NULL,
     file_count    INT NOT NULL DEFAULT 0,
     size_bytes    BIGINT NOT NULL DEFAULT 0,
     creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -778,7 +777,6 @@ CREATE TABLE IF NOT EXISTS dataset_upload_session
     uid                 INT          NOT NULL,
     file_path           TEXT         NOT NULL,
     upload_id           VARCHAR(256) NOT NULL UNIQUE,
-    physical_address    TEXT,
     num_parts_requested INT          NOT NULL,
     file_size_bytes     BIGINT       NOT NULL,
     part_size_bytes     BIGINT       NOT NULL,
@@ -823,7 +821,6 @@ CREATE TABLE IF NOT EXISTS dataset_upload_session_part
 CREATE TABLE IF NOT EXISTS model
 (
     mid             INT PRIMARY KEY,
-    repository_name VARCHAR(128),
     is_downloadable BOOLEAN NOT NULL DEFAULT TRUE,
     cover_image     varchar(255),
     framework       VARCHAR(32),
@@ -842,7 +839,7 @@ CREATE TABLE IF NOT EXISTS model_version
     vno           INT NOT NULL,
     creator_uid   INT NOT NULL,
     name          VARCHAR(128) NOT NULL,
-    version_hash  VARCHAR(64) NOT NULL,
+    digest        VARCHAR(64) NOT NULL,
     file_count    INT NOT NULL DEFAULT 0,
     size_bytes    BIGINT NOT NULL DEFAULT 0,
     creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -859,7 +856,6 @@ CREATE TABLE IF NOT EXISTS model_upload_session
     uid                 INT          NOT NULL,
     file_path           TEXT         NOT NULL,
     upload_id           VARCHAR(256) NOT NULL UNIQUE,
-    physical_address    TEXT,
     num_parts_requested INT          NOT NULL,
     file_size_bytes     BIGINT       NOT NULL,
     part_size_bytes     BIGINT       NOT NULL,

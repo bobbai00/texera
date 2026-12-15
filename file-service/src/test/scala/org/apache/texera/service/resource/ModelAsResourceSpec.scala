@@ -323,7 +323,6 @@ class ModelAsResourceSpec
       "mid",
       "ownerUid",
       "name",
-      "repositoryName",
       "isPublic",
       "isDownloadable",
       "description",

@@ -304,7 +304,6 @@ class DatasetAsResourceSpec
       "did",
       "ownerUid",
       "name",
-      "repositoryName",
       "isPublic",
       "isDownloadable",
       "description",

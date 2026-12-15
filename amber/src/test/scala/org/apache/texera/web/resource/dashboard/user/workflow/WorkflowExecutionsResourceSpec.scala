@@ -655,8 +655,7 @@ class WorkflowExecutionsResourceSpec
       getDSLContext,
       Integer.valueOf(otherUid),
       "LockedDS",
-      isDownloadable = false,
-      repositoryName = "repo-locked"
+      isDownloadable = false
     )
 
     // Workflow content: scan op A reading the locked dataset, then a downstream op B.
@@ -713,8 +712,7 @@ class WorkflowExecutionsResourceSpec
       getDSLContext,
       Integer.valueOf(testUserId),
       "MyDS",
-      isDownloadable = false,
-      repositoryName = "repo-my"
+      isDownloadable = false
     )
 
     val content =
@@ -1741,8 +1739,7 @@ class WorkflowExecutionsResourceSpec
       getDSLContext,
       ownerUid,
       name,
-      isDownloadable = downloadable,
-      repositoryName = s"repo-$name"
+      isDownloadable = downloadable
     )
 
   private def scanOperator(operatorId: String, datasetName: String): String =

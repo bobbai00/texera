@@ -47,7 +47,6 @@ class ModelResourceSpec extends ModelResourceTestSupport("model_user") {
       description = "model for test",
       isPublic = true,
       isDownloadable = true,
-      repositoryName = "test-model",
       framework = "pytorch"
     )
   }
@@ -230,7 +229,6 @@ class ModelResourceSpec extends ModelResourceTestSupport("model_user") {
       description = "for the delete of a model nothing was uploaded to",
       isPublic = true,
       isDownloadable = true,
-      repositoryName = "delete-model-no-file",
       framework = "pytorch"
     )
     // Nothing was staged for it, so it has no folder in the file space.

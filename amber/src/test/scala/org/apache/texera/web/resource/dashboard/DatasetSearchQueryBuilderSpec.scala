@@ -125,12 +125,6 @@ class DatasetSearchQueryBuilderSpec
     ResourceFixtures.datasetVersion(getDSLContext, sizedDid, ownerUid, sizeBytes = 100L)
     ResourceFixtures.datasetVersion(getDSLContext, sizedDid, ownerUid, sizeBytes = 42L)
     ResourceFixtures.datasetVersion(getDSLContext, privateDid, ownerUid, sizeBytes = 7L)
-    // As the file service makes a dataset: it names no repository.
-    getDSLContext
-      .update(DATASET)
-      .setNull(DATASET.REPOSITORY_NAME)
-      .where(DATASET.DID.eq(sizedDid))
-      .execute()
   }
 
   /** Evaluates `body` with `u` on the access list of dataset `did` at `privilege`, then takes them off it. */
@@ -448,8 +442,6 @@ class DatasetSearchQueryBuilderSpec
     dd.dataset.ownerUid shouldBe ownerUid
     dd.dataset.name shouldBe "sized_dataset"
     dd.dataset.description shouldBe "description of sized_dataset"
-    // As the file service makes a dataset, it names no repository, and is listed all the same.
-    dd.dataset.repositoryName shouldBe null
     dd.dataset.isPublic shouldBe true
     // The fixture flips this away from the column default, so a slot wired to a literal (rather
     // than to a DATASET column) reads back as null here rather than accidentally matching. What it

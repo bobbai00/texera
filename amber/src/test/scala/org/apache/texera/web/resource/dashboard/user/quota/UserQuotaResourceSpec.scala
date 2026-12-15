@@ -181,7 +181,6 @@ class UserQuotaResourceSpec extends DatabaseFlatSpec(cleanupBeforeEach = false) 
       getDSLContext,
       testUid,
       name = "quota_ds_" + UUID.randomUUID().toString.substring(0, 8),
-      repositoryName = "repo-" + UUID.randomUUID().toString.substring(0, 8),
       creationTime = new Timestamp(System.currentTimeMillis())
     )
     Datasets.find(getDSLContext, did).get

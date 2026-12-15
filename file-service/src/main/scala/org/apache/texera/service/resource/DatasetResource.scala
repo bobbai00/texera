@@ -422,7 +422,7 @@ class DatasetResource extends LazyLogging with ResourceUploadSupport {
       datasetVersion.setVno(versionNumber)
       datasetVersion.setCreatorUid(uid)
       datasetVersion.setName(newVersionName)
-      datasetVersion.setVersionHash(manifest.digest)
+      datasetVersion.setDigest(manifest.digest)
       datasetVersion.setFileCount(manifest.files.size)
       datasetVersion.setSizeBytes(manifest.size)
 
