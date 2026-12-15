@@ -61,6 +61,10 @@ object CompileFor {
     * @param locator      says where in the file space the files `files` resolved are
     * @param lister       lists the dataset versions File Listers name, with each file's place
     *                     in the file space
+    * @param repositories pins the dataset and model versions the code of operators names in
+    *                     its parameters. None where a computing unit is given no folder of a
+    *                     dataset or of a model: an operator whose code names one is then
+    *                     refused, as its error ([[ResourceParameterRefused]])
     * @param environments binds each operator that runs Python to an environment version, and to
     *                     its builds
     */
@@ -69,7 +73,7 @@ object CompileFor {
       settings: CompileSettings,
       locator: InputFileLocator,
       lister: DatasetVersionLister,
-      repositories: RepositoryVersionResolver,
+      repositories: Option[RepositoryVersionResolver],
       environments: PythonEnvironmentResolver
   ) extends CompileFor
 }

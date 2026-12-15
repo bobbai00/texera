@@ -69,3 +69,15 @@ class WorkflowRefused(message: String) extends RuntimeException(message)
 
 /** A change to an operator the workflow of its execution does not have. */
 final class NoSuchOperator(message: String) extends WorkflowRefused(message)
+
+/**
+  * Why an operator whose code names a dataset or a model in a parameter cannot be made part of
+  * a plan to run, where the compile has nothing to pin what it names with
+  * ([[CompileFor.Run]]): the error of that operator, in words for the user who runs the
+  * workflow.
+  */
+final class ResourceParameterRefused
+    extends RuntimeException(
+      "A parameter of this operator's code names a dataset or a model. A computing unit is " +
+        "given no folder of a dataset or of a model, so the operator cannot run."
+    )

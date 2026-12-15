@@ -291,7 +291,7 @@ class OperatorUpdatesSpec
           new FixtureCompilingService(
             repositoriesFor = uid => {
               resolverUsers += uid
-              resolver
+              Some(resolver)
             },
             reconfigure = (current, changed, workflowId, executionId) =>
               reconfiguration.fold(

@@ -59,14 +59,16 @@ object UpdateToRun {
     * execution `executionId`, written as [[PhysicalPlanCodec.updateToJson]] writes an update.
     *
     * The change must keep the operator's type, refer to no loop variable, be one the operator
-    * takes while it runs, and name only datasets and models `repositories` pins.
+    * takes while it runs, and name only datasets and models `repositories` pins: none, where
+    * there is nothing to pin them with.
     *
     * @param workflow     the workflow the execution ran, as the editor held it before the
     *                     change; it may hold more than the part the execution ran
     * @param changed      the operator as the editor holds it once changed, under the id it has
     *                     in `workflow`
     * @param repositories pins the dataset and model versions the change names, for the user who
-    *                     created the execution ([[WorkflowCompiler.bindResources]])
+    *                     created the execution ([[WorkflowCompiler.bindResources]]); None where
+    *                     a compile for a run has none either ([[CompileFor.Run]])
     * @throws NoSuchOperator  if `workflow` has no operator of the change's id
     * @throws WorkflowRefused if the change names no operator by an id, `workflow` is not a graph
     *                         the compiler reads, or the change is not one the running operator
@@ -77,7 +79,7 @@ object UpdateToRun {
       executionId: ExecutionIdentity,
       workflow: LogicalPlanPojo,
       changed: LogicalOp,
-      repositories: RepositoryVersionResolver,
+      repositories: Option[RepositoryVersionResolver],
       reconfigure: Reconfigure = byTheOperator
   ): String = {
     def refuse(message: String): Nothing = throw new WorkflowRefused(message)
@@ -119,10 +121,14 @@ object UpdateToRun {
           s"operator ${operatorId.id}."
       )
     }
-    // A version that does not exist or that the user may not read is the change's error.
+    // A version that does not exist or that the user may not read is the change's error, and
+    // so is naming one where nothing pins them.
     val bound =
       try WorkflowCompiler.bindResources(reconfigured, repositories)
-      catch { case error: FileNotFoundException => refuse(error.getMessage) }
+      catch {
+        case error @ (_: FileNotFoundException | _: ResourceParameterRefused) =>
+          refuse(error.getMessage)
+      }
     PhysicalPlanCodec.updateToJson(PhysicalPlanCodec.encodeUpdate(executionId, bound))
   }
 }

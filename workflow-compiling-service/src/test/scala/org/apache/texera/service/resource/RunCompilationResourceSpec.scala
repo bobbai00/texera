@@ -30,7 +30,7 @@ import org.apache.texera.amber.core.executor.{
   OpExecWithCode,
   OperatorInputs
 }
-import org.apache.texera.amber.core.storage.{FileResolver, InputFileLocator}
+import org.apache.texera.amber.core.storage.InputFileLocator
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
@@ -44,8 +44,7 @@ import org.apache.texera.amber.core.workflow.{
   OperatorUpdate,
   PhysicalPlanCodec,
   PortIdentity,
-  PythonEnvironmentRef,
-  RepositoryMounts
+  PythonEnvironmentRef
 }
 import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
@@ -56,7 +55,7 @@ import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
 import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
-import org.apache.texera.common.compiler.{CompileFor, PlanToRun}
+import org.apache.texera.common.compiler.{CompileFor, PlanToRun, ResourceParameterRefused}
 import org.apache.texera.dao.jooq.generated.Tables.SITE_SETTINGS
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.SiteSettings
@@ -124,7 +123,7 @@ class RunCompilationResourceSpec
         onGpu(gpu)
         bindings(uid)
       },
-      FileResolver.repositoryVersionResolverForUser,
+      PlanToRun.repositoriesFor,
       compiles,
       deadline
     )
@@ -210,6 +209,11 @@ class RunCompilationResourceSpec
     op.uiParameters = parameters
     op
   }
+
+  // What an operator whose code names a dataset or a model is refused with.
+  private val resourceParameterRefusal =
+    "A parameter of this operator's code names a dataset or a model. A computing unit is given " +
+      "no folder of a dataset or of a model, so the operator cannot run."
 
   private def datasetParameter(value: String): UiUDFParameter = {
     val parameter = new UiUDFParameter
@@ -412,7 +416,7 @@ class RunCompilationResourceSpec
         "else's and is not shared with you. Pick another, or none."
   }
 
-  it should "pin the dataset a UDF names for the caller, and refuse one the caller may not read" in {
+  it should "refuse a UDF whose parameter names a dataset as the UDF's error, whoever asks" in {
     val version = "/dataset/owner@test.com/private_dataset/v1"
     def plan() =
       LogicalPlanPojo(
@@ -422,18 +426,16 @@ class RunCompilationResourceSpec
         List.empty
       )
 
-    val (made, _) = planOf(post("/compile/run", runBody(plan())))
-
-    made.plan
-      .getOperator(PhysicalOpIdentity(OperatorIdentity("udf"), "main"))
-      .repositoryMounts shouldBe Some(
-      RepositoryMounts(Set(s"$privateDatasetRepositoryName:$privateDatasetVersionHash"))
-    )
-
-    val refusal =
-      refusalOf(post("/compile/run", runBody(plan()), as = otherUser), 400, "operatorErrors")
-    refusal.get("operatorErrors").fieldNames().asScala.toList shouldBe List("udf")
-    refusal.toString should not include privateDatasetRepositoryName
+    // A computing unit is given no folder of a dataset, so nothing is looked up for the
+    // dataset's owner or for a user who may not read it: both are answered alike.
+    Seq(owner, otherUser).foreach { caller =>
+      val refusal =
+        refusalOf(post("/compile/run", runBody(plan()), as = caller), 400, "operatorErrors")
+      refusal.get("operatorErrors").fieldNames().asScala.toList shouldBe List("udf")
+      refusal.get("operatorErrors").get("udf").get("message").asText() shouldBe
+        s"${classOf[ResourceParameterRefused].getName}: $resourceParameterRefusal"
+      refusal.toString should not include privateDatasetPlacePrefix
+    }
   }
 
   it should "compile under the site's CSV column limit as it stands" in {
@@ -697,20 +699,16 @@ class RunCompilationResourceSpec
       .limit shouldBe 9
   }
 
-  it should "pin the dataset a change names for the caller, and refuse one the caller may not read" in {
+  it should "refuse a change whose parameter names a dataset, whoever asks" in {
     val version = "/dataset/owner@test.com/private_dataset/v1"
     def sent() = updateBody(udf(parameters = List(datasetParameter(version))))
 
-    val body = jsonOf(post("/compile/update", sent()))
-    PhysicalPlanCodec
-      .decodeUpdate(PhysicalPlanCodec.updateFromJson(body.get("update").asText()))
-      .repositoryMounts shouldBe Some(
-      RepositoryMounts(Set(s"$privateDatasetRepositoryName:$privateDatasetVersionHash"))
-    )
-
-    val refusal = refusalOf(post("/compile/update", sent(), as = otherUser), 400)
-    refusal.get("message").asText() should include(version)
-    refusal.toString should not include privateDatasetRepositoryName
+    // As a run's plan is refused it: the running operator cannot be given a folder either.
+    Seq(owner, otherUser).foreach { caller =>
+      val refusal = refusalOf(post("/compile/update", sent(), as = caller), 400)
+      refusal.get("message").asText() shouldBe resourceParameterRefusal
+      refusal.toString should not include privateDatasetPlacePrefix
+    }
   }
 
   it should "refuse a change the operator cannot take while it runs, or a workflow the compiler does not read, with 400, in their words" in {

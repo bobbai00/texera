@@ -63,14 +63,15 @@ object FixtureCompilingService {
   *
   * @param bindingsFor     what a plan is bound to, for a user: the fixtures', unless a spec
   *                        gives others
-  * @param repositoriesFor pins the dataset and model versions a change names, for a user
+  * @param repositoriesFor what pins the dataset and model versions a change names, for a
+  *                        user: the fixtures' resolver, unless a spec gives another or none
   * @param reconfigure     builds the operator a change makes of an operator; the operator
   *                        itself, unless a spec gives another
   */
 class FixtureCompilingService(
     bindingsFor: Integer => CompileFor.Run = _ => TestUtils.fixtureBindings,
-    repositoriesFor: Integer => RepositoryVersionResolver = _ =>
-      TestOperators.fixtureRepositoryResolver,
+    repositoriesFor: Integer => Option[RepositoryVersionResolver] = _ =>
+      Some(TestOperators.fixtureRepositoryResolver),
     reconfigure: UpdateToRun.Reconfigure = UpdateToRun.byTheOperator
 ) extends WorkflowCompilingService {
 

@@ -79,7 +79,7 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
     settings = CompileSettings.Default,
     locator = FixtureInputs.locator,
     lister = FixtureInputs.lister,
-    repositories = TestOperators.fixtureRepositoryResolver,
+    repositories = Some(TestOperators.fixtureRepositoryResolver),
     environments = TestOperators.fixtureEnvironment(_)
   )
 
@@ -138,6 +138,12 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
   it should "bind a plan to the listings of the dataset versions the file space holds" in {
     // Which versions its user may list, and what of each, is `FileSpaceDatasetVersionListerSpec`'s.
     PlanToRun.bindingsFor(7).lister shouldBe a[FileSpaceDatasetVersionLister]
+  }
+
+  it should "bind a plan to nothing that pins a dataset or a model for an operator's code" in {
+    // A computing unit is given the files its scans read, and no folder of a dataset or of a
+    // model: an operator whose code names one is refused (`WorkflowCompilerSpec`).
+    PlanToRun.bindingsFor(7).repositories shouldBe None
   }
 
   it should "bind a plan to the environments of the catalog its user may run in" in {

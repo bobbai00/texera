@@ -133,7 +133,7 @@ object TestUtils {
     settings = CompileSettings.Default,
     locator = FixtureInputs.locator,
     lister = FixtureInputs.lister,
-    repositories = TestOperators.fixtureRepositoryResolver,
+    repositories = Some(TestOperators.fixtureRepositoryResolver),
     environments = TestOperators.fixtureEnvironment(_)
   )
 

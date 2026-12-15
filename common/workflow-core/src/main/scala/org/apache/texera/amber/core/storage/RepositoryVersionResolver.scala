@@ -20,8 +20,11 @@
 package org.apache.texera.amber.core.storage
 
 /**
-  * Pins a dataset or model version, named by its version path, to the repository commit that
-  * backs it: the pair that addresses a mount.
+  * Pins a dataset or model version, named by its version path, to the repository commit a
+  * computing unit has it at ([[org.apache.texera.amber.core.workflow.RepositoryMounts]]).
+  *
+  * No deployment has one: a computing unit is given the files its scans read and no folder of
+  * a dataset or of a model, so a compile for a run is made with none (design/file-space.md).
   */
 trait RepositoryVersionResolver {
 

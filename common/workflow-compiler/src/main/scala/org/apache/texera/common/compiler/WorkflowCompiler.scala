@@ -306,19 +306,23 @@ object WorkflowCompiler {
 
   /**
     * Pins the datasets and models `op` names, as a compile for a run does for every operator:
-    * its executor names each version by the repository commit behind it, which it lists as what
-    * to mount, and it no longer holds a binding. An operator that names none is returned as it
-    * is.
+    * its executor names each version by the repository commit behind it, which it lists as
+    * what the unit that runs it must have, and it no longer holds a binding. An operator that
+    * names none is returned as it is.
     *
     * This is the only place a binding is forced. A paused execution's edited operator goes
     * through it too, so it is bound the way the rest of its plan was.
     *
+    * @param repositories pins the versions; None where the compile has nothing to pin them with
+    *                     ([[CompileFor.Run]])
     * @throws org.apache.commons.vfs2.FileNotFoundException if a version does not exist, or the
     *                                                       plan's user cannot read it
+    * @throws ResourceParameterRefused                      if `op` names a dataset or a model
+    *                                                       and nothing pins them
     */
-  def bindResources(op: PhysicalOp, repositories: RepositoryVersionResolver): PhysicalOp =
+  def bindResources(op: PhysicalOp, repositories: Option[RepositoryVersionResolver]): PhysicalOp =
     op.resourceBinding.fold(op) { binding =>
-      val bound = binding.bind(repositories)
+      val bound = binding.bind(repositories.getOrElse(throw new ResourceParameterRefused))
       op.copy(
         opExecInitInfo = bound.opExecInitInfo,
         repositoryMounts =
@@ -386,13 +390,13 @@ class WorkflowCompiler(context: WorkflowContext, purpose: CompileFor) extends La
 
   /**
     * Pins what the operators of `plan` name, as [[bindResources]] does, each operator by itself,
-    * so that every operator's binding error is found. An operator's own error, a version that
-    * does not exist or that the plan's user may not read, leaves it as it was and is appended to
-    * `errors`.
+    * so that every operator's binding error is found. An operator's own error leaves it as it
+    * was and is appended to `errors`: a version that does not exist or that the plan's user may
+    * not read, or that it names a dataset or a model where nothing pins them.
     */
   private def bindPlanResources(
       plan: PhysicalPlan,
-      repositories: RepositoryVersionResolver,
+      repositories: Option[RepositoryVersionResolver],
       errors: ArrayBuffer[(OperatorIdentity, Throwable)]
   ): PhysicalPlan =
     plan.operators
@@ -400,8 +404,8 @@ class WorkflowCompiler(context: WorkflowContext, purpose: CompileFor) extends La
       .foldLeft(plan) { (boundPlan, op) =>
         Try(bindResources(op, repositories)) match {
           case Success(bound) => boundPlan.setOperator(bound)
-          case Failure(notFound: FileNotFoundException) =>
-            errors.append((op.id.logicalOpId, notFound))
+          case Failure(own @ (_: FileNotFoundException | _: ResourceParameterRefused)) =>
+            errors.append((op.id.logicalOpId, own))
             boundPlan
           case Failure(other) => throw other
         }

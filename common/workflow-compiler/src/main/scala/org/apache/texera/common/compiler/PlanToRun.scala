@@ -22,7 +22,8 @@ package org.apache.texera.common.compiler
 import org.apache.texera.amber.core.storage.{
   FileResolver,
   FileSpaceDatasetVersionLister,
-  FileSpaceInputFileLocator
+  FileSpaceInputFileLocator,
+  RepositoryVersionResolver
 }
 import org.apache.texera.amber.core.workflow.{
   ExecutionPlan,
@@ -45,8 +46,16 @@ import org.apache.texera.common.compiler.model.LogicalPlanPojo
 object PlanToRun {
 
   /**
-    * What a plan made to run for user `uid` is bound to: the files, datasets and models that
-    * user may read, with each file's place in the file space, the site's settings as they
+    * What pins the dataset and model versions the code of operators names in its parameters,
+    * for user `uid`: nothing. A computing unit is given the files its scans read, and no folder
+    * of a dataset or of a model (design/file-space.md), so a plan made to run names none, and
+    * neither does a change to a running operator.
+    */
+  def repositoriesFor(uid: Integer): Option[RepositoryVersionResolver] = None
+
+  /**
+    * What a plan made to run for user `uid` is bound to: the files and the dataset versions
+    * that user may read, with each file's place in the file space, the site's settings as they
     * stand now, and the Python environments that user keeps. It reads the database and the
     * file space, and writes to neither.
     *
@@ -58,7 +67,7 @@ object PlanToRun {
       settings = CompileSettings.fromSiteSettings(),
       locator = FileSpaceInputFileLocator.forDeployment,
       lister = FileSpaceDatasetVersionLister.forUser(uid),
-      repositories = FileResolver.repositoryVersionResolverForUser(uid),
+      repositories = repositoriesFor(uid),
       environments = new CatalogEnvironmentResolver(uid, gpu)
     )
 
@@ -67,8 +76,9 @@ object PlanToRun {
     * it: only that part has to be a graph the compiler reads, and a part the run does not reach
     * is neither compiled nor checked. The run's ids stamp every operator. The compile finds the
     * files the operators read and where in the file space each is, lists the dataset versions
-    * File Listers name, resolves the Python environments and pins the datasets and models the
-    * operators name, names where each output port is stored, and finds the output ports whose
+    * File Listers name, resolves the Python environments, pins the datasets and models the
+    * operators' code names where `bindings` has what pins them and refuses them where it has
+    * not, names where each output port is stored, and finds the output ports whose
     * results are stored, which are saved with the settings in place of any the run's settings
     * name. The run's context is left as it is.
     *

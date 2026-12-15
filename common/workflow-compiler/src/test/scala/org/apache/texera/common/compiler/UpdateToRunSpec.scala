@@ -200,7 +200,9 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
   private def make(
       changed: LogicalOp,
       workflow: LogicalPlanPojo = udfPlan(),
-      repositories: RepositoryVersionResolver = TestOperators.fixtureRepositoryResolver,
+      repositories: Option[RepositoryVersionResolver] = Some(
+        TestOperators.fixtureRepositoryResolver
+      ),
       reconfiguration: Option[() => Reconfiguration] = None
   ): String =
     UpdateToRun.make(
@@ -391,10 +393,10 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
     val thrown = intercept[IllegalStateException] {
       make(
         changed,
-        repositories = versionPath => {
+        repositories = Some(versionPath => {
           asked += versionPath
           throw databaseDown
-        }
+        })
       )
     }
 
@@ -402,12 +404,30 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
     asked.toList shouldBe List("/dataset/owner@x.com/sales/v1")
     // A version that is not there is the change's error, whatever it is thrown as.
     refused(
-      make(changed, repositories = path => throw new FileNotFoundException(s"no $path"))
+      make(changed, repositories = Some(path => throw new FileNotFoundException(s"no $path")))
     ) should include("no /dataset/owner@x.com/sales/v1")
   }
 
   it should "pin nothing for a change that names no dataset or model" in {
-    make(limit("limit", 7), repositories = path => fail(s"asked to pin $path"))
+    make(limit("limit", 7), repositories = Some(path => fail(s"asked to pin $path")))
+  }
+
+  it should "refuse a change that names a dataset or a model, with nothing to pin them" in {
+    // As a deployment makes a change: a computing unit is given no folder of a dataset or of
+    // a model, so the running operator cannot be given one either.
+    val changed = udf(
+      code = changedCode("v2"),
+      parameters = List(datasetParameter("/dataset/owner@x.com/sales/v1"))
+    )
+
+    refused(make(changed, repositories = None)) shouldBe
+      "A parameter of this operator's code names a dataset or a model. A computing unit is " +
+        "given no folder of a dataset or of a model, so the operator cannot run."
+    // A change that names none is made as it is.
+    decoded(make(udf(code = changedCode("v3")), repositories = None)).opExecInitInfo shouldBe
+      OpExecWithCode(changedCode("v3"), "python")
+    decoded(make(limit("limit", 7), repositories = None)).opId shouldBe
+      PhysicalOpIdentity(OperatorIdentity("limit"), "main")
   }
 
   it should "refuse an operator the workflow sent does not have, as one that is not there" in {

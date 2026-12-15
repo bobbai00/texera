@@ -32,7 +32,7 @@ import jakarta.ws.rs.{
   Produces,
   WebApplicationException
 }
-import org.apache.texera.amber.core.storage.{FileResolver, RepositoryVersionResolver}
+import org.apache.texera.amber.core.storage.RepositoryVersionResolver
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.{WorkflowContext, WorkflowSettings}
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
@@ -173,7 +173,8 @@ object RunCompilationResource {
   * have, 504 when a compile takes longer than its deadline, and 503 when too many wait.
   *
   * @param bindingsFor     what a run's plan is bound to, for a user, on a unit with a GPU or not
-  * @param repositoriesFor pins the dataset and model versions a change names, for a user
+  * @param repositoriesFor what pins the dataset and model versions a change names, for a user;
+  *                        None where a run's plan has nothing to pin them with either
   */
 @Consumes(Array(MediaType.APPLICATION_JSON))
 @Produces(Array(MediaType.APPLICATION_JSON))
@@ -181,7 +182,7 @@ object RunCompilationResource {
 @Path("/compile")
 class RunCompilationResource(
     bindingsFor: (Integer, Boolean) => CompileFor.Run,
-    repositoriesFor: Integer => RepositoryVersionResolver,
+    repositoriesFor: Integer => Option[RepositoryVersionResolver],
     compiles: ExecutorService,
     compileDeadline: FiniteDuration
 ) extends LazyLogging {
@@ -190,7 +191,7 @@ class RunCompilationResource(
   def this() =
     this(
       PlanToRun.bindingsFor,
-      FileResolver.repositoryVersionResolverForUser,
+      PlanToRun.repositoriesFor,
       RunCompilationResource.compiles,
       RunCompilationResource.CompileDeadline
     )

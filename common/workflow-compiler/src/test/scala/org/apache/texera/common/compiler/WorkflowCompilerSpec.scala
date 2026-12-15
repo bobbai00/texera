@@ -143,7 +143,9 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
       settings: CompileSettings = CompileSettings.Default,
       locator: InputFileLocator = FixtureInputs.locator,
       lister: DatasetVersionLister = FixtureInputs.lister,
-      repositories: RepositoryVersionResolver = TestOperators.fixtureRepositoryResolver,
+      repositories: Option[RepositoryVersionResolver] = Some(
+        TestOperators.fixtureRepositoryResolver
+      ),
       environments: PythonEnvironmentResolver = TestOperators.fixtureEnvironment(_),
       context: WorkflowContext = newContext()
   ): WorkflowCompiler =
@@ -1606,7 +1608,8 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val source = resourceSourceUdf()
     val downstream = resourceTupleUdf()
 
-    val result = runCompiler(repositories = resolver).compile(resourcePlan(source, downstream))
+    val result =
+      runCompiler(repositories = Some(resolver)).compile(resourcePlan(source, downstream))
 
     // No operator of a plan made to run holds a binding for the engine to force.
     assert(result.physicalPlan.get.operators.forall(_.resourceBinding.isEmpty))
@@ -1655,7 +1658,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val resolver = new RecordingResolver
     val csv = csvOp(TestOperators.CountrySalesSmallCsvPath)
 
-    val result = runCompiler(repositories = resolver).compile(pojo(List(csv), List.empty))
+    val result = runCompiler(repositories = Some(resolver)).compile(pojo(List(csv), List.empty))
 
     val op = physicalOpOf(result, csv)
     assert(op.repositoryMounts.isEmpty && op.resourceBinding.isEmpty)
@@ -1690,7 +1693,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
           )
         )
       ),
-      runCompiler(repositories = resolver)
+      runCompiler(repositories = Some(resolver))
     )
     // Both schema errors, the Projection's own first: then the UDF's, whose input schema is not
     // available.
@@ -1712,7 +1715,10 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val source = resourceSourceUdf()
 
     val failure =
-      runFailure(resourcePlan(source, resourceTupleUdf()), runCompiler(repositories = resolver))
+      runFailure(
+        resourcePlan(source, resourceTupleUdf()),
+        runCompiler(repositories = Some(resolver))
+      )
 
     // Only the source names the model.
     val message = onlyErrorOf(failure, source)
@@ -1735,7 +1741,8 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
       val resolver: RepositoryVersionResolver = _ => throw fault
 
       val thrown = intercept[RuntimeException] {
-        runCompiler(repositories = resolver).compile(pojo(List(resourceSourceUdf()), List.empty))
+        runCompiler(repositories = Some(resolver))
+          .compile(pojo(List(resourceSourceUdf()), List.empty))
       }
 
       assert(thrown eq fault, s"expected the resolver's own failure, got: $thrown")
@@ -1748,7 +1755,8 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val source = resourceSourceUdf()
     val downstream = resourceTupleUdf()
 
-    val failure = runFailure(resourcePlan(source, downstream), runCompiler(repositories = resolver))
+    val failure =
+      runFailure(resourcePlan(source, downstream), runCompiler(repositories = Some(resolver)))
 
     assert(failure.operatorErrors.keys.toList == List(source, downstream).map(_.operatorIdentifier))
     failure.operatorErrors.foreach {
@@ -1761,6 +1769,50 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     // Each of the two asked for the version it names.
     assert(resolver.asked.count(_ == datasetVersionPath) == 2, resolver.asked)
     assert(failure.getMessage == messageListing(failure, 2, List(source, downstream)))
+  }
+
+  // What an operator whose code names a dataset or a model is refused with, where the compile
+  // has nothing to pin them with.
+  private val resourceParameterRefusal =
+    "A parameter of this operator's code names a dataset or a model. A computing unit is given " +
+      "no folder of a dataset or of a model, so the operator cannot run."
+
+  it should "refuse each operator whose code names a dataset or a model, with nothing to pin them" in {
+    // As a deployment compiles: a computing unit is given the files its scans read, and no
+    // folder of a dataset or of a model.
+    val source = resourceSourceUdf()
+    val downstream = resourceTupleUdf()
+
+    val failure = runFailure(resourcePlan(source, downstream), runCompiler(repositories = None))
+
+    // Each operator that names one, by itself: one refusal hides no other.
+    assert(failure.operatorErrors.keys.toList == List(source, downstream).map(_.operatorIdentifier))
+    failure.operatorErrors.foreach {
+      case (op, error) =>
+        assert(error.`type` == COMPILATION_ERROR)
+        assert(error.operatorId == op.id)
+        assert(
+          error.message ==
+            s"${classOf[ResourceParameterRefused].getName}: $resourceParameterRefusal"
+        )
+    }
+    assert(failure.getMessage == messageListing(failure, 2, List(source, downstream)))
+    assert(failure.getCause.isInstanceOf[ResourceParameterRefused], failure.getCause)
+  }
+
+  it should "make the plan of a workflow that names no dataset or model, with nothing to pin them" in {
+    // A UDF whose parameters are plain values names none, and neither does a scan.
+    val plain = new PythonUDFSourceOpDescV2
+    plain.code = sourceUdfCode
+    plain.columns = List(new Attribute("a", AttributeType.INTEGER))
+    plain.uiParameters = List(uiParameter("count", "", "7", AttributeType.INTEGER))
+    val csv = csvOp(TestOperators.CountrySalesSmallCsvPath)
+
+    val result = runCompiler(repositories = None).compile(pojo(List(plain, csv), List.empty))
+
+    assert(result.operatorIdToError.isEmpty, s"unexpected errors: ${result.operatorIdToError}")
+    assert(result.physicalPlan.get.operators.forall(_.repositoryMounts.isEmpty))
+    assertSavable(result)
   }
 
   "WorkflowCompiler" should
@@ -1791,18 +1843,31 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val resolver = new RecordingResolver
     val source = resourceSourceUdf()
     val unbound = physicalOpOf(newCompiler().compile(pojo(List(source), List.empty)), source)
-    val toRun = runCompiler(repositories = resolver).compile(pojo(List(source), List.empty))
+    val toRun = runCompiler(repositories = Some(resolver)).compile(pojo(List(source), List.empty))
     assertSavable(toRun)
     val inPlan = physicalOpOf(toRun, source)
 
-    val bound = WorkflowCompiler.bindResources(unbound, resolver)
+    val bound = WorkflowCompiler.bindResources(unbound, Some(resolver))
 
     assert(bound.resourceBinding.isEmpty)
     assert(bound.opExecInitInfo == inPlan.opExecInitInfo)
     assert(bound.repositoryMounts.nonEmpty)
     assert(bound.repositoryMounts == inPlan.repositoryMounts)
     // An operator with nothing to bind comes back as it is.
-    assert(WorkflowCompiler.bindResources(bound, resolver) eq bound)
+    assert(WorkflowCompiler.bindResources(bound, Some(resolver)) eq bound)
+  }
+
+  it should "refuse an operator whose code names a dataset or a model, with nothing to pin them" in {
+    val source = resourceSourceUdf()
+    val unbound = physicalOpOf(newCompiler().compile(pojo(List(source), List.empty)), source)
+
+    val refusal = intercept[ResourceParameterRefused](WorkflowCompiler.bindResources(unbound, None))
+
+    assert(refusal.getMessage == resourceParameterRefusal)
+    // An operator that names none needs nothing to pin them with.
+    val csv = csvOp(TestOperators.CountrySalesSmallCsvPath)
+    val plain = physicalOpOf(newCompiler().compile(pojo(List(csv), List.empty)), csv)
+    assert(WorkflowCompiler.bindResources(plain, None) eq plain)
   }
 
   // -------------------- Python environments --------------------
@@ -2013,7 +2078,7 @@ class WorkflowCompilerSpec extends AnyFlatSpec {
     val source = udfIn(Some(nobodys))
     val downstream = resourceTupleUdf()
     val compiler =
-      runCompiler(repositories = refusing, environments = new RecordingEnvironments)
+      runCompiler(repositories = Some(refusing), environments = new RecordingEnvironments)
 
     val failure = runFailure(resourcePlan(source, downstream), compiler)
 
