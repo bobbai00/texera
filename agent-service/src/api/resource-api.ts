@@ -19,9 +19,8 @@
 
 // What the agent finds for the user besides the workflow: their datasets and models with their versions and files,
 // the computing units they may execute on, and their warehouses. Every call is made with the user's own token, so the
-// agent sees exactly what they may see. Lists and versions are asked of the services through the gateway; the bytes
-// of a file come through the File Service's read-only storage proxy (S3ProxyServlet.scala), which takes the user's
-// token as its credential, as a computing unit's mount of a version does.
+// agent sees exactly what they may see. Everything is asked of the services through the gateway. The bytes of a
+// file come by a link the File Service gives to whoever may read the file, as a download in the browser does.
 
 import { env } from "../config/env";
 import type { ResourceReference } from "../types/chat";
@@ -40,14 +39,12 @@ interface ResourceAnswer {
   mid?: number;
   name: string;
   description?: string | null;
-  repositoryName: string;
 }
 
 interface VersionAnswer {
   dvid?: number;
   mvid?: number;
   name: string;
-  versionHash: string;
   creationTime: number;
 }
 
@@ -58,16 +55,10 @@ interface FileNodeAnswer {
   children?: FileNodeAnswer[];
 }
 
-/** A dataset or a model with what reading its files needs: where the storage keeps it. */
-export interface ListedResource extends ResourceReference {
-  repositoryName: string;
-}
-
 export interface ResourceVersion {
   id: number;
+  /** The version's name, which is part of every path into it. */
   name: string;
-  /** The commit of the version on the storage, by which its files are read. */
-  hash: string;
   createdAt: number;
 }
 
@@ -128,7 +119,7 @@ export function versionPath(kind: ResourceKind, ownerEmail: string, name: string
 }
 
 /** The user's datasets or models, their own and those shared with them, each with its newest version. */
-export async function listResources(token: string, kind: ResourceKind): Promise<ListedResource[]> {
+export async function listResources(token: string, kind: ResourceKind): Promise<ResourceReference[]> {
   const listed = await ask<ListedAnswer[]>(token, `/${kind}/list`);
   return Promise.all(
     listed.map(async answer => {
@@ -141,7 +132,6 @@ export async function listResources(token: string, kind: ResourceKind): Promise<
         id,
         name: resource.name,
         ownerEmail: answer.ownerEmail,
-        repositoryName: resource.repositoryName,
         ...(resource.description && { description: resource.description }),
         ...(answer.model?.framework && { framework: answer.model.framework }),
         ...(answer.model?.format && { format: answer.model.format }),
@@ -161,7 +151,6 @@ export async function listVersions(token: string, kind: ResourceKind, id: number
     .map(version => ({
       id: (kind === "dataset" ? version.dvid : version.mvid)!,
       name: version.name,
-      hash: version.versionHash,
       createdAt: version.creationTime,
     }))
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -202,23 +191,37 @@ export interface FileStart {
 }
 
 /**
- * Reads the start of a file of a version, at most `maxBytes` of it, through the File Service's storage proxy. The
- * proxy reads the user's token out of an S3 authorization header and checks that they may read the repository.
+ * Reads the start of a file of a version, at most `maxBytes` of it. The File Service is asked for a link to the
+ * file with the user's token, and gives one to whoever may read the dataset or the model. The link carries a token
+ * of its own, which reads the bytes: it is relative to the service's origin, so it is followed at the gateway.
+ *
+ * @param path the file's path, as a workflow names it: /dataset/<owner email>/<name>/<version name>/<file>, or
+ *   /model/… for a model's file
  */
 export async function readFileStart(
   token: string,
-  repositoryName: string,
-  versionHash: string,
-  filePath: string,
+  kind: ResourceKind,
+  path: string,
   maxBytes: number
 ): Promise<FileStart> {
-  const key = [repositoryName, versionHash, ...filePath.split("/").filter(Boolean)].map(encodeURIComponent).join("/");
-  const response = await fetch(new URL(`/${key}`, env.FILE_SERVICE_ENDPOINT), {
-    headers: { Authorization: `AWS ${token}:agent`, Range: `bytes=0-${maxBytes - 1}` },
+  // The path is encoded twice: the service decodes it once more than a request's parameters are.
+  const filePath = encodeURIComponent(encodeURIComponent(path));
+  const linked = await fetch(
+    new URL(`/api/${kind}/presign-download?filePath=${filePath}`, env.TEXERA_GATEWAY_ENDPOINT),
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+  if (!linked.ok) throw new ServiceError(linked.status, `Reading ${path}`, await linked.text().catch(() => ""));
+  const { presignedUrl } = (await linked.json()) as { presignedUrl: string };
+  const response = await fetch(new URL(presignedUrl, env.TEXERA_GATEWAY_ENDPOINT), {
+    headers: { Range: `bytes=0-${maxBytes - 1}` },
   });
-  if (!response.ok) throw new ServiceError(response.status, `Reading ${filePath}`, "");
+  // An empty file has no first byte for a range to name, which the service answers as a range it cannot satisfy.
+  if (response.status === 416) return { text: "", size: 0, truncated: false, binary: false };
+  if (!response.ok) throw new ServiceError(response.status, `Reading ${path}`, await response.text().catch(() => ""));
   const bytes = new Uint8Array(await response.arrayBuffer());
-  // "bytes 0-199/739" names the whole size; a file shorter than the range is answered whole.
+  // "bytes 0-199/739" names the whole size; an answer without a range is the whole file.
   const whole = Number(/\/(\d+)$/.exec(response.headers.get("content-range") ?? "")?.[1]);
   const size = Number.isFinite(whole) ? whole : response.status === 200 ? bytes.length : undefined;
   const binary = bytes.subarray(0, 8000).includes(0);

@@ -60,21 +60,20 @@ describe("listResources", () => {
               mid: 26,
               name: "Onset-risk",
               description: "Who develops it",
-              repositoryName: "model-26",
               framework: "sklearn",
               format: "joblib",
             },
             ownerEmail: "alice@example.com",
           },
           {
-            model: { mid: 27, name: "Empty", description: null, repositoryName: "model-27" },
+            model: { mid: 27, name: "Empty", description: null },
             ownerEmail: "bob@example.com",
           },
         ]),
       "/api/model/26/version/list": () =>
         json([
-          { mvid: 1, name: "v1 - first", versionHash: "aaa", creationTime: 10 },
-          { mvid: 2, name: "v2 - refit, on more", versionHash: "bbb", creationTime: 20 },
+          { mvid: 1, name: "v1 - first", creationTime: 10 },
+          { mvid: 2, name: "v2 - refit, on more", creationTime: 20 },
         ]),
       "/api/model/27/version/list": () => json([]),
     });
@@ -85,14 +84,13 @@ describe("listResources", () => {
         id: 26,
         name: "Onset-risk",
         ownerEmail: "alice@example.com",
-        repositoryName: "model-26",
         description: "Who develops it",
         framework: "sklearn",
         format: "joblib",
         version: "v2 - refit, on more",
         path: "/model/alice@example.com/Onset-risk/v2 - refit, on more",
       },
-      { kind: "model", id: 27, name: "Empty", ownerEmail: "bob@example.com", repositoryName: "model-27" },
+      { kind: "model", id: 27, name: "Empty", ownerEmail: "bob@example.com" },
     ]);
     expect(String(new URL(env.TEXERA_GATEWAY_ENDPOINT).origin)).toBeTruthy();
     expect(asked[0].init.headers).toMatchObject({ Authorization: `Bearer ${TOKEN}` });
@@ -109,18 +107,18 @@ describe("listResources", () => {
 });
 
 describe("listVersions", () => {
-  test("gives a dataset's versions newest first, each with the commit its files are read by", async () => {
+  test("gives a dataset's versions newest first, each with the name a path reads its files by", async () => {
     backend({
       "/api/dataset/5/version/list": () =>
         json([
-          { dvid: 1, name: "v1", versionHash: "old", creationTime: 1 },
-          { dvid: 2, name: "v2", versionHash: "new", creationTime: 2 },
+          { dvid: 1, name: "v1", creationTime: 1 },
+          { dvid: 2, name: "v2", creationTime: 2 },
         ]),
     });
 
     expect(await listVersions(TOKEN, "dataset", 5)).toEqual([
-      { id: 2, name: "v2", hash: "new", createdAt: 2 },
-      { id: 1, name: "v1", hash: "old", createdAt: 1 },
+      { id: 2, name: "v2", createdAt: 2 },
+      { id: 1, name: "v1", createdAt: 1 },
     ]);
   });
 });
@@ -153,23 +151,74 @@ describe("listFiles", () => {
 });
 
 describe("readFileStart", () => {
-  test("reads a range through the File Service's storage proxy, with the user's token as the credential", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response("a,b\n1,2\n", { status: 206, headers: { "content-range": "bytes 0-7/8000" } })
+  const gateway = new URL(env.TEXERA_GATEWAY_ENDPOINT).origin;
+  const biscoe = "/dataset/alice@example.com/Penguins/v2 - by island/by island/biscoe.csv";
+
+  /**
+   * The File Service behind the gateway: it gives a link to a file to whoever asks with a token, and the bytes of
+   * the file to whoever asks with the link. `download` answers the link; what was asked is remembered.
+   */
+  function fileService(download: (init: RequestInit) => Response, link = "/api/dataset/download?token=l1nk.t0k3n") {
+    const asked: { url: URL; init: RequestInit }[] = [];
+    spyOn(globalThis, "fetch").mockImplementation((async (url: URL | string, init: RequestInit = {}) => {
+      const requested = new URL(String(url));
+      asked.push({ url: requested, init });
+      if (requested.pathname.endsWith("/presign-download")) return json({ presignedUrl: link });
+      if (requested.pathname.endsWith("/download")) return download(init);
+      return new Response("no such route", { status: 404 });
+    }) as any);
+    return asked;
+  }
+
+  test("asks the File Service for a link to the file as the user, and reads a range by the link alone", async () => {
+    const asked = fileService(
+      () => new Response("a,b\n1,2\n", { status: 206, headers: { "content-range": "bytes 0-7/8000" } })
     );
 
-    const start = await readFileStart(TOKEN, "dataset-5", "c0ffee", "by island/biscoe.csv", 8);
+    const start = await readFileStart(TOKEN, "dataset", biscoe, 8);
 
     expect(start).toEqual({ text: "a,b\n1,2\n", size: 8000, truncated: true, binary: false });
-    const [url, init] = fetchSpy.mock.calls[0] as [URL, RequestInit];
-    expect(String(url)).toBe(`${new URL(env.FILE_SERVICE_ENDPOINT).origin}/dataset-5/c0ffee/by%20island/biscoe.csv`);
-    expect(init.headers).toEqual({ Authorization: `AWS ${TOKEN}:agent`, Range: "bytes=0-7" });
+    expect(asked).toHaveLength(2);
+    // The link is asked for through the gateway, with the user's token and the file's path as a workflow names it.
+    const [link, download] = asked;
+    expect(link.url.origin + link.url.pathname).toBe(`${gateway}/api/dataset/presign-download`);
+    expect(link.init.headers).toEqual({ Authorization: `Bearer ${TOKEN}` });
+    // The service decodes the path once more than a request's parameters are, so it is sent encoded twice.
+    expect(link.url.searchParams.get("filePath")).toBe(encodeURIComponent(biscoe));
+    // The link is the service's own, relative to its origin: followed at the gateway, with the range, and without
+    // the user's token, which the link's token stands in for.
+    expect(String(download.url)).toBe(`${gateway}/api/dataset/download?token=l1nk.t0k3n`);
+    expect(download.init.headers).toEqual({ Range: "bytes=0-7" });
+  });
+
+  test("names a file whose name has a plus or a percent sign as it is, which one encoding would not", async () => {
+    const odd = "/dataset/alice@example.com/Penguins/v1/100% a+b.csv";
+    const asked = fileService(() => new Response("a\n", { status: 206, headers: { "content-range": "bytes 0-1/2" } }));
+
+    await readFileStart(TOKEN, "dataset", odd, 100);
+
+    // What the service reads after decoding twice: the request's parameter, and then the path in it.
+    const once = asked[0].url.searchParams.get("filePath")!;
+    expect(once).not.toBe(odd);
+    expect(decodeURIComponent(once)).toBe(odd);
+  });
+
+  test("asks for a model's file where models are", async () => {
+    const asked = fileService(
+      () => new Response("# Notes\n", { status: 206, headers: { "content-range": "bytes 0-7/8" } }),
+      "/api/model/download?token=m0d3l"
+    );
+
+    await readFileStart(TOKEN, "model", "/model/alice@example.com/Onset-risk/v1/README.md", 4000);
+
+    expect(asked.map(each => each.url.pathname)).toEqual(["/api/model/presign-download", "/api/model/download"]);
   });
 
   test("gives a file shorter than the range whole", async () => {
-    spyOn(globalThis, "fetch").mockResolvedValue(new Response("# Notes\n", { status: 200 }));
+    // The part there is of the range asked for, as the File Service answers it.
+    fileService(() => new Response("# Notes\n", { status: 206, headers: { "content-range": "bytes 0-7/8" } }));
 
-    expect(await readFileStart(TOKEN, "model-1", "abc", "README.md", 4000)).toEqual({
+    expect(await readFileStart(TOKEN, "model", "/model/alice@example.com/Onset-risk/v1/README.md", 4000)).toEqual({
       text: "# Notes\n",
       size: 8,
       truncated: false,
@@ -177,15 +226,44 @@ describe("readFileStart", () => {
     });
   });
 
-  test("says of a file that is not text only that it is not", async () => {
-    spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(new Uint8Array([0x80, 0x04, 0x00, 0x01]), {
-        status: 206,
-        headers: { "content-range": "bytes 0-3/3505" },
-      })
+  test("reads a file answered without a range as the whole of it", async () => {
+    fileService(() => new Response("# Notes\n", { status: 200 }));
+
+    expect(await readFileStart(TOKEN, "model", "/model/alice@example.com/Onset-risk/v1/README.md", 4000)).toEqual({
+      text: "# Notes\n",
+      size: 8,
+      truncated: false,
+      binary: false,
+    });
+  });
+
+  test("reads an empty file as nothing: it has no first byte for a range to name", async () => {
+    fileService(
+      () =>
+        new Response("The file has 0 bytes, and none of those the request asked for.", {
+          status: 416,
+          headers: { "content-range": "bytes */0" },
+        })
     );
 
-    expect(await readFileStart(TOKEN, "model-1", "abc", "model.joblib", 4)).toEqual({
+    expect(await readFileStart(TOKEN, "dataset", "/dataset/alice@example.com/Penguins/v1/empty.csv", 100)).toEqual({
+      text: "",
+      size: 0,
+      truncated: false,
+      binary: false,
+    });
+  });
+
+  test("says of a file that is not text only that it is not", async () => {
+    fileService(
+      () =>
+        new Response(new Uint8Array([0x80, 0x04, 0x00, 0x01]), {
+          status: 206,
+          headers: { "content-range": "bytes 0-3/3505" },
+        })
+    );
+
+    expect(await readFileStart(TOKEN, "model", "/model/alice@example.com/Onset-risk/v1/model.joblib", 4)).toEqual({
       text: "",
       size: 3505,
       truncated: true,
@@ -193,12 +271,26 @@ describe("readFileStart", () => {
     });
   });
 
-  test("fails for a file the proxy does not give, as one of a repository the user may not read", async () => {
-    spyOn(globalThis, "fetch").mockResolvedValue(new Response("no read access", { status: 403 }));
-
-    expect(readFileStart(TOKEN, "dataset-9", "abc", "secret.csv", 100)).rejects.toThrow(
-      "Reading secret.csv failed (403)"
+  test("fails for a file the user is given no link to, as one of a dataset they may not read, and asks no further", async () => {
+    const secret = "/dataset/bob@example.com/Payroll/v1/secret.csv";
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response('{"code":403,"message":"You do not have access to this dataset."}', { status: 403 })
     );
+
+    const failure = await readFileStart(TOKEN, "dataset", secret, 100).catch(error => error);
+
+    expect(failure).toBeInstanceOf(ServiceError);
+    expect((failure as ServiceError).status).toBe(403);
+    expect((failure as ServiceError).message).toBe(
+      `Reading ${secret} failed (403): {"code":403,"message":"You do not have access to this dataset."}`
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("fails when the link no longer reads the file, as when its version was deleted meanwhile", async () => {
+    fileService(() => new Response('{"code":404,"message":"The file is no longer there."}', { status: 404 }));
+
+    expect(readFileStart(TOKEN, "dataset", biscoe, 100)).rejects.toThrow(`Reading ${biscoe} failed (404)`);
   });
 });
 

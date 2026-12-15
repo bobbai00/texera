@@ -975,7 +975,7 @@ describe("what an agent in a chat reads of the tools it calls", () => {
     const { agent } = chatAgent(model, { conversation });
     state.models = [
       {
-        model: { mid: 26, name: "Onset-risk", description: "Who develops diabetes", repositoryName: "model-26" },
+        model: { mid: 26, name: "Onset-risk", description: "Who develops diabetes" },
         ownerEmail: "alice@example.com",
       },
     ];
@@ -1295,7 +1295,7 @@ describe("an agent whose conversation cannot be kept for a moment", () => {
 
 describe("an agent whose chat is a conversation of the catalog", () => {
   const onsetRisk = {
-    model: { mid: 26, name: "Onset-risk", description: "Who develops diabetes", repositoryName: "model-26" },
+    model: { mid: 26, name: "Onset-risk", description: "Who develops diabetes" },
     ownerEmail: "alice@example.com",
   };
 

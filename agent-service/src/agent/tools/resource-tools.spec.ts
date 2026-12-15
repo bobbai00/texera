@@ -33,6 +33,13 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 /** The team's two models and one dataset, as the File Service answers about them. */
 function fileService() {
   const versionName = "v1 - Fitted on the cohort, version 1";
+  const version = `/model/alice@example.com/Onset-risk/${versionName}`;
+  /** The files of the version, each by the path a workflow names it by. */
+  const files: Record<string, string | Uint8Array> = {
+    [`${version}/README.md`]: "# Onset risk\nFor adult women.",
+    [`${version}/contract.json`]: '{"inputs":[{"attributeName":"Glucose"}]}',
+    [`${version}/model.joblib`]: new Uint8Array([0x80, 0x00, 0x01]),
+  };
   const routes: Record<string, () => Response> = {
     "/api/model/list": () =>
       json([
@@ -41,7 +48,6 @@ function fileService() {
             mid: 1,
             name: "Onset-risk",
             description: "Who develops diabetes within five years",
-            repositoryName: "model-1",
             framework: "sklearn",
             format: "joblib",
           },
@@ -52,12 +58,11 @@ function fileService() {
             mid: 2,
             name: "Readmission-risk",
             description: "Who comes back to hospital",
-            repositoryName: "model-2",
           },
           ownerEmail: "alice@example.com",
         },
       ]),
-    "/api/model/1/version/list": () => json([{ mvid: 11, name: versionName, versionHash: "c0ffee", creationTime: 5 }]),
+    "/api/model/1/version/list": () => json([{ mvid: 11, name: versionName, creationTime: 5 }]),
     "/api/model/2/version/list": () => json([]),
     "/api/model/1/version/11/rootFileNodes": () =>
       json({
@@ -67,15 +72,24 @@ function fileService() {
           { name: "contract.json", type: "file", size: 20 },
         ],
       }),
-    "/model-1/c0ffee/README.md": () => new Response("# Onset risk\nFor adult women."),
-    "/model-1/c0ffee/contract.json": () => new Response('{"inputs":[{"attributeName":"Glucose"}]}'),
-    "/model-1/c0ffee/model.joblib": () => new Response(new Uint8Array([0x80, 0x00, 0x01])),
     "/api/dataset/list": () => json([]),
   };
+  /** What was asked: a path, and for a file the file with it. */
   const asked: string[] = [];
   spyOn(globalThis, "fetch").mockImplementation((async (url: URL | string) => {
-    const path = decodeURIComponent(new URL(String(url)).pathname);
-    asked.push(path);
+    const requested = new URL(String(url));
+    const path = decodeURIComponent(requested.pathname);
+    // A link to a file is asked for by the file's path, which the service decodes once more than a request's
+    // parameters are, and followed by the link's token: here, that path again.
+    const encoded = requested.searchParams.get("filePath");
+    const file = encoded ? decodeURIComponent(encoded) : requested.searchParams.get("token");
+    asked.push(file ? `${path} ${file}` : path);
+    if (path === "/api/model/presign-download") {
+      return file && file in files
+        ? json({ presignedUrl: `/api/model/download?token=${encodeURIComponent(file)}` })
+        : new Response("File not found", { status: 404 });
+    }
+    if (path === "/api/model/download") return new Response(files[file ?? ""]);
     return routes[path]?.() ?? new Response("no such route", { status: 404 });
   }) as any);
   return { asked, versionName };
@@ -148,8 +162,6 @@ describe("list_resources", () => {
       expect.objectContaining({ kind: "model", id: 1, name: "Onset-risk", version: versionName }),
       expect.objectContaining({ kind: "model", id: 2, name: "Readmission-risk" }),
     ]);
-    // Where the storage keeps a model is not the chat's to know.
-    expect(JSON.stringify(result.resources)).not.toContain("repositoryName");
   });
 
   test("keeps those a query's words are in, and says how many there are in all", async () => {
@@ -229,17 +241,29 @@ describe("describe_resource", () => {
 });
 
 describe("read_file", () => {
-  test("reads the start of a file by its path, through the commit of the version the path names", async () => {
+  test("reads the start of a file by its path, by a link the File Service gives to that path", async () => {
+    const { asked, versionName } = fileService();
+    const file = `/model/alice@example.com/Onset-risk/${versionName}/README.md`;
+
+    const result = await run(TOOL_NAME_READ_FILE, { path: file });
+
+    expect(result).toBe("README.md (29 bytes):\n# Onset risk\nFor adult women.");
+    expect(asked.slice(-2)).toEqual([`/api/model/presign-download ${file}`, `/api/model/download ${file}`]);
+    // The model the file is of was opened.
+    expect(opened).toEqual([1]);
+  });
+
+  test("reads a file by the name its model has, whatever case the path gives the name in", async () => {
     const { asked, versionName } = fileService();
 
     const result = await run(TOOL_NAME_READ_FILE, {
-      path: `/model/alice@example.com/Onset-risk/${versionName}/README.md`,
+      path: `/model/alice@example.com/onset-RISK/${versionName}/README.md`,
     });
 
     expect(result).toBe("README.md (29 bytes):\n# Onset risk\nFor adult women.");
-    expect(asked.at(-1)).toBe("/model-1/c0ffee/README.md");
-    // The model the file is of was opened.
-    expect(opened).toEqual([1]);
+    expect(asked.at(-2)).toBe(
+      `/api/model/presign-download /model/alice@example.com/Onset-risk/${versionName}/README.md`
+    );
   });
 
   test("says only that a file is not text", async () => {
@@ -281,14 +305,13 @@ describe("keep_as_dataset", () => {
               did: 9,
               name: attached,
               description: "Attached to a chat with the agent: screening_cohort.csv",
-              repositoryName: "dataset-9",
             },
             ownerEmail: "alice@example.com",
           },
         ]);
       }
       if (path === "/api/dataset/9/version/list") {
-        return json([{ dvid: 1, name: version, versionHash: "abc", creationTime: 1 }]);
+        return json([{ dvid: 1, name: version, creationTime: 1 }]);
       }
       if (path.startsWith("/api/dataset/update/")) {
         changes.push({ path, body: JSON.parse(init.body as string) });

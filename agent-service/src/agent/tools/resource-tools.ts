@@ -30,7 +30,7 @@ import {
   listResources,
   listVersions,
   readFileStart,
-  type ListedResource,
+  versionPath,
   type ResourceKind,
 } from "../../api/resource-api";
 import { resourceLink, type ResourceReference } from "../../types/chat";
@@ -68,16 +68,11 @@ const describedFiles = 60;
 
 const kindSchema = z.enum(["dataset", "model"]).describe("Which kind of resource: a dataset or a model");
 
-/** A reference without what only reading its files needs. */
-function referenceOf({ repositoryName: _repositoryName, ...reference }: ListedResource): ResourceReference {
-  return reference;
-}
-
 /**
  * A resource as a tool's words give it to the agent: its name, what it is, the path of its newest version, which a
  * workflow reads it by, and its link, which an answer recommends it by.
  */
-function line(resource: ListedResource): string {
+function line(resource: ResourceReference): string {
   const made = [resource.framework, resource.format].filter(Boolean).join(", ");
   return (
     `- ${resource.name}${made ? ` [${made}]` : ""} (id ${resource.id}, owner: ${resource.ownerEmail})` +
@@ -100,7 +95,7 @@ async function find(
   kind: ResourceKind,
   name: string,
   ownerEmail?: string
-): Promise<ListedResource | string> {
+): Promise<ResourceReference | string> {
   const all = await listResources(token, kind);
   const named = all.filter(
     each => each.name.toLowerCase() === name.toLowerCase() && (!ownerEmail || each.ownerEmail === ownerEmail)
@@ -149,7 +144,7 @@ export function createResourceTools(context: ResourceToolContext) {
                 : `${matching.length} of the ${all.length} ${kind}s match "${query}"`;
           return {
             text: all.length === 0 ? `The user has no ${kind}s.` : `${counted}:\n${found.map(line).join("\n")}`,
-            resources: found.map(referenceOf),
+            resources: found,
           };
         } catch (error) {
           return createErrorResult(error instanceof Error ? error.message : String(error));
@@ -185,18 +180,19 @@ export function createResourceTools(context: ResourceToolContext) {
           const versions = await listVersions(token, kind, resource.id);
           const newest = versions.at(0);
           const lines = [line(resource)];
-          if (!newest) return { text: lines.join("\n"), resources: [referenceOf(resource)] };
+          if (!newest) return { text: lines.join("\n"), resources: [resource] };
           lines.push(`Versions, newest first: ${versions.map(version => `"${version.name}"`).join(", ")}`);
           const files = await listFiles(token, kind, resource.id, newest.id);
-          lines.push(`Files of "${newest.name}" (each at ${resource.path}/<file>):`);
+          const newestPath = versionPath(kind, resource.ownerEmail, resource.name, newest.name);
+          lines.push(`Files of "${newest.name}" (each at ${newestPath}/<file>):`);
           lines.push(...files.slice(0, describedFiles).map(file => `- ${file.path}${sizeText(file.size)}`));
           if (files.length > describedFiles) lines.push(`- … and ${files.length - describedFiles} more`);
           for (const said of ["README.md", "contract.json"]) {
             if (!files.some(file => file.path === said)) continue;
-            const start = await readFileStart(token, resource.repositoryName, newest.hash, said, describedBytes);
+            const start = await readFileStart(token, kind, `${newestPath}/${said}`, describedBytes);
             lines.push("", `${said}:`, start.text.trimEnd() + (start.truncated ? "\n…" : ""));
           }
-          return { text: lines.join("\n"), resources: [referenceOf(resource)] };
+          return { text: lines.join("\n"), resources: [resource] };
         } catch (error) {
           return createErrorResult(error instanceof Error ? error.message : String(error));
         }
@@ -237,11 +233,11 @@ export function createResourceTools(context: ResourceToolContext) {
               `${resource.name} has no version named "${version}". Its versions are: ${versions.map(each => `"${each.name}"`).join(", ") || "none"}.`
             );
           }
+          // By the names the resource and its version have, whatever case the path gave them in.
           const start = await readFileStart(
             token,
-            resource.repositoryName,
-            named.hash,
-            file.join("/"),
+            prefix,
+            `${versionPath(prefix, resource.ownerEmail, resource.name, named.name)}/${file.join("/")}`,
             Math.min(maxBytes ?? defaultBytes, mostBytes)
           );
           if (start.binary) return `${file.join("/")}${sizeText(start.size)} is not text.`;
@@ -304,7 +300,7 @@ export function createResourceTools(context: ResourceToolContext) {
             }
           }
           const kept: ResourceReference = {
-            ...referenceOf(dataset),
+            ...dataset,
             name: newName,
             description,
             ...(dataset.path && { path: dataset.path.replace(was, now) }),

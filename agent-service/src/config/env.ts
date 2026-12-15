@@ -40,10 +40,6 @@ export const EnvSchema = z.object({
   // The gateway, through which the agent finds datasets, models and computing units as the user. By default the
   // one the models are reached through, as in single-node.
   TEXERA_GATEWAY_ENDPOINT: z.string().url().optional(),
-  // The File Service itself, whose read-only storage proxy gives the agent the start of a dataset's or a model's
-  // file, as a computing unit's mounts read them. By default where single-node's settings say the File Service is.
-  FILE_SERVICE_ENDPOINT: z.string().url().optional(),
-  FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT: z.string().url().optional(),
   // The MCP servers whose tools the agent has besides its own, such as one that searches the literature, as JSON:
   // {"<name>": {"url": "http://...", "headers": {...}}}. None unless the deployment names some.
   AGENT_MCP_SERVERS: z.string().optional(),
@@ -79,9 +75,4 @@ const parsed = EnvSchema.parse(process.env);
 export const env = {
   ...parsed,
   TEXERA_GATEWAY_ENDPOINT: parsed.TEXERA_GATEWAY_ENDPOINT ?? new URL(parsed.LLM_ENDPOINT).origin,
-  FILE_SERVICE_ENDPOINT:
-    parsed.FILE_SERVICE_ENDPOINT ??
-    (parsed.FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT
-      ? new URL(parsed.FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT).origin
-      : "http://localhost:9092"),
 };

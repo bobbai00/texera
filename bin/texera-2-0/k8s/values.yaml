@@ -70,16 +70,14 @@ fileSpace:
     size: 50Gi
 
 # What the agent service is told besides the chart's settings. It finds datasets, models and computing
-# units, and calls the unified resource API (/api/v1), as the user through the gateway
-# (templates/gateway.yaml), and reads the start of a file from the File Service. Its agents' tools are at
+# units, reads the start of a file of theirs, and calls the unified resource API (/api/v1), as the user
+# through the gateway (templates/gateway.yaml). Its agents' tools are at
 # the Texera MCP Server. It edits a workflow in its room on the shared editing service, and has the Bio MCP
 # service's tools too: leave out the one of these three whose service is off.
 agentService:
   extraEnv:
     - name: TEXERA_GATEWAY_ENDPOINT
       value: http://gateway-svc
-    - name: FILE_SERVICE_ENDPOINT
-      value: http://file-service-svc:9092
     - name: TEXERA_MCP_ENDPOINT
       value: http://mcp-service-svc:9099/mcp
     - name: SHARED_EDITING_ENDPOINT

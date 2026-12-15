@@ -97,7 +97,7 @@ beforeEach(() => {
       return new Response(JSON.stringify({ operators: [], groups: [] }));
     // What the File Service lists of the person's datasets, for an agent that looks for their data.
     if (pathname === "/api/dataset/list") {
-      const cohort = { did: 5, name: "Cohort", description: "New patients", repositoryName: "dataset-5" };
+      const cohort = { did: 5, name: "Cohort", description: "New patients" };
       return new Response(JSON.stringify([{ dataset: cohort, ownerEmail: "alice@example.com" }]));
     }
     if (pathname === "/api/dataset/5/version/list") return new Response("[]");
