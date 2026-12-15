@@ -30,21 +30,34 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import java.io.{ByteArrayInputStream, ByteArrayOutputStream, InputStream}
+import java.io.{ByteArrayInputStream, ByteArrayOutputStream, InputStream, InterruptedIOException}
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.attribute.{FileTime, PosixFilePermissions}
-import java.nio.file.{FileAlreadyExistsException, Files, LinkOption, Path}
+import java.nio.file.attribute.{BasicFileAttributes, FileTime, PosixFilePermissions}
+import java.nio.file.{FileAlreadyExistsException, FileSystemException, Files, LinkOption, Path}
 import java.time.Instant
+import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
+import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, CountDownLatch, TimeUnit}
+import scala.concurrent.duration._
+import scala.concurrent.{Await, ExecutionContext, Future}
+import scala.jdk.CollectionConverters._
+import scala.util.Using
 
-class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
+/**
+  * What unpacking an archive does, whatever number of threads writes what is read:
+  * [[ArchivesSpec]] runs it with one writer and [[ArchivesWithWritersSpec]] with several.
+  */
+abstract class UnpackingBehaviour(writers: Int)
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach {
 
-  private var parent: Path = _
+  protected var parent: Path = _
   // A folder beside the one unpacked into, which nothing may reach.
-  private var outside: Path = _
+  protected var outside: Path = _
 
   // The second a build's files were made in: before this spec runs, so that a time kept is told
   // from a time set by the unpacking.
-  private val Then = Instant.ofEpochSecond(1797191328L)
+  protected val Then: Instant = Instant.ofEpochSecond(1797191328L)
 
   override def beforeEach(): Unit = {
     parent = Files.createTempDirectory("file-space-archives-")
@@ -56,17 +69,17 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
   // ---- archives, as a builder packs them and as nobody should ----
 
   /** One entry of an archive: what tar calls a member. */
-  private sealed trait Entry
-  private case class Folder(name: String, mode: Int = 0x1ed) extends Entry // 0755
-  private case class File(name: String, text: String, mode: Int = 0x1a4) extends Entry // 0644
-  private case class SymbolicLink(name: String, target: String) extends Entry
-  private case class HardLink(name: String, target: String) extends Entry
-  private case class Special(name: String, kind: Byte) extends Entry
+  protected sealed trait Entry
+  protected case class Folder(name: String, mode: Int = 0x1ed) extends Entry // 0755
+  protected case class File(name: String, text: String, mode: Int = 0x1a4) extends Entry // 0644
+  protected case class SymbolicLink(name: String, target: String) extends Entry
+  protected case class HardLink(name: String, target: String) extends Entry
+  protected case class Special(name: String, kind: Byte) extends Entry
 
-  private def tar(entries: Entry*): Array[Byte] = tarOf(entries, pax = false)
+  protected def tar(entries: Entry*): Array[Byte] = tarOf(entries, pax = false)
 
   /** A tar archive: `pax` writes each name that is not ASCII in a header of its own, whole. */
-  private def tarOf(entries: Seq[Entry], pax: Boolean): Array[Byte] = {
+  protected def tarOf(entries: Seq[Entry], pax: Boolean): Array[Byte] = {
     val bytes = new ByteArrayOutputStream()
     val out = new TarArchiveOutputStream(bytes, UTF_8.name)
     out.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
@@ -105,7 +118,7 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     bytes.toByteArray
   }
 
-  private def zstd(bytes: Array[Byte]): InputStream = {
+  protected def zstd(bytes: Array[Byte]): InputStream = {
     val packed = new ByteArrayOutputStream()
     val out = new ZstdOutputStream(packed)
     out.write(bytes)
@@ -113,14 +126,17 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     new ByteArrayInputStream(packed.toByteArray)
   }
 
-  private def archive(entries: Entry*): InputStream = zstd(tar(entries: _*))
+  protected def archive(entries: Entry*): InputStream = zstd(tar(entries: _*))
 
-  private def build: Path = parent.resolve("build")
+  protected def build: Path = parent.resolve("build")
 
-  private def unpack(entries: Entry*): Unpacked = Archives.unpack(archive(entries: _*), build)
+  /** Unpacks what `packed` holds as the folder `build`, with this spec's number of writers. */
+  protected def unpackFrom(packed: InputStream): Unpacked = Archives.unpack(packed, build, writers)
+
+  protected def unpack(entries: Entry*): Unpacked = unpackFrom(archive(entries: _*))
 
   /** Unpacks an archive that must be refused, and says why it was; nothing of it may be left. */
-  private def refused(entries: Entry*): String = {
+  protected def refused(entries: Entry*): String = {
     val why = intercept[ArchiveException](unpack(entries: _*)).getMessage
     Files.exists(build, LinkOption.NOFOLLOW_LINKS) shouldBe false
     Folders.names(parent) shouldBe empty
@@ -128,9 +144,9 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     why
   }
 
-  private def text(path: Path): String = new String(Files.readAllBytes(path), UTF_8)
+  protected def text(path: Path): String = new String(Files.readAllBytes(path), UTF_8)
 
-  private def mode(path: Path): String =
+  protected def mode(path: Path): String =
     PosixFilePermissions.toString(Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS))
 
   // ---- what it unpacks ----
@@ -227,7 +243,7 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     val named = "caf" + 233.toChar + " data"
     val archive = zstd(tarOf(Seq(Folder("build"), File(s"build/$named", "named\n")), pax = true))
 
-    Archives.unpack(archive, build)
+    unpackFrom(archive)
 
     text(build.resolve(named)) shouldBe "named\n"
   }
@@ -323,7 +339,7 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     val name = "build/caf" + 233.toChar + 0.toChar + "x"
     val archive = zstd(tarOf(Seq(Folder("build"), File(name, "x\n")), pax = true))
 
-    intercept[ArchiveException](Archives.unpack(archive, build)).getMessage should endWith(
+    intercept[ArchiveException](unpackFrom(archive)).getMessage should endWith(
       ", which is not a name in build."
     )
     Folders.names(parent) shouldBe empty
@@ -365,7 +381,7 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     val whole = tar(Folder("build"), File("build/file", "x" * 100000))
     val cut = zstd(whole.take(whole.length / 2))
 
-    intercept[ArchiveException](Archives.unpack(cut, build)).getMessage should startWith(
+    intercept[ArchiveException](unpackFrom(cut)).getMessage should startWith(
       "The archive cannot be read"
     )
     Folders.names(parent) shouldBe empty
@@ -376,7 +392,7 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     zstd(tar(Folder("build"), File("build/file", "0123456789" * 10000))).transferTo(whole)
     val cut = new ByteArrayInputStream(whole.toByteArray.take(whole.size / 2))
 
-    intercept[ArchiveException](Archives.unpack(cut, build)).getMessage should startWith(
+    intercept[ArchiveException](unpackFrom(cut)).getMessage should startWith(
       "The archive cannot be read"
     )
     Folders.names(parent) shouldBe empty
@@ -385,7 +401,7 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
   it should "refuse bytes that are no archive" in {
     val noise = new ByteArrayInputStream(Array.fill[Byte](4096)(7))
 
-    intercept[ArchiveException](Archives.unpack(noise, build)).getMessage should startWith(
+    intercept[ArchiveException](unpackFrom(noise)).getMessage should startWith(
       "The archive cannot be read"
     )
     Folders.names(parent) shouldBe empty
@@ -403,7 +419,7 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
       }
     }
 
-    Archives.unpack(counted, build)
+    unpackFrom(counted)
 
     taken shouldBe packed.length
   }
@@ -412,7 +428,7 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     val whole = tar(Folder("build"), File("build/file", "x"))
     val more = zstd(whole ++ tar(Folder("build"), File("build/more", "y")))
 
-    Archives.unpack(more, build) shouldBe Unpacked(1, 1)
+    unpackFrom(more) shouldBe Unpacked(1, 1)
 
     Folders.names(build) shouldBe Seq("file")
   }
@@ -421,14 +437,14 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     val packed = archive(Folder("build"), File("build/file", "x")).readAllBytes()
     val more = new ByteArrayInputStream(packed ++ "more".getBytes(UTF_8))
 
-    intercept[ArchiveException](Archives.unpack(more, build)).getMessage should startWith(
+    intercept[ArchiveException](unpackFrom(more)).getMessage should startWith(
       "The archive cannot be read"
     )
     Folders.names(parent) shouldBe empty
   }
 
   it should "refuse an archive that holds nothing" in {
-    intercept[ArchiveException](Archives.unpack(zstd(tar()), build)).getMessage shouldBe
+    intercept[ArchiveException](unpackFrom(zstd(tar()))).getMessage shouldBe
       "The archive holds nothing."
     Folders.names(parent) shouldBe empty
   }
@@ -441,5 +457,274 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
 
     text(build.resolve("kept")) shouldBe "kept\n"
     Folders.names(build) shouldBe Seq("kept")
+  }
+
+  it should "fail when the folder's filesystem does not take a file, and leave nothing" in {
+    // A name of 300 characters, which tar holds and no filesystem a build is kept on takes.
+    val files = (1 to 20).map(n => File(s"build/lib${n % 4}/file$n", "x"))
+    val entries =
+      Folder("build") +: files :+ File("build/lib1/" + "n" * 300, "x") :+ File("build/after", "x")
+
+    a[FileSystemException] should be thrownBy unpack(entries: _*)
+
+    Folders.names(parent) shouldBe empty
+  }
+}
+
+/** Unpacking by one thread, which writes each file as it reads it. */
+class ArchivesSpec extends UnpackingBehaviour(writers = 1)
+
+/** Unpacking by several threads: all that one thread does, and what only several can get wrong. */
+class ArchivesWithWritersSpec extends UnpackingBehaviour(writers = 4) {
+
+  /**
+    * Unpacks with what a spec sets: the most bytes of a file handed to a writer whole, the most
+    * the writers hold at once, and what is told each file and symbolic link by the thread that
+    * made it.
+    */
+  private def watched(entries: Seq[Entry], whole: Int = 1 << 20, held: Int = 8 << 20)(
+      wrote: Path => Unit
+  ): Unpacked =
+    Archives.unpack(archive(entries: _*), build, writers = 4, whole, held, wrote)
+
+  /** Fails, where it would wait for ever. */
+  private def within[T](limit: FiniteDuration)(work: => T): T =
+    Await.result(Future(work)(ExecutionContext.global), limit)
+
+  /**
+    * What is under `folder`, by name: each entry's kind, and for a file who may read and run
+    * it, its time, its bytes, and the names that are the same file.
+    */
+  private def tree(folder: Path): Map[String, String] = {
+    val paths = Using.resource(Files.walk(folder))(_.iterator().asScala.toList)
+    def key(path: Path): AnyRef =
+      Files
+        .readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+        .fileKey()
+    val sameFile =
+      paths.filter(Files.isRegularFile(_, LinkOption.NOFOLLOW_LINKS)).groupBy(key)
+    paths.map { path =>
+      val said =
+        if (Files.isSymbolicLink(path)) s"link to ${Files.readSymbolicLink(path)}"
+        else if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) s"folder ${mode(path)}"
+        else
+          s"file ${mode(path)} ${Files.getLastModifiedTime(path)} '${text(path)}' as " +
+            sameFile(key(path)).map(folder.relativize(_).toString).sorted.mkString(", ")
+      folder.relativize(path).toString -> said
+    }.toMap
+  }
+
+  // Every kind of entry, in folders enough for several writers: files small and empty, files
+  // that run, links of both kinds, in each folder a link to a link of another, folders the
+  // archive does not name, and folders only their owner enters.
+  private def everyKind: Seq[Entry] =
+    Seq(Folder("build"), File("build/pyvenv.cfg", "home = /somewhere\n")) ++
+      (1 to 12).flatMap { n =>
+        Seq(
+          Folder(s"build/lib$n", mode = if (n % 3 == 0) 0x1c0 else 0x1ed), // 0700, 0755
+          File(s"build/lib$n/module.py", s"x = $n\n"),
+          File(s"build/lib$n/empty", ""),
+          File(s"build/lib$n/tool", "#!/bin/sh\n", mode = 0x1ed),
+          SymbolicLink(s"build/lib$n/python", s"/var/lib/texera/environments/1/1/cpu/python$n"),
+          File(s"build/lib$n/deep/deeper/data", "d" * (n * 7)),
+          HardLink(s"build/lib$n/deep/same", s"build/lib$n/module.py")
+        )
+      } ++ (2 to 12).map(n => HardLink(s"build/lib$n/again", s"build/lib${n - 1}/deep/same")) ++
+      Seq(SymbolicLink("build/to-lib", "lib1"))
+
+  "Unpacking an archive with several writers" should
+    "make what one writer makes: the names, the bytes, the modes, the times and the links" in {
+    val one = Files.createDirectory(parent.resolve("one")).resolve("build")
+    val several = Files.createDirectory(parent.resolve("several")).resolve("build")
+
+    val byOne = Archives.unpack(archive(everyKind: _*), one, writers = 1)
+    val bySeveral = Archives.unpack(archive(everyKind: _*), several, writers = 4)
+
+    bySeveral shouldBe byOne
+    tree(several) shouldBe tree(one)
+    tree(several)("lib2/again") should endWith(
+      "as lib1/deep/same, lib1/module.py, lib2/again"
+    )
+    tree(several)("lib3") shouldBe "folder r-x------"
+  }
+
+  it should "write the files of one folder by one thread, and of several folders by several" in {
+    val by = new ConcurrentHashMap[Path, Thread]()
+    val entries = Folder("build") +: (1 to 24).flatMap { n =>
+      Seq(
+        File(s"build/lib$n/a", "a"),
+        File(s"build/lib$n/b", "b"),
+        SymbolicLink(s"build/lib$n/c", "a")
+      )
+    }
+
+    watched(entries)(path => by.put(path, Thread.currentThread()))
+
+    val threadsOf = by.asScala.toSeq.groupMap(_._1.getParent)(_._2)
+    threadsOf should have size 24
+    threadsOf.values.foreach(threads => threads.toSet should have size 1)
+    val threads = by.values.asScala.toSet
+    threads.size should (be > 1 and be <= 4)
+    threads should not contain Thread.currentThread()
+  }
+
+  it should "write a file too large to hold as it reads it, once the folder's writer is done" in {
+    val order = new ConcurrentLinkedQueue[String]()
+    val by = new ConcurrentHashMap[String, Thread]()
+    val large = "L" * 100
+    val entries = Seq(
+      Folder("build"),
+      File("build/lib/first", "1"),
+      File("build/lib/second", "2"),
+      File("build/lib/large", large),
+      File("build/lib/exact", "e" * 16),
+      File("build/lib/after", "a")
+    )
+
+    val unpacked = watched(entries, whole = 16) { path =>
+      val name = path.getFileName.toString
+      order.add(name)
+      by.put(name, Thread.currentThread())
+      // The second waits behind the first, and the large one must wait for both.
+      if (name == "first") Thread.sleep(100)
+    }
+
+    text(build.resolve("lib/large")) shouldBe large
+    mode(build.resolve("lib/large")) shouldBe "r--r--r--"
+    Files.getLastModifiedTime(build.resolve("lib/large")) shouldBe FileTime.from(Then)
+    unpacked shouldBe Unpacked(files = 5, bytes = 119)
+    by.get("large") shouldBe Thread.currentThread()
+    // A file of as many bytes as are held whole is handed over.
+    Seq("first", "second", "exact", "after").foreach { name =>
+      withClue(s"$name: ")(by.get(name) should not be Thread.currentThread())
+    }
+    order.asScala.toSeq.take(3) shouldBe Seq("first", "second", "large")
+  }
+
+  it should "wait for its writers when they hold all they may, and go on" in {
+    val entries =
+      Folder("build") +: (1 to 300).map(n => File(s"build/lib${n % 7}/file$n", "x" * 16))
+
+    val unpacked = within(60.seconds)(watched(entries, whole = 16, held = 32)(_ => ()))
+
+    unpacked shouldBe Unpacked(files = 300, bytes = 4800)
+    Folders.names(build) should have size 7
+    text(build.resolve("lib6/file300")) shouldBe "x" * 16
+  }
+
+  it should "hold no more of the archive than it may while its writers write" in {
+    // Files that do not compress, so that what is read of the archive tells how far it is read.
+    val random = new scala.util.Random(7)
+    val files = (1 to 96).map(n =>
+      File(s"build/lib${n % 8}/file$n", random.alphanumeric.take(65536).mkString)
+    )
+    val packed = archive(Folder("build") +: files: _*).readAllBytes()
+    val taken = new AtomicLong(0)
+    val counted = new ByteArrayInputStream(packed) {
+      override def read(into: Array[Byte], from: Int, length: Int): Int = {
+        val count = super.read(into, from, length)
+        if (count > 0) taken.addAndGet(count)
+        count
+      }
+    }
+    val takenAtFirst = new AtomicLong(-1)
+
+    // Two files are held at the most, and the writer of the first takes its time.
+    Archives.unpack(
+      counted,
+      build,
+      writers = 4,
+      whole = 65536,
+      held = 2 * 65536,
+      _ => {
+        if (takenAtFirst.get < 0) {
+          Thread.sleep(300)
+          takenAtFirst.compareAndSet(-1, taken.get)
+        }
+      }
+    )
+
+    takenAtFirst.get should (be > 0L and be < packed.length / 2L)
+    taken.get shouldBe packed.length
+    Folders.names(build) should have size 8
+  }
+
+  it should "make a link to a file its writer has yet to write, and close a folder after its files" in {
+    val entries = Seq(
+      Folder("build"),
+      Folder("build/closed", mode = 0x16d), // 0555
+      File("build/closed/first", "1"),
+      File("build/closed/file", "shared\n"),
+      Folder("build/other"),
+      HardLink("build/other/second", "build/closed/file"),
+      HardLink("build/other/third", "build/other/second")
+    )
+
+    // The file waits behind the first of its folder while the links to it are read.
+    watched(entries)(path => if (path.endsWith("closed/first")) Thread.sleep(100))
+
+    Files.isSameFile(build.resolve("closed/file"), build.resolve("other/second")) shouldBe true
+    Files.isSameFile(build.resolve("closed/file"), build.resolve("other/third")) shouldBe true
+    Files.getAttribute(build.resolve("closed/file"), "unix:nlink") shouldBe 3
+    text(build.resolve("other/third")) shouldBe "shared\n"
+    Files.getLastModifiedTime(build.resolve("closed/file")) shouldBe FileTime.from(Then)
+    mode(build.resolve("closed")) shouldBe "r-xr-xr-x"
+  }
+
+  it should "leave nothing of an archive it refuses while files of it wait to be written" in {
+    val wrote = new AtomicInteger()
+    val atWork = new AtomicInteger()
+    val files = (1 to 50).map(n => File(s"build/lib${n % 5}/file$n", "x"))
+    val entries = Folder("build") +: files :+ File("other", "beside\n")
+
+    val why = intercept[ArchiveException](watched(entries) { _ =>
+      atWork.incrementAndGet()
+      wrote.incrementAndGet()
+      try Thread.sleep(20)
+      finally atWork.decrementAndGet()
+    }).getMessage
+
+    // No writer is still at work when the unpacking has ended: the folder was removed whole.
+    atWork.get shouldBe 0
+    why shouldBe "The archive holds other, which is not in build."
+    Folders.names(parent) shouldBe empty
+    // Files waited, and none was written after.
+    val written = wrote.get
+    written should be < 50
+    Thread.sleep(300)
+    wrote.get shouldBe written
+    Folders.names(parent) shouldBe empty
+  }
+
+  it should "stop when its thread is interrupted while it waits, and leave nothing" in {
+    val entries =
+      Folder("build") +: (1 to 200).map(n => File(s"build/lib${n % 5}/file$n", "x" * 16))
+    val writing = new CountDownLatch(1)
+    @volatile var failure: Option[Throwable] = None
+    @volatile var stillInterrupted = false
+    val unpacking = new Thread(() => {
+      try watched(entries, whole = 16, held = 32) { _ =>
+        writing.countDown()
+        Thread.sleep(50)
+      } catch { case thrown: Throwable => failure = Some(thrown) }
+      stillInterrupted = Thread.currentThread().isInterrupted
+    })
+
+    unpacking.start()
+    writing.await(30, TimeUnit.SECONDS) shouldBe true
+    unpacking.interrupt()
+    unpacking.join(30000)
+
+    unpacking.isAlive shouldBe false
+    failure.map(_.getClass) shouldBe Some(classOf[InterruptedIOException])
+    stillInterrupted shouldBe true
+    Folders.names(parent) shouldBe empty
+  }
+
+  it should "refuse to unpack with no writer, and make nothing" in {
+    an[IllegalArgumentException] should be thrownBy
+      Archives.unpack(archive(Folder("build")), build, writers = 0)
+
+    Folders.names(parent) shouldBe empty
   }
 }

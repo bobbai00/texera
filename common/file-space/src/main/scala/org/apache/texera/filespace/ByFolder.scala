@@ -37,7 +37,8 @@ private[filespace] object ByFolder {
 
   private val made = new AtomicInteger(0)
 
-  private val threadsOfTheSpace: ThreadFactory = (work: Runnable) => {
+  /** Makes the threads that write the space for a caller that waits for them. */
+  val threadsOfTheSpace: ThreadFactory = (work: Runnable) => {
     val thread = new Thread(work, s"file-space-${made.incrementAndGet()}")
     // A service that stops does not wait for them.
     thread.setDaemon(true)
