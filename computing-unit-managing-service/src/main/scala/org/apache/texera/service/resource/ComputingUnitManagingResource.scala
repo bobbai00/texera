@@ -26,8 +26,7 @@ import jakarta.annotation.security.RolesAllowed
 import jakarta.ws.rs._
 import jakarta.ws.rs.core.{MediaType, Response}
 import org.apache.commons.lang3.StringUtils
-import org.apache.texera.auth.JwtAuth.jwtClaims
-import org.apache.texera.auth.{JwtAuth, SessionUser}
+import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.config.KubernetesConfig.{
   cpuLimitOptions,
   gpuLimitOptions,
@@ -310,23 +309,18 @@ object ComputingUnitManagingResource {
     }
   }
 
-  // Required: the endpoint defaults to localhost:9092 (pytexera's DatasetFileDocument), which
-  // does not suit a real deployment. Forwarded raw: the endpoint is trimmed by its own reader.
-  // The file service's upload endpoint is not among them: results are exported by the
-  // Dashboard service, and nothing on a unit reads it. Nor is the secret tokens are signed
-  // with (AUTH_JWT_SECRET): a unit verifies no token, and runs its users' code, which reads
-  // whatever the unit is given.
-  private val requiredComputingUnitEnvNames: Seq[String] = Seq(
-    EnvironmentalVariable.ENV_FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT
-  )
-
   // Overrides, forwarded only when set: each has a default in the unit's own configuration
   // (application.conf, storage.conf, environments.conf, file-space.conf), so its absence is
-  // not an error. One must agree with this service: a unit looks for its folder of the file
-  // space where this service has its pods mount it (KubernetesClient.unitMounts), so a
-  // deployment that moves it moves it for both.
+  // not an error, and this service asks its deployment for nothing on a unit's behalf. One
+  // must agree with this service: a unit looks for its folder of the file space where this
+  // service has its pods mount it (KubernetesClient.unitMounts), so a deployment that moves it
+  // moves it for both.
+  // Nothing of the file service is among them: a run reads its datasets and models in the
+  // unit's folder of the file space, and results are exported by the Dashboard service. Nor
+  // is the secret tokens are signed with (AUTH_JWT_SECRET): a unit verifies no token, and runs
+  // its users' code, which reads whatever the unit is given.
   // USER_SYS_ENABLED and SCHEDULE_GENERATOR_ENABLE_COST_BASED_SCHEDULE_GENERATOR are absent
-  // from both lists -- their conf keys went away with #3831 and #3542, so nothing reads them.
+  // too -- their conf keys went away with #3831 and #3542, so nothing reads them.
   // TODO: use AmberConfig here; it is only accessible in workflow-executing-service
   private val optionalComputingUnitEnvNames: Seq[String] = Seq(
     EnvironmentalVariable.ENV_MAX_WORKFLOW_WEBSOCKET_REQUEST_PAYLOAD_SIZE_KB,
@@ -340,32 +334,10 @@ object ComputingUnitManagingResource {
   )
 
   /**
-    * Returns the variables, or fails with a 503 listing every one that is unset or blank.
-    *
-    * A WebApplicationException so the message survives: dropwizard replaces a plain 500's
-    * with generic text. 503 because the deployment is not ready, not the request wrong.
-    */
-  private[resource] def requiredComputingUnitEnv(
-      lookup: String => Option[String]
-  ): Map[String, String] = {
-    // Blank counts as missing: the chart renders every value as "{{ .value }}", so an unset
-    // one arrives as "" rather than absent.
-    val looked =
-      requiredComputingUnitEnvNames.map(name => name -> lookup(name).filter(_.trim.nonEmpty))
-    val missing = looked.collect { case (name, None) => name }
-    if (missing.nonEmpty) {
-      throw new ServiceUnavailableException(
-        "This deployment cannot create a computing unit. Unset or blank environment " +
-          s"variable(s): ${missing.mkString(", ")}."
-      )
-    }
-    looked.collect { case (name, Some(value)) => name -> value }.toMap
-  }
-
-  /**
-    * The overrides that are set, trimmed. A blank one is dropped rather than forwarded, and
-    * a padded one is trimmed, because HOCON reads " 1024" as a string and refuses it as an
-    * int -- the unit then dies at startup naming nothing.
+    * The overrides that are set, trimmed. A blank one is dropped rather than forwarded (the
+    * chart renders every value as "{{ .value }}", so an unset one arrives as "" rather than
+    * absent), and a padded one is trimmed, because HOCON reads " 1024" as a string and refuses
+    * it as an int -- the unit then dies at startup naming nothing.
     */
   private[resource] def optionalComputingUnitEnv(
       lookup: String => Option[String]
@@ -421,13 +393,12 @@ object ComputingUnitManagingResource {
   /**
     * The environment a created computing unit (pod) is given, of this service's own, which
     * `lookup` reads: the lake's catalog and the object store, where a unit keeps everything a
-    * run produces and records, and what [[requiredComputingUnitEnv]] and
-    * [[optionalComputingUnitEnv]] forward.
+    * run produces and records, and what [[optionalComputingUnitEnv]] forwards.
     *
     * No login to the Texera database is among them, nor its address: a unit has no database
     * ([[org.apache.texera.web.ComputingUnitMaster.NoDatabase]]). Nor is the storage of datasets
-    * and of models: a run reads its files in the unit's folder of the file space, which its
-    * pods mount (design/file-space.md).
+    * and of models, or the file service's address: a run reads its files in the unit's folder
+    * of the file space, which its pods mount (design/file-space.md).
     */
   private[resource] def computingUnitEnvironment(
       lookup: String => Option[String]
@@ -440,10 +411,26 @@ object ComputingUnitManagingResource {
       EnvironmentalVariable.ENV_S3_REGION -> StorageConfig.s3Region,
       EnvironmentalVariable.ENV_S3_AUTH_USERNAME -> StorageConfig.s3UnitUsername,
       EnvironmentalVariable.ENV_S3_AUTH_PASSWORD -> StorageConfig.s3UnitPassword
-    ) ++ requiredComputingUnitEnv(lookup) ++ optionalComputingUnitEnv(lookup)
+    ) ++ optionalComputingUnitEnv(lookup)
 
-  private lazy val computingUnitEnvironmentVariables: Map[String, Any] =
-    computingUnitEnvironment(EnvironmentalVariable.get)
+  /**
+    * The environment a node of unit `cuid` is given: what every unit is
+    * ([[computingUnitEnvironment]]), the memory of its JVM, and its own telemetry, which
+    * `instance` names for a worker node.
+    *
+    * It is made of this service's settings and of the unit's shape, and of nothing of the user
+    * who created the unit: a unit holds no token of a user. It runs its users' code, which
+    * reads whatever the unit is given, and whoever may run on a unit runs code there.
+    */
+  private[resource] def nodeEnvironment(
+      cuid: Int,
+      jvmMemorySize: String,
+      instance: Option[String],
+      lookup: String => Option[String]
+  ): Map[String, Any] =
+    computingUnitEnvironment(lookup) ++
+      Map(EnvironmentalVariable.ENV_JAVA_OPTS -> s"-Xmx$jvmMemorySize") ++
+      observabilityComputingUnitEnv(cuid, lookup, instance)
 
   case class TerminatedComputingUnitInfo(
       cuid: Integer,
@@ -825,7 +812,6 @@ class ComputingUnitManagingResource(
         case _ => "{}"
       }
 
-      val userToken = JwtAuth.jwtToken(jwtClaims(user.user))
       val cuid: Int = ComputingUnits.create(
         ctx,
         user.getUid,
@@ -919,18 +905,15 @@ class ComputingUnitManagingResource(
 
         // 2. Launch the pod as CU, and a pod for each of its worker nodes. Each node is given
         // what the master is: they run its operators' workers, which reach what the master's do.
-        def nodeEnvironment(jvmMemorySize: String, instance: Option[String]): Map[String, Any] =
-          computingUnitEnvironmentVariables ++ Map(
-            EnvironmentalVariable.ENV_USER_JWT_TOKEN -> userToken,
-            EnvironmentalVariable.ENV_JAVA_OPTS -> s"-Xmx$jvmMemorySize"
-          ) ++ observabilityComputingUnitEnv(cuid, EnvironmentalVariable.get, instance)
+        def environmentOf(jvmMemorySize: String, instance: Option[String]): Map[String, Any] =
+          nodeEnvironment(cuid, jvmMemorySize, instance, EnvironmentalVariable.get)
         try {
           KubernetesClient.createPod(
             cuid,
             param.cpuLimit,
             param.memoryLimit,
             param.gpuLimit,
-            nodeEnvironment(param.jvmMemorySize, None),
+            environmentOf(param.jvmMemorySize, None),
             Some(param.shmSize),
             curatedImage,
             workerNodes = workerNodes.size
@@ -952,7 +935,7 @@ class ComputingUnitManagingResource(
                   worker.cpuLimit,
                   worker.memoryLimit,
                   worker.gpuLimit,
-                  nodeEnvironment(
+                  environmentOf(
                     worker.jvmMemorySize,
                     Some(KubernetesClient.generateWorkerPodName(cuid, index))
                   ),

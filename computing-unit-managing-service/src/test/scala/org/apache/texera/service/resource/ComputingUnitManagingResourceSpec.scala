@@ -23,7 +23,6 @@ import jakarta.ws.rs.{
   BadRequestException,
   ForbiddenException,
   NotFoundException,
-  ServiceUnavailableException,
   WebApplicationException
 }
 import jakarta.ws.rs.core.Response
@@ -652,12 +651,6 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
       resource.getComputingUnitResourceLimit("99999", user)
   }
 
-  // Mirrors the private production list, so a name added or dropped there fails the all-set
-  // case.
-  private val requiredEnvNames = Seq(
-    EnvironmentalVariable.ENV_FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT
-  )
-
   private val payloadSize = EnvironmentalVariable.ENV_MAX_WORKFLOW_WEBSOCKET_REQUEST_PAYLOAD_SIZE_KB
 
   // Spelled out rather than taken from EnvironmentalVariable, so changing the name the constant
@@ -720,8 +713,7 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
       EnvironmentalVariable.ENV_S3_AUTH_PASSWORD
     )
     // Nothing else: every name is one of these.
-    env.keySet shouldBe lake ++ objectStore ++ requiredEnvNames ++ optionalEnvNames
-    requiredEnvNames.foreach(name => env(name) shouldBe s"value-$name")
+    env.keySet shouldBe lake ++ objectStore ++ optionalEnvNames
   }
 
   // The services' own key reaches every bucket, the lake's tables among them; a unit's reaches
@@ -735,88 +727,89 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
     env(EnvironmentalVariable.ENV_S3_AUTH_PASSWORD) shouldBe "unit-password-in-tests"
   }
 
-  it should "forward no setting that nothing on a unit reads: where results are uploaded" in {
+  // A run reads its datasets and models in the unit's folder of the file space, which the file
+  // service fills for the user who runs it, and its results are exported by the Dashboard
+  // service: nothing on a unit asks the file service for anything.
+  it should "give a unit no address of the file service" in {
     val env = ComputingUnitManagingResource.computingUnitEnvironment(deployed)
 
-    // Results are exported by the Dashboard service.
-    env.keySet should not contain EnvironmentalVariable.ENV_FILE_SERVICE_UPLOAD_ONE_FILE_TO_DATASET_ENDPOINT
-  }
-
-  it should "refuse to make an environment while a variable a unit needs is unset" in {
-    a[ServiceUnavailableException] should be thrownBy
-      ComputingUnitManagingResource.computingUnitEnvironment(_ => None)
-  }
-
-  "requiredComputingUnitEnv" should "return every variable when all are set" in {
-    val env = ComputingUnitManagingResource.requiredComputingUnitEnv(name => Some(s"value-$name"))
-    env.keySet shouldBe requiredEnvNames.toSet
-    env.values.foreach(_ should startWith("value-"))
+    env.keySet should contain noneOf (
+      "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT",
+      EnvironmentalVariable.ENV_FILE_SERVICE_UPLOAD_ONE_FILE_TO_DATASET_ENDPOINT,
+      "FILE_SERVICE_ENDPOINT"
+    )
+    // By its name, whatever constant names it, and by its value, under another name.
+    env.keySet.filter(_.startsWith("FILE_SERVICE")) shouldBe empty
+    env.values.map(_.toString).filter(_.contains("FILE_SERVICE")) shouldBe empty
   }
 
   // USER_SYS_ENABLED and SCHEDULE_GENERATOR_ENABLE_COST_BASED_SCHEDULE_GENERATOR lost their
-  // conf keys (#3831, #3542); the payload size defaults to 1024 in application.conf; where
-  // results are uploaded is read by the Dashboard service, which exports them; and the secret
-  // tokens are signed with is of no use to a unit, which verifies none. None of the five stops
-  // a unit from starting, so none may refuse to create one.
-  it should "not require a variable the unit does not need" in {
-    val notNeeded = Seq(
+  // conf keys (#3831, #3542).
+  it should "forward no setting that nothing on a unit reads" in {
+    val env = ComputingUnitManagingResource.computingUnitEnvironment(deployed)
+
+    env.keySet should contain noneOf (
       EnvironmentalVariable.ENV_USER_SYS_ENABLED,
-      EnvironmentalVariable.ENV_SCHEDULE_GENERATOR_ENABLE_COST_BASED_SCHEDULE_GENERATOR,
-      EnvironmentalVariable.ENV_FILE_SERVICE_UPLOAD_ONE_FILE_TO_DATASET_ENDPOINT,
-      EnvironmentalVariable.ENV_AUTH_JWT_SECRET,
-      payloadSize
+      EnvironmentalVariable.ENV_SCHEDULE_GENERATOR_ENABLE_COST_BASED_SCHEDULE_GENERATOR
     )
-    val env = ComputingUnitManagingResource.requiredComputingUnitEnv(name =>
-      if (notNeeded.contains(name)) None else Some("set")
-    )
-    notNeeded.foreach(name => env.keySet should not contain name)
   }
 
-  it should "name the missing variable, and none that is set or that a unit is not given" in {
-    val absent = EnvironmentalVariable.ENV_FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT
-    val thrown = intercept[ServiceUnavailableException] {
-      ComputingUnitManagingResource.requiredComputingUnitEnv(name =>
-        if (name == absent) None else Some("set")
-      )
-    }
-    thrown.getMessage should include(absent)
-    (optionalEnvNames :+ EnvironmentalVariable.ENV_AUTH_JWT_SECRET)
-      .foreach(name => thrown.getMessage should not include name)
+  // Each setting handed on has a default in the unit's own configuration, so a deployment that
+  // sets none of them creates units all the same: this service asks its deployment for nothing
+  // on a unit's behalf.
+  it should "make an environment for a deployment that sets nothing a unit is handed" in {
+    val env = ComputingUnitManagingResource.computingUnitEnvironment(_ => None)
+
+    env.keySet.intersect(optionalEnvNames.toSet) shouldBe empty
+    env.keySet should contain(EnvironmentalVariable.ENV_S3_ENDPOINT)
   }
 
-  // The chart renders every value as "{{ .value }}", so an unset one arrives as "".
-  it should "treat a blank variable as missing" in {
-    val blank = EnvironmentalVariable.ENV_FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT
-    val thrown = intercept[ServiceUnavailableException] {
-      ComputingUnitManagingResource.requiredComputingUnitEnv(name =>
-        if (name == blank) Some("   ") else Some("set")
-      )
-    }
-    thrown.getMessage should include(blank)
+  "nodeEnvironment" should "give a node what every unit is given, the memory of its JVM, and its own telemetry" in {
+    val env = ComputingUnitManagingResource.nodeEnvironment(7, "2G", None, deployed)
+
+    val unit = ComputingUnitManagingResource.computingUnitEnvironment(deployed)
+    val telemetry = ComputingUnitManagingResource.observabilityComputingUnitEnv(7, deployed)
+    telemetry should not be empty
+    // Nothing else: every name is one of these.
+    env.keySet shouldBe unit.keySet ++ telemetry.keySet + EnvironmentalVariable.ENV_JAVA_OPTS
+    unit.foreach { case (name, value) => env(name) shouldBe value }
+    telemetry.foreach { case (name, value) => env(name) shouldBe value }
+    env(EnvironmentalVariable.ENV_JAVA_OPTS) shouldBe "-Xmx2G"
   }
 
-  // The endpoint is trimmed by its own reader on the unit, so it needs nothing here.
-  it should "hand on the value untrimmed" in {
-    val env = ComputingUnitManagingResource.requiredComputingUnitEnv(_ =>
-      Some(" http://file-service:9092/api/dataset/presign-download ")
-    )
-    env(EnvironmentalVariable.ENV_FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT) shouldBe
-      " http://file-service:9092/api/dataset/presign-download "
+  it should "name the telemetry of a worker node by its pod, and of the main node by its unit" in {
+    def instanceOf(instance: Option[String]): String =
+      ComputingUnitManagingResource
+        .nodeEnvironment(7, "2G", instance, deployed)(
+          EnvironmentalVariable.ENV_OTEL_RESOURCE_ATTRIBUTES
+        )
+        .toString
+
+    instanceOf(None) should include("service.instance.id=computing-unit-7")
+    instanceOf(Some("computing-unit-7-worker-1")) should
+      include("service.instance.id=computing-unit-7-worker-1")
   }
 
-  // The variable is there in the pod's env, so calling it "missing" would read as wrong.
-  it should "say unset or blank rather than missing" in {
-    val thrown = intercept[ServiceUnavailableException] {
-      ComputingUnitManagingResource.requiredComputingUnitEnv(_ => Some(" "))
-    }
-    thrown.getMessage should include("Unset or blank environment variable(s)")
+  it should "leave a node without telemetry where this service has no collector" in {
+    val noCollector: String => Option[String] = name =>
+      if (name.startsWith("OTEL_") || name.startsWith("TEXERA_OTEL_")) None else deployed(name)
+
+    ComputingUnitManagingResource.nodeEnvironment(7, "2G", None, noCollector).keySet shouldBe
+      ComputingUnitManagingResource.computingUnitEnvironment(noCollector).keySet +
+        EnvironmentalVariable.ENV_JAVA_OPTS
   }
 
-  it should "name every missing variable at once" in {
-    val thrown = intercept[ServiceUnavailableException] {
-      ComputingUnitManagingResource.requiredComputingUnitEnv(_ => None)
-    }
-    requiredEnvNames.foreach(name => thrown.getMessage should include(name))
+  // A unit runs its users' code, which reads whatever the unit is given, and whoever may run on
+  // a unit runs code there: a token of the user who created it would be theirs to use as that
+  // user. A node's environment is made of this service's own settings and of the unit's shape,
+  // and of nothing of a user.
+  it should "give a node no token of a user" in {
+    val env = ComputingUnitManagingResource.nodeEnvironment(7, "2G", None, deployed)
+
+    env.keySet should not contain "USER_JWT_TOKEN"
+    env.keySet.filter(name => name.contains("JWT") || name.contains("TOKEN")) shouldBe empty
+    // Nor one under another name: no value is a signed token.
+    env.values.map(_.toString).filter(_.matches("""eyJ[\w-]+\.[\w-]+\.[\w-]*""")) shouldBe empty
   }
 
   "optionalComputingUnitEnv" should "forward every override that is set" in {
