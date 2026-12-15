@@ -59,6 +59,16 @@ bioMcpService:
   enabled: true
   imageName: texera-bio-mcp-service
 
+# The file space's profile for one machine (templates/file-space/local.yaml), which the chart's
+# fileSpace turns on with provider: local, as local/values.yaml does for the local cluster. Not here:
+# a cluster of several nodes needs a storage they share.
+fileSpace:
+  local:
+    # The folder of the node that holds the file space, which this release alone uses.
+    nodePath: /var/lib/texera/file-space
+    # What the two volumes name as their size: a folder of a node has no limit of its own.
+    size: 50Gi
+
 # What the agent service is told besides the chart's settings. It finds datasets, models and computing
 # units, and calls the unified resource API (/api/v1), as the user through the gateway
 # (templates/gateway.yaml), and reads the start of a file from the File Service. Its agents' tools are at

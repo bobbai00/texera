@@ -56,6 +56,32 @@ spec:
                 sleep 1
               done
               echo "Lakekeeper is healthy."
+        {{- if .Values.fileSpace.enabled }}
+        # The folders of the file space, made for the account the services that write it run as
+        # (1001) before the manager starts, and so before any computing unit: a unit's pods
+        # mount a folder of the space, which must be there first. A new volume is root's, on a
+        # folder of the node the kubelet would make a missing folder as root, and on a driver's
+        # volume the unit's pod would not start. It changes nothing a folder holds, so it runs
+        # at every start.
+        - name: file-space-layout
+          image: {{ .Values.texera.imageRegistry }}/{{ .Values.workflowComputingUnitManager.imageName }}:{{ .Values.texera.imageTag }}
+          imagePullPolicy: {{ .Values.texeraImages.pullPolicy }}
+          securityContext:
+            runAsUser: 0
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              cd /file-space
+              mkdir -p datasets models environments staging mounts
+              chown 1001:1001 . datasets models environments staging mounts
+              chmod 755 . datasets models environments staging mounts
+              echo "The file space's folders are ready."
+          volumeMounts:
+            - name: file-space
+              mountPath: /file-space
+        {{- end }}
       containers:
         - name: {{ .Values.workflowComputingUnitManager.name }}
           image: {{ .Values.texera.imageRegistry }}/{{ .Values.workflowComputingUnitManager.imageName }}:{{ .Values.texera.imageTag }}
@@ -101,6 +127,15 @@ spec:
               value: "{{ .Values.mounter.podMountRoot }}"
             - name: ACCESS_CONTROL_SERVICE_URL
               value: http://{{ .Values.accessControlService.name }}-svc.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.accessControlService.service.port }}
+            {{- end }}
+            {{- if .Values.fileSpace.enabled }}
+            # The file space: this service unpacks the builds of environments into it (the
+            # mount below), and has the pods of each computing unit mount their folders of it
+            # from the units' claim.
+            - name: TEXERA_FILE_SPACE_PROVIDER
+              value: {{ .Values.fileSpace.provider | quote }}
+            - name: TEXERA_FILE_SPACE_UNITS_CLAIM
+              value: {{ .Values.fileSpace.unitsClaim | quote }}
             {{- end }}
             # TexeraDB Access, for this service only: it passes none of it on to a computing
             # unit, which keeps nothing in Postgres.
@@ -154,3 +189,15 @@ spec:
               value: "{{ .value }}"
             {{- end }}
             {{- include "texera.observability.env" . | nindent 12 }}
+          {{- if .Values.fileSpace.enabled }}
+          volumeMounts:
+            # All of the file space, as one mount (file-space.root in the services' configuration).
+            - name: file-space
+              mountPath: /var/lib/texera/file-space
+          {{- end }}
+      {{- if .Values.fileSpace.enabled }}
+      volumes:
+        - name: file-space
+          persistentVolumeClaim:
+            claimName: {{ .Values.fileSpace.servicesClaim }}
+      {{- end }}

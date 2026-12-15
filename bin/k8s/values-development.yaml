@@ -380,8 +380,9 @@ texeraEnvVars:
   #   STORAGE_INPUT_LINKS_TTL_SECONDS  how long a link works: 60 to 604800 (7 days, the default).
   #   CONSTANTS_MAX_LISTED_FILES  the most files of dataset versions one operator may list,
   #     which the compiling service holds a run's workflow to.
-  #   TEXERA_ENVIRONMENT_BUILDS_BUCKET  the bucket the builds of environments are kept in, which
-  #     the unit manager writes and units read (default texera-environments).
+  #   TEXERA_ENVIRONMENT_BUILDS_BUCKET  the bucket the archives of the builds of environments are
+  #     kept in, which builders upload to and the unit manager unpacks into the file space
+  #     (default texera-environments).
   #   TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES  how long a run waits for a build of its environments
   #     still being made (default 60).
   #   STORAGE_ICEBERG_TABLE_COMMIT_INTERVAL_MS  how often a unit commits the statistics and the

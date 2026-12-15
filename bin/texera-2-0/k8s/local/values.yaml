@@ -25,6 +25,11 @@ texeraImages:
 exampleDataLoader:
   enabled: false
 
+# The file space is a folder of the cluster's one node, which goes when the cluster does.
+fileSpace:
+  enabled: true
+  provider: local
+
 # The node's port 30080 is mapped to a port of this machine.
 gatewayNodePort:
   enabled: true

@@ -1,0 +1,104 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# The file space on one machine (fileSpace.provider: local): one folder of the cluster's node behind
+# two volumes, each bound to one of the claims the chart's fileSpace names. The services' is in the
+# release's namespace, and the unit manager mounts all of it. The units' is in the computing units'
+# namespace: a unit's pods mount folders of it, and the unit manager marks the claim read-only in each
+# pod, so the node mounts the folder read-only for them (design/file-space.md, Stage 0).
+#
+# One node only: on a cluster of several, each node would have a folder of its own, and a unit on
+# another node than the manager's would see no build. The folder stays when the release is uninstalled.
+{{- if and .Values.fileSpace.enabled (eq .Values.fileSpace.provider "local") }}
+{{- $volume := printf "%s-%s-file-space" .Release.Namespace .Release.Name }}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $volume }}
+  labels:
+    app: {{ .Release.Name }}
+    component: file-space
+spec:
+  # No class: each volume is bound to its claim by name, and nothing provisions one.
+  storageClassName: ""
+  capacity:
+    storage: {{ .Values.fileSpace.local.size }}
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    namespace: {{ .Release.Namespace }}
+    name: {{ .Values.fileSpace.servicesClaim }}
+  hostPath:
+    path: {{ .Values.fileSpace.local.nodePath }}
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.fileSpace.servicesClaim }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ .Release.Name }}
+    component: file-space
+spec:
+  storageClassName: ""
+  volumeName: {{ $volume }}
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.fileSpace.local.size }}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $volume }}-units
+  labels:
+    app: {{ .Release.Name }}
+    component: file-space
+spec:
+  storageClassName: ""
+  capacity:
+    storage: {{ .Values.fileSpace.local.size }}
+  accessModes:
+    - ReadOnlyMany
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    namespace: {{ .Values.workflowComputingUnitPool.namespace }}
+    name: {{ .Values.fileSpace.unitsClaim }}
+  hostPath:
+    path: {{ .Values.fileSpace.local.nodePath }}
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.fileSpace.unitsClaim }}
+  namespace: {{ .Values.workflowComputingUnitPool.namespace }}
+  labels:
+    app: {{ .Release.Name }}
+    component: file-space
+spec:
+  storageClassName: ""
+  volumeName: {{ $volume }}-units
+  accessModes:
+    - ReadOnlyMany
+  resources:
+    requests:
+      storage: {{ .Values.fileSpace.local.size }}
+{{- end }}

@@ -541,6 +541,22 @@ environmentBuilds:
     - 100.64.0.0/10
     - 169.254.0.0/16
 
+# The file space: one folder tree, which the deployment provides, where the builds of Python
+# environments are folders (design/file-space.md). The unit manager has all of it mounted and
+# unpacks each build into it; every pod of a computing unit mounts its folder of environments
+# from it, read-only, so a unit fetches nothing. Off, the deployment has none: builds wait, and
+# a run of a Python operator fails, saying that its unit has no folder of environments.
+fileSpace:
+  enabled: false
+  # The storage that provides it, by the name of its profile (file-space.provider in the
+  # services' configuration). local: a folder of the cluster's one node.
+  provider: local
+  # The two claims over the one filesystem, which whoever provides the storage makes. The
+  # services' is in the release's namespace: they mount all of it, read-write. The units' is in
+  # the computing units' namespace: a unit's pods mount folders of it, read-only.
+  servicesClaim: texera-file-space
+  unitsClaim: texera-file-space-units
+
 # headless service for the access of computing units
 workflowComputingUnitPool:
   createNamespaces: true
@@ -629,8 +645,9 @@ texeraEnvVars:
   #   STORAGE_INPUT_LINKS_TTL_SECONDS  how long a link works: 60 to 604800 (7 days, the default).
   #   CONSTANTS_MAX_LISTED_FILES  the most files of dataset versions one operator may list,
   #     which the compiling service holds a run's workflow to.
-  #   TEXERA_ENVIRONMENT_BUILDS_BUCKET  the bucket the builds of environments are kept in, which
-  #     the unit manager writes and units read (default texera-environments).
+  #   TEXERA_ENVIRONMENT_BUILDS_BUCKET  the bucket the archives of the builds of environments are
+  #     kept in, which builders upload to and the unit manager unpacks into the file space
+  #     (default texera-environments).
   #   TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES  how long a run waits for a build of its environments
   #     still being made (default 60).
   #   STORAGE_ICEBERG_TABLE_COMMIT_INTERVAL_MS  how often a unit commits the statistics and the

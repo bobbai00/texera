@@ -58,17 +58,8 @@ data "aws_iam_policy_document" "units" {
     actions   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads"]
     resources = [aws_s3_bucket.store["large-binaries"].arn]
   }
-  # The builds of Python environments, which units only read: builders upload through links the
-  # unit manager signs with the services' keys. Units list them too, so that a build not made yet
-  # is answered as not there (404, not 403).
-  statement {
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.store["environments"].arn}/*"]
-  }
-  statement {
-    actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.store["environments"].arn]
-  }
+  # Not the archives of the builds of Python environments: the unit manager unpacks them into
+  # the file space, and a unit has the builds as a folder of it.
 }
 
 resource "aws_iam_user" "store" {

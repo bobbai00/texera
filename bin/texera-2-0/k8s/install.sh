@@ -45,7 +45,7 @@ mkdir -p "$BUILD"
 cp -RL "$ROOT/bin/k8s" "$CHART"
 rm -rf "$CHART/charts" "$CHART/Chart.lock"
 mkdir "$CHART/templates/texera-2-0"
-cp "$HERE"/templates/*.yaml "$CHART/templates/texera-2-0/"
+cp -R "$HERE"/templates/. "$CHART/templates/texera-2-0/"
 
 # Its subcharts, fetched once for each list of them. The repository's Chart.lock is not used: it has
 # fallen behind Chart.yaml, and `helm dependency build` refuses it.

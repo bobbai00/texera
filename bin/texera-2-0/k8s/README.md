@@ -45,11 +45,13 @@ helpers and values. `install.sh` copies the chart, puts these templates beside i
 result as one Helm release. They are kept here because `bin/k8s` is the engine branch's to change for now
 (HANDOVER.md, What Is Left, item 7); moving them into the chart later is a move of files.
 
-The chart itself has three changes: two settings it now takes, `agentService.extraEnv`, since the agent
+The chart itself has four changes: two settings it now takes, `agentService.extraEnv`, since the agent
 service's settings were a fixed list, and `gatewayConfig.infrastructure`, the Gateway's own field of that
-name, through which `templates/gateway.yaml` says how the gateway's proxy is deployed; and the result
+name, through which `templates/gateway.yaml` says how the gateway's proxy is deployed; the result
 service is told the audience of the catalog's tokens (`STORAGE_ICEBERG_CATALOG_REST_TOKEN_AUDIENCE`), as the
-Dashboard Service is, since Lakekeeper accepts only tokens for it.
+Dashboard Service is, since Lakekeeper accepts only tokens for it; and `fileSpace`, which mounts the file
+space on the unit manager, since a layer adds templates and cannot change a deployment of the chart's own
+([The File Space](#the-file-space)).
 
 ## How The Gateway Is Reached
 
@@ -76,6 +78,25 @@ a port of this machine.
    both to the Dashboard Service.
 5. Agent service: `agentService.extraEnv` names the MCP server's own address, `TEXERA_MCP_ENDPOINT`
    (`http://mcp-service-svc:9099/mcp`). Leave the entry out where `mcpService.enabled` is off.
+
+## The File Space
+
+The builds of Python environments are folders of the file space (`design/file-space.md`): the unit manager
+unpacks each build into it once, and every pod of a computing unit mounts its folder of environments from
+it, read-only, so a unit fetches nothing. The chart's `fileSpace` turns it on and names its two claims over
+the one filesystem: the services' in the release's namespace, and the units' in the computing units'
+namespace. Off, as the chart has it, builds wait, and a run of a Python operator fails, saying that its
+unit has no folder of environments.
+
+`templates/file-space/local.yaml` is the profile for one machine (`fileSpace.provider: local`): both claims
+are over one folder of the cluster's node (`fileSpace.local.nodePath`). It is for a cluster of one node,
+such as the local cluster below, which turns it on. On several nodes each would have a folder of its own,
+so such a cluster needs a storage its nodes share, which is not built yet.
+
+The file space goes with the database, whose rows say which folders it holds: the two are wiped together.
+Uninstalling the release removes the database's volume (`persistence.removeAfterUninstall`) and leaves the
+node's folder. Empty that folder before the next install: the unit manager refuses to start on the folder
+of another database, and says so.
 
 ## Install
 
