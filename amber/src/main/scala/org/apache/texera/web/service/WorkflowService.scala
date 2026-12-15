@@ -27,7 +27,6 @@ import io.reactivex.rxjava3.subjects.BehaviorSubject
 import org.apache.texera.common.config.{ApplicationConfig, EnvironmentalVariable, FileSpaceConfig}
 import org.apache.texera.observability.{SpanAttrs, TexeraTracer}
 import org.apache.texera.amber.core.WorkflowRuntimeException
-import org.apache.texera.amber.core.storage.RepositoryMountManager
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.{ExecutionPlan, WorkflowContext}
 import org.apache.texera.amber.core.workflowruntimestate.FatalErrorType.EXECUTION_FAILURE
@@ -196,8 +195,10 @@ class WorkflowService(
     val computingUnitId: Int,
     cleanUpTimeout: Int,
     started: java.util.Set[java.lang.Long] = WorkflowService.startedExecutions,
-    newRun: WorkflowService.NewRun =
-      new WorkflowExecutionService(_, _, _, _, RepositoryMountManager.mountRoot),
+    // No computing unit mounts a dataset or a model for the code of an operator: a unit is given
+    // the files its scans read, in its folder of the file space (design/file-space.md). So a
+    // run is built with no directory of them, and a plan that names one is refused when it starts.
+    newRun: WorkflowService.NewRun = new WorkflowExecutionService(_, _, _, _, mountRoot = None),
     startRecord: WorkflowContext => ExecutionRecorder = ExecutionRecorder.start
 ) extends SubscriptionManager
     with LazyLogging {

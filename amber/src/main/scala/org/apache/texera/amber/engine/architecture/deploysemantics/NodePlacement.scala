@@ -23,7 +23,6 @@ import org.apache.pekko.actor.Address
 import org.apache.texera.amber.core.workflow.{
   LocationPreference,
   OnRole,
-  PhysicalOp,
   PreferCoordinator,
   RoundRobinPreference
 }
@@ -33,9 +32,7 @@ import org.apache.texera.amber.core.workflow.{
   * or its master and its worker nodes (on Kubernetes), each a member of the master's cluster with
   * its roles: "master", "worker", and "gpu" for a node with GPUs.
   *
-  *  - An operator that prefers the coordinator runs on the master, where the coordinator is, and
-  *    so does one that reads datasets or models the unit mounts: only the master's machine mounts
-  *    them.
+  *  - An operator that prefers the coordinator runs on the master, where the coordinator is.
   *  - An operator that prefers a role runs on the nodes that have it, in turn.
   *  - Any other runs on every node, in turn: the master's too.
   *
@@ -43,14 +40,6 @@ import org.apache.texera.amber.core.workflow.{
   * there are.
   */
 object NodePlacement {
-
-  /**
-    * Where `op` runs on a unit: on the master when it reads datasets or models the unit mounts,
-    * which only the master's machine mounts, however it prefers to run; otherwise as it prefers.
-    */
-  def preferenceOf(op: PhysicalOp): Option[LocationPreference] =
-    if (op.repositoryMounts.isDefined) Some(PreferCoordinator)
-    else op.locationPreference
 
   /**
     * The nodes the workers of an operator that prefers `preference` go to, in turn; empty when no

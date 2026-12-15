@@ -21,19 +21,7 @@ package org.apache.texera.amber.engine.architecture.deploysemantics
 
 import org.apache.pekko.actor.Address
 import org.apache.texera.amber.clustering.ClusterListener
-import org.apache.texera.amber.core.executor.OpExecInitInfo
-import org.apache.texera.amber.core.virtualidentity.{
-  ExecutionIdentity,
-  OperatorIdentity,
-  WorkflowIdentity
-}
-import org.apache.texera.amber.core.workflow.{
-  OnRole,
-  PhysicalOp,
-  PreferCoordinator,
-  RepositoryMounts,
-  RoundRobinPreference
-}
+import org.apache.texera.amber.core.workflow.{OnRole, PreferCoordinator, RoundRobinPreference}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -63,21 +51,6 @@ class NodePlacementSpec extends AnyFlatSpec with Matchers {
   it should "spread the workers of any other operator across every node, in turn" in {
     placed(None)(4) shouldBe Seq(master, worker1, worker2, master)
     placed(Some(RoundRobinPreference))(2) shouldBe Seq(master, worker1)
-  }
-
-  "NodePlacement.preferenceOf" should "keep an operator that reads what the unit mounts on the master, however it prefers to run" in {
-    val op = PhysicalOp.oneToOnePhysicalOp(
-      WorkflowIdentity(1),
-      ExecutionIdentity(1),
-      OperatorIdentity("udf"),
-      OpExecInitInfo.Empty
-    )
-    val reads = op.copy(repositoryMounts = Some(RepositoryMounts(Set("penguins:0123abcd"))))
-    for (preference <- Seq(None, Some(RoundRobinPreference), Some(OnRole("gpu")))) {
-      NodePlacement.preferenceOf(op.copy(locationPreference = preference)) shouldBe preference
-      NodePlacement.preferenceOf(reads.copy(locationPreference = preference)) shouldBe
-        Some(PreferCoordinator)
-    }
   }
 
   "NodePlacement" should "spread the workers of an operator that prefers a role across the nodes with it" in {

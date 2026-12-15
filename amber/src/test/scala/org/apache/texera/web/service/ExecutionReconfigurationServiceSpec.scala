@@ -151,10 +151,8 @@ class ExecutionReconfigurationServiceSpec
         mountRoot = None
       ) {
     val captured: mutable.ArrayBuffer[WorkflowReconfigureRequest] = mutable.ArrayBuffer.empty
-    val mounted: mutable.ArrayBuffer[Set[String]] = mutable.ArrayBuffer.empty
     override protected def dispatch(request: WorkflowReconfigureRequest): Unit =
       captured += request
-    override protected def ensureMounted(locators: Set[String]): Unit = mounted += locators
     override protected def registerWorkerCompletionCallback(): Unit = ()
     override protected def registerCompletionDiffHandler(): Unit = ()
   }
@@ -285,7 +283,7 @@ class ExecutionReconfigurationServiceSpec
   /**
     * A service over a running plan of `physicalOps`, on a unit that mounts datasets and models
     * under `mountRoot`: as a computing unit builds one for a run. It records what resuming would
-    * dispatch and mount, and needs no engine.
+    * dispatch, and needs no engine.
     */
   private class ChangeService(
       stateStore: ExecutionStateStore,
@@ -299,10 +297,8 @@ class ExecutionReconfigurationServiceSpec
         mountRoot
       ) {
     val captured: mutable.ArrayBuffer[WorkflowReconfigureRequest] = mutable.ArrayBuffer.empty
-    val mounted: mutable.ArrayBuffer[Set[String]] = mutable.ArrayBuffer.empty
     override protected def dispatch(request: WorkflowReconfigureRequest): Unit =
       captured += request
-    override protected def ensureMounted(locators: Set[String]): Unit = mounted += locators
     override protected def registerWorkerCompletionCallback(): Unit = ()
     override protected def registerCompletionDiffHandler(): Unit = ()
   }
@@ -311,7 +307,7 @@ class ExecutionReconfigurationServiceSpec
   private val asStarter: Option[Int] = Some(starterUid)
 
   "applyUpdate" should
-    "queue a change the Dashboard made, which resuming dispatches with its executor and mounts" in {
+    "queue a change the Dashboard made, which resuming dispatches with its executor" in {
     val stateStore = new ExecutionStateStore
     val service = new ChangeService(stateStore)
 
@@ -338,7 +334,6 @@ class ExecutionReconfigurationServiceSpec
 
     service.performReconfigurationOnResume()
 
-    service.mounted shouldBe Seq(Set(datasetLocator))
     service.captured should have size 1
     service.captured.head.reconfiguration shouldBe Seq(
       UpdateExecutorRequest(runningUdf.id, readingMounted),
@@ -485,7 +480,7 @@ class ExecutionReconfigurationServiceSpec
     state.completedReconfigurations shouldBe empty
   }
 
-  it should "mount what a changed operator names, and send its bound code" in {
+  it should "send the bound code of a changed operator that names a dataset" in {
     val stateStore = new ExecutionStateStore()
     val service = new RecordingService(stateStore)
     val bound = OpExecWithClassName("bound.Class", "")
@@ -500,7 +495,6 @@ class ExecutionReconfigurationServiceSpec
 
     service.performReconfigurationOnResume()
 
-    service.mounted shouldBe Seq(Set(datasetLocator))
     service.captured.head.reconfiguration.map(_.newExecInitInfo) shouldBe Seq(bound)
   }
 
@@ -533,9 +527,6 @@ class ExecutionReconfigurationServiceSpec
       op1.opExecInitInfo,
       op2.opExecInitInfo
     )
-    // Neither names a repository, so nothing is mounted.
-    service.mounted shouldBe empty
-
     val state = stateStore.reconfigurationStore.getState
     state.unscheduledReconfigurations shouldBe empty
     state.currentReconfigId shouldBe Some(request.reconfigurationId)

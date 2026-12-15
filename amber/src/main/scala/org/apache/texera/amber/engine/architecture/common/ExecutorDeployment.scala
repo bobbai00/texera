@@ -55,7 +55,7 @@ object ExecutorDeployment {
     lazy val roles = coordinatorActorService.getClusterNodeRoles
     lazy val preferredAddressFor: Int => Address = workerIndex =>
       NodePlacement.nodeOf(
-        NodePlacement.preferenceOf(op),
+        op.locationPreference,
         workerIndex,
         addressInfo.allAddresses.toSeq,
         addressInfo.coordinatorAddress,

@@ -226,7 +226,7 @@ class ExecutionEnvironmentService(
             case PythonEnvironmentRef.Bound(`environment`, _) => true
             case _                                            => false
           })
-          .flatMap(op => NodePlacement.nodesFor(NodePlacement.preferenceOf(op), nodes, self, roles))
+          .flatMap(op => NodePlacement.nodesFor(op.locationPreference, nodes, self, roles))
           .distinct
         (places.contains(self), places.filterNot(_ == self))
     }

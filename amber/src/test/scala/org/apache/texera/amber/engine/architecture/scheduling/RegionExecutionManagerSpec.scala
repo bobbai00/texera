@@ -36,8 +36,7 @@ import org.apache.texera.amber.core.workflow.{
   OutputPort,
   PhysicalLink,
   PhysicalOp,
-  PortIdentity,
-  RepositoryMounts
+  PortIdentity
 }
 import org.apache.texera.amber.core.workflow.WorkflowContext.{
   DEFAULT_EXECUTION_ID,
@@ -72,7 +71,6 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import java.nio.file.Paths
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic
-import scala.collection.mutable
 
 /**
   * Tests the real region-execution lifecycle around synchronous region kill.
@@ -161,8 +159,7 @@ class RegionExecutionManagerSpec
       rpcProbe.asyncRPCClient,
       CoordinatorConfig(None, None, None, None),
       coordinator.actorService,
-      coordinator.actorRefService,
-      ensureMounted = _ => fail("a region that is skipped mounts nothing")
+      coordinator.actorRefService
     )
 
     // Completed, having asked no worker anything.
@@ -208,60 +205,19 @@ class RegionExecutionManagerSpec
     assert(rpcProbe.clientEvents.size == 3)
   }
 
-  /** An operator as a computing unit runs it: its code, and what the code reads mounted. */
-  private def boundSourceOp(
-      name: String = "test-op",
-      locators: Set[String] = Set("dataset-1:abc123")
-  ): PhysicalOp =
-    createSourceOp(name).copy(
-      opExecInitInfo = OpExecWithClassName("bound"),
-      repositoryMounts = Some(RepositoryMounts(locators))
-    )
-
-  it should "mount the region's repositories before initializing any executor" in {
-    // What had been sent to workers at the moment the mount was asked for.
-    val mounts = mutable.ArrayBuffer[(Set[String], Seq[String])]()
-    var probe: CoordinatorRpcProbe = null
-    val fixture = createSingleRegionFixture(
-      endWorkerResponse = _ => None,
-      physicalOp = boundSourceOp(),
-      ensureMounted = locators => mounts += ((locators, probe.methodTrace))
-    )
-    probe = fixture.rpcProbe
+  it should "initialize the executor of every operator of the region" in {
+    val fixture =
+      createMultiOpRegionFixture(Seq("first", "second", "third").map(createSourceOp(_)))
 
     launchRegion(fixture.manager)
 
-    assert(mounts.map(_._1) == Seq(Set("dataset-1:abc123")))
-    assert(!mounts.head._2.contains(InitializeExecutor))
-    assert(fixture.rpcProbe.methodTrace.contains(InitializeExecutor))
-  }
-
-  it should "ask once for every repository the region's operators name" in {
-    // Two operators read repositories, one reads none: one request, for what both name.
-    val mounts = mutable.ArrayBuffer[(Set[String], Seq[String])]()
-    var probe: CoordinatorRpcProbe = null
-    val fixture = createMultiOpRegionFixture(
-      Seq(
-        boundSourceOp("reads-a", locators = Set("dataset-1:abc123")),
-        boundSourceOp("reads-b", locators = Set("dataset-1:abc123", "model-1:def456")),
-        createSourceOp("reads-nothing")
-      ),
-      ensureMounted = locators => mounts += ((locators, probe.methodTrace))
-    )
-    probe = fixture.rpcProbe
-
-    launchRegion(fixture.manager)
-
-    assert(mounts.map(_._1) == Seq(Set("dataset-1:abc123", "model-1:def456")))
-    assert(!mounts.head._2.contains(InitializeExecutor))
     assert(fixture.rpcProbe.initializedWorkers.toSet == fixture.workerIds.toSet)
   }
 
   it should "initialize executors with the code the plan holds" in {
     val fixture = createSingleRegionFixture(
       endWorkerResponse = _ => None,
-      physicalOp = boundSourceOp(),
-      ensureMounted = _ => ()
+      physicalOp = createSourceOp("test-op").copy(opExecInitInfo = OpExecWithClassName("bound"))
     )
 
     launchRegion(fixture.manager)
@@ -304,29 +260,6 @@ class RegionExecutionManagerSpec
 
     val Seq(request) = fixture.rpcProbe.initializations
     assert(request.inputFolder.isEmpty)
-  }
-
-  it should "fail the region without initializing any executor when a mount is refused" in {
-    val fixture = createSingleRegionFixture(
-      endWorkerResponse = _ => None,
-      physicalOp = boundSourceOp(),
-      ensureMounted = _ => throw new RuntimeException("the mount request was refused: HTTP 403")
-    )
-
-    val failure = intercept[RuntimeException](launchRegion(fixture.manager))
-
-    assert(failure.getMessage.contains("HTTP 403"))
-    assert(!fixture.rpcProbe.methodTrace.contains(InitializeExecutor))
-  }
-
-  it should "not mount anything for a region whose operators name nothing" in {
-    val mounts = mutable.ArrayBuffer[Set[String]]()
-    val fixture =
-      createSingleRegionFixture(endWorkerResponse = _ => None, ensureMounted = mounts += _)
-
-    launchRegion(fixture.manager)
-
-    assert(mounts.isEmpty)
   }
 
   it should "retry EndWorker failures and delay gracefulStop until a retry succeeds" in {
@@ -735,7 +668,6 @@ class RegionExecutionManagerSpec
       killRetryTimer: Timer = new JavaTimer(true),
       terminationTimeoutMs: Long = RegionExecutionManager.DefaultTerminationTimeoutMs,
       physicalOp: PhysicalOp = createSourceOp("test-op"),
-      ensureMounted: Set[String] => Unit = _ => (),
       beforeCleanup: () => Unit = () => (),
       coordinatorConfig: CoordinatorConfig = CoordinatorConfig(None, None, None, None)
   ): SingleRegionFixture = {
@@ -767,8 +699,7 @@ class RegionExecutionManagerSpec
       maxTerminationAttempts,
       killRetryBaseBackoffMs,
       killRetryTimer,
-      terminationTimeoutMs = terminationTimeoutMs,
-      ensureMounted = ensureMounted
+      terminationTimeoutMs = terminationTimeoutMs
     )
 
     SingleRegionFixture(
@@ -792,10 +723,7 @@ class RegionExecutionManagerSpec
     * A region of `ops` side by side, one worker each, whose workers already exist; every RPC to
     * them completes at once.
     */
-  private def createMultiOpRegionFixture(
-      ops: Seq[PhysicalOp],
-      ensureMounted: Set[String] => Unit
-  ): MultiWorkerFixture = {
+  private def createMultiOpRegionFixture(ops: Seq[PhysicalOp]): MultiWorkerFixture = {
     val workerIds = ops.map(createWorkerId)
     def regionOf(regionId: Long): Region =
       Region(
@@ -834,8 +762,7 @@ class RegionExecutionManagerSpec
       rpcProbe.asyncRPCClient,
       CoordinatorConfig(None, None, None, None),
       coordinator.actorService,
-      coordinator.actorRefService,
-      ensureMounted = ensureMounted
+      coordinator.actorRefService
     )
 
     MultiWorkerFixture(manager, rpcProbe, workerIds)

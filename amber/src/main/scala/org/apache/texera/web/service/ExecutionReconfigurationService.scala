@@ -20,7 +20,6 @@
 package org.apache.texera.web.service
 
 import com.typesafe.scalalogging.LazyLogging
-import org.apache.texera.amber.core.storage.RepositoryMountManager
 import org.apache.texera.amber.core.virtualidentity.{ActorVirtualIdentity, PhysicalOpIdentity}
 import org.apache.texera.amber.core.workflow.{
   OperatorUpdate,
@@ -167,11 +166,8 @@ class ExecutionReconfigurationService(
     }
 
     val reconfigurationId = UUID.randomUUID().toString
-    val updateExecutorRequests = reconfigurations.map { op =>
-      // A changed UDF may now name a repository, and its code already refers to the mount.
-      op.repositoryMounts.foreach(mounts => ensureMounted(mounts.locators))
-      UpdateExecutorRequest(op.id, op.opExecInitInfo)
-    }
+    val updateExecutorRequests =
+      reconfigurations.map(op => UpdateExecutorRequest(op.id, op.opExecInitInfo))
     dispatch(
       WorkflowReconfigureRequest(
         reconfiguration = updateExecutorRequests,
@@ -184,10 +180,6 @@ class ExecutionReconfigurationService(
       ExecutionReconfigurationStore(currentReconfigId = Some(reconfigurationId))
     )
   }
-
-  // Seam for unit testing without a computing unit to mount into.
-  protected def ensureMounted(locators: Set[String]): Unit =
-    RepositoryMountManager.ensureAllMounted(locators)
 
   // Seam for unit testing the dispatch path without spinning up an AmberClient.
   protected def dispatch(request: WorkflowReconfigureRequest): Unit = {
