@@ -123,8 +123,9 @@ lazy val Util = (project in file("common/util")).settings(commonModuleSettings)
 lazy val DAO = (project in file("common/dao")).settings(commonModuleSettings)
 lazy val Config = (project in file("common/config")).settings(commonModuleSettings)
 // The file space: the one folder tree that holds datasets, models and environments, reached
-// through java.nio.file alone (design/file-space.md). It knows no storage product and takes no
-// library, so every service that mounts the space can depend on it.
+// through java.nio.file alone (design/file-space.md). It knows no storage product, and takes two
+// libraries, which read the archive of a build (common/file-space/build.sbt), so every service
+// that mounts the space can depend on it.
 lazy val FileSpace = (project in file("common/file-space")).settings(commonModuleSettings)
 // OpenTelemetry bootstrap (OtelInit, log appender, sanitizer) shared by every
 // service entry point; pins the OTel dependency versions in one place. Depends

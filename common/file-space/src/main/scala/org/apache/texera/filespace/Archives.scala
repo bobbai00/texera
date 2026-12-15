@@ -68,7 +68,7 @@ object Archives {
     *  - A symbolic link is kept as it is: a build's links name other builds by their whole path.
     *
     * An archive that is refused, or cannot be read, leaves nothing: `folder` is removed.
-    * `archive` is closed.
+    * `archive` is read to its last byte, and closed.
     *
     * @throws ArchiveException if the archive is refused or cannot be read
     * @throws java.nio.file.FileAlreadyExistsException if `folder` is there, which is left as it is
@@ -135,8 +135,9 @@ object Archives {
     }
 
     def unpack(archive: InputStream): Unpacked = {
+      val unpacked = new ZstdInputStream(archive)
       // Names are read as UTF-8, as the tar of a builder writes them, whatever this JVM's own is.
-      val tar = new TarArchiveInputStream(new ZstdInputStream(archive), UTF_8.name)
+      val tar = new TarArchiveInputStream(unpacked, UTF_8.name)
       var entries = 0
       Iterator
         .continually(reading(tar.getNextEntry))
@@ -146,6 +147,10 @@ object Archives {
           place(tar, entry)
         }
       if (entries == 0) refuse("The archive holds nothing.")
+      // To its last byte: whoever gave the archive may check all of it against a digest, and tar
+      // ends an archive with blocks of zeros, which the reader of its entries may leave unread.
+      // What follows the archive's end is not unpacked, as tar does not unpack it.
+      while (reading(unpacked.read(buffer)) >= 0) {}
 
       // Last, as a folder that cannot be written takes nothing more; and from the deepest, as a
       // folder its owner may not enter hides what is in it.

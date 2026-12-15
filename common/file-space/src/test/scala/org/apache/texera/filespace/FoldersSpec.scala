@@ -121,4 +121,51 @@ class FoldersSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
 
     Folders.names(parent) shouldBe empty
   }
+
+  // A folder as an unpacked build is: files and folders nobody may write, and links.
+  private def unpacked(): Path = {
+    val top = Files.createDirectories(parent.resolve("top/deep")).getParent
+    mode(file(top.resolve("deep/file"), "kept"), "r--r--r--")
+    Files.createSymbolicLink(top.resolve("to-nothing"), parent.resolve("nowhere"))
+    Files.createSymbolicLink(top.resolve("to-folder"), top.resolve("deep"))
+    mode(top.resolve("deep"), "r-xr-xr-x")
+    mode(top, "r-xr-xr-x")
+    top
+  }
+
+  "Settling a folder" should "leave it as it is" in {
+    val top = unpacked()
+
+    Folders.settle(top)
+
+    Folders.names(top).sorted shouldBe Seq("deep", "to-folder", "to-nothing")
+    new String(Files.readAllBytes(top.resolve("deep/file")), UTF_8) shouldBe "kept"
+    PosixFilePermissions.toString(Files.getPosixFilePermissions(top)) shouldBe "r-xr-xr-x"
+  }
+
+  it should "sync each file where the filesystem cannot be asked to write all it holds" in {
+    val top = unpacked()
+
+    // No such program on this machine: each file and folder is synced, and no link is followed.
+    Folders.settle(top, Seq(parent.resolve("no-sync").toString))
+
+    new String(Files.readAllBytes(top.resolve("deep/file")), UTF_8) shouldBe "kept"
+  }
+
+  it should "fail when the filesystem says it could not write what it holds" in {
+    val top = unpacked()
+    val failing = file(parent.resolve("failing-sync"), "#!/bin/sh\necho disk on fire >&2\nexit 5\n")
+    mode(failing, "rwx------")
+
+    val failure = intercept[java.io.IOException](Folders.settle(top, Seq(failing.toString)))
+
+    failure.getMessage should include("disk on fire")
+    failure.getMessage should include(top.toString)
+  }
+
+  it should "fail for a folder that is not there" in {
+    an[java.io.IOException] should be thrownBy Folders.settle(parent.resolve("nowhere"))
+    an[java.io.IOException] should be thrownBy
+      Folders.settle(parent.resolve("nowhere"), Seq(parent.resolve("no-sync").toString))
+  }
 }

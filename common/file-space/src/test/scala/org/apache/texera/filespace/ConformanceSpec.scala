@@ -539,6 +539,79 @@ class ConformanceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       "a new name did not show in the mount in 300 milliseconds"
   }
 
+  // ---- the short check a service makes when it starts ----
+
+  "The check at a service's start" should "make the checks that are quick, and leave out the rest" in {
+    val report = Conformance.check(folder, settings = Conformance.AtStart)
+
+    report.conforms shouldBe true
+    report.findings.map(_.check) shouldBe Check.all
+    for (check <- Check.all) withClue(check.says) {
+      val expected =
+        if (Conformance.AtStart.only.get.contains(check)) Passed
+        else Skipped("left out of this check")
+      report.of(check).result shouldBe expected
+    }
+    report.links shouldBe None
+  }
+
+  it should "hold what a service leans on each time it writes" in {
+    Conformance.AtStart.only.get shouldBe Set(
+      Check.Writable,
+      Check.HardLink,
+      Check.HardLinkOfReadOnly,
+      Check.HardLinkOutlives,
+      Check.HardLinkTime,
+      Check.SymbolicLink,
+      Check.Mode,
+      Check.RenameIntoPlace,
+      Check.Sync,
+      Check.Names,
+      Check.Removal
+    )
+  }
+
+  it should "leave nothing behind in the folder" in {
+    Conformance.check(folder, settings = Conformance.AtStart)
+
+    Folders.names(folder) shouldBe empty
+  }
+
+  it should "fail a filesystem where a hard link moves the file's time" in {
+    val touches = new Posix {
+      override def link(name: Path, file: Path): Unit = {
+        super.link(name, file)
+        setModified(file, Instant.parse("2026-12-14T00:00:00Z"))
+      }
+    }
+
+    failureOf(Check.HardLinkTime, touches, Conformance.AtStart) shouldBe
+      "the time moved from 2001-09-09T01:46:41Z to 2026-12-14T00:00:00Z"
+  }
+
+  it should "not fail for a check it leaves out" in {
+    val report = Conformance.check(folder, None, Conformance.AtStart, new LinksUpTo(177))
+
+    report.conforms shouldBe true
+    report.of(Check.HardLinkCount).result shouldBe Skipped("left out of this check")
+  }
+
+  it should "always make the first check and the last, which make and remove its folder" in {
+    val problem = intercept[IllegalArgumentException] {
+      Settings(only = Some(Set(Check.HardLink)))
+    }
+
+    problem.getMessage should include("The first check and the last are part of every check.")
+  }
+
+  it should "skip the rest when nothing can be made in the folder" in {
+    val report = Conformance.check(folder.resolve("absent"), settings = Conformance.AtStart)
+
+    report.conforms shouldBe false
+    report.failed.map(_.check) shouldBe Seq(Check.Writable)
+    report.of(Check.HardLink).result shouldBe Skipped("nothing could be made in the folder")
+  }
+
   // ---- filesystems that get one thing wrong ----
 
   /** A filesystem that gives one file `most` hard links and refuses the next, as EXT4 and EFS do. */

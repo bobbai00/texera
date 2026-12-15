@@ -391,6 +391,42 @@ class ArchivesSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
     Folders.names(parent) shouldBe empty
   }
 
+  it should "read the archive to its last byte, so that whoever gave it can check all of it" in {
+    // tar ends an archive with blocks of zeros, which nothing in it names: they are read too.
+    val packed = archive(Folder("build"), File("build/file", "x")).readAllBytes()
+    var taken = 0L
+    val counted = new ByteArrayInputStream(packed) {
+      override def read(into: Array[Byte], from: Int, length: Int): Int = {
+        val count = super.read(into, from, length)
+        if (count > 0) taken += count
+        count
+      }
+    }
+
+    Archives.unpack(counted, build)
+
+    taken shouldBe packed.length
+  }
+
+  it should "unpack nothing of what follows the archive's end, as tar does not" in {
+    val whole = tar(Folder("build"), File("build/file", "x"))
+    val more = zstd(whole ++ tar(Folder("build"), File("build/more", "y")))
+
+    Archives.unpack(more, build) shouldBe Unpacked(1, 1)
+
+    Folders.names(build) shouldBe Seq("file")
+  }
+
+  it should "refuse compressed bytes with something after their end" in {
+    val packed = archive(Folder("build"), File("build/file", "x")).readAllBytes()
+    val more = new ByteArrayInputStream(packed ++ "more".getBytes(UTF_8))
+
+    intercept[ArchiveException](Archives.unpack(more, build)).getMessage should startWith(
+      "The archive cannot be read"
+    )
+    Folders.names(parent) shouldBe empty
+  }
+
   it should "refuse an archive that holds nothing" in {
     intercept[ArchiveException](Archives.unpack(zstd(tar()), build)).getMessage shouldBe
       "The archive holds nothing."

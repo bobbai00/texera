@@ -65,6 +65,7 @@ object Conformance {
     * @param rounds       how many times each wait on the read-only mount is measured
     * @param seenWithin   how late the read-only mount may show a change
     * @param answerWithin how long one check may take: a filesystem that hangs fails it
+    * @param only         the checks to make, the others being left out: None makes them all
     */
   final case class Settings(
       links: Int = LinksNeeded,
@@ -72,8 +73,45 @@ object Conformance {
       renames: Int = 200,
       rounds: Int = 3,
       seenWithin: FiniteDuration = 90.seconds,
-      answerWithin: FiniteDuration = 5.minutes
+      answerWithin: FiniteDuration = 5.minutes,
+      only: Option[Set[Check]] = None
+  ) {
+    // Every check works in a folder the first one makes and the last one removes.
+    require(
+      only.forall(checks => checks.contains(Check.Writable) && checks.contains(Check.Removal)),
+      "The first check and the last are part of every check."
+    )
+  }
+
+  /**
+    * The check a service that writes the file space makes each time it starts: what it leans
+    * on each time it writes, and what answers in a moment. It finds a folder the service may
+    * not write, a filesystem that is not the one that passed the whole check, and a JVM whose
+    * locale cannot name a file. The whole check is made once for a storage, when a deployment
+    * takes it (the `file-space` program).
+    */
+  val AtStart: Settings = Settings(
+    renames = 20,
+    answerWithin = 30.seconds,
+    only = Some(
+      Set(
+        Check.Writable,
+        Check.HardLink,
+        Check.HardLinkOfReadOnly,
+        Check.HardLinkOutlives,
+        Check.HardLinkTime,
+        Check.SymbolicLink,
+        Check.Mode,
+        Check.RenameIntoPlace,
+        Check.Sync,
+        Check.Names,
+        Check.Removal
+      )
+    )
   )
+
+  /** Why a check a caller left out was skipped. */
+  private val LeftOut = "left out of this check"
 
   /**
     * @param folder   the folder to check, which is there and takes writes
@@ -157,6 +195,7 @@ final class Conformance private (
   import Conformance.{
     ConformanceException,
     Executable,
+    LeftOut,
     LinksNeeded,
     PartBytes,
     Parts,
@@ -200,7 +239,10 @@ final class Conformance private (
         openFiles()
         readOnly match {
           case Some(mount) => readOnlyMount(mount)
-          case None        => ofReadOnlyMount.foreach(skip(_, "no read-only mount was given"))
+          case None =>
+            ofReadOnlyMount.foreach { check =>
+              skip(check, if (leftOut(check)) LeftOut else "no read-only mount was given")
+            }
         }
         check(Removal) {
           removeAll(work)
@@ -218,22 +260,29 @@ final class Conformance private (
     * and failed when it throws. The body runs on a thread of its own, so that a filesystem that
     * never answers fails the check and the next one is made.
     */
-  private def check(check: Check)(body: => Option[String]): Boolean = {
-    val task = threads.submit(new Callable[Option[String]] {
-      override def call(): Option[String] = body
-    })
-    val finding =
-      try Finding(check, Passed, task.get(settings.answerWithin.toMillis, TimeUnit.MILLISECONDS))
-      catch {
-        case _: TimeoutException =>
-          task.cancel(true)
-          Finding(check, Failed(s"no answer in ${settings.answerWithin}"))
-        case failed: ExecutionException if NonFatal(failed.getCause) =>
-          Finding(check, Failed(reasonOf(failed.getCause)))
-      }
-    findings(check) = finding
-    finding.result == Passed
-  }
+  private def check(check: Check)(body: => Option[String]): Boolean =
+    if (leftOut(check)) {
+      skip(check, LeftOut)
+      false
+    } else {
+      val task = threads.submit(new Callable[Option[String]] {
+        override def call(): Option[String] = body
+      })
+      val finding =
+        try Finding(check, Passed, task.get(settings.answerWithin.toMillis, TimeUnit.MILLISECONDS))
+        catch {
+          case _: TimeoutException =>
+            task.cancel(true)
+            Finding(check, Failed(s"no answer in ${settings.answerWithin}"))
+          case failed: ExecutionException if NonFatal(failed.getCause) =>
+            Finding(check, Failed(reasonOf(failed.getCause)))
+        }
+      findings(check) = finding
+      finding.result == Passed
+    }
+
+  /** Whether the caller asked for some checks, and not this one. */
+  private def leftOut(check: Check): Boolean = settings.only.exists(!_.contains(check))
 
   private def skip(check: Check, why: String): Unit = findings(check) = Finding(check, Skipped(why))
 
