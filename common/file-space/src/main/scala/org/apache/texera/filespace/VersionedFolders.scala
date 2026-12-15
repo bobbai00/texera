@@ -122,7 +122,7 @@ final class VersionedFolders(
     * and nothing else.
     */
   def manifestOf(id: Int, version: Int): Path =
-    folderOf(id, version).resolveSibling(s"$version.json")
+    VersionPlace(kind, id, version).manifestIn(space.root)
 
   /**
     * What a version holds, as its manifest says: None for a version that was not published.
@@ -130,8 +130,7 @@ final class VersionedFolders(
     * @throws IOException if what is there is not a manifest
     */
   def manifest(id: Int, version: Int): Option[VersionManifest] =
-    try Some(VersionManifest.parse(Files.readAllBytes(manifestOf(id, version))))
-    catch { case _: NoSuchFileException => None }
+    VersionPlace(kind, id, version).manifest(space.root)
 
   /**
     * A file of a version, by its path in it.

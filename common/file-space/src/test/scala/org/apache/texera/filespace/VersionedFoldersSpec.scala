@@ -629,6 +629,32 @@ class VersionedFoldersSpec extends AnyFlatSpec with Matchers with BeforeAndAfter
       withClue(wrong)(intercept[java.io.IOException](VersionManifest.parse(wrong.getBytes(UTF_8))))
   }
 
+  it should "be read by whoever has the space, by the version's place alone" in {
+    val place = VersionPlace("datasets", 7, 1)
+    place.manifestIn(root) shouldBe root.resolve("datasets/7/1.json")
+    place.manifestIn(root) shouldBe datasets.manifestOf(7, 1)
+    VersionPlace("models", 4, 12).manifestIn(root) shouldBe root.resolve("models/4/12.json")
+
+    // Not published: no manifest, whether or not the resource has a folder.
+    place.manifest(root) shouldBe None
+    stage(7, "raw/visits.csv", "a,b")
+    place.manifest(root) shouldBe None
+
+    val manifest = datasets.publish(7, None, 1)
+    place.manifest(root) shouldBe Some(manifest)
+    place.manifest(root).get.files.map(_.path) shouldBe Seq("raw/visits.csv")
+    // The next version is not there, and neither is another resource's.
+    VersionPlace("datasets", 7, 2).manifest(root) shouldBe None
+    VersionPlace("datasets", 8, 1).manifest(root) shouldBe None
+    VersionPlace("models", 7, 1).manifest(root) shouldBe None
+
+    // What is there and is no manifest is refused, not taken for a version with no files.
+    val other = VersionPlace("datasets", 9, 1)
+    Files.createDirectories(other.in(root))
+    Files.write(other.manifestIn(root), "{".getBytes(UTF_8))
+    intercept[java.io.IOException](other.manifest(root))
+  }
+
   "A file of a version" should "be refused at a path out of the version" in {
     stage(7, "notes.txt", "first")
     publish(7, None, 1)

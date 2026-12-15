@@ -19,7 +19,7 @@
 
 package org.apache.texera.filespace
 
-import java.nio.file.Path
+import java.nio.file.{Files, NoSuchFileException, Path}
 import scala.util.Try
 
 /**
@@ -50,6 +50,22 @@ final case class VersionPlace(kind: String, id: Int, version: Int) {
     * @throws IllegalArgumentException if `path` is not a path in the version
     */
   def file(root: Path, path: String): Path = VersionPlace.under(in(root), path)
+
+  /**
+    * The version's manifest under `root`, a file space's root: beside the version's folder, so
+    * that the folder holds the version's files and nothing else.
+    */
+  def manifestIn(root: Path): Path = in(root).resolveSibling(s"$version.json")
+
+  /**
+    * What the version holds, as its manifest under `root` says: None for a version that was not
+    * published. Whoever has the space mounted can ask, also a service that only reads it.
+    *
+    * @throws java.io.IOException if what is there is not a manifest
+    */
+  def manifest(root: Path): Option[VersionManifest] =
+    try Some(VersionManifest.parse(Files.readAllBytes(manifestIn(root))))
+    catch { case _: NoSuchFileException => None }
 
   /**
     * The place of the version's file at `path`, as a path in the space:
