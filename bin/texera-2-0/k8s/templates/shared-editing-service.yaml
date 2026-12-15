@@ -16,7 +16,10 @@
 # under the License.
 
 # The shared editing service: the rooms in which the React app's editor, and the agent, edit a workflow
-# together. It opens and saves a workflow as each person, through the Dashboard Service.
+# together. It opens and saves a workflow as each person, and executes one for someone who is not at its
+# canvas: the work behind the Executions routes of the Texera API, which the Resource Catalog Service hands it
+# inside the cluster. It reaches the Dashboard Service for those, and the result service for what an execution
+# kept, through the gateway, as that person.
 {{- if .Values.sharedEditingService.enabled }}
 apiVersion: apps/v1
 kind: Deployment
@@ -47,7 +50,7 @@ spec:
             - containerPort: 1235
           env:
             - name: TEXERA_GATEWAY
-              value: http://{{ .Values.webserver.name }}-svc:{{ .Values.webserver.service.port }}
+              value: http://gateway-svc
           readinessProbe:
             tcpSocket:
               port: 1235

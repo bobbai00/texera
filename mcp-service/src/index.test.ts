@@ -197,6 +197,9 @@ describe("a tool call", () => {
       path: "brainglobe_utils/brainmapper/analysis.py",
       name: "nlp",
       requirements: ["nltk==3.9.1"],
+      computingUnit: 9,
+      eid: 4,
+      operatorId: "Limit-operator-1",
     };
 
     for (const tool of TOOLS) {

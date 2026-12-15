@@ -41,6 +41,7 @@ first time.
 | `resource-catalog-service/src/gen/java/` | openapi-generator (`jaxrs-spec.yaml`, `templates/jaxrs-spec/`) | JAX-RS interfaces (`org.apache.texera.catalog.api`) and Jackson models (`org.apache.texera.catalog.model`) for the service to implement |
 | the same, `api/Permissions.java` and `api/Kinds.java` | `scripts/generate-tables.ts` | what each operation asks of the caller, and the kinds |
 | `frontend-react/src/components/resource/gen/` | `@hey-api/openapi-ts` | types, fetch SDK and TanStack Query options, and `kinds.gen.ts` |
+| `frontend-react/shared-editing-service/gen/` | `@hey-api/openapi-ts` | types alone, for the operations the shared editing service does the work of |
 | `agent-service/src/api/v1/gen/` | `@hey-api/openapi-ts` | types and fetch SDK |
 | `mcp-service/src/gen/` | `@hey-api/openapi-ts` | types and fetch SDK, and `tools.gen.ts`, the MCP tools |
 
@@ -108,3 +109,18 @@ clients, an `x-texera-permission`, and a `@tag`: each tag is one Java interface.
 same path, `/`, and each method carries its whole path, so that a kind's own paths and the generic ones are one
 resource to the server. An operation that reads or creates a resource spreads `...ConversationContext`, the optional
 `Texera-Conversation` header.
+
+## An Operation Another Service Does The Work Of
+
+The Resource Catalog Service answers every operation of the contract: it is where a request about a resource comes
+in and where the caller is checked. Some of the work is another service's to do. Executing a workflow as it stands
+is the shared editing service's, which holds each workflow as it is being edited (`catalog/kinds/execution.tsp`).
+For such an operation:
+
+1. The catalog's handler is like any other: it implements the generated interface, and the permission filter has
+   checked the caller by `x-texera-permission` before it runs.
+2. The handler hands the request to the service that does the work, inside the deployment, and answers what that
+   service answers: a refusal with its status and its words (`org.apache.texera.catalog.backend`). It passes the
+   caller's token along for as long as a service behind it still checks one.
+3. That service has no route at the gateway for the operation. It answers in the contract's shapes, which it takes
+   from the types generated for it.

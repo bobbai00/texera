@@ -44,6 +44,7 @@ const GENERATED = {
   openapi: "api/gen",
   server: "resource-catalog-service/src/gen",
   reactClient: "frontend-react/src/components/resource/gen",
+  sharedEditingTypes: "frontend-react/shared-editing-service/gen",
   agentClient: "agent-service/src/api/v1/gen",
   mcpClient: "mcp-service/src/gen",
 } as const;
@@ -117,12 +118,17 @@ async function generateServer(stage: string): Promise<void> {
   for (const file of await filesUnder(sources)) await sign(join(sources, file), `// ${note("openapi-generator")}`);
 }
 
-/** 3. One client, three times: the types and the fetch SDK, and for the React app its TanStack Query options too. */
+/**
+ * 3. One client, three times: the types and the fetch SDK, and for the React app its TanStack Query options too. The
+ * shared editing service does the work of a part of the API and calls none of it, so it gets the types alone.
+ */
 async function generateClients(stage: string): Promise<void> {
+  const sdk = ["@hey-api/typescript", "@hey-api/sdk", "@hey-api/client-fetch"] as const;
   const clients = [
-    { folder: GENERATED.reactClient, plugins: ["@tanstack/react-query"] as const },
-    { folder: GENERATED.agentClient, plugins: [] as const },
-    { folder: GENERATED.mcpClient, plugins: [] as const },
+    { folder: GENERATED.reactClient, plugins: [...sdk, "@tanstack/react-query"] as const },
+    { folder: GENERATED.sharedEditingTypes, plugins: ["@hey-api/typescript"] as const },
+    { folder: GENERATED.agentClient, plugins: sdk },
+    { folder: GENERATED.mcpClient, plugins: sdk },
   ];
   for (const client of clients) {
     await createClient({
@@ -133,7 +139,7 @@ async function generateClients(stage: string): Promise<void> {
         // The output is the same wherever it is generated: no tsconfig of this machine decides how it imports.
         tsConfigPath: null,
       },
-      plugins: ["@hey-api/typescript", "@hey-api/sdk", "@hey-api/client-fetch", ...client.plugins],
+      plugins: [...client.plugins],
       logs: { file: false, level: "silent" },
     });
   }

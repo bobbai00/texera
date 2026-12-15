@@ -18,7 +18,9 @@
 # The Resource Catalog Service: the unified resource API (/api/v1) for every kind of resource: lists and
 # search, a resource's shared fields, its versions and its access list, the access check, and conversations
 # with their messages. It keeps them in the database, as the config service keeps its settings, and checks
-# the caller's token with the key every service is given (AUTH_JWT_SECRET, among texeraEnvVars).
+# the caller's token with the key every service is given (AUTH_JWT_SECRET, among texeraEnvVars). A workflow's
+# executions come in here too, for someone who is not at its canvas: the caller is checked here, and the work is
+# handed to the shared editing service inside the cluster.
 {{- if .Values.resourceCatalogService.enabled }}
 apiVersion: apps/v1
 kind: Deployment
@@ -55,6 +57,12 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-postgresql
                   key: postgres-password
+          {{- if .Values.sharedEditingService.enabled }}
+            # Where a workflow's executions are handed for their work: the shared editing service, which holds
+            # the workflow as it is being edited.
+            - name: SHARED_EDITING_ENDPOINT
+              value: http://shared-editing-service-svc:1235
+          {{- end }}
           {{- range .Values.texeraEnvVars }}
             - name: {{ .name }}
               value: "{{ .value }}"

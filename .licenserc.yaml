@@ -67,6 +67,7 @@ header:
     - 'frontend-react/src/components/resource/gen/**'
     - 'agent-service/src/api/v1/gen/**'
     - 'mcp-service/src/gen/**'
+    - 'frontend-react/shared-editing-service/gen/**'
     # Apple trademark artwork, required by Apple for the Sign in with Apple button. An ASF header
     # here would assert Apache-2.0 over Apple's mark, which is why it is ignored rather than
     # headed - see LICENSE file for attribution.
