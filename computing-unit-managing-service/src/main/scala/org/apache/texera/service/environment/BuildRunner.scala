@@ -25,12 +25,18 @@ import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import scala.jdk.CollectionConverters._
 import scala.util.Try
 
-/** A build this one stacks on: its key, a link to read its archive, and the archive's digest. */
-final case class BaseBuild(buildKey: String, url: String, sha256: String)
+/**
+  * A build this one stacks on: its key, its place under the builder's root, a link to read its
+  * archive, and the archive's digest.
+  */
+final case class BaseBuild(buildKey: String, place: String, url: String, sha256: String)
 
 /**
   * One attempt at one build, as the environment builder reads it (environment-builder/build.py).
   *
+  * @param place        where the build is under `root`, and under the file space's folder of
+  *                     environments, which a computing unit has at `root`: a build holds its
+  *                     own path, so it is made at it
   * @param bases        the builds under this one, nearest first, down to Default's
   * @param constraints  every package the nearest of them runs with: what this one must keep
   * @param python       the Python a build of Default installs; None for every other build
@@ -40,6 +46,7 @@ final case class BuildTask(
     bid: Int,
     attempt: Int,
     buildKey: String,
+    place: String,
     root: String,
     arch: String,
     python: Option[String],
@@ -59,6 +66,7 @@ final case class BuildTask(
   def spec: ObjectNode = {
     val node = BuildTask.Json.createObjectNode()
     node.put("buildKey", buildKey)
+    node.put("place", place)
     node.put("root", root)
     node.put("arch", arch)
     node.putObject("upload").put("url", uploadUrl)
@@ -71,6 +79,7 @@ final case class BuildTask(
       under
         .addObject()
         .put("buildKey", base.buildKey)
+        .put("place", base.place)
         .put("url", base.url)
         .put("sha256", base.sha256)
     }

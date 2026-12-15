@@ -73,10 +73,4 @@ object EnvironmentsConfig {
 
   /** Where a build's archive is kept in [[bucket]]. */
   def archiveKey(buildKey: String): String = s"builds/${buildKey.trim}.tar.zst"
-
-  /**
-    * Where the manager keeps, beside a build's archive, what came of the build: its digest once
-    * it is made, or why it failed.
-    */
-  def manifestKey(buildKey: String): String = s"builds/${buildKey.trim}.json"
 }

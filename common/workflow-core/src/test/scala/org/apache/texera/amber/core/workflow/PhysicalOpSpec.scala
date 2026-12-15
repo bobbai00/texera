@@ -179,7 +179,7 @@ class PhysicalOpSpec extends AnyFlatSpec {
   private val requested =
     PythonEnvironmentRef.Requested(picked = Some(12), required = Some("hugging-face"))
   private val bound = PythonEnvironmentRef.Bound(
-    BoundEnvironment("nlp", 12, 3, Seq(EnvironmentBuild("e" * 64, None, None))),
+    BoundEnvironment("nlp", 12, 3, Seq(EnvironmentBuild("e" * 64, "12/3/cpu-x86_64-eeeeeeeeeeee"))),
     requested
   )
 

@@ -197,27 +197,26 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   // The digest of a made build's archive.
-  private val madeDigest = "0123456789abcdef" * 4
+  // Where the builds of the environments below are, under the folder of environments.
+  private val nlpPlace = "12/3/cpu-x86_64-eeeeeeeeeeee"
+  private val defaultPlace = "1/1/cpu-x86_64-dddddddddddd"
 
   // A version of an environment the plan's user calls by a name of more than ASCII, based on one
-  // that comes with Texera: its own build, being made when the plan was compiled, and Default's,
-  // made. The operator asked for the user's environment, and needs the built-in one.
+  // that comes with Texera: its own build, and Default's under it, each at its place. The
+  // operator asked for the user's environment, and needs the built-in one.
   private val fullEnvironment = PythonEnvironmentRef.Bound(
     BoundEnvironment(
       "nlp ünï",
       rid = 12,
       version = 3,
-      Seq(
-        EnvironmentBuild("e" * 64, None, None),
-        EnvironmentBuild("d" * 64, Some(madeDigest), Some(61234567L))
-      )
+      Seq(EnvironmentBuild("e" * 64, nlpPlace), EnvironmentBuild("d" * 64, defaultPlace))
     ),
     PythonEnvironmentRef.Requested(picked = Some(12), required = Some("hugging-face"))
   )
 
   // Default's newest version, which an operator that asks for nothing runs in.
   private val defaultEnvironment = PythonEnvironmentRef.Bound(
-    BoundEnvironment("Default", 1, 1, Seq(EnvironmentBuild("d" * 64, Some(madeDigest), Some(1L))))
+    BoundEnvironment("Default", 1, 1, Seq(EnvironmentBuild("d" * 64, defaultPlace)))
   )
 
   private val udf = withPorts(
@@ -583,8 +582,8 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
           12,
           3,
           Seq(
-            StoredEnvironmentBuild("e" * 64),
-            StoredEnvironmentBuild("d" * 64, Some(madeDigest), Some(61234567L))
+            StoredEnvironmentBuild("e" * 64, nlpPlace),
+            StoredEnvironmentBuild("d" * 64, defaultPlace)
           ),
           Some(StoredEnvironmentRequest(Some(12), Some("hugging-face")))
         )
@@ -1051,7 +1050,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     Seq[(String, Product, Set[String])](
       ("Bound", fullEnvironment, Set("environment", "requested")),
       ("BoundEnvironment", fullEnvironment.environment, Set("name", "rid", "version", "builds")),
-      ("EnvironmentBuild", fullEnvironment.environment.top, Set("key", "sha256", "bytes")),
+      ("EnvironmentBuild", fullEnvironment.environment.top, Set("key", "place")),
       ("Requested", fullEnvironment.requested, Set("picked", "required")),
       ("ExecutionPlan", fullExecutionPlan, Set("context", "plan", "replay", "replayLog")),
       ("ReplaySource", fullReplay, Set("sourceExecutionId", "logLocation", "interaction")),
@@ -1214,12 +1213,12 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     replayLog = Some(new URI("file:///var/texera/logs/7/42/"))
   )
 
-  // In Default's version 1, whose one build was being made: the fewest fields an environment has.
+  // In Default's version 1, with its one build: the fewest fields an environment has.
   private val goldenSource = withPorts(
     operator("source", executor = OpExecWithCode("yield {'id': 1}", "python"))
       .withPythonEnvironment(
         PythonEnvironmentRef.Bound(
-          BoundEnvironment("Default", 1, 1, Seq(EnvironmentBuild("d" * 64, None, None)))
+          BoundEnvironment("Default", 1, 1, Seq(EnvironmentBuild("d" * 64, defaultPlace)))
         )
       ),
     outputs = Seq(OutputPort(PortIdentity(0)) -> goldenIds)
@@ -1233,14 +1232,14 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   private val goldenPlans: Seq[(String, ExecutionPlan)] = Seq(
-    "physical-plan-v4.json" -> goldenExecutionPlan,
-    "physical-plan-v4-materialized.json" ->
+    "physical-plan-v5.json" -> goldenExecutionPlan,
+    "physical-plan-v5-materialized.json" ->
       ExecutionPlan(goldenMaterializedContext, planOf(Seq(goldenSource), Nil))
   )
 
   // The first plan as the compile that made it hands it on, before its files are linked: its
   // scan's file where it is kept, and none of what the service that creates the execution adds.
-  private val goldenUnlinkedFile = "physical-plan-v4-unlinked.json"
+  private val goldenUnlinkedFile = "physical-plan-v5-unlinked.json"
   private val goldenUnlinkedPlan = ExecutionPlan(
     contextOf(goldenContext.workflowSettings, goldenContext.warehouse),
     PhysicalPlan(
@@ -1254,7 +1253,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   )
 
   // The UDF's code changed while the run is paused; it reads the same datasets and models.
-  private val goldenUpdateFile = "operator-update-v4.json"
+  private val goldenUpdateFile = "operator-update-v5.json"
   private val goldenChangedUdf =
     goldenUdf.copy(opExecInitInfo = OpExecWithCode("yield tuple_  # changed", "python"))
   private val goldenUpdate = OperatorUpdate(
@@ -2082,24 +2081,30 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     assert(none.plan.getOperator(udf.id).repositoryMounts.isEmpty)
   }
 
-  it should "refuse an environment version a unit could not fetch or run" in {
+  it should "refuse an environment version a unit could not run" in {
     def environment(f: StoredPythonEnvironment => StoredPythonEnvironment): StoredPhysicalPlan =
       withStoredOp(udf.id)(op => op.withPythonEnvironment(f(op.getPythonEnvironment)))
     val cannotRun = "Operator udf-main cannot run in the environment it names: "
-    // A key names a directory on the unit, and a digest what its archive must be.
     Seq("../" + "e" * 61, "E" * 64, "e" * 63, "").foreach { key =>
       withClue(s"[$key]: ") {
-        assertUnreadable(environment(_.withBuilds(Seq(StoredEnvironmentBuild(key)))))(
+        assertUnreadable(environment(_.withBuilds(Seq(StoredEnvironmentBuild(key, nlpPlace)))))(
           cannotRun + s"The key of a build is 64 lowercase hex digits, not '$key'."
         )
       }
     }
+    // A place is a path under a folder the unit has mounted: a plan names none that leads out
+    // of it, and none that is another build's.
+    Seq("", "../../etc", "/12/3/cpu-x86_64-eeeeeeeeeeee", "12/3/cpu-x86_64-eeeeeeeeeeee/venv")
+      .foreach { place =>
+        withClue(s"[$place]: ") {
+          assertUnreadable(
+            environment(_.withBuilds(Seq(StoredEnvironmentBuild("e" * 64, place))))
+          )(cannotRun + s"Build ${"e" * 64} is at no place a build has: '$place'.")
+        }
+      }
     assertUnreadable(
-      environment(_.withBuilds(Seq(StoredEnvironmentBuild("e" * 64, Some("e" * 63), Some(1L)))))
-    )(cannotRun, "SHA-256 of build")
-    assertUnreadable(
-      environment(_.withBuilds(Seq(StoredEnvironmentBuild("e" * 64, Some(madeDigest), None))))
-    )(cannotRun, "or neither")
+      environment(_.withBuilds(Seq(StoredEnvironmentBuild("e" * 64, defaultPlace))))
+    )(cannotRun + s"Build ${"e" * 64} is not the build at '$defaultPlace'.")
     assertUnreadable(environment(_.withBuilds(Nil)))(cannotRun, "is bound to no build")
     assertUnreadable(environment(_.withName(" ")))(cannotRun + "A bound environment needs a name.")
     assertUnreadable(environment(_.withRid(0)))(cannotRun, "has no id 0")
@@ -2287,7 +2292,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
   it should "write each field but one at its default" in {
     val written = compact(parse(validJson))
     Seq(
-      "\"formatVersion\":4",
+      "\"formatVersion\":5",
       // port 0 of an operator is the default of a port's id, and is left out
       "{\"fromOpId\":{\"logicalOpId\":{\"id\":\"scan\"},\"layerName\":\"main\"}," +
         "\"toOpId\":{\"logicalOpId\":{\"id\":\"udf\"},\"layerName\":\"main\"}}",
@@ -2301,8 +2306,9 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       "\"suggestedWorkerNum\":3",
       "\"repositoryMounts\":[\"dataset-1:d4t4\",\"model-1:m0d3l\"]",
       "\"pythonEnvironment\":{\"name\":\"nlp ünï\",\"rid\":12,\"version\":3,\"builds\":[{\"key\":\"" +
-        "e" * 64 + "\"},{\"key\":\"" + "d" * 64 + "\",\"sha256\":\"" + madeDigest +
-        "\",\"bytes\":\"61234567\"}],\"requested\":{\"picked\":12,\"required\":\"hugging-face\"}}",
+        "e" * 64 + "\",\"place\":\"" + nlpPlace + "\"},{\"key\":\"" + "d" * 64 +
+        "\",\"place\":\"" + defaultPlace + "\"}],\"requested\":{\"picked\":12,\"required\":" +
+        "\"hugging-face\"}}",
       "\"replay\":{\"sourceExecutionId\":\"40\",\"logLocation\":\"file:///var/texera/logs/7/40/\"," +
         "\"interaction\":\"interaction-3\"}",
       "\"replayLogLocation\":\"hdfs://namenode:8020/texera/logs/7/42/\"",
@@ -2320,7 +2326,7 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
       save(contextOf(), planOf(Seq(operator("op")), Nil))
     )
     assert(
-      compact(parse(noneOfThem)) == "{\"formatVersion\":4,\"workflowId\":{\"id\":\"7\"}," +
+      compact(parse(noneOfThem)) == "{\"formatVersion\":5,\"workflowId\":{\"id\":\"7\"}," +
         "\"executionId\":{\"id\":\"42\"},\"settings\":{\"dataTransferBatchSize\":400," +
         "\"executionMode\":\"PIPELINED\"},\"operators\":[{\"id\":{\"logicalOpId\":{\"id\":\"op\"}," +
         "\"layerName\":\"main\"},\"opExecInitInfo\":{\"opExecWithClassName\":{\"className\":" +
@@ -2358,9 +2364,10 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     assertRefused(PhysicalPlanCodec.fromJson(editedJson(validJson) {
       case ("isLoopStart", flag) => Some("isLoopStarts" -> flag)
     }))("isLoopStarts")
+    // A build's digest, which the format before this one had, where its place is.
     assertRefused(PhysicalPlanCodec.fromJson(editedJson(validJson) {
-      case ("sha256", digest) => Some("sha512" -> digest)
-    }))("sha512")
+      case ("place", place) => Some("sha256" -> place)
+    }))("sha256")
     assertRefused(PhysicalPlanCodec.fromJson(editedJson(validJson) {
       case ("toPortId", port) => Some("toPort" -> port)
     }))("toPort")
@@ -2397,35 +2404,37 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
 
   it should "refuse JSON in another format version before looking at its fields" in {
     val laterVersion = editedJson(validJson) {
-      case ("formatVersion", _)  => Some("formatVersion" -> JInt(5))
-      case ("isLoopStart", flag) => Some("aFieldOfVersion5" -> flag)
+      case ("formatVersion", _)  => Some("formatVersion" -> JInt(6))
+      case ("isLoopStart", flag) => Some("aFieldOfVersion6" -> flag)
     }
     assert(
       refusal(PhysicalPlanCodec.fromJson(laterVersion)) ==
-        "The plan is in format version 5, but this reader reads version 4."
+        "The plan is in format version 6, but this reader reads version 5."
     )
     // The versions before: one with no saved results, one whose environments were package lists
-    // a unit installed, and one whose operators could not run on the nodes of a role.
+    // a unit installed, one whose operators could not run on the nodes of a role, and one whose
+    // builds a unit fetched, by their digests, where it now runs them at their places.
     Seq(
       JInt(0) -> "0",
       JInt(1) -> "1",
       JInt(2) -> "2",
       JInt(3) -> "3",
-      JString("4") -> "\"4\"",
-      JDouble(4.0) -> "4.0"
+      JInt(4) -> "4",
+      JString("5") -> "\"5\"",
+      JDouble(5.0) -> "5.0"
     ).foreach {
       case (version, written) =>
         val json = editedJson(validJson) {
           case ("formatVersion", _) => Some("formatVersion" -> version)
         }
         assertRefused(PhysicalPlanCodec.fromJson(json))(
-          s"The plan is in format version $written, but this reader reads version 4."
+          s"The plan is in format version $written, but this reader reads version 5."
         )
     }
     val noVersion = editedJson(validJson) { case ("formatVersion", _) => None }
     assert(
       refusal(PhysicalPlanCodec.fromJson(noVersion)) ==
-        "The plan names no format version; this reader reads version 4."
+        "The plan names no format version; this reader reads version 5."
     )
   }
 
@@ -2640,16 +2649,19 @@ class PhysicalPlanCodecSpec extends AnyFlatSpec {
     )("The operator update names no operator.")
     // another version, or none, before anything else
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JInt(5))
-      case ("opId", id)         => Some("aFieldOfVersion5" -> id)
-    })("The operator update is in format version 5, but this reader reads version 4.")
+      case ("formatVersion", _) => Some("formatVersion" -> JInt(6))
+      case ("opId", id)         => Some("aFieldOfVersion6" -> id)
+    })("The operator update is in format version 6, but this reader reads version 5.")
     refused(editedJson(json) {
-      case ("formatVersion", _) => Some("formatVersion" -> JString("4"))
+      case ("formatVersion", _) => Some("formatVersion" -> JInt(4))
+    })("The operator update is in format version 4, but this reader reads version 5.")
+    refused(editedJson(json) {
+      case ("formatVersion", _) => Some("formatVersion" -> JString("5"))
     })(
-      "The operator update is in format version \"4\", but this reader reads version 4."
+      "The operator update is in format version \"5\", but this reader reads version 5."
     )
     refused(editedJson(json) { case ("formatVersion", _) => None })(
-      "The operator update names no format version; this reader reads version 4."
+      "The operator update names no format version; this reader reads version 5."
     )
     // not one JSON object
     refused(json.take(json.length / 2))("The operator update is not JSON")

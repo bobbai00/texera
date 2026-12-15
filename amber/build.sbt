@@ -348,10 +348,3 @@ libraryDependencies += "org.scala-lang.modules" %% "scala-collection-contrib" % 
 // https://mvnrepository.com/artifact/io.github.kostaskougios/cloning
 libraryDependencies += "io.github.kostaskougios" % "cloning" % "1.13.0-jdk8"
 
-
-
-// Reads the archives of environments' builds, which the environment builder packs with zstd:
-// a computing unit unpacks each with tar, from the stream this decompresses. The version the
-// rest of the classpath resolves already.
-// https://mvnrepository.com/artifact/com.github.luben/zstd-jni
-libraryDependencies += "com.github.luben" % "zstd-jni" % "1.5.6-6"

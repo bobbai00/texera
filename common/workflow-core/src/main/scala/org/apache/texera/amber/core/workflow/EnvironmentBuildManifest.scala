@@ -26,11 +26,11 @@ import scala.jdk.CollectionConverters._
 import scala.util.Try
 
 /**
-  * What came of a build, as the computing-unit manager writes it beside the build's archive, in
-  * the bucket of builds, once the build is made or has failed. A computing unit whose plan names a
-  * build that was still being made when the plan was compiled waits for it, and checks the
-  * archive against the digest it holds. The units' user only reads that bucket, and the builder,
-  * which runs the code of what it installs, writes only its own archive.
+  * What came of a build, as the computing-unit manager writes it into the file space, beside the
+  * build's folder ([[EnvironmentBuildManifest.fileOf]]), once the build is unpacked there or has
+  * failed. It is written last and once, so a computing unit runs a build whose manifest says it
+  * is made, and waits for one that has none: a unit reads no database, and mounts the folder of
+  * environments read-only.
   */
 sealed trait EnvironmentBuildManifest extends Product with Serializable
 
@@ -47,6 +47,12 @@ object EnvironmentBuildManifest {
   final case class Failed(error: String) extends EnvironmentBuildManifest
 
   private val Hex64 = "[0-9a-f]{64}".r
+
+  /**
+    * The file that holds what came of the build at `place`, under the folder of environments:
+    * beside the build's folder, which holds what its archive held and nothing more.
+    */
+  def fileOf(place: String): String = s"$place.json"
 
   def toJson(manifest: EnvironmentBuildManifest): String = {
     val node = objectMapper.createObjectNode()

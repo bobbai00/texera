@@ -44,6 +44,7 @@ import org.apache.texera.amber.core.virtualidentity.{
 import org.apache.texera.amber.core.workflow.{
   BoundEnvironment,
   EnvironmentBuild,
+  EnvironmentBuildManifest,
   PortIdentity,
   WorkflowContext
 }
@@ -55,10 +56,9 @@ import org.apache.texera.amber.engine.architecture.coordinator.{
 }
 import org.apache.texera.amber.engine.architecture.common.WorkflowActor.{NetworkAck, NetworkMessage}
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
-  BuildStore,
-  EnvironmentCache,
   FakeEnvironments,
   LocalPython,
+  MountedEnvironments,
   PythonEnvironments
 }
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
@@ -107,8 +107,9 @@ import scala.util.Using
   * assertions need. Reflection into `private` members is an established pattern in this module's
   * specs.
   *
-  * The worker's unit keeps the builds of environment versions under a directory of this suite's,
-  * where the suite puts each build itself: the unit fetches none, and no Python runs.
+  * The worker's unit has the builds of environment versions in a directory of this suite's, as a
+  * unit has the folder of environments it mounts: the suite puts each build there itself, as the
+  * computing-unit manager does, and no Python runs.
   *
   * The failure-reporting tests at the end are the exception: they need a real child process, so
   * they run `startProxyServer` and `startPythonProcess` with a stand-in interpreter, a two-line
@@ -122,32 +123,20 @@ class PythonWorkflowWorkerSpec
     with Matchers
     with BeforeAndAfterAll {
 
-  /** Where the unit of the workers below keeps the builds of environment versions. */
+  /** Where the unit of the workers below has the builds of environment versions. */
   private val environmentsRoot: Path = Files.createTempDirectory("python-workflow-worker-spec")
 
-  /** The unit's builds, which the suite puts under the root: it fetches none. */
-  private val unitEnvironments: PythonEnvironments = new EnvironmentCache(
-    environmentsRoot,
-    new BuildStore {
-      override def manifest(key: String): Option[Nothing] = None
-      override def archive(key: String): InputStream =
-        throw new NoSuchElementException(s"This suite's bucket holds no build $key.")
-    },
-    _.run(),
-    1.minute
-  )
+  /** The unit's builds, which the suite puts under the root: a build is not waited for long. */
+  private val unitEnvironments: PythonEnvironments =
+    new MountedEnvironments(environmentsRoot, _.run(), 200.millis, pollInterval = 20.millis)
 
-  /**
-    * A version whose build is on the unit, and one whose build is not, which the manager made but
-    * the unit's bucket does not hold, so no node of the unit can fetch it.
-    */
+  /** A version whose build is on the unit, and one whose build is never made. */
   private val installed = standInEnvironment("installed")
-  private val absent = standInEnvironment("absent", made = true)
+  private val absent = standInEnvironment("absent")
 
   /** Why a worker of an operator in `absent` does not start. */
-  private def absentCannotBeFetched: String =
-    "absent, version 1 could not be fetched to this computing unit: " +
-      s"This suite's bucket holds no build ${absent.top.key}."
+  private def absentIsNotBuilt: String =
+    "absent, version 1 was not built within 200 milliseconds."
 
   override def beforeAll(): Unit = {
     putInterpreter(installed, "exit 0")
@@ -428,34 +417,34 @@ class PythonWorkflowWorkerSpec
       probe.expectTerminated(s.worker, 15.seconds)
     } catch { case _: Throwable => () }
 
-  /** Version 1 of environment `name`, on one build, whose key is `name`'s digest. */
-  /**
-    * Version 1 of environment `name`, of one build.
-    *
-    * @param made whether the plan says what the build's archive is, as a plan compiled once the
-    *             manager made it does: a node then fetches it at once, without waiting for it
-    */
-  private def standInEnvironment(name: String, made: Boolean = false): BoundEnvironment = {
+  /** Version 1 of environment `name`, of one build, whose key is `name`'s digest. */
+  private def standInEnvironment(name: String): BoundEnvironment = {
     val key = HexFormat
       .of()
       .formatHex(MessageDigest.getInstance("SHA-256").digest(name.getBytes(StandardCharsets.UTF_8)))
-    val (sha256, bytes) = if (made) (Some("0" * 64), Some(1L)) else (None, None)
-    BoundEnvironment(name, 1, 1, Seq(EnvironmentBuild(key, sha256, bytes)))
+    BoundEnvironment(name, 1, 1, Seq(EnvironmentBuild(key, s"1/1/cpu-x86_64-${key.take(12)}")))
   }
 
   /**
-    * Puts the build of `environment` on the unit, as a fetch would, with an interpreter that is an
-    * executable shell script running `body`, where the builder puts it: in the build's virtual
-    * environment.
+    * Puts the build of `environment` on the unit, as the manager puts it into the folder a unit
+    * mounts: at its place, with what came of it beside it. Its interpreter is an executable
+    * shell script running `body`, where the builder puts it: in the build's virtual environment.
     *
     * @return the interpreter
     */
   private def putInterpreter(environment: BoundEnvironment, body: String): Path = {
+    val place = environment.top.place
     val python =
-      environmentsRoot.resolve(environment.top.key).resolve("venv").resolve("bin").resolve("python")
+      environmentsRoot.resolve(place).resolve("venv").resolve("bin").resolve("python")
     Files.createDirectories(python.getParent)
     Files.write(python, s"#!/bin/sh\n$body\n".getBytes(StandardCharsets.UTF_8))
     python.toFile.setExecutable(true)
+    Files.write(
+      environmentsRoot.resolve(EnvironmentBuildManifest.fileOf(place)),
+      EnvironmentBuildManifest
+        .toJson(EnvironmentBuildManifest.Made("0" * 64, 1L, "3.12.11", Nil))
+        .getBytes(StandardCharsets.UTF_8)
+    )
     python
   }
 
@@ -533,14 +522,14 @@ class PythonWorkflowWorkerSpec
     }
   }
 
-  it should "run the Python of the top build of its operator's version, as the unit fetched it" in {
+  it should "run the Python of the top build of its operator's version, as the unit has it" in {
     val worker = newWorker(config(Some(installed)))
 
     val interpreter = chosenPythonBin(worker.underlyingActor)
 
     interpreter shouldBe
       environmentsRoot
-        .resolve(installed.top.key)
+        .resolve(installed.top.place)
         .resolve("venv")
         .resolve("bin")
         .resolve("python")
@@ -563,13 +552,13 @@ class PythonWorkflowWorkerSpec
     Await.result(chosen, 10.seconds) shouldBe "/opt/stand-in/bin/python"
   }
 
-  it should "fail, rather than run another Python, when the build of its operator's version cannot be fetched to its node" in {
+  it should "fail, rather than run another Python, when the build of its operator's version is not on its node" in {
     val worker = newWorker(config(Some(absent)))
 
     val failure = failureOf(chosenPythonBin(worker.underlyingActor))
 
     failure shouldBe an[IllegalStateException]
-    failure.getMessage shouldBe absentCannotBeFetched
+    failure.getMessage shouldBe absentIsNotBuilt
   }
 
   it should "fail when its operator is bound to no version, on a unit that runs builds" in {
@@ -586,7 +575,7 @@ class PythonWorkflowWorkerSpec
 
     val failure = failureOf(readPrivate[Unit](actor, "startPythonProcess"))
 
-    failure.getMessage shouldBe absentCannotBeFetched
+    failure.getMessage shouldBe absentIsNotBuilt
     readPrivate[Process](actor, "pythonServerProcess") shouldBe null
   }
 

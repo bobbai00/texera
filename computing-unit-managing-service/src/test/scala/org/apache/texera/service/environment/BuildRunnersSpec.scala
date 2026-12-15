@@ -32,12 +32,14 @@ class BuildRunnersSpec extends AnyFlatSpec with Matchers {
     bid = 7,
     attempt = 2,
     buildKey = "a" * 64,
+    place = "12/3/cpu-x86_64-aaaaaaaaaaaa",
     root = "/var/lib/texera/environments",
     arch = "x86_64",
     python = None,
     requirements = Seq("nltk==3.9.1", "regex"),
     constraints = Seq("numpy==2.1.0"),
-    bases = Seq(BaseBuild("b" * 64, "https://store/read/b", "c" * 64)),
+    bases =
+      Seq(BaseBuild("b" * 64, "1/1/cpu-x86_64-bbbbbbbbbbbb", "https://store/read/b", "c" * 64)),
     uploadUrl = "https://store/write/a",
     torchBackend = "cpu",
     indexUrl = Some("https://mirror/simple"),
@@ -51,6 +53,10 @@ class BuildRunnersSpec extends AnyFlatSpec with Matchers {
   it should "give the builder every field of its spec, and no Python for a build on a base" in {
     val spec = task.spec
     spec.get("buildKey").asText shouldBe "a" * 64
+    // Where it makes the build, and where it finds the build under it: each holds its own path.
+    spec.get("place").asText shouldBe "12/3/cpu-x86_64-aaaaaaaaaaaa"
+    spec.get("root").asText shouldBe "/var/lib/texera/environments"
+    spec.get("bases").get(0).get("place").asText shouldBe "1/1/cpu-x86_64-bbbbbbbbbbbb"
     spec.get("requirements").elements().asScala.map(_.asText).toSeq shouldBe
       Seq("nltk==3.9.1", "regex")
     spec.get("constraints").elements().asScala.map(_.asText).toSeq shouldBe Seq("numpy==2.1.0")

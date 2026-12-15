@@ -19,34 +19,35 @@
 
 package org.apache.texera.amber.core.workflow
 
+import org.apache.texera.common.python.BuildPlace
+
 /**
-  * A build of an environment version, as a plan made to run names it. A computing unit unpacks
-  * the build's archive, from the bucket of builds, into a directory named by the build's key
-  * under the root every machine shares, the path the build was made at.
+  * A build of an environment version, as a plan made to run names it. A computing unit runs it
+  * where it is: in the file space's folder of environments, which every machine of the unit
+  * has mounted read-only at the path builds are made for.
   *
-  * @param key    what names the build, its directory and its archive: 64 lowercase hex digits
-  * @param sha256 the archive's SHA-256, once the build is made; None for a build that was being
-  *               made when the plan was compiled, which the unit waits for
-  * @param bytes  the archive's size, once the build is made
+  * @param key   what names the build and its archive: 64 lowercase hex digits
+  * @param place where the build is under the folder of environments, which ends with the start
+  *              of its key ([[BuildPlace]]): `1/3/gpu-x86_64-47459ad3b1d7`
   * @throws IllegalArgumentException if a part is not in that form
   */
-final case class EnvironmentBuild(key: String, sha256: Option[String], bytes: Option[Long]) {
+final case class EnvironmentBuild(key: String, place: String) {
   EnvironmentBuild
-    .problemOf(key, sha256, bytes)
+    .problemOf(key, place)
     .foreach(problem => throw new IllegalArgumentException(problem))
 }
 
 object EnvironmentBuild {
   private val Hex64 = "[0-9a-f]{64}".r
 
-  private def problemOf(key: String, sha256: Option[String], bytes: Option[Long]): Option[String] =
+  private def problemOf(key: String, place: String): Option[String] =
     if (key == null || !Hex64.matches(key))
       Some(s"The key of a build is 64 lowercase hex digits, not '$key'.")
-    else if (sha256.exists(digest => digest == null || !Hex64.matches(digest)))
-      Some(s"The SHA-256 of build $key is 64 lowercase hex digits, not '${sha256.orNull}'.")
-    else if (sha256.isDefined != bytes.isDefined)
-      Some(s"Build $key has an archive's SHA-256 and its size together, or neither.")
-    else if (bytes.exists(_ < 0)) Some(s"The archive of build $key has no negative size.")
+    // A place is three plain names: a plan cannot send a unit to run what is anywhere else.
+    else if (!BuildPlace.isOne(place))
+      Some(s"Build $key is at no place a build has: '$place'.")
+    else if (!place.endsWith(s"-${key.take(BuildPlace.KeyDigits)}"))
+      Some(s"Build $key is not the build at '$place'.")
     else None
 }
 
@@ -90,8 +91,10 @@ object BoundEnvironment {
     else if (version <= 0) Some(s"The environment '$name' has no version $version.")
     else if (builds == null || builds.isEmpty)
       Some(s"Version $version of '$name' is bound to no build.")
-    else if (builds.map(_.key).distinct.size != builds.size)
-      Some(s"Version $version of '$name' is bound to a build twice.")
+    else if (
+      builds.map(_.key).distinct.size != builds.size ||
+      builds.map(_.place).distinct.size != builds.size
+    ) Some(s"Version $version of '$name' is bound to a build twice.")
     else None
 }
 

@@ -567,9 +567,11 @@ CREATE INDEX idx_environment_version_base ON environment_version (base_evid) WHE
 -- A version built for one Python runtime, one kind of hardware and one processor: the packages
 -- it adds to the build it stacks on, installed and packed as one archive in object storage
 -- (the bucket texera-environments, at builds/<build_key>.tar.zst). The Computing Unit Managing
--- Service builds it in a sandboxed builder; a computing unit unpacks it once on each machine
--- that runs an operator in it, at /var/lib/texera/environments/<build_key>, and runs it there
--- read-only. The builder builds at that same path, so an archive unpacks unchanged anywhere.
+-- Service builds it in a sandboxed builder, and unpacks the archive into the file space, at
+-- environments/<envid>/<vno>/<hardware>-<arch>-<the first 12 of build_key>. Every machine of a
+-- computing unit mounts that folder of environments read-only at /var/lib/texera/environments,
+-- and runs the build there. The builder builds at that same path, so a build runs unchanged
+-- wherever the folder is mounted.
 --   runtime_digest  a hash of pyamber's own packages (amber/requirements.txt), which every
 --                   build installs or stacks on: a release that changes them builds again
 --   hardware        CPU; GPU for a version marked gpu, and for the versions under it
@@ -579,11 +581,12 @@ CREATE INDEX idx_environment_version_base ON environment_version (base_evid) WHE
 --   status          PENDING until the builder takes it, BUILDING, then READY or FAILED
 --   error           why it failed, in uv's words or the builder's
 --   attempt         how many times it was started, so a retry gets a builder of its own
---   build_key       a hash of what the build is made from, which names its directory and its
---                   archive: known before it is built, so it can be built where it will run
+--   build_key       a hash of what the build is made from, which names its archive and ends
+--                   the name of its folder: known before it is built, so it can be built
+--                   where it will run
 --   python_full     the Python it runs, exactly ('3.12.11')
 --   packages        the lock: every package it runs with, its base's included ('nltk==3.9.1')
---   archive_sha256  the archive's checksum, which a unit checks before it unpacks it
+--   archive_sha256  the archive's checksum, which the manager checks as it unpacks it
 --   archive_bytes   the archive's size
 CREATE TABLE IF NOT EXISTS environment_build
 (
@@ -606,7 +609,7 @@ CREATE TABLE IF NOT EXISTS environment_build
     finished_at    TIMESTAMP,
     UNIQUE (evid, runtime_digest, hardware, arch),
     CHECK (arch IN ('x86_64', 'aarch64')),
-    -- A READY build is one a unit can fetch and check.
+    -- A READY build is one the file space holds, unpacked from the archive this names.
     CHECK (status <> 'READY' OR (archive_sha256 IS NOT NULL AND archive_bytes IS NOT NULL AND python_full IS NOT NULL AND packages IS NOT NULL)),
     FOREIGN KEY (evid) REFERENCES environment_version(evid) ON DELETE CASCADE,
     -- A build others stack on stays, as the version it is of does.

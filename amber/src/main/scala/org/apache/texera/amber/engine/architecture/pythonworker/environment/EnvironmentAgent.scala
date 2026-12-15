@@ -22,12 +22,7 @@ package org.apache.texera.amber.engine.architecture.pythonworker.environment
 import org.apache.pekko.actor.{Actor, Props}
 import org.apache.texera.amber.core.workflow.BoundEnvironment
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.EnvironmentAgent._
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.{
-  Fetched,
-  NotReady,
-  Present
-}
-
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.NotReady
 import org.apache.texera.common.config.EnvironmentsConfig
 
 import java.net.InetAddress
@@ -40,14 +35,11 @@ object EnvironmentAgent {
   /** Its name under /user on every node of a computing unit's cluster. */
   val Name = "environment-agent"
 
-  /** Asks the node to make `environment` ready: its builds here, for its workers to run. */
+  /** Asks the node whether `environment` is ready on it: its builds made, where it has them. */
   final case class Prepare(environment: BoundEnvironment)
 
-  /**
-    * `environment` is ready on the node named `node` (its host's name: a worker's pod): its
-    * builds were fetched, `fetchedBytes` of them in `seconds`, or were there already (0).
-    */
-  final case class Prepared(node: String, fetchedBytes: Long, seconds: Double)
+  /** `environment` is ready on the node named `node` (its host's name: a worker's pod). */
+  final case class Prepared(node: String)
 
   /** `environment` cannot be ready on the node named `node`: why, in words that end a sentence. */
   final case class NotPrepared(node: String, reason: String)
@@ -56,10 +48,10 @@ object EnvironmentAgent {
   def props(environments: => PythonEnvironments): Props = Props(new EnvironmentAgent(environments))
 
   /**
-    * How long a node may take to make an environment ready: as long as a build may be waited for,
-    * and half an hour to fetch it.
+    * How long a node may take to say that an environment is ready: as long as a build may be
+    * waited for, and a moment for its answer.
     */
-  val PrepareLimit: FiniteDuration = EnvironmentsConfig.unitWaitMinutes.minutes + 30.minutes
+  val PrepareLimit: FiniteDuration = EnvironmentsConfig.unitWaitMinutes.minutes + 1.minute
 
   /** What a failed future of [[PythonEnvironments.prepare]] says of why. */
   def reasonOf(failure: Throwable): String =
@@ -71,11 +63,11 @@ object EnvironmentAgent {
 }
 
 /**
-  * Makes environments ready on its node of a computing unit's cluster when the master asks, as
-  * the master makes them ready on its own before a run's engine starts: the master then knows,
-  * before any worker starts, that every node that runs the workers of an operator has the builds
-  * of its environment, or why one cannot. A fetch is the node's, shared by every ask that needs
-  * the build ([[EnvironmentCache]]).
+  * Sees that environments are ready on its node of a computing unit's cluster when the master
+  * asks, as the master sees to it on its own before a run's engine starts: the master then
+  * knows, before any worker starts, that every node that runs the workers of an operator has the
+  * builds of its environment, or why one has not. Each node has the folder of environments
+  * mounted for itself ([[MountedEnvironments]]), so each answers for itself.
   */
 class EnvironmentAgent(environments: => PythonEnvironments) extends Actor {
   private lazy val here: PythonEnvironments = environments
@@ -87,13 +79,9 @@ class EnvironmentAgent(environments: => PythonEnvironments) extends Actor {
     case Prepare(environment) =>
       val asker = sender()
       try {
-        here.prepare(environment, _ => ()).whenComplete { (ready, failure) =>
+        here.prepare(environment, () => ()).whenComplete { (_, failure) =>
           asker ! (failure match {
-            case null =>
-              ready match {
-                case Present                => Prepared(node, 0, 0)
-                case Fetched(bytes, second) => Prepared(node, bytes, second)
-              }
+            case null   => Prepared(node)
             case failed => NotPrepared(node, reasonOf(failed))
           })
         }

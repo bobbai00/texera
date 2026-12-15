@@ -27,10 +27,7 @@ import org.apache.texera.amber.engine.architecture.pythonworker.environment.Envi
   Prepare,
   Prepared
 }
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.{
-  Fetched,
-  NotReady
-}
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.NotReady
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.Eventually
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -51,18 +48,18 @@ class EnvironmentAgentSpec
   override def afterAll(): Unit = TestKit.shutdownActorSystem(system)
 
   private val nlp =
-    BoundEnvironment("nlp", 12, 3, Seq(EnvironmentBuild("a" * 64, None, None)))
+    BoundEnvironment("nlp", 12, 3, Seq(EnvironmentBuild("a" * 64, "12/3/cpu-x86_64-aaaaaaaaaaaa")))
   private val thisNode = InetAddress.getLocalHost.getHostName
 
-  "EnvironmentAgent" should "answer that an environment whose builds are here is ready, having fetched nothing" in {
+  "EnvironmentAgent" should "answer that an environment whose builds are made is ready on its node" in {
     val agent = system.actorOf(EnvironmentAgent.props(new FakeEnvironments()))
 
     agent ! Prepare(nlp)
 
-    expectMsg(10.seconds, Prepared(thisNode, 0, 0))
+    expectMsg(10.seconds, Prepared(thisNode))
   }
 
-  it should "answer once the builds it lacked are fetched, with how many bytes and how long" in {
+  it should "answer once a build that was being made is there, and not before" in {
     val environments = new FakeEnvironments()
     environments.hold(nlp)
     val agent = system.actorOf(EnvironmentAgent.props(environments))
@@ -70,9 +67,10 @@ class EnvironmentAgentSpec
     agent ! Prepare(nlp)
     expectNoMessage(200.millis)
     eventually(environments.preparing(nlp) should not be empty)
-    environments.preparing(nlp).get.done(Fetched(2500000L, 2.5))
+    environments.preparing(nlp).get.waits()
+    environments.preparing(nlp).get.done()
 
-    expectMsg(10.seconds, Prepared(thisNode, 2500000L, 2.5))
+    expectMsg(10.seconds, Prepared(thisNode))
   }
 
   it should "answer why an environment cannot be made ready on its node" in {
@@ -82,11 +80,11 @@ class EnvironmentAgentSpec
 
     agent ! Prepare(nlp)
     eventually(environments.preparing(nlp) should not be empty)
-    environments.preparing(nlp).get.fails("nlp, version 3 could not be fetched: the disk is full.")
+    environments.preparing(nlp).get.fails("nlp, version 3 could not be built: no network.")
 
     expectMsg(
       10.seconds,
-      NotPrepared(thisNode, "nlp, version 3 could not be fetched: the disk is full.")
+      NotPrepared(thisNode, "nlp, version 3 could not be built: no network.")
     )
   }
 

@@ -49,9 +49,10 @@ import org.jooq.DSLContext
   *  - Else it runs Default's newest version.
   *
   * A build that is not there is asked for, with the builds under it: a release that changes
-  * pyamber's packages builds a version again the first time a run needs it. The run's computing
-  * unit waits for a build that is being made; a build that failed is the error of every operator
-  * bound to it.
+  * pyamber's packages builds a version again the first time a run needs it. Each build is bound
+  * with its place in the file space's folder of environments, where the run's computing unit
+  * runs it, and waits for one that is being made; a build that failed is the error of every
+  * operator bound to it.
   */
 final class CatalogEnvironmentResolver(uid: Integer, gpu: Boolean = false)
     extends PythonEnvironmentResolver {
@@ -90,20 +91,14 @@ final class CatalogEnvironmentResolver(uid: Integer, gpu: Boolean = false)
     )
     if (hardware == EnvironmentHardwareEnum.GPU) onGpuBuilds.add(top.getBuildKey)
     val builds = Environments.buildChain(ctx, top).map { build =>
-      build.getStatus match {
-        case EnvironmentBuildStatusEnum.READY =>
-          EnvironmentBuild(
-            build.getBuildKey,
-            Some(build.getArchiveSha256),
-            Some(build.getArchiveBytes.longValue)
-          )
-        case EnvironmentBuildStatusEnum.FAILED =>
-          throw PythonEnvironmentNotResolved.notBuilt(
-            title,
-            Option(build.getError).filter(_.nonEmpty).getOrElse("its build failed.")
-          )
-        case _ => EnvironmentBuild(build.getBuildKey, None, None)
+      if (build.getStatus == EnvironmentBuildStatusEnum.FAILED) {
+        throw PythonEnvironmentNotResolved.notBuilt(
+          title,
+          Option(build.getError).filter(_.nonEmpty).getOrElse("its build failed.")
+        )
       }
+      // A build has its place before it is made: the unit waits for it there.
+      EnvironmentBuild(build.getBuildKey, Environments.placeOf(ctx, build))
     }
     BoundEnvironment(name, envid.intValue, version.getVno.intValue, builds)
   }

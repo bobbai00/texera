@@ -1102,12 +1102,14 @@ class ExecutionResourceSpec
 
     val execution = created(post(request(plan = udfPlanIn(Some(nlp))), creator = creator))
 
-    // The creator's newest version, on its build and Default's under it: asked for, as none is
-    // made yet, so the unit that runs the plan waits for them.
+    // The creator's newest version, on its build and Default's under it, each at its place:
+    // asked for, as none is made yet, so the unit that runs the plan waits for them there.
     val PythonEnvironmentRef.Bound(environment, requested) = environmentOf(execution)
     requested shouldBe PythonEnvironmentRef.Requested(picked = Some(nlp))
     (environment.name, environment.rid, environment.version) shouldBe (("nlp", nlp, 1))
-    environment.builds.map(_.sha256) shouldBe Seq(None, None)
+    environment.builds should have size 2
+    environment.builds.head.place should startWith(s"$nlp/1/")
+    environment.builds.last.place should not startWith s"$nlp/"
     // Its workers run on any node of the unit: each makes the environments of its workers ready.
     planOf(execution).plan
       .getOperator(PhysicalOpIdentity(OperatorIdentity("udf"), "main"))

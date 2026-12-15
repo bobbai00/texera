@@ -20,7 +20,7 @@
 package org.apache.texera.amber.engine.architecture.pythonworker.environment
 
 import org.apache.texera.amber.core.workflow.BoundEnvironment
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments._
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.NotReady
 
 import java.util.concurrent.{
   CompletableFuture,
@@ -32,10 +32,10 @@ import java.util.concurrent.{
 import scala.jdk.CollectionConverters._
 
 /**
-  * A computing unit's environments for specs, made ready as a spec says: an environment the spec
+  * A computing unit's environments for specs, ready as a spec says: an environment the spec
   * holds waits until the spec ends its prepare; any other is ready at once, as one whose builds
-  * are here. Like a unit's, a prepare ends on a thread of its own, never the caller's. Each
-  * prepare is recorded, with the thread that asked for it. No build is fetched, and every worker
+  * are made. Like a unit's, a prepare ends on a thread of its own, never the caller's. Each
+  * prepare is recorded, with the thread that asked for it. No build is read, and every worker
   * runs `python`.
   */
 final class FakeEnvironments(
@@ -50,18 +50,18 @@ final class FakeEnvironments(
   /** A prepare of `environment`, asked for on `askedOn`, which the spec ends if it holds it. */
   final class Preparing private[FakeEnvironments] (
       val environment: BoundEnvironment,
-      onWait: Wait => Unit,
+      onBuilding: () => Unit,
       val askedOn: Thread
   ) {
-    val ready = new CompletableFuture[Ready]()
+    val ready = new CompletableFuture[Unit]()
 
-    /** Tells the run that it waits, as a unit's environments would. */
-    def waits(wait: Wait): Unit = onWait(wait)
+    /** Tells the run that it waits for a build to be made, as a unit's environments would. */
+    def waits(): Unit = onBuilding()
 
-    /** Ends it, `how`, on a thread of the unit's. */
-    def done(how: Ready = Present): Unit = threads.execute(() => ready.complete(how))
+    /** Ends it, ready, on a thread of the unit's. */
+    def done(): Unit = threads.execute(() => ready.complete(()))
 
-    /** Ends it, as the environment cannot be made ready, on a thread of the unit's. */
+    /** Ends it, as the environment cannot be ready, on a thread of the unit's. */
     def fails(reason: String): Unit =
       threads.execute(() => ready.completeExceptionally(new NotReady(reason)))
   }
@@ -81,9 +81,9 @@ final class FakeEnvironments(
 
   override def prepare(
       environment: BoundEnvironment,
-      onWait: Wait => Unit
-  ): CompletableFuture[Ready] = {
-    val preparing = new Preparing(environment, onWait, Thread.currentThread())
+      onBuilding: () => Unit
+  ): CompletableFuture[Unit] = {
+    val preparing = new Preparing(environment, onBuilding, Thread.currentThread())
     asked.add(preparing)
     if (!held.contains(environment)) preparing.done()
     preparing.ready

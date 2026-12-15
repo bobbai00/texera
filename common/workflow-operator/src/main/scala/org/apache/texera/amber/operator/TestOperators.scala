@@ -42,7 +42,7 @@ import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.json.JSONLScanSourceOpDesc
 import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
 import org.apache.texera.amber.operator.udf.python.source.PythonUDFSourceOpDescV2
-import org.apache.texera.common.python.BuiltinEnvironments
+import org.apache.texera.common.python.{BuildPlace, BuiltinEnvironments}
 
 import java.net.URI
 import java.nio.charset.StandardCharsets
@@ -91,14 +91,14 @@ object TestOperators {
     )
 
   /** The build of Default's version 1 that `fixtureEnvironment` binds every operator on. */
-  val fixtureDefaultBuild: EnvironmentBuild = fixtureBuild("default")
+  val fixtureDefaultBuild: EnvironmentBuild = fixtureBuild("default", 1)
 
   /**
     * Binds what a Python operator asks for as a user's resolver does, which needs a database:
     * to a version 1 of the environment its user picked, of the one that comes with Texera it
-    * needs, or of Default, each with a made build of its own on Default's. Tests hand it to the
-    * compiler; a unit that runs Python locally (environments.unit.python = "local") runs its one
-    * Python for each.
+    * needs, or of Default, each with a build of its own on Default's, at its place. Tests hand
+    * it to the compiler; a unit that runs Python locally (environments.unit.python = "local")
+    * runs its one Python for each.
     */
   def fixtureEnvironment(requested: PythonEnvironmentRef.Requested): BoundEnvironment =
     requested match {
@@ -107,27 +107,28 @@ object TestOperators {
           s"environment $rid",
           rid,
           1,
-          Seq(fixtureBuild(s"picked-$rid"), fixtureDefaultBuild)
+          Seq(fixtureBuild(s"picked-$rid", rid), fixtureDefaultBuild)
         )
       case PythonEnvironmentRef.Requested(None, Some(key)) if key != BuiltinEnvironments.Default =>
+        // Default's is 1, as the catalog makes Default first.
+        val rid = BuiltinEnvironments.all.indexWhere(_.key == key) + 2
         BoundEnvironment(
           BuiltinEnvironments.get(key).fold(key)(_.name),
-          // Default's is 1, as the catalog makes Default first.
-          BuiltinEnvironments.all.indexWhere(_.key == key) + 2,
+          rid,
           1,
-          Seq(fixtureBuild(key), fixtureDefaultBuild)
+          Seq(fixtureBuild(key, rid), fixtureDefaultBuild)
         )
       case _ => BoundEnvironment("Default", 1, 1, Seq(fixtureDefaultBuild))
     }
 
-  // A made build whose key and digest are those of `label`.
-  private def fixtureBuild(label: String): EnvironmentBuild = {
+  // The build of version 1 of environment `rid` whose key is the digest of `label`, at its place.
+  private def fixtureBuild(label: String, rid: Int): EnvironmentBuild = {
     val hex = HexFormat
       .of()
       .formatHex(
         MessageDigest.getInstance("SHA-256").digest(label.getBytes(StandardCharsets.UTF_8))
       )
-    EnvironmentBuild(hex, Some(hex), Some(label.length.toLong))
+    EnvironmentBuild(hex, BuildPlace.of(rid, 1, "cpu", "x86_64", hex))
   }
 
   val parentDir = Path

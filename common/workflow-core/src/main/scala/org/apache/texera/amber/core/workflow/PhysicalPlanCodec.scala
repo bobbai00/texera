@@ -78,7 +78,7 @@ import scala.util.control.NonFatal
 object PhysicalPlanCodec {
 
   /** The version of the format this codec writes, and the only one it reads. */
-  val FormatVersion: Int = 4
+  val FormatVersion: Int = 5
 
   /**
     * The most bytes of UTF-8 a plan's text may be, and an update's: 16 MiB. A plan holds a link
@@ -539,9 +539,8 @@ object PhysicalPlanCodec {
               name = environment.name,
               rid = environment.rid,
               version = environment.version,
-              builds = environment.builds.map(build =>
-                StoredEnvironmentBuild(build.key, build.sha256, build.bytes)
-              ),
+              builds =
+                environment.builds.map(build => StoredEnvironmentBuild(build.key, build.place)),
               requested = encodeRequest(requested)
             )
           )
@@ -752,8 +751,7 @@ object PhysicalPlanCodec {
     val requested =
       stored.requested.map(decodeRequest(operator)).getOrElse(PythonEnvironmentRef.Default)
     try {
-      val builds =
-        stored.builds.map(build => EnvironmentBuild(build.key, build.sha256, build.bytes))
+      val builds = stored.builds.map(build => EnvironmentBuild(build.key, build.place))
       PythonEnvironmentRef.Bound(
         BoundEnvironment(stored.name, stored.rid, stored.version, builds),
         requested

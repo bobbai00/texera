@@ -1,5 +1,5 @@
 {
-  "formatVersion": 4,
+  "formatVersion": 5,
   "workflowId": {
     "id": "7"
   },
@@ -59,7 +59,8 @@
         "version": 1,
         "builds": [
           {
-            "key": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            "key": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "place": "1/1/cpu-x86_64-dddddddddddd"
           }
         ]
       }

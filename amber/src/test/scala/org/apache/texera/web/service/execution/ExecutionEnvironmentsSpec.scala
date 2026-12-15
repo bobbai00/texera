@@ -158,8 +158,9 @@ class ExecutionEnvironmentsSpec
         .longValue()
     )
 
+  // At a place a build of that key may have: what is recorded is found by the key.
   private def build(key: String): EnvironmentBuild =
-    EnvironmentBuild(key, Some("1" * 64), Some(1024L))
+    EnvironmentBuild(key, s"1/1/cpu-x86_64-${key.take(12)}")
 
   /** A physical operator of operator `operator`, in layer `layer`, bound to `environment`. */
   private def op(

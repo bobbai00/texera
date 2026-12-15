@@ -31,25 +31,18 @@ import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
   EnvironmentAgent,
   PythonEnvironments
 }
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.{
-  Building,
-  Fetched,
-  Fetching,
-  NotReady,
-  Present
-}
+import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.NotReady
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.ConsoleMessageType.PRINT
 import org.apache.texera.amber.engine.common.AmberRuntime
 import org.apache.texera.web.service.ExecutionEnvironmentService.{
   EnvironmentNotReady,
   UnitNodes,
   environmentsOf,
-  sizeOf,
   unwrapped
 }
 
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 import java.util.concurrent.{
   CompletableFuture,
   CompletionException,
@@ -124,7 +117,7 @@ object ExecutionEnvironmentService {
         )
     }
 
-  /** Asks the environment agent of `node` to make `environment` ready there. */
+  /** Asks the environment agent of `node` whether `environment` is ready there. */
   def askNode(node: Address, environment: BoundEnvironment): CompletableFuture[Any] = {
     val agent = AmberRuntime.actorSystem.actorSelection(
       RootActorPath(node) / "user" / EnvironmentAgent.Name
@@ -139,37 +132,26 @@ object ExecutionEnvironmentService {
       case wrapped: CompletionException if wrapped.getCause != null => unwrapped(wrapped.getCause)
       case other                                                    => other
     }
-
-  /** A size, as a console says it: "340 MB". */
-  private[service] def sizeOf(bytes: Long): String =
-    Seq("GB" -> 1e9, "MB" -> 1e6, "kB" -> 1e3)
-      .collectFirst {
-        case (unit, scale) if bytes >= scale =>
-          String.format(Locale.ROOT, "%.1f %s", Double.box(bytes / scale), unit)
-      }
-      .getOrElse(s"$bytes bytes")
 }
 
 /**
-  * Makes the environment versions of a run's plan ready on this computing unit, before the run's
-  * engine starts, and tells the console of every operator that runs in one what becomes of it:
-  * that the run waits for a build of it to be made, that its builds are being fetched, that it
-  * still waits, every `reminderInterval`, and that it is ready. An environment that was here
-  * already is ready at once, and nothing is said of it.
+  * Sees that the environment versions of a run's plan are ready on this computing unit, before
+  * the run's engine starts, and tells the console of every operator that runs in one what
+  * becomes of it: that the run waits for a build of it to be made, that it still waits, every
+  * `reminderInterval`, and that it is ready. An environment whose builds are made is ready at
+  * once, and nothing is said of it: a unit has every build mounted, and fetches none.
   *
-  * On a unit with worker nodes, an environment is made ready on every node that may run workers
-  * of an operator in it ([[NodePlacement]]): here, and on each other node by its
-  * [[EnvironmentAgent]], which answers once it is ready there, or why it cannot be. The console
-  * says which node fetched builds, once they are there.
+  * On a unit with worker nodes, an environment has to be ready on every node that may run
+  * workers of an operator in it ([[NodePlacement]]): here, and on each other node, whose
+  * [[EnvironmentAgent]] answers once it is ready there, or why it is not.
   *
-  * A fetch is the node's, shared by every run that needs the build: a run only waits for it. A
-  * run that is no longer awaited is told nothing more, and its fetches go on.
+  * A run that is no longer awaited is told nothing more.
   *
   * @param awaited   whether the run still waits to start: false once it is killed, superseded or
   *                  failed
   * @param unitNodes the nodes of the unit now
-  * @param askNode   asks another node of the unit to make an environment ready, which answers
-  *                  [[EnvironmentAgent.Prepared]] or [[EnvironmentAgent.NotPrepared]]
+  * @param askNode   asks another node of the unit whether an environment is ready there, which
+  *                  answers [[EnvironmentAgent.Prepared]] or [[EnvironmentAgent.NotPrepared]]
   */
 class ExecutionEnvironmentService(
     plan: PhysicalPlan,
@@ -208,8 +190,8 @@ class ExecutionEnvironmentService(
 
         val (onThisNode, onOtherNodes) = nodesOf(environment, unit)
         val ready = CompletableFuture.allOf(
-          (Option.when(onThisNode)(prepareHere(environment, operators, tell)).toSeq ++
-            onOtherNodes.map(prepareOn(_, environment, operators, tell))): _*
+          (Option.when(onThisNode)(prepareHere(environment, operators, tell, () => waited)).toSeq ++
+            onOtherNodes.map(prepareOn(_, environment, operators))): _*
         )
         val reminder = ExecutionEnvironmentService.reminders.scheduleAtFixedRate(
           () =>
@@ -249,52 +231,48 @@ class ExecutionEnvironmentService(
         (places.contains(self), places.filterNot(_ == self))
     }
 
-  /** Makes `environment` ready on this node: done, or failed with an [[EnvironmentNotReady]]. */
+  /**
+    * Sees that `environment` is ready on this node: done, or failed with an
+    * [[EnvironmentNotReady]]. A run that had to wait for a build of it is told so, and then
+    * that it is ready, after how long.
+    */
   private def prepareHere(
       environment: BoundEnvironment,
       operators: Seq[OperatorIdentity],
-      tell: (String, String) => Unit
-  ): CompletableFuture[Unit] =
+      tell: (String, String) => Unit,
+      waited: () => Double
+  ): CompletableFuture[Unit] = {
+    val waitedForBuild = new AtomicBoolean(false)
     environments
       .prepare(
         environment,
-        {
-          case Building => tell(s"Waiting for ${environment.title} to be built", "")
-          case Fetching(bytes) =>
-            tell(
-              s"Fetching ${environment.title}${bytes.fold("")(size => s" (${sizeOf(size)})")}",
-              ""
-            )
+        () => {
+          waitedForBuild.set(true)
+          tell(s"Waiting for ${environment.title} to be built", "")
         }
       )
-      .handle[Unit] { (environmentReady, failure) =>
+      .handle[Unit] { (_, failure) =>
         Option(failure).map(unwrapped) match {
           case Some(notReady: NotReady) =>
             throw new EnvironmentNotReady(environment, operators, notReady)
           case Some(other) => throw other
           case None =>
-            environmentReady match {
-              case Present =>
-              case Fetched(bytes, seconds) =>
-                tell(
-                  s"${environment.title} is ready (${String.format(Locale.ROOT, "%.1f", Double.box(seconds))} s)",
-                  // None, when each build it lacked was being fetched for another run.
-                  if (bytes == 0) "Another run fetched its builds to this computing unit."
-                  else s"Its builds, ${sizeOf(bytes)}, were fetched to this computing unit."
-                )
+            if (waitedForBuild.get()) {
+              val seconds = String.format(Locale.ROOT, "%.1f", Double.box(waited()))
+              tell(s"${environment.title} is ready ($seconds s)", "")
             }
         }
       }
+  }
 
   /**
-    * Asks `node`, another node of the unit, to make `environment` ready: done, or failed with an
-    * [[EnvironmentNotReady]].
+    * Asks `node`, another node of the unit, whether `environment` is ready there: done, or
+    * failed with an [[EnvironmentNotReady]].
     */
   private def prepareOn(
       node: Address,
       environment: BoundEnvironment,
-      operators: Seq[OperatorIdentity],
-      tell: (String, String) => Unit
+      operators: Seq[OperatorIdentity]
   ): CompletableFuture[Unit] =
     askNode(node, environment).handle[Unit] { (answer, failure) =>
       def notReady(reason: String): Nothing =
@@ -307,14 +285,7 @@ class ExecutionEnvironmentService(
           )
         case None =>
           answer match {
-            case EnvironmentAgent.Prepared(name, bytes, seconds) =>
-              if (bytes > 0) {
-                tell(
-                  s"${environment.title} is ready on $name (${String
-                    .format(Locale.ROOT, "%.1f", Double.box(seconds))} s)",
-                  s"Its builds, ${sizeOf(bytes)}, were fetched to that node."
-                )
-              }
+            case EnvironmentAgent.Prepared(_)               => ()
             case EnvironmentAgent.NotPrepared(name, reason) => notReady(s"On $name: $reason")
             case other =>
               notReady(s"The node at ${node.host.getOrElse(node.toString)} answered $other.")

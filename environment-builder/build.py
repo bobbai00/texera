@@ -17,17 +17,22 @@
 
 """Makes one build of a version of a Python environment.
 
-A build holds what its version adds, installed at the path every machine unpacks it
-at: ``<root>/<build key>``. The build of a version of Default holds Python itself,
+A build holds what its version adds, installed at the path every machine runs it at:
+``<root>/<place>``, where its place is under its environment and its version
+(``<environment>/<version>/<hardware>-<processor>-<start of its key>``), as it is in
+the folder of environments every computing unit mounts at the root. A build holds its
+own path, so it is made at it. The build of a version of Default holds Python itself,
 installed by uv, and a virtual environment with the packages pyamber runs with. Any
 other build holds a virtual environment of Default's Python with the packages its
-version adds, and a ``.pth`` file that puts the site-packages of the builds under it
-after its own, so it runs with everything they hold without holding it again.
+version adds, and a ``.pth`` file that puts the site-packages of the builds under it,
+each at its own place, after its own, so it runs with everything they hold without
+holding it again.
 
 What a build installs is resolved against what the builds under it hold, pinned as
 constraints, so a package they have is never installed at another version above them.
-It is packed as ``<build key>/`` in a tar archive compressed with zstd, and uploaded
-to the presigned address it is given: the builder holds no credentials.
+It is packed as its own folder, the last part of its place, in a tar archive
+compressed with zstd, and uploaded to the presigned address it is given: the builder
+holds no credentials and mounts nothing.
 
 The build is described by a JSON spec (``TEXERA_BUILD_SPEC``, a file named on the
 command line, or standard input). The last line it prints is its outcome:
@@ -57,6 +62,11 @@ ERROR_MARKER = "TEXERA_BUILD_ERROR="
 ARCHES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
 
 _KEY = re.compile(r"[0-9a-f]{64}")
+# How much of a build's key its place ends with.
+_KEY_DIGITS = 12
+# A build's place under the root: three plain names, the first two the numbers of its
+# environment and its version, as the catalog counts them.
+_PLACE = re.compile(r"[1-9][0-9]{0,9}/[1-9][0-9]{0,9}/(?:cpu|gpu)-(x86_64|aarch64)-([0-9a-f]{12})")
 _PYTHON = re.compile(r"[0-9]{1,2}\.[0-9]{1,3}(?:\.[0-9]{1,3})?")
 # The name in a requirement: what comes before the first character that is not part of
 # a package's name (PEP 508).
@@ -72,9 +82,10 @@ class BuildError(Exception):
 
 @dataclass(frozen=True)
 class Base:
-    """A build this one stacks on: its key, where its archive is read, and its digest."""
+    """A build this one stacks on: its key, its place, where its archive is read, its digest."""
 
     key: str
+    place: str
     url: str
     sha256: str
 
@@ -84,6 +95,7 @@ class Spec:
     """What to build, and where to put it."""
 
     key: str
+    place: str
     root: Path
     arch: str
     upload_url: str
@@ -128,6 +140,7 @@ def parse_spec(text: str) -> Spec:
     arch = ARCHES.get(text_of("arch").lower())
     if arch is None:
         raise BuildError(f"The build is for no processor this builder knows: {raw['arch']}.")
+    place = place_of(key, raw.get("place"), arch)
     upload = raw.get("upload")
     if not isinstance(upload, dict) or not isinstance(upload.get("url"), str):
         raise BuildError("The build's spec has no address to upload it to.")
@@ -139,11 +152,15 @@ def parse_spec(text: str) -> Spec:
         base_key, url, digest = entry.get("buildKey"), entry.get("url"), entry.get("sha256")
         if not (isinstance(base_key, str) and _KEY.fullmatch(base_key)):
             raise BuildError("A base of the build has no key of 64 hexadecimal digits.")
+        base_place = place_of(base_key, entry.get("place"), arch)
         if not isinstance(url, str) or not url:
             raise BuildError(f"The base {base_key} has no address to read it from.")
         if not (isinstance(digest, str) and _KEY.fullmatch(digest)):
             raise BuildError(f"The base {base_key} has no SHA-256 digest.")
-        bases.append(Base(base_key, url, digest))
+        bases.append(Base(base_key, base_place, url, digest))
+    places = [place] + [b.place for b in bases]
+    if len(set(places)) != len(places):
+        raise BuildError("Two builds of this spec share a place.")
 
     python = text_of("python", required=False)
     if bases and python is not None:
@@ -156,6 +173,7 @@ def parse_spec(text: str) -> Spec:
 
     return Spec(
         key=key,
+        place=place,
         root=root,
         arch=arch,
         upload_url=upload["url"],
@@ -167,6 +185,22 @@ def parse_spec(text: str) -> Spec:
         index_url=text_of("indexUrl", required=False),
         python_mirror=text_of("pythonMirror", required=False),
     )
+
+
+def place_of(key: str, place: object, arch: str) -> str:
+    """`place`, when it is the place of the build `key` for `arch`: else a BuildError.
+
+    A place is a path under the root, so it is checked to be three plain names before
+    anything is made or removed there.
+    """
+    match = _PLACE.fullmatch(place) if isinstance(place, str) else None
+    if match is None:
+        raise BuildError(f"The build {key} is at no place a build has: {place!r}.")
+    if match.group(2) != key[:_KEY_DIGITS]:
+        raise BuildError(f"The build {key} is not the build at {place}.")
+    if match.group(1) != arch:
+        raise BuildError(f"The place {place} is for {match.group(1)}, and the build for {arch}.")
+    return place
 
 
 def normalized_name(requirement: str) -> str:
@@ -270,30 +304,44 @@ def download(url: str, to: Path) -> None:
         shutil.copyfileobj(response, f, _CHUNK)
 
 
+def pack(target: Path, archive: Path) -> None:
+    """Packs the build at `target` as its own folder: the last part of its place.
+
+    Its environment and its version are not in the archive: whoever unpacks it knows its
+    place, and puts the folder there.
+    """
+    run(
+        ["tar", "-C", str(target.parent), "-I", "zstd -T0 -9", "-cf", str(archive), target.name],
+        "Packing the build",
+    )
+
+
 def unpack(base: Base, root: Path, work: Path) -> None:
     """Puts the build `base` at its place under `root`, checked against its digest.
 
-    It is unpacked beside its place and moved there, so a build that is there is whole,
-    and two builds that stack on it at once share it.
+    It is unpacked beside the places and moved to its own, so a build that is there is
+    whole, and two builds that stack on it at once share it.
     """
-    if (root / base.key).is_dir():
+    target = root / base.place
+    if target.is_dir():
         return
     archive = work / f"{base.key}.tar.zst"
-    try:
-        download(base.url, archive)
-    except OSError as e:
-        raise BuildError(f"The build {base.key} under this one could not be read: {e}") from e
-    if sha256_of(archive) != base.sha256:
-        raise BuildError(f"The build {base.key} under this one is not what was built.")
     staging = Path(tempfile.mkdtemp(prefix=".unpacking-", dir=root))
     try:
-        run(["tar", "--zstd", "-xf", str(archive), "-C", str(staging)], "Unpacking a base")
-        if [p.name for p in staging.iterdir()] != [base.key]:
-            raise BuildError(f"The archive of the build {base.key} holds more than that build.")
         try:
-            (staging / base.key).rename(root / base.key)
+            download(base.url, archive)
+        except OSError as e:
+            raise BuildError(f"The build {base.key} under this one could not be read: {e}") from e
+        if sha256_of(archive) != base.sha256:
+            raise BuildError(f"The build {base.key} under this one is not what was built.")
+        run(["tar", "--zstd", "-xf", str(archive), "-C", str(staging)], "Unpacking a base")
+        if [p.name for p in staging.iterdir()] != [target.name]:
+            raise BuildError(f"The archive of the build {base.key} holds more than that build.")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            (staging / target.name).rename(target)
         except OSError:
-            if not (root / base.key).is_dir():
+            if not target.is_dir():
                 raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -328,14 +376,15 @@ def build(spec: Spec, work: Path) -> dict:
     if machine_arch() != spec.arch:
         raise BuildError(f"This builder runs on {machine_arch()} and cannot build for {spec.arch}.")
     spec.root.mkdir(parents=True, exist_ok=True)
-    target = spec.root / spec.key
+    target = spec.root / spec.place
     shutil.rmtree(target, ignore_errors=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     for base in spec.bases:
         unpack(base, spec.root, work)
 
     if spec.bases:
         python_dir = None
-        interpreter = spec.root / spec.bases[0].key / "venv" / "bin" / "python"
+        interpreter = spec.root / spec.bases[0].place / "venv" / "bin" / "python"
         env = uv_env(spec, work, None)
     else:
         python_dir = target / "python"
@@ -358,7 +407,7 @@ def build(spec: Spec, work: Path) -> dict:
     )
     python = venv / "bin" / "python"
     if spec.bases:
-        below = [site_packages_of(spec.root / base.key / "venv") for base in spec.bases]
+        below = [site_packages_of(spec.root / base.place / "venv") for base in spec.bases]
         (site_packages_of(venv) / "_texera_bases.pth").write_text(bases_pth(below))
 
     lock: list[str] = []
@@ -409,10 +458,7 @@ def build(spec: Spec, work: Path) -> dict:
     ).strip()
 
     archive = work / f"{spec.key}.tar.zst"
-    run(
-        ["tar", "-C", str(spec.root), "-I", "zstd -T0 -9", "-cf", str(archive), spec.key],
-        "Packing the build",
-    )
+    pack(target, archive)
     result = {
         "python": python_full,
         "packages": all_packages(lock, spec.constraints),

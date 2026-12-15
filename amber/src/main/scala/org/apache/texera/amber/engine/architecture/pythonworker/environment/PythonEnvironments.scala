@@ -29,22 +29,21 @@ import scala.concurrent.duration.DurationInt
 
 /**
   * Where a computing unit gets the Python each operator's environment version runs: the
-  * version's builds ([[EnvironmentCache]]), or, outside the unit's image, one Python for every
-  * version ([[LocalPython]]).
+  * version's builds, in the folder of environments the unit mounts ([[MountedEnvironments]]),
+  * or, outside the unit's image, one Python for every version ([[LocalPython]]).
   */
 trait PythonEnvironments {
 
   /**
-    * Makes `environment` ready on this unit, and returns at once.
+    * Sees that `environment` is ready on this unit, waiting for the builds of it that are still
+    * being made, and returns at once.
     *
-    * @param onWait told when the run has to wait for `environment`, at most once of each [[Wait]]
+    * @param onBuilding told, at most once, when the run has to wait for a build of
+    *                   `environment` to be made
     * @return done once a worker can run the environment's Python here; failed with a
-    *         [[PythonEnvironments.NotReady]] when it cannot be
+    *         [[PythonEnvironments.NotReady]] when it cannot
     */
-  def prepare(
-      environment: BoundEnvironment,
-      onWait: PythonEnvironments.Wait => Unit
-  ): CompletableFuture[PythonEnvironments.Ready]
+  def prepare(environment: BoundEnvironment, onBuilding: () => Unit): CompletableFuture[Unit]
 
   /**
     * The Python a worker of an operator in `environment` runs, on this unit.
@@ -57,38 +56,19 @@ trait PythonEnvironments {
 
 object PythonEnvironments {
 
-  /** Why a run waits for an environment. */
-  sealed trait Wait
-
-  /** A build of it is still being made, which the run waits for. */
-  case object Building extends Wait
-
-  /** Its builds are being fetched to this unit: `bytes` of them, where known. */
-  final case class Fetching(bytes: Option[Long]) extends Wait
-
-  /** How an environment became ready. */
-  sealed trait Ready
-
-  /** Every build of it was here already, or the unit needs none. */
-  case object Present extends Ready
-
-  /** Its builds were fetched, `bytes` of them, after `seconds`. */
-  final case class Fetched(bytes: Long, seconds: Double) extends Ready
-
   /** An environment a unit cannot run: why, in words that end a sentence. */
   final class NotReady(val reason: String, cause: Throwable = null)
       extends RuntimeException(reason, cause)
 
   /**
-    * This computing unit's: the builds of environments, under the root the builder makes them at,
-    * when environments.unit.python is "builds"; else its own Python.
+    * This computing unit's: the builds of environments, in the folder it mounts at the root the
+    * builder makes them at, when environments.unit.python is "builds"; else its own Python.
     */
   lazy val forThisUnit: PythonEnvironments =
     if (EnvironmentsConfig.unitRunsBuilds) {
       val threads = new AtomicInteger()
-      new EnvironmentCache(
+      new MountedEnvironments(
         Paths.get(EnvironmentsConfig.root),
-        new S3BuildStore(EnvironmentsConfig.bucket),
         Executors.newCachedThreadPool { task =>
           val thread = new Thread(task, s"python-environment-${threads.incrementAndGet()}")
           thread.setDaemon(true)
@@ -110,9 +90,8 @@ final class LocalPython(val executable: String) extends PythonEnvironments {
 
   override def prepare(
       environment: BoundEnvironment,
-      onWait: PythonEnvironments.Wait => Unit
-  ): CompletableFuture[PythonEnvironments.Ready] =
-    CompletableFuture.completedFuture(PythonEnvironments.Present)
+      onBuilding: () => Unit
+  ): CompletableFuture[Unit] = CompletableFuture.completedFuture(())
 
   override def interpreterFor(environment: Option[BoundEnvironment]): String = executable
 }

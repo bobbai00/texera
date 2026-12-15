@@ -353,7 +353,7 @@ class PythonWorkflowWorker(
     workerConfig.pythonEnvironment.foreach { environment =>
       try {
         environments
-          .prepare(environment, _ => ())
+          .prepare(environment, () => ())
           .get(EnvironmentAgent.PrepareLimit.toMinutes, TimeUnit.MINUTES)
       } catch {
         case failed: ExecutionException =>

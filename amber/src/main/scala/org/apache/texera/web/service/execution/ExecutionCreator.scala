@@ -225,7 +225,7 @@ final class WorkflowNotCompiled(
   *     be made for another reason, such as the storage not answering while the cost hints are
   *     read, closes the row as failed too (500).
   *  1. The environment version each Python operator of the plan runs in, and the build of it
-  *     the unit fetches, are recorded, a row each ([[ExecutionEnvironments.record]]), which the
+  *     the unit runs, are recorded, a row each ([[ExecutionEnvironments.record]]), which the
   *     execution's history shows. A record that fails closes the row as failed, "its plan could
   *     not be made" (500).
   *  1. The saved results are those the user's earlier executions of the workflow keep for

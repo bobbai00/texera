@@ -221,12 +221,11 @@ message StoredPythonEnvironment {
 
 // A build of an environment version (EnvironmentBuild).
 message StoredEnvironmentBuild {
-  // What names the build, its directory and its archive: 64 lowercase hex digits.
+  // What names the build and its archive: 64 lowercase hex digits.
   string key = 1;
-  // The archive's SHA-256, as 64 lowercase hex digits, and its size in bytes: both absent for a
-  // build that was being made when the plan was compiled, which the unit waits for.
-  optional string sha256 = 2;
-  optional int64 bytes = 3;
+  // Where the build is under the file space's folder of environments, which a unit has mounted:
+  // <environment>/<version>/<hardware>-<processor>-<the first 12 digits of the key>.
+  string place = 2;
 }
 
 // The environment an operator asks for (PythonEnvironmentRef.Requested).

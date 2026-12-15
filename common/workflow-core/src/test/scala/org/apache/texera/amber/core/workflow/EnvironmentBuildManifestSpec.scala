@@ -38,13 +38,19 @@ class EnvironmentBuildManifestSpec extends AnyFlatSpec {
     assert(fromJson(toJson(failed)) == Right(failed))
   }
 
-  it should "say READY or FAILED, as a person reading the bucket would look for" in {
+  it should "be kept beside the build's folder, by the build's own name" in {
+    assert(
+      EnvironmentBuildManifest.fileOf("1/3/gpu-x86_64-47459ad3b1d7") ==
+        "1/3/gpu-x86_64-47459ad3b1d7.json"
+    )
+  }
+
+  it should "say READY or FAILED, as a person reading the file would look for" in {
     assert(toJson(Failed("x")).contains("\"status\":\"FAILED\""))
     assert(toJson(Made(digest, 1L, "3.12.11", Nil)).contains("\"status\":\"READY\""))
   }
 
-  it should "refuse a manifest it cannot trust a digest from" in {
-    // A unit checks a build against the digest it reads here: one it cannot read is no manifest.
+  it should "refuse what does not say what came of a build" in {
     Seq(
       "not json" -> "not a JSON object",
       "[]" -> "not a JSON object",

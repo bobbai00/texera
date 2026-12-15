@@ -29,11 +29,13 @@ import org.apache.texera.dao.jooq.generated.enums.{
   EnvironmentHardwareEnum
 }
 import org.apache.texera.dao.jooq.generated.tables.records.EnvironmentBuildRecord
+import org.apache.texera.resource.Environments
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 
-import java.sql.Timestamp
+import java.sql.{Connection, Timestamp}
 import java.time.{Duration, Instant}
+import java.util.concurrent.{ConcurrentHashMap, Executor, ExecutorService, Executors}
 import scala.jdk.CollectionConverters._
 import scala.util.control.NonFatal
 
@@ -44,34 +46,39 @@ trait BuildLinks {
 }
 
 /**
-  * Writes what came of a build beside its archive ([[EnvironmentBuildManifest]]), where a
-  * computing unit that waits for the build reads it: units read no database.
-  */
-trait BuildManifests {
-  def write(buildKey: String, manifest: EnvironmentBuildManifest): Unit
-}
-
-/**
   * Makes the builds the catalog asks for (environment_build), one round at a time:
   *
-  *  1. each build that is being made is looked at where it runs: one that succeeded is READY,
-  *     with what it holds; one that failed is FAILED, with why; one its builder lost is started
-  *     again, up to `attempts` times in all; one that runs past `timeout` is stopped and failed.
-  *     What came of a build is written beside its archive first, for the units that wait for it,
-  *     and a build whose manifest cannot be written is looked at again in the next round;
+  *  1. each build that is being made is looked at. One whose manifest is in the file space is
+  *     recorded as the manifest says: READY, with what it holds, or FAILED, with why. Of the
+  *     others, one its builder made is put into the file space ([[BuildImporter]]), off the
+  *     round's thread, where it is said to be made once it is whole; one that failed is said
+  *     to have failed; one its builder lost is started again, up to `attempts` times in all;
+  *     one that runs past `timeout` is stopped and failed. What came of a build is said in
+  *     the file space first, where the units that wait for it read it, and its row follows;
   *  2. a build that waits on a build that failed fails too, as it cannot be made;
   *  3. builds of this runtime and processor that wait, and whose base is READY, are started,
   *     oldest first, while fewer than `maxRunning` are being made.
   *
   * The rows are the state: any manager of this Texera may take a round, and a manager that
   * restarts picks up where the rounds left off. Starting is serialized by an advisory lock, so
-  * managers that start at once count the same builds.
+  * managers that start at once count the same builds. A build being made is looked at by one
+  * manager at a time, under an advisory lock of its own, which the manager that puts it into
+  * the file space holds for as long as that takes: no other unpacks it, starts it again or
+  * fails it meanwhile.
+  *
+  * A build that cannot be put into the file space because the object store or the file space
+  * cannot be reached stays as it is, and is tried again: only what is wrong with the build
+  * itself fails it, as a build that failed is not made again.
+  *
+  * @param imports runs what puts a build into the file space, which takes as long as its
+  *                archive is large
   */
 class EnvironmentBuilds(
     runner: BuildRunner,
     links: BuildLinks,
-    manifests: BuildManifests,
+    importer: BuildImporter,
     settings: EnvironmentBuilds.Settings,
+    imports: Executor,
     context: () => DSLContext = () => SqlServer.getInstance().createDSLContext(),
     clock: () => Instant = () => Instant.now()
 ) extends LazyLogging {
@@ -83,6 +90,11 @@ class EnvironmentBuilds(
 
   // Starting is held back for a while after the builder could not be reached.
   @volatile private var startsResumeAt: Instant = Instant.EPOCH
+
+  // The builds this manager is putting into the file space, and when a build that could not be
+  // put there is tried again.
+  private val importing = ConcurrentHashMap.newKeySet[Int]()
+  private val importsResumeAt = new ConcurrentHashMap[Int, Instant]()
 
   /** One round: record what was made, fail what now cannot be, start what can be. */
   def tick(): Unit = {
@@ -121,17 +133,75 @@ class EnvironmentBuilds(
       .sum
   }
 
-  /** Looks at each build being made, where it runs, and records what came of it. */
+  /** Looks at each build being made, and records what came of it. */
   private[environment] def watch(): Unit = {
-    val ctx = context()
-    ctx
-      .selectFrom(B)
+    val made = context()
+      .select(B.BID)
+      .from(B)
       .where(B.STATUS.eq(EnvironmentBuildStatusEnum.BUILDING))
-      .fetch()
+      .fetch(B.BID)
       .asScala
-      .foreach { build =>
-        val bid = build.getBid.intValue
-        val attempt = build.getAttempt.intValue
+      .map(_.intValue)
+      .toSeq
+    // A pause is kept for a build that is still being made.
+    importsResumeAt.keySet.retainAll(made.map(Integer.valueOf).asJava)
+    // One this manager is putting into the file space is left to that.
+    made.filterNot(bid => importing.contains(bid)).foreach(lookAt)
+  }
+
+  /**
+    * Looks at build `bid` if it is being made and nobody else looks at it. What goes wrong is
+    * this build's alone: the round goes on to the next, and looks at this one again next time.
+    */
+  private def lookAt(bid: Int): Unit =
+    try alone(bid) { ctx =>
+      Option(
+        ctx
+          .selectFrom(B)
+          .where(B.BID.eq(Integer.valueOf(bid)))
+          .and(B.STATUS.eq(EnvironmentBuildStatusEnum.BUILDING))
+          .fetchOne()
+      ).map(look(ctx, _))
+    }.flatten.foreach(after => after())
+    catch {
+      case NonFatal(e) => logger.warn(s"Could not look at build $bid: ${reasonOf(e)}")
+    }
+
+  /**
+    * Runs `body` while no other round and no import looks at build `bid`, in a transaction:
+    * None when one does, and the build is left to it.
+    */
+  private def alone[T](bid: Int)(body: DSLContext => T): Option[T] =
+    SqlServer.withTransaction(context()) { tx =>
+      val held = tx
+        .fetchOne(
+          "SELECT pg_try_advisory_xact_lock(?, ?)",
+          Integer.valueOf(BuildLock),
+          Integer.valueOf(bid)
+        )
+        .get(0, classOf[java.lang.Boolean])
+      if (held) Some(body(tx)) else None
+    }
+
+  /**
+    * Records what a build being made has come to, while it is held ([[alone]]).
+    *
+    * @return what is left to do once the build is let go of: nothing that takes long is done
+    *         while it is held
+    */
+  private def look(ctx: DSLContext, build: EnvironmentBuildRecord): () => Unit = {
+    val bid = build.getBid.intValue
+    val attempt = build.getAttempt.intValue
+    val place = Environments.placeOf(ctx, build)
+    val release = () => releaseQuietly(bid, attempt)
+    // Said in the file space first, where units read it: the row says what stands there.
+    def fail(reason: String): Unit = record(ctx, build, importer.fail(place, reason))
+
+    importer.manifestAt(place) match {
+      case Some(came) =>
+        record(ctx, build, came)
+        release
+      case None =>
         val started = Option(build.getStartedAt).map(_.toInstant).getOrElse(Instant.EPOCH)
         // None when the place it runs in cannot be asked: the build waits for an answer.
         val state =
@@ -142,21 +212,115 @@ class EnvironmentBuilds(
               None
           }
         state match {
-          case Some(RunState.Succeeded(result)) =>
-            if (recordReady(ctx, build, result)) releaseQuietly(bid, attempt)
+          // Its builder's time is over: putting it into the file space takes what it takes,
+          // for as long as its builder keeps what it said of it.
+          case Some(RunState.Succeeded(made)) =>
+            if (clock().isBefore(importsResumeAt.getOrDefault(bid, Instant.EPOCH))) Nothing
+            else () => putIntoSpace(bid, build.getBuildKey.trim, place, made)
           case Some(RunState.Failed(reason)) =>
-            if (recordFailed(ctx, build, reason)) releaseQuietly(bid, attempt)
+            fail(reason)
+            release
           case Some(RunState.Absent) if started.plus(settings.grace).isBefore(clock()) =>
             if (attempt < settings.attempts) {
               logger.info(s"Build $bid was lost by its builder; it waits to be started again.")
               requeue(ctx, build)
-            } else recordFailed(ctx, build, lost(attempt))
+            } else fail(lost(attempt))
+            Nothing
           case _ if started.plus(settings.timeout).isBefore(clock()) =>
-            if (recordFailed(ctx, build, tookTooLong(settings.timeout)))
-              releaseQuietly(bid, attempt)
-          case _ => ()
+            fail(tookTooLong(settings.timeout))
+            release
+          case _ => Nothing
         }
+    }
+  }
+
+  /** Makes the row of a build being made say what its manifest says. */
+  private def record(
+      ctx: DSLContext,
+      build: EnvironmentBuildRecord,
+      came: EnvironmentBuildManifest
+  ): Unit = {
+    val row = came match {
+      case EnvironmentBuildManifest.Made(sha256, bytes, python, packages) =>
+        logger.info(s"Build ${build.getBid} is ready.")
+        ctx
+          .update(B)
+          .set(B.STATUS, EnvironmentBuildStatusEnum.READY)
+          .set(B.PYTHON_FULL, python)
+          .set(B.PACKAGES, packages.toArray)
+          .set(B.ARCHIVE_SHA256, sha256)
+          .set(B.ARCHIVE_BYTES, java.lang.Long.valueOf(bytes))
+          .set(B.FINISHED_AT, now)
+          .setNull(B.ERROR)
+      case EnvironmentBuildManifest.Failed(error) =>
+        logger.info(s"Build ${build.getBid} failed: ${error.linesIterator.toSeq.lastOption.orNull}")
+        ctx
+          .update(B)
+          .set(B.STATUS, EnvironmentBuildStatusEnum.FAILED)
+          .set(B.ERROR, error)
+          .set(B.FINISHED_AT, now)
+    }
+    row.where(current(build)).execute()
+  }
+
+  /**
+    * Hands a build its builder made to what puts it into the file space, unless this manager
+    * is putting it there, and records what came of it as soon as something has.
+    */
+  private def putIntoSpace(bid: Int, buildKey: String, place: String, made: BuildResult): Unit =
+    if (importing.add(bid))
+      try imports.execute { () =>
+        val came =
+          try importAlone(bid, buildKey, place, made)
+          finally importing.remove(bid)
+        if (came) lookAt(bid)
+      } catch {
+        case NonFatal(e) =>
+          importing.remove(bid)
+          logger.warn(s"Could not start putting build $bid into the file space: ${reasonOf(e)}")
       }
+
+  /**
+    * Puts a build into the file space while no round and no other import looks at it. The build
+    * is held on a connection of its own for as long as that takes, so a manager that stops lets
+    * go of it. One that is held is left to whoever holds it.
+    *
+    * @return whether something came of the build: it is in the file space, or it failed
+    */
+  private def importAlone(bid: Int, buildKey: String, place: String, made: BuildResult): Boolean =
+    try context().connectionResult { connection =>
+      if (!ask(connection, "pg_try_advisory_lock", bid)) false
+      else
+        try {
+          val began = System.nanoTime()
+          importer.importBuild(buildKey, place, made) match {
+            case _: EnvironmentBuildManifest.Made =>
+              val seconds = (System.nanoTime() - began) / 1000000000L
+              logger.info(s"Build $bid is in the file space, at $place ($seconds s).")
+            case EnvironmentBuildManifest.Failed(why) =>
+              logger.info(s"Build $bid is not put into the file space. $why")
+          }
+          true
+        } finally ask(connection, "pg_advisory_unlock", bid)
+    } catch {
+      case NonFatal(e) =>
+        importsResumeAt.put(bid, clock().plus(settings.pauseAfterImportFailure))
+        logger.warn(
+          s"Could not put build $bid into the file space: ${reasonOf(e)} It is tried again in " +
+            s"${settings.pauseAfterImportFailure.getSeconds} seconds."
+        )
+        false
+    }
+
+  // Takes or lets go of the lock of build `bid` for the session of `connection`.
+  private def ask(connection: Connection, function: String, bid: Int): Boolean = {
+    val statement = connection.prepareStatement(s"SELECT $function(?, ?)")
+    try {
+      statement.setInt(1, BuildLock)
+      statement.setInt(2, bid)
+      val answer = statement.executeQuery()
+      answer.next() && answer.getBoolean(1)
+    } finally statement.close()
   }
 
   /**
@@ -221,6 +385,7 @@ class EnvironmentBuilds(
       bid = build.getBid.intValue,
       attempt = build.getAttempt.intValue,
       buildKey = build.getBuildKey.trim,
+      place = Environments.placeOf(version, build),
       root = settings.root,
       arch = build.getArch,
       // Default brings Python and what pyamber runs with; every other build runs Default's.
@@ -228,7 +393,12 @@ class EnvironmentBuilds(
       requirements = if (under.isEmpty) (settings.runtimeRequirements ++ own).distinct else own,
       constraints = under.headOption.flatMap(b => Option(b.getPackages)).toSeq.flatten,
       bases = under.map(b =>
-        BaseBuild(b.getBuildKey.trim, links.read(b.getBuildKey.trim), b.getArchiveSha256.trim)
+        BaseBuild(
+          b.getBuildKey.trim,
+          Environments.placeOf(ctx, b),
+          links.read(b.getBuildKey.trim),
+          b.getArchiveSha256.trim
+        )
       ),
       uploadUrl = links.write(build.getBuildKey.trim),
       torchBackend =
@@ -267,45 +437,6 @@ class EnvironmentBuilds(
       .where(current(build))
       .execute()
 
-  private def recordReady(ctx: DSLContext, build: EnvironmentBuildRecord, made: BuildResult) =
-    wrote(
-      build,
-      EnvironmentBuildManifest.Made(made.sha256, made.bytes, made.python, made.packages)
-    ) && ctx
-      .update(B)
-      .set(B.STATUS, EnvironmentBuildStatusEnum.READY)
-      .set(B.PYTHON_FULL, made.python)
-      .set(B.PACKAGES, made.packages.toArray)
-      .set(B.ARCHIVE_SHA256, made.sha256)
-      .set(B.ARCHIVE_BYTES, java.lang.Long.valueOf(made.bytes))
-      .set(B.FINISHED_AT, now)
-      .setNull(B.ERROR)
-      .where(current(build))
-      .execute() == 1
-
-  private def recordFailed(ctx: DSLContext, build: EnvironmentBuildRecord, reason: String) = {
-    logger.info(s"Build ${build.getBid} failed: ${reason.linesIterator.toSeq.lastOption.orNull}")
-    wrote(build, EnvironmentBuildManifest.Failed(reason)) && ctx
-      .update(B)
-      .set(B.STATUS, EnvironmentBuildStatusEnum.FAILED)
-      .set(B.ERROR, reason)
-      .set(B.FINISHED_AT, now)
-      .where(current(build))
-      .execute() == 1
-  }
-
-  // Whether what came of `build` is written where units read it. A build stacked on one that
-  // failed gets none: a unit fetches a build's chain from Default up, and stops at the failure.
-  private def wrote(build: EnvironmentBuildRecord, manifest: EnvironmentBuildManifest): Boolean =
-    try {
-      manifests.write(build.getBuildKey.trim, manifest)
-      true
-    } catch {
-      case NonFatal(e) =>
-        logger.warn(s"Could not write what came of build ${build.getBid}: ${e.getMessage}")
-        false
-    }
-
   private def requeue(ctx: DSLContext, build: EnvironmentBuildRecord): Unit =
     ctx
       .update(B)
@@ -330,14 +461,29 @@ class EnvironmentBuilds(
       case NonFatal(e) => logger.warn(s"Could not let go of build $bid: ${e.getMessage}")
     }
 
+  // Why something failed: what failed in a transaction or on a connection, not that it did.
+  private def reasonOf(failure: Throwable): String = {
+    val cause = failure match {
+      case wrapped: org.jooq.exception.DataAccessException if wrapped.getCause != null =>
+        wrapped.getCause
+      case _ => failure
+    }
+    Option(cause.getMessage).getOrElse(cause.toString)
+  }
+
   private def now: Timestamp = Timestamp.from(clock())
 }
 
 object EnvironmentBuilds {
 
   /**
-    * @param grace how long a build just started may go unseen where it runs before it counts as
-    *              lost: the row is marked before the builder is asked
+    * @param root                    where a computing unit has the file space's folder of
+    *                                environments, and so where the builder makes a build
+    * @param grace                   how long a build just started may go unseen where it runs
+    *                                before it counts as lost: the row is marked before the
+    *                                builder is asked
+    * @param pauseAfterImportFailure how long a build that could not be put into the file space
+    *                                waits before it is tried again
     */
   final case class Settings(
       maxRunning: Int,
@@ -351,11 +497,38 @@ object EnvironmentBuilds {
       runtimeRequirements: Seq[String] = PythonRuntime.requirements,
       arch: String = PythonRuntime.arch,
       grace: Duration = Duration.ofMinutes(1),
-      pauseAfterStartFailure: Duration = Duration.ofMinutes(1)
+      pauseAfterStartFailure: Duration = Duration.ofMinutes(1),
+      pauseAfterImportFailure: Duration = Duration.ofMinutes(1)
   )
 
   /** The lock that serializes starting builds across managers. */
   val ClaimLock: Long = 0x7465786572610002L
+
+  /**
+    * The first key of the lock of a build being made, whose second is the build's id: whoever
+    * holds it is the only one that records what came of the build, or puts it into the file
+    * space. Locks of two keys share nothing with [[ClaimLock]]'s, of one.
+    */
+  val BuildLock: Int = 0x74650003
+
+  // What is left to do for a build once it is let go of, when that is nothing.
+  private val Nothing: () => Unit = () => ()
+
+  /**
+    * The threads that put builds into the file space: one for each build that may be made at
+    * once, as each is put there while it still counts as being made.
+    */
+  def importThreads(count: Int): ExecutorService = {
+    val numbered = new java.util.concurrent.atomic.AtomicInteger()
+    Executors.newFixedThreadPool(
+      math.max(1, count),
+      (runnable: Runnable) => {
+        val thread = new Thread(runnable, s"environment-build-import-${numbered.incrementAndGet()}")
+        thread.setDaemon(true)
+        thread
+      }
+    )
+  }
 
   // More builds than a chain can hold: a bound on following bases, whatever the rows say.
   private val MaxChain = 16

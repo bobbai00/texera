@@ -386,13 +386,14 @@ class RunCompilationResourceSpec
     val (plan, _) = planOf(post("/compile/run", runBody(udfPlanIn(Some(ml)))))
 
     val udfOp = plan.plan.getOperator(PhysicalOpIdentity(OperatorIdentity("udf"), "main"))
-    // The owner's newest version, on its builds and Default's under them: asked for, as none is
-    // made yet, so the unit that runs the plan waits for them.
+    // The owner's newest version, on its build and Default's under it, each at its place: asked
+    // for, as none is made yet, so the unit that runs the plan waits for them there.
     val PythonEnvironmentRef.Bound(environment, requested) = udfOp.pythonEnvironment
     requested shouldBe PythonEnvironmentRef.Requested(picked = Some(ml))
     (environment.name, environment.rid, environment.version) shouldBe (("ml", ml, 1))
     environment.builds should have size 2
-    environment.builds.map(_.sha256) shouldBe Seq(None, None)
+    environment.builds.head.place should startWith(s"$ml/1/")
+    environment.builds.last.place should not startWith s"$ml/"
     // Its workers run on any node: each makes the environments of its workers ready.
     udfOp.locationPreference shouldBe None
 

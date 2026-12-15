@@ -23,7 +23,7 @@ import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import io.dropwizard.configuration.{EnvironmentVariableSubstitutor, SubstitutingSourceProvider}
 import io.dropwizard.core.Application
 import io.dropwizard.core.setup.{Bootstrap, Environment}
-import org.apache.texera.common.config.{KubernetesConfig, StorageConfig}
+import org.apache.texera.common.config.{FileSpaceConfig, KubernetesConfig, StorageConfig}
 import org.apache.texera.auth.{AuthFeatures, RequestLoggingFilter, RoleAnnotationEnforcer}
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.service.resource.{
@@ -34,7 +34,7 @@ import org.apache.texera.service.resource.{
   HealthCheckResource
 }
 import org.apache.texera.service.environment.EnvironmentBuildJob
-import org.apache.texera.service.util.IdleComputingUnitCleanupJob
+import org.apache.texera.service.util.{IdleComputingUnitCleanupJob, ServiceFileSpace}
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 
@@ -107,8 +107,16 @@ class ComputingUnitManagingService extends Application[ComputingUnitManagingServ
     environment.jersey().register(new AdminComputingUnitResource)
     environment.jersey().register(new CuratedImageResource)
 
-    // The builds of Python environments that the catalog asks for.
-    EnvironmentBuildJob.register(environment)
+    // The deployment's file space, where it has one: this service writes it, so it does not
+    // start on a folder that cannot hold it, or that goes with another database.
+    val fileSpace = ServiceFileSpace.open(
+      FileSpaceConfig.provider,
+      Path.of(FileSpaceConfig.root),
+      SqlServer.getInstance().createDSLContext()
+    )
+
+    // The builds of Python environments that the catalog asks for, put into the file space.
+    EnvironmentBuildJob.register(environment, fileSpace)
 
     RoleAnnotationEnforcer.enforce(
       environment.jersey.getResourceConfig,

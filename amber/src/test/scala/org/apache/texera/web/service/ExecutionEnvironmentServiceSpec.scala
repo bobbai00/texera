@@ -47,12 +47,6 @@ import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
   EnvironmentAgent,
   FakeEnvironments
 }
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.{
-  Building,
-  Fetched,
-  Fetching,
-  Present
-}
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.ConsoleMessageType
 import org.apache.texera.amber.engine.common.client.AmberClient
 import org.apache.texera.web.WebsocketInput
@@ -79,9 +73,9 @@ import scala.reflect.ClassTag
 /**
   * What a run tells its operators' consoles while the environment versions of its plan are made
   * ready, on a unit's environments that the spec makes ready ([[FakeEnvironments]]): no build is
-  * fetched. What the consoles are told is recorded here, on an [[ExecutionConsoleService]] that
+  * read. What the consoles are told is recorded here, on an [[ExecutionConsoleService]] that
   * no engine is behind; what a console does with a message of the unit's is
-  * `ExecutionConsoleServiceSpec`'s, how a unit fetches builds is `EnvironmentCacheSpec`'s, and
+  * `ExecutionConsoleServiceSpec`'s, how a unit finds its builds is `MountedEnvironmentsSpec`'s, and
   * what a run does once its environments are ready, or one is not, is
   * `WorkflowExecutionServiceSpec`'s.
   */
@@ -98,14 +92,14 @@ class ExecutionEnvironmentServiceSpec
 
   override def afterAll(): Unit = TestKit.shutdownActorSystem(system)
 
-  private def build(digit: Char): EnvironmentBuild =
-    EnvironmentBuild(digit.toString * 64, None, None)
+  private def build(digit: Char, at: String = "12/3"): EnvironmentBuild =
+    EnvironmentBuild(digit.toString * 64, s"$at/cpu-x86_64-${digit.toString * 12}")
 
-  private val default = build('d')
+  private val default = build('d', at = "1/1")
 
   /** A version of `nlp`, and one of `charts`, each on its own build and Default's. */
   private val nlp = BoundEnvironment("nlp", 12, 3, Seq(build('a'), default))
-  private val charts = BoundEnvironment("charts", 13, 1, Seq(build('c'), default))
+  private val charts = BoundEnvironment("charts", 13, 1, Seq(build('c', at = "13/1"), default))
 
   private def opId(name: String, layer: String = "main"): PhysicalOpIdentity =
     PhysicalOpIdentity(OperatorIdentity(name), layer)
@@ -278,7 +272,7 @@ class ExecutionEnvironmentServiceSpec
     }
   }
 
-  it should "tell each operator of an environment that the run waits for its builds to be made, then fetched, then that it is ready" in {
+  it should "tell each operator of an environment that the run waits for a build of it to be made, and then that it is ready, after how long" in {
     val plan = chain(operator("scan"), operator("udf-a", in(nlp)), operator("udf-b", in(nlp)))
     withRun(plan, held = Seq(nlp)) { run =>
       val prepared = run.service.prepare()
@@ -286,43 +280,36 @@ class ExecutionEnvironmentServiceSpec
 
       // Asked for off the run's way: prepare returned, and the run is not ready.
       prepared.isDone shouldBe false
-      making.waits(Building)
-      making.waits(Fetching(Some(340123456L)))
-      making.done(Fetched(340123456L, 12.34))
+      making.waits()
+      Thread.sleep(120)
+      making.done()
       await(prepared)
 
       Seq("udf-a", "udf-b").foreach { udf =>
-        run.toldTo(udf) shouldBe Seq(
-          Told(ConsoleMessageType.PRINT, "Waiting for nlp, version 3 to be built", ""),
-          Told(ConsoleMessageType.PRINT, "Fetching nlp, version 3 (340.1 MB)", ""),
-          Told(
-            ConsoleMessageType.PRINT,
-            "nlp, version 3 is ready (12.3 s)",
-            "Its builds, 340.1 MB, were fetched to this computing unit."
-          )
-        )
+        val told = run.toldTo(udf)
+        told should have size 2
+        told.head shouldBe
+          Told(ConsoleMessageType.PRINT, "Waiting for nlp, version 3 to be built", "")
+        told.last.msgType shouldBe ConsoleMessageType.PRINT
+        told.last.title should fullyMatch regex """nlp, version 3 is ready \((\d+\.\d) s\)"""
+        told.last.message shouldBe ""
+        // As long as the run waited, from when it asked.
+        val seconds = told.last.title.replaceAll("""^.*\((\d+\.\d) s\)$""", "$1").toDouble
+        seconds should (be >= 0.1 and be < 30.0)
       }
       // An operator that runs no Python is told nothing.
       run.operatorsTold shouldBe Set("udf-a", "udf-b")
     }
   }
 
-  it should "say no size for builds whose size is not known yet, and none for builds another run fetched" in {
+  it should "say nothing of an environment that became ready without the run being told that it waits" in {
     withRun(chain(operator("udf", in(nlp))), held = Seq(nlp)) { run =>
       val prepared = run.service.prepare()
-      val making = preparing(run, nlp)
 
-      making.waits(Fetching(None))
-      making.done(Fetched(0L, 2.0))
+      preparing(run, nlp).done()
       await(prepared)
 
-      run.toldTo("udf").map(told => (told.title, told.message)) shouldBe Seq(
-        ("Fetching nlp, version 3", ""),
-        (
-          "nlp, version 3 is ready (2.0 s)",
-          "Another run fetched its builds to this computing unit."
-        )
-      )
+      run.toldTo("udf") shouldBe empty
     }
   }
 
@@ -332,9 +319,9 @@ class ExecutionEnvironmentServiceSpec
         val prepared = run.service.prepare()
 
         // One environment is ready while the other is not: the run is not.
-        preparing(run, charts).done(Present)
+        preparing(run, charts).done()
         a[TimeoutException] should be thrownBy prepared.get(300, TimeUnit.MILLISECONDS)
-        preparing(run, nlp).done(Present)
+        preparing(run, nlp).done()
         await(prepared)
     }
   }
@@ -347,11 +334,10 @@ class ExecutionEnvironmentServiceSpec
       run.titlesTo("udf").foreach { reminder =>
         reminder should fullyMatch regex """Still waiting for nlp, version 3 \(\d+ s\)"""
       }
-      preparing(run, nlp).done(Fetched(1000L, 0.5))
+      preparing(run, nlp).done()
       await(prepared)
 
       // Once it is ready, the reminders end.
-      eventually(run.titlesTo("udf").last shouldBe "nlp, version 3 is ready (0.5 s)")
       Thread.sleep(150)
       val told = run.titlesTo("udf").size
       Thread.sleep(250)
@@ -363,15 +349,15 @@ class ExecutionEnvironmentServiceSpec
     withRun(chain(operator("udf", in(nlp))), Seq(nlp), reminderInterval = 50.millis) { run =>
       val prepared = run.service.prepare()
       val making = preparing(run, nlp)
-      making.waits(Building)
+      making.waits()
 
-      // Killed, say: from here on its consoles are left alone, reminders included.
+      // Killed, say: from here on its consoles are left alone, reminders included, and so is
+      // the word that its environment is ready.
       run.awaited.set(false)
       Thread.sleep(150)
       val toldUntilThen = run.titlesTo("udf")
-      making.waits(Fetching(Some(1000L)))
       Thread.sleep(150)
-      making.done(Fetched(1000L, 1.0))
+      making.done()
       await(prepared)
 
       run.titlesTo("udf") shouldBe toldUntilThen
@@ -386,7 +372,7 @@ class ExecutionEnvironmentServiceSpec
     withRun(plan, Seq(nlp)) { run =>
       val prepared = run.service.prepare()
       val making = preparing(run, nlp)
-      making.waits(Building)
+      making.waits()
       making.fails("nlp, version 3 could not be built: Because nosuchpackage was not found.")
 
       val failure = failureOf(prepared)
@@ -406,18 +392,19 @@ class ExecutionEnvironmentServiceSpec
     withRun(chain(operator("plot", in(charts)), operator("train", in(nlp))), Seq(nlp, charts)) {
       run =>
         val prepared = run.service.prepare()
-        val fetchingCharts = preparing(run, charts)
-        fetchingCharts.waits(Fetching(None))
+        val makingCharts = preparing(run, charts)
+        makingCharts.waits()
 
         preparing(run, nlp).fails("nlp, version 3 was not built within 60 minutes.")
 
         val notReady = failureOf(prepared).asInstanceOf[EnvironmentNotReady]
         notReady.environment shouldBe nlp
         notReady.operators shouldBe Seq(OperatorIdentity("train"))
-        // The other is still being fetched, to its end: the next run finds it.
-        fetchingCharts.done(Fetched(2000L, 3.0))
+        // The other is waited for to its end.
+        makingCharts.done()
         eventually(run.titlesTo("plot") should have size 2)
-        run.titlesTo("plot").last shouldBe "charts, version 1 is ready (3.0 s)"
+        run.titlesTo("plot").last should fullyMatch regex
+          """charts, version 1 is ready \(\d+\.\d s\)"""
     }
   }
 
@@ -466,27 +453,21 @@ class ExecutionEnvironmentServiceSpec
     finally run.close()
   }
 
-  it should "make an environment ready on every node that may run its operators' workers, and say which node fetched builds" in {
+  it should "be ready once every node that may run its operators' workers says that the environment is ready there" in {
     withUnitRun(chain(operator("udf", in(nlp)))) { (run, others) =>
       val prepared = run.service.prepare()
 
       eventually(others.askedFor(nlp) shouldBe Set(worker1, worker2))
-      // Here too: the master's builds were here already.
+      // Here too: the master has the builds as every node has.
       run.environments.preparing(nlp) should not be empty
       prepared.isDone shouldBe false
-      others.answer(worker1).complete(EnvironmentAgent.Prepared("unit-7-worker-1", 2500000L, 2.5))
+      others.answer(worker1).complete(EnvironmentAgent.Prepared("unit-7-worker-1"))
       prepared.isDone shouldBe false
-      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2", 0L, 0))
+      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2"))
 
       await(prepared)
-      // Only the node that fetched builds is spoken of.
-      run.toldTo("udf") shouldBe Seq(
-        Told(
-          ConsoleMessageType.PRINT,
-          "nlp, version 3 is ready on unit-7-worker-1 (2.5 s)",
-          "Its builds, 2.5 MB, were fetched to that node."
-        )
-      )
+      // Every node has the builds mounted: nothing is said of a node that has them.
+      run.toldTo("udf") shouldBe empty
     }
   }
 
@@ -497,7 +478,7 @@ class ExecutionEnvironmentServiceSpec
     )
     withUnitRun(plan) { (run, others) =>
       val prepared = run.service.prepare()
-      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2", 0L, 0))
+      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2"))
 
       await(prepared)
       // The GPU node alone, for the operator that runs on GPU nodes: not here.
@@ -512,13 +493,14 @@ class ExecutionEnvironmentServiceSpec
   it should "fail with the environment, its operators, and the node's reason when a node cannot make it ready" in {
     withUnitRun(chain(operator("udf", in(nlp)))) { (run, others) =>
       val prepared = run.service.prepare()
-      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2", 0L, 0))
+      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2"))
       others
         .answer(worker1)
         .complete(
           EnvironmentAgent.NotPrepared(
             "unit-7-worker-1",
-            "nlp, version 3 could not be fetched: the disk is full."
+            "nlp, version 3 cannot run on this computing unit: it has no folder of " +
+              "environments at /var/lib/texera/environments."
           )
         )
 
@@ -526,14 +508,15 @@ class ExecutionEnvironmentServiceSpec
       notReady.environment shouldBe nlp
       notReady.operators shouldBe Seq(OperatorIdentity("udf"))
       notReady.getMessage shouldBe
-        "On unit-7-worker-1: nlp, version 3 could not be fetched: the disk is full."
+        "On unit-7-worker-1: nlp, version 3 cannot run on this computing unit: it has no " +
+          "folder of environments at /var/lib/texera/environments."
     }
   }
 
   it should "fail when a node does not answer whether it has an environment" in {
     withUnitRun(chain(operator("udf", in(nlp)))) { (run, others) =>
       val prepared = run.service.prepare()
-      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2", 0L, 0))
+      others.answer(worker2).complete(EnvironmentAgent.Prepared("unit-7-worker-2"))
       others.answer(worker1).completeExceptionally(new AskTimeoutException("Ask timed out"))
 
       val notReady = failureOf(prepared).asInstanceOf[EnvironmentNotReady]

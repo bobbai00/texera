@@ -125,6 +125,10 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
   private def builtin(key: String): Int =
     Environments.builtin(getDSLContext, key).get.getEnvid.intValue
 
+  /** Where a build of version `version` of environment `rid` is, for this cluster's processor. */
+  private def placeOf(rid: Int, version: Int, hardware: String, key: String): String =
+    s"$rid/$version/$hardware-${PythonRuntime.arch}-${key.take(12)}"
+
   private def buildOf(key: String): EnvironmentBuildRecord =
     getDSLContext
       .selectFrom(ENVIRONMENT_BUILD)
@@ -160,9 +164,9 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
 
     (bound.name, bound.rid, bound.version) shouldBe (("Default", builtin("default"), 1))
     bound.builds should have size 1
-    // Not made yet: the unit that runs the plan waits for it.
-    bound.top.sha256 shouldBe None
-    bound.top.bytes shouldBe None
+    // Not made yet: the unit that runs the plan waits for it at its place, which is under its
+    // environment and its version.
+    bound.top.place shouldBe placeOf(builtin("default"), 1, "cpu", bound.top.key)
     val build = buildOf(bound.top.key)
     build.getStatus shouldBe EnvironmentBuildStatusEnum.PENDING
     build.getHardware shouldBe EnvironmentHardwareEnum.CPU
@@ -178,6 +182,11 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
     (bound.name, bound.rid, bound.version) shouldBe (("Plotting", builtin("plotting"), 1))
     bound.builds.map(_.key) shouldBe Seq(bound.top.key, resolve(owner).top.key)
     buildOf(bound.top.key).getBaseBid shouldBe buildOf(bound.builds(1).key).getBid
+    // Each build is under its own environment: Plotting's, then Default's.
+    bound.builds.map(_.place) shouldBe Seq(
+      placeOf(builtin("plotting"), 1, "cpu", bound.top.key),
+      placeOf(builtin("default"), 1, "cpu", bound.builds(1).key)
+    )
   }
 
   it should "ask for the builds that are not there, as after a release that changed pyamber's packages" in {
@@ -203,6 +212,9 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
     val second = resolve(owner, picked = Some(nlp))
     second.version shouldBe 2
     second.top.key should not be first.top.key
+    // A version's builds are in its own folder of the environment's.
+    first.top.place shouldBe placeOf(nlp, 1, "cpu", first.top.key)
+    second.top.place shouldBe placeOf(nlp, 2, "cpu", second.top.key)
   }
 
   it should "bind a version made for GPUs to its GPU builds on a unit with a GPU, and to its CPU builds on any other" in {
@@ -216,6 +228,10 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
     // On the GPU build of each version under it too.
     hardwareOf(onGpu) shouldBe Seq(EnvironmentHardwareEnum.GPU, EnvironmentHardwareEnum.GPU)
     onGpuUnit.onGpu(onGpu) shouldBe true
+    onGpu.builds.map(_.place) shouldBe Seq(
+      placeOf(torch, 1, "gpu", onGpu.top.key),
+      placeOf(builtin("default"), 1, "gpu", onGpu.builds(1).key)
+    )
     // A version not made for GPUs runs its CPU build there.
     val plain = onGpuUnit.resolve(PythonEnvironmentRef.Requested(Some(nlp), None))
     hardwareOf(plain) shouldBe Seq(EnvironmentHardwareEnum.CPU, EnvironmentHardwareEnum.CPU)
@@ -227,6 +243,8 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
     hardwareOf(onCpu) shouldBe Seq(EnvironmentHardwareEnum.CPU, EnvironmentHardwareEnum.CPU)
     onCpuUnit.onGpu(onCpu) shouldBe false
     onCpu.top.key should not be onGpu.top.key
+    // The two builds of the one version are side by side in its folder.
+    onCpu.top.place shouldBe placeOf(torch, 1, "cpu", onCpu.top.key)
   }
 
   it should "refuse an environment picked that its user may not read, or that is not there" in {
@@ -284,15 +302,11 @@ class CatalogEnvironmentResolverSpec extends DatabaseFlatSpec() {
     )
   }
 
-  it should "carry the SHA-256 and size of each build that is made, for the unit to check" in {
-    val default = resolve(owner).top.key
-    made(default, "ab" * 32, 61234567L)
+  it should "give a build one place, before it is made and after: where a unit finds it" in {
+    val before = resolve(owner, required = Plotting)
+    made(before.builds(1).key, "ab" * 32, 61234567L)
 
-    val bound = resolve(owner, required = Plotting)
-
-    bound.top.sha256 shouldBe None
-    bound.builds(1).sha256 shouldBe Some("ab" * 32)
-    bound.builds(1).bytes shouldBe Some(61234567L)
+    resolve(owner, required = Plotting) shouldBe before
   }
 
   it should "refuse an operator bound to a version a build of which failed, with the builder's reason" in {

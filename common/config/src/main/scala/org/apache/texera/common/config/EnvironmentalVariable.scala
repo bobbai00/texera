@@ -127,8 +127,8 @@ object EnvironmentalVariable {
   // The object-store endpoints a computing unit reads a plan's input links from
   val ENV_INPUT_LINKS_ALLOWED_ENDPOINTS = "STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS"
 
-  // Where a computing unit fetches the builds of environments from, and how long a run waits
-  // for one being made (see environments.conf)
+  // The bucket the archives of the builds of environments are kept in, and how long a run on a
+  // computing unit waits for a build being made (see environments.conf)
   val ENV_ENVIRONMENT_BUILDS_BUCKET = "TEXERA_ENVIRONMENT_BUILDS_BUCKET"
   val ENV_ENVIRONMENTS_UNIT_WAIT_MINUTES = "TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES"
 

@@ -214,7 +214,7 @@ lazy val computingUnitSharingTestSettings = Seq(
 )
 
 lazy val ComputingUnitManagingService = (project in file("computing-unit-managing-service"))
-  .dependsOn(WorkflowCore, Auth, Config, Resource, Observability)
+  .dependsOn(WorkflowCore, Auth, Config, Resource, Observability, FileSpace)
   .configs(Test)
   .dependsOn(DAO % "test->test") // reuse MockTexeraDB embedded Postgres in tests
   .settings(commonModuleSettings)

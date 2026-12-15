@@ -35,8 +35,7 @@ import org.apache.texera.amber.core.workflow.{
   PythonEnvironmentRef
 }
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
-  BuildStore,
-  EnvironmentCache,
+  MountedEnvironments,
   PythonEnvironments
 }
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.ConsoleMessage
@@ -77,7 +76,6 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Minutes, Span}
 
-import java.io.InputStream
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
@@ -93,9 +91,9 @@ import scala.util.Using
   * image runs them with: its one Python, which its workers run for every version
   * (environments.unit.python = "local"). Each run is set up and started as a unit starts one,
   * from its plan saved and read back; only the engine is of this suite's actor system. How a unit
-  * in its image fetches the builds of a version, and its workers run them, is
-  * `EnvironmentCacheSpec`'s and `PythonWorkflowWorkerSpec`'s; that real builds run is the
-  * end-to-end checks'.
+  * in its image finds the builds of a version in the folder it mounts, and its workers run
+  * them, is `MountedEnvironmentsSpec`'s and `PythonWorkflowWorkerSpec`'s; that real builds run
+  * is the end-to-end checks'.
   *
   * What the suite's runs wrote to the lake is cleared after it.
   *
@@ -116,7 +114,7 @@ class PythonEnvironmentIntegrationSpec
   // A Python worker's start takes seconds.
   private val patience = timeout(Span(5, Minutes))
 
-  /** Where the unit of the run that fetches builds keeps them: removed after the suite. */
+  /** Where the unit of the run that runs builds has them: removed after the suite. */
   private val root: Path = Files.createTempDirectory("python-environment-integration-spec")
   private val threads = Executors.newCachedThreadPool()
 
@@ -317,17 +315,18 @@ class PythonEnvironmentIntegrationSpec
   }
 
   it should "fail before its engine starts when a build of its version failed after its plan was made, in the builder's words" in {
-    val build = EnvironmentBuild("e" * 64, None, None)
+    val build = EnvironmentBuild("e" * 64, "22/1/cpu-x86_64-eeeeeeeeeeee")
     val broken = BoundEnvironment("broken", 22, 1, Seq(build))
     val why = "Because nosuchpackage was not found in the package registry, it cannot be built."
-    // The manager wrote what came of the build after the plan named it, as not yet made.
-    val bucket = new BuildStore {
-      override def manifest(key: String): Option[EnvironmentBuildManifest] =
-        Option.when(key == build.key)(Failed(why))
-      override def archive(key: String): InputStream =
-        throw new NoSuchElementException(s"No archive of $key.")
-    }
-    val unit = new EnvironmentCache(root, bucket, threads, 1.minute)
+    // The manager wrote what came of the build after the plan named it, as not yet made: beside
+    // the build's place, in the folder the unit mounts.
+    val said = root.resolve(EnvironmentBuildManifest.fileOf(build.place))
+    Files.createDirectories(said.getParent)
+    Files.write(
+      said,
+      EnvironmentBuildManifest.toJson(Failed(why)).getBytes(StandardCharsets.UTF_8)
+    )
+    val unit = new MountedEnvironments(root, threads, 1.minute)
     val bindings = fixtureBindings.copy(environments = _ => broken)
 
     withRun(new Run(picked = 22, unit, bindings)) { run =>

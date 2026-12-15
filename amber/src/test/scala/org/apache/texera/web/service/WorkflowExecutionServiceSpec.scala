@@ -65,12 +65,6 @@ import org.apache.texera.amber.engine.architecture.pythonworker.environment.{
   FakeEnvironments,
   PythonEnvironments
 }
-import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments.{
-  Building,
-  Fetched,
-  Fetching,
-  Present
-}
 import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
   ConsoleMessage,
   ConsoleMessageType
@@ -153,7 +147,7 @@ import scala.reflect.ClassTag
   *     lake. What a real engine does with the
   *     plan is exercised by the integration suites. The runs of plans whose operators run in
   *     environment versions make them ready on a unit's environments that the suite makes
-  *     ready (`FakeEnvironments`): no build is fetched. A run's record keeps what it is told and writes nothing, so
+  *     ready (`FakeEnvironments`): no build is read. A run's record keeps what it is told and writes nothing, so
   *     the runs leave no statistics and no console in the lake.
   *
   * Two further gaps are deliberately described and NOT pinned, because a test that
@@ -915,30 +909,31 @@ class WorkflowExecutionServiceSpec
 
   it should "make its plan's environment ready before its engine starts, off the thread that asks" in {
     val environments = holdingNlp()
-    val executionPlan = readBack(environmentPlan("fetches"))
+    val executionPlan = readBack(environmentPlan("waits"))
     val run = new UnitRun(executionPlan, Some(environments))
     try {
-      // The start returns while the builds are fetched: the run is set up and READY, its engine
-      // built and not started.
+      // The start returns while a build is still being made: the run is set up and READY, its
+      // engine built and not started.
       run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
-      val fetching = preparingNlp(environments)
+      val building = preparingNlp(environments)
       run.store.metadataStore.getState.state shouldBe READY
       startWorkflowAsked(run) shouldBe false
-      fetching.waits(Fetching(Some(2048L)))
+      building.waits()
       eventually(
-        titlesOn(run, "fetches-first") shouldBe Seq("Fetching environment 12, version 1 (2.0 kB)")
+        titlesOn(run, "waits-first") shouldBe
+          Seq("Waiting for environment 12, version 1 to be built")
       )
 
-      fetching.done(Fetched(2048L, 1.5))
+      building.done()
 
       // Once the environment is ready the engine is asked to start, on a thread of the unit's.
       eventually(startWorkflowAsked(run) shouldBe true)
       run.engine.get.askedOn("startWorkflow") should not be Thread.currentThread()
-      Seq("fetches-first", "fetches-second").foreach { operator =>
-        titlesOn(run, operator) shouldBe Seq(
-          "Fetching environment 12, version 1 (2.0 kB)",
-          "environment 12, version 1 is ready (1.5 s)"
-        )
+      Seq("waits-first", "waits-second").foreach { operator =>
+        val titles = titlesOn(run, operator)
+        titles should have size 2
+        titles.head shouldBe "Waiting for environment 12, version 1 to be built"
+        titles.last should fullyMatch regex """environment 12, version 1 is ready \(\d+\.\d s\)"""
       }
       environments.prepared.map(_.environment) shouldBe Seq(nlp)
       run.errors shouldBe empty
@@ -973,7 +968,7 @@ class WorkflowExecutionServiceSpec
       val before = System.currentTimeMillis()
       run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
       val building = preparingNlp(environments)
-      building.waits(Building)
+      building.waits()
       building.fails(why)
       eventually(run.store.metadataStore.getState.state shouldBe FAILED)
       val after = System.currentTimeMillis()
@@ -1013,21 +1008,21 @@ class WorkflowExecutionServiceSpec
     } finally run.close()
   }
 
-  it should "leave a run that is killed while its environment is fetched as it ended" in {
+  it should "leave a run that is killed while it waits for its environment as it ended" in {
     val environments = holdingNlp()
     val executionPlan = readBack(environmentPlan("killed"))
     val run = new UnitRun(executionPlan, Some(environments))
     try {
       run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
-      val fetching = preparingNlp(environments)
-      fetching.waits(Fetching(None))
+      val building = preparingNlp(environments)
+      building.waits()
       eventually(titlesOn(run, "killed-first") should have size 1)
 
-      // Stop, while the builds are fetched.
+      // Stop, while a build is still being made.
       run.service.wsInput.onNext(WorkflowKillRequest(executionPlan.context.executionId.id), None)
       run.store.metadataStore.getState.state shouldBe KILLED
       run.recorder.states shouldBe Seq(("READY", None), ("KILLED", Some("killed by the user")))
-      fetching.done(Fetched(4096L, 2.0))
+      building.done()
 
       // The run stays as it was killed: its engine is never asked to start, and its consoles
       // are told nothing more.
@@ -1037,7 +1032,8 @@ class WorkflowExecutionServiceSpec
       run.recorder.changes should have size 2
       startWorkflowAsked(run) shouldBe false
       run.errors shouldBe empty
-      titlesOn(run, "killed-first") shouldBe Seq("Fetching environment 12, version 1")
+      titlesOn(run, "killed-first") shouldBe
+        Seq("Waiting for environment 12, version 1 to be built")
     } finally run.close()
   }
 
@@ -1048,7 +1044,7 @@ class WorkflowExecutionServiceSpec
     try {
       run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
       val building = preparingNlp(environments)
-      building.waits(Building)
+      building.waits()
       eventually(titlesOn(run, "killed-then-failed-first") should have size 1)
       run.service.wsInput.onNext(WorkflowKillRequest(executionPlan.context.executionId.id), None)
       building.fails("environment 12, version 1 could not be built: no wheels today.")
@@ -1069,11 +1065,11 @@ class WorkflowExecutionServiceSpec
     val run = new UnitRun(executionPlan, Some(environments))
     try {
       run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
-      val fetching = preparingNlp(environments)
+      val building = preparingNlp(environments)
 
       // As the start of the workflow's next run lets go of it.
       run.service.unsubscribeAll()
-      fetching.done(Present)
+      building.done()
 
       Thread.sleep(300)
       startWorkflowAsked(run) shouldBe false
@@ -1088,13 +1084,13 @@ class WorkflowExecutionServiceSpec
     val run = new UnitRun(executionPlan, Some(environments))
     try {
       run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
-      val fetching = preparingNlp(environments)
+      val building = preparingNlp(environments)
 
       // As the workflow's error handler records what fails in a run: the run ends FAILED, and
       // its engine is left to whoever lets go of the run.
       run.store.transitionTo(FAILED) shouldBe true
       run.engine.getOrElse(fail("no engine")).isActive shouldBe true
-      fetching.done(Present)
+      building.done()
 
       Thread.sleep(300)
       startWorkflowAsked(run) shouldBe false

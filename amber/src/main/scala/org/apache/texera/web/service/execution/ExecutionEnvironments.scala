@@ -33,7 +33,7 @@ import scala.jdk.CollectionConverters._
 
 /**
   * What each Python operator of an execution ran in: the environment version a compile for the
-  * run bound it to, and the build of that version its computing unit fetched (the table
+  * run bound it to, and the build of that version its computing unit ran (the table
   * `execution_environment`). The Dashboard service writes the rows when it creates the
   * execution, from the plan it hands the unit, as a unit writes no row.
   */

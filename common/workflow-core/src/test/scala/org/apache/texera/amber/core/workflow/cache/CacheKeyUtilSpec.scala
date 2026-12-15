@@ -295,7 +295,8 @@ class CacheKeyUtilSpec extends AnyFlatSpec with Matchers {
         ),
         "b"
       ).hash
-    def build(key: Char) = EnvironmentBuild(key.toString * 64, None, None)
+    def build(key: Char) =
+      EnvironmentBuild(key.toString * 64, s"1/1/cpu-x86_64-${key.toString * 12}")
     val nlp = BoundEnvironment("nlp", 12, 3, Seq(build('e'), build('d')))
     keyIn(nlp) should not equal keyOf(planOf(eid = 41), "b").hash
     keyIn(nlp) should not equal keyIn(nlp.copy(builds = Seq(build('f'), build('d'))))

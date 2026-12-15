@@ -19,7 +19,6 @@
 
 package org.apache.texera.service.environment
 
-import org.apache.texera.amber.core.workflow.EnvironmentBuildManifest
 import org.apache.texera.amber.core.workflow.EnvironmentBuildManifest.{Failed, Made}
 import org.apache.texera.common.python.{BuiltinEnvironment, PythonRuntime}
 import org.apache.texera.dao.DatabaseFlatSpec
@@ -30,9 +29,14 @@ import org.apache.texera.dao.jooq.generated.enums.{
   UserRoleEnum
 }
 import org.apache.texera.dao.jooq.generated.tables.records.EnvironmentBuildRecord
+import org.apache.texera.filespace.{FileSpace, Folders}
 import org.apache.texera.resource.Environments
+import org.apache.texera.service.environment.BuildArchiveFixture._
 
+import java.io.{ByteArrayInputStream, IOException, InputStream}
+import java.nio.file.{Files, Path}
 import java.time.{Duration, Instant}
+import java.util.concurrent.{CountDownLatch, Executor, Executors, TimeUnit}
 import scala.collection.mutable
 
 class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
@@ -89,36 +93,58 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
   }
 
   /**
-    * The bucket of builds, as the manager writes what came of each build in it: what is written,
-    * with what the build's row said when it was. It cannot be reached while `reachable` is not.
+    * The bucket of builds: the archive each builder uploaded, by its build's key, how often each
+    * was opened, and what the build's row said when it was. It cannot be reached while
+    * `reachable` is not.
     */
-  private class FakeManifests extends BuildManifests {
-    val written = mutable.LinkedHashMap.empty[String, EnvironmentBuildManifest]
-    val rowWhenWritten = mutable.Map.empty[String, EnvironmentBuildStatusEnum]
+  private class FakeBucket extends BuildArchives {
+    val archives = mutable.Map.empty[String, Array[Byte]]
+    val opened = mutable.ArrayBuffer.empty[String]
+    val rowWhenOpened = mutable.Map.empty[String, EnvironmentBuildStatusEnum]
     var reachable = true
 
-    override def write(buildKey: String, manifest: EnvironmentBuildManifest): Unit = {
-      if (!reachable) throw new IllegalStateException("Connection refused")
-      rowWhenWritten(buildKey) = getDSLContext
+    override def open(buildKey: String): InputStream = {
+      opened += buildKey
+      if (!reachable) throw new IOException("Connection refused")
+      rowWhenOpened(buildKey) = getDSLContext
         .selectFrom(ENVIRONMENT_BUILD)
         .where(ENVIRONMENT_BUILD.BUILD_KEY.eq(buildKey))
         .fetchOne()
         .getStatus
-      written(buildKey) = manifest
+      new ByteArrayInputStream(archives(buildKey))
     }
   }
 
+  /** Runs what it is given when the test says so: an import that takes a while. */
+  private class Later extends Executor {
+    val waiting = mutable.Queue.empty[Runnable]
+    override def execute(task: Runnable): Unit = waiting.enqueue(task)
+    def runAll(): Unit = while (waiting.nonEmpty) waiting.dequeue().run()
+  }
+
+  // An import that is over by the time the round goes on.
+  private val AtOnce: Executor = (task: Runnable) => task.run()
+
   private var runner: FakeRunner = _
-  private var manifests: FakeManifests = _
-  private var now: Instant = _
+  private var bucket: FakeBucket = _
+  private var root: Path = _
+  private var space: FileSpace = _
+  private var importer: BuildImporter = _
+  // Read by the thread of an import too.
+  @volatile private var now: Instant = _
   private var builds: EnvironmentBuilds = _
   private var owner: Integer = _
 
-  private def buildsWith(maxRunning: Int) =
+  private def buildsWith(
+      maxRunning: Int,
+      imports: Executor = AtOnce,
+      asking: BuildRunner = runner,
+      putting: BuildImporter = importer
+  ) =
     new EnvironmentBuilds(
-      runner,
+      asking,
       Links,
-      manifests,
+      putting,
       EnvironmentBuilds.Settings(
         maxRunning = maxRunning,
         timeout = Duration.ofMinutes(30),
@@ -127,6 +153,7 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
         gpuTorchBackend = "cu129",
         runtimeRequirements = Runtime
       ),
+      imports,
       context = () => getDSLContext,
       clock = () => now
     )
@@ -158,10 +185,17 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
       .foreach(_ => ())
     Environments.syncBuiltins(ctx, Seq(Default, Plotting, Torch))
     runner = new FakeRunner
-    manifests = new FakeManifests
+    bucket = new FakeBucket
+    root = Files.createTempDirectory("environment-builds-")
+    space = FileSpace.open(root)
+    importer = new BuildImporter(space, bucket)
     now = Instant.parse("2026-12-12T10:00:00Z")
     builds = buildsWith(maxRunning = 2)
   }
+
+  override protected def afterEach(): Unit =
+    try Folders.remove(root)
+    finally super.afterEach()
 
   private def buildOf(key: String, hardware: EnvironmentHardwareEnum): EnvironmentBuildRecord = {
     val ctx = getDSLContext
@@ -175,11 +209,36 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
   private def bidOf(key: String, hardware: EnvironmentHardwareEnum): Int =
     buildOf(key, hardware).getBid.intValue
 
-  private def succeed(key: String, hardware: EnvironmentHardwareEnum, packages: Seq[String]) = {
+  private def placeOf(build: EnvironmentBuildRecord): String =
+    Environments.placeOf(getDSLContext, build)
+
+  private def placeOf(key: String, hardware: EnvironmentHardwareEnum): String =
+    placeOf(buildOf(key, hardware))
+
+  /** The folder of a build in the file space, where a unit runs it. */
+  private def folderOf(key: String, hardware: EnvironmentHardwareEnum): Path =
+    space.environments.resolve(placeOf(key, hardware))
+
+  /** What the file space says came of a build: what a unit that waits for it reads. */
+  private def cameOf(key: String, hardware: EnvironmentHardwareEnum) =
+    importer.manifestAt(placeOf(key, hardware))
+
+  /**
+    * The builder of a build finishes: its archive is in the bucket, and it says what it made.
+    *
+    * @return what it says
+    */
+  private def succeed(
+      key: String,
+      hardware: EnvironmentHardwareEnum,
+      packages: Seq[String]
+  ): BuildResult = {
     val build = buildOf(key, hardware)
-    runner.states((build.getBid.intValue, build.getAttempt.intValue)) = RunState.Succeeded(
-      BuildResult("3.12.11", packages, "e" * 64, 1234L)
-    )
+    val archive = archiveOf(placeOf(build), filesOf(placeOf(build)))
+    bucket.archives(build.getBuildKey) = archive
+    val made = resultOf(archive, packages)
+    runner.states((build.getBid.intValue, build.getAttempt.intValue)) = RunState.Succeeded(made)
+    made
   }
 
   private def building: Int =
@@ -200,12 +259,15 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     val cpu = runner.started.find(_.bid == bidOf("default", CPU)).get
     cpu.uploadUrl shouldBe s"https://store/write/${cpu.buildKey}"
     cpu.attempt shouldBe 1
+    // It makes the build where a unit will have it: at its place, under the units' root.
+    cpu.place shouldBe placeOf("default", CPU)
+    cpu.root shouldBe "/var/lib/texera/environments"
     buildOf("plotting", CPU).getStatus shouldBe PENDING
   }
 
-  it should "record a build that succeeded as READY, and start a build on it with its packages" in {
+  it should "put a build its builder made into the file space, record it as READY, and start a build on it with its packages" in {
     builds.tick()
-    succeed("default", CPU, Seq("numpy==2.1.0", "pandas==2.2.3", "pytz==2025.2"))
+    val made = succeed("default", CPU, Seq("numpy==2.1.0", "pandas==2.2.3", "pytz==2025.2"))
 
     builds.tick()
 
@@ -213,27 +275,36 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     default.getStatus shouldBe READY
     default.getPythonFull shouldBe "3.12.11"
     default.getPackages.toSeq shouldBe Seq("numpy==2.1.0", "pandas==2.2.3", "pytz==2025.2")
-    default.getArchiveSha256 shouldBe "e" * 64
-    default.getArchiveBytes shouldBe 1234L
+    default.getArchiveSha256 shouldBe made.sha256
+    default.getArchiveBytes shouldBe made.bytes
     runner.released should contain((default.getBid.intValue, 1))
-    // What came of it is written beside its archive, for the units that wait for it, before
-    // its row says so.
-    manifests.written.toMap shouldBe Map(
-      default.getBuildKey -> Made(
-        "e" * 64,
-        1234L,
+    // It is at its place, where a unit runs it, and the file space says so, for the units that
+    // wait for it, before its row does.
+    Files.isRegularFile(folderOf("default", CPU).resolve("venv/bin/python")) shouldBe true
+    cameOf("default", CPU) shouldBe Some(
+      Made(
+        made.sha256,
+        made.bytes,
         "3.12.11",
         Seq("numpy==2.1.0", "pandas==2.2.3", "pytz==2025.2")
       )
     )
-    manifests.rowWhenWritten(default.getBuildKey) shouldBe BUILDING
+    bucket.rowWhenOpened(default.getBuildKey) shouldBe BUILDING
+    // Nothing came of Default's GPU build yet.
+    cameOf("default", GPU) shouldBe None
+    Files.exists(folderOf("default", GPU)) shouldBe false
     // Default's GPU build still runs, so one more starts: the oldest that waits on Default's CPU one.
     val next = runner.started.last
     Set(bidOf("plotting", CPU), bidOf("torch", CPU)) should contain(next.bid)
     next.python shouldBe None
     next.constraints shouldBe Seq("numpy==2.1.0", "pandas==2.2.3", "pytz==2025.2")
     next.bases shouldBe Seq(
-      BaseBuild(default.getBuildKey, s"https://store/read/${default.getBuildKey}", "e" * 64)
+      BaseBuild(
+        default.getBuildKey,
+        placeOf("default", CPU),
+        s"https://store/read/${default.getBuildKey}",
+        made.sha256
+      )
     )
     building shouldBe 2
   }
@@ -268,6 +339,20 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
       buildOf("plotting", CPU).getBuildKey,
       buildOf("default", CPU).getBuildKey
     )
+    task.bases.map(_.place) shouldBe Seq(placeOf("plotting", CPU), placeOf("default", CPU))
+    // Its own version of its own environment: no build of another is at its place.
+    task.place shouldBe placeOf(
+      Environments
+        .findBuild(
+          ctx,
+          Environments.newest(ctx, nlp).get.getEvid,
+          CPU,
+          PythonRuntime.digest,
+          PythonRuntime.arch
+        )
+        .get
+    )
+    task.place should startWith(s"$nlp/1/cpu-")
     task.constraints shouldBe Runtime :+ "plotly==5.24.1"
     Environments.newest(ctx, nlp).get.getRequirements.toSeq shouldBe Seq("nltk==3.9.1")
   }
@@ -287,17 +372,79 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     runner.released should contain((bidOf("default", GPU), 1))
     // Units are told of the build that failed, which they stop at: one stacked on it they never
     // reach is told of nothing.
-    manifests.written.toMap shouldBe Map(
-      buildOf("default", GPU).getBuildKey -> Failed("Installing Python failed:\nno network")
-    )
-    manifests.rowWhenWritten(buildOf("default", GPU).getBuildKey) shouldBe BUILDING
+    cameOf("default", GPU) shouldBe Some(Failed("Installing Python failed:\nno network"))
+    cameOf("torch", GPU) shouldBe None
+    Files.exists(folderOf("default", GPU)) shouldBe false
   }
 
-  it should "leave a build being made while what came of it cannot be written, and record it once it can be" in {
+  it should "fail a build whose archive is not the one its builder made, and leave nothing to run" in {
     builds.tick()
-    succeed("default", CPU, Runtime)
+    val made = succeed("default", GPU, Runtime)
+    val key = buildOf("default", GPU).getBuildKey
+    // Replaced in the bucket after its builder said what it made.
+    bucket.archives(key) = archiveOf(
+      placeOf("default", GPU),
+      filesOf(placeOf("default", GPU)) :+ ("venv/extra.py" -> "import os\n")
+    )
+
+    builds.tick()
+
+    val failed = buildOf("default", GPU)
+    failed.getStatus shouldBe FAILED
+    failed.getError should startWith("The build's archive is not the one its builder made")
+    failed.getError should include(made.sha256)
+    failed.getArchiveSha256 shouldBe null
+    cameOf("default", GPU) shouldBe Some(Failed(failed.getError))
+    Files.exists(folderOf("default", GPU)) shouldBe false
+    runner.released should contain((bidOf("default", GPU), 1))
+    buildOf("torch", GPU).getStatus shouldBe FAILED
+    buildOf("torch", GPU).getError shouldBe EnvironmentBuilds.StacksOnFailed
+  }
+
+  it should "leave a build being made while its archive cannot be read, and try again after a while, however long it takes" in {
+    builds.tick()
+    val made = succeed("default", CPU, Runtime)
+    val key = buildOf("default", CPU).getBuildKey
+    bucket.reachable = false
+
+    builds.tick()
+
+    // Nothing is wrong with the build: it stays as its builder left it, and where it ran.
+    buildOf("default", CPU).getStatus shouldBe BUILDING
+    buildOf("default", CPU).getFinishedAt shouldBe null
+    buildOf("default", CPU).getArchiveSha256 shouldBe null
+    cameOf("default", CPU) shouldBe None
+    Files.exists(folderOf("default", CPU)) shouldBe false
+    runner.released shouldBe empty
+    bucket.opened.count(_ == key) shouldBe 1
+
+    // Not at every round.
+    now = now.plusSeconds(30)
+    builds.tick()
+    bucket.opened.count(_ == key) shouldBe 1
+
+    // And its builder's time is over: it is not failed for taking long.
+    now = now.plus(Duration.ofMinutes(45))
+    builds.tick()
+    bucket.opened.count(_ == key) shouldBe 2
+    buildOf("default", CPU).getStatus shouldBe BUILDING
+    buildOf("default", CPU).getAttempt shouldBe 1
+
+    bucket.reachable = true
+    now = now.plusSeconds(61)
+    builds.tick()
+
+    buildOf("default", CPU).getStatus shouldBe READY
+    cameOf("default", CPU) shouldBe Some(Made(made.sha256, made.bytes, "3.12.11", Runtime))
+    runner.released should contain((bidOf("default", CPU), 1))
+  }
+
+  it should "leave a build being made while the file space cannot be written, and record it once it can be" in {
+    builds.tick()
+    val made = succeed("default", CPU, Runtime)
     runner.states((bidOf("default", GPU), 1)) = RunState.Failed("no network")
-    manifests.reachable = false
+    // As a file space that went away: nothing can be written whole in it.
+    Files.delete(space.staging)
 
     builds.tick()
 
@@ -306,23 +453,154 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     for (hardware <- Seq(CPU, GPU)) {
       buildOf("default", hardware).getStatus shouldBe BUILDING
       buildOf("default", hardware).getFinishedAt shouldBe null
+      cameOf("default", hardware) shouldBe None
     }
-    buildOf("default", CPU).getArchiveSha256 shouldBe null
     runner.released shouldBe empty
-    manifests.written shouldBe empty
     building shouldBe 2
 
-    manifests.reachable = true
+    Files.createDirectory(space.staging)
+    now = now.plusSeconds(61)
     builds.tick()
 
     buildOf("default", CPU).getStatus shouldBe READY
     buildOf("default", GPU).getStatus shouldBe FAILED
     buildOf("default", GPU).getError shouldBe "no network"
-    manifests.written.toMap shouldBe Map(
-      buildOf("default", CPU).getBuildKey -> Made("e" * 64, 1234L, "3.12.11", Runtime),
-      buildOf("default", GPU).getBuildKey -> Failed("no network")
-    )
+    cameOf("default", CPU) shouldBe Some(Made(made.sha256, made.bytes, "3.12.11", Runtime))
+    cameOf("default", GPU) shouldBe Some(Failed("no network"))
     runner.released.toSet shouldBe Set((bidOf("default", CPU), 1), (bidOf("default", GPU), 1))
+  }
+
+  it should "record what the file space says came of a build, whatever its builder says by then" in {
+    builds.tick()
+    // Another manager put Default's CPU build into the file space, and stopped before it wrote
+    // its row; and said that the GPU build failed. Their builders are gone.
+    val made = succeed("default", CPU, Runtime)
+    importer.importBuild(buildOf("default", CPU).getBuildKey, placeOf("default", CPU), made)
+    importer.fail(placeOf("default", GPU), "no network")
+    runner.states.clear()
+    bucket.opened.clear()
+
+    builds.tick()
+
+    val ready = buildOf("default", CPU)
+    ready.getStatus shouldBe READY
+    ready.getPythonFull shouldBe "3.12.11"
+    ready.getPackages.toSeq shouldBe Runtime
+    ready.getArchiveSha256 shouldBe made.sha256
+    ready.getArchiveBytes shouldBe made.bytes
+    buildOf("default", GPU).getStatus shouldBe FAILED
+    buildOf("default", GPU).getError shouldBe "no network"
+    // Nothing is read or made again.
+    bucket.opened shouldBe empty
+    buildOf("default", CPU).getAttempt shouldBe 1
+  }
+
+  it should "leave a build to the manager that is putting it into the file space" in {
+    builds.tick()
+    succeed("default", CPU, Runtime)
+    val bid = bidOf("default", CPU)
+    val key = buildOf("default", CPU).getBuildKey
+    // Another manager holds the build, on a connection of its own, as one that unpacks it does.
+    val other = getDSLContext.configuration().connectionProvider().acquire()
+    try {
+      val lock = other.prepareStatement("SELECT pg_advisory_lock(?, ?)")
+      lock.setInt(1, EnvironmentBuilds.BuildLock)
+      lock.setInt(2, bid)
+      lock.execute()
+      lock.close()
+
+      // However long it takes it: this manager neither unpacks it, fails it nor starts it again.
+      now = now.plus(Duration.ofMinutes(45))
+      builds.tick()
+
+      buildOf("default", CPU).getStatus shouldBe BUILDING
+      buildOf("default", CPU).getAttempt shouldBe 1
+      bucket.opened should not contain key
+      cameOf("default", CPU) shouldBe None
+
+      val unlock = other.prepareStatement("SELECT pg_advisory_unlock(?, ?)")
+      unlock.setInt(1, EnvironmentBuilds.BuildLock)
+      unlock.setInt(2, bid)
+      unlock.execute()
+      unlock.close()
+    } finally getDSLContext.configuration().connectionProvider().release(other)
+
+    // It stopped before it was done: the build is this manager's to put there.
+    builds.tick()
+
+    buildOf("default", CPU).getStatus shouldBe READY
+    bucket.opened should contain(key)
+  }
+
+  it should "hold a build for as long as it puts it into the file space, so that no other manager touches it" in {
+    builds.tick()
+    val made = succeed("default", CPU, Runtime)
+    val key = buildOf("default", CPU).getBuildKey
+    // One manager reads the archive from a store that takes its time, on a thread of its own.
+    val reading = new CountDownLatch(1)
+    val goOn = new CountDownLatch(1)
+    val slow = new BuildArchives {
+      override def open(buildKey: String): InputStream = {
+        reading.countDown()
+        goOn.await(30, TimeUnit.SECONDS)
+        bucket.open(buildKey)
+      }
+    }
+    val thread = Executors.newSingleThreadExecutor()
+    val first =
+      buildsWith(maxRunning = 2, imports = thread, putting = new BuildImporter(space, slow))
+    try {
+      first.tick()
+      reading.await(30, TimeUnit.SECONDS) shouldBe true
+
+      // Another manager takes its rounds meanwhile, long after the builder's time was over.
+      now = now.plus(Duration.ofMinutes(45))
+      builds.tick()
+      builds.tick()
+
+      bucket.opened should not contain key
+      buildOf("default", CPU).getStatus shouldBe BUILDING
+      buildOf("default", CPU).getAttempt shouldBe 1
+
+      goOn.countDown()
+      thread.shutdown()
+      thread.awaitTermination(30, TimeUnit.SECONDS) shouldBe true
+    } finally thread.shutdownNow()
+
+    // The one that held it recorded it, and once.
+    buildOf("default", CPU).getStatus shouldBe READY
+    buildOf("default", CPU).getArchiveSha256 shouldBe made.sha256
+    bucket.opened.count(_ == key) shouldBe 1
+    runner.released.count(_ == ((bidOf("default", CPU), 1))) shouldBe 1
+  }
+
+  it should "put a build into the file space once, while the rounds go on, and record it as soon as it is there" in {
+    val later = new Later
+    builds = buildsWith(maxRunning = 2, imports = later)
+    builds.tick()
+    val made = succeed("default", CPU, Runtime)
+    val key = buildOf("default", CPU).getBuildKey
+
+    builds.tick()
+    builds.tick()
+    // Unpacking takes as long as the archive is large: longer than its builder had.
+    now = now.plus(Duration.ofMinutes(45))
+    builds.tick()
+
+    later.waiting should have size 1
+    buildOf("default", CPU).getStatus shouldBe BUILDING
+    buildOf("default", CPU).getAttempt shouldBe 1
+    cameOf("default", CPU) shouldBe None
+    // Default's GPU build had no such luck: its builder took too long.
+    buildOf("default", GPU).getStatus shouldBe FAILED
+
+    later.runAll()
+
+    // No round is waited for.
+    buildOf("default", CPU).getStatus shouldBe READY
+    buildOf("default", CPU).getArchiveSha256 shouldBe made.sha256
+    bucket.opened.count(_ == key) shouldBe 1
+    runner.released should contain((bidOf("default", CPU), 1))
   }
 
   it should "start again a build its builder lost, after a grace, and give it up after its attempts" in {
@@ -343,8 +621,7 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     builds.tick()
     buildOf("default", CPU).getStatus shouldBe FAILED
     buildOf("default", CPU).getError shouldBe EnvironmentBuilds.lost(2)
-    manifests.written.get(buildOf("default", CPU).getBuildKey) shouldBe
-      Some(Failed(EnvironmentBuilds.lost(2)))
+    cameOf("default", CPU) shouldBe Some(Failed(EnvironmentBuilds.lost(2)))
   }
 
   it should "stop and fail a build that takes longer than its timeout" in {
@@ -356,7 +633,7 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
     buildOf("default", CPU).getStatus shouldBe FAILED
     buildOf("default", CPU).getError shouldBe EnvironmentBuilds.tookTooLong(Duration.ofMinutes(30))
     runner.released should contain((bidOf("default", CPU), 1))
-    manifests.written.get(buildOf("default", CPU).getBuildKey) shouldBe
+    cameOf("default", CPU) shouldBe
       Some(Failed(EnvironmentBuilds.tookTooLong(Duration.ofMinutes(30))))
   }
 
@@ -409,21 +686,7 @@ class EnvironmentBuildsSpec extends DatabaseFlatSpec() {
       override def state(bid: Int, attempt: Int): RunState =
         throw new IllegalStateException("Connection refused")
     }
-    val asking = new EnvironmentBuilds(
-      silent,
-      Links,
-      manifests,
-      EnvironmentBuilds.Settings(
-        maxRunning = 2,
-        timeout = Duration.ofMinutes(30),
-        attempts = 2,
-        root = "/var/lib/texera/environments",
-        gpuTorchBackend = "cu129",
-        runtimeRequirements = Runtime
-      ),
-      context = () => getDSLContext,
-      clock = () => now
-    )
+    val asking = buildsWith(maxRunning = 2, asking = silent)
 
     now = now.plus(Duration.ofMinutes(5))
     asking.tick()
