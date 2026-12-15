@@ -147,9 +147,17 @@ Execute `sql/iceberg_postgres_catalog.sql`  to create the database for storing I
 psql -U postgres -f "sql/iceberg_postgres_catalog.sql"
 ```
 
-### Setup the LakeFS+RustFS locally
+### Setup the file space and RustFS locally
 
-Texera requires [LakeFS](https://lakefs.io/) and S3([RustFS](https://docs.rustfs.com/) is one of the implementations) as the dataset storage. Setting up these two storage services locally are required to make Texera's dataset feature functioning.
+Texera keeps the files of datasets and of models in a folder, the file space, and its other files (the tables of executions, large binaries and the archives of environments) in S3 ([RustFS](https://docs.rustfs.com/) is one of the implementations). Both are required to run Texera locally.
+
+Create an empty folder for the file space, and give it to the services in these environment variables, in the shell that starts them or in each run configuration of IntelliJ:
+```
+export TEXERA_FILE_SPACE_PROVIDER=local
+export TEXERA_FILE_SPACE_ROOT=/path/to/file-space
+export TEXERA_FILE_SPACE_UNITS_MOUNTS=/path/to/file-space/mounts
+```
+The folder goes with the `texera_db` database: when you create the database again, empty the folder too. The file service does not start on the folder of another database.
 
 Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) which contains both docker engine and docker compose. Make sure you launch the Docker after installing it.
 
@@ -160,7 +168,7 @@ cd file-service/src/main/resources
 
 Edit `docker-compose.yml` by: search for `volumes` in the file and follow the instructions in the comment. This step is required otherwise your data will be lost if containers are deleted
 
-Execute the following command to start LakeFS and RustFS:
+Execute the following command to start RustFS:
 ```
 docker compose up
 ```
@@ -190,7 +198,7 @@ If you missed the IntelliJ prompt, you can check the `Event Log` on the bottom r
 
 ### Run the backend micro services in IntelliJ
 The easiest way to run backend services is in IntelliJ. 
-Currently we have couple of micro services for different purposes. If one microservice failed after running, it may have dependency to another microservice, so wait for other ones to start, also make sure to run LakeFS docker compose:
+Currently we have couple of micro services for different purposes. If one microservice failed after running, it may have dependency to another microservice, so wait for other ones to start, also make sure to run the RustFS docker compose:
 
 | **Component** | **File Path** | **Purpose / Functionality** |
 |---|---|---|
