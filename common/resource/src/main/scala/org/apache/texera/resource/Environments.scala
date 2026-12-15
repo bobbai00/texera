@@ -19,6 +19,7 @@
 package org.apache.texera.resource
 
 import org.apache.texera.common.python.{
+  BuildPlace,
   BuiltinEnvironment,
   BuiltinEnvironments,
   PythonRequirements,
@@ -292,9 +293,10 @@ object Environments {
     }
 
   /**
-    * What names a build, its directory and its archive: a hash of what it is made from, which
-    * is known before it is built. A build that stacks on another names it, so a change anywhere
-    * under a version changes the names of the builds above it.
+    * What names a build and its archive: a hash of what it is made from, which is known before
+    * it is built. A build that stacks on another names it, so a change anywhere under a version
+    * changes the names of the builds above it. Its folder is named by its place ([[placeOf]]),
+    * which ends with the start of the key.
     */
   def buildKey(
       version: EnvironmentVersionRecord,
@@ -315,6 +317,29 @@ object Environments {
         s"base ${base.getOrElse("")}"
       )
     )
+
+  /**
+    * Where `build`, a build of `version`, is under the folder of environments in the file
+    * space: under its environment and its version ([[BuildPlace]]). It is known before the
+    * build is made: the builder makes it there, and a computing unit runs it there.
+    */
+  def placeOf(version: EnvironmentVersionRecord, build: EnvironmentBuildRecord): String = {
+    require(
+      version.getEvid == build.getEvid,
+      s"Build ${build.getBid} is not a build of version ${version.getEvid}."
+    )
+    BuildPlace.of(
+      version.getEnvid,
+      version.getVno,
+      build.getHardware.getLiteral,
+      build.getArch,
+      build.getBuildKey.trim
+    )
+  }
+
+  /** Where `build` is under the folder of environments in the file space. */
+  def placeOf(ctx: DSLContext, build: EnvironmentBuildRecord): String =
+    placeOf(ctx.selectFrom(V).where(V.EVID.eq(build.getEvid)).fetchOne(), build)
 
   /** Build `top` and the builds under it, one on another, down to a build of Default. */
   def buildChain(ctx: DSLContext, top: EnvironmentBuildRecord): Seq[EnvironmentBuildRecord] =
