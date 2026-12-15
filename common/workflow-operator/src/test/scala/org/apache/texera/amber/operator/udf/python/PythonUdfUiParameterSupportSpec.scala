@@ -27,8 +27,8 @@ import org.apache.texera.amber.core.executor.{
   OpExecInitInfo,
   OpExecWithCode
 }
+import org.apache.texera.amber.operator.TestOperators
 import org.apache.texera.amber.operator.udf.java.JavaUDFOpDesc
-import org.apache.texera.amber.core.storage.FileResolver
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.{BoundResources, PhysicalOp, RepositoryMounts}
@@ -37,79 +37,18 @@ import org.apache.texera.amber.operator.udf.r.{
   RUDFSourceOpDesc,
   RUdfUiParameterInjector
 }
-import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
-import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
-import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
-import org.apache.texera.dao.jooq.generated.tables.pojos.User
-import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import java.nio.file.{Path, Paths}
 
 /**
-  * Binds a UDF's datasets and models against real dataset and model rows, with the resolver a
-  * plan made to run is given: the one scoped to the user the plan is made for.
+  * Binds a UDF's datasets and models, in each language a UDF is written in, and gives the
+  * result the directories of a computing unit.
+  *
+  * The fixtures' resolver stands in for one that reads the catalog. No deployment has one: a
+  * compile for a run is made with none, and refuses these operators (`WorkflowCompilerSpec`).
   */
-class PythonUdfUiParameterSupportSpec
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterAll
-    with MockTexeraDB {
-
-  private def userNamed(uid: Int, name: String, role: UserRoleEnum): User = {
-    val user = new User
-    user.setUid(uid)
-    user.setName(name)
-    user.setEmail(s"$name@test.com")
-    user.setRole(role)
-    user
-  }
-
-  // `owner` owns both private resources, `grantee` may read the dataset only, and `stranger`
-  // may read neither.
-  private val owner: User = userNamed(1, "owner", UserRoleEnum.ADMIN)
-  private val grantee: User = userNamed(2, "grantee", UserRoleEnum.REGULAR)
-  private val stranger: User = userNamed(3, "stranger", UserRoleEnum.REGULAR)
-
-  override protected def beforeAll(): Unit = {
-    initializeDBAndReplaceDSLContext()
-    val config = getDSLContext.configuration()
-    val users = new UserDao(config)
-    Seq(owner, grantee, stranger).foreach(users.insert(_))
-    // The owner's private dataset `sales`, in the repository `dataset-1`, with its version v1,
-    // and the owner's private model `iris`, in the repository `model-1`, with its version v2.
-    // The database numbers the two: their ids are one sequence, whatever their repositories
-    // are called.
-    val did = ResourceFixtures.dataset(
-      getDSLContext,
-      owner.getUid,
-      name = "sales",
-      repositoryName = "dataset-1"
-    )
-    ResourceFixtures.datasetVersion(
-      getDSLContext,
-      did,
-      owner.getUid,
-      name = "v1",
-      versionHash = "d4t4"
-    )
-    val mid = ResourceFixtures.model(
-      getDSLContext,
-      owner.getUid,
-      name = "iris",
-      repositoryName = "model-1"
-    )
-    ResourceFixtures.modelVersion(
-      getDSLContext,
-      mid,
-      owner.getUid,
-      name = "v2",
-      versionHash = "m0d3l"
-    )
-    ResourceFixtures.share(getDSLContext, did, grantee.getUid, PrivilegeEnum.READ)
-  }
-
-  override protected def afterAll(): Unit = closeConnectionPool()
+class PythonUdfUiParameterSupportSpec extends AnyFlatSpec with Matchers {
 
   private val code =
     """from pytexera import *
@@ -119,8 +58,9 @@ class PythonUdfUiParameterSupportSpec
       |        yield tuple_
       |""".stripMargin
 
-  private val datasetPath = "/dataset/owner@test.com/sales/v1"
-  private val modelPath = "/model/owner@test.com/iris/v2"
+  // The two versions the fixtures' resolver pins: to `dataset-1:d4t4` and to `model-1:m0d3l`.
+  private val datasetPath = "/dataset/owner@x.com/sales/v1"
+  private val modelPath = "/model/owner@x.com/iris/v2"
 
   private def parameter(
       name: String,
@@ -141,14 +81,14 @@ class PythonUdfUiParameterSupportSpec
   private def modelParameter(value: String = modelPath): UiUDFParameter =
     parameter("MODEL", AttributeType.STRING, "model", value)
 
-  // The root the chart passes to each computing-unit pod.
+  // A directory a computing unit has datasets and models under.
   private val unitMountRoot = Paths.get("/mnt/texera-mounts")
 
-  /** Binds `op` as a plan made to run for `user` does. */
-  private def bindFor(user: User, op: PhysicalOp): BoundResources =
+  /** Binds `op` as a plan made to run does, with the fixtures' resolver. */
+  private def bind(op: PhysicalOp): BoundResources =
     op.resourceBinding
       .getOrElse(fail("an operator that names a dataset or model must hold a binding"))
-      .bind(FileResolver.repositoryVersionResolverForUser(user.getUid))
+      .bind(TestOperators.fixtureRepositoryResolver)
 
   /** What a worker of a unit that mounts under `root` is handed for `op`, bound as `bound`. */
   private def handedToWorkers(
@@ -185,11 +125,11 @@ class PythonUdfUiParameterSupportSpec
     val count = parameter("count", AttributeType.INTEGER, "", "7")
     val op = compile(udfWith(data(), modelParameter(), count))
 
-    val bound = bindFor(owner, op)
+    val pinnedOp = bind(op)
 
-    bound.mountLocators shouldBe Set("dataset-1:d4t4", "model-1:m0d3l")
+    pinnedOp.mountLocators shouldBe Set("dataset-1:d4t4", "model-1:m0d3l")
     // The plan names each repository commit, wherever a unit mounts it.
-    bound.opExecInitInfo shouldBe OpExecWithCode(
+    pinnedOp.opExecInitInfo shouldBe OpExecWithCode(
       PythonUdfUiParameterInjector.inject(
         code,
         List(
@@ -200,7 +140,7 @@ class PythonUdfUiParameterSupportSpec
       ),
       "python"
     )
-    handedToWorkers(op, bound) shouldBe OpExecWithCode(
+    handedToWorkers(op, pinnedOp) shouldBe OpExecWithCode(
       PythonUdfUiParameterInjector.inject(
         code,
         List(
@@ -221,7 +161,7 @@ class PythonUdfUiParameterSupportSpec
   it should "hand workers each mount directory under the root of the unit that runs them" in {
     val op = compile(udfWith(data()))
 
-    handedToWorkers(op, bindFor(owner, op), Paths.get("/unit/root")) shouldBe OpExecWithCode(
+    handedToWorkers(op, bind(op), Paths.get("/unit/root")) shouldBe OpExecWithCode(
       PythonUdfUiParameterInjector.inject(
         code,
         List(mounted("DATA", "dataset", "/unit/root/dataset-1/d4t4"))
@@ -230,30 +170,24 @@ class PythonUdfUiParameterSupportSpec
     )
   }
 
-  it should "pin a version for a user granted read access on it" in {
-    bindFor(grantee, compile(udfWith(data()))).mountLocators shouldBe Set("dataset-1:d4t4")
-  }
-
-  it should "refuse a version the plan's user cannot read, as if it did not exist" in {
+  it should "refuse a version its resolver does not pin when the plan is made, not while editing" in {
+    // Which versions a user may read is the resolver's to say: one it refuses, for a version
+    // that is not there or that its user may not read, is refused here as it refused it.
+    val noSuchDataset = "/dataset/owner@x.com/sales/v9"
+    val noSuchModel = "/model/owner@x.com/iris/v9"
     for (
-      (user, parameters, refused) <- Seq(
-        (stranger, Seq(data()), datasetPath),
-        (stranger, Seq(modelParameter()), modelPath),
-        // The grantee may read the dataset, but not the model beside it.
-        (grantee, Seq(data(), modelParameter()), modelPath)
+      (parameters, refused) <- Seq(
+        Seq(data(noSuchDataset)) -> noSuchDataset,
+        Seq(modelParameter(noSuchModel)) -> noSuchModel,
+        // The dataset is pinned, the model beside it is not.
+        Seq(data(), modelParameter(noSuchModel)) -> noSuchModel
       )
     ) {
+      // Compiling for the editor looks nothing up.
       val op = compile(udfWith(parameters: _*))
-      val failure = the[FileNotFoundException] thrownBy bindFor(user, op)
+      val failure = the[FileNotFoundException] thrownBy bind(op)
       failure.getMessage should include(refused)
     }
-  }
-
-  it should "refuse a version that does not exist when the plan is made, not while editing" in {
-    val op = compile(udfWith(data("/dataset/owner@test.com/sales/v9")))
-
-    val failure = the[FileNotFoundException] thrownBy bindFor(owner, op)
-    failure.getMessage should include("/dataset/owner@test.com/sales/v9")
   }
 
   "An R UDF's binding" should "resolve resource selections for both operators and APIs" in {
@@ -276,9 +210,9 @@ class PythonUdfUiParameterSupportSpec
       val op = descriptor.getPhysicalOp(WorkflowIdentity(1L), ExecutionIdentity(1L))
       descriptor.uiParameters =
         Nil // A later edit must not change the compiled binding's parameters.
-      val bound = bindFor(owner, op)
-      bound.mountLocators shouldBe Set("dataset-1:d4t4", "model-1:m0d3l")
-      handedToWorkers(op, bound) shouldBe OpExecWithCode(
+      val pinnedOp = bind(op)
+      pinnedOp.mountLocators shouldBe Set("dataset-1:d4t4", "model-1:m0d3l")
+      handedToWorkers(op, pinnedOp) shouldBe OpExecWithCode(
         RUdfUiParameterInjector.inject(
           rCode,
           List(
@@ -305,9 +239,9 @@ class PythonUdfUiParameterSupportSpec
       descriptor.uiParameters = List(data(), modelParameter())
       val op = descriptor.getPhysicalOp(WorkflowIdentity(1), ExecutionIdentity(1))
       descriptor.uiParameters = Nil
-      val bound = bindFor(owner, op)
-      bound.mountLocators shouldBe Set("dataset-1:d4t4", "model-1:m0d3l")
-      val OpExecWithCode(code, language) = handedToWorkers(op, bound): @unchecked
+      val pinnedOp = bind(op)
+      pinnedOp.mountLocators shouldBe Set("dataset-1:d4t4", "model-1:m0d3l")
+      val OpExecWithCode(code, language) = handedToWorkers(op, pinnedOp): @unchecked
       language shouldBe "java"
       val cls = JavaRuntimeCompilation.compileCode(code)
       val instance = cls.getDeclaredConstructor().newInstance()

@@ -20,8 +20,7 @@
 package org.apache.texera.amber.operator.udf
 
 import org.apache.texera.amber.core.executor.OpExecWithCode
-import org.apache.texera.amber.core.storage.RepositoryMountManager
-import org.apache.texera.amber.core.workflow.PhysicalOp
+import org.apache.texera.amber.core.workflow.{PhysicalOp, RepositoryMounts}
 import org.apache.texera.amber.operator.udf.java.JavaUdfUiParameterInjector
 import org.apache.texera.amber.operator.udf.python.PythonUdfUiParameterInjector
 import org.apache.texera.amber.operator.udf.r.RUdfUiParameterInjector
@@ -36,6 +35,9 @@ import _root_.java.nio.file.Path
   * dataset or model, the locator of the repository it was pinned to ([[UdfUiParameterSupport]]),
   * and the unit that runs the plan puts the directory it mounts that repository at in the
   * locator's place, before a worker is handed the code.
+  *
+  * No computing unit mounts one: a compile for a run names none, and a unit refuses a plan that
+  * does (design/file-space.md).
   */
 object UdfRepositoryDirectories {
 
@@ -75,7 +77,7 @@ object UdfRepositoryDirectories {
                 s"The code of operator $name does not name $locator, which its plan says it reads."
               )
             }
-            val directory = RepositoryMountManager.mountPoint(unitRoot, locator).toString
+            val directory = RepositoryMounts.directory(unitRoot, locator).toString
             mounting.replace(written(locator), written(directory))
           }
           op.copy(opExecInitInfo = OpExecWithCode(mounted, language))
