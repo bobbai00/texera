@@ -142,8 +142,7 @@ bin/texera-2-0/k8s/local/down.sh                 # removes the cluster and its d
 
 `up.sh` makes a one-node kind cluster named `texera-2-0` with a kubeconfig of its own
 (`.build/kubeconfig`), loads the images into it, installs, and waits. Texera then answers on
-`http://127.0.0.1:18280`, which opens the React app at `/alpha/`, and the object store on port 31000, where the chart
-points the links a browser downloads a dataset's file through. With `ANTHROPIC_API_KEY` set, the agent has a
+`http://127.0.0.1:18280`, which opens the React app at `/alpha/`. With `ANTHROPIC_API_KEY` set, the agent has a
 model.
 
 The end-to-end tests take the deployment's address and the kind of unit it offers. The notebook migration

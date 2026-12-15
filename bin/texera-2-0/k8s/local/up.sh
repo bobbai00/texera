@@ -49,9 +49,7 @@ if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG" >/dev/null
 else
   echo "== making the cluster $CLUSTER, with the gateway on 127.0.0.1:$PORT"
-  # Two of the node's ports are this machine's too: the gateway's (gatewayNodePort), and the object
-  # store's, 31000, where the chart points the links a browser downloads a dataset's file through
-  # (lakefs.lakefsConfig, pre_signed_endpoint http://localhost:31000).
+  # One of the node's ports is this machine's too: the gateway's (gatewayNodePort).
   kind create cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG" --config - <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -60,9 +58,6 @@ nodes:
     extraPortMappings:
       - containerPort: 30080
         hostPort: $PORT
-        listenAddress: 127.0.0.1
-      - containerPort: 31000
-        hostPort: 31000
         listenAddress: 127.0.0.1
 EOF
 fi
