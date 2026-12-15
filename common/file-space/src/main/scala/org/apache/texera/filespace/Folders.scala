@@ -24,19 +24,30 @@ import java.nio.file.{Files, LinkOption, Path}
 import scala.jdk.CollectionConverters._
 import scala.util.Using
 
-/** What the specs of this module do to their temporary folders. */
-object TestFolders {
+/** Folders of the file space, handled without following a link out of them. */
+object Folders {
 
+  private val Writable = PosixFilePermissions.fromString("rwx------")
+
+  /** The names in `folder`. */
   def names(folder: Path): Seq[String] =
     Using.resource(Files.newDirectoryStream(folder))(_.asScala.map(_.getFileName.toString).toList)
 
-  /** Removes a folder and what is in it, following no link, whatever modes a spec left there. */
-  def remove(path: Path): Unit =
-    if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-      if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
-        names(path).foreach(name => remove(path.resolve(name)))
-      }
-      Files.delete(path)
+  /**
+    * Removes `top` and all under it, the folders that cannot be written or listed too. No link
+    * is followed: a link is removed, and what it leads to is left. A path that is not there is
+    * left as it is.
+    *
+    * Nothing else may write under `top` meanwhile: a folder changed for a link between the
+    * look and the listing would be followed.
+    */
+  def remove(top: Path): Unit =
+    if (Files.isDirectory(top, LinkOption.NOFOLLOW_LINKS)) {
+      // What is in a folder is listed, and removed, by the rights of the folder.
+      Files.setPosixFilePermissions(top, Writable)
+      names(top).foreach(name => remove(top.resolve(name)))
+      Files.delete(top)
+    } else {
+      Files.deleteIfExists(top)
     }
 }

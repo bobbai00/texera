@@ -37,7 +37,7 @@ class ConformanceCheckSpec extends AnyFlatSpec with Matchers with BeforeAndAfter
     elsewhere = Files.createTempDirectory("file-space-mount-")
   }
 
-  override def afterEach(): Unit = Seq(folder, elsewhere).foreach(TestFolders.remove)
+  override def afterEach(): Unit = Seq(folder, elsewhere).foreach(Folders.remove)
 
   /** Runs the command, and gives how it ended and the lines it wrote. */
   private def run(arguments: String*): (Int, Seq[String]) = {
@@ -134,6 +134,6 @@ class ConformanceCheckSpec extends AnyFlatSpec with Matchers with BeforeAndAfter
   it should "check nothing when it is used wrongly" in {
     run(folder.toString, "--fast")
 
-    TestFolders.names(folder) shouldBe empty
+    Folders.names(folder) shouldBe empty
   }
 }

@@ -49,8 +49,11 @@ Compile / scalacOptions ++= Seq(
 // Dependencies
 /////////////////////////////////////////////////////////////////////////////
 
-// The module speaks java.nio.file and nothing else: it knows no storage product, and it takes
-// no library that would reach the classpath of every service that mounts the file space.
+// The module speaks java.nio.file: it knows no storage product. Its two libraries read the
+// archive of a build, at the versions the engine already takes them at, as they reach the
+// classpath of every service that mounts the file space.
 libraryDependencies ++= Seq(
-  "org.scalatest" %% "scalatest" % "3.2.15" % Test // ScalaTest (for unit tests)
+  "org.apache.commons" % "commons-compress" % "1.27.1", // tar
+  "com.github.luben" % "zstd-jni" % "1.5.6-6",          // zstd
+  "org.scalatest" %% "scalatest" % "3.2.15" % Test      // ScalaTest (for unit tests)
 )

@@ -54,7 +54,7 @@ class ConformanceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     elsewhere = Files.createTempDirectory("file-space-mount-")
   }
 
-  override def afterEach(): Unit = Seq(folder, elsewhere).foreach(TestFolders.remove)
+  override def afterEach(): Unit = Seq(folder, elsewhere).foreach(Folders.remove)
 
   /** The folder under a second path, as a second mount gives it. */
   private def mountOf(folder: Path): Path =
@@ -94,7 +94,7 @@ class ConformanceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   it should "leave nothing behind in the folder" in {
     Conformance.check(folder)
 
-    TestFolders.names(folder) shouldBe empty
+    Folders.names(folder) shouldBe empty
   }
 
   it should "check the read-only mount too when it is given one" in {
@@ -105,7 +105,7 @@ class ConformanceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     report.failed shouldBe empty
     for (check <- Check.all) withClue(check.says)(report.of(check).result shouldBe Passed)
     report.seenAfter.get should be < 1.second
-    TestFolders.names(folder) shouldBe empty
+    Folders.names(folder) shouldBe empty
   }
 
   // ---- a folder that cannot be checked ----
