@@ -47,8 +47,7 @@ object DashboardResource {
 
   case class DashboardSearchResult(
       results: List[DashboardClickableFileEntry],
-      more: Boolean,
-      hasMismatch: Boolean = false
+      more: Boolean
   )
 
   /*
@@ -116,26 +115,23 @@ object DashboardResource {
       query.orderBy(getOrderFields(params): _*).offset(params.offset).limit(params.count + 1)
     val queryResult = finalQuery.fetch()
 
-    val entries = List.newBuilder[DashboardClickableFileEntry]
-    var omittedEntry = false
-    queryResult.iterator().asScala.take(params.count).foreach { record =>
-      val entry = record.get("resourceType", classOf[String]) match {
-        case SearchQueryBuilder.WORKFLOW_RESOURCE_TYPE =>
-          WorkflowSearchQueryBuilder.toEntry(uid, record)
-        case SearchQueryBuilder.DATASET_RESOURCE_TYPE =>
-          DatasetSearchQueryBuilder.toEntry(uid, record)
-        case SearchQueryBuilder.MODEL_RESOURCE_TYPE =>
-          ModelSearchQueryBuilder.toEntry(uid, record)
+    val entries = queryResult
+      .iterator()
+      .asScala
+      .take(params.count)
+      .map { record =>
+        record.get("resourceType", classOf[String]) match {
+          case SearchQueryBuilder.WORKFLOW_RESOURCE_TYPE =>
+            WorkflowSearchQueryBuilder.toEntry(uid, record)
+          case SearchQueryBuilder.DATASET_RESOURCE_TYPE =>
+            DatasetSearchQueryBuilder.toEntry(uid, record)
+          case SearchQueryBuilder.MODEL_RESOURCE_TYPE =>
+            ModelSearchQueryBuilder.toEntry(uid, record)
+        }
       }
-      if (entry == null) omittedEntry = true
-      else entries += entry
-    }
+      .toList
 
-    DashboardSearchResult(
-      results = entries.result(),
-      more = queryResult.size() > params.count,
-      hasMismatch = omittedEntry && params.resourceType != SearchQueryBuilder.WORKFLOW_RESOURCE_TYPE
-    )
+    DashboardSearchResult(results = entries, more = queryResult.size() > params.count)
   }
 
   private val OrderPattern = "(Name|CreateTime|EditTime|ExecutionTime)(Asc|Desc)".r

@@ -53,7 +53,6 @@ private[dashboard] object VersionedSearchQuerySupport extends Matchers {
     // The id, download and cover slots are shared with the other versioned resources, so their
     // aliases are resource-neutral while the columns feeding them are the kind's own.
     val kindAliases = Seq(
-      "repository_name" -> "repository_name",
       id -> "versioned_resource_id",
       "is_downloadable" -> "is_versioned_resource_downloadable",
       "cover_image" -> "versioned_resource_cover_image"
@@ -69,6 +68,14 @@ private[dashboard] object VersionedSearchQuerySupport extends Matchers {
         withClue(s"$table.$column: ") {
           sql should include(s"$table.$column as $alias")
         }
+    }
+    // Its size is asked of the kind's own versions, for the row's own resource: the bytes of
+    // the one with the highest number, and 0 for a resource that has none.
+    val versions = s"texera_db.${table}_version"
+    withClue(s"$versions: ") {
+      sql should include(s"coalesce((select $versions.size_bytes from $versions ")
+      sql should include(s"where $versions.$id = texera_db.$table.$id order by $versions.vno desc")
+      sql should include regex """ 0\) as versioned_resource_size[, ]"""
     }
     // What the caller may do with it is the level the access rule gives them.
     sql should include("reached.level as access_level")

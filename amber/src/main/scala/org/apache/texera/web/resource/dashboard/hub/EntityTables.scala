@@ -44,7 +44,7 @@ object EntityTables {
       */
     val cloneTable: Option[CloneTable]
 
-    /** Set for LakeFS-backed resources, so the hub can hydrate without a per-type branch. */
+    /** Set for datasets and models, so the hub can hydrate without a per-type branch. */
     val versionedResource: Option[VersionedResourceTables[_]]
   }
 

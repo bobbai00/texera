@@ -1108,8 +1108,7 @@ class HubResourceSpec extends DatabaseFlatSpec() with MockFactory {
   }
 
   it should "answer for a model without failing on its absent clone table" in {
-    // Models are cloneless like datasets; with no likes seeded the descriptor path is not
-    // asked to size a lakeFS repository, which this suite has no stub for.
+    // Models are cloneless like datasets; none is liked here, so both buckets are empty.
     val tops = hub.getTops(Md, null, null, null).asScala
 
     tops.keySet shouldBe Set("like", "clone")
@@ -1444,9 +1443,8 @@ class HubResourceSpec extends DatabaseFlatSpec() with MockFactory {
       List("WRITE")
   }
 
-  // Every resolved id is sized through LakeFS, and a resource whose repository LakeFS cannot size
-  // is dropped. Connection-refused and 404 both surface as an ApiException, so the second case
-  // behaves the same whether or not a LakeFS answers here.
+  // Every resolved id is sized by the row of its latest version, and one with no version is
+  // listed with 0 bytes.
   "fetchDashboardVersionedResourcesByIds" should "return an empty list for an empty id list" in {
     fetchDashboardVersionedResourcesByIds(
       VersionedResourceTables.DatasetTables,
@@ -1455,18 +1453,55 @@ class HubResourceSpec extends DatabaseFlatSpec() with MockFactory {
     ) shouldBe empty
   }
 
-  it should "drop a resource whose LakeFS repository cannot be sized" in {
-    val did = seedDataset(820870, "ds_unsized")
+  it should "list each dataset with the size of its latest version, and one with no version with 0" in {
+    val sized = seedDataset(820870, "ds_sized")
+    val unversioned = seedDataset(820871, "ds_no_version")
+    // As the file service makes a dataset: it names no repository.
     getDSLContext
       .update(DATASET)
-      .set(DATASET.REPOSITORY_NAME, "hub-spec-unsized-820870")
-      .where(DATASET.DID.eq(did))
+      .setNull(DATASET.REPOSITORY_NAME)
+      .where(DATASET.DID.in(sized, unversioned))
       .execute()
+    ResourceFixtures.datasetVersion(
+      getDSLContext,
+      sized,
+      Integer.valueOf(ownerUid),
+      sizeBytes = 900L
+    )
+    ResourceFixtures.datasetVersion(
+      getDSLContext,
+      sized,
+      Integer.valueOf(ownerUid),
+      sizeBytes = 64L
+    )
 
-    fetchDashboardVersionedResourcesByIds(
+    val entries = fetchDashboardVersionedResourcesByIds(
       VersionedResourceTables.DatasetTables,
-      Seq(did),
+      Seq(sized, unversioned),
       Integer.valueOf(ownerUid)
-    ) shouldBe empty
+    )
+
+    entries.map(_.resourceType).distinct shouldBe Seq("dataset")
+    entries.flatMap(_.dataset).map(d => d.dataset.did -> d.size).toMap shouldBe
+      Map(sized -> 64L, unversioned -> 0L)
+    entries.flatMap(_.dataset).map(_.dataset.name).toSet shouldBe Set("ds_sized", "ds_no_version")
+  }
+
+  it should "list a model with the size of its latest version" in {
+    val mid = seedModel(840870, "md_sized")
+    ResourceFixtures.modelVersion(getDSLContext, mid, Integer.valueOf(ownerUid), sizeBytes = 1L)
+    ResourceFixtures.modelVersion(getDSLContext, mid, Integer.valueOf(ownerUid), sizeBytes = 8192L)
+
+    val entries = fetchDashboardVersionedResourcesByIds(
+      VersionedResourceTables.ModelTables,
+      Seq(mid),
+      Integer.valueOf(likerUid)
+    )
+
+    // Public, so a user it is not shared with is listed it, and may read it.
+    val listed = entries.flatMap(_.model)
+    listed.map(m => m.model.mid -> m.size) shouldBe Seq(mid -> 8192L)
+    listed.map(_.accessPrivilege) shouldBe Seq(PrivilegeEnum.READ)
+    listed.map(_.isOwner) shouldBe Seq(false)
   }
 }

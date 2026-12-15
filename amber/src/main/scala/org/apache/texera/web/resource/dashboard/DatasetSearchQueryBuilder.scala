@@ -29,8 +29,6 @@ import org.jooq.Field
 object DatasetSearchQueryBuilder
     extends VersionedResourceSearchQueryBuilder(VersionedResourceTables.DatasetTables) {
 
-  override protected val repositoryNameColumn: Field[String] = DATASET.REPOSITORY_NAME
-
   override protected val isDownloadableColumn: Field[java.lang.Boolean] = DATASET.IS_DOWNLOADABLE
 
   override protected val coverImageColumn: Field[String] = DATASET.COVER_IMAGE

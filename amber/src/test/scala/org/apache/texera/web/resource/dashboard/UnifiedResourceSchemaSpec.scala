@@ -101,7 +101,7 @@ class UnifiedResourceSchemaSpec extends AnyFlatSpec with Matchers {
     userEmail = USER.EMAIL,
     versionedResourceId = DATASET.DID,
     datasetStoragePath = sentinelStoragePath,
-    repositoryName = DATASET.REPOSITORY_NAME,
+    versionedResourceSize = DATASET_VERSION.SIZE_BYTES,
     isVersionedResourcePublic = RESOURCE.IS_PUBLIC,
     isVersionedResourceDownloadable = DATASET.IS_DOWNLOADABLE,
     versionedResourceCoverImage = DATASET.COVER_IMAGE,
@@ -132,7 +132,7 @@ class UnifiedResourceSchemaSpec extends AnyFlatSpec with Matchers {
     "email" -> USER.EMAIL,
     "versioned_resource_id" -> DATASET.DID,
     "dataset_storage_path" -> sentinelStoragePath,
-    "repository_name" -> DATASET.REPOSITORY_NAME,
+    "versioned_resource_size" -> DATASET_VERSION.SIZE_BYTES,
     "is_versioned_resource_public" -> RESOURCE.IS_PUBLIC,
     "is_versioned_resource_downloadable" -> DATASET.IS_DOWNLOADABLE,
     "versioned_resource_cover_image" -> DATASET.COVER_IMAGE,
@@ -178,6 +178,9 @@ class UnifiedResourceSchemaSpec extends AnyFlatSpec with Matchers {
     // The access level is a rank, so a builder that reports none lines up with one that does.
     rendered should include("cast(null as int) as \"access_level\"")
     rendered should include("cast(null as boolean) as \"is_versioned_resource_public\"")
+    // A size is a count of bytes, so a builder of resources that have none (workflows) lines up
+    // with the ones that select it.
+    rendered should include("cast(null as bigint) as \"versioned_resource_size\"")
   }
 
   // -- the de-dup behind translatedFieldSet -----------------------------------
@@ -207,8 +210,8 @@ class UnifiedResourceSchemaSpec extends AnyFlatSpec with Matchers {
   }
 
   it should "collapse the all-defaults projection down to one alias per distinct default" in {
-    // 27 slots, but only six structurally distinct default expressions, so the
-    // de-dup collapses the map to six entries. Worth pinning because it is
+    // 27 slots, but only seven structurally distinct default expressions, so the
+    // de-dup collapses the map to seven entries. Worth pinning because it is
     // surprising, and because it is what makes the keep-first rule observable at
     // all: allFields stays at 27 while the translation map does not.
     val defaults = UnifiedResourceSchema()
@@ -218,6 +221,7 @@ class UnifiedResourceSchemaSpec extends AnyFlatSpec with Matchers {
       "resourceCreationTime", // cast(null as timestamp)
       "resourceOwnerId", // cast(null as int), which the access level's default is too
       "dataset_storage_path", // cast(null as varchar)
+      "versioned_resource_size", // cast(null as bigint)
       "is_versioned_resource_public", // cast(null as boolean)
       "workflow_default_view" // cast(null as default_view_enum)
     )
@@ -236,10 +240,10 @@ class UnifiedResourceSchemaSpec extends AnyFlatSpec with Matchers {
     // `uid` duplicates ownerId (RESOURCE.OWNER_UID); the rest are slots the
     // builder left at their default, and the defaults collide by type. Whether it is
     // downloadable is the one boolean a workflow leaves at its default, now that it says
-    // whether it is public, so that slot collides with nothing.
+    // whether it is public, so that slot collides with nothing; nor does the size, the one
+    // slot that counts bytes.
     workflowSchema.allFields.map(_.getName).diff(aliases) shouldBe Seq(
       "uid",
-      "repository_name",
       "versioned_resource_cover_image",
       "model_framework",
       "model_format"
@@ -255,8 +259,9 @@ class UnifiedResourceSchemaSpec extends AnyFlatSpec with Matchers {
     // the tests above would flip, and this one says why.
     JDSL.cast(null, classOf[Integer]) shouldBe JDSL.cast(null, classOf[Integer])
     JDSL.inline("") shouldBe JDSL.inline("")
-    // ...but only within a type: the six default expressions stay distinct.
+    // ...but only within a type: the seven default expressions stay distinct.
     JDSL.cast(null, classOf[Integer]) should not be JDSL.cast(null, classOf[Timestamp])
+    JDSL.cast(null, classOf[Integer]) should not be JDSL.cast(null, classOf[java.lang.Long])
     JDSL.cast(null, classOf[String]) should not be JDSL.cast(null, classOf[DefaultViewEnum])
   }
 }

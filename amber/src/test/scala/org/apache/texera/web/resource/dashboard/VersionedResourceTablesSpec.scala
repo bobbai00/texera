@@ -23,7 +23,15 @@ import io.dropwizard.jackson.Jackson
 import org.apache.texera.amber.core.storage.{DatasetEntry, Datasets, ModelEntry, Models}
 import org.apache.texera.amber.util.JSONUtils
 import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
-import org.apache.texera.dao.jooq.generated.Tables.{DATASET, MODEL, RESOURCE, RESOURCE_ACCESS, USER}
+import org.apache.texera.dao.jooq.generated.Tables.{
+  DATASET,
+  DATASET_VERSION,
+  MODEL,
+  MODEL_VERSION,
+  RESOURCE,
+  RESOURCE_ACCESS,
+  USER
+}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum}
 import org.apache.texera.resource.AccessLevel
 import org.apache.texera.resource.ResourceAccess.Reached
@@ -36,7 +44,8 @@ import scala.jdk.CollectionConverters._
   * The descriptor is the only place a resource's columns are named, so a slot wired to the
   * wrong column still compiles and runs — it just queries the wrong field. Who is listed a
   * dataset or a model is the access rule's to say: that is asked of the database, and the joins
-  * are rendered beside. `repositorySize` is uncovered: live LakeFS call, no mockable seam.
+  * are rendered beside. How large one is, is what the row of its latest version says: that is
+  * asked of the database too.
   */
 class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = false) {
 
@@ -164,10 +173,85 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
     tables.searchIds(SearchQueryParams()) shouldBe empty
   }
 
-  it should "expose the POJO fields the hub de-dupes and sizes by" in {
+  it should "expose the POJO field the hub de-dupes by" in {
     val d = dataset(11, 22, "dataset-11")
     tables.idOf(d) shouldBe Integer.valueOf(11)
-    tables.repositoryNameOf(d) shouldBe "dataset-11"
+  }
+
+  "sizeColumn" should "size a dataset by the row of its latest version, and one with no version as 0" in {
+    def sizes: Map[Integer, Long] =
+      getDSLContext
+        .select(tables.idColumn, tables.sizeColumn)
+        .from(tables.table)
+        .where(DATASET.DID.in(privateDid, publicDid))
+        .fetch()
+        .asScala
+        .map(row => row.get(tables.idColumn) -> row.get(tables.sizeColumn).longValue)
+        .toMap
+    try {
+      sizes shouldBe Map(privateDid -> 0L, publicDid -> 0L)
+
+      // The first version is the larger: the size is the latest version's, by its number, and
+      // neither the largest nor the sum. The other dataset's versions are its own.
+      ResourceFixtures.datasetVersion(getDSLContext, privateDid, ownerUid, sizeBytes = 100L)
+      ResourceFixtures.datasetVersion(getDSLContext, privateDid, ownerUid, sizeBytes = 42L)
+      ResourceFixtures.datasetVersion(getDSLContext, publicDid, ownerUid, sizeBytes = 7L)
+      sizes shouldBe Map(privateDid -> 42L, publicDid -> 7L)
+    } finally getDSLContext
+      .deleteFrom(DATASET_VERSION)
+      .where(DATASET_VERSION.DID.in(privateDid, publicDid))
+      .execute()
+  }
+
+  it should "size a model by its own versions, not by a dataset's" in {
+    try {
+      ResourceFixtures.datasetVersion(getDSLContext, privateDid, ownerUid, sizeBytes = 11L)
+      ResourceFixtures.modelVersion(getDSLContext, privateMid, ownerUid, sizeBytes = 2048L)
+      ResourceFixtures.modelVersion(getDSLContext, privateMid, ownerUid, sizeBytes = 4096L)
+      val sizes = getDSLContext
+        .select(modelTables.idColumn, modelTables.sizeColumn)
+        .from(modelTables.table)
+        .where(MODEL.MID.in(privateMid, publicMid))
+        .fetch()
+        .asScala
+        .map(row => row.get(modelTables.idColumn) -> row.get(modelTables.sizeColumn).longValue)
+        .toMap
+      sizes shouldBe Map(privateMid -> 4096L, publicMid -> 0L)
+    } finally {
+      getDSLContext.deleteFrom(DATASET_VERSION).where(DATASET_VERSION.DID.eq(privateDid)).execute()
+      getDSLContext.deleteFrom(MODEL_VERSION).where(MODEL_VERSION.MID.eq(privateMid)).execute()
+    }
+  }
+
+  "hydrate" should "make the entry of a listed row, with the size the row was listed with" in {
+    try {
+      ResourceFixtures.datasetVersion(getDSLContext, privateDid, ownerUid, sizeBytes = 512L)
+      val listed = tables.listedFor(Integer.valueOf(readerUid), withPublic = false)
+      val row = getDSLContext
+        .select((listed.fields().toSeq :+ tables.sizeColumn): _*)
+        .from(listed)
+        .fetchOne()
+
+      val (id, entry) = tables.hydrate(row)
+      id shouldBe privateDid
+      entry.resourceType shouldBe SearchQueryBuilder.DATASET_RESOURCE_TYPE
+      val listedDataset = entry.dataset.get
+      listedDataset.dataset.did shouldBe privateDid
+      listedDataset.dataset.name shouldBe "private-dataset"
+      listedDataset.ownerEmail shouldBe ownerEmail
+      // Shared with the reader at READ, who is not its owner.
+      listedDataset.accessPrivilege shouldBe PrivilegeEnum.READ
+      listedDataset.isOwner shouldBe false
+      listedDataset.size shouldBe 512L
+    } finally getDSLContext
+      .deleteFrom(DATASET_VERSION)
+      .where(DATASET_VERSION.DID.eq(privateDid))
+      .execute()
+  }
+
+  it should "refuse a row that was listed without its size, and not take it for 0 bytes" in {
+    val row = rowsListed(tables, Integer.valueOf(readerUid), withPublic = false).fetchOne()
+    intercept[IllegalArgumentException](tables.hydrate(row))
   }
 
   it should "read a row's dataset from its own columns and its resource row's" in {
@@ -363,10 +447,9 @@ class VersionedResourceTablesSpec extends DatabaseFlatSpec(cleanupBeforeEach = f
     tables.searchIds(params) shouldBe datasetIds
   }
 
-  it should "expose the POJO fields the hub de-dupes and sizes by" in {
+  it should "expose the POJO field the hub de-dupes by" in {
     val m = model(31, 42, "model-31")
     modelTables.idOf(m) shouldBe Integer.valueOf(31)
-    modelTables.repositoryNameOf(m) shouldBe "model-31"
   }
 
   it should "read a row's model from its own columns and its resource row's" in {

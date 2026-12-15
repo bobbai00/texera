@@ -21,7 +21,7 @@ package org.apache.texera.web.resource.dashboard
 
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
-import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
+import org.apache.texera.dao.jooq.generated.Tables.{MODEL, RESOURCE, RESOURCE_ACCESS}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
@@ -48,9 +48,8 @@ import scala.jdk.CollectionConverters._
   * never executed. Keyword assertions stay on the tokens and the
   * `coalesce(...) || ' ' || coalesce(...)` expression, which `FulltextSearchQueryUtils` builds
   * before its pgroonga/tsvector branch — an assertion on either arm would depend on which suites
-  * ran earlier in the JVM. An entry is sized by lakeFS, so the tests that read entries serve a
-  * repository with `LakeFSRepositoryStub`, and cancel, or skip their entry checks, when the stub
-  * cannot hold the port (see `DatasetSearchQueryBuilderSpec`).
+  * ran earlier in the JVM. A model's size is what the row of its latest version says, and 0
+  * with no version (see `DatasetSearchQueryBuilderSpec`).
   */
 class ModelSearchQueryBuilderSpec
     extends DatabaseFlatSpec(cleanupBeforeEach = false)
@@ -62,11 +61,8 @@ class ModelSearchQueryBuilderSpec
   private val ownerUid: Integer = Integer.valueOf(9202)
   private val otherUid: Integer = Integer.valueOf(9203)
 
-  private val sizedRepo = "texera-md-sized"
-  private val lakefs = new LakeFSRepositoryStub(Map(sizedRepo -> Seq(10L, 32L)))
-
-  // The owner's public model, whose repository the stub sizes, and their private one, shared
-  // with `otherUid` at READ.
+  // The owner's public model, which has two versions, and their private one, which has none
+  // and is shared with `otherUid` at READ.
   private var publicMid: Integer = _
   private var privateMid: Integer = _
 
@@ -93,23 +89,23 @@ class ModelSearchQueryBuilderSpec
       isPublic = true,
       // Away from the column's default, so a slot that reads no column cannot match it.
       isDownloadable = false,
-      repositoryName = sizedRepo,
       coverImage = "public_model.png",
       framework = "PyTorch",
       format = "safetensors"
     )
-    privateMid = ResourceFixtures.model(
-      getDSLContext,
-      ownerUid,
-      "private_model",
-      repositoryName = "md-private"
-    )
+    privateMid = ResourceFixtures.model(getDSLContext, ownerUid, "private_model")
     ResourceFixtures.share(getDSLContext, privateMid, otherUid, PrivilegeEnum.READ)
 
-    lakefs.start()
+    // The first version is the larger, so the size an entry carries is the latest version's.
+    ResourceFixtures.modelVersion(getDSLContext, publicMid, ownerUid, sizeBytes = 4096L)
+    ResourceFixtures.modelVersion(getDSLContext, publicMid, ownerUid, sizeBytes = 42L)
+    // As the file service makes a model: it names no repository.
+    getDSLContext
+      .update(MODEL)
+      .setNull(MODEL.REPOSITORY_NAME)
+      .where(MODEL.MID.eq(publicMid))
+      .execute()
   }
-
-  override protected def onAfterAll(): Unit = lakefs.stop()
 
   private def sqlFor(
       uid: Integer,
@@ -226,7 +222,6 @@ class ModelSearchQueryBuilderSpec
       getDSLContext,
       ownerUid,
       "made_in_a_chat",
-      repositoryName = sizedRepo,
       createdIn = chat
     )
     try {
@@ -237,23 +232,19 @@ class ModelSearchQueryBuilderSpec
       listedFor(otherUid, includePublic = false) shouldBe
         Map(privateMid -> AccessLevel.Read, made -> AccessLevel.Write)
 
-      if (lakefs.bound) {
-        // The dashboard's search itself: the entry says what the conversation gives the caller.
-        val found = searchedBy(otherUid, "model_search_other").find(_.model.mid == made).value
-        found.accessPrivilege shouldBe PrivilegeEnum.WRITE
-        found.isOwner shouldBe false
-        found.ownerEmail shouldBe "model_search_owner@mail.com"
-        found.model.name shouldBe "made_in_a_chat"
-      }
+      // The dashboard's search itself: the entry says what the conversation gives the caller.
+      val found = searchedBy(otherUid, "model_search_other").find(_.model.mid == made).value
+      found.accessPrivilege shouldBe PrivilegeEnum.WRITE
+      found.isOwner shouldBe false
+      found.ownerEmail shouldBe "model_search_owner@mail.com"
+      found.model.name shouldBe "made_in_a_chat"
 
       getDSLContext
         .deleteFrom(RESOURCE_ACCESS)
         .where(RESOURCE_ACCESS.RID.eq(chat).and(RESOURCE_ACCESS.UID.eq(otherUid)))
         .execute()
       listedFor(otherUid, includePublic = false) shouldBe Map(privateMid -> AccessLevel.Read)
-      if (lakefs.bound) {
-        searchedBy(otherUid, "model_search_other").map(_.model.mid) should not contain made
-      }
+      searchedBy(otherUid, "model_search_other").map(_.model.mid) should not contain made
     } finally {
       getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.in(made, chat)).execute()
     }
@@ -296,9 +287,7 @@ class ModelSearchQueryBuilderSpec
     sql should not include "group by"
   }
 
-  "toEntry" should "carry every model column, framework and format included, and the lakeFS size" in {
-    lakefs.requireBound()
-
+  "toEntry" should "carry every model column, framework and format included, and the size of its latest version" in {
     val rows = ModelSearchQueryBuilder
       .constructQuery(
         ownerUid,
@@ -315,7 +304,8 @@ class ModelSearchQueryBuilderSpec
     found.model.ownerUid shouldBe ownerUid
     found.model.name shouldBe "public_model"
     found.model.description shouldBe "description of public_model"
-    found.model.repositoryName shouldBe sizedRepo
+    // As the file service makes a model, it names no repository, and is listed all the same.
+    found.model.repositoryName shouldBe null
     found.model.isPublic shouldBe true
     found.model.isDownloadable shouldBe false
     found.model.coverImage shouldBe "public_model.png"
@@ -325,7 +315,13 @@ class ModelSearchQueryBuilderSpec
     found.ownerEmail shouldBe "model_search_owner@mail.com"
     found.accessPrivilege shouldBe PrivilegeEnum.WRITE
     found.isOwner shouldBe true
-    // 10 + 32 across the newest commit's two objects.
+    // What the row of version 2 says, not the 4096 of version 1.
     found.size shouldBe 42L
+  }
+
+  "DashboardResource.searchAllResources" should "list a model that has no version, with 0 bytes" in {
+    // A model is listed from the moment it is made, before anything is uploaded to it.
+    val sizes = searchedBy(ownerUid, "model_search_owner").map(m => m.model.mid -> m.size).toMap
+    sizes shouldBe Map(publicMid -> 42L, privateMid -> 0L)
   }
 }

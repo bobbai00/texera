@@ -31,16 +31,13 @@ import org.jooq.{Condition, Field, Record, TableLike}
 import scala.jdk.CollectionConverters.CollectionHasAsScala
 
 /**
-  * The one copy of FROM / WHERE / projection / hydration for every LakeFS-backed resource. A
-  * concrete builder supplies only its [[VersionedResourceTables]] descriptor and the three
-  * projected columns the descriptor does not already name.
+  * The one copy of FROM / WHERE / projection / hydration for every resource that has versions
+  * of files (dataset, model). A concrete builder supplies only its [[VersionedResourceTables]]
+  * descriptor and the projected columns the descriptor does not already name.
   */
 abstract class VersionedResourceSearchQueryBuilder[E](
     tables: VersionedResourceTables[E]
 ) extends SearchQueryBuilder {
-
-  /** The resource's LakeFS repository name, which [[VersionedResourceTables.hydrate]] sizes. */
-  protected val repositoryNameColumn: Field[String]
 
   protected val isDownloadableColumn: Field[java.lang.Boolean]
 
@@ -74,7 +71,7 @@ abstract class VersionedResourceSearchQueryBuilder[E](
       accessLevel = tables.accessLevelColumn,
       userEmail = USER.EMAIL,
       versionedResourceId = tables.idColumn,
-      repositoryName = repositoryNameColumn,
+      versionedResourceSize = tables.sizeColumn,
       isVersionedResourcePublic = tables.isPublicColumn,
       isVersionedResourceDownloadable = isDownloadableColumn,
       versionedResourceCoverImage = coverImageColumn,
@@ -120,6 +117,5 @@ abstract class VersionedResourceSearchQueryBuilder[E](
       uid: Integer,
       record: Record
   ): DashboardResource.DashboardClickableFileEntry =
-    // null = mismatch; searchAllResources drops it and flips hasMismatch.
-    tables.hydrate(record).map(_._2).orNull
+    tables.hydrate(record)._2
 }

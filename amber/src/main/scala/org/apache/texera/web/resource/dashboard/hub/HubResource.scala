@@ -278,19 +278,21 @@ object HubResource {
 
   /**
     * Those of `ids` that are on the public shelf or that `uid` reaches, one row for each, which
-    * carries what the viewer may do with it and nobody else's access.
+    * carries what the viewer may do with it and nobody else's access, and the resource's size.
     */
   private[hub] def versionedResourcesByIdsQuery(
       tables: VersionedResourceTables[_],
       ids: Seq[Integer],
       uid: Integer
-  ) =
+  ) = {
+    val listed = tables.listedFor(uid, withPublic = true)
     context
-      .select()
-      .from(tables.listedFor(uid, withPublic = true))
+      .select((listed.fields().toSeq :+ tables.sizeColumn): _*)
+      .from(listed)
       .where(tables.idColumn.in(ids: _*))
+  }
 
-  /** Hydrates ids of one LakeFS-backed resource into hub entries; unsizable resources are dropped. */
+  /** Hydrates ids of one kind of dataset or model into hub entries. */
   def fetchDashboardVersionedResourcesByIds(
       tables: VersionedResourceTables[_],
       ids: Seq[Integer],
@@ -304,8 +306,7 @@ object HubResource {
       .fetch()
       .iterator()
       .asScala
-      .flatMap(record => tables.hydrate(record))
-      .map(_._2)
+      .map(record => tables.hydrate(record)._2)
       .toList
   }
 }

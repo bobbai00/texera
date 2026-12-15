@@ -97,7 +97,7 @@ class DatasetResourceSpec
   }
 
   "DatasetResource /owner view" should "get deduplicated datasets created by owner and shared publicly" in {
-    // Only metadatas of dataset and the user is maintained - no dataset is actually created in LakeFS
+    // Only the rows of the dataset and of the user are kept: no file of the dataset is anywhere.
     // Create dataset. Its owner may write it by owning it, with no row in its access list.
     val did = insertTestDataset()
     assert(getDSLContext.fetchCount(RESOURCE_ACCESS, RESOURCE_ACCESS.RID.eq(did)) == 0)
@@ -119,7 +119,7 @@ class DatasetResourceSpec
   }
 
   "/search API" should "deduplicate datasets shared both publicly and explicitly with NON-WRITE permissions" in {
-    // Only metadatas of dataset and the user is maintained - no dataset is actually created in LakeFS
+    // Only the rows of the dataset and of the user are kept: no file of the dataset is anywhere.
     // Create dataset
     val did = insertTestDataset()
 

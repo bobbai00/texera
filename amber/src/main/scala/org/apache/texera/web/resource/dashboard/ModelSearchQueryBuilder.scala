@@ -29,8 +29,6 @@ import org.jooq.Field
 object ModelSearchQueryBuilder
     extends VersionedResourceSearchQueryBuilder(VersionedResourceTables.ModelTables) {
 
-  override protected val repositoryNameColumn: Field[String] = MODEL.REPOSITORY_NAME
-
   override protected val isDownloadableColumn: Field[java.lang.Boolean] = MODEL.IS_DOWNLOADABLE
 
   override protected val coverImageColumn: Field[String] = MODEL.COVER_IMAGE

@@ -21,7 +21,7 @@ package org.apache.texera.web.resource.dashboard
 
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
-import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
+import org.apache.texera.dao.jooq.generated.Tables.{DATASET, RESOURCE, RESOURCE_ACCESS}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
@@ -53,10 +53,8 @@ import scala.jdk.CollectionConverters._
   * without the public ones when `includePublic` is false. Those are checked against the rows the
   * database returns; the projection and the joins against the rendered SQL.
   *
-  * LakeFS caches its configured endpoint. The stub (`LakeFSRepositoryStub`, shared with the model's
-  * spec) binds there for the duration of this suite without changing StorageConfig. If the port is
-  * occupied, successful hydration cases cancel while the SQL tests and missing-repository case
-  * still run.
+  * A dataset's size is what the row of its latest version says, and 0 with no version: the query
+  * itself selects it, so every dataset a search finds has an entry.
   */
 class DatasetSearchQueryBuilderSpec
     extends DatabaseFlatSpec(cleanupBeforeEach = false)
@@ -70,35 +68,15 @@ class DatasetSearchQueryBuilderSpec
   private val ownerUid: Integer = Integer.valueOf(9101)
   private val otherUid: Integer = Integer.valueOf(9102)
 
+  // A public dataset with two versions, and one with none.
   private val sizedDid: Integer = Integer.valueOf(9001)
-  private val goneDid: Integer = Integer.valueOf(9002)
+  private val emptyDid: Integer = Integer.valueOf(9002)
 
   // The owner's private dataset, shared with `otherUid` at READ and with nobody else.
   private val privateDid: Integer = Integer.valueOf(9003)
 
   /** Every public dataset `beforeAll` seeds, so row-count assertions do not hard-code the fixture size. */
-  private val publicDids: Seq[Integer] = Seq(sizedDid, goneDid)
-
-  private val sizedRepo = "texera-ds-sized"
-  private val goneRepo = "texera-ds-gone"
-
-  // ---------------------------------------------------------------------------------------------
-  // lakeFS loopback stub, bound at the endpoint the config already names (see the class comment).
-  // ---------------------------------------------------------------------------------------------
-
-  /**
-    * Two objects, 10 + 32 bytes, so the size the entry carries is a value nothing else produces.
-    * Every other repository — `goneRepo` included — is one lakeFS does not have.
-    */
-  private val lakefs = new LakeFSRepositoryStub(Map(sizedRepo -> Seq(10L, 32L)))
-
-  private def stubBound: Boolean = lakefs.bound
-
-  /**
-    * Tests that need `retrieveRepositorySize` to *succeed* can only run if the stub owns the
-    * configured port. Cancelling is the documented environmental skip; it is not a failure.
-    */
-  private def requireStub(): Unit = lakefs.requireBound()
+  private val publicDids: Seq[Integer] = Seq(sizedDid, emptyDid)
 
   // ---------------------------------------------------------------------------------------------
   // Fixture
@@ -116,7 +94,6 @@ class DatasetSearchQueryBuilderSpec
   private def seedDataset(
       did: Integer,
       name: String,
-      repositoryName: String,
       isDownloadable: Boolean,
       isPublic: Boolean = true
   ): Unit =
@@ -127,7 +104,6 @@ class DatasetSearchQueryBuilderSpec
       description = s"description of $name",
       isPublic = isPublic,
       isDownloadable = isDownloadable,
-      repositoryName = repositoryName,
       did = did,
       coverImage = s"$name.png"
     )
@@ -138,15 +114,24 @@ class DatasetSearchQueryBuilderSpec
       .insert(user(ownerUid, "dataset_search_owner"), user(otherUid, "dataset_search_other"))
     // The two public datasets are shared with nobody: `otherUid` sees them purely because they
     // are public, which is what READ and no more comes from.
-    seedDataset(sizedDid, "sized_dataset", sizedRepo, isDownloadable = false)
-    seedDataset(goneDid, "gone_dataset", goneRepo, isDownloadable = true)
-    seedDataset(privateDid, "private_dataset", "texera-ds-private", isDownloadable = true, false)
+    seedDataset(sizedDid, "sized_dataset", isDownloadable = false)
+    seedDataset(emptyDid, "empty_dataset", isDownloadable = true)
+    seedDataset(privateDid, "private_dataset", isDownloadable = true, isPublic = false)
     ResourceFixtures.share(getDSLContext, privateDid, otherUid, PrivilegeEnum.READ)
 
-    lakefs.start()
+    // The first version is the larger, so the size the entry carries is the latest version's
+    // and neither the largest nor the sum. The private dataset has a version too, of a size no
+    // other has: it is no other dataset's.
+    ResourceFixtures.datasetVersion(getDSLContext, sizedDid, ownerUid, sizeBytes = 100L)
+    ResourceFixtures.datasetVersion(getDSLContext, sizedDid, ownerUid, sizeBytes = 42L)
+    ResourceFixtures.datasetVersion(getDSLContext, privateDid, ownerUid, sizeBytes = 7L)
+    // As the file service makes a dataset: it names no repository.
+    getDSLContext
+      .update(DATASET)
+      .setNull(DATASET.REPOSITORY_NAME)
+      .where(DATASET.DID.eq(sizedDid))
+      .execute()
   }
-
-  override protected def onAfterAll(): Unit = lakefs.stop()
 
   /** Evaluates `body` with `u` on the access list of dataset `did` at `privilege`, then takes them off it. */
   private def withShare(did: Integer, u: Integer, privilege: PrivilegeEnum)(body: => Unit): Unit = {
@@ -200,10 +185,10 @@ class DatasetSearchQueryBuilderSpec
   it should "match no grant rows at all" in {
     // An anonymous caller can never pick up somebody else's access row: a public dataset that is
     // shared with a user at WRITE is theirs to read and no more.
-    withShare(goneDid, otherUid, PrivilegeEnum.WRITE) {
-      listedFor(otherUid, includePublic = true)(goneDid) shouldBe AccessLevel.Write
+    withShare(emptyDid, otherUid, PrivilegeEnum.WRITE) {
+      listedFor(otherUid, includePublic = true)(emptyDid) shouldBe AccessLevel.Write
       listedFor(null, includePublic = true) shouldBe
-        Map(sizedDid -> AccessLevel.Read, goneDid -> AccessLevel.Read)
+        Map(sizedDid -> AccessLevel.Read, emptyDid -> AccessLevel.Read)
     }
   }
 
@@ -241,14 +226,14 @@ class DatasetSearchQueryBuilderSpec
       .fetch()
       .size() shouldBe 1
     listedFor(ownerUid, includePublic = false) shouldBe
-      Map(sizedDid -> AccessLevel.Own, goneDid -> AccessLevel.Own, privateDid -> AccessLevel.Own)
+      Map(sizedDid -> AccessLevel.Own, emptyDid -> AccessLevel.Own, privateDid -> AccessLevel.Own)
   }
 
   it should "add public datasets to the granted ones when they are included" in {
     listedFor(otherUid, includePublic = true) shouldBe Map(
       privateDid -> AccessLevel.Read,
       sizedDid -> AccessLevel.Read,
-      goneDid -> AccessLevel.Read
+      emptyDid -> AccessLevel.Read
     )
     // A caller with nothing of their own is listed the public ones, and the private one stays out.
     listedFor(uid, includePublic = true).keySet shouldBe publicDids.toSet
@@ -260,7 +245,6 @@ class DatasetSearchQueryBuilderSpec
       getDSLContext,
       ownerUid,
       "made_in_a_chat",
-      repositoryName = sizedRepo,
       createdIn = chat
     )
     try {
@@ -271,33 +255,28 @@ class DatasetSearchQueryBuilderSpec
       listedFor(otherUid, includePublic = false) shouldBe
         Map(privateDid -> AccessLevel.Read, made -> AccessLevel.Write)
 
-      if (stubBound) {
-        // The dashboard's search itself: the entry says what the conversation gives the caller.
-        val other = new SessionUser(user(otherUid, "dataset_search_other"))
-        val found = DashboardResource
-          .searchAllResources(other, SearchQueryParams(resourceType = "dataset"))
-          .results
-          .flatMap(_.dataset)
-          .find(_.dataset.did == made)
-          .value
-        found.accessPrivilege shouldBe PrivilegeEnum.WRITE
-        found.isOwner shouldBe false
-        found.ownerEmail shouldBe "dataset_search_owner@mail.com"
-      }
+      // The dashboard's search itself: the entry says what the conversation gives the caller.
+      val other = new SessionUser(user(otherUid, "dataset_search_other"))
+      val found = DashboardResource
+        .searchAllResources(other, SearchQueryParams(resourceType = "dataset"))
+        .results
+        .flatMap(_.dataset)
+        .find(_.dataset.did == made)
+        .value
+      found.accessPrivilege shouldBe PrivilegeEnum.WRITE
+      found.isOwner shouldBe false
+      found.ownerEmail shouldBe "dataset_search_owner@mail.com"
 
       getDSLContext
         .deleteFrom(RESOURCE_ACCESS)
         .where(RESOURCE_ACCESS.RID.eq(chat).and(RESOURCE_ACCESS.UID.eq(otherUid)))
         .execute()
       listedFor(otherUid, includePublic = false).keySet shouldBe Set(privateDid)
-      if (stubBound) {
-        val other = new SessionUser(user(otherUid, "dataset_search_other"))
-        DashboardResource
-          .searchAllResources(other, SearchQueryParams(resourceType = "dataset"))
-          .results
-          .flatMap(_.dataset)
-          .map(_.dataset.did) should not contain made
-      }
+      DashboardResource
+        .searchAllResources(other, SearchQueryParams(resourceType = "dataset"))
+        .results
+        .flatMap(_.dataset)
+        .map(_.dataset.did) should not contain made
     } finally {
       getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.in(made, chat)).execute()
     }
@@ -460,9 +439,7 @@ class DatasetSearchQueryBuilderSpec
   // toEntry
   // ---------------------------------------------------------------------------------------------
 
-  "toEntry" should "carry every dataset column and the lakeFS repository size into the entry" in {
-    requireStub()
-
+  "toEntry" should "carry every dataset column and the size of its latest version into the entry" in {
     val entry = entryFor(ownerUid, sizedDid)
     entry should not be null
 
@@ -471,7 +448,8 @@ class DatasetSearchQueryBuilderSpec
     dd.dataset.ownerUid shouldBe ownerUid
     dd.dataset.name shouldBe "sized_dataset"
     dd.dataset.description shouldBe "description of sized_dataset"
-    dd.dataset.repositoryName shouldBe sizedRepo
+    // As the file service makes a dataset, it names no repository, and is listed all the same.
+    dd.dataset.repositoryName shouldBe null
     dd.dataset.isPublic shouldBe true
     // The fixture flips this away from the column default, so a slot wired to a literal (rather
     // than to a DATASET column) reads back as null here rather than accidentally matching. What it
@@ -481,21 +459,39 @@ class DatasetSearchQueryBuilderSpec
     dd.dataset.coverImage shouldBe "sized_dataset.png"
     // DDL-defaulted, so this is null only if the schema stops projecting the column at all.
     dd.dataset.creationTime should not be null
-    // 10 + 32 across the newest commit's two objects. This is the number the dashboard shows.
+    // What the row of version 2 says, not the 100 of version 1. This is the number the
+    // dashboard shows, and the one the file service answers for the dataset.
     dd.size shouldBe 42L
   }
 
-  it should "carry the owner's email address" in {
-    requireStub()
+  it should "size each dataset by its own versions" in {
+    entryFor(ownerUid, privateDid).dataset.value.size shouldBe 7L
+  }
 
+  it should "give a dataset that has no version an entry of 0 bytes" in {
+    // A dataset is listed from the moment it is made, before anything is uploaded to it.
+    val dd = entryFor(ownerUid, emptyDid).dataset.value
+    dd.dataset.did shouldBe emptyDid
+    dd.dataset.name shouldBe "empty_dataset"
+    dd.size shouldBe 0L
+  }
+
+  it should "refuse a row that was listed without the size, and not take it for 0 bytes" in {
+    val row = getDSLContext
+      .select()
+      .from(VersionedResourceTables.DatasetTables.listedFor(ownerUid, withPublic = true))
+      .where(DATASET.DID.eq(sizedDid))
+      .fetchOne()
+    intercept[IllegalArgumentException](VersionedResourceTables.DatasetTables.hydrate(row))
+  }
+
+  it should "carry the owner's email address" in {
     // Was null for every dataset in the dashboard until the schema named `userEmail = USER.EMAIL`:
     // the USER join was selected from and never read. Returning a null email here would regress it.
     entryFor(ownerUid, sizedDid).dataset.value.ownerEmail shouldBe "dataset_search_owner@mail.com"
   }
 
   it should "take the email from the dataset's owner, not from the caller" in {
-    requireStub()
-
     // `otherUid` reaches this dataset only because it is public, and has its own address seeded. The
     // entry must still name the owner — this is what the dashboard labels the dataset with, and it
     // is the only assertion here that separates a real owner lookup from one that echoes the
@@ -507,8 +503,6 @@ class DatasetSearchQueryBuilderSpec
   }
 
   it should "set isOwner only for the dataset's own owner" in {
-    requireStub()
-
     entryFor(ownerUid, sizedDid).dataset.value.isOwner shouldBe true
     entryFor(otherUid, sizedDid).dataset.value.isOwner shouldBe false
     // An anonymous caller reaches the dataset because it is public, and owns nothing.
@@ -516,8 +510,6 @@ class DatasetSearchQueryBuilderSpec
   }
 
   it should "report the caller's standing: WRITE for the owner, what a share gives, READ for a public dataset" in {
-    requireStub()
-
     entryFor(ownerUid, sizedDid).dataset.value.accessPrivilege shouldBe PrivilegeEnum.WRITE
     // `otherUid` is on no access list of this dataset. They read it because it is public, and
     // that is the standing the entry reports: READ, and never a missing privilege.
@@ -532,8 +524,6 @@ class DatasetSearchQueryBuilderSpec
   }
 
   it should "report WRITE for the owner even when their own grant row says READ" in {
-    requireStub()
-
     // No request makes such a row; were one there, the owner would own the dataset all the same.
     withShare(sizedDid, ownerUid, PrivilegeEnum.READ) {
       val owned = entryFor(ownerUid, sizedDid).dataset.value
@@ -553,34 +543,37 @@ class DatasetSearchQueryBuilderSpec
     // "tag its rows as datasets" is what actually pins the value. The `did` check below is an
     // identity check on the payload — that the entry carries the row it was built from — and is
     // redundant with the column test rather than newly discriminating.
-    requireStub()
-
     val entry = entryFor(ownerUid, sizedDid)
     entry.resourceType shouldBe SearchQueryBuilder.DATASET_RESOURCE_TYPE
     entry.dataset should be(defined)
     entry.dataset.value.dataset.did shouldBe sizedDid
   }
 
-  it should "drop the row entirely when lakeFS rejects the repository" in {
-    // No `requireStub()`: a 404 from the stub, a 404 from a real lakeFS and a refused connection all
-    // arrive as io.lakefs.clients.sdk.ApiException, so this holds however the port is occupied.
-    //
-    // The null is load-bearing. DashboardResource filters these rows out and raises `hasMismatch`
-    // from them; without it a dataset whose repository is gone is shown to the user as 0 bytes.
-    DatasetSearchQueryBuilder.toEntry(ownerUid, rowFor(ownerUid, goneDid)) shouldBe null
-  }
-  // The search's side of that null, and no stub needed for the same reason.
-  "DashboardResource.searchAllResources" should "flag a mismatch for a dataset lakeFS rejects" in {
+  "DashboardResource.searchAllResources" should "list every dataset it finds, each with its size" in {
     val result = DashboardResource.searchAllResources(
       new SessionUser(user(ownerUid, "dataset_search_owner")),
       SearchQueryParams(
         resourceType = SearchQueryBuilder.DATASET_RESOURCE_TYPE,
-        datasetIds = Seq(goneDid).asJava
+        datasetIds = Seq(sizedDid, emptyDid, privateDid).asJava
       ),
       includePublic = true
     )
 
-    result.results shouldBe empty
-    result.hasMismatch shouldBe true
+    result.results.flatMap(_.dataset).map(d => d.dataset.did -> d.size).toMap shouldBe
+      Map(sizedDid -> 42L, emptyDid -> 0L, privateDid -> 7L)
+    result.more shouldBe false
+  }
+
+  it should "answer the search of every kind with the datasets' sizes too" in {
+    // The dashboard's default view stacks the three builders: the size slot must survive the
+    // union, where the workflow branch has nothing in it.
+    val result = DashboardResource.searchAllResources(
+      new SessionUser(user(ownerUid, "dataset_search_owner")),
+      SearchQueryParams(datasetIds = Seq(sizedDid, emptyDid).asJava),
+      includePublic = true
+    )
+
+    result.results.flatMap(_.dataset).map(d => d.dataset.did -> d.size).toMap shouldBe
+      Map(sizedDid -> 42L, emptyDid -> 0L)
   }
 }

@@ -68,7 +68,7 @@ object UnifiedResourceSchema {
       userEmail: Field[String] = DSL.inline(""),
       versionedResourceId: Field[Integer] = DSL.cast(null, classOf[Integer]),
       datasetStoragePath: Field[String] = DSL.cast(null, classOf[String]),
-      repositoryName: Field[String] = DSL.inline(""),
+      versionedResourceSize: Field[java.lang.Long] = DSL.cast(null, classOf[java.lang.Long]),
       isVersionedResourcePublic: Field[java.lang.Boolean] =
         DSL.cast(null, classOf[java.lang.Boolean]),
       isVersionedResourceDownloadable: Field[java.lang.Boolean] =
@@ -104,7 +104,7 @@ object UnifiedResourceSchema {
         userEmail -> userEmail.as("email"),
         versionedResourceId -> versionedResourceId.as("versioned_resource_id"),
         datasetStoragePath -> datasetStoragePath.as("dataset_storage_path"),
-        repositoryName -> repositoryName.as("repository_name"),
+        versionedResourceSize -> versionedResourceSize.as("versioned_resource_size"),
         isVersionedResourcePublic -> isVersionedResourcePublic
           .as("is_versioned_resource_public"),
         isVersionedResourceDownloadable -> isVersionedResourceDownloadable
@@ -147,12 +147,12 @@ object UnifiedResourceSchema {
   * - `userName`: Name of the user associated with the workflow, as a `String`.
   * - `userEmail`: Email of the user associated with the workflow, as a `String`.
   *
-  * Attributes shared by the LakeFS-backed resources (datasets, models). One row is one
+  * Attributes shared by the resources that have versions of files (datasets, models). One row is one
   * resource type, so each builder feeds these slots its own columns instead of duplicating
   * them per resource; the aliases only line up positionally across the UNION ALL.
   * - `versionedResourceId`: Dataset ID / model ID, as an `Integer`.
   * - `datasetStoragePath`: The storage path of the dataset, as a `String`.
-  * - `repositoryName`: The name of the repository where the resource is stored, as a `String`.
+  * - `versionedResourceSize`: The bytes of the resource's latest version, and 0 with no version, as a `Long`.
   * - `isVersionedResourcePublic`: Indicates if the resource is public, as a `Boolean`.
   * - `isVersionedResourceDownloadable`: Indicates if the resource is downloadable, as a `Boolean`.
   * - `versionedResourceCoverImage`: Cover image path of the resource, as a `String`.
