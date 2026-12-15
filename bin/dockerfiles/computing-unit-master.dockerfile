@@ -85,9 +85,9 @@ RUN unzip amber/target/universal/amber-*.zip -d amber/target/
 RUN python3 bin/licensing/concat_license_binary.py amber/LICENSE-binary-combined \
         amber/LICENSE-binary-java
 
-# No Python and no Python packages: the builds of the environments its runs use bring them, fetched
-# from the object store to /var/lib/texera/environments (environments.conf), each at the path it was
-# built at. Ubuntu 24.04, as a build's Python is its own and needs only the C library.
+# No Python and no Python packages: the builds of the environments its runs use bring them, mounted
+# read-only from the file space at /var/lib/texera/environments (environments.conf), the path they
+# were built at. Ubuntu 24.04, as a build's Python is its own and needs only the C library.
 FROM docker.io/library/eclipse-temurin:17-jdk-noble@sha256:f9a65c54cb51acb700c44ee0f36deb5e9219ab69d89ef29d5c4cd2c285d65d93 AS runtime
 
 WORKDIR /texera/amber
@@ -116,8 +116,7 @@ COPY --from=build /texera/DISCLAIMER /texera/
 ARG SOURCE_DATE_EPOCH
 RUN groupadd --system --gid 1001 texera \
  && useradd --system --uid 1001 --gid texera --home-dir /texera --no-create-home texera \
- && mkdir -p /var/lib/texera/environments \
- && chown -R texera:texera /texera /var/lib/texera
+ && chown -R texera:texera /texera
 USER texera
 
 CMD ["bin/computing-unit-master"]

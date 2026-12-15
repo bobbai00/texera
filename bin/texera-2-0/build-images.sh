@@ -416,12 +416,12 @@ thin_dockerfile() {
   if [ "$name" = "$UNIT" ]; then
     # As the runtime stage of its Dockerfile makes it.
     cat <<EOF
-# No Python and no Python packages: the builds of the environments its runs use bring them, fetched to
-# /var/lib/texera/environments (environments.conf), which the account it runs as owns.
+# No Python and no Python packages: the builds of the environments its runs use bring them, mounted
+# read-only from the file space at /var/lib/texera/environments (environments.conf).
 RUN groupadd --system --gid 1001 texera \\
  && useradd --system --uid 1001 --gid texera --home-dir /texera --no-create-home texera \\
- && mkdir -p $root /var/lib/texera/environments \\
- && chown -R texera:texera /texera /var/lib/texera
+ && mkdir -p $root \\
+ && chown -R texera:texera /texera
 ENV TEXERA_ENVIRONMENTS_UNIT_PYTHON=builds
 WORKDIR $root
 COPY --chown=1001:1001 legal/ /texera/
