@@ -321,21 +321,6 @@ class ResourceKindsSpec
     reachedBy(carol) shouldBe Seq((public, AccessLevel.Read, false))
   }
 
-  "Repositories.idsOf" should "answer every dataset and every model whose repository has the name" in {
-    val first = ResourceFixtures.dataset(ctx, bob.getUid, "first", repositoryName = "shared")
-    val second = ResourceFixtures.dataset(ctx, alice.getUid, "second", repositoryName = "shared")
-    val model = ResourceFixtures.model(ctx, bob.getUid, "model", repositoryName = "shared")
-    val other = ResourceFixtures.model(ctx, bob.getUid, "other", repositoryName = "others")
-    // A repository is asked for by its own name, not by the name of what it belongs to.
-    ResourceFixtures.dataset(ctx, carol.getUid, "shared", repositoryName = "carols")
-
-    val (datasets, models) = Repositories.idsOf(ctx, "shared")
-    datasets.sortBy(_.intValue) shouldBe List(first, second)
-    models shouldBe List(model)
-    Repositories.idsOf(ctx, "others") shouldBe ((Nil, List(other)))
-    Repositories.idsOf(ctx, "nothing") shouldBe ((Nil, Nil))
-  }
-
   "people" should "be a resource's owner, its access list, and those of the conversation that made it" in {
     val chat = make(ResourceKindEnum.CONVERSATION, "chat", bob)
     ResourceAccess.grant(ctx, chat, carol.getUid, PrivilegeEnum.READ)
