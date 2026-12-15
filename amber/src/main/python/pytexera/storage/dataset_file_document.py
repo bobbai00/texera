@@ -16,54 +16,36 @@
 # under the License.
 
 import io
-import os
-import requests
-import urllib.parse
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
+from core.storage.executor_inputs import ExecutorInputs
 from .resource_type import ResourceType
 
 
 class DatasetFileDocument:
-    # (connect, read) timeout and retry settings for the file-service GETs below.
-    # Read timeout bounds inactivity between bytes, not total download time.
-    _CONNECT_TIMEOUT_SECONDS = 5
-    _READ_TIMEOUT_SECONDS = 10
-    _REQUEST_TIMEOUT = (_CONNECT_TIMEOUT_SECONDS, _READ_TIMEOUT_SECONDS)
-    _MAX_RETRIES = 3
-    _RETRY_BACKOFF_FACTOR = 0.5
-    _RETRY_STATUS_FORCELIST = (500, 502, 503, 504)
+    """
+    A file of a version of a dataset or of a model, read where the computing unit has it:
+    in its folder of the file space, which holds the versions the operator's plan names.
 
-    @classmethod
-    def _retry_session(cls) -> requests.Session:
-        """Returns a Session that retries GETs on connection errors and 5xx."""
-        retry = Retry(
-            total=cls._MAX_RETRIES,
-            connect=cls._MAX_RETRIES,
-            read=cls._MAX_RETRIES,
-            backoff_factor=cls._RETRY_BACKOFF_FACTOR,
-            status_forcelist=cls._RETRY_STATUS_FORCELIST,
-            allowed_methods=frozenset({"GET"}),
-            raise_on_status=False,
-        )
-        adapter = HTTPAdapter(max_retries=retry)
-        session = requests.Session()
-        session.mount("http://", adapter)
-        session.mount("https://", adapter)
-        return session
+    An operator reads the versions its parameters name. For a file of any other version,
+    add a parameter to the operator's code and choose the version for it:
+
+        self.UiParameter("data", AttributeType.STRING, value=Resource.DATASET)
+    """
 
     def __init__(self, file_path: str):
         """
-        Parses the file path into dataset metadata.
+        Parses the file path into the version it names and the file's path in it.
 
         :param file_path:
            Expected format -
              "/dataset/ownerEmail/datasetName/versionName/fileRelativePath"
            Example:
              "/dataset/bob@texera.com/twitterDataset/v1/california/tw1.csv"
+        :raises ValueError: if the path has another format, or names a version that is
+            not among those the operator reads
         """
-        parts = file_path.strip("/").split("/")
+        # As the compile reads a version's path: no space around it, no doubled slash.
+        parts = [part for part in file_path.strip().split("/") if part]
 
         invalid_format = ValueError(
             "Invalid file path format. Expected: "
@@ -88,93 +70,35 @@ class DatasetFileDocument:
         else:
             raise invalid_format
 
-        self.jwt_token = os.getenv("USER_JWT_TOKEN")
-        self.presign_endpoint = os.getenv(
-            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT"
-        )
-
-        if not self.jwt_token:
-            raise ValueError(
-                "JWT token is required but not set in environment variables."
-            )
-        if not self.presign_endpoint:
-            self.presign_endpoint = "http://localhost:9092/api/dataset/presign-download"
-
-    def get_presigned_url(self) -> str:
-        """
-        Requests a presigned URL from the API.
-
-        :return: The presigned URL as a string, with the origin of the endpoint
-            that was asked when the link itself names none.
-        :raises: RuntimeError if the request fails.
-        """
-        headers = {"Authorization": f"Bearer {self.jwt_token}"}
-        encoded_file_path = urllib.parse.quote(
+        # The version as a plan names it.
+        self.version_path = (
             f"/{self.resource_type.value}"
             f"/{self.owner_email}"
             f"/{self.dataset_name}"
             f"/{self.version_name}"
-            f"/{self.file_relative_path}"
         )
+        self._require_version()
 
-        params = {"filePath": encoded_file_path}
-
-        try:
-            with self._retry_session() as session:
-                response = session.get(
-                    self.presign_endpoint,
-                    headers=headers,
-                    params=params,
-                    timeout=self._REQUEST_TIMEOUT,
-                )
-        except requests.exceptions.RequestException as e:
-            raise RuntimeError(
-                f"Failed to get presigned URL: request failed: {e}"
-            ) from e
-
-        if response.status_code != 200:
-            raise RuntimeError(
-                f"Failed to get presigned URL: {response.status_code} {response.text}"
+    def _require_version(self) -> None:
+        if not ExecutorInputs.has_version(self.version_path):
+            kind = self.resource_type.name
+            raise ValueError(
+                f"{kind.capitalize()} version {self.version_path} is not among the "
+                "datasets and models this operator reads. An operator reads the versions "
+                "its parameters name: add a parameter to its code with "
+                f'self.UiParameter("<name>", AttributeType.STRING, value=Resource.{kind}), '
+                "choose this version for it, and run the workflow again."
             )
-
-        try:
-            payload = response.json()
-        except ValueError as e:
-            raise RuntimeError(
-                f"Failed to get presigned URL: invalid JSON response: {response.text}"
-            ) from e
-
-        presigned_url = payload.get("presignedUrl")
-        if not isinstance(presigned_url, str) or not presigned_url:
-            raise RuntimeError(
-                f"Failed to get presigned URL: 'presignedUrl' missing from "
-                f"response: {response.text}"
-            )
-
-        # The file service links to itself by a path, without its origin: such
-        # a link is followed where the service was asked.
-        return urllib.parse.urljoin(self.presign_endpoint, presigned_url)
 
     def read_file(self) -> io.BytesIO:
         """
-        Reads the file content from the presigned URL.
+        Reads the file content from the computing unit's folder of the file space.
 
         :return: A file-like object.
-        :raises: RuntimeError if the retrieval fails.
+        :raises ValueError: if the version is no longer among those the operator reads,
+            or the file's path leads out of the version
+        :raises FileNotFoundError: if the version has no such file
         """
-        presigned_url = self.get_presigned_url()
-        try:
-            with self._retry_session() as session:
-                response = session.get(presigned_url, timeout=self._REQUEST_TIMEOUT)
-        except requests.exceptions.RequestException as e:
-            raise RuntimeError(
-                f"Failed to retrieve file content: request failed: {e}"
-            ) from e
-
-        if response.status_code != 200:
-            raise RuntimeError(
-                f"Failed to retrieve file content: "
-                f"{response.status_code} {response.text}"
-            )
-
-        return io.BytesIO(response.content)
+        self._require_version()
+        file = ExecutorInputs.file(self.version_path, self.file_relative_path)
+        return io.BytesIO(file.read_bytes())

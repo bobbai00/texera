@@ -16,6 +16,7 @@
 # under the License.
 
 from core.architecture.handlers.control.control_handler_base import ControlHandler
+from core.storage.executor_inputs import ExecutorInputs
 from core.util import get_one_of
 from proto.org.apache.texera.amber.core import OpExecWithCode
 from proto.org.apache.texera.amber.engine.architecture.rpc import (
@@ -27,9 +28,11 @@ from proto.org.apache.texera.amber.engine.architecture.rpc import (
 class InitializeExecutorHandler(ControlHandler):
     async def initialize_executor(self, req: InitializeExecutorRequest) -> EmptyReturn:
         op_exec_with_code: OpExecWithCode = get_one_of(req.op_exec_init_info)
-        self.context.executor_manager.initialize_executor(
-            op_exec_with_code.code, req.is_source, op_exec_with_code.language
-        )
+        code, language = op_exec_with_code.code, op_exec_with_code.language
+        # What the operator's code reads of datasets and of models, and where the unit has
+        # them: told before the code is loaded, since code may read as it loads.
+        ExecutorInputs.initialize(req.inputs.versions, req.input_folder)
+        self.context.executor_manager.initialize_executor(code, req.is_source, language)
         # Loop bookkeeping base URIs; see the proto field doc on loopStartPortUris.
         self.context.loop_start_port_uris = dict(req.loop_start_port_uris)
         return EmptyReturn()

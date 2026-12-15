@@ -16,6 +16,7 @@
 # under the License.
 
 from core.architecture.handlers.control.control_handler_base import ControlHandler
+from core.storage.executor_inputs import ExecutorInputs
 from proto.org.apache.texera.amber.engine.architecture.rpc import (
     EmptyReturn,
     UpdateExecutorRequest,
@@ -27,7 +28,11 @@ from proto.org.apache.texera.amber.core import OpExecWithCode
 class UpdateExecutorHandler(ControlHandler):
     async def update_executor(self, req: UpdateExecutorRequest) -> EmptyReturn:
         op_exec_with_code: OpExecWithCode = get_one_of(req.new_exec_init_info)
+        code = op_exec_with_code.code
+        # The versions of datasets and of models the new code reads, in place of those
+        # the code it had read: told before the code is loaded.
+        ExecutorInputs.update_versions(req.versions)
         self.context.executor_manager.update_executor(
-            op_exec_with_code.code, self.context.executor_manager.executor.is_source
+            code, self.context.executor_manager.executor.is_source
         )
         return EmptyReturn()

@@ -24,11 +24,19 @@ import pytest
 from core.architecture.handlers.control.initialize_executor_handler import (
     InitializeExecutorHandler,
 )
-from proto.org.apache.texera.amber.core import OpExecInitInfo, OpExecWithCode
+from core.storage.executor_inputs import ExecutorInputs
+from proto.org.apache.texera.amber.core import (
+    InputVersion,
+    OpExecInitInfo,
+    OpExecWithCode,
+    OperatorInputs,
+)
 from proto.org.apache.texera.amber.engine.architecture.rpc import (
     EmptyReturn,
     InitializeExecutorRequest,
 )
+
+SALES = "/dataset/bob@x.com/sales/v1"
 
 
 def _initialize(handler, **kwargs) -> EmptyReturn:
@@ -41,6 +49,19 @@ def _initialize(handler, **kwargs) -> EmptyReturn:
         **kwargs,
     )
     return asyncio.run(handler.initialize_executor(request))
+
+
+@pytest.fixture(autouse=True)
+def no_inputs(monkeypatch):
+    """A worker process that was told nothing, before and after each case."""
+    monkeypatch.setenv(ExecutorInputs.WAIT_SECONDS_ENV_VAR, "0")
+    ExecutorInputs.initialize([], "")
+    yield
+    ExecutorInputs.initialize([], "")
+
+
+def _reading_sales() -> OperatorInputs:
+    return OperatorInputs(versions=[InputVersion(name=SALES, place="datasets/7/3")])
 
 
 @pytest.fixture
@@ -75,3 +96,33 @@ class TestInitializeExecutorHandler:
         handler.context.loop_start_port_uris = {"stale": "vfs:///old"}
         _initialize(handler)
         assert handler.context.loop_start_port_uris == {}
+
+    def test_tells_the_worker_what_its_code_reads_and_where_the_unit_has_it(
+        self, handler, tmp_path
+    ):
+        # The versions of datasets and of models the plan names, and the unit's folder of
+        # the file space, are delivered on this RPC: DatasetFileDocument reads by them.
+        version = tmp_path / "datasets" / "7" / "3"
+        version.mkdir(parents=True)
+        (version / "visits.csv").write_bytes(b"id")
+        _initialize(handler, inputs=_reading_sales(), input_folder=str(tmp_path))
+        assert ExecutorInputs.file(SALES, "visits.csv") == version / "visits.csv"
+
+    def test_loads_the_code_once_the_worker_knows_what_it_reads(self, handler):
+        # Code may read as it loads.
+        known = []
+        handler.context.executor_manager.initialize_executor.side_effect = (
+            lambda *_: known.append(ExecutorInputs.has_version(SALES))
+        )
+        _initialize(
+            handler, inputs=_reading_sales(), input_folder="/var/lib/texera/mounts/42"
+        )
+        assert known == [True]
+
+    def test_a_plan_that_names_no_version_leaves_none(self, handler):
+        # A recreated worker is initialized again: what it was told before must not stay.
+        ExecutorInputs.initialize(
+            _reading_sales().versions, "/var/lib/texera/mounts/42"
+        )
+        _initialize(handler)
+        assert not ExecutorInputs.has_version(SALES)

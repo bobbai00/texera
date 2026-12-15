@@ -18,393 +18,248 @@
 import io
 
 import pytest
-import requests
-from unittest.mock import patch, MagicMock
 
+from core.storage.executor_inputs import ExecutorInputs
+from proto.org.apache.texera.amber.core import InputVersion
+from pytexera.storage import dataset_file_document
 from pytexera.storage.dataset_file_document import DatasetFileDocument
+from pytexera.storage.resource_type import ResourceType
 
-DEFAULT_ENDPOINT = "http://localhost:9092/api/dataset/presign-download"
-CUSTOM_ENDPOINT = "https://example.test/api/presign"
-# The file service as a computing unit reaches it, and a link it answers with:
-# one to itself, which says no origin.
-UNIT_ENDPOINT = "http://file-service:9092/api/dataset/presign-download"
-OWN_LINK = "/api/dataset/download?token=eyJ2IjoxfQ.c2lnbmVk"
+DS = "/dataset/bob@x.com/ds/v1"
+IRIS = "/model/bob@x.com/iris/v2"
 
 
-@pytest.fixture
-def auth_env(monkeypatch):
-    """Provide a JWT and pinned presign endpoint for the duration of one test."""
-    monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
-    monkeypatch.setenv(
-        "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", CUSTOM_ENDPOINT
+@pytest.fixture(autouse=True)
+def unit_folder(tmp_path):
+    """
+    A worker whose plan names version v1 of a dataset and version v2 of a model, on a
+    unit that was given both, whole.
+    """
+    ds = tmp_path / "datasets" / "7" / "3"
+    (ds / "a" / "b" / "c").mkdir(parents=True)
+    (ds / "file.csv").write_bytes(b"id,name\n1,ann\n")
+    (ds / "a" / "b" / "c" / "file.csv").write_bytes(b"nested")
+    (ds / "empty.bin").write_bytes(b"")
+    iris = tmp_path / "models" / "9" / "1"
+    iris.mkdir(parents=True)
+    (iris / "weights.pt").write_bytes(b"\x00\x01\x02")
+    # What another run was given: a later version of the dataset, and another dataset.
+    (tmp_path / "datasets" / "7" / "4").mkdir(parents=True)
+    (tmp_path / "datasets" / "7" / "4" / "file.csv").write_bytes(b"v2")
+    (tmp_path / "datasets" / "8" / "1").mkdir(parents=True)
+    (tmp_path / "datasets" / "8" / "1" / "file.csv").write_bytes(b"other")
+    ExecutorInputs.initialize(
+        [
+            InputVersion(name=DS, place="datasets/7/3"),
+            InputVersion(name=IRIS, place="models/9/1"),
+        ],
+        str(tmp_path),
+        wait_seconds=0.0,
     )
-
-
-def make_response(status_code: int, body=None, content: bytes = b""):
-    response = MagicMock()
-    response.status_code = status_code
-    response.json.return_value = body or {}
-    response.text = "" if body is None else str(body)
-    response.content = content
-    return response
+    yield tmp_path
+    ExecutorInputs.initialize([], "")
 
 
 class TestDatasetFileDocumentInit:
-    def test_parses_prefixed_path(self, auth_env):
+    def test_parses_prefixed_path(self):
         doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
+        assert doc.resource_type is ResourceType.DATASET
         assert doc.owner_email == "bob@x.com"
         assert doc.dataset_name == "ds"
         assert doc.version_name == "v1"
         assert doc.file_relative_path == "file.csv"
+        assert doc.version_path == DS
 
-    def test_joins_nested_relative_path_back_with_slashes(self, auth_env):
+    def test_joins_nested_relative_path_back_with_slashes(self):
         doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/a/b/c/file.csv")
         assert doc.file_relative_path == "a/b/c/file.csv"
 
-    def test_strips_leading_and_trailing_slashes_before_parsing(self, auth_env):
+    def test_strips_leading_and_trailing_slashes_before_parsing(self):
         doc = DatasetFileDocument("///dataset/bob@x.com/ds/v1/file.csv///")
         assert doc.owner_email == "bob@x.com"
         assert doc.file_relative_path == "file.csv"
 
-    def test_accepts_legacy_unprefixed_path(self, auth_env):
+    def test_reads_a_path_as_the_compile_reads_the_versions_path(self):
+        # The plan names a version as the compile wrote its path: no doubled slash, no
+        # space around it. A path written loosely still names that version.
+        doc = DatasetFileDocument("  /dataset//bob@x.com/ds///v1//a//file.csv \n")
+        assert doc.version_path == DS
+        assert doc.file_relative_path == "a/file.csv"
+
+    def test_accepts_legacy_unprefixed_path(self):
         doc = DatasetFileDocument("/bob@x.com/ds/v1/file.csv")
+        assert doc.resource_type is ResourceType.DATASET
         assert doc.owner_email == "bob@x.com"
         assert doc.dataset_name == "ds"
         assert doc.version_name == "v1"
         assert doc.file_relative_path == "file.csv"
+        assert doc.version_path == DS
 
-    def test_legacy_unprefixed_path_keeps_nested_relative_path(self, auth_env):
+    def test_legacy_unprefixed_path_keeps_nested_relative_path(self):
         doc = DatasetFileDocument("/bob@x.com/ds/v1/a/b/file.csv")
         assert doc.file_relative_path == "a/b/file.csv"
 
-    def test_unknown_leading_segment_is_read_as_a_legacy_owner(self, auth_env):
+    def test_parses_the_path_of_a_models_file(self):
+        doc = DatasetFileDocument("/model/bob@x.com/iris/v2/weights.pt")
+        assert doc.resource_type is ResourceType.MODEL
+        assert doc.owner_email == "bob@x.com"
+        assert doc.dataset_name == "iris"
+        assert doc.version_name == "v2"
+        assert doc.file_relative_path == "weights.pt"
+        assert doc.version_path == IRIS
+
+    def test_unknown_leading_segment_is_read_as_a_legacy_owner(self):
+        ExecutorInputs.update_versions(
+            [
+                InputVersion(
+                    name="/dataset/notAResourceType/bob@x.com/ds", place="datasets/7/3"
+                )
+            ]
+        )
         doc = DatasetFileDocument("/notAResourceType/bob@x.com/ds/v1/file.csv")
         assert doc.owner_email == "notAResourceType"
         assert doc.file_relative_path == "v1/file.csv"
 
-    def test_rejects_prefixed_path_with_too_few_segments(self, auth_env):
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/dataset/bob@x.com/ds/v1",
+            "/dataset/bob@x.com/ds/v1/",
+            "/model/bob@x.com/iris/v2",
+            "/bob@x.com/ds/v1",
+            "/dataset",
+            "/",
+            "",
+            "   ",
+        ],
+    )
+    def test_rejects_a_path_that_names_no_file_of_a_version(self, path):
         with pytest.raises(ValueError, match="Invalid file path format"):
-            DatasetFileDocument("/dataset/bob@x.com/ds/v1")
+            DatasetFileDocument(path)
 
-    def test_rejects_legacy_path_with_too_few_segments(self, auth_env):
-        with pytest.raises(ValueError, match="Invalid file path format"):
-            DatasetFileDocument("/bob@x.com/ds/v1")
-
-    def test_requires_jwt_token_in_environment(self, monkeypatch):
+    def test_needs_no_token_and_no_address_of_the_file_service(self, monkeypatch):
+        # A computing unit holds no token of its user: the file is read in its folder.
         monkeypatch.delenv("USER_JWT_TOKEN", raising=False)
-        monkeypatch.setenv(
-            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", CUSTOM_ENDPOINT
-        )
-        with pytest.raises(ValueError, match="JWT token is required"):
-            DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
-
-    def test_treats_empty_jwt_as_missing(self, monkeypatch):
-        # An empty string is falsy and should be rejected just like an unset var.
-        monkeypatch.setenv("USER_JWT_TOKEN", "")
-        with pytest.raises(ValueError, match="JWT token is required"):
-            DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
-
-    def test_falls_back_to_default_endpoint_when_env_missing(self, monkeypatch):
-        monkeypatch.setenv("USER_JWT_TOKEN", "tok")
         monkeypatch.delenv(
             "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", raising=False
         )
         doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
-        assert doc.presign_endpoint == DEFAULT_ENDPOINT
+        assert doc.read_file().read() == b"id,name\n1,ann\n"
+        assert not hasattr(doc, "jwt_token")
+        assert not hasattr(doc, "presign_endpoint")
+        assert not hasattr(doc, "get_presigned_url")
+        assert not hasattr(dataset_file_document, "requests")
 
-    def test_uses_explicit_endpoint_from_environment(self, auth_env):
+
+class TestAVersionThePlanDoesNotName:
+    @pytest.mark.parametrize(
+        "path, version",
+        [
+            # A later version of the dataset, which the unit has: another run was given it.
+            ("/dataset/bob@x.com/ds/v2/file.csv", "/dataset/bob@x.com/ds/v2"),
+            ("/dataset/bob@x.com/other/v1/file.csv", "/dataset/bob@x.com/other/v1"),
+            ("/dataset/ann@x.com/ds/v1/file.csv", "/dataset/ann@x.com/ds/v1"),
+            ("/bob@x.com/other/v1/file.csv", "/dataset/bob@x.com/other/v1"),
+            # The model's name and version, asked for as a dataset's.
+            ("/dataset/bob@x.com/iris/v2/weights.pt", "/dataset/bob@x.com/iris/v2"),
+            ("/model/bob@x.com/iris/v3/weights.pt", "/model/bob@x.com/iris/v3"),
+            # A place in the file space is no path of a version.
+            ("/datasets/7/4/file.csv", "/dataset/datasets/7/4"),
+        ],
+    )
+    def test_is_refused_with_how_to_name_it(self, path, version):
+        with pytest.raises(ValueError) as refused:
+            DatasetFileDocument(path)
+        message = str(refused.value)
+        assert version in message
+        assert "not among the datasets and models this operator reads" in message
+        # What to do about it: name the version in a parameter of the operator.
+        assert "UiParameter" in message
+        assert "Resource.DATASET" in message or "Resource.MODEL" in message
+
+    def test_tells_a_model_to_be_named_as_a_model(self):
+        with pytest.raises(ValueError, match="Resource.MODEL"):
+            DatasetFileDocument("/model/bob@x.com/iris/v3/weights.pt")
+        with pytest.raises(ValueError, match="Resource.DATASET"):
+            DatasetFileDocument("/dataset/bob@x.com/ds/v2/file.csv")
+
+    def test_a_worker_whose_plan_names_none_reads_none(self):
+        ExecutorInputs.update_versions([])
+        with pytest.raises(ValueError, match="not among the datasets and models"):
+            DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
+
+    def test_a_version_a_change_names_no_longer_is_refused(self):
         doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
-        assert doc.presign_endpoint == CUSTOM_ENDPOINT
-
-
-class TestGetPresignedUrl:
-    def _make_doc(self, monkeypatch, path="/dataset/bob@x.com/ds/v1/file.csv"):
-        monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
-        monkeypatch.setenv(
-            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", CUSTOM_ENDPOINT
-        )
-        return DatasetFileDocument(path)
-
-    def test_returns_presigned_url_field_from_json_body(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(
-                200, body={"presignedUrl": "https://signed.test/x"}
-            )
-            assert doc.get_presigned_url() == "https://signed.test/x"
-
-    def test_gives_a_link_without_an_origin_that_of_the_endpoint(self, monkeypatch):
-        # The file service links to itself, by a path: the link is to where
-        # the service was asked.
-        monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
-        monkeypatch.setenv(
-            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", UNIT_ENDPOINT
-        )
-        doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"presignedUrl": OWN_LINK})
-            assert doc.get_presigned_url() == "http://file-service:9092" + OWN_LINK
-
-    def test_keeps_the_endpoints_scheme_and_port_for_a_link_without_an_origin(
-        self, monkeypatch
-    ):
-        monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
-        monkeypatch.setenv(
-            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT",
-            "https://texera.example.org:8443/api/dataset/presign-download",
-        )
-        doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"presignedUrl": OWN_LINK})
-            assert (
-                doc.get_presigned_url() == "https://texera.example.org:8443" + OWN_LINK
-            )
-
-    def test_sends_bearer_authorization_header_with_jwt(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"presignedUrl": "u"})
-            doc.get_presigned_url()
-            _, kwargs = mock_get.call_args
-            assert kwargs["headers"] == {"Authorization": "Bearer test-jwt-token"}
-
-    def test_url_encodes_filepath_query_parameter(self, monkeypatch):
-        # urllib.parse.quote keeps "/" as safe by default, but encodes "@"
-        # and " " — pin both pieces so the contract is explicit.
-        doc = self._make_doc(monkeypatch, path="/dataset/bob@x.com/ds/v1/data file.csv")
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"presignedUrl": "u"})
-            doc.get_presigned_url()
-            _, kwargs = mock_get.call_args
-            file_path = kwargs["params"]["filePath"]
-            assert "data%20file.csv" in file_path
-            assert "bob%40x.com" in file_path
-            assert file_path.startswith("/")
-
-    def test_sends_dataset_prefixed_filepath(self, monkeypatch):
-        # The reconstructed filePath sent to the file-service carries the "dataset" prefix.
-        doc = self._make_doc(monkeypatch, path="/dataset/bob@x.com/ds/v1/file.csv")
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"presignedUrl": "u"})
-            doc.get_presigned_url()
-            _, kwargs = mock_get.call_args
-            assert kwargs["params"]["filePath"].startswith("/dataset/")
-
-    def test_calls_configured_endpoint(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"presignedUrl": "u"})
-            doc.get_presigned_url()
-            args, _ = mock_get.call_args
-            assert args[0] == CUSTOM_ENDPOINT
-
-    def test_raises_runtime_error_with_status_and_body_on_failure(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(403, body="forbidden")
-            with pytest.raises(RuntimeError, match=r"403.*forbidden"):
-                doc.get_presigned_url()
-
-    def test_raises_when_response_body_lacks_presigned_url_key(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"other": "value"})
-            with pytest.raises(RuntimeError, match="'presignedUrl' missing"):
-                doc.get_presigned_url()
-
-    def test_raises_when_response_body_is_not_valid_json(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            response = MagicMock()
-            response.status_code = 200
-            response.json.side_effect = ValueError("Expecting value")
-            response.text = "<html>not json</html>"
-            mock_get.return_value = response
-            with pytest.raises(RuntimeError, match="invalid JSON response"):
-                doc.get_presigned_url()
-
-    def test_raises_when_presigned_url_is_empty_string(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"presignedUrl": ""})
-            with pytest.raises(RuntimeError, match="'presignedUrl' missing"):
-                doc.get_presigned_url()
-
-    def test_raises_when_presigned_url_is_not_a_string(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"presignedUrl": None})
-            with pytest.raises(RuntimeError, match="'presignedUrl' missing"):
-                doc.get_presigned_url()
+        ExecutorInputs.update_versions([InputVersion(name=IRIS, place="models/9/1")])
+        with pytest.raises(ValueError, match="/dataset/bob@x.com/ds/v1"):
+            doc.read_file()
+        with pytest.raises(ValueError, match="not among the datasets and models"):
+            DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
 
 
 class TestReadFile:
-    def _make_doc(self, monkeypatch):
-        monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
-        monkeypatch.setenv(
-            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", CUSTOM_ENDPOINT
+    def test_returns_bytesio_of_the_files_content(self):
+        buf = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv").read_file()
+        assert isinstance(buf, io.BytesIO)
+        assert buf.read() == b"id,name\n1,ann\n"
+
+    def test_reads_a_nested_file(self):
+        doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/a/b/c/file.csv")
+        assert doc.read_file().read() == b"nested"
+
+    def test_reads_an_empty_file(self):
+        assert (
+            DatasetFileDocument("/dataset/bob@x.com/ds/v1/empty.bin").read_file().read()
+            == b""
         )
-        return DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
 
-    def test_returns_bytesio_with_downloaded_content(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.side_effect = [
-                make_response(200, body={"presignedUrl": "https://signed.test/x"}),
-                make_response(200, content=b"hello-bytes"),
-            ]
-            buf = doc.read_file()
-            assert isinstance(buf, io.BytesIO)
-            assert buf.read() == b"hello-bytes"
+    def test_reads_the_same_file_under_its_legacy_path(self):
+        assert DatasetFileDocument("/bob@x.com/ds/v1/file.csv").read_file().read() == (
+            DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv").read_file().read()
+        )
 
-    def test_propagates_presigned_url_failure(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(500, body="upstream down")
-            with pytest.raises(RuntimeError, match=r"500.*upstream down"):
-                doc.read_file()
+    def test_reads_a_file_of_a_model(self):
+        doc = DatasetFileDocument("/model/bob@x.com/iris/v2/weights.pt")
+        assert doc.read_file().read() == b"\x00\x01\x02"
 
-    def test_raises_runtime_error_when_download_fails(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.side_effect = [
-                make_response(200, body={"presignedUrl": "https://signed.test/x"}),
-                make_response(404, body="missing"),
-            ]
-            with pytest.raises(RuntimeError, match=r"404.*missing"):
-                doc.read_file()
-
-    def test_downloads_from_presigned_url_returned_by_first_call(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.side_effect = [
-                make_response(200, body={"presignedUrl": "https://signed.test/x"}),
-                make_response(200, content=b""),
-            ]
-            doc.read_file()
-            second_call_args, _ = mock_get.call_args_list[1]
-            assert second_call_args[0] == "https://signed.test/x"
-
-    def test_downloads_from_the_file_service_by_a_link_without_an_origin(
-        self, monkeypatch
+    def test_reads_the_version_the_plan_names_where_the_plan_says_it_is(
+        self, unit_folder
     ):
-        monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
-        monkeypatch.setenv(
-            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", UNIT_ENDPOINT
+        # The same name, pinned by another compile to the later version of the dataset.
+        ExecutorInputs.update_versions([InputVersion(name=DS, place="datasets/7/4")])
+        assert (
+            DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv").read_file().read()
+            == b"v2"
+        )
+
+    def test_each_read_is_the_file_anew(self):
+        doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
+        first = doc.read_file()
+        first.read()
+        assert doc.read_file().read() == b"id,name\n1,ann\n"
+
+    def test_a_file_the_version_does_not_have_is_not_found(self):
+        doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/missing.csv")
+        with pytest.raises(FileNotFoundError, match="has no file missing.csv"):
+            doc.read_file()
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/dataset/bob@x.com/ds/v1/../4/file.csv",
+            "/dataset/bob@x.com/ds/v1/a/../../4/file.csv",
+            "/dataset/bob@x.com/ds/v1/..",
+            "/dataset/bob@x.com/ds/v1/./file.csv",
+        ],
+    )
+    def test_reads_no_file_outside_the_version(self, path):
+        with pytest.raises(ValueError, match="is not the path of a file in a version"):
+            DatasetFileDocument(path).read_file()
+
+    def test_says_when_the_unit_has_no_folder_of_the_file_space(self):
+        ExecutorInputs.initialize(
+            [InputVersion(name=DS, place="datasets/7/3")], "", wait_seconds=0.0
         )
         doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.side_effect = [
-                make_response(200, body={"presignedUrl": OWN_LINK}),
-                make_response(200, content=b"a,b\n1,2\n"),
-            ]
-            assert doc.read_file().read() == b"a,b\n1,2\n"
-            second_call_args, second_call_kwargs = mock_get.call_args_list[1]
-            assert second_call_args[0] == "http://file-service:9092" + OWN_LINK
-            # The link's token is what reads the file: the user's is not sent.
-            assert "headers" not in second_call_kwargs
-
-
-class TestTimeoutsAndRetries:
-    def _make_doc(self, monkeypatch):
-        monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
-        monkeypatch.setenv(
-            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", CUSTOM_ENDPOINT
-        )
-        return DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
-
-    def test_presigned_url_request_passes_request_timeout(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.return_value = make_response(200, body={"presignedUrl": "u"})
-            doc.get_presigned_url()
-            _, kwargs = mock_get.call_args
-            assert kwargs["timeout"] == DatasetFileDocument._REQUEST_TIMEOUT
-
-    def test_download_request_passes_request_timeout(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.side_effect = [
-                make_response(200, body={"presignedUrl": "https://signed.test/x"}),
-                make_response(200, content=b"data"),
-            ]
+        with pytest.raises(RuntimeError, match="has no folder of the file space"):
             doc.read_file()
-            _, download_kwargs = mock_get.call_args_list[1]
-            assert download_kwargs["timeout"] == DatasetFileDocument._REQUEST_TIMEOUT
-
-    def test_session_mounts_retry_adapter_for_http_and_https(self):
-        session = DatasetFileDocument._retry_session()
-        try:
-            for prefix in ("http://", "https://"):
-                retry = session.get_adapter(prefix).max_retries
-                assert retry.total == DatasetFileDocument._MAX_RETRIES
-                assert retry.connect == DatasetFileDocument._MAX_RETRIES
-                assert retry.read == DatasetFileDocument._MAX_RETRIES
-                assert set(retry.status_forcelist) == set(
-                    DatasetFileDocument._RETRY_STATUS_FORCELIST
-                )
-                # Only idempotent GETs should be retried.
-                assert retry.allowed_methods == frozenset({"GET"})
-        finally:
-            session.close()
-
-    def test_presigned_url_request_timeout_is_wrapped_in_runtime_error(
-        self, monkeypatch
-    ):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.side_effect = requests.exceptions.ReadTimeout("timed out")
-            with pytest.raises(RuntimeError, match="request failed"):
-                doc.get_presigned_url()
-
-    def test_download_request_timeout_is_wrapped_in_runtime_error(self, monkeypatch):
-        doc = self._make_doc(monkeypatch)
-        with patch(
-            "pytexera.storage.dataset_file_document.requests.Session.get"
-        ) as mock_get:
-            mock_get.side_effect = [
-                make_response(200, body={"presignedUrl": "https://signed.test/x"}),
-                requests.exceptions.ConnectionError("connection reset"),
-            ]
-            with pytest.raises(RuntimeError, match="Failed to retrieve file content"):
-                doc.read_file()
