@@ -45,8 +45,7 @@ import scala.util.Using
   * From Input. See [[UnitStartReadsNoPostgresFixture]] for how an execution is created, started
   * and watched.
   *
-  * Each of these needs something only Postgres or LakeFS could tell a unit, were it not in the
-  * plan: the CSV scan the site's column limit, the scan where the dataset keeps its file, the
+  * Each of these needs something only Postgres could tell a unit, were it not in the plan: the CSV scan the site's column limit, the scan where the dataset keeps its file, the
   * File Lister the files of its version, and the File Scan From Input the file each name it is
   * sent names.
   */
@@ -128,7 +127,7 @@ class UnitStartReadsNoPostgresSpec
       contain theSameElementsAs salesRows.filter(_("Region") == "Asia").map(_("Order ID"))
   }
 
-  it should "start a scan of a dataset's file without reading Postgres or reaching LakeFS" in {
+  it should "start a scan of a dataset's file without reading Postgres" in {
     val scan = named(new FileScanSourceOpDesc(), "notes")
     scan.fileName = Some(notesPath)
 

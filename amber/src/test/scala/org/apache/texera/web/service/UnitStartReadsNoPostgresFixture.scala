@@ -114,12 +114,6 @@ import scala.util.Try
   * which stands in for the unit's folder of the file space. The Dashboard asks the file
   * service to give the unit the plan's files, which a suite reads back ([[givenFiles]]).
   *
-  * LakeFS is out of the unit's reach: for the whole suite its address is one nothing listens at,
-  * so a unit that asked LakeFS for a file would fail its run. `LakeFSStorageClient` keeps the
-  * address it first connects to for the life of its JVM, which this module's suites share, so a
-  * suite that reads a dataset's file names one that no LakeFS holds: wherever the client
-  * points, the file's bytes come from the unit's folder or not at all.
-  *
   * @param actorSystemName the name of the suite's actor system, which runs its engines
   */
 abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
@@ -146,7 +140,6 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
   protected def bindings: CompileFor.Run = TestUtils.fixtureBindings
 
   private var recorder: StatementRecorder = _
-  private var configuredLakefsEndpoint: String = _
   private val created = ArrayBuffer.empty[CreatedExecution]
 
   override protected def beforeAll(): Unit = {
@@ -189,16 +182,11 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
       WORKFLOW_EXECUTIONS.EID.getName,
       Integer.valueOf(firstCreatedEid)
     )
-
-    // Nothing listens at LakeFS's address until the suite ends.
-    configuredLakefsEndpoint = StorageConfig.lakefsEndpoint
-    StorageConfig.lakefsEndpoint = "http://127.0.0.1:1/api/v1"
   }
 
   override protected def afterAll(): Unit =
     try {
       created.foreach(execution => Try(expiry.dropAll(execution.eid)))
-      StorageConfig.lakefsEndpoint = configuredLakefsEndpoint
       TestKit.shutdownActorSystem(system)
     } finally {
       closeConnectionPool()
