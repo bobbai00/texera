@@ -26,7 +26,7 @@ import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
-import org.apache.texera.filespace.VersionPlace
+import org.apache.texera.filespace.{UnitFolders, VersionPlace}
 import org.apache.texera.service.util.DownloadTokens
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
@@ -38,6 +38,7 @@ import java.net.URLEncoder
 import java.net.http.HttpResponse.BodyHandlers
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.Files
 import java.util.zip.{GZIPInputStream, ZipInputStream}
 import scala.jdk.OptionConverters._
 
@@ -471,6 +472,63 @@ class FileServiceHttpSpec
       new GZIPInputStream(new ByteArrayInputStream(response.body)).readAllBytes(),
       UTF_8
     ) should include("data.bin")
+  }
+
+  // ---- giving a computing unit files ----
+
+  "The attach route" should "need a login, and give the unit of the user's the files asked for" in {
+    val cuid = ResourceFixtures.computingUnit(getDSLContext, owner.getUid, "over-http-unit")
+    val units = new UnitFolders(fileSpace)
+    units.make(cuid)
+    val route = s"/api/attachment/$cuid"
+    val asked = s"""{"files": ["datasets/$did/1/raw/visits.csv"]}""".getBytes(UTF_8)
+
+    val anonymous = post(route, asked, "application/json")
+    anonymous.statusCode shouldBe 401
+    Files.exists(units.folderOf(cuid).resolve("datasets")) shouldBe false
+
+    val response = post(route, asked, "application/json", loggedIn)
+
+    response.statusCode shouldBe 204
+    response.body shouldBe empty
+    Files.readAllBytes(
+      units.folderOf(cuid).resolve(s"datasets/$did/1/raw/visits.csv")
+    ) shouldBe text
+  }
+
+  it should "say why it gives nothing" in {
+    val cuid = ResourceFixtures.computingUnit(getDSLContext, owner.getUid, "over-http-unit-2")
+    new UnitFolders(fileSpace).make(cuid)
+    def answerTo(route: String, body: String): HttpResponse[Array[Byte]] =
+      post(route, body.getBytes(UTF_8), "application/json", loggedIn)
+
+    val noPlace = answerTo(s"/api/attachment/$cuid", """{"files": ["../../etc/passwd"]}""")
+    noPlace.statusCode shouldBe 400
+    textOf(noPlace) should include("is not the place of a file")
+
+    val noList = answerTo(s"/api/attachment/$cuid", "{}")
+    noList.statusCode shouldBe 400
+    textOf(noList) should include("names no files to attach")
+
+    val noUnit =
+      answerTo("/api/attachment/987654", s"""{"files": ["datasets/$did/1/raw/visits.csv"]}""")
+    noUnit.statusCode shouldBe 403
+    textOf(noUnit) should include("You may not run workflows on computing unit 987654.")
+
+    val noVersion =
+      answerTo(s"/api/attachment/$cuid", s"""{"files": ["datasets/$did/9/raw/visits.csv"]}""")
+    noVersion.statusCode shouldBe 403
+    textOf(noVersion) should include(
+      s"Version 9 of dataset $did is not there, or you may not read it."
+    )
+
+    val noFile =
+      answerTo(s"/api/attachment/$cuid", s"""{"files": ["datasets/$did/1/raw/nope.csv"]}""")
+    noFile.statusCode shouldBe 404
+    textOf(noFile) should include("nope.csv")
+
+    // What is no unit's id is no route.
+    answerTo("/api/attachment/abc", """{"files": []}""").statusCode shouldBe 404
   }
 
   private def versionIdOf(dataset: Integer): Integer = {

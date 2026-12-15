@@ -21,7 +21,7 @@ package org.apache.texera.service
 
 import io.dropwizard.core.setup.Environment
 import io.dropwizard.lifecycle.JettyManaged
-import org.apache.texera.service.util.StagedFileCleanupJob
+import org.apache.texera.service.util.{AttachmentSweepJob, StagedFileCleanupJob}
 import org.scalatest.flatspec.AnyFlatSpec
 
 import scala.collection.mutable.ListBuffer
@@ -193,5 +193,28 @@ class FileServiceSpec extends AnyFlatSpec {
         intervalMinutes = 60
       )
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // registerAttachmentSweep: what computing units may no longer read is taken from them
+  // ---------------------------------------------------------------------------
+  "registerAttachmentSweep" should "manage one AttachmentSweepJob on the lifecycle, whatever is set" in {
+    val environment = new Environment("test-file-service")
+    service.registerAttachmentSweep(environment)
+    // The clean-up of staged files is a setting; this is not.
+    service.registerStagedFileCleanup(
+      environment,
+      enabled = false,
+      retentionHours = 72,
+      intervalMinutes = 60
+    )
+
+    val sweeps = environment
+      .lifecycle()
+      .getManagedObjects
+      .asScala
+      .collect { case managed: JettyManaged => managed.getManaged }
+      .collect { case sweep: AttachmentSweepJob => sweep }
+    assert(sweeps.size == 1)
   }
 }

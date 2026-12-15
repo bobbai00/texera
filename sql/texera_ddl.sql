@@ -81,6 +81,7 @@ DROP TABLE IF EXISTS environment_build CASCADE;
 DROP TABLE IF EXISTS environment_version CASCADE;
 DROP TABLE IF EXISTS environment CASCADE;
 DROP TABLE IF EXISTS computing_unit_node CASCADE;
+DROP TABLE IF EXISTS computing_unit_attachment CASCADE;
 DROP TABLE IF EXISTS conversation_reads CASCADE;
 DROP TABLE IF EXISTS message CASCADE;
 DROP TABLE IF EXISTS conversation CASCADE;
@@ -510,6 +511,29 @@ CREATE TABLE IF NOT EXISTS computing_unit_node
 );
 
 CREATE INDEX idx_computing_unit_node_cuid ON computing_unit_node (cuid);
+
+-- computing_unit_attachment
+-- A version of a dataset or of a model that a computing unit reads: its files are linked into
+-- the unit's folder of the file space, mounts/<cuid> (design/file-space.md). `uid` asked for
+-- it, and the links stay while one who asked may still read the resource: a sweep takes away
+-- the links of a version no row names.
+--   whole  every file of the version is linked, not only the files a run named
+CREATE TABLE IF NOT EXISTS computing_unit_attachment
+(
+    cuid        INT       NOT NULL,
+    rid         INT       NOT NULL,
+    vno         INT       NOT NULL,
+    uid         INT       NOT NULL,
+    whole       BOOLEAN   NOT NULL DEFAULT FALSE,
+    attached_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (cuid, rid, vno, uid),
+    FOREIGN KEY (cuid) REFERENCES workflow_computing_unit(cuid) ON DELETE CASCADE,
+    FOREIGN KEY (rid) REFERENCES resource(rid) ON DELETE CASCADE,
+    FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE
+);
+
+-- What is attached of a resource, when it is deleted or unshared.
+CREATE INDEX idx_computing_unit_attachment_rid ON computing_unit_attachment (rid);
 
 -- environment
 -- A resource of the kind ENVIRONMENT (envid is its rid): the Python an operator runs in, and the

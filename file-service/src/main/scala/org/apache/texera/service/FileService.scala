@@ -34,12 +34,14 @@ import org.apache.texera.resource.ServiceFileSpace
 import org.apache.texera.service.`type`.FileNode
 import org.apache.texera.service.`type`.serde.FileNodeSerializer
 import org.apache.texera.service.resource.{
+  ComputingUnitAttachmentResource,
   DatasetAccessResource,
   DatasetResource,
   HealthCheckResource,
   ModelAccessResource,
   ModelResource
 }
+import org.apache.texera.service.util.AttachmentSweepJob
 import org.apache.texera.service.util.FileSpaceInstance
 import org.apache.texera.service.util.S3StorageClient
 import org.apache.texera.service.util.LargeBinaryManager
@@ -99,6 +101,9 @@ class FileService extends Application[FileServiceConfiguration] with LazyLogging
       StorageConfig.cleanupRetentionHours,
       StorageConfig.cleanupIntervalMinutes
     )
+
+    // Round after round, take from computing units what they may no longer read
+    registerAttachmentSweep(environment)
   }
 
   /**
@@ -143,6 +148,7 @@ class FileService extends Application[FileServiceConfiguration] with LazyLogging
     environment.jersey.register(classOf[DatasetAccessResource])
     environment.jersey.register(classOf[ModelResource])
     environment.jersey.register(classOf[ModelAccessResource])
+    environment.jersey.register(classOf[ComputingUnitAttachmentResource])
 
     RoleAnnotationEnforcer.enforce(environment.jersey.getResourceConfig, "FileService")
   }
@@ -157,6 +163,14 @@ class FileService extends Application[FileServiceConfiguration] with LazyLogging
     */
   private[service] def openFileSpace(root: Path, ctx: DSLContext): Unit =
     FileSpaceInstance.replaceInstance(ServiceFileSpace.open(root, ctx))
+
+  /**
+    * Registers the sweep of what computing units were given of datasets and of models
+    * ([[AttachmentSweepJob]]) on the application lifecycle. It is not a setting: what a user
+    * may no longer read leaves the units by it.
+    */
+  private[service] def registerAttachmentSweep(environment: Environment): Unit =
+    environment.lifecycle().manage(new AttachmentSweepJob())
 
   /**
     * Registers the periodic staged-file cleanup job on the application lifecycle when enabled.
