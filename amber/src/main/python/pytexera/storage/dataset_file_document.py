@@ -104,7 +104,8 @@ class DatasetFileDocument:
         """
         Requests a presigned URL from the API.
 
-        :return: The presigned URL as a string.
+        :return: The presigned URL as a string, with the origin of the endpoint
+            that was asked when the link itself names none.
         :raises: RuntimeError if the request fails.
         """
         headers = {"Authorization": f"Bearer {self.jwt_token}"}
@@ -150,7 +151,9 @@ class DatasetFileDocument:
                 f"response: {response.text}"
             )
 
-        return presigned_url
+        # The file service links to itself by a path, without its origin: such
+        # a link is followed where the service was asked.
+        return urllib.parse.urljoin(self.presign_endpoint, presigned_url)
 
     def read_file(self) -> io.BytesIO:
         """

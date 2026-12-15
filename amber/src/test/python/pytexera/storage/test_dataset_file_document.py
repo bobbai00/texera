@@ -25,6 +25,10 @@ from pytexera.storage.dataset_file_document import DatasetFileDocument
 
 DEFAULT_ENDPOINT = "http://localhost:9092/api/dataset/presign-download"
 CUSTOM_ENDPOINT = "https://example.test/api/presign"
+# The file service as a computing unit reaches it, and a link it answers with:
+# one to itself, which says no origin.
+UNIT_ENDPOINT = "http://file-service:9092/api/dataset/presign-download"
+OWN_LINK = "/api/dataset/download?token=eyJ2IjoxfQ.c2lnbmVk"
 
 
 @pytest.fixture
@@ -130,6 +134,37 @@ class TestGetPresignedUrl:
                 200, body={"presignedUrl": "https://signed.test/x"}
             )
             assert doc.get_presigned_url() == "https://signed.test/x"
+
+    def test_gives_a_link_without_an_origin_that_of_the_endpoint(self, monkeypatch):
+        # The file service links to itself, by a path: the link is to where
+        # the service was asked.
+        monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
+        monkeypatch.setenv(
+            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", UNIT_ENDPOINT
+        )
+        doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
+        with patch(
+            "pytexera.storage.dataset_file_document.requests.Session.get"
+        ) as mock_get:
+            mock_get.return_value = make_response(200, body={"presignedUrl": OWN_LINK})
+            assert doc.get_presigned_url() == "http://file-service:9092" + OWN_LINK
+
+    def test_keeps_the_endpoints_scheme_and_port_for_a_link_without_an_origin(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
+        monkeypatch.setenv(
+            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT",
+            "https://texera.example.org:8443/api/dataset/presign-download",
+        )
+        doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
+        with patch(
+            "pytexera.storage.dataset_file_document.requests.Session.get"
+        ) as mock_get:
+            mock_get.return_value = make_response(200, body={"presignedUrl": OWN_LINK})
+            assert (
+                doc.get_presigned_url() == "https://texera.example.org:8443" + OWN_LINK
+            )
 
     def test_sends_bearer_authorization_header_with_jwt(self, monkeypatch):
         doc = self._make_doc(monkeypatch)
@@ -281,6 +316,27 @@ class TestReadFile:
             doc.read_file()
             second_call_args, _ = mock_get.call_args_list[1]
             assert second_call_args[0] == "https://signed.test/x"
+
+    def test_downloads_from_the_file_service_by_a_link_without_an_origin(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("USER_JWT_TOKEN", "test-jwt-token")
+        monkeypatch.setenv(
+            "FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT", UNIT_ENDPOINT
+        )
+        doc = DatasetFileDocument("/dataset/bob@x.com/ds/v1/file.csv")
+        with patch(
+            "pytexera.storage.dataset_file_document.requests.Session.get"
+        ) as mock_get:
+            mock_get.side_effect = [
+                make_response(200, body={"presignedUrl": OWN_LINK}),
+                make_response(200, content=b"a,b\n1,2\n"),
+            ]
+            assert doc.read_file().read() == b"a,b\n1,2\n"
+            second_call_args, second_call_kwargs = mock_get.call_args_list[1]
+            assert second_call_args[0] == "http://file-service:9092" + OWN_LINK
+            # The link's token is what reads the file: the user's is not sent.
+            assert "headers" not in second_call_kwargs
 
 
 class TestTimeoutsAndRetries:
