@@ -57,7 +57,7 @@ import io.fabric8.kubernetes.api.model.networking.v1.{NetworkPolicy, NetworkPoli
 import io.fabric8.kubernetes.client.V1NetworkAPIGroupDSL
 import io.fabric8.kubernetes.client.dsl.NetworkAPIGroupDSL
 import io.fabric8.kubernetes.client.{KubernetesClient => Fabric8Client, KubernetesClientException}
-import org.apache.texera.common.config.{EnvironmentsConfig, KubernetesConfig}
+import org.apache.texera.common.config.{EnvironmentsConfig, FileSpaceConfig, KubernetesConfig}
 import org.apache.texera.filespace.UnitMount
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
@@ -122,8 +122,15 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     override def unmount(unit: Int): Unit = unmounted += unit
   }
 
-  /** What every pod of a unit has of the file space: the builds of environments. */
-  private val unitFolders = Seq(UnitMount("environments", EnvironmentsConfig.root))
+  /**
+    * What every pod of unit `cuid` has of the file space: the builds of environments, and the
+    * unit's own folder, where it is given the files of datasets and of models.
+    */
+  private def unitFolders(cuid: Int) =
+    Seq(
+      UnitMount("environments", EnvironmentsConfig.root),
+      UnitMount(s"mounts/$cuid", s"${FileSpaceConfig.unitsMounts}/$cuid")
+    )
 
   // getVolumes/getVolumeMounts are null rather than empty when nothing was added.
   private def volumeNames(pod: Pod): List[String] =
@@ -525,8 +532,8 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
         .createPod(cuid, "1", "2Gi", "0", Map.empty)
     }
 
-    provider.mounted shouldBe Seq((6, unitFolders))
-    val answered = provider.storageOf(unitFolders)
+    provider.mounted shouldBe Seq((6, unitFolders(6)))
+    val answered = provider.storageOf(unitFolders(6))
     val container = built.getSpec.getContainers.asScala.head
     // The provider's volumes and mounts as they are, and no other.
     built.getSpec.getVolumes.asScala shouldBe answered.volumes
@@ -538,7 +545,7 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
       .getOrElse(Set.empty) should not contain "ephemeral-storage"
   }
 
-  it should "mount the folder of environments read-only from the units' claim, as the local profile does" in {
+  it should "mount the folder of environments and the unit's own read-only from the units' claim, as the local profile does" in {
     val built = captureCreatedPod(6) { (client, cuid) =>
       new KubernetesClient(client, mountProvider = Some(new ClaimSubPath("units-claim")))
         .createPod(cuid, "1", "2Gi", "0", Map.empty)
@@ -550,7 +557,26 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     volumes.head.getPersistentVolumeClaim.getReadOnly shouldBe true
     val mounts = built.getSpec.getContainers.asScala.head.getVolumeMounts.asScala
     mounts.map(mount => (mount.getSubPath, mount.getMountPath, mount.getReadOnly)) shouldBe
-      Seq(("environments", EnvironmentsConfig.root, true))
+      Seq(
+        ("environments", EnvironmentsConfig.root, true),
+        // Its folder, and no other unit's: a sub-folder is all of `mounts` its container has.
+        ("mounts/6", "/var/lib/texera/mounts/6", true)
+      )
+  }
+
+  it should "give each unit its own folder, where the unit reads what it was given" in {
+    def mountsOf(unit: Int): Seq[(String, String)] = {
+      val built = captureCreatedPod(unit) { (client, cuid) =>
+        new KubernetesClient(client, mountProvider = Some(new ClaimSubPath("units-claim")))
+          .createPod(cuid, "1", "2Gi", "0", Map.empty)
+      }
+      built.getSpec.getContainers.asScala.head.getVolumeMounts.asScala.toSeq
+        .map(mount => (mount.getSubPath, mount.getMountPath))
+        .filter(_._1.startsWith("mounts"))
+    }
+
+    mountsOf(41) shouldBe Seq(("mounts/41", s"${FileSpaceConfig.unitsMounts}/41"))
+    mountsOf(42) shouldBe Seq(("mounts/42", s"${FileSpaceConfig.unitsMounts}/42"))
   }
 
   it should "give a unit no folder where the deployment has no file space" in {
@@ -721,10 +747,10 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     nodeEnv.keySet should not contain "TEXERA_CU_ID"
     // It has the builds its workers run, as the master has: every machine of a unit mounts
     // the unit's folders.
-    provider.mounted shouldBe Seq((11, unitFolders))
+    provider.mounted shouldBe Seq((11, unitFolders(11)))
     volumeNames(built) shouldBe Seq("the-providers", "dshm")
     container.getVolumeMounts.asScala.filter(_.getName == "the-providers") shouldBe
-      provider.storageOf(unitFolders).mounts
+      provider.storageOf(unitFolders(11)).mounts
   }
 
   it should "give a worker with a GPU the GPU and the role that sends GPU operators to it" in {

@@ -26,6 +26,7 @@ import io.fabric8.kubernetes.client.KubernetesClientBuilder
 import org.apache.texera.common.config.{
   EnvironmentalVariable,
   EnvironmentsConfig,
+  FileSpaceConfig,
   KubernetesConfig,
   PekkoConfig
 }
@@ -349,11 +350,16 @@ class KubernetesClient(
   }
 
   /**
-    * The folders of the file space that every machine of a unit has, each read-only: the builds
-    * of environments, which are its Python, where they were built.
+    * The folders of the file space that every machine of unit `cuid` has, each read-only: the
+    * builds of environments, which are its Python, where they were built; and the unit's own
+    * folder, where it is given the files of datasets and of models, and which is made before
+    * its pods are.
     */
-  private def unitMounts: Seq[UnitMount] =
-    Seq(UnitMount(FileSpace.Environments, EnvironmentsConfig.root))
+  private def unitMounts(cuid: Int): Seq[UnitMount] =
+    Seq(
+      UnitMount(FileSpace.Environments, EnvironmentsConfig.root),
+      UnitMount(s"${FileSpace.Mounts}/$cuid", s"${FileSpaceConfig.unitsMounts}/$cuid")
+    )
 
   private def plainEnv(name: String, value: String): EnvVar =
     new EnvVarBuilder().withName(name).withValue(value).build()
@@ -503,7 +509,7 @@ class KubernetesClient(
     // Its folders of the file space, as the deployment's storage is mounted: the pod of every
     // node of the unit has them, so a worker of an operator runs on any of them.
     val storage =
-      mountProvider.fold(UnitStorage.Empty)(provider => provider.mount(cuid, unitMounts))
+      mountProvider.fold(UnitStorage.Empty)(provider => provider.mount(cuid, unitMounts(cuid)))
     storage.mounts.foreach(mount => containerBuilder.addToVolumeMounts(mount))
 
     // If shmSize requested, mount /dev/shm

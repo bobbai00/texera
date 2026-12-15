@@ -23,7 +23,8 @@ import jakarta.ws.rs.{
   BadRequestException,
   ForbiddenException,
   NotFoundException,
-  ServiceUnavailableException
+  ServiceUnavailableException,
+  WebApplicationException
 }
 import jakarta.ws.rs.core.Response
 import org.apache.texera.common.config.{EnvironmentalVariable, StorageConfig}
@@ -38,6 +39,7 @@ import org.apache.texera.dao.jooq.generated.enums.{
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowComputingUnitDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.filespace.{FileSpace, Folders, UnitFolders}
 import org.apache.texera.resource.{ComputingUnitEntry, ComputingUnits, Resources}
 import org.apache.texera.service.resource.ComputingUnitManagingResource.{
   WorkerNodeParams,
@@ -48,6 +50,8 @@ import org.apache.texera.service.resource.ComputingUnitManagingResource.{
   workerNodesOf
 }
 
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import scala.collection.mutable.ListBuffer
 
 // Drives the per-user computing-unit endpoints against the embedded database using
@@ -394,6 +398,82 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
     val released = resource.getComputingUnitNodes(cuid, creatorUser)
     released.map(_.phase) shouldBe List("Gone")
     released.flatMap(_.node.released) should have size 1
+  }
+
+  // ---- the unit's folder in the file space ----
+
+  /** Runs `body` with a file space in a folder of its own, and the routes of a service that has it. */
+  private def withFileSpace[T](body: (FileSpace, ComputingUnitManagingResource) => T): T = {
+    val root = Files.createTempDirectory("unit-folders-")
+    try {
+      val space = FileSpace.open(root)
+      body(space, new ComputingUnitManagingResource((_, _) => (), Some(new UnitFolders(space))))
+    } finally Folders.remove(root)
+  }
+
+  it should "make the unit's folder in the file space with the unit, and leave it when the unit ends" in
+    withFileSpace { (space, withSpace) =>
+      val created = withSpace.createWorkflowComputingUnit(
+        localCreationParams("with-folder", Some("http://localhost:8085")),
+        creatorUser
+      )
+      val cuid = created.computingUnit.cuid
+
+      val folder = space.mounts.resolve(cuid.toString)
+      Files.isDirectory(folder) shouldBe true
+      Folders.names(folder) shouldBe empty
+      // All may read and enter it, as the unit does: it runs as another user.
+      PosixFilePermissions.toString(Files.getPosixFilePermissions(folder)) shouldBe "rwxr-xr-x"
+
+      // It is the file service, which writes into the folder, that removes it.
+      withSpace.terminateComputingUnit(cuid, creatorUser).getStatus shouldBe 200
+      Files.isDirectory(folder) shouldBe true
+    }
+
+  it should "make a folder for the unit alone, whatever other units have" in
+    withFileSpace { (space, withSpace) =>
+      val first = withSpace
+        .createWorkflowComputingUnit(
+          localCreationParams("folder-one", Some("http://localhost:8085")),
+          creatorUser
+        )
+        .computingUnit
+        .cuid
+      val second = withSpace
+        .createWorkflowComputingUnit(
+          localCreationParams("folder-two", Some("http://localhost:8086")),
+          creatorUser
+        )
+        .computingUnit
+        .cuid
+
+      Folders.numbered(space.mounts) shouldBe Seq(first.intValue, second.intValue).sorted
+    }
+
+  it should "make no unit when its folder cannot be made" in
+    withFileSpace { (space, withSpace) =>
+      val before = Files.getPosixFilePermissions(space.mounts)
+      Files.setPosixFilePermissions(space.mounts, PosixFilePermissions.fromString("r-xr-xr-x"))
+      try {
+        val refused = the[WebApplicationException] thrownBy withSpace.createWorkflowComputingUnit(
+          localCreationParams("no-folder", Some("http://localhost:8085")),
+          creatorUser
+        )
+
+        refused.getResponse.getStatus shouldBe 500
+        refused.getMessage should include("folder in the file space could not be made")
+        getDSLContext.fetchCount(RESOURCE, RESOURCE.NAME.eq("no-folder")) shouldBe 0
+        Folders.names(space.mounts) shouldBe empty
+      } finally Files.setPosixFilePermissions(space.mounts, before)
+    }
+
+  it should "make no folder where the deployment has no file space" in {
+    // As every other test here makes its units: nothing is asked of a file space.
+    val created = resource.createWorkflowComputingUnit(
+      localCreationParams("without-file-space", Some("http://localhost:8085")),
+      creatorUser
+    )
+    created.status shouldBe "Running"
   }
 
   it should "answer the nodes of a unit the caller may not use as a unit that is not there" in {

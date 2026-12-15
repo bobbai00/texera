@@ -58,6 +58,7 @@ import org.apache.texera.dao.jooq.generated.enums.{
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.filespace.UnitFolders
 import org.apache.texera.resource.ResourceAccess.Reached
 import org.apache.texera.resource.{
   AccessLevel,
@@ -73,6 +74,7 @@ import org.apache.texera.service.util.{
   ComputingUnitHelpers,
   ComputingUnitManagingServiceException,
   InsufficientComputingUnitQuota,
+  InternalError,
   KubernetesClient
 }
 import org.jooq.{Condition, DSLContext, EnumType}
@@ -573,11 +575,16 @@ object ComputingUnitManagingResource {
   )
 }
 
+/**
+  * @param unitFolders the folders of computing units in the deployment's file space, where it
+  *                    has one (design/file-space.md): a unit's folder is made with the unit
+  */
 @Produces(Array(MediaType.APPLICATION_JSON))
 @Path("/computing-unit")
 class ComputingUnitManagingResource(
     notifyOwnerOfAdminTermination: (ComputingUnitEntry, User) => Unit =
-      ComputingUnitEmailNotifier.notifyOwnerOfAdminTermination
+      ComputingUnitEmailNotifier.notifyOwnerOfAdminTermination,
+    unitFolders: Option[UnitFolders] = None
 ) {
   private def unitNotFound(cuid: Integer): NotFoundException =
     new NotFoundException(s"Computing unit with cuid=$cuid does not exist.")
@@ -827,6 +834,21 @@ class ComputingUnitManagingResource(
         createdIn = Option(conversation),
         project = Option(project)
       )
+
+      // The unit's folder in the file space, which every node of the unit mounts read-only and
+      // where the unit is given the files of datasets and of models. It is made before the
+      // pods: a pod does not start on a folder that is missing, or starts on one its kubelet
+      // made as root. The file service, which writes into it, removes it once the unit ended;
+      // one this transaction leaves without a unit goes the same way.
+      try unitFolders.foreach(_.make(cuid))
+      catch {
+        case NonFatal(refused) =>
+          logger.error(s"The folder of computing unit cuid=$cuid could not be made.", refused)
+          throw InternalError(
+            "The computing unit's folder in the file space could not be made: " +
+              refused.getMessage
+          )
+      }
 
       val userDao = new UserDao(ctx.configuration())
       val ownerUser = Option(userDao.fetchOneByUid(user.getUid))

@@ -26,6 +26,7 @@ import io.dropwizard.core.setup.{Bootstrap, Environment}
 import org.apache.texera.common.config.{FileSpaceConfig, KubernetesConfig, StorageConfig}
 import org.apache.texera.auth.{AuthFeatures, RequestLoggingFilter, RoleAnnotationEnforcer}
 import org.apache.texera.dao.SqlServer
+import org.apache.texera.filespace.UnitFolders
 import org.apache.texera.resource.ServiceFileSpace
 import org.apache.texera.service.resource.{
   AdminComputingUnitResource,
@@ -103,11 +104,6 @@ class ComputingUnitManagingService extends Application[ComputingUnitManagingServ
 
     initSqlServer()
 
-    environment.jersey().register(new ComputingUnitManagingResource)
-    environment.jersey().register(new ComputingUnitAccessResource)
-    environment.jersey().register(new AdminComputingUnitResource)
-    environment.jersey().register(new CuratedImageResource)
-
     // The deployment's file space, where it has one: this service writes it, so it does not
     // start on a folder that cannot hold it, or that goes with another database.
     val fileSpace = ServiceFileSpace.open(
@@ -115,6 +111,14 @@ class ComputingUnitManagingService extends Application[ComputingUnitManagingServ
       Path.of(FileSpaceConfig.root),
       SqlServer.getInstance().createDSLContext()
     )
+
+    // A unit's folder of the file space is made with the unit.
+    environment
+      .jersey()
+      .register(new ComputingUnitManagingResource(unitFolders = fileSpace.map(new UnitFolders(_))))
+    environment.jersey().register(new ComputingUnitAccessResource)
+    environment.jersey().register(new AdminComputingUnitResource)
+    environment.jersey().register(new CuratedImageResource)
 
     // The builds of Python environments that the catalog asks for, put into the file space.
     EnvironmentBuildJob.register(environment, fileSpace)
