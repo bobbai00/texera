@@ -107,7 +107,9 @@ else
   echo "== no ANTHROPIC_API_KEY: the agent has no model to ask"
 fi
 
-"$K8S/install.sh" "${values[@]}"
+# On a new node the chart's jobs wait for images that are still being pulled, one at a time: Helm is
+# given as long for them as the services are given below, where it would give five minutes.
+HELM_ARGS=${HELM_ARGS:---timeout 20m} "$K8S/install.sh" "${values[@]}"
 
 echo "== waiting for every service to be ready (the first start pulls the other images)"
 # All but the Angular editor's Python language server: its published image is built for x86 only, so on an
