@@ -111,7 +111,7 @@
 #   agent-service                  :3001  Bun --watch (cd agent-service && bun run dev)
 #   frontend                       :4200  ng serve via cd frontend && yarn start
 #
-# Docker infra (postgres / rustfs / lakefs / openfga / lakekeeper / litellm / jupyter /
+# Docker infra (postgres / rustfs / openfga / lakekeeper / litellm / jupyter /
 # gateway) IS managed here: `up` brings it up via `docker compose` (project
 # texera-local-dev) and `down` tears down any docker targets. Lakekeeper and the
 # gateway work with the services this script runs on the host: Lakekeeper starts
@@ -122,6 +122,10 @@
 # DB is bootstrapped from sql/texera_ddl.sql, and pending sql/updates/*.sql
 # from sql/changelog.xml are applied automatically (tracked in liquibase's
 # databasechangelog table) so jOOQ codegen sees the schema the code expects.
+#
+# The files of datasets and of models are in a folder of the host, the file space
+# (design/file-space.md): ${TEXERA_FILE_SPACE_ROOT:-${XDG_DATA_HOME:-~/.local/share}/texera-local-dev/file-space}.
+# It goes with the database: the two are emptied together.
 #
 # Logs and pid book-keeping live under: ${TEXERA_LOCAL_DEV_DIR:-/tmp/texera-local-dev}
 
@@ -692,6 +696,16 @@ _require_host_lan_ip() {
     # must be one it reaches too.
     export WORKFLOW_EXECUTION_SERVICE_ENDPOINT="${WORKFLOW_EXECUTION_SERVICE_ENDPOINT:-http://$HOST_LAN_IP:8085}"
 }
+# Makes the file space's folder, for the services about to start on the host: the file service
+# does not start on a folder that is not there. Lazy like _require_host_lan_ip, so `version`,
+# `status` and `--help` leave the user's files alone.
+_require_file_space() {
+    mkdir -p "$TEXERA_FILE_SPACE_ROOT" 2>/dev/null && return 0
+    echo "FATAL: could not make the file space's folder: $TEXERA_FILE_SPACE_ROOT" >&2
+    echo "       The files of datasets and of models are kept there. Export" >&2
+    echo "       TEXERA_FILE_SPACE_ROOT=<a folder you can write> to keep them elsewhere." >&2
+    exit 1
+}
 
 export STORAGE_JDBC_URL="${STORAGE_JDBC_URL:-jdbc:postgresql://localhost:5432/texera_db?currentSchema=texera_db,public}"
 export STORAGE_JDBC_USERNAME="${STORAGE_JDBC_USERNAME:-texera}"
@@ -711,10 +725,14 @@ export STORAGE_ICEBERG_CATALOG_REST_KEY_PREFIX="${STORAGE_ICEBERG_CATALOG_REST_K
 export STORAGE_ICEBERG_CATALOG_POSTGRES_USERNAME="${STORAGE_ICEBERG_CATALOG_POSTGRES_USERNAME:-texera}"
 export STORAGE_ICEBERG_CATALOG_POSTGRES_PASSWORD="${STORAGE_ICEBERG_CATALOG_POSTGRES_PASSWORD:-password}"
 export STORAGE_ICEBERG_CATALOG_POSTGRES_URI_WITHOUT_SCHEME="${STORAGE_ICEBERG_CATALOG_POSTGRES_URI_WITHOUT_SCHEME:-localhost:5432/texera_iceberg_catalog}"
-export STORAGE_LAKEFS_ENDPOINT="${STORAGE_LAKEFS_ENDPOINT:-http://localhost:8000/api/v1}"
-export STORAGE_LAKEFS_AUTH_USERNAME="${STORAGE_LAKEFS_AUTH_USERNAME:-AKIAIOSFOLKFSSAMPLES}"
-export STORAGE_LAKEFS_AUTH_PASSWORD="${STORAGE_LAKEFS_AUTH_PASSWORD:-wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY}"
-export STORAGE_LAKEFS_AUTH_API_SECRET="${STORAGE_LAKEFS_AUTH_API_SECRET:-random_string_for_lakefs}"
+# The file space (design/file-space.md): the folder the files of datasets and of models are in.
+# The services on the host read and write it as a plain folder, and the computing unit reads its
+# own folder of it, under mounts/. It is not with the logs under STATE_DIR, which a reboot
+# clears while the database's volume stays: a database and its file space go together. The
+# folder itself is made by _require_file_space, when a service is about to start.
+export TEXERA_FILE_SPACE_PROVIDER="${TEXERA_FILE_SPACE_PROVIDER:-local}"
+export TEXERA_FILE_SPACE_ROOT="${TEXERA_FILE_SPACE_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/texera-local-dev/file-space}"
+export TEXERA_FILE_SPACE_UNITS_MOUNTS="${TEXERA_FILE_SPACE_UNITS_MOUNTS:-$TEXERA_FILE_SPACE_ROOT/mounts}"
 # UDF_PYTHON_PATH is resolved lazily by _require_udf_python (see below) rather
 # than defaulted to `command -v python3` here: the system interpreter almost
 # never has amber/requirements.txt installed, and picking it silently turned a
@@ -905,7 +923,6 @@ _sbt_transitive_src_dirs() {
 SERVICES=(
     postgres
     rustfs
-    lakefs
     openfga
     lakekeeper
     litellm
@@ -933,7 +950,6 @@ SERVICES=(
 # `docker compose down` operate at the project level.
 amap_set SVC_TYPE postgres   docker; amap_set SVC_PORT postgres   5432; amap_set SVC_CWD postgres   "."
 amap_set SVC_TYPE rustfs     docker; amap_set SVC_PORT rustfs     9000; amap_set SVC_CWD rustfs     "."
-amap_set SVC_TYPE lakefs     docker; amap_set SVC_PORT lakefs     8000; amap_set SVC_CWD lakefs     "."
 # Not published on the host: only Lakekeeper calls it, on this port.
 amap_set SVC_TYPE openfga    docker; amap_set SVC_PORT openfga    8081; amap_set SVC_CWD openfga    "."
 amap_set SVC_TYPE lakekeeper docker; amap_set SVC_PORT lakekeeper 8181; amap_set SVC_CWD lakekeeper "."
@@ -1052,8 +1068,8 @@ DOCKER_ENV_FILE="$SELF_ROOT/bin/single-node/.env"
 # What infra_up starts before the build. Lakekeeper and the gateway are started on their own
 # (lakekeeper_up, gateway_up): in bin/single-node both depend on the containerized services,
 # which this script runs on the host.
-DOCKER_INFRA_SERVICES=(postgres rustfs rustfs-init lakefs openfga-migrate openfga litellm jupyter)
-DOCKER_INFRA_LONGLIVED=(postgres rustfs lakefs openfga lakekeeper litellm jupyter gateway)  # exclude one-shot init jobs
+DOCKER_INFRA_SERVICES=(postgres rustfs rustfs-init openfga-migrate openfga litellm jupyter)
+DOCKER_INFRA_LONGLIVED=(postgres rustfs openfga lakekeeper litellm jupyter gateway)  # exclude one-shot init jobs
 
 # Build the array of -f flags: base single-node compose + local-dev overlay
 # (the overlay publishes infra ports to the host, which the upstream compose
@@ -1246,7 +1262,7 @@ tui_wait_panel() {
         # transition. Crucially we WAIT for docker containers to leave
         # `starting`/`unhealthy` rather than treating an in-flight state as
         # a failure — the previous one-shot check exited rc=1 within ~20s
-        # of `up` if e.g. lakefs hadn't reached `running` yet, which is its
+        # of `up` if e.g. litellm hadn't reached `running` yet, which is its
         # normal cold-start state.
         local n_done=0 n_failed=0
         local svc_timeout=0 waited=0 final_state=""
@@ -1421,7 +1437,7 @@ _install_hint() {
             printf "    Linux:   see https://www.scala-sbt.org/download.html\n"
             ;;
         docker)
-            printf "  ${BOLD}install Docker (needed for postgres/rustfs/lakefs/lakekeeper/litellm):${RESET}\n"
+            printf "  ${BOLD}install Docker (needed for postgres/rustfs/lakekeeper/litellm):${RESET}\n"
             printf "    macOS:   download Docker Desktop from https://docker.com/products/docker-desktop\n"
             printf "    Linux:   apt install docker.io docker-compose-v2    ${DIM}# dnf: moby-engine docker-compose${RESET}\n"
             printf "             then sudo usermod -aG docker \"\$USER\" and log back in\n"
@@ -1686,11 +1702,11 @@ infra_state() {
         echo "partial:$running"
     else
         local taken=0
-        for port in 5432 9000 8000 8181 4000; do
+        for port in 5432 9000 8181 4000; do
             [[ -n "$(listen_pid_for_port "$port")" ]] && taken=$((taken+1))
         done
         if [[ "$taken" -gt 0 ]]; then
-            echo "external:$taken/5"
+            echo "external:$taken/4"
         else
             echo "stopped"
         fi
@@ -1711,7 +1727,7 @@ _refresh_docker_states_cache() {
     fi
 }
 
-# Per-service state for any of postgres/rustfs/lakefs/lakekeeper/litellm.
+# Per-service state for any of postgres/rustfs/lakekeeper/litellm.
 # Returns one of: running | starting | unhealthy | exited | failed | stopped
 docker_svc_state() {
     local svc="$1"
@@ -1787,6 +1803,8 @@ infra_require_openfga_database() {
     printf "  ${DIM}Its catalog cannot be carried over. Start from new data, which deletes${RESET}\n"
     printf "  ${DIM}the local workflows, datasets and accounts:${RESET}\n"
     printf "  ${DIM}  docker compose -p %s down --volumes${RESET}\n" "$DOCKER_PROJECT"
+    printf "  ${DIM}and empty the file space's folder, which goes with the database:${RESET}\n"
+    printf "  ${DIM}  %s${RESET}\n" "$TEXERA_FILE_SPACE_ROOT"
     exit 1
 }
 
@@ -2059,7 +2077,7 @@ infra_apply_sql_updates() {
 #
 # Used by cmd_auto, which only wants to touch what its scan said is
 # dirty. cmd_up uses the heavier infra_up + infra_ensure_db_schema pair
-# instead so rustfs/lakefs/litellm warm up in parallel with the build.
+# instead so rustfs/litellm warm up in parallel with the build.
 ensure_postgres_for_build() {
     if [[ "$(docker_svc_state postgres)" != "running" ]]; then
         tui_step "postgres: starting (required for jOOQ codegen at build time)"
@@ -2312,6 +2330,10 @@ start_one() {
     # host's services at it.
     if [[ "$type" != "yarn" ]]; then
         _require_host_lan_ip
+    fi
+    # The services on the host keep the files of datasets and of models in the file space.
+    if [[ "$type" != "docker" && "$type" != "yarn" ]]; then
+        _require_file_space
     fi
     if [[ "$type" == "docker" ]]; then
         local dstate=""
@@ -3021,7 +3043,7 @@ cmd_up() {
     # generator returns Seq.empty and the downstream Scala compile fails
     # on missing Tables/Keys/etc (the generated dir is not git-tracked).
     # Bring infra up first so postgres is ready when the build fires.
-    # As a bonus rustfs/lakefs/litellm warm up while sbt runs. (#6007)
+    # As a bonus rustfs/litellm warm up while sbt runs. (#6007)
     local svc=""
     local has_docker_targets=false infra_ok=false
     for svc in "${SERVICES[@]}"; do
@@ -3061,6 +3083,8 @@ cmd_up() {
     local cwd="" log="" type="" launcher=""
     # The services below reach RustFS and the computing unit at the host's LAN IP.
     _require_host_lan_ip
+    # They keep the files of datasets and of models in the file space.
+    _require_file_space
 
     for svc in "${SERVICES[@]}"; do
         is_skipped "$svc" && { tui_skip "$svc: --skip"; continue; }

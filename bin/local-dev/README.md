@@ -85,6 +85,13 @@ Postgres creates only for a new volume. A Postgres volume made before that has
 none, and its catalog cannot be carried over: `up` stops and says how to start
 from new data.
 
+The files of datasets and of models are in a folder of the host, the file space
+(`design/file-space.md`): `~/.local/share/texera-local-dev/file-space` (under
+`XDG_DATA_HOME` where that is set), or the folder `TEXERA_FILE_SPACE_ROOT`
+names. It goes with the database: after
+`docker compose -p texera-local-dev down --volumes`, empty the folder too. The
+file service does not start on the folder of another database, and says so.
+
 Email verification is on by default in the product, and refuses to issue a code when no
 SMTP sender is configured rather than logging it. A local stack has no sender, so
 `local-dev` exports `USER_SYS_EMAIL_VERIFICATION=false` and registration works as it

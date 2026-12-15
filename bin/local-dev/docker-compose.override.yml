@@ -17,7 +17,7 @@
 
 # Overlay for bin/local-dev.sh on top of bin/single-node/docker-compose.yml.
 # bin/single-node was designed so the texera microservices run inside the same
-# compose network as the infra — postgres/lakefs/lakekeeper/litellm therefore
+# compose network as the infra — postgres/lakekeeper/litellm therefore
 # don't publish their ports to the host. The local-dev flow runs the JVM and
 # Node services *natively* on the host, so we expose each backend port here,
 # and point the containers that call those services at the host. They reach it
@@ -36,10 +36,6 @@ services:
   postgres:
     ports:
       - "5432:5432"
-
-  lakefs:
-    ports:
-      - "8000:8000"
 
   # When it starts, Lakekeeper reads the key it checks every catalog token with from the access
   # control service, which runs on the host here.

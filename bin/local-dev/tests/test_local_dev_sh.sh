@@ -1401,12 +1401,19 @@ if [[ "$out" == *"rc=0"* && "$out" == *"pg_isready -h 127.0.0.1"* ]]; then
 else
     _fail "infra_require_openfga_database refused a current volume" "$out"
 fi
-out=$(FAKE_HAS_OPENFGA_DB="" _stack_run "infra_require_openfga_database; echo rc=\$?" 2>&1); rc=$?
+out=$(FAKE_HAS_OPENFGA_DB="" TEXERA_FILE_SPACE_ROOT=/data/file-space \
+    _stack_run "infra_require_openfga_database; echo rc=\$?" 2>&1); rc=$?
 if (( rc == 1 )) && [[ "$out" != *"rc="* && "$out" == *"no texera_openfga database"* \
       && "$out" == *"docker compose -p texera-local-dev down --volumes"* ]]; then
     _pass "infra_require_openfga_database: an older volume stops \`up\` and says how to start over"
 else
     _fail "infra_require_openfga_database let an older volume through" "rc=$rc out=$out"
+fi
+# The file space goes with the database, so starting from new data empties its folder too.
+if [[ "$out" == *"file space"* && "$out" == *"/data/file-space"* ]]; then
+    _pass "infra_require_openfga_database: starting over names the file space's folder too"
+else
+    _fail "starting from new data leaves the file space's folder unnamed" "out=$out"
 fi
 rm -rf "$_fd_dir"
 
@@ -1502,6 +1509,82 @@ for pair in "LLM_ENDPOINT=http://localhost:9096" \
         _pass "$var keeps a value the user exported"
     else
         _fail "$var overrides the user's value" "got=${got:-<unset>}"
+    fi
+done
+
+# 50) The services on the host keep the files of datasets and of models in one
+#     folder of the host, the file space (design/file-space.md), and the computing
+#     unit reads its own folder of it, under mounts/. The folder is not with the
+#     logs, which a reboot clears while the database's volume stays: the two go
+#     together. Each default is its export line evaluated with the variables unset;
+#     a value the user exports must still win.
+_fs_lines=$(grep -E '^export TEXERA_FILE_SPACE_(PROVIDER|ROOT|UNITS_MOUNTS)=' "$MAIN_SH")
+_fs_env() {  # $@ = VAR=value to export first -> "provider root mounts", as main.sh resolves them
+    env -u TEXERA_FILE_SPACE_PROVIDER -u TEXERA_FILE_SPACE_ROOT -u TEXERA_FILE_SPACE_UNITS_MOUNTS \
+        -u XDG_DATA_HOME HOME=/home/dev "$@" bash -c "$_fs_lines"'
+printf "%s %s %s" "$TEXERA_FILE_SPACE_PROVIDER" "$TEXERA_FILE_SPACE_ROOT" "$TEXERA_FILE_SPACE_UNITS_MOUNTS"'
+}
+_fs_check() {  # $1=label $2=expected $3..=VAR=value to export first
+    local label="$1" want="$2" got=""; shift 2
+    got=$(_fs_env "$@" 2>&1)
+    if [[ "$got" == "$want" ]]; then
+        _pass "file space: $label"
+    else
+        _fail "file space: $label" "want=$want got=${got:-<nothing>}"
+    fi
+}
+if [[ "$(printf '%s\n' "$_fs_lines" | grep -c .)" != 3 ]]; then
+    _fail "main.sh does not export the file space's provider, folder and units' mounts" "$_fs_lines"
+else
+    _fs_check "a folder of the user's data, and the units' mounts under it" \
+        "local /home/dev/.local/share/texera-local-dev/file-space /home/dev/.local/share/texera-local-dev/file-space/mounts"
+    _fs_check "under XDG_DATA_HOME where that is set" \
+        "local /data/texera-local-dev/file-space /data/texera-local-dev/file-space/mounts" \
+        XDG_DATA_HOME=/data
+    _fs_check "an exported folder is taken, with the units' mounts under it" \
+        "local /srv/space /srv/space/mounts" TEXERA_FILE_SPACE_ROOT=/srv/space
+    _fs_check "exported units' mounts are kept" \
+        "local /srv/space /srv/units" TEXERA_FILE_SPACE_ROOT=/srv/space TEXERA_FILE_SPACE_UNITS_MOUNTS=/srv/units
+fi
+
+# 51) The file service does not start on a folder that is not there, so the folder
+#     is made before a service on the host starts; one that is there is left as it
+#     is, and one that cannot be made stops the start with what to do.
+_fs_fn=$(_extract_fn _require_file_space)
+if [[ -z "$_fs_fn" ]]; then
+    _fail "_require_file_space helper missing"
+else
+    _fs_dir=$(mktemp -d 2>/dev/null || mktemp -d -t ldfs)
+    out=$(TEXERA_FILE_SPACE_ROOT="$_fs_dir/a/space" bash -c "$_fs_fn"'
+        _require_file_space && [[ -d "$TEXERA_FILE_SPACE_ROOT" ]] && echo made
+        : > "$TEXERA_FILE_SPACE_ROOT/kept"
+        _require_file_space && [[ -f "$TEXERA_FILE_SPACE_ROOT/kept" ]] && echo kept' 2>&1)
+    if [[ "$out" == $'made\nkept' ]]; then
+        _pass "_require_file_space: makes the folder, and leaves one that is there"
+    else
+        _fail "_require_file_space did not make the folder, or touched one that is there" "$out"
+    fi
+    : > "$_fs_dir/file"
+    out=$(TEXERA_FILE_SPACE_ROOT="$_fs_dir/file/space" bash -c "$_fs_fn"'
+        _require_file_space; echo "went on"' 2>&1); rc=$?
+    if (( rc == 1 )) && [[ "$out" != *"went on"* && "$out" == *"TEXERA_FILE_SPACE_ROOT"* \
+          && "$out" == *"$_fs_dir/file/space"* ]]; then
+        _pass "_require_file_space: a folder that cannot be made stops the start, naming it"
+    else
+        _fail "_require_file_space went on without the folder" "rc=$rc out=$out"
+    fi
+    rm -rf "$_fs_dir"
+fi
+
+# 52) Both places that launch a service on the host make the folder first.
+for _fn in start_one cmd_up; do
+    _body=$(_extract_fn "$_fn")
+    _made=$(printf '%s\n' "$_body" | grep -n '_require_file_space' | head -1 | cut -d: -f1)
+    _launched=$(printf '%s\n' "$_body" | grep -n 'nohup' | head -1 | cut -d: -f1)
+    if [[ -n "$_made" && -n "$_launched" ]] && (( _made < _launched )); then
+        _pass "$_fn: the file space's folder is made before a service is launched"
+    else
+        _fail "$_fn launches a service without the file space's folder" "made=$_made launched=$_launched"
     fi
 done
 
