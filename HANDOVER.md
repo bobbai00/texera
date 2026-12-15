@@ -37,7 +37,9 @@ main at `93d2f1e27` was merged on December 3, 2026 (`9de171877`), and main at `7
    and #5011.
 2. Design of record: "Texera 2.0: Design And Plan" (https://claude.ai/artifact/PwbLuVQquDnKjfKcBk23xT, private to its
    author's account). Part 1 is the agent data model, Part 2 the services, Part 3 the Amber engine, Part 4 the
-   interface; then the plan in six stages and ten open questions.
+   interface; then the plan in six stages and ten open questions. The storage layer has its own design note in this
+   repository, [`design/file-space.md`](design/file-space.md): one file space for datasets, models and
+   environments, how a storage plugs in, and its plan in five stages.
 3. Base: the self-contained engine branch (local branch `claude/amber-engine-cleanup-review-8bf782`, tip
    `736a3fbfc`), not apache main. Apache main comes in only through the engine branch, which merges it. The engine
    branch's commits are on no remote but this branch.
