@@ -20,6 +20,7 @@
 package org.apache.texera.filespace
 
 import java.nio.file.Path
+import scala.util.Try
 
 /**
   * Where one version of a dataset or of a model is, in a file space or in the folder a
@@ -50,6 +51,15 @@ final case class VersionPlace(kind: String, id: Int, version: Int) {
     */
   def file(root: Path, path: String): Path = VersionPlace.under(in(root), path)
 
+  /**
+    * The place of the version's file at `path`, as a path in the space:
+    * `datasets/7/3/raw/visits.csv`. It names the file wherever the space's layout is kept: in
+    * the space, and in the folder a computing unit mounts.
+    *
+    * @throws IllegalArgumentException if `path` is not a path in the version
+    */
+  def placeOf(path: String): String = s"$this/${VersionPlace.names(path).mkString("/")}"
+
   /** The place as a path in the space: `datasets/7/3`. */
   override def toString: String = s"$kind/$id/$version"
 }
@@ -65,6 +75,17 @@ object VersionPlace {
       case Array(kind, id, version) if Kinds.contains(kind) && number(id) && number(version) =>
         VersionPlace(kind, id.toInt, version.toInt)
     }
+
+  /**
+    * The version and the path in it that the place of a file names, such as
+    * `datasets/7/3/raw/visits.csv` ([[VersionPlace.placeOf]]): None when it names no file of a
+    * version.
+    */
+  def fileAt(place: String): Option[(VersionPlace, String)] =
+    Option(place)
+      .map(_.split("/", 4))
+      .collect { case Array(kind, id, version, path) => (parse(s"$kind/$id/$version"), path) }
+      .collect { case (Some(version), path) if Try(names(path)).isSuccess => (version, path) }
 
   // A number from 1, written as the place writes it.
   private def number(written: String): Boolean =

@@ -34,6 +34,8 @@ import java.nio.file.{
   Path
 }
 import java.util.UUID
+import scala.concurrent.duration.DurationInt
+import scala.concurrent.{Await, ExecutionContext, Future}
 
 class HardLinksSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
 
@@ -408,6 +410,36 @@ class HardLinksSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
 
     attacher.sweep(42, keep = Set.empty) shouldBe Seq(Dataset)
 
+    Folders.names(root.resolve("mounts/42")) shouldBe empty
+  }
+
+  // ---- attaching one version while another is detached ----
+
+  "Attaching a version while others are detached" should "give the unit what was asked, each time" in {
+    // What detaches a version takes with it the folders it leaves empty, its resource's and its
+    // kind's: the very folders another attach may be making its version's folder under.
+    publish(datasets, 9, None, 1, "x.csv" -> "x")
+    val turns = Seq(
+      Dataset -> "a.csv",
+      VersionPlace("datasets", 9, 1) -> "x.csv",
+      // Two versions of one resource share its folder too.
+      OldModel -> "weights.bin",
+      Model -> "config.json"
+    )
+
+    val turning = turns.map {
+      case (version, file) =>
+        Future {
+          for (round <- 1 to 1500) {
+            attacher.attach(42, version, Some(Seq(file)))
+            withClue(s"$version, round $round: ")(linked(s"$version/$file") shouldBe true)
+            attacher.detach(42, version)
+          }
+        }(ExecutionContext.global)
+    }
+
+    turning.foreach(Await.result(_, 5.minutes))
+    attacher.attached(42) shouldBe empty
     Folders.names(root.resolve("mounts/42")) shouldBe empty
   }
 }

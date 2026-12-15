@@ -94,6 +94,37 @@ class VersionedFoldersSpec extends AnyFlatSpec with Matchers with BeforeAndAfter
       withClue(wrong)(VersionPlace.parse(wrong) shouldBe None)
   }
 
+  it should "name each of its files by a place, and be read back from one" in {
+    val place = VersionPlace("datasets", 7, 3)
+
+    place.placeOf("raw/a b.csv") shouldBe "datasets/7/3/raw/a b.csv"
+    VersionPlace.fileAt("datasets/7/3/raw/a b.csv") shouldBe Some((place, "raw/a b.csv"))
+    VersionPlace.fileAt("models/12/4/weights.pt") shouldBe
+      Some((VersionPlace("models", 12, 4), "weights.pt"))
+    intercept[IllegalArgumentException](place.placeOf("../a"))
+    intercept[IllegalArgumentException](place.placeOf(""))
+  }
+
+  it should "read no file from a place that names none" in {
+    for (
+      wrong <- Seq(
+        null,
+        "",
+        "datasets/7/3",
+        "datasets/7/3/",
+        "datasets/7/x/a",
+        "tables/7/3/a",
+        "datasets/0/3/a",
+        "datasets/7/3/a/../b",
+        "datasets/7/3//a",
+        "datasets/7/3/a/",
+        "/datasets/7/3/a",
+        "datasets//7/3/a"
+      )
+    )
+      withClue(s"'$wrong'")(VersionPlace.fileAt(wrong) shouldBe None)
+  }
+
   it should "refuse a path that is not a path in the version" in {
     val place = VersionPlace("datasets", 7, 3)
     for (

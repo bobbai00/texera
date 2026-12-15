@@ -24,8 +24,10 @@ import java.nio.file.{
   DirectoryNotEmptyException,
   FileAlreadyExistsException,
   Files,
-  NoSuchFileException
+  NoSuchFileException,
+  Path
 }
+import scala.annotation.tailrec
 
 /**
   * Attaches by hard links: a file that a unit is given is one more name, in the unit's folder,
@@ -71,8 +73,7 @@ final class HardLinks(space: FileSpace, threads: Int = ByFolder.Threads, posix: 
         }
     }
 
-    // In the unit's folder, which is not made here: a unit that ended has none.
-    val to = space.make(version.in(folder), in = folder)
+    val to = madeIn(folder, version.in(folder))
     val names = paths.map(path => VersionPlace.under(to, path) -> version.file(space.root, path))
     names.map(_._1.getParent).distinct.foreach(space.make(_, in = folder))
     ByFolder.map(names.groupBy(_._1.getParent).values.toSeq, threads) {
@@ -80,6 +81,27 @@ final class HardLinks(space: FileSpace, threads: Int = ByFolder.Threads, posix: 
         // A name that is taken is the file: a version never changes.
         try space.link(name, file, posix)
         catch { case _: FileAlreadyExistsException => false }
+    }
+  }
+
+  // Makes the folder of a version in a unit's folder, which is not made here: a unit that
+  // ended has none. A detach of another version takes the folders it leaves empty, its
+  // resource's and its kind's, and may take one as this makes the folder under it: then it is
+  // made again. Once the version's folder is there, none above it is empty.
+  @tailrec
+  private def madeIn(folder: Path, made: Path, tries: Int = HardLinks.MakeTries): Path = {
+    val there =
+      try Some(space.make(made, in = folder))
+      catch {
+        // What still stands in the way after so many tries is no detach: it is thrown. So is
+        // what a unit that has no folder is refused with.
+        case _: NoSuchFileException | _: FileAlreadyExistsException
+            if tries > 1 && Files.isDirectory(folder, NOFOLLOW_LINKS) =>
+          None
+      }
+    there match {
+      case Some(path) => path
+      case None       => madeIn(folder, made, tries - 1)
     }
   }
 
@@ -103,4 +125,11 @@ final class HardLinks(space: FileSpace, threads: Int = ByFolder.Threads, posix: 
       version <- Folders.numbered(folder.resolve(kind).resolve(id.toString))
     } yield VersionPlace(kind, id, version)
   }
+}
+
+object HardLinks {
+
+  // How often the folder of a version is made in a unit's folder before what stands in the way
+  // is taken for more than a detach of another version.
+  private val MakeTries = 100
 }

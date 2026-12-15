@@ -26,10 +26,11 @@ package org.apache.texera.filespace
   * What a unit is given appears in the one folder it mounts, `mounts/<unit>`, laid out as the
   * space is: unit 42 reads version 3 of dataset 7 under `mounts/42/datasets/7/3`. The folder is
   * the unit's from the moment it starts, and read-only to it. Whoever makes the unit makes the
-  * folder, and removes it ([[UnitFolders]]).
+  * folder ([[UnitFolders]]), and it is removed once the unit has ended.
   *
-  * What attaches to a unit and what detaches from it do not run at once for one unit: the
-  * caller sees to that.
+  * A unit may be given one version while another is taken from it. A version is not attached
+  * to a unit and detached from it at once, and a unit's folder is not removed while the unit
+  * is given a version: the caller sees to both.
   */
 trait Attacher {
 
