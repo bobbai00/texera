@@ -26,8 +26,8 @@ datasets, models and environments are stored and how they reach a computing unit
 
 | Stage | What | Status |
 |---|---|---|
-| 0 | Prove it: the conformance check, and a trial of the candidate filesystems | not started |
-| 1 | The file space, and environments mounted from it | not started |
+| 0 | Prove it: the conformance check, and a trial of the candidate filesystems | done on December 14, 2026: [What Stage 0 Found](#what-stage-0-found) |
+| 1 | The file space, and environments mounted from it | started: the module unpacks a build's archive |
 | 2 | Datasets and models are folders; LakeFS and the mounter leave | not started |
 | 3 | Folders for UDFs, on every node | not started |
 | 4 | Many machines | not started |
@@ -88,8 +88,10 @@ mounts/<unit>/…                         the one folder a unit mounts: links to
 ```
 
 - **One machine** (Docker, a one-node cluster): a Docker volume, or a folder of the node. Nothing new to run.
-- **Many machines:** a shared filesystem that has a Kubernetes volume driver. By their documentation JuiceFS fits,
-  NFS and CephFS can, SeaweedFS not yet, and Amazon EFS does not (see
+- **Many machines:** a shared filesystem that has a Kubernetes volume driver. **JuiceFS is the default:** in Stage 0
+  it passed the check on a host and through its driver. SeaweedFS 4.57 fails one required check, so it is not
+  supported yet. By their documentation NFS and CephFS can fit, and Amazon EFS does not (see
+  [What Stage 0 Found](#what-stage-0-found) and
   [What The Documentation Check Found](#what-the-documentation-check-found)).
 - **"Supported" means it passes the conformance check** (Stage 0). One default is tested per deployment; another is
   supported when it passes. The two services that write run a short form of the check when they start, and refuse a
@@ -138,7 +140,7 @@ trait Attacher {
 | Interface | Implementation | For | When |
 |---|---|---|---|
 | `MountProvider` | `ClaimSubPath`: one read-only volume for all units; each unit mounts its sub-folder of it | any storage with a Kubernetes driver; a node's folder | Stage 1, the default |
-| | `VolumePerUnit`: a volume for each unit, so the driver itself mounts only that unit's folder (JuiceFS `subdir`, SeaweedFS `path`) | a storage where a sub-folder of a shared volume proves unsafe | only if Stage 0 shows the need |
+| | `VolumePerUnit`: a volume for each unit, so the driver itself mounts only that unit's folder (JuiceFS `subdir`, SeaweedFS `path`) | a storage where a sub-folder of a shared volume proves unsafe | not built: Stage 0 found the sub-folder safe on both products, and this way adds a client of the storage for each unit on each machine |
 | | a client of the storage run on the machine (`juicefs mount`, `weed mount`) | units outside Kubernetes | later |
 | `Attacher` | `Links`: hard links into the unit's folder | every storage that passes the check | Stage 2, the default |
 | | `Clone`: the storage's own instant copy of a folder (JuiceFS `clone`) | very large versions | later |
@@ -156,8 +158,9 @@ holds:
   entry);
 - its endpoints, which the units' network rule blocks.
 
-The plan ships `local` (Stage 1), then `juicefs` and `seaweedfs` (Stage 4, each when it passes the check). Another
-storage is another profile. Code is added only for a new way to mount or to attach.
+The plan ships `local` (Stage 1), then `juicefs` (Stage 4), which passed the check in Stage 0. `seaweedfs` is added
+when a release of it passes. Another storage is another profile. Code is added only for a new way to mount or to
+attach.
 
 **One example, JuiceFS on a cluster:**
 
@@ -167,7 +170,7 @@ storage is another profile. Code is added only for a new way to mount or to atta
 3. Kubernetes places the unit's pods on any machines. On each, the JuiceFS driver mounts the filesystem read-only,
    and the pod sees `/var/lib/texera/environments` and `/var/lib/texera/mounts/42`.
 4. A run reads dataset 7, version 3. The file service checks access and the `Attacher` links its files into
-   `mounts/42/datasets/7/3/`. Every node of the unit sees them, within about a second.
+   `mounts/42/datasets/7/3/`. Every node of the unit sees them: within 10 ms in Stage 0's trial.
 
 With SeaweedFS the steps are the same; only the profile differs.
 
@@ -193,7 +196,9 @@ services that write run as one user, as their images do today: only a file's own
 3. It writes the version's manifest (path, size and SHA-256 of each file) and makes the new files read-only.
 4. Then it writes the version's row, with its file count, its size and its digest. **The row is the publish:**
    nothing reads a folder that has no row, and such a folder is a leftover, cleared when its number is used again.
-   No folder is renamed into place, so nothing leans on a filesystem renaming a folder atomically.
+   No folder is renamed into place, so nothing leans on a filesystem renaming a folder atomically. Nor is a file
+   renamed over a name a reader may open: in Stage 0 both products showed a reader a missing or broken file during
+   such a rename.
 
 ### A Unit Gets Folders
 
@@ -235,18 +240,20 @@ services that write run as one user, as their images do today: only a file's own
 | How a storage plugs in | a profile of settings; two interfaces in the code (`MountProvider`, `Attacher`) | A class of ours for each product that runs its client: it would redo, with privilege, what each product's own driver already does. |
 | How a unit gets environments | all of `environments/`, mounted read-only | Attaching builds to each unit like datasets: 16,000 links a unit for Default alone. |
 | Where a build lives | under its environment and version: `environments/<id>/<version>/<build>/` | Under its key alone: a hash that hides the version. |
-| What makes a version or a build exist | its row in the catalog; for a unit, a build's manifest, written last | Renaming the folder into place: SeaweedFS renames a folder file by file, and not every filesystem does it atomically. |
+| What makes a version or a build exist | its row in the catalog; for a unit, a build's manifest, written last | Renaming the folder into place: SeaweedFS renames a folder file by file, and not every filesystem does it atomically. Stage 0 added that neither product renames a file over another without a reader noticing. |
 | Who writes | two trusted services | Units or the builder writing: they run users' and packages' code. |
-| The product | none in the code; a default per deployment, picked by Stage 0 (the documentation points to JuiceFS) | Choosing JuiceFS or SeaweedFS from their documentation alone. |
+| The product | none in the code; a default per deployment, picked by Stage 0: a local folder on one machine, JuiceFS on many | Choosing JuiceFS or SeaweedFS from their documentation alone. |
 | `DatasetFileDocument` in a UDF | opens files of the versions the plan names, from the unit's folder | Asking the file service with the owner's token: one of the two reasons a unit held that token (the mounter was the other). |
 
 ## What It Costs
 
 - **Publishing, attaching and detaching cost time per file, not per byte.** A version of 100,000 files is 100,000
-  links when it is published, and again when a UDF attaches all of it to a unit. JuiceFS's own benchmark on
-  PostgreSQL gives 1.4 ms a link: over two minutes on one thread, less in parallel. A scan attaches only the files
-  it reads. Stage 0 measures the rate. Past about 100,000 files, attaching a whole version needs the instant kind
-  (see [Later](#later)).
+  links when it is published, and again when a UDF attaches all of it to a unit. Stage 0 measured JuiceFS on
+  PostgreSQL: 2.3 ms a link on one thread, and about 2,300 links a second on 16 threads when each works in a folder
+  of its own (100,000 files in 100 folders: 44 s). Threads in one folder do not help there, so 100,000 files in one
+  flat folder take about four minutes. Removing links costs the same. On local disk a link takes 6 µs. A scan
+  attaches only the files it reads. Past about 100,000 files, attaching a whole version needs the instant kind (see
+  [Later](#later)).
 - **Each link is a row in the filesystem's metadata.** Twenty units that each attach a million files are twenty
   million rows.
 - **Deleting or unsharing reaches a unit within a minute, not at once** (the sweep). A file a run has open stays
@@ -257,11 +264,19 @@ services that write run as one user, as their images do today: only a file's own
   unless the deployment lets units be shared. On single-node, all users share the one unit.
 - **Every unit can read every build**, as before: the units' S3 user read and listed the whole builds bucket.
 - **Many machines need a shared filesystem to run,** with its metadata store and its driver. The managed one on AWS,
-  EFS, does not fit (177 links to a file), so AWS would run JuiceFS over S3. One machine needs nothing.
-- **Python imports read from the mount.** On one machine that is local disk. Importing from a network filesystem is
-  a known weak spot (HPC sites advise against it): each start pays a round trip per file once the client's short
-  cache expires, and every unit on a machine shares one client. Builds already carry compiled bytecode, which helps.
-  Stage 0 measures it; if it is too slow, builds stay unpacked on each machine.
+  EFS, does not fit (177 links to a file), so AWS would run JuiceFS over S3. On each machine the driver runs one
+  client of the filesystem for each volume in use there: for JuiceFS a mount pod, which by its source asks for 1 CPU
+  and 1 GiB unless told otherwise. One machine needs nothing.
+- **Python imports read from the mount, and a network filesystem makes them slower.** On one machine that is local
+  disk, at no cost. Through JuiceFS each file opened costs about 50 µs more, so a start of Default's Python took
+  0.8 s where local disk took 0.5 s, and `torch` with `transformers` 2.4 s where it took 1.1 s. Eight workers that
+  start at once share the machine's one client: 1.1 s against 0.7 s, and 4.3 s against 1.5 s. The first import on a
+  machine, before the client holds the files, took up to 5.3 s for one worker and 9.4 s for eight. Stage 0 accepted
+  this for many machines (see [Imports](#imports)); if it proves too slow, each machine keeps a copy of the builds
+  on its own disk (see [Later](#later)).
+- **A build is imported once, and onto a network filesystem that takes minutes.** Unpacking onto JuiceFS took 1 to
+  3.5 minutes a build with 16 writers, and six minutes for Default with one. On local disk `tar` takes 0.4 to 7 s.
+  A build takes minutes to make already, and no pod downloads or unpacks one again.
 - **It changes paths the engine branch owns** (listed below), mostly by deleting LakeFS and mounter code.
 - **It moves this branch further from upstream.** In the 90 days before December 14, 2026, apache main changed the
   file service 21 times and the storage code of `workflow-core` 20 times. After Stage 2, each merge of apache main
@@ -269,12 +284,15 @@ services that write run as one user, as their images do today: only a file's own
 
 ## Stage 0: Prove It (No Service Changes)
 
-1. **Write the conformance check first**, in a new module `common/file-space` (sbt project `FileSpace`, on `Config`
-   only; it touches files, never the database): a spec, and a `main` that takes a folder. It checks hard links
-   (between folders; same bytes; they outlive the original; a link leaves the file's time alone; how many one file
-   may have), symbolic links, the executable bit and running a program from the folder, atomic rename of a file,
-   writes at an offset, `fsync`, long and Unicode names, a read-only mount refusing writes, and how long a second
-   mount takes to see a new entry.
+**Done on December 14, 2026.** These are the steps it followed. What it ran and what it decided are in
+[What Stage 0 Found](#what-stage-0-found).
+
+1. **Write the conformance check first**, in a new module `common/file-space` (sbt project `FileSpace`; it touches
+   files, never the database): a spec, and a `main` that takes a folder. It checks hard links (between folders; same
+   bytes; they outlive the original; a link leaves the file's time alone; how many one file may have), symbolic
+   links, the executable bit and running a program from the folder, atomic rename of a file, writes at an offset,
+   `fsync`, long and Unicode names, a read-only mount refusing writes, and how long a second mount takes to see a
+   new entry.
 2. **Run it on four providers:** a Docker volume; a node's folder on kind; JuiceFS (object store plus PostgreSQL)
    and SeaweedFS, each mounted on one host and through its Kubernetes driver on a kind cluster of three nodes. On
    the cluster, also: the units' volume mounted read-only by the driver; both ways to mount a unit's sub-folder (a
@@ -290,13 +308,164 @@ services that write run as one user, as their images do today: only a file's own
    first use; anything a filesystem failed.
 
 If links or imports fail on both products, the stage they belong to changes before it starts: the helper in place of
-links, or builds unpacked on each machine.
+links, or builds unpacked on each machine. Neither did: JuiceFS passed both.
+
+## What Stage 0 Found
+
+Stage 0 ran on December 14, 2026, on one host (32 cores, an NVMe disk, Docker Engine 29.1) and on a kind cluster of
+three nodes (Kubernetes 1.37). It tried three providers:
+
+- **Local disk:** a Docker volume, and a folder of a kind node.
+- **JuiceFS 1.4.2**, its metadata in PostgreSQL 15 and its data in RustFS 1.0.0; on the cluster through its driver
+  0.34.0.
+- **SeaweedFS 4.57**, one server with its default metadata store; on the cluster through its driver 1.4.42.
+
+Every store ran on the host that held the mounts. A real network adds its round trips to each number below.
+
+### What It Decided
+
+| Question | Decision | Why |
+|---|---|---|
+| The default on one machine | `local`: a Docker volume, or a folder of the node | It passes every check and is as fast as the disk. |
+| The default on many machines | JuiceFS, with its metadata in the deployment's PostgreSQL | It passes every required check, on a host and through its driver, and a restart of its mount loses nothing a unit has open. |
+| SeaweedFS | not supported yet (4.57) | A hard link moves the file's time, which a required check refuses, and a restart of its mount breaks every file a unit has open. Where it works it is faster than JuiceFS. |
+| How a unit mounts its folders | `ClaimSubPath`; `VolumePerUnit` is not built | A sub-folder of one shared read-only volume is safe on both products. A volume for each unit works, but adds a client of the storage for each unit on each machine. |
+| JuiceFS settings | trash off; its default cache times (1 s); its own cache of data on the machine's disk; the units' volume `ReadOnlyMany` | Cache times of two hours made imports no faster, and would keep a removed link readable for as long. |
+| Whether a run warms a build first | no | It would save seconds, once on each machine: a first import took 1.3 to 5.3 s, against 0.8 to 2.5 s after it. To look at again on a real network. |
+| Imports from the mount | accepted for many machines | A start of Python costs about 0.3 s more for Default and 1.3 s more for `torch` with `transformers` (see [Imports](#imports)). One machine pays nothing. |
+
+### The Conformance Check
+
+`file-space <folder> --read-only <mount>` runs 24 checks. Twenty are required. Four are reported only: `fsync` of a
+folder, names with a tab or a new line, an open file that stays readable after its last name is removed, and a file
+renamed over another.
+
+| Provider | Required checks | 1,000 links to one file |
+|---|---|---|
+| A Docker volume, with a read-only mount of it | all pass | 7 ms |
+| A Docker volume's sub-folder, read-only; a folder of a kind node through two volumes | all pass (the check's first form, 23 checks) | |
+| JuiceFS, mounted on the host | all pass | 2.2 s |
+| JuiceFS, in a pod through its driver | all pass | 2.5 s |
+| SeaweedFS, mounted on the host | **one fails** | 32 s |
+| SeaweedFS, in a pod through its driver | **the same one fails** | 34 s |
+
+- **The check SeaweedFS fails:** "a hard link leaves the file's time alone". The file's time moved to the time of
+  the link. A published file must not change, and a link is how it enters a later version and a unit's folder.
+- **Reported, and failed by both products:** "a file renamed over another is found whole, old or new". On JuiceFS a
+  reader found no file for a moment (417 of 179,276 reads during 500 renames; cache times of zero did not change
+  it). On SeaweedFS a reader found a file of the old length with other bytes. On local disk no read failed.
+- **Links to one file:** the check asks for 1,000. ext4 took exactly 65,000. On SeaweedFS 1,000 links to one file
+  took 32 s, where 1,000 links to 1,000 files took 0.4 s.
+- **Read-only:** both drivers mount the units' volume read-only in the kernel. A client started by hand with its own
+  read-only option refuses writes too, but the kernel still lists the mount as writable. JuiceFS's driver also
+  passes `-o ro`, which sets the kernel's flag.
+
+### Mounting, On Three Nodes
+
+Each driver mounted two volumes over the one filesystem: one `ReadWriteMany` for the services, one `ReadOnlyMany`
+for units. A unit's pod ran on each node as user 1001, with every capability dropped.
+
+| Tried | JuiceFS | SeaweedFS |
+|---|---|---|
+| The units' volume, read-only by the driver | read-only in the kernel; a write answers "Read-only file system" | the same |
+| A unit's two sub-folders of that volume (`environments`, `mounts/42`) | both read-only; another unit's folder cannot be reached | the same |
+| Clients of the storage on a machine | one mount pod for each volume, shared by every unit there | one `weed mount` for each volume |
+| A sub-folder that was not made first | the pod does not start: "failed to create subPath directory" | the same |
+| A volume of the unit's own | works (`subdir`), with one more mount pod for each unit on each machine | works (`path`), with one more `weed mount` |
+| A new link, on the other machines | seen within 10 ms | seen within 10 ms |
+| A removed link, on the other machines | gone within 1 s | gone within 1 s |
+| The driver's own pod on the machine restarted | nothing noticed | nothing noticed |
+| The mount restarted under a running unit | no read failed; reads waited 8.4 s and went on, an open file included | opens failed for 31 s; **a file open from before never read again** |
+| The mount's processes killed | no read failed; reads waited 0.5 s | not tried |
+
+- **On a node's folder** the kubelet makes a missing sub-folder itself, owned by root. The services, as user 1001,
+  could then not link into it.
+- **With a volume of its own** a unit also sees JuiceFS's own files at the volume's root, and can read one of them
+  (`.stats`). A sub-folder mount shows none.
+- **On the machine,** the command line of JuiceFS's mount holds the address of its metadata store, password
+  included when the password is part of the address. A unit's pod cannot see it; whoever lists the machine's
+  processes can.
+
+### Links
+
+Links a second, by a script that makes the files and then links each into another folder:
+
+| Files | Threads | Local disk | JuiceFS | SeaweedFS |
+|---|---|---|---|---|
+| 1,000 in one folder | 1 | 176,000 | 438 | 2,914 |
+| 1,000 in one folder | 16 | 152,000 | 100 | 2,780 |
+| 10,000 in 10 folders | 1 | 174,000 | 409 | 2,695 |
+| 10,000 in 10 folders | 16, a folder each | 277,000 | 1,665 | 7,975 |
+| 100,000 in 100 folders | 16, a folder each | 305,000 (0.3 s) | 2,287 (44 s) | 6,302 (16 s) |
+
+On JuiceFS, threads that work in one folder are slower than one thread. The cause was not found. Removing the links
+took what making them did.
+
+### Unpacking A Build
+
+| Build | Packed, unpacked, files | Local disk, `tar` | JuiceFS, `tar` | JuiceFS, 16 writers | SeaweedFS, `tar` | SeaweedFS, 16 writers |
+|---|---|---|---|---|---|---|
+| Default | 148 MB, 538 MB, 17,002 | 0.4 s | 377 s | 67 s | 18 s | 7 s |
+| Plotting | 89 MB, 413 MB, 37,147 | 0.4 s | | 120 s | | 14 s |
+| Hugging Face | 235 MB, 1,132 MB, 28,147 | 0.7 s | | 205 s | | 18 s |
+| Hugging Face with CUDA | 3,160 MB, 7,560 MB, 29,137 | 7.1 s | | 215 s | | 32 s |
+
+- **`tar` writes one file at a time,** and on JuiceFS a small file costs about 21 ms: it is created, uploaded,
+  recorded, and given its time.
+- **The 16 writers were a script:** one thread makes every folder, the files of a folder go to one writer, and hard
+  links come last.
+- **The module's own unpacker** (`Archives.unpack`) took 0.9 s for Default on local disk and made the tree `tar`
+  makes: no entry differs in name, kind, bytes, time or link. It writes one file at a time, so JuiceFS needs a
+  form of it with several writers (Stage 4).
+
+### Imports
+
+A new Python each time, importing what the build is for: Default `pandas`, `pyarrow`, `numpy`, `pyiceberg` and five
+more (1,112 modules); Plotting `plotly`, `matplotlib`, `skimage` and three more (1,172); Hugging Face `torch` and
+`transformers` (1,699, and 1,756 with CUDA).
+
+| Build | Local disk | JuiceFS, first on the machine | JuiceFS, after | SeaweedFS, first on the machine | SeaweedFS, after |
+|---|---|---|---|---|---|
+| Default | 0.5 s | 1.7 s | 0.8 s | 3.0 s | 0.8 s |
+| Plotting | 0.6 s | 1.3 s | 0.9 s | 1.7 s | 0.9 s |
+| Hugging Face | 1.1 s | 4.0 s | 2.5 s | 3.9 s | 1.9 s |
+| Hugging Face with CUDA | 1.3 s | 5.3 s | 2.4 to 3.0 s | 8.1 s | 2.0 s |
+
+The workers of a run start together and share the machine's one client. The time until all had imported:
+
+| Build | Workers at once | Local disk | JuiceFS | SeaweedFS |
+|---|---|---|---|---|
+| Default | 8 | 0.7 s | 1.1 s | 1.0 s |
+| Default | 16 | 0.9 s | 1.7 s | 1.5 s |
+| Hugging Face | 8 | 1.5 s | 4.3 s | 3.1 s |
+| Hugging Face | 16 | 1.9 s | 5.5 s | 4.3 s |
+| Hugging Face, first on the machine | 8 | | 9.4 s | 5.0 s |
+
+- **Where the time goes:** each file opened. To open and close a file took 2 to 3 µs on local disk, about 50 µs
+  through JuiceFS and about 20 µs through SeaweedFS. A large library costs the same everywhere: the module that
+  loads the 414 MB `libtorch_cpu.so` took 89 ms through JuiceFS and 102 ms on local disk. `transformers` reads
+  thousands of its own files when it is imported: 0.74 s through JuiceFS, 0.12 s on local disk.
+- **Cache times of two hours** (attributes, entries, open files) made nothing faster once the first import was
+  done.
+- **No bytecode was stale** after unpacking: Python compiled no module again, on any of the three.
+
+### Rules The Trial Added
+
+1. **Nothing is renamed over a name a reader may open.** A file gets a new name. What makes it count is a row, or a
+   manifest written last.
+2. **A unit's folder is made before its pods, by the unit manager, which refuses a folder it does not own.** A
+   missing sub-folder stops the pod on a driver's volume, and on a node's folder the kubelet makes it as root.
+3. **One thread to a folder.** Links and files are written by one thread in each folder, and by several threads
+   across folders.
+4. **A service that writes runs with a UTF-8 locale.** Under another, its JVM cannot write a name that is not ASCII.
+   The check says so and refuses the space.
 
 ## Stage 1: The File Space, And Environments Mounted From It
 
 - **Module `common/file-space`:** `FileSpace` (the layout, and a marker that ties a space to its database, so a
   wiped database never meets old folders), the short check a service runs when it starts, read-only marking, walks
-  that follow no links.
+  that follow no links. Written already: `Archives.unpack`, which unpacks a build's archive and refuses whatever
+  would land outside the build's folder.
 - **Config:** new `common/config/src/main/resources/file-space.conf` and `FileSpaceConfig.scala`: `file-space.root`
   (`TEXERA_FILE_SPACE_ROOT`), and where a unit sees its folders.
 - **Mounting:** `UnitMount` in the module; `MountProvider` and its first implementation, `ClaimSubPath`, in the unit
@@ -311,12 +480,14 @@ links, or builds unpacked on each machine.
     the chart's `texera.localPersistence` gives Postgres and RustFS. In every profile the services' volume is
     read-write and the units' is **read-only by the driver** (`ReadOnlyMany`, `persistentVolumeClaim.readOnly`). The
     mount goes in the chart's deployments (the 2.0 layer adds templates but cannot change the chart's own).
-  - Two rules: a service mounts the whole space as one mount (a link cannot cross two mounts, even of one
-    filesystem), and no pod that mounts it sets `fsGroup` (the kubelet would re-own every file).
+  - Three rules: a service mounts the whole space as one mount (a link cannot cross two mounts, even of one
+    filesystem); no pod that mounts it sets `fsGroup` (the kubelet would re-own every file); and the layout is made
+    before any unit starts (Stage 0: a missing sub-folder stops the unit on a Docker or a driver's volume, and on a
+    node's folder the kubelet makes it as root, where the services cannot write).
 - **Import** (`computing-unit-managing-service/.../environment/`): `EnvironmentBuilds.watch()` imports a build its
   builder finished, off the loop's thread, before `recordReady`. The unpacking moves from `EnvironmentCache.unpack`
-  (amber) into the new module. What came of a build (`EnvironmentBuildManifest`) is written into the space in place
-  of the bucket.
+  (amber, a `tar` process) into the new module (`Archives.unpack`, on the two libraries the engine already takes).
+  What came of a build (`EnvironmentBuildManifest`) is written into the space in place of the bucket.
 - **A build's place:** `Environments` (`common/resource`) gives each build its place,
   `<id>/<version>/<hardware>-<arch>-<start of key>`. The key stays what names its archive and its row. Three things
   learn the place where they used the key:
@@ -422,10 +593,18 @@ links, or builds unpacked on each machine.
 
 ## Stage 4: Many Machines
 
-- **Two more profiles,** beside `local`: `juicefs` and `seaweedfs`, each added when it passes the check. Each is a
-  template of its two volumes and its settings; neither adds Scala unless Stage 0 showed it needs `VolumePerUnit`.
-- **A local cluster of several nodes** in `bin/texera-2-0/k8s/local`, with the default profile from Stage 0 and its
-  driver. The conformance check runs in a pod on each node.
+- **One more profile now,** beside `local`: `juicefs`, which passed the check in Stage 0. `seaweedfs` follows when a
+  release of it passes; 4.57 does not. A profile is a template of its two volumes and its settings. Neither needs a
+  new way to mount: `ClaimSubPath` was enough for both.
+- **The `juicefs` profile, as Stage 0 ran it:** two static volumes over one filesystem, the services' with
+  `ReadWriteMany` and the units' with `ReadOnlyMany` alone; trash off (`trash-days=0`); default cache times. To add:
+  the metadata password given apart from the address (JuiceFS reads `META_PASSWORD`), so that the mount's command
+  line does not hold it, and what a mount pod may use.
+- **The import with several writers.** `Archives.unpack` gains the form Stage 0 measured with a script: on JuiceFS
+  one writer took six minutes for Default, and 16 writers, a folder to a writer, took one.
+- **A local cluster of several nodes** in `bin/texera-2-0/k8s/local`, with the `juicefs` profile and its driver.
+  The conformance check runs in a pod on each node. Several kind nodes need the host's
+  `fs.inotify.max_user_instances` raised: Ubuntu allows 128, and the test stack's one node held 91 of them.
 - **Network:** an outbound rule for unit pods that blocks the filesystem's own endpoints, and the filesystem's
   authentication on. Units had inbound rules only (`workflow-computing-units-network-policy.yaml`,
   `KubernetesClient.createNodePolicy`).
@@ -451,7 +630,8 @@ and 1 mostly add; Stage 2 is the large one and mostly deletes.
 
 ## What The Documentation Check Found
 
-The products' documentation, source and issue lists were read on December 14, 2026. Nothing was run.
+The products' documentation, source and issue lists were read on December 14, 2026, before anything was run. Stage 0
+then ran it. Where [What Stage 0 Found](#what-stage-0-found) differs, the trial holds.
 
 - **JuiceFS fits.** Its hard links are transactional, up to 2^31 to a file. Another machine sees a new entry within
   about a second by default. Since its driver 0.25, running pods wait through a restart of the mount instead of
@@ -471,11 +651,18 @@ The products' documentation, source and issue lists were read on December 14, 20
 
 ## Not Verified Yet
 
-Stage 0 settles these before any service changes:
+Stage 0 ran what stood here. It left these:
 
-- Everything above, live: none of it was run.
-- Python import time from a network mount.
-- A unit's read-only sub-folder across a restart of the filesystem's driver.
+- **A real network.** Every store ran on the trial's one host, so no number includes a network between a machine,
+  the metadata store and the object store.
+- **Size.** The largest trial was 100,000 files. Millions of files, many units and the size of the metadata were
+  not tried.
+- **JuiceFS on another metadata store** (Redis, TiKV), which its own benchmark puts ahead of PostgreSQL.
+- **Why threads in one folder are slow on JuiceFS.**
+- **A crash of JuiceFS's mount while its driver's pod is down,** and any crash of SeaweedFS's mount.
+- **The metadata password given apart from the address, through the driver.** It worked for a mount made by hand.
+- **NFS and CephFS:** not run at all.
+- **The network rule that keeps a unit from the storage behind the space** (Stage 4).
 
 ## Verification
 
@@ -499,6 +686,7 @@ Stage 0 settles these before any service changes:
 
 - Narrowing `environments/` to the builds a unit runs.
 - The builder reading its bases from the space, not downloading them.
+- A copy of each build on a machine's own disk, if imports from a shared filesystem prove too slow.
 - Deleting builds and archives nothing uses.
 - A unit's page that lists what is attached to it, and lets its owner attach or detach by hand.
 - Recording, per execution, the dataset and model versions it read.
@@ -554,3 +742,5 @@ design holds.
   https://kubernetes.io/docs/concepts/storage/persistent-volumes/
 - Docker: https://docs.docker.com/engine/release-notes/26.0/ and https://docs.docker.com/engine/storage/volumes/
 - Linux: https://man7.org/linux/man-pages/man2/link.2.html and https://man7.org/linux/man-pages/man5/nfs.5.html
+- The trial of Stage 0: JuiceFS 1.4.2 and its driver 0.34.0 (`juicedata/juicefs-csi-driver`, `deploy/k8s.yaml`);
+  SeaweedFS 4.57 and its driver 1.4.42 (`seaweedfs/seaweedfs-csi-driver`, the chart in `deploy/helm`).

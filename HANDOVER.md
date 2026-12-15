@@ -1133,7 +1133,8 @@ placeholders to make it look more interesting".
           go and the end-to-end test passed, but the workers' pods and the policy stayed. Each pod is now deleted by
           its name, and the end-to-end helper fails a test whose unit does not end.
 5. Next, in order:
-   1. A cache of builds on each machine, and warm nodes.
+   1. The file space ([its section](#the-file-space)): a unit mounts its builds read-only from one shared folder
+      tree. It takes the place of the cache of builds on each machine that stood here. Warm nodes come after it.
    2. The rest of the protocol for every kind: typed routes, creation in the catalog, verbs at
       `/v1/{kind}/{rid}/{verb}`, and the gateway checking tokens with a public key and asking the access check before
       a verb.
@@ -1162,6 +1163,35 @@ placeholders to make it look more interesting".
    however many nodes it has. Each node fetches the builds it runs on its own, from the object store. The datasets
    and models a unit mounts are on its main node only, so an operator that reads them runs there, even one that
    would run on a GPU node. GPU placement was checked by the specs alone: this machine has no GPU.
+
+## The File Space
+
+1. Design: [`design/file-space.md`](design/file-space.md), approved on December 14, 2026. One folder tree holds
+   datasets, models and environments, and units mount their part of it read-only. It has five stages; its Status
+   table says where each stands, and each stage ends by updating it.
+2. Stage 0 is done (`29b4549fd`, `980edb3e0`, and the commit that added this section). The module
+   `common/file-space` (sbt project `FileSpace`) holds the conformance check: `sbt "FileSpace/stage"`, then
+   `common/file-space/target/universal/stage/bin/file-space <folder> [--read-only <mount>]`. A storage is supported
+   when its folder passes. Of Stage 1 the module has the unpacker of a build's archive (`7dca92450`).
+3. What Stage 0 decided. Its measurements are in the design note, under "What Stage 0 Found".
+   1. One machine: a Docker volume, or a folder of the node. It passes every check and is as fast as the disk.
+   2. Many machines: JuiceFS (1.4.2, its driver 0.34.0), with its metadata in PostgreSQL and its data in the S3
+      store; trash off, its default cache times, the units' volume `ReadOnlyMany`. It passed every required check
+      on a host and through its driver on three nodes, and a restart of its mount lost nothing a unit had open.
+   3. SeaweedFS 4.57 is not supported yet: a hard link moves the file's time, and a restart of its mount breaks
+      every file a unit has open.
+   4. A unit mounts sub-folders of one shared read-only volume. A volume for each unit is not built.
+   5. No run warms a build before its first use.
+4. What it costs on many machines: a start of Python from the mount took 0.8 s for Default where local disk took
+   0.5 s, and 2.4 s for `torch` with `transformers` where it took 1.1 s; with eight workers at once, 1.1 s against
+   0.7 s and 4.3 s against 1.5 s. A build is imported once, in one to four minutes. A link takes 2.3 ms. One machine
+   pays none of it.
+5. Checked on December 14, 2026: `sbt "FileSpace/test"`, 90 of 90; the conformance check on a Docker volume, on a
+   kind node's folder, and on JuiceFS and SeaweedFS, each on the host and in a pod of a three-node kind cluster.
+6. For a trial like it: a kind cluster of several nodes beside the test stack needs the host's
+   `fs.inotify.max_user_instances` raised (Ubuntu allows 128, and the test stack's node holds 91). Stage 0 stopped
+   the test stack's node for its length instead.
+7. Next: Stage 1, the file space on local disk, and environments mounted from it.
 
 ## Kubernetes And AWS
 
