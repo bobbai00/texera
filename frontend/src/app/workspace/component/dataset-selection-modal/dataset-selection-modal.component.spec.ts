@@ -54,7 +54,6 @@ const version: DatasetVersion = {
   did: 10,
   creatorUid: 1,
   name: "v1",
-  versionHash: undefined,
   creationTime: undefined,
   fileNodes: undefined,
 };

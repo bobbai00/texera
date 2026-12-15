@@ -62,7 +62,6 @@ function buildDatasetVersion(overrides: Partial<DatasetVersion> = {}): DatasetVe
     did: 1,
     creatorUid: 1,
     name: "v1",
-    versionHash: "abc",
     creationTime: 0,
     fileNodes: undefined,
     ...overrides,

@@ -105,7 +105,6 @@ function makeModelItem(mid: number, ownerUid: number): SearchResultItem {
       mid,
       ownerUid,
       name: `m-${mid}`,
-      repositoryName: undefined,
       isPublic: false,
       isDownloadable: false,
       description: "",

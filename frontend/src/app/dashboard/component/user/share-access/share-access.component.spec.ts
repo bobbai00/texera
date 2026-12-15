@@ -607,7 +607,7 @@ describe("ShareAccessComponent", () => {
       datasetPublished = false;
       const c = setupComponent({ type: "dataset", id: 9 });
       datasetServiceSpy.getDataset.mockReturnValue(
-        throwError(() => new HttpErrorResponse({ error: { message: "lakefs down" }, status: 500 }))
+        throwError(() => new HttpErrorResponse({ error: { message: "storage down" }, status: 500 }))
       );
 
       c.setPublished(true);

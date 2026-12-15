@@ -38,7 +38,6 @@ const model: DashboardModel = {
     mid: 7,
     ownerUid: 1,
     name: "resnet",
-    repositoryName: "model-7",
     isPublic: false,
     isDownloadable: true,
     description: "",
@@ -54,7 +53,6 @@ const version: ModelVersion = {
   mid: 7,
   creatorUid: 1,
   name: "v1",
-  versionHash: undefined,
   creationTime: undefined,
   fileNodes: undefined,
 };

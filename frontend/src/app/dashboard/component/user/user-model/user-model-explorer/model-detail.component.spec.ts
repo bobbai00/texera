@@ -51,7 +51,6 @@ const aVersion = (mvid: number, name: string, creationTime = 1700000000000): Mod
   mid: MID,
   creatorUid: 9,
   name,
-  versionHash: `hash-${mvid}`,
   creationTime,
   fileNodes: undefined,
 });
@@ -84,7 +83,6 @@ describe("ModelDetailComponent", () => {
       mid: MID,
       ownerUid: 9,
       name: "resnet-50",
-      repositoryName: "model-5",
       isPublic: false,
       isDownloadable: true,
       description: "a description",
@@ -436,8 +434,8 @@ describe("ModelDetailComponent", () => {
   it("reports a failure instead of rendering a blank page", () => {
     // /model/list degrades an unreadable repository size to 0, while /model/{mid} throws,
     // so a model that lists fine can still 500 here.
-    modelService["getModel"] = vi.fn(() => throwError(() => new Error("lakefs is down")));
-    modelService["retrieveModelVersionList"] = vi.fn(() => throwError(() => new Error("lakefs is down")));
+    modelService["getModel"] = vi.fn(() => throwError(() => new Error("storage is down")));
+    modelService["retrieveModelVersionList"] = vi.fn(() => throwError(() => new Error("storage is down")));
     create();
 
     expect(notificationService["error"]).toHaveBeenCalledTimes(2);
@@ -1012,7 +1010,7 @@ describe("ModelDetailComponent", () => {
     modelService["getModel"] = vi
       .fn()
       .mockReturnValueOnce(of(dashboardModel()))
-      .mockReturnValue(throwError(() => new Error("lakefs down")));
+      .mockReturnValue(throwError(() => new Error("storage down")));
     create();
 
     component.onPublicStatusChange(true);

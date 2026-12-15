@@ -85,7 +85,6 @@ function makeModel(): DashboardModel {
       mid: 606,
       ownerUid: 60,
       name: "My Model",
-      repositoryName: "my-model",
       isPublic: true,
       isDownloadable: false,
       description: "A sample model",

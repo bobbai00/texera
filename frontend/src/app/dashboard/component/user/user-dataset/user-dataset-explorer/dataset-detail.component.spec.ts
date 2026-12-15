@@ -72,7 +72,6 @@ describe("DatasetDetailComponent rendered explorer", () => {
                 did: 1,
                 creatorUid: 1,
                 name: "v1",
-                versionHash: undefined,
                 creationTime: undefined,
                 fileNodes: [],
               })
@@ -381,7 +380,6 @@ describe("DatasetDetailComponent behavior", () => {
     did: 5,
     creatorUid: 9,
     name: "v1",
-    versionHash: undefined,
     creationTime: undefined,
     fileNodes: undefined,
     ...overrides,

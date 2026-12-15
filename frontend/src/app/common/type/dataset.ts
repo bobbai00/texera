@@ -24,7 +24,6 @@ export interface DatasetVersion {
   did: number;
   creatorUid: number;
   name: string;
-  versionHash: string | undefined;
   creationTime: number | undefined;
   fileNodes: DatasetFileNode[] | undefined;
 }

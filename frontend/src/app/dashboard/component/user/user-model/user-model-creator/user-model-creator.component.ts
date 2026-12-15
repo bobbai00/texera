@@ -125,7 +125,6 @@ export class UserModelCreatorComponent implements OnInit {
       isDownloadable: this.isModelDownloadable,
       mid: undefined,
       ownerUid: undefined,
-      repositoryName: undefined,
       creationTime: undefined,
       coverImage: undefined,
     };

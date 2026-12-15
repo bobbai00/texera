@@ -23,7 +23,6 @@ export interface Model {
   mid: number | undefined;
   ownerUid: number | undefined;
   name: string;
-  repositoryName: string | undefined;
   isPublic: boolean;
   isDownloadable: boolean;
   description: string;
@@ -38,7 +37,6 @@ export interface ModelVersion {
   mid: number;
   creatorUid: number;
   name: string;
-  versionHash: string | undefined;
   creationTime: number | undefined;
   fileNodes: DatasetFileNode[] | undefined;
 }

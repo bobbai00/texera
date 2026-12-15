@@ -38,7 +38,6 @@ const newModel = (overrides: Partial<Model> = {}): Model => ({
   mid: undefined,
   ownerUid: undefined,
   name: "resnet-50",
-  repositoryName: undefined,
   isPublic: false,
   isDownloadable: false,
   description: "a model",
