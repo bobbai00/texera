@@ -309,7 +309,6 @@ jobs:
         run: |
           psql -h localhost -U postgres -f sql/texera_ddl.sql
           psql -h localhost -U postgres -f sql/iceberg_postgres_catalog.sql
-          psql -h localhost -U postgres -f sql/texera_lakefs.sql
         env:
           PGPASSWORD: postgres
       - name: Setup sbt launcher
@@ -563,7 +562,6 @@ jobs:
         run: |
           psql -h localhost -U postgres -f sql/texera_ddl.sql
           psql -h localhost -U postgres -f sql/iceberg_postgres_catalog.sql
-          psql -h localhost -U postgres -f sql/texera_lakefs.sql
           psql -h localhost -U postgres -f sql/texera_lakekeeper.sql
         env:
           PGPASSWORD: postgres
@@ -782,7 +780,7 @@ jobs:
           unzip -q amber/target/universal/amber-*.zip -d /tmp/dists/
       - name: Smoke-test texera-web boots
         # texera-web boots on postgres only (TexeraWebApplication.run ->
-        # SqlServer.initConnection; no S3 / LakeFS), already provisioned above.
+        # SqlServer.initConnection; no S3), already provisioned above.
         # It resolves its config via Utils.amberHomePath, which searches the
         # working directory for a directory named `amber`; run from the checkout
         # root (the default) that resolves to ./amber and reads
@@ -907,7 +905,6 @@ jobs:
         run: |
           psql -h localhost -U postgres -f sql/texera_ddl.sql
           psql -h localhost -U postgres -f sql/iceberg_postgres_catalog.sql
-          psql -h localhost -U postgres -f sql/texera_lakefs.sql
         env:
           PGPASSWORD: postgres
       - name: Check ${{ matrix.sbt_project }} exists in this tree
@@ -992,8 +989,8 @@ jobs:
     # from its freshly built dist and must reach a listening state without a
     # runtime classpath/linkage crash (see #6220 and .github/scripts/smoke-boot.sh).
     # postgres backs every service's JOOQ codegen + boot; file-service also
-    # fail-fasts on S3 / LakeFS during run(), so those are provisioned for it
-    # alone. Unit tests + coverage stay in `platform`. See #6273.
+    # fail-fasts on S3 and on its file space's folder during run(), so those are
+    # provisioned for it alone. Unit tests + coverage stay in `platform`. See #6273.
     if: ${{ inputs.run_platform_integration }}
     name: ${{ format('platform-integration{0} ({1})', inputs.job_name_suffix, matrix.service) }}
     runs-on: ubuntu-latest
@@ -1011,6 +1008,7 @@ jobs:
             sbt_project: FileService
             port: 9092
             object_store: true
+            file_space: true
           - service: computing-unit-managing-service
             sbt_project: ComputingUnitManagingService
             port: 8888
@@ -1106,7 +1104,6 @@ jobs:
         run: |
           psql -h localhost -U postgres -f sql/texera_ddl.sql
           psql -h localhost -U postgres -f sql/iceberg_postgres_catalog.sql
-          psql -h localhost -U postgres -f sql/texera_lakefs.sql
         env:
           PGPASSWORD: postgres
       - name: Check ${{ matrix.sbt_project }} exists in this tree
@@ -1149,37 +1146,20 @@ jobs:
             echo "Waiting for RustFS... (attempt $i)"; sleep 1
           done
           curl -sf http://localhost:9000/health
-      - name: Start LakeFS
-        # lakeFS keeps its metadata in the texera_lakefs postgres DB (created
-        # above) and uses RustFS as its S3 blockstore. file-service's boot calls
-        # LakeFSStorageClient.healthCheck(), so this must be up for it to reach a
-        # listening state. Config mirrors bin/single-node (compose + .env),
-        # adapted to CI creds (postgres/postgres @ localhost).
-        if: ${{ matrix.object_store && steps.module_check.outputs.present == 'true' }}
-        run: |
-          docker run -d --name lakefs --network host \
-            -e LAKEFS_DATABASE_TYPE=postgres \
-            -e "LAKEFS_DATABASE_POSTGRES_CONNECTION_STRING=postgres://postgres:postgres@localhost:5432/texera_lakefs?sslmode=disable" \
-            -e LAKEFS_BLOCKSTORE_TYPE=s3 \
-            -e LAKEFS_BLOCKSTORE_S3_FORCE_PATH_STYLE=true \
-            -e LAKEFS_BLOCKSTORE_S3_ENDPOINT=http://localhost:9000 \
-            -e LAKEFS_BLOCKSTORE_S3_CREDENTIALS_ACCESS_KEY_ID=texera_rustfs \
-            -e LAKEFS_BLOCKSTORE_S3_CREDENTIALS_SECRET_ACCESS_KEY=password \
-            -e LAKEFS_AUTH_ENCRYPT_SECRET_KEY=random_string_for_lakefs \
-            --entrypoint /bin/sh \
-            treeverse/lakefs:1.80 \
-            -c "lakefs setup --user-name texera-admin --access-key-id AKIAIOSFOLKFSSAMPLES --secret-access-key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY || true; lakefs run"
-          for i in $(seq 1 20); do
-            curl -sf http://localhost:8000/api/v1/healthcheck && break
-            echo "Waiting for LakeFS... (attempt $i)"; sleep 1
-          done
-          curl -sf http://localhost:8000/api/v1/healthcheck
+      - name: Make the file space's folder
+        # file-service keeps the files of datasets and of models in a folder
+        # (file-space.root), and its boot refuses one that is not there; only
+        # that service needs it, so the rest of the matrix skips this.
+        if: ${{ matrix.file_space && steps.module_check.outputs.present == 'true' }}
+        run: mkdir -p "$RUNNER_TEMP/file-space"
       - name: Smoke-test ${{ matrix.service }} boots
         # Launch the packaged service and assert it reaches LISTEN on its port
         # without a runtime classpath/linkage crash (#6220).
         if: ${{ steps.module_check.outputs.present == 'true' }}
         env:
           TEXERA_HOME: ${{ github.workspace }}
+          # The folder made above; read by file-service alone.
+          TEXERA_FILE_SPACE_ROOT: ${{ runner.temp }}/file-space
           # Quiet boot logs, same wiring as the amber jobs. Safe here:
           # smoke-boot's verdict is LISTEN-based, never log-scraping (#6332).
           TEXERA_SERVICE_LOG_LEVEL: ${{ runner.debug == '1' && 'DEBUG' || 'WARN' }}

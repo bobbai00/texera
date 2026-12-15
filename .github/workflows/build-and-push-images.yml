@@ -150,7 +150,6 @@ jobs:
         run: |
           PGPASSWORD=postgres psql -h localhost -U postgres -f sql/texera_ddl.sql
           PGPASSWORD=postgres psql -h localhost -U postgres -f sql/iceberg_postgres_catalog.sql
-          PGPASSWORD=postgres psql -h localhost -U postgres -f sql/texera_lakefs.sql
 
       - name: Generate JOOQ code
         run: sbt DAO/jooqGenerate

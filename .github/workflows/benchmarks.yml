@@ -233,8 +233,8 @@ jobs:
           sudo chmod -R a+rX /usr/local/include/google
       - name: Create Database for JOOQ codegen
         # Minimal subset of amber-integration's "Create Databases" step —
-        # JOOQ only introspects against texera_db, not iceberg/lakefs/
-        # lakekeeper schemas which the bench never touches.
+        # JOOQ only introspects against texera_db, not the iceberg/lakekeeper
+        # schemas which the bench never touches.
         run: psql -h localhost -U postgres -f sql/texera_ddl.sql
         env:
           PGPASSWORD: postgres
