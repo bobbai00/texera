@@ -18,7 +18,9 @@
 name: texera-single-node
 services:
   # Part1: Specification of the storage services used by Texera
-  # RustFS is an S3-compatible object storage used to store datasets and files.
+  # RustFS is an S3-compatible object storage: it holds the files of the lake's tables, large
+  # binaries and the archives of the builds of environments. The files of datasets and of
+  # models are in the file space (file-space-init).
   rustfs:
     image: rustfs/rustfs:1.0.0
     container_name: texera-rustfs
@@ -30,8 +32,7 @@ services:
       - RUSTFS_ACCESS_KEY=${STORAGE_S3_AUTH_USERNAME}
       - RUSTFS_SECRET_KEY=${STORAGE_S3_AUTH_PASSWORD}
       - RUSTFS_CORS_ALLOWED_ORIGINS=*
-      # Must match STORAGE_S3_REGION: the region is part of the SigV4 scope, and
-      # LakeFS sends its blockstore region on every request.
+      # Must match STORAGE_S3_REGION: the region is part of the SigV4 scope.
       - RUSTFS_REGION=${STORAGE_S3_REGION}
       - RUSTFS_CONSOLE_ENABLE=true
       - RUSTFS_CONSOLE_ADDRESS=0.0.0.0:9001
@@ -119,7 +120,7 @@ services:
         echo "The file space's folders are ready."
 
   # PostgreSQL with PGroonga extension for full-text search.
-  # Used by lakeFS and Texera's metadata storage.
+  # Used by Texera's metadata storage.
   postgres:
     image: groonga/pgroonga:4.0.1-debian-15
     container_name: texera-postgres
@@ -135,7 +136,7 @@ services:
       retries: 5
       start_period: 5s
     # Room for every pool at its fullest, which each keeps once it has it: Texera's services up to 10
-    # each (common/dao SqlServer), OpenFGA 30, lakeFS 25 and Lakekeeper 15, about 160 in all.
+    # each (common/dao SqlServer), OpenFGA 30 and Lakekeeper 15, about 135 in all.
     # Postgres's default of 100 was used up by one run of the end-to-end tests, and the next
     # connection any of them asked for was refused.
     command: ["postgres", "-c", "max_connections=250"]
@@ -147,35 +148,6 @@ services:
     networks:
       - default
       - authz
-
-  # lakeFS is the underlying storage of Texera's dataset service
-  lakefs:
-    image: treeverse/lakefs:1.80
-    container_name: texera-lakefs
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      rustfs:
-        condition: service_started
-    env_file:
-      - .env
-    environment:
-      # This port also need to be changed if the port of RustFS service is changed
-      - LAKEFS_BLOCKSTORE_S3_PRE_SIGNED_ENDPOINT=${TEXERA_HOST}:${RUSTFS_PORT:-9000}
-      - LAKEFS_BLOCKSTORE_S3_CREDENTIALS_ACCESS_KEY_ID=${STORAGE_S3_AUTH_USERNAME}
-      - LAKEFS_BLOCKSTORE_S3_CREDENTIALS_SECRET_ACCESS_KEY=${STORAGE_S3_AUTH_PASSWORD}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        lakefs setup --user-name "$LAKEFS_INSTALLATION_USER_NAME" --access-key-id "$LAKEFS_INSTALLATION_ACCESS_KEY_ID" --secret-access-key "$LAKEFS_INSTALLATION_SECRET_ACCESS_KEY" || true
-        lakefs run &
-        wait
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8000/api/v1/healthcheck"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
 
   # This job applies OpenFGA's database schema to the Postgres instance, creating or upgrading
   # the tables OpenFGA keeps its data in.
@@ -278,8 +250,6 @@ services:
     depends_on:
       rustfs:
         condition: service_started
-      lakefs:
-        condition: service_healthy
       file-space-init:
         condition: service_completed_successfully
     env_file:
@@ -394,9 +364,6 @@ services:
     depends_on:
       file-service:
         condition: service_started
-      # The plan of a run says where LakeFS keeps each dataset file the workflow reads.
-      lakefs:
-        condition: service_healthy
       file-space-init:
         condition: service_completed_successfully
     env_file:
@@ -424,7 +391,7 @@ services:
       file-space-init:
         condition: service_completed_successfully
     # No env_file here on purpose. A computing unit runs users' code, so it is given only what a
-    # unit needs, not the whole .env (which holds the database, LakeFS and LiteLLM credentials,
+    # unit needs, not the whole .env (which holds the database and LiteLLM credentials,
     # and the key the services sign tokens with when AUTH_JWT_SECRET is set): the list the unit
     # manager gives a unit it creates in Kubernetes, and the services' log level. A variable
     # named without a value is taken from .env, or from the shell, and left out when neither
@@ -508,8 +475,6 @@ services:
         condition: service_healthy
       rustfs-init:
         condition: service_completed_successfully
-      lakefs:
-        condition: service_healthy
     env_file:
       - .env
     # Also on the computing unit's network: it hands the unit each execution's plan.
@@ -585,7 +550,7 @@ services:
       - .env
     environment:
       # Interpolation only works in the compose file, not inside .env, so the
-      # browser-facing URL is composed here (same as lakefs's pre-signed endpoint).
+      # browser-facing URL is composed here.
       - STORAGE_JUPYTER_PUBLIC_URL=${TEXERA_HOST}:${JUPYTER_PORT:-9100}
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:9098/api/healthcheck"]
@@ -606,7 +571,7 @@ services:
       - "${JUPYTER_PORT:-9100}:8888"
     # No env_file here on purpose. Users run arbitrary code in Jupyter, so this
     # container gets only the two values it needs, not the whole .env (which holds
-    # the DB, S3, LakeFS, and LiteLLM credentials). It also keeps JUPYTER_PORT out:
+    # the DB, S3, and LiteLLM credentials). It also keeps JUPYTER_PORT out:
     # the base image reads it and would move the server off 8888.
     environment:
       # Texera app origin for the iframe CSP frame-ancestors and custom.js postMessage checks.
@@ -669,8 +634,7 @@ services:
     restart: unless-stopped
     # No env_file here on purpose. It holds no secret: each call it makes goes through the gateway
     # with the Authorization header its own caller sent, so it is given only where the gateway
-    # serves the API, not the whole .env (which holds the database, LakeFS and LiteLLM
-    # credentials).
+    # serves the API, not the whole .env (which holds the database and LiteLLM credentials).
     environment:
       - TEXERA_API_ENDPOINT=http://gateway:8080/api
     healthcheck:

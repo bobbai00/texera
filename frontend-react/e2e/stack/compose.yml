@@ -49,14 +49,10 @@ services:
       default: { aliases: [texera-rustfs] }
       unit: { aliases: [texera-rustfs] }
       builder: { aliases: [texera-rustfs] }
-    # The browser downloads files through presigned URLs that point here.
+    # The object store's port, moved off 9000 and kept to this machine.
     ports: !override ["127.0.0.1:${REACT_S3_PORT:-19000}:9000"]
   rustfs-init: { container_name: texera-react-rustfs-init }
   file-space-init: { container_name: texera-react-file-space-init }
-  lakefs:
-    container_name: texera-react-lakefs
-    networks: { default: { aliases: [texera-lakefs] } }
-    environment: { LAKEFS_BLOCKSTORE_S3_PRE_SIGNED_ENDPOINT: "${TEXERA_HOST}:${REACT_S3_PORT:-19000}" }
   openfga-migrate: { container_name: texera-react-openfga-migrate }
   openfga:
     container_name: texera-react-openfga
