@@ -44,11 +44,9 @@ export function searchResultPayload(
 export interface SearchResult {
   results: SearchResultItem[];
   more: boolean;
-  hasMismatch?: boolean; // Indicates whether there are mismatched datasets (added for dashboard notification)
 }
 
 export interface SearchResultBatch {
   entries: DashboardEntry[];
   more: boolean;
-  hasMismatch?: boolean;
 }

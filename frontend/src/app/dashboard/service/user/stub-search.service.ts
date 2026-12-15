@@ -83,11 +83,9 @@ export class StubSearchService {
     orderBy: SortMethod,
     isLogin: boolean,
     includePublic: boolean
-  ): Observable<{ entries: DashboardEntry[]; more: boolean; hasMismatch?: boolean }> {
+  ): Observable<{ entries: DashboardEntry[]; more: boolean }> {
     return this.search(keywords, params, start, count, type, orderBy, isLogin, includePublic).pipe(
       map(result => {
-        const hasMismatch = type === "dataset" ? result.hasMismatch ?? false : undefined;
-
         const filteredResults = type === "dataset" ? result.results.filter(i => i.dataset != null) : result.results;
 
         const entries: DashboardEntry[] = filteredResults.map(
@@ -110,7 +108,7 @@ export class StubSearchService {
           }
         });
 
-        return { entries, more: false, hasMismatch };
+        return { entries, more: false };
       })
     );
   }

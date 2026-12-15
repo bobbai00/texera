@@ -20,9 +20,7 @@
 import { UntilDestroy, untilDestroyed } from "@ngneat/until-destroy";
 import { AfterViewInit, Component, ViewChild } from "@angular/core";
 import { firstValueFrom } from "rxjs";
-import { map, tap } from "rxjs/operators";
 import { NzModalService } from "ng-zorro-antd/modal";
-import { NzMessageService } from "ng-zorro-antd/message";
 import { NzCardComponent } from "ng-zorro-antd/card";
 import { NzSpaceCompactItemDirective, NzSpaceCompactComponent } from "ng-zorro-antd/space";
 import { iconButtonImports } from "../../../../common/component/ng-zorro-imports";
@@ -69,7 +67,6 @@ export class UserModelComponent implements AfterViewInit {
   lastSortMethod: SortMethod | null = null;
   public isLogin = this.userService.isLogin();
   public currentUid = this.userService.getCurrentUser()?.uid;
-  public hasMismatch = false; // Display a warning when some models could not be matched in LakeFS
   public viewType: "list" | "card" =
     localStorage.getItem(UserModelComponent.VIEW_MODE_STORAGE_KEY) === "list" ? "list" : "card";
 
@@ -104,8 +101,7 @@ export class UserModelComponent implements AfterViewInit {
     private modalService: NzModalService,
     private userService: UserService,
     private searchService: SearchService,
-    private modelService: ModelService,
-    private message: NzMessageService
+    private modelService: ModelService
   ) {
     this.userService
       .userChanged()
@@ -151,30 +147,17 @@ export class UserModelComponent implements AfterViewInit {
 
     this.searchResultsComponent.reset((start, count) => {
       return firstValueFrom(
-        this.searchService
-          .executeSearch(
-            this.filters.getSearchKeywords(),
-            filterParams,
-            start,
-            count,
-            "model",
-            this.sortMethod,
-            this.isLogin,
-            // This page shows what you own or were granted, never what is merely public.
-            false
-          )
-          .pipe(
-            tap(({ hasMismatch }) => {
-              this.hasMismatch = hasMismatch ?? false;
-              if (this.hasMismatch) {
-                this.message.warning(
-                  "There is a mismatch between some models in the database and LakeFS. Only matched models are displayed.",
-                  { nzDuration: 4000 }
-                );
-              }
-            }),
-            map(({ entries, more }) => ({ entries, more }))
-          )
+        this.searchService.executeSearch(
+          this.filters.getSearchKeywords(),
+          filterParams,
+          start,
+          count,
+          "model",
+          this.sortMethod,
+          this.isLogin,
+          // This page shows what you own or were granted, never what is merely public.
+          false
+        )
       );
     });
     await this.searchResultsComponent.loadMore();

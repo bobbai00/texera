@@ -54,7 +54,6 @@ describe("UserDatasetComponent", () => {
   let routerMock: { navigate: ReturnType<typeof vi.fn> };
   let searchServiceMock: { executeSearch: ReturnType<typeof vi.fn> };
   let datasetServiceMock: { deleteDatasets: ReturnType<typeof vi.fn> };
-  let messageMock: { warning: ReturnType<typeof vi.fn> };
 
   let filtersStub: any;
   let searchResultsStub: any;
@@ -92,18 +91,16 @@ describe("UserDatasetComponent", () => {
     modalServiceMock = { create: vi.fn() };
     routerMock = { navigate: vi.fn() };
     searchServiceMock = {
-      executeSearch: vi.fn(() => of({ entries: [], more: false, hasMismatch: false })),
+      executeSearch: vi.fn(() => of({ entries: [], more: false })),
     };
     datasetServiceMock = { deleteDatasets: vi.fn(() => of({} as Response)) };
-    messageMock = { warning: vi.fn() };
 
     component = new UserDatasetComponent(
       modalServiceMock as any,
       userServiceMock as any,
       routerMock as any,
       searchServiceMock as any,
-      datasetServiceMock as any,
-      messageMock as any
+      datasetServiceMock as any
     );
 
     capturedLoadMoreFn = null;
@@ -230,31 +227,13 @@ describe("UserDatasetComponent", () => {
     });
   });
 
-  describe("mismatch warning", () => {
-    it("when hasMismatch = true: sets component.hasMismatch and warns for 4000ms", async () => {
-      searchServiceMock.executeSearch.mockReturnValue(of({ entries: [], more: false, hasMismatch: true }));
+  it("hands the search's page to the results list as it is", async () => {
+    const page = { entries: [buildEntry(1), buildEntry(2)], more: true };
+    searchServiceMock.executeSearch.mockReturnValue(of(page));
 
-      await component.search();
-      await capturedLoadMoreFn!(0, 20);
+    await component.search();
 
-      expect(component.hasMismatch).toBe(true);
-      expect(messageMock.warning).toHaveBeenCalledTimes(1);
-      const [msg, opts] = messageMock.warning.mock.calls[0];
-      expect(typeof msg).toBe("string");
-      expect(msg.length).toBeGreaterThan(0);
-      expect(opts).toEqual({ nzDuration: 4000 });
-    });
-
-    it("when hasMismatch is missing/false: does not warn and clears hasMismatch", async () => {
-      component.hasMismatch = true;
-      searchServiceMock.executeSearch.mockReturnValue(of({ entries: [], more: false }));
-
-      await component.search();
-      await capturedLoadMoreFn!(0, 20);
-
-      expect(component.hasMismatch).toBe(false);
-      expect(messageMock.warning).not.toHaveBeenCalled();
-    });
+    expect(await capturedLoadMoreFn!(0, 20)).toEqual(page);
   });
 
   describe("onClickOpenDatasetAddComponent", () => {
@@ -345,8 +324,7 @@ describe("UserDatasetComponent", () => {
         userServiceMock as any,
         routerMock as any,
         searchServiceMock as any,
-        datasetServiceMock as any,
-        messageMock as any
+        datasetServiceMock as any
       );
     };
 
@@ -377,8 +355,7 @@ describe("UserDatasetComponent", () => {
         } as any,
         routerMock as any,
         searchServiceMock as any,
-        datasetServiceMock as any,
-        messageMock as any
+        datasetServiceMock as any
       );
 
     it("rejects reading searchResultsComponent before the view is initialized", () => {
@@ -476,7 +453,7 @@ describe("UserDatasetComponent rendering", () => {
     // would leak into this one. Only this component's key is removed, so nothing else in the
     // shared jsdom store is disturbed.
     localStorage.removeItem(VIEW_MODE_STORAGE_KEY);
-    searchSpy = vi.fn(() => of({ entries: [], more: false, hasMismatch: false }));
+    searchSpy = vi.fn(() => of({ entries: [], more: false }));
     await TestBed.configureTestingModule({
       imports: [UserDatasetComponent, ...commonTestImports],
       providers: [
@@ -682,7 +659,6 @@ describe("UserDatasetComponent card view", () => {
                 // One of the viewer's own datasets and one shared with them.
                 entries: [datasetEntry(7, MOCK_USER_ID), datasetEntry(8, OTHER_USER_ID)],
                 more: false,
-                hasMismatch: false,
               })
             ),
           },

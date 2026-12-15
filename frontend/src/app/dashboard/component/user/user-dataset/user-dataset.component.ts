@@ -34,8 +34,6 @@ import { USER_DATASET } from "../../../../app-routing.constant";
 import { NzModalService } from "ng-zorro-antd/modal";
 import { UserDatasetCreatorComponent } from "./user-dataset-creator/user-dataset-creator.component";
 import { DashboardDataset } from "../../../type/dashboard-dataset.interface";
-import { NzMessageService } from "ng-zorro-antd/message";
-import { map, tap } from "rxjs/operators";
 import { NzCardComponent } from "ng-zorro-antd/card";
 import { NzSpaceCompactItemDirective, NzSpaceCompactComponent } from "ng-zorro-antd/space";
 import { iconButtonImports } from "../../../../common/component/ng-zorro-imports";
@@ -72,7 +70,6 @@ export class UserDatasetComponent implements AfterViewInit {
   lastSortMethod: SortMethod | null = null;
   public isLogin = this.userService.isLogin();
   public currentUid = this.userService.getCurrentUser()?.uid;
-  public hasMismatch = false; // Display warning when there are mismatched datasets
   public viewType: "list" | "card" =
     localStorage.getItem(UserDatasetComponent.VIEW_MODE_STORAGE_KEY) === "list" ? "list" : "card";
 
@@ -107,8 +104,7 @@ export class UserDatasetComponent implements AfterViewInit {
     private userService: UserService,
     private router: Router,
     private searchService: SearchService,
-    private datasetService: DatasetService,
-    private message: NzMessageService
+    private datasetService: DatasetService
   ) {
     this.userService
       .userChanged()
@@ -153,29 +149,16 @@ export class UserDatasetComponent implements AfterViewInit {
 
     this.searchResultsComponent.reset((start, count) => {
       return firstValueFrom(
-        this.searchService
-          .executeSearch(
-            this.filters.getSearchKeywords(),
-            filterParams,
-            start,
-            count,
-            "dataset",
-            this.sortMethod,
-            this.isLogin,
-            false
-          )
-          .pipe(
-            tap(({ hasMismatch }) => {
-              this.hasMismatch = hasMismatch ?? false;
-              if (this.hasMismatch) {
-                this.message.warning(
-                  "There is a mismatch between some datasets in the database and LakeFS. Only matched datasets are displayed.",
-                  { nzDuration: 4000 }
-                );
-              }
-            }),
-            map(({ entries, more }) => ({ entries, more }))
-          )
+        this.searchService.executeSearch(
+          this.filters.getSearchKeywords(),
+          filterParams,
+          start,
+          count,
+          "dataset",
+          this.sortMethod,
+          this.isLogin,
+          false
+        )
       );
     });
     await this.searchResultsComponent.loadMore();

@@ -52,7 +52,6 @@ describe("UserModelComponent", () => {
   let modalServiceMock: { create: ReturnType<typeof vi.fn> };
   let searchServiceMock: { executeSearch: ReturnType<typeof vi.fn> };
   let modelServiceMock: { deleteModel: ReturnType<typeof vi.fn> };
-  let messageMock: { warning: ReturnType<typeof vi.fn> };
 
   let filtersStub: any;
   let searchResultsStub: any;
@@ -79,17 +78,15 @@ describe("UserModelComponent", () => {
     modalAfterClose = new Subject<unknown>();
     modalServiceMock = { create: vi.fn(() => ({ afterClose: modalAfterClose.asObservable() })) };
     searchServiceMock = {
-      executeSearch: vi.fn(() => of({ entries: [], more: false, hasMismatch: false })),
+      executeSearch: vi.fn(() => of({ entries: [], more: false })),
     };
     modelServiceMock = { deleteModel: vi.fn(() => of({} as Response)) };
-    messageMock = { warning: vi.fn() };
 
     component = new UserModelComponent(
       modalServiceMock as any,
       userServiceMock as any,
       searchServiceMock as any,
-      modelServiceMock as any,
-      messageMock as any
+      modelServiceMock as any
     );
 
     capturedLoadMoreFn = null;
@@ -205,30 +202,13 @@ describe("UserModelComponent", () => {
     expect(searchSpy).toHaveBeenCalled();
   });
 
-  // ─── mismatch warning ─────────────────────────────────────────────────────
-
-  it("warns when the backend could not match every model, and records it", async () => {
-    searchServiceMock.executeSearch.mockReturnValue(of({ entries: [], more: false, hasMismatch: true }));
-
-    await component.search();
-    await capturedLoadMoreFn!(0, 20);
-
-    expect(component.hasMismatch).toBe(true);
-    expect(messageMock.warning).toHaveBeenCalledTimes(1);
-    const [message, options] = messageMock.warning.mock.calls[0];
-    expect(message).toContain("models");
-    expect(options).toEqual({ nzDuration: 4000 });
-  });
-
-  it("clears the mismatch flag and stays quiet when the response carries none", async () => {
-    component.hasMismatch = true;
-    searchServiceMock.executeSearch.mockReturnValue(of({ entries: [], more: false }));
+  it("hands the search's page to the results list as it is", async () => {
+    const page = { entries: [], more: true };
+    searchServiceMock.executeSearch.mockReturnValue(of(page));
 
     await component.search();
-    await capturedLoadMoreFn!(0, 20);
 
-    expect(component.hasMismatch).toBe(false);
-    expect(messageMock.warning).not.toHaveBeenCalled();
+    expect(await capturedLoadMoreFn!(0, 20)).toEqual(page);
   });
 
   // ─── view mode ────────────────────────────────────────────────────────────
@@ -315,7 +295,7 @@ describe("UserModelComponent rendering", () => {
         { provide: UserService, useClass: StubUserService },
         {
           provide: SearchService,
-          useValue: { executeSearch: vi.fn(() => of({ entries: [], more: false, hasMismatch: false })) },
+          useValue: { executeSearch: vi.fn(() => of({ entries: [], more: false })) },
         },
         {
           provide: ModelService,

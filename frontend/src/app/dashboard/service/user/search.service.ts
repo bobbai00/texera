@@ -123,7 +123,6 @@ export class SearchService {
    *
    * This method:
    * - Dispatches a paginated search request (authenticated or public) via `this.search(...)`.
-   * - Filters out null or mismatched datasets when `type === 'dataset'` and sets `hasMismatch`.
    * - Fetches owner information (name, Google avatar) in batch for workflows and datasets.
    * - Aggregates view/clone/like counts via the batch counts API.
    * - Constructs `DashboardEntry` instances and attaches owner info and counts.
@@ -139,8 +138,7 @@ export class SearchService {
    *
    * @returns An `Observable<SearchResultBatch>` that emits exactly one value containing:
    *   - `entries`: the array of fully populated `DashboardEntry` objects,
-   *   - `more`: whether additional pages are available,
-   *   - `hasMismatch` (for datasets): true if any dataset entries were dropped due to mismatch.
+   *   - `more`: whether additional pages are available.
    */
   public executeSearch(
     keywords: string[],
@@ -153,24 +151,11 @@ export class SearchService {
     includePublic: boolean
   ): Observable<SearchResultBatch> {
     return this.search(keywords, params, start, count, type, orderBy, isLogin, includePublic).pipe(
-      switchMap(results => {
-        // A dataset or model whose repository is gone comes back with no payload; the backend flags
-        // that as a mismatch and the row is dropped here.
-        const mismatchable = type === "dataset" || type === "model";
-        const payloadOf = (i: SearchResultItem) => (type === "dataset" ? i.dataset : i.model);
-        const hasMismatch = mismatchable ? results.hasMismatch ?? false : undefined;
-        const filteredResults = mismatchable
-          ? results.results.filter(i => i !== null && payloadOf(i) != null)
-          : results.results;
-
-        return this.extendSearchResultsWithHubActivityInfo(filteredResults, isLogin).pipe(
-          map(entries => ({
-            entries,
-            more: results.more,
-            hasMismatch,
-          }))
-        );
-      })
+      switchMap(results =>
+        this.extendSearchResultsWithHubActivityInfo(results.results, isLogin).pipe(
+          map(entries => ({ entries, more: results.more }))
+        )
+      )
     );
   }
 

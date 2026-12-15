@@ -243,10 +243,8 @@ describe("SearchService", () => {
   // ─── executeSearch ────────────────────────────────────────────────────────
 
   describe("executeSearch", () => {
-    it("filters null/mismatched datasets and surfaces hasMismatch", async () => {
-      const dsItem = makeDatasetItem(10, 5);
-      const flagged: any = { resourceType: "dataset", dataset: null };
-      const result: SearchResult = { results: [dsItem, flagged, null as any], more: true, hasMismatch: true };
+    it("makes an entry of every dataset the search returns, and says whether there are more", async () => {
+      const result: SearchResult = { results: [makeDatasetItem(10, 5), makeDatasetItem(11, 5)], more: true };
       vi.spyOn(service, "search").mockReturnValue(of(result));
       vi.spyOn(service, "getUserInfo").mockReturnValue(of({} as any));
 
@@ -254,16 +252,13 @@ describe("SearchService", () => {
         service.executeSearch([], makeEmptyFilter(), 0, 10, "dataset", SortMethod.NameAsc, true, false)
       );
 
-      expect(batch.entries).toHaveLength(1);
-      expect(batch.entries[0].id).toBe(10);
+      expect(batch.entries.map(entry => entry.id)).toEqual([10, 11]);
+      expect(batch.entries.map(entry => entry.type)).toEqual([EntityType.Dataset, EntityType.Dataset]);
       expect(batch.more).toBe(true);
-      expect(batch.hasMismatch).toBe(true);
     });
 
-    it("filters null/mismatched models and surfaces hasMismatch", async () => {
-      const modelItem = makeModelItem(10, 5);
-      const flagged: any = { resourceType: "model", model: null };
-      const result: SearchResult = { results: [modelItem, flagged, null as any], more: true, hasMismatch: true };
+    it("makes an entry of every model the search returns", async () => {
+      const result: SearchResult = { results: [makeModelItem(10, 5)], more: false };
       vi.spyOn(service, "search").mockReturnValue(of(result));
       vi.spyOn(service, "getUserInfo").mockReturnValue(of({} as any));
 
@@ -271,23 +266,22 @@ describe("SearchService", () => {
         service.executeSearch([], makeEmptyFilter(), 0, 10, "model", SortMethod.NameAsc, true, false)
       );
 
-      expect(batch.entries).toHaveLength(1);
-      expect(batch.entries[0].id).toBe(10);
+      expect(batch.entries.map(entry => entry.id)).toEqual([10]);
       expect(batch.entries[0].type).toBe(EntityType.Model);
-      expect(batch.hasMismatch).toBe(true);
+      expect(batch.more).toBe(false);
     });
 
-    it("leaves hasMismatch undefined and skips filtering for non-dataset searches", async () => {
+    it("makes an entry of every workflow the search returns", async () => {
       const wf = makeWorkflowItem(11, 7);
-      vi.spyOn(service, "search").mockReturnValue(of({ results: [wf], more: false, hasMismatch: true }));
+      vi.spyOn(service, "search").mockReturnValue(of({ results: [wf], more: false }));
       vi.spyOn(service, "getUserInfo").mockReturnValue(of({} as any));
 
       const batch = await firstValueFrom(
         service.executeSearch([], makeEmptyFilter(), 0, 10, "workflow", SortMethod.NameAsc, true, false)
       );
 
-      expect(batch.hasMismatch).toBeUndefined();
       expect(batch.entries).toHaveLength(1);
+      expect(batch).toEqual({ entries: batch.entries, more: false });
     });
   });
 
