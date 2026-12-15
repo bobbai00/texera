@@ -40,6 +40,11 @@ spec:
       {{- if .Values.global.texeraMicroServiceRuntimeClass }}
       runtimeClassName: {{ .Values.global.texeraMicroServiceRuntimeClass | quote }}
       {{- end }}      
+      {{- if .Values.fileSpace.enabled }}
+      initContainers:
+        # The folders of the file space, made before the service starts (_helpers.tpl).
+        {{- include "texera.fileSpace.layoutInitContainer" (dict "root" $ "image" (printf "%s/%s:%s" .Values.texera.imageRegistry .Values.fileService.imageName .Values.texera.imageTag)) | nindent 8 }}
+      {{- end }}
       containers:
         - name: {{ .Values.fileService.name }}
           image: {{ .Values.texera.imageRegistry }}/{{ .Values.fileService.imageName }}:{{ .Values.texera.imageTag }}
@@ -89,3 +94,17 @@ spec:
               value: "{{ .value }}"
             {{- end }}
             {{- include "texera.observability.env" . | nindent 12 }}
+          {{- if .Values.fileSpace.enabled }}
+          volumeMounts:
+            # All of the file space, as one mount (file-space.root in the services' configuration):
+            # the versions of datasets and of models are folders of it, and a computing unit is
+            # given a run's files by hard links in its own folder, which cannot cross two mounts.
+            - name: file-space
+              mountPath: /var/lib/texera/file-space
+          {{- end }}
+      {{- if .Values.fileSpace.enabled }}
+      volumes:
+        - name: file-space
+          persistentVolumeClaim:
+            claimName: {{ .Values.fileSpace.servicesClaim }}
+      {{- end }}

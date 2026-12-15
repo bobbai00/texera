@@ -52,6 +52,11 @@ spec:
             # waits 5 seconds for a connection and 60 seconds for an answer.
             - name: WORKFLOW_COMPILING_SERVICE_ENDPOINT
               value: http://{{ .Values.workflowCompilingService.name }}-svc:{{ .Values.workflowCompilingService.service.port }}
+            # The file service, which the Dashboard asks to give a computing unit the files a run
+            # reads, with the token of the run's user, before it hands the unit the plan. It
+            # waits 45 seconds for an answer.
+            - name: FILE_SERVICE_ENDPOINT
+              value: http://{{ .Values.fileService.name }}-svc:{{ .Values.fileService.service.port }}
             # TexeraDB Access
             - name: STORAGE_JDBC_URL
               value: jdbc:postgresql://{{ .Release.Name }}-postgresql:5432/texera_db?currentSchema=texera_db,public

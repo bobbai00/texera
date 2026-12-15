@@ -75,3 +75,19 @@ spec:
               value: "{{ .value }}"
             {{- end }}
             {{- include "texera.observability.env" . | nindent 12 }}
+          {{- if .Values.fileSpace.enabled }}
+          volumeMounts:
+            # All of the file space, which this service only reads (file-space.root in the
+            # services' configuration): a compile reads the first rows of the files a workflow
+            # scans, and the compile of a run says where in the space each file is and lists the
+            # files of a dataset version from its manifest.
+            - name: file-space
+              mountPath: /var/lib/texera/file-space
+              readOnly: true
+          {{- end }}
+      {{- if .Values.fileSpace.enabled }}
+      volumes:
+        - name: file-space
+          persistentVolumeClaim:
+            claimName: {{ .Values.fileSpace.servicesClaim }}
+      {{- end }}

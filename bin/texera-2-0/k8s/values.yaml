@@ -61,7 +61,8 @@ bioMcpService:
 
 # The file space's profile for one machine (templates/file-space/local.yaml), which the chart's
 # fileSpace turns on with provider: local, as local/values.yaml does for the local cluster. Not here:
-# a cluster of several nodes needs a storage they share.
+# a cluster of several nodes needs a storage they share, which is not built yet, and without a file
+# space the file service does not start.
 fileSpace:
   local:
     # The folder of the node that holds the file space, which this release alone uses.

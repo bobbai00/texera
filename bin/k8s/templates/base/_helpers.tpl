@@ -258,6 +258,36 @@ compactor:
   retention_enabled: true
   delete_request_store: filesystem
 {{- end -}}
+{{/*
+The init container that makes the folders of the file space, for the account the services that
+write it run as (1001), before such a service starts, and so before any computing unit: a unit's
+pods mount a folder of the space, which must be there first. A new volume is root's, on a folder
+of the node the kubelet would make a missing folder as root, and on a driver's volume the unit's
+pod would not start. It changes nothing a folder holds, so it runs at every start, and two of
+them may run at once. Takes the chart's context as `root` and the service's own image as `image`;
+the pod names the services' claim as its volume `file-space`.
+*/}}
+{{- define "texera.fileSpace.layoutInitContainer" -}}
+- name: file-space-layout
+  image: {{ .image }}
+  imagePullPolicy: {{ .root.Values.texeraImages.pullPolicy }}
+  securityContext:
+    runAsUser: 0
+  command:
+    - /bin/sh
+    - -c
+    - |
+      set -e
+      cd /file-space
+      mkdir -p datasets models environments staging mounts
+      chown 1001:1001 . datasets models environments staging mounts
+      chmod 755 . datasets models environments staging mounts
+      echo "The file space's folders are ready."
+  volumeMounts:
+    - name: file-space
+      mountPath: /file-space
+{{- end -}}
+
 {{- define "texera.releaseService" -}}
 apiVersion: v1
 kind: Service

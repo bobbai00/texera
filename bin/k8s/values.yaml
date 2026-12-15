@@ -541,11 +541,13 @@ environmentBuilds:
     - 100.64.0.0/10
     - 169.254.0.0/16
 
-# The file space: one folder tree, which the deployment provides, where the builds of Python
-# environments are folders (design/file-space.md). The unit manager has all of it mounted and
-# unpacks each build into it; every pod of a computing unit mounts its folder of environments
-# from it, read-only, so a unit fetches nothing. Off, the deployment has none: builds wait, and
-# a run of a Python operator fails, saying that its unit has no folder of environments.
+# The file space: one folder tree, which the deployment provides, where the versions of datasets
+# and of models, and the builds of Python environments, are folders (design/file-space.md). The
+# file service and the unit manager have all of it mounted, and the compiling service all of it
+# read-only. Every pod of a computing unit mounts two folders of it, read-only: the builds of
+# environments, and the unit's own folder, where the file service gives it the files its runs
+# read. So a unit fetches nothing. Off, the deployment has none, and the file service does not
+# start: it says that the file space's folder is not there.
 fileSpace:
   enabled: false
   # The storage that provides it, by the name of its profile (file-space.provider in the
@@ -637,12 +639,8 @@ texeraEnvVars:
   # compiling service makes for it, and a computing unit runs. Each of these has a default, so
   # add an entry only to override one; the entries here reach every service, and the computing
   # unit manager hands the units it creates the ones a unit reads.
-  #   STORAGE_INPUT_LINKS_S3_ENDPOINT  the object-store address the Dashboard signs the links to
-  #     a run's input files for, when computing units reach the store at another address than the
-  #     services do. The units must be allowed to read from it:
-  #   STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS  the object-store addresses a unit reads links from,
-  #     separated by commas. A unit refuses a link to any other address.
-  #   STORAGE_INPUT_LINKS_TTL_SECONDS  how long a link works: 60 to 604800 (7 days, the default).
+  #   TEXERA_FILE_SPACE_UNITS_WAIT_SECONDS  how long an operator waits for a file its unit was
+  #     given to show in the unit's folder of the file space, in seconds (default 5).
   #   CONSTANTS_MAX_LISTED_FILES  the most files of dataset versions one operator may list,
   #     which the compiling service holds a run's workflow to.
   #   TEXERA_ENVIRONMENT_BUILDS_BUCKET  the bucket the archives of the builds of environments are
@@ -657,8 +655,8 @@ texeraEnvVars:
   #     how long a call to the Iceberg REST catalog waits for a connection (default 10000) and
   #     for the catalog to answer (default 60000), in milliseconds, before it fails.
   # For example:
-  # - name: STORAGE_INPUT_LINKS_TTL_SECONDS
-  #   value: "86400"
+  # - name: TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES
+  #   value: "120"
   - name: MAX_NUM_OF_RUNNING_COMPUTING_UNITS_PER_USER
     value: "10"
   - name: KUBERNETES_COMPUTING_UNIT_CPU_LIMIT_OPTIONS

@@ -50,8 +50,8 @@ service's settings were a fixed list, and `gatewayConfig.infrastructure`, the Ga
 name, through which `templates/gateway.yaml` says how the gateway's proxy is deployed; the result
 service is told the audience of the catalog's tokens (`STORAGE_ICEBERG_CATALOG_REST_TOKEN_AUDIENCE`), as the
 Dashboard Service is, since Lakekeeper accepts only tokens for it; and `fileSpace`, which mounts the file
-space on the unit manager, since a layer adds templates and cannot change a deployment of the chart's own
-([The File Space](#the-file-space)).
+space on the file service, the unit manager and the compiling service, since a layer adds templates and
+cannot change a deployment of the chart's own ([The File Space](#the-file-space)).
 
 ## How The Gateway Is Reached
 
@@ -81,12 +81,15 @@ a port of this machine.
 
 ## The File Space
 
-The builds of Python environments are folders of the file space (`design/file-space.md`): the unit manager
-unpacks each build into it once, and every pod of a computing unit mounts its folder of environments from
-it, read-only, so a unit fetches nothing. The chart's `fileSpace` turns it on and names its two claims over
-the one filesystem: the services' in the release's namespace, and the units' in the computing units'
-namespace. Off, as the chart has it, builds wait, and a run of a Python operator fails, saying that its
-unit has no folder of environments.
+The versions of datasets and of models, and the builds of Python environments, are folders of the file
+space (`design/file-space.md`). The file service keeps each version in it, and the unit manager unpacks each
+build into it once. The compiling service reads it. Every pod of a computing unit mounts two folders of it,
+read-only: the builds of environments, and the unit's own folder, `mounts/<unit>`, where the file service
+gives the unit the files its runs read, as hard links. So a unit fetches nothing.
+
+The chart's `fileSpace` turns it on and names its two claims over the one filesystem: the services' in the
+release's namespace, and the units' in the computing units' namespace. Off, as the chart has it, the file
+service does not start: it says that the file space's folder is not there.
 
 `templates/file-space/local.yaml` is the profile for one machine (`fileSpace.provider: local`): both claims
 are over one folder of the cluster's node (`fileSpace.local.nodePath`). It is for a cluster of one node,
@@ -95,8 +98,8 @@ so such a cluster needs a storage its nodes share, which is not built yet.
 
 The file space goes with the database, whose rows say which folders it holds: the two are wiped together.
 Uninstalling the release removes the database's volume (`persistence.removeAfterUninstall`) and leaves the
-node's folder. Empty that folder before the next install: the unit manager refuses to start on the folder
-of another database, and says so.
+node's folder. Empty that folder before the next install: the file service and the unit manager refuse to
+start on the folder of another database, and say so.
 
 ## Install
 
