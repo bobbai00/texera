@@ -31,6 +31,7 @@ import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SqlServer}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.filespace.VersionPlace
 import org.apache.texera.resource.ResourceAccess
 import org.jooq.ConnectionProvider
 import org.jooq.exception.DataAccessException
@@ -52,20 +53,12 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     user
   }
 
-  // The public dataset `test_dataset` of `testUser`: its repository, and the commits of its
-  // versions v1 and v2. Its rows are made in beforeAll.
-  private val testDatasetRepositoryName = "test_dataset"
-  private val testDatasetVersion1Hash = "97fd4c2a755b69b7c66d322eab40b7e5c2ad5d10"
-  private val testDatasetVersion2Hash = "37966c92cb3a8bee1f9d8e21937aa8faa5e48513"
-
-  // The public model `test_model` of `testUser`: its repository, and the commits of its versions
-  // v1 and v2. Its rows are made in beforeAll, as those of every dataset and model here: the
-  // database numbers them, since their ids are one sequence.
-  private val testModelRepositoryName = "test_model"
-  private val testModelVersion1Hash = "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334"
-  private val testModelVersion2Hash = "998877665544332211ffeeddccbbaa0099887766"
-
-  // Three users around one private dataset and one private model, both owned by `testUser`:
+  // `testUser` owns a public dataset `test_dataset` and a public model `test_model`, each with
+  // the versions v1 and v2, and a private dataset `private_dataset` and a private model
+  // `private_model`, each with the version v1. Their rows are made in beforeAll: the database
+  // numbers them, since their ids are one sequence.
+  //
+  // Three users around the private dataset and the private model: `testUser` owns them,
   // `grantedUser` holds a READ grant on each, `otherUser` holds nothing.
   private def userNamed(uid: Int, name: String): User = {
     val user = new User
@@ -78,14 +71,6 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
 
   private val grantedUser: User = userNamed(2, "granted_user")
   private val otherUser: User = userNamed(3, "other_user")
-
-  // The private dataset `private_dataset`: its repository, and the commit of its version v1.
-  private val privateDatasetRepositoryName = "private_dataset_repo"
-  private val privateDatasetVersionHash = "5f0c7a1be2d94c3fa6b87d10e4c9a2b35d6e7f80"
-
-  // The private model `private_model`: its repository, and the commit of its version v1.
-  private val privateModelRepositoryName = "private_model_repo"
-  private val privateModelVersionHash = "0d1e2f3a4b5c6d7e8f90a1b2c3d4e5f607182930"
 
   private val privateDatasetFilePath = "/dataset/test_user@test.com/private_dataset/v1/data.csv"
   private val unprefixedPrivateDatasetFilePath = "/test_user@test.com/private_dataset/v1/data.csv"
@@ -133,25 +118,12 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
       testUser.getUid,
       name = "test_dataset",
       description = "dataset for test",
-      isPublic = true,
-      repositoryName = testDatasetRepositoryName
+      isPublic = true
     )
 
     // add test dataset versions
-    ResourceFixtures.datasetVersion(
-      getDSLContext,
-      testDatasetDid,
-      testUser.getUid,
-      name = "v1",
-      versionHash = testDatasetVersion1Hash
-    )
-    ResourceFixtures.datasetVersion(
-      getDSLContext,
-      testDatasetDid,
-      testUser.getUid,
-      name = "v2",
-      versionHash = testDatasetVersion2Hash
-    )
+    ResourceFixtures.datasetVersion(getDSLContext, testDatasetDid, testUser.getUid, name = "v1")
+    ResourceFixtures.datasetVersion(getDSLContext, testDatasetDid, testUser.getUid, name = "v2")
 
     // add test model
     val testModelMid = ResourceFixtures.model(
@@ -159,25 +131,12 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
       testUser.getUid,
       name = "test_model",
       description = "model for test",
-      isPublic = true,
-      repositoryName = testModelRepositoryName
+      isPublic = true
     )
 
     // add test model versions
-    ResourceFixtures.modelVersion(
-      getDSLContext,
-      testModelMid,
-      testUser.getUid,
-      name = "v1",
-      versionHash = testModelVersion1Hash
-    )
-    ResourceFixtures.modelVersion(
-      getDSLContext,
-      testModelMid,
-      testUser.getUid,
-      name = "v2",
-      versionHash = testModelVersion2Hash
-    )
+    ResourceFixtures.modelVersion(getDSLContext, testModelMid, testUser.getUid, name = "v1")
+    ResourceFixtures.modelVersion(getDSLContext, testModelMid, testUser.getUid, name = "v2")
 
     // add the private dataset and model, and the two users who do not own them
     userDao.insert(grantedUser)
@@ -186,30 +145,16 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
       getDSLContext,
       testUser.getUid,
       name = "private_dataset",
-      description = "private dataset for test",
-      repositoryName = privateDatasetRepositoryName
+      description = "private dataset for test"
     )
-    ResourceFixtures.datasetVersion(
-      getDSLContext,
-      privateDatasetDid,
-      testUser.getUid,
-      name = "v1",
-      versionHash = privateDatasetVersionHash
-    )
+    ResourceFixtures.datasetVersion(getDSLContext, privateDatasetDid, testUser.getUid, name = "v1")
     val privateModelMid = ResourceFixtures.model(
       getDSLContext,
       testUser.getUid,
       name = "private_model",
-      description = "private model for test",
-      repositoryName = privateModelRepositoryName
+      description = "private model for test"
     )
-    ResourceFixtures.modelVersion(
-      getDSLContext,
-      privateModelMid,
-      testUser.getUid,
-      name = "v1",
-      versionHash = privateModelVersionHash
-    )
+    ResourceFixtures.modelVersion(getDSLContext, privateModelMid, testUser.getUid, name = "v1")
 
     ResourceFixtures.share(getDSLContext, privateDatasetDid, grantedUser.getUid, PrivilegeEnum.READ)
     ResourceFixtures.share(getDSLContext, privateModelMid, grantedUser.getUid, PrivilegeEnum.READ)
@@ -436,11 +381,9 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
       ctx,
       testUser.getUid,
       name = "made_in_chat",
-      repositoryName = "made_in_chat_repo",
       createdIn = chat
     )
-    val commit = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00"
-    ResourceFixtures.datasetVersion(ctx, did, testUser.getUid, name = "v1", versionHash = commit)
+    ResourceFixtures.datasetVersion(ctx, did, testUser.getUid, name = "v1")
     val versionPath = "/dataset/test_user@test.com/made_in_chat/v1"
     val filePath = s"$versionPath/data.csv"
     val fileUri = s"${FileResolver.DATASET_FILE_URI_SCHEME}:///$did/1/data.csv"
@@ -449,7 +392,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     assert(FileResolver.resolveForUser(filePath, testUser.getUid).toString == fileUri)
     assertThrows[FileNotFoundException](FileResolver.resolveForUser(filePath, otherUser.getUid))
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(versionPath, otherUser.getUid)
+      FileResolver.resolveVersion(versionPath, otherUser.getUid)
     }
 
     // Sharing the conversation shares what it made, and nothing of the dataset itself changes.
@@ -457,8 +400,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     assert(FileResolver.resolveForUser(filePath, otherUser.getUid).toString == fileUri)
     assert(FileResolver.forUser(otherUser.getUid).resolve(filePath).toString == fileUri)
     assert(
-      FileResolver.resolveRepositoryVersion(versionPath, otherUser.getUid)
-        == (("made_in_chat_repo", commit))
+      FileResolver.resolveVersion(versionPath, otherUser.getUid) == VersionPlace("datasets", did, 1)
     )
     // The conversation is not shared with this user, so the dataset is still not theirs to read.
     assertThrows[FileNotFoundException](FileResolver.resolveForUser(filePath, grantedUser.getUid))
@@ -467,7 +409,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     assert(ResourceAccess.revoke(ctx, chat, otherUser.getUid))
     assertThrows[FileNotFoundException](FileResolver.resolveForUser(filePath, otherUser.getUid))
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(versionPath, otherUser.getUid)
+      FileResolver.resolveVersion(versionPath, otherUser.getUid)
     }
     assert(FileResolver.resolveForUser(filePath, testUser.getUid).toString == fileUri)
   }
@@ -480,11 +422,9 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
       ctx,
       testUser.getUid,
       name = "trained_in_chat",
-      repositoryName = "trained_in_chat_repo",
       createdIn = chat
     )
-    val commit = "decade00decade00decade00decade00decade00"
-    ResourceFixtures.modelVersion(ctx, mid, testUser.getUid, name = "v1", versionHash = commit)
+    ResourceFixtures.modelVersion(ctx, mid, testUser.getUid, name = "v1")
     val versionPath = "/model/test_user@test.com/trained_in_chat/v1"
     val filePath = s"$versionPath/weights.pt"
     val fileUri = s"${FileResolver.MODEL_FILE_URI_SCHEME}:///$mid/1/weights.pt"
@@ -493,7 +433,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     assert(FileResolver.resolveForUser(filePath, testUser.getUid).toString == fileUri)
     assertThrows[FileNotFoundException](FileResolver.resolveForUser(filePath, otherUser.getUid))
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(versionPath, otherUser.getUid)
+      FileResolver.resolveVersion(versionPath, otherUser.getUid)
     }
 
     // Sharing the conversation shares what it made, and nothing of the model itself changes.
@@ -501,8 +441,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     assert(FileResolver.resolveForUser(filePath, otherUser.getUid).toString == fileUri)
     assert(FileResolver.forUser(otherUser.getUid).resolve(filePath).toString == fileUri)
     assert(
-      FileResolver.resolveRepositoryVersion(versionPath, otherUser.getUid)
-        == (("trained_in_chat_repo", commit))
+      FileResolver.resolveVersion(versionPath, otherUser.getUid) == VersionPlace("models", mid, 1)
     )
     // The conversation is not shared with this user, so the model is still not theirs to read.
     assertThrows[FileNotFoundException](FileResolver.resolveForUser(filePath, grantedUser.getUid))
@@ -518,7 +457,7 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     assert(ResourceAccess.revoke(ctx, chat, otherUser.getUid))
     assertThrows[FileNotFoundException](FileResolver.resolveForUser(filePath, otherUser.getUid))
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(versionPath, otherUser.getUid)
+      FileResolver.resolveVersion(versionPath, otherUser.getUid)
     }
     assert(FileResolver.resolveForUser(filePath, testUser.getUid).toString == fileUri)
   }
@@ -623,52 +562,46 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
   }
 
   // ---------------------------------------------------------------------------
-  // resolveRepositoryVersion
+  // resolveVersion
   // ---------------------------------------------------------------------------
 
   private val privateDatasetVersionPath = "/dataset/test_user@test.com/private_dataset/v1"
   private val privateModelVersionPath = "/model/test_user@test.com/private_model/v1"
-  private val privateDatasetRepository =
-    (privateDatasetRepositoryName, privateDatasetVersionHash)
-  private val privateModelRepository =
-    (privateModelRepositoryName, privateModelVersionHash)
+  private def privateDatasetVersion: VersionPlace =
+    VersionPlace("datasets", didOf("private_dataset"), 1)
+  private def privateModelVersion: VersionPlace =
+    VersionPlace("models", midOf("private_model"), 1)
 
-  "resolveRepositoryVersion" should "resolve a dataset version path to its repository and commit" in {
+  "resolveVersion" should "resolve a dataset version path to the version's place in the file space" in {
     assert(
-      FileResolver.resolveRepositoryVersion(
-        "/dataset/test_user@test.com/test_dataset/v2",
-        testUser.getUid
-      ) == ((testDatasetRepositoryName, testDatasetVersion2Hash))
+      FileResolver.resolveVersion("/dataset/test_user@test.com/test_dataset/v2", testUser.getUid)
+        == VersionPlace("datasets", didOf("test_dataset"), 2)
     )
   }
 
-  it should "resolve a model version path to its repository and commit" in {
+  it should "resolve a model version path to the version's place in the file space" in {
     assert(
-      FileResolver.resolveRepositoryVersion(
-        "/model/test_user@test.com/test_model/v1",
-        testUser.getUid
-      ) == ((testModelRepositoryName, testModelVersion1Hash))
+      FileResolver.resolveVersion("/model/test_user@test.com/test_model/v1", testUser.getUid)
+        == VersionPlace("models", midOf("test_model"), 1)
     )
   }
 
   it should "resolve a legacy unprefixed dataset version path" in {
     assert(
-      FileResolver.resolveRepositoryVersion(
-        "/test_user@test.com/test_dataset/v1",
-        testUser.getUid
-      ) == ((testDatasetRepositoryName, testDatasetVersion1Hash))
+      FileResolver.resolveVersion("/test_user@test.com/test_dataset/v1", testUser.getUid)
+        == VersionPlace("datasets", didOf("test_dataset"), 1)
     )
   }
 
   it should "resolve a private version for its owner and for a user granted read access" in {
     for (reader <- Seq(testUser, grantedUser)) {
       assert(
-        FileResolver.resolveRepositoryVersion(privateDatasetVersionPath, reader.getUid)
-          == privateDatasetRepository
+        FileResolver.resolveVersion(privateDatasetVersionPath, reader.getUid)
+          == privateDatasetVersion
       )
       assert(
-        FileResolver.resolveRepositoryVersion(privateModelVersionPath, reader.getUid)
-          == privateModelRepository
+        FileResolver.resolveVersion(privateModelVersionPath, reader.getUid)
+          == privateModelVersion
       )
     }
   }
@@ -676,17 +609,17 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
   it should "refuse a private version to any other user, as if it did not exist" in {
     for (versionPath <- Seq(privateDatasetVersionPath, privateModelVersionPath)) {
       val unreadable = intercept[FileNotFoundException] {
-        FileResolver.resolveRepositoryVersion(versionPath, otherUser.getUid)
+        FileResolver.resolveVersion(versionPath, otherUser.getUid)
       }
       assert(unreadable.getMessage.contains(versionPath), unreadable.getMessage)
     }
     // The refusal reads like a missing version, so it does not tell the user the version exists.
     val unreadable = intercept[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(privateDatasetVersionPath, otherUser.getUid)
+      FileResolver.resolveVersion(privateDatasetVersionPath, otherUser.getUid)
     }
     val missingPath = "/dataset/test_user@test.com/no_such_dataset/v1"
     val missing = intercept[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(missingPath, otherUser.getUid)
+      FileResolver.resolveVersion(missingPath, otherUser.getUid)
     }
     assert(
       unreadable.getMessage.replace(privateDatasetVersionPath, "<path>")
@@ -696,91 +629,58 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
 
   it should "apply the same rule to a legacy unprefixed dataset version path" in {
     val unprefixed = "/test_user@test.com/private_dataset/v1"
-    assert(
-      FileResolver.resolveRepositoryVersion(unprefixed, grantedUser.getUid)
-        == privateDatasetRepository
-    )
+    assert(FileResolver.resolveVersion(unprefixed, grantedUser.getUid) == privateDatasetVersion)
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(unprefixed, otherUser.getUid)
+      FileResolver.resolveVersion(unprefixed, otherUser.getUid)
     }
   }
 
   it should "resolve a public version for a user with no grant on it" in {
     assert(
-      FileResolver.resolveRepositoryVersion(
-        "/dataset/test_user@test.com/test_dataset/v1",
-        otherUser.getUid
-      ) == ((testDatasetRepositoryName, testDatasetVersion1Hash))
+      FileResolver.resolveVersion("/dataset/test_user@test.com/test_dataset/v1", otherUser.getUid)
+        == VersionPlace("datasets", didOf("test_dataset"), 1)
     )
     assert(
-      FileResolver.resolveRepositoryVersion(
-        "/model/test_user@test.com/test_model/v2",
-        otherUser.getUid
-      ) == ((testModelRepositoryName, testModelVersion2Hash))
+      FileResolver.resolveVersion("/model/test_user@test.com/test_model/v2", otherUser.getUid)
+        == VersionPlace("models", midOf("test_model"), 2)
     )
   }
 
   it should "refuse a reader who is not a user" in {
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(privateDatasetVersionPath, null)
+      FileResolver.resolveVersion(privateDatasetVersionPath, null)
     }
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(privateDatasetVersionPath, Integer.valueOf(999))
+      FileResolver.resolveVersion(privateDatasetVersionPath, Integer.valueOf(999))
     }
   }
 
   it should "reject a path that names a file rather than a version" in {
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(dataset1TxtFilePath, testUser.getUid)
+      FileResolver.resolveVersion(dataset1TxtFilePath, testUser.getUid)
     }
   }
 
   it should "reject a path that stops short of a version" in {
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(
-        "/dataset/test_user@test.com/test_dataset",
-        testUser.getUid
-      )
+      FileResolver.resolveVersion("/dataset/test_user@test.com/test_dataset", testUser.getUid)
     }
   }
 
   it should "reject an empty or null path" in {
-    assertThrows[FileNotFoundException](
-      FileResolver.resolveRepositoryVersion("", testUser.getUid)
-    )
-    assertThrows[FileNotFoundException](
-      FileResolver.resolveRepositoryVersion(null, testUser.getUid)
-    )
+    assertThrows[FileNotFoundException](FileResolver.resolveVersion("", testUser.getUid))
+    assertThrows[FileNotFoundException](FileResolver.resolveVersion(null, testUser.getUid))
   }
 
   it should "reject a version that does not exist" in {
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(
-        "/dataset/test_user@test.com/test_dataset/v99",
-        testUser.getUid
-      )
+      FileResolver.resolveVersion("/dataset/test_user@test.com/test_dataset/v99", testUser.getUid)
     }
   }
 
   it should "not resolve a model under the dataset prefix" in {
     assertThrows[FileNotFoundException] {
-      FileResolver.resolveRepositoryVersion(
-        "/dataset/test_user@test.com/test_model/v1",
-        testUser.getUid
-      )
-    }
-  }
-
-  "repositoryVersionResolverForUser" should "pin versions on behalf of the user it was built for" in {
-    assert(
-      FileResolver
-        .repositoryVersionResolverForUser(grantedUser.getUid)
-        .resolve(privateModelVersionPath) == privateModelRepository
-    )
-    assertThrows[FileNotFoundException] {
-      FileResolver
-        .repositoryVersionResolverForUser(otherUser.getUid)
-        .resolve(privateModelVersionPath)
+      FileResolver.resolveVersion("/dataset/test_user@test.com/test_model/v1", testUser.getUid)
     }
   }
 

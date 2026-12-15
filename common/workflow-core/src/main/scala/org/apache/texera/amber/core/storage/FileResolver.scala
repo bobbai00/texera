@@ -116,9 +116,8 @@ object VersionedFile {
   */
 object FileResolver {
 
-  // A version as its tables name it: the resource and its repository, the version's number
-  // and its hash.
-  private case class Version(id: Int, repositoryName: String, number: Int, hash: String)
+  // A version as its tables name it: the resource's id and the version's number.
+  private case class Version(id: Int, number: Int)
 
   val DATASET_FILE_URI_SCHEME = "dataset"
   val MODEL_FILE_URI_SCHEME = "model"
@@ -127,10 +126,6 @@ object FileResolver {
     * Builds a [[ScanFileResolver]] scoped to `uid`.
     */
   def forUser(uid: Integer): ScanFileResolver = fileName => resolveForUser(fileName, uid)
-
-  /** A [[RepositoryVersionResolver]] that pins only the versions `uid` may read. */
-  def repositoryVersionResolverForUser(uid: Integer): RepositoryVersionResolver =
-    versionPath => resolveRepositoryVersion(versionPath, uid)
 
   /**
     * Resolves a versioned-resource logical path on behalf of `uid`.
@@ -278,17 +273,17 @@ object FileResolver {
         )
         .getOrElse(throw new FileNotFoundException(s"Dataset file $fileName not found."))
 
-      val datasetVersion = ctx
-        .select(DATASET_VERSION.VNO, DATASET_VERSION.VERSION_HASH)
+      val number = ctx
+        .select(DATASET_VERSION.VNO)
         .from(DATASET_VERSION)
         .where(DATASET_VERSION.DID.eq(dataset.did))
         .and(DATASET_VERSION.NAME.eq(versionName))
-        .fetchOne()
+        .fetchOne(DATASET_VERSION.VNO)
 
-      if (datasetVersion == null) {
+      if (number == null) {
         throw new FileNotFoundException(s"Dataset file $fileName not found.")
       }
-      Version(dataset.did, dataset.repositoryName, datasetVersion.value1(), datasetVersion.value2())
+      Version(dataset.did, number)
     }
 
   /**
@@ -318,17 +313,17 @@ object FileResolver {
         )
         .getOrElse(throw new FileNotFoundException(s"Model file $fileName not found."))
 
-      val modelVersion = ctx
-        .select(MODEL_VERSION.VNO, MODEL_VERSION.VERSION_HASH)
+      val number = ctx
+        .select(MODEL_VERSION.VNO)
         .from(MODEL_VERSION)
         .where(MODEL_VERSION.MID.eq(model.mid))
         .and(MODEL_VERSION.NAME.eq(versionName))
-        .fetchOne()
+        .fetchOne(MODEL_VERSION.VNO)
 
-      if (modelVersion == null) {
+      if (number == null) {
         throw new FileNotFoundException(s"Model file $fileName not found.")
       }
-      Version(model.mid, model.repositoryName, modelVersion.value1(), modelVersion.value2())
+      Version(model.mid, number)
     }
 
   /**
@@ -341,22 +336,6 @@ object FileResolver {
   def resolveVersion(versionPath: String, reader: Integer): VersionPlace = {
     val (resourceType, version) = lookupVersion(versionPath, reader)
     VersionedFile.placeOf(resourceType, version.id, version.number)
-  }
-
-  /**
-    * Resolves a version path to the repository and commit backing it — the pair that addresses
-    * a mount, a mount being a whole repository pinned to one commit — on behalf of `reader`.
-    *
-    * This is the only check made for `reader`. The mount authority checks read access too, but
-    * for the user whose token the computing unit presents — the one who created the unit — not
-    * for `reader`; so when the two differ, a run needs both to be able to read the version.
-    *
-    * @throws org.apache.commons.vfs2.FileNotFoundException if the path names no version, or one
-    *                                                       `reader` cannot read
-    */
-  def resolveRepositoryVersion(versionPath: String, reader: Integer): (String, String) = {
-    val (_, version) = lookupVersion(versionPath, reader)
-    (version.repositoryName, version.hash)
   }
 
   // The version `versionPath` names, as `reader` may read it, with the kind of its resource.
