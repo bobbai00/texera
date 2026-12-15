@@ -27,7 +27,7 @@ datasets, models and environments are stored and how they reach a computing unit
 | Stage | What | Status |
 |---|---|---|
 | 0 | Prove it: the conformance check, and a trial of the candidate filesystems | done on December 14, 2026: [What Stage 0 Found](#what-stage-0-found) |
-| 1 | The file space, and environments mounted from it | started: the module unpacks a build's archive |
+| 1 | The file space, and environments mounted from it | done on December 14, 2026: [What Stage 1 Built](#what-stage-1-built) |
 | 2 | Datasets and models are folders; LakeFS and the mounter leave | not started |
 | 3 | Folders for UDFs, on every node | not started |
 | 4 | Many machines | not started |
@@ -493,7 +493,7 @@ The workers of a run start together and share the machine's one client. The time
   learn the place where they used the key:
   - the builder (`BuildTask`, `environment-builder/build.py`), for the build and for each build under it;
   - the plan (`StoredEnvironmentBuild` in `storedplan.proto`);
-  - the unit, which runs `<root>/<place>/bin/python`.
+  - the unit, which runs `<root>/<place>/venv/bin/python`.
 - **Unit:** `MountedEnvironments` takes the place of `EnvironmentCache` behind `PythonEnvironments`. `prepare` waits
   until each build of the chain is there, or its failure is recorded; `interpreterFor` stays.
   `environments.unit.python = builds` keeps its meaning (the unit runs the builds' Python); `local` stays for tests
@@ -514,6 +514,119 @@ The workers of a run start together and share the machine's one client. The time
 - **Done when** `environment/environments.spec.ts`, `workflow/python-environments.spec.ts`,
   `compute/unit-nodes.spec.ts` and `workflow/demo-workflows.spec.ts` pass on Docker and on kind, and a UDF that
   writes under `/var/lib/texera/environments` fails.
+
+## What Stage 1 Built
+
+Stage 1 was built on December 14, 2026. It follows the stage above, and decided what that left open.
+
+### The Build, The Import And The Unit
+
+- **A build's place** is `<environment id>/<version number>/<hardware>-<arch>-<the first 12 of its key>`: Default's
+  CPU build of version 1 is `environments/1/1/cpu-x86_64-0d5296eb4f9a`. `Environments.placeOf` (`common/resource`)
+  gives it. The plan carries it beside the key (`EnvironmentBuild(key, place)`), so a stored plan's format went
+  to 5. A unit runs `<place>/venv/bin/python`. The archive is still `builds/<key>.tar.zst` in the bucket.
+- **A build's manifest is beside its folder,** at `environments/<place>.json` (`EnvironmentBuildManifest.fileOf`).
+  It is written once, through `FileSpace.publish`: under a new name, never over one. A unit runs a build once the
+  file is there, and reads from it why a build failed. The manager's rounds record what the file says: the file
+  comes first, and the row follows.
+- **Importing** (`BuildImporter`, in the unit manager): the archive is read once from the bucket, its digest and
+  size are checked as it is unpacked, and one sync of the filesystem comes before the manifest (`Folders.settle`:
+  0.15 s for Default's 16,000 files, where an `fsync` of each took 34 s). It runs off the round's thread, under a
+  PostgreSQL advisory lock of that build, so two managers never unpack one build. A folder with no manifest is
+  what an import that was cut short left, and is removed before the next.
+- **What fails a build, and what does not:** a build that failed is not made again. So only what is wrong with
+  the archive itself fails it: its digest or size is not what was built, or an entry would land outside its
+  folder. When the bucket or the file space does not answer, the build stays as it is and is tried again a minute
+  later, without limit. An import has no time limit either.
+- **A deployment with no file space** (`file-space.provider = none`, the default) makes no build, and a unit there
+  is given no folder. A run of a Python operator fails at once, and says that its unit has no folder of
+  environments. The setting is read once, when a service starts, and an unknown name stops the service.
+- **The manager opens the file space when it starts** (`ServiceFileSpace`): the short check, the layout, and the
+  tie to its database. On a space that fails the check, or that belongs to another database, it does not start,
+  and says why.
+- **The unit** (`MountedEnvironments`) fetches nothing and writes nothing. The console of a run says "Waiting for
+  nlp, version 2 to be built" and, only when it said that, "nlp, version 2 is ready (41.5 s)".
+- **Mounting** (`MountProvider.scala`, in the unit manager): `mount(unit, mounts)` answers a `UnitStorage`, the
+  volumes and the mounts each pod of the unit needs, and `unmount(unit)` lets go of them. `ClaimSubPath` answers
+  one volume over the units' claim, read-only at the volume, and a sub-folder of it for each mount. It makes
+  nothing for a unit, so its `unmount` does nothing.
+
+### Providing It
+
+- **Docker:** the volume `file_space`. `file-space-init` makes the five folders and gives them to the account the
+  services run as (1001). The manager mounts the volume whole. The unit mounts its `environments` sub-folder,
+  read-only.
+- **Kubernetes:** `fileSpace` in the chart's values, off by default, names the profile and the two claims. In the
+  manager's deployment it adds an init container (the manager's image, as root) that makes the five folders before
+  the manager starts, and so before any unit; the mount of the services' claim; and the two settings.
+- **The `local` profile** (`bin/texera-2-0/k8s/templates/file-space/local.yaml`) is two volumes over one folder of
+  the node, each bound to its claim by name: the services' in the release's namespace, and the units'
+  (`ReadOnlyMany`) in the units' namespace.
+- **Only the local cluster turns it on** (`bin/texera-2-0/k8s/local/values.yaml`). A folder of a node is wrong on
+  several nodes, so the layer's own values leave it off.
+- **A deployment on AWS has no file space until Stage 4.** Made from this checkout before then, it builds nothing
+  and runs no Python operator. `aws/cluster/storage.tf` no longer lets units read the bucket of builds; that
+  change was applied nowhere.
+- **Uninstalling a release** removes the database's volume and leaves the node's folder. The folder must be
+  emptied before the next install: the manager refuses the folder of another database.
+- **The unit's image no longer makes `/var/lib/texera/environments`.** A unit that is given no folder says so; with
+  the folder in its image it would wait for builds that never come.
+
+### What Went
+
+`EnvironmentCache`, `S3BuildStore` and `BuildStore`; the manifest in the bucket (`EnvironmentsConfig.manifestKey`);
+the pod's `emptyDir` and `kubernetes.computing-unit-environment-cache-size`; the volume `environment_builds`; the
+units' read access to the bucket of builds, and the bucket's name among what a unit is told.
+
+### Checked
+
+On December 14, 2026, on one host, with the images of the stage's tree (`bin/texera-2-0/build-images.sh t20/s1`,
+17 images) and both stacks made again from nothing.
+
+- **Specs** (`sbt "<project>/test"`): `FileSpace` 138 passed; `Config` 123; `Resource` 70; `WorkflowCore` 1,317;
+  `WorkflowCompiler` 269; `ComputingUnitManagingService` 433, and 2 canceled; `WorkflowExecutionService` 3,370, and
+  17 canceled. `WorkflowCompilingService`: 346, and the 7 of `WorkflowCompilingServiceRunSpec` that failed there
+  passed once given the build database's address, which they need. `WorkflowOperator`: 3,080, and 2 failed, both
+  of `OPVersionSpec`, which fails on this host alone (JGit does not read its `gpg.format=ssh`). The builder's own
+  tests (`python3 -m unittest test_build`, in `environment-builder/`): 28. `PythonEnvironmentIntegrationSpec`,
+  which starts Python workers and is CI's `amber-integration` job's: 2 of 2, on this host's Python 3.12
+  (`UDF_PYTHON_PATH`). `sbt scalafmtCheckAll "scalafixAll --check"` found nothing.
+- **Docker** (Engine 29.1.3, Compose 2.40.3; `corepack yarn stack:up`): `file-space-init` made the five folders.
+  The manager unpacked the seven builds of the five built-in environments, each with its manifest beside it. In
+  the unit, `/var/lib/texera/environments` is a read-only mount, a write there is refused, and the bucket's name is
+  not among what it is told.
+- **kind** (Kubernetes 1.37.0, one node; `bin/texera-2-0/k8s/local/up.sh t20/s1`): both claims bound, the init
+  container made the folders, and the manager unpacked the same seven builds. A unit's pod has two volumes, the
+  units' claim (read-only) and `/dev/shm`; `/var/lib/texera/environments` is the claim's `environments` sub-folder,
+  `ro` in `/proc/mounts`; a write is refused at its root and inside a version's folder ("Read-only file system");
+  it asks for no ephemeral storage and is not told the bucket's name.
+- **The first install on the new kind node failed, and not on the file space.** The node pulls one image at a
+  time, Postgres's waited 6 minutes 25 seconds for its turn, and Helm gives a job it runs after an install five
+  minutes. `up.sh` now gives Helm twenty (`e7ecc5690`); the same install, run again, completed.
+- **End to end** (`corepack yarn playwright test`, without the model's key): 41 passed and 11 skipped on Docker;
+  42 passed and 10 skipped on kind (`E2E_GATEWAY=http://127.0.0.1:18280 E2E_UNIT=kubernetes`). None failed.
+  Skipped: the eight tests that ask the model, each app's copy of the other's environments scenario, and on Docker
+  the unit of several nodes. Among those that passed are the four the stage names (`environment/environments`,
+  `workflow/python-environments`, `compute/unit-nodes` on kind, `workflow/demo-workflows`) and the new scenario: a
+  UDF's write at the root of its unit's builds, and inside the build it runs in, fails with `EROFS` on both.
+- **An import** took a second or less for six of the builds, and 6 s on Docker and 7 s on kind for Hugging Face's
+  CUDA build (3.2 GB packed, 7.2 GB as a folder).
+- **A new unit's first runs, on kind:** one Python UDF took 2.9 s, then 1.3 s and 1.2 s, from the hand-over of
+  the plan to the execution's end by the unit's own log (the whole scenario in the browser: 5.8 s, 4.0 s and
+  3.6 s; on Docker 5.9 s for the unit's first Python run and 3.5 s for its second). No run waited for a build.
+  Before this stage a new unit's first execution also fetched Default's build, in 1.3 to 1.9 s. What the first
+  run still costs over the second was not taken apart.
+- **Not run:** a build of the unit's two dockerfiles, whose thin layer was built; `aws/cluster/storage.tf`,
+  neither validated nor applied, as this host has no Terraform; an uninstall of the release on a cluster that is
+  kept; a first install on a new node with the longer wait.
+
+### Left Open
+
+- **A deleted environment's builds stay** in the file space, and their archives in the bucket. Deleting what
+  nothing uses is under [Later](#later).
+- **A build that waits more than a day to be imported.** On Kubernetes a finished builder's Job is kept for 24
+  hours. If the file space cannot be written for longer than that, the build counts as lost and is built again,
+  which uses one of its attempts.
 
 ## Stage 2: Datasets And Models Are Folders; LakeFS And The Mounter Leave
 

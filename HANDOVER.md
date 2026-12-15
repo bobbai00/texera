@@ -875,7 +875,9 @@ placeholders to make it look more interesting".
       build copies the lists onto the classpath.
    5. Builds are made:
       1. The builder (`environment-builder/build.py`, image `bin/dockerfiles/environment-builder.dockerfile`) makes
-         one build in its directory under `/var/lib/texera/environments`, the path every machine unpacks it at. For
+         one build at its place under `/var/lib/texera/environments`
+         (`<environment>/<version>/<hardware>-<arch>-<the first 12 of its key>`), the path every machine of a unit
+         has it mounted at. For
          Default: `uv python install` and a venv on that Python with pyamber's packages. For any other: a venv on
          Default's Python whose `_texera_bases.pth` lists the site-packages of every build under it, nearest first
          (Python reads no `.pth` in a directory another `.pth` added, so all are in the one file). The packages of
@@ -883,8 +885,11 @@ placeholders to make it look more interesting".
          packs the build with zstd, PUTs it to a presigned link and says on its last line what it holds, or why it
          failed. `serve.py` runs builds behind HTTP, for Docker.
       2. The unit manager (`computing-unit-managing-service/.../environment/`) takes a round every 5 seconds
-         (`EnvironmentBuilds`): it records what each build that ran came to (READY with its Python, its packages and
-         its archive's digest and size, or FAILED with the builder's reason); fails each build that stacks on a
+         (`EnvironmentBuilds`): it puts each build its builder made into the file space (`BuildImporter`: the
+         archive checked against its digest and size, unpacked at the build's place, its manifest written last,
+         beside its folder), off the round's thread and under a lock of the build's own; it records what each
+         build's manifest says (READY with its Python, its packages and its archive's digest and size, or FAILED
+         with why); fails each build that stacks on a
          failed one; starts again one its builder lost, twice in all; fails one that runs past its hour; and starts
          the oldest builds of its runtime and processor whose base is READY, two at a time. Starting is serialized by
          an advisory lock, so any number of managers may take rounds.
@@ -895,8 +900,8 @@ placeholders to make it look more interesting".
          object store, and ports 80 and 443 anywhere but the cluster's networks and the metadata endpoint. Installing a
          package runs its code, so the builder holds no key: its links are signed by the manager.
       4. The bucket `texera-environments` is made by `rustfs-init`, the chart's init job and `storage.tf` on AWS.
-         The units' S3 user reads it and nothing more; RustFS gives a user one policy, so the units' is now
-         `texera-unit`, with the large-binaries bucket in it too.
+         It holds the builds' archives, which the unit manager reads to put each build into the file space. The
+         units' S3 user (`texera-unit`) reaches the large-binaries bucket alone.
       5. Settings: `environments.builds` in `common/config/src/main/resources/environments.conf`, each with its
          `TEXERA_ENVIRONMENT_*` variable. A GPU build takes torch from PyTorch's CUDA 12.9 index (`cu129`), which
          has torch 2.13.0; its CUDA 12.8 index does not.
@@ -943,20 +948,21 @@ placeholders to make it look more interesting".
          Default. A built-in an administrator removed, an environment not based on the one needed, or one the user
          cannot read is a compile error that says so. The plan carries the version and its builds for this runtime,
          hardware and processor, top first (`StoredPythonEnvironment` in `storedplan.proto`).
-      4. The unit fetches them (`EnvironmentCache`, behind `PythonEnvironments`): before a run starts, each build of
-         the chain that is not under `/var/lib/texera/environments` is fetched from the bucket, bottom first, checked
-         against the digest in the manifest the manager wrote beside it (`builds/<key>.json`), unpacked with tar and
-         zstd, and made read-only. A worker runs the top build's `venv/bin/python`: the builder makes each build a
-         virtual environment at `<key>/venv`, whose `.pth` file puts the builds under it after its own, and whose
-         interpreter links to the Python in Default's build. One fetch of a build runs at a time and the others
-         wait for it; a build still being made is waited for, up to `environments.unit.wait-minutes`. The console
-         says "Waiting for nlp, version 2 to be built", "Fetching nlp, version 2 (4.2 MB)" and "nlp, version 2 is
-         ready (1.5 s)". A build that failed, that is not what was built, or that cannot be fetched fails the run,
-         with the operator's error.
-      5. The manager writes each build's manifest to the bucket before its row: what it holds (its archive's digest
-         and size, its Python and its packages), or why it failed. A unit reads the manifests, never Postgres.
-      6. Where a unit keeps its builds: in a pod, an emptyDir of `kubernetes.computing-unit-environment-cache-size`
-         (20 Gi), which the pod requests as ephemeral storage; on Docker, the volume `environment_builds`.
+      4. The unit runs them as it finds them (`MountedEnvironments`, behind `PythonEnvironments`): every machine of
+         a unit has the file space's folder of environments mounted read-only at `/var/lib/texera/environments`,
+         and fetches nothing. Before a run starts, each build of the chain is looked for at its place, by its
+         manifest; one still being made is waited for, up to `environments.unit.wait-minutes`. A worker runs the top
+         build's `venv/bin/python`: the builder makes each build a virtual environment at `<place>/venv`, whose
+         `.pth` file puts the builds under it after its own, and whose interpreter links to the Python in Default's
+         build. The console says "Waiting for nlp, version 2 to be built" and, only when it said that, "nlp,
+         version 2 is ready (41.5 s)". A build that failed fails the run, with what its manifest says, and so does
+         a unit that has no folder of environments.
+      5. The manager writes each build's manifest into the file space, beside the build's folder
+         (`environments/<place>.json`), before its row: what it holds (its archive's digest and size, its Python
+         and its packages), or why it failed. A unit reads the manifests, never Postgres.
+      6. Where the builds are: in the file space ("The File Space", below), which the unit manager writes: on
+         Docker the volume `file_space`, on the local cluster a folder of its node. A deployment with no file space
+         (`file-space.provider = none`, the default) makes no build.
       7. The pages: in React, an operator's card picks its environment among those based on the one it needs
          (`EnvironmentPicker`), and the operator menu greys out a type whose built-in this Texera does not have. The
          Angular app's property panel has the same picker (`EnvironmentSelectorComponent`).
@@ -1097,11 +1103,11 @@ placeholders to make it look more interesting".
          any node of a unit that has none, so Hugging Face still runs on a unit without a GPU. The Dashboard asks
          for the plan of a unit with GPU nodes (`PlanRequest.gpu`), and `CatalogEnvironmentResolver` binds the GPU
          builds for it.
-      6. Environments on every node: before a run starts, each of its environments is made ready on every node that
+      6. Environments on every node: before a run starts, each of its environments is looked for on every node that
          may run workers of its operators: on the main node, and on each other node by that node's
-         `EnvironmentAgent`, which fetches the builds there and answers once they are ready. The console says on
-         which node builds were fetched. A Python worker on a node that joined later makes its environment ready
-         there before it starts. Each node keeps its own builds; a cache for each machine is the next stage.
+         `EnvironmentAgent`, which answers once the builds are there. A Python worker on a node that joined later
+         looks for its environment there before it starts. Every node of a unit has the same builds, mounted from
+         the file space.
       7. A run started as its unit starts waits for the unit's nodes, up to two minutes from the main node's start
          (`UnitNodesWait`), as Spark waits for its executors before its first job: a run's workers are placed on
          the nodes that are up when it starts, and a worker node joins seconds after its pod runs.
@@ -1144,11 +1150,10 @@ placeholders to make it look more interesting".
    uses are not deleted yet. A build that failed stays FAILED: building it again, after a failure that was not its
    own such as the package index being down, is a verb to add with the protocol's verbs; until then a new version
    is the way. An archive goes up in one PUT, which S3 takes up to 5 GiB: Hugging Face's CUDA build is 3.2 GB, and a
-   bigger one needs a multipart upload. Code a UDF executes runs as the unit's user, who owns the builds the unit
-   fetched and pyamber's code in the image: a build is read-only by its mode alone, which that user can change, and
-   pyamber's code is writable as it is, so a UDF can change what later executions on that unit run. Mounts the unit
-   cannot write would close it: the builds from Stage 5's agent on each machine, or from a container beside the
-   unit that fetches for it, and pyamber's code owned by root. On Docker the builder reaches what the host serves on
+   bigger one needs a multipart upload. Code a UDF executes runs as the unit's user, who owns pyamber's code in the
+   image: that code is writable as it is, so a UDF can change what later executions on that unit run, until the
+   code is owned by root. A UDF cannot change a build: a unit has the builds on a read-only mount of the file
+   space. On Docker the builder reaches what the host serves on
    all its interfaces, such as its SSH server; a builder's pod on Kubernetes reaches only the internet's addresses,
    the object store and DNS. On kind a builder reaches the Kubernetes API, which listens on the node's own network,
    where policies do not apply; without a token, only `/version` answers. On kind and AWS every service signs in to
@@ -1160,7 +1165,7 @@ placeholders to make it look more interesting".
    not made again: a worker whose process ended starts again in its pod and joins anew, but a pod that is gone
    stays gone until the unit is made again. Runs with workers on a node that leaves fail, as fault tolerance is off.
    Worker nodes count toward no limit but their own (at most 4 for each unit): a unit is one of a user's 10 units
-   however many nodes it has. Each node fetches the builds it runs on its own, from the object store. The datasets
+   however many nodes it has. Every node has the unit's builds mounted from the file space. The datasets
    and models a unit mounts are on its main node only, so an operator that reads them runs there, even one that
    would run on a GPU node. GPU placement was checked by the specs alone: this machine has no GPU.
 
@@ -1172,7 +1177,7 @@ placeholders to make it look more interesting".
 2. Stage 0 is done (`29b4549fd`, `980edb3e0`, and the commit that added this section). The module
    `common/file-space` (sbt project `FileSpace`) holds the conformance check: `sbt "FileSpace/stage"`, then
    `common/file-space/target/universal/stage/bin/file-space <folder> [--read-only <mount>]`. A storage is supported
-   when its folder passes. Of Stage 1 the module has the unpacker of a build's archive (`7dca92450`).
+   when its folder passes.
 3. What Stage 0 decided. Its measurements are in the design note, under "What Stage 0 Found".
    1. One machine: a Docker volume, or a folder of the node. It passes every check and is as fast as the disk.
    2. Many machines: JuiceFS (1.4.2, its driver 0.34.0), with its metadata in PostgreSQL and its data in the S3
@@ -1191,7 +1196,35 @@ placeholders to make it look more interesting".
 6. For a trial like it: a kind cluster of several nodes beside the test stack needs the host's
    `fs.inotify.max_user_instances` raised (Ubuntu allows 128, and the test stack's node holds 91). Stage 0 stopped
    the test stack's node for its length instead.
-7. Next: Stage 1, the file space on local disk, and environments mounted from it.
+7. Stage 1 is done (`7dca92450`, `9316b5427`, `405bfb87e`, `b9d0c6dd4`, `3a66cdc8a`, `69449722f`, `aab4baf05`,
+   `c6914b2f7`, `cf0053a96`, `5026ba6fb`, and the commit that changed this item). The builds of environments are
+   folders of the file space: the unit manager unpacks each finished archive into
+   `environments/<id>/<version>/<build>/` and writes the build's manifest beside it, and every node of a unit has
+   `environments/` mounted read-only at `/var/lib/texera/environments`. A unit fetches nothing, keeps no builds
+   of its own, and cannot change one. The design note says the rest, under "What Stage 1 Built".
+8. How a deployment provides the file space: `file-space.provider` (`TEXERA_FILE_SPACE_PROVIDER`), which is
+   `none` unless it is set.
+   1. Docker: the volume `file_space` of `bin/single-node/docker-compose.yml`. Mounting one folder of a volume
+      needs Docker Engine 26.0 and Compose 2.26.
+   2. Kubernetes: `fileSpace` in the chart's values, off as the chart has it, and the `local` profile of the 2.0
+      layer, two volumes over one folder of the node. Only the local kind cluster turns it on.
+   3. With none, the manager makes no build, and a run of a Python operator fails at once, saying that its unit
+      has no folder of environments. A deployment on AWS is such a one until Stage 4 (item 9 of Kubernetes And
+      AWS).
+   4. Local development (`bin/local-dev`) is as it was: its unit runs the Python it is given
+      (`environments.unit.python = local`).
+9. Checked on December 14, 2026, on images of the stage's tree, with both stacks made again from nothing: the
+   specs of each module the stage touches; the end-to-end tests that ask no model, of which 41 passed on Docker
+   and 42 on kind, and none failed; and in a unit's pod, that the mount is read-only and a write to it is
+   refused. An import took a second or less, and 6 to 7 s for Hugging Face's CUDA build (3.2 GB). On kind a new
+   unit's first run of a Python UDF took 2.9 s and its next two 1.3 s and 1.2 s, by the unit's log, and none
+   fetched or waited: the 1.3 to 1.9 s fetch of Default (item 2 of the December 12 checks above) is gone. The
+   design note lists each check, and what was not run, under "Checked".
+10. The file space goes with the database: the two are wiped together. `corepack yarn stack:down` and
+    `bin/texera-2-0/k8s/local/down.sh` remove both. On a cluster that is kept, empty the node's folder
+    (`fileSpace.local.nodePath`) after an uninstall: the manager does not start on the folder of another
+    database, and says so.
+11. Next: Stage 2, datasets and models as folders; LakeFS and the mounter leave.
 
 ## Kubernetes And AWS
 
@@ -1202,9 +1235,10 @@ Kubernetes too, and one deployment is up on AWS.
    editing service, the Resource Catalog Service, the Texera MCP Server, the Bio MCP service, their routes,
    and the addresses the agent service needs. Its templates are written as the chart's own and laid over it
    at install time (`install.sh`), since `bin/k8s` is the engine branch's to change (item 7 of What Is
-   Left). The result service is the chart's own. The chart has three small changes of its own:
-   `agentService.extraEnv`, `gatewayConfig.infrastructure`, and the catalog token's audience for the result
-   service. Its README says the rest.
+   Left). The result service is the chart's own. The chart has four small changes of its own:
+   `agentService.extraEnv`, `gatewayConfig.infrastructure`, the catalog token's audience for the result
+   service, and `fileSpace`, which mounts the file space on the unit manager (off unless a deployment turns
+   it on). Its README says the rest.
 2. A local cluster: `bin/texera-2-0/k8s/local/up.sh <registry>/<tag>` makes a kind cluster and installs
    there. With `E2E_UNIT=kubernetes` the end-to-end tests execute on units that are pods: 34 passed, and
    both of the demo's tests (`--project=demo --no-deps`), on Haiku 5.5. The notebook migration tool is off
@@ -1249,6 +1283,13 @@ Kubernetes too, and one deployment is up on AWS.
    applies `sql/texera_ddl.sql` only to a new volume; then `build-images.sh`, `deploy.sh images` and
    `deploy.sh install` with the model key. None of this has been done: the layer was only rendered
    (`RENDER=<file> install.sh`) and the Terraform only validated.
+9. No file space on AWS yet: since December 14, 2026 a unit runs the builds of environments from the file
+   space (The File Space, above), and the only profile that provides one is for a single machine. A
+   deployment made from this checkout would build no environment and run no Python operator. So do not
+   deploy there from these commits until Stage 4 adds the profile for many machines; the deployment that
+   is up still runs the images of `e7faefd22`, which fetch their builds. `aws/cluster/storage.tf` no longer
+   lets units read the bucket of builds; that change was not applied, and not validated, as this machine
+   has no Terraform.
 
 ## How To Run And Check
 
