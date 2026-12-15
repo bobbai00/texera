@@ -112,6 +112,9 @@ val dropwizardDependencies = Seq(
   "com.github.dirkraft.dropwizard" % "dropwizard-file-assets" % "0.0.2",
   "io.dropwizard-bundles" % "dropwizard-redirect-bundle" % "1.3.5",
   "com.liveperson" % "dropwizard-websockets" % "1.3.14",
+  // The JAX-RS API the web resources are written against: 2.1 is the first that names the
+  // 429 status (Response.Status.TOO_MANY_REQUESTS). Dropwizard's Jersey brings 2.0.1.
+  "javax.ws.rs" % "javax.ws.rs-api" % "2.1.1",
   // https://mvnrepository.com/artifact/commons-io/commons-io
   "commons-io" % "commons-io" % "2.15.1"
 )
