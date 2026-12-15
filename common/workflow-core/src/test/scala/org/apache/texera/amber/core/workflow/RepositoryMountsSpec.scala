@@ -22,6 +22,8 @@ package org.apache.texera.amber.core.workflow
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.scalatest.flatspec.AnyFlatSpec
 
+import java.nio.file.Paths
+
 class RepositoryMountsSpec extends AnyFlatSpec {
 
   private val badLocators = Seq("dataset-1", "", ":abc", "dataset-1:", null)
@@ -104,6 +106,21 @@ class RepositoryMountsSpec extends AnyFlatSpec {
           "<repositoryName>:<commitHash>, each of letters, digits, '.', '_' and '-', starting " +
           "with a letter or digit."
       )
+    }
+  }
+
+  "RepositoryMounts.directory" should "place a locator under whatever root it is given" in {
+    assert(
+      RepositoryMounts.directory(Paths.get("/unit/root"), "dataset-1:abc123") ==
+        Paths.get("/unit/root/dataset-1/abc123")
+    )
+  }
+
+  it should "reject what is no locator, so that no directory outside the root is named" in {
+    for (bad <- badLocators ++ unsafeLocators) {
+      intercept[IllegalArgumentException] {
+        RepositoryMounts.directory(Paths.get("/unit/root"), bad)
+      }
     }
   }
 }
