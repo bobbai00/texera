@@ -29,7 +29,7 @@ datasets, models and environments are stored and how they reach a computing unit
 | 0 | Prove it: the conformance check, and a trial of the candidate filesystems | done on December 14, 2026: [What Stage 0 Found](#what-stage-0-found) |
 | 1 | The file space, and environments mounted from it | done on December 14, 2026: [What Stage 1 Built](#what-stage-1-built) |
 | 2 | Datasets and models are folders; LakeFS and the mounter leave | done on December 15, 2026: [What Stage 2 Built](#what-stage-2-built) |
-| 3 | Folders for UDFs, on every node | not started |
+| 3 | Folders for UDFs, on every node | done on December 15, 2026: [What Stage 3 Built](#what-stage-3-built) |
 | 4 | Many machines | not started |
 
 Each stage ends by updating this table. Stage 0 adds what it measured.
@@ -652,7 +652,7 @@ On December 14, 2026, on one host, with the images of the stage's tree (`bin/tex
   `ComputingUnitNodeLocator`; `S3ProxyServlet`; `bin/mounter`, `bin/dockerfiles/mounter.dockerfile`, the chart's
   mounter templates and values, its settings in `kubernetes.conf`, its image in the image-build workflow. It was off
   in both stacks, and no demo, test or agent prompt passed a dataset or model to a UDF. Until Stage 3, such a
-  parameter is refused when the workflow compiles.
+  parameter was refused when the workflow compiled.
 - **Attach route** in the file service. Its checks are the mount authority's (`ComputingUnitMountResource`):
   `ComputingUnits.levelOf >= Write`, `ResourceAccess.levelOf >= Read`, and the version exists.
 - **Database** (`sql/texera_ddl.sql` in place, then jOOQ):
@@ -808,8 +808,8 @@ was checked by the modules' own specs, and then on the stacks: [Checked](#checke
 
 - **A plan names a file by its place in the space.** A scan's file is a name and a place (`InputFile`): the name
   the workflow shows, and `datasets/7/3/raw/visits.csv`. A plan held a signed link for each file before. Now it
-  holds no secret, and nothing in it runs out. A stored plan is format 6 (`PhysicalPlanCodec.FormatVersion`), and
-  a plan of another format is refused.
+  holds no secret, and nothing in it runs out. A stored plan was format 6 with this stage
+  (`PhysicalPlanCodec.FormatVersion`; Stage 3 made it 7), and a plan of another format is refused.
 - **The compile side reads the space,** which the compiling service mounts read-only. A file's name resolves to
   `dataset:///7/3/raw/visits.csv` (`FileResolver`, `VersionedFile`). `FileSpaceInputFileLocator` says where the
   space keeps it, and `FileSpaceDatasetVersionLister` lists the files of a version, each with its place. Both
@@ -830,9 +830,9 @@ was checked by the modules' own specs, and then on the stacks: [Checked](#checke
   by, and the file's place. Measured at 10,000 files with names of 46 characters: 209 bytes of plan for each file,
   a plan of 2 MiB, where a plan may be 16 MiB. So the limit on listed files (`constants.max-listed-files`, 10,000)
   keeps a plan under its own limit while paths are about 500 characters or shorter.
-- **A change to a running operator attaches nothing in this stage** (`OperatorUpdates`). An operator that takes a
-  change while it runs reads no file and no listing (`UpdateToRun`). Stage 3 changes that, with the folders for
-  UDFs.
+- **A change to a running operator attached nothing in this stage** (`OperatorUpdates`). An operator that takes a
+  change while it runs reads no file and no listing (`UpdateToRun`). Stage 3 changed that, with the folders for
+  UDFs: [Attaching Whole Versions](#attaching-whole-versions).
 - **The unit reads its folder.** The coordinator tells each worker where the unit's folder is
   (`InitializeExecutorRequest.inputFolder`: `<file-space.units.mounts>/<unit>`), and a worker opens
   `<folder>/<place>` as an ordinary read-only file (`ExecutorInputs`). On a network filesystem a node may see a
@@ -850,8 +850,9 @@ was checked by the modules' own specs, and then on the stacks: [Checked](#checke
   for a link, through the gateway and with the user's token, and follows the link with a `Range`. An empty file
   has no first byte, so its range is answered with 416, which the agent service reads as an empty file. It no
   longer needs the file service's own address: `FILE_SERVICE_ENDPOINT` left its settings.
-- **pytexera's `DatasetFileDocument`** follows a link that has no origin at the file service's endpoint. It still
-  asks with the user's token. Stage 3 moves it to the unit's folder.
+- **pytexera's `DatasetFileDocument`** followed a link that has no origin at the file service's endpoint, and
+  still asked with the user's token. Stage 3 moved it to the unit's folder:
+  [`DatasetFileDocument` Reads What The Plan Names](#datasetfiledocument-reads-what-the-plan-names).
 - **Both frontends** follow such a link at the app's own origin, as they follow any path.
 - **A file's path is encoded twice in the request for a link,** because the file service decodes it once more
   than a request's parameters are. The React app, pytexera and the agent service do so. The Angular app encodes
@@ -872,15 +873,16 @@ was checked by the modules' own specs, and then on the stacks: [Checked](#checke
 
 Step 4 deletes, and decides a few things on its way.
 
-- **A UDF parameter that names a dataset or a model is refused when a run is compiled.** The operator's error
-  reads: "A parameter of this operator's code names a dataset or a model. A computing unit is given no folder of a
-  dataset or of a model, so the operator cannot run." A change to a running operator that names one is refused
-  with the same words (400). With the mounter off, as it was on both stacks, such a plan compiled and the unit
-  refused it when it started. An operator that names none compiles as before.
-- **The code that binds such a parameter stays, behind one switch.** `PlanToRun.repositoriesFor` gives every
-  deployment no resolver, and `WorkflowCompiler.bindResources` refuses without one. The binder, the plan's field
-  (`RepositoryMounts`) and `UdfRepositoryDirectories.mountedUnder` are kept and tested with a resolver, for
-  Stage 3 to turn on with the unit's folder.
+- **Until Stage 3, a UDF parameter that named a dataset or a model was refused when a run was compiled.** The
+  operator's error read: "A parameter of this operator's code names a dataset or a model. A computing unit is
+  given no folder of a dataset or of a model, so the operator cannot run." A change to a running operator that
+  named one was refused with the same words (400). With the mounter off, as it was on both stacks, such a plan had
+  compiled and the unit refused it when it started. An operator that names none compiles as before.
+- **The code that binds such a parameter stayed, behind one switch,** for Stage 3 to turn on with the unit's
+  folder. `PlanToRun.repositoriesFor` gave every deployment no resolver, and `WorkflowCompiler.bindResources`
+  refused without one. The binder, the plan's field (`RepositoryMounts`) and
+  `UdfRepositoryDirectories.mountedUnder` were kept and tested with a resolver.
+  [What Stage 3 Built](#what-stage-3-built) says what became of each.
 - **Nothing on a unit mounts for an operator.** `RepositoryMountManager`, the region manager's mount step, the
   mounts of a changed operator and the pin to the unit's main node (`NodePlacement.preferenceOf`) are gone. An
   operator runs where its own location preference says.
@@ -955,8 +957,8 @@ Step 4 deletes, and decides a few things on its way.
 - Creating an execution whose unit cannot be given its files is refused with the file service's reason (403,
   404, 409 or 503), or with 504 when the file service does not answer in 45 seconds.
 - The Dashboard's search has no `hasMismatch` in its answer, and lists every dataset and model it finds.
-- A run whose operator names a dataset or a model in a parameter of its code is refused when it compiles. Before,
-  the unit refused it when it started.
+- Until Stage 3, a run whose operator names a dataset or a model in a parameter of its code was refused when it
+  compiled. Before, the unit refused it when it started.
 - On Kubernetes, a unit's master refuses a start that names another unit.
 
 ### Checked
@@ -1106,6 +1108,181 @@ Step 5, on December 15: images of the tree at `20eeb392c`, and both stacks made 
   cannot run it; after the model is unshared the folder is gone.
 - **Also on single-node:** the same spec passes on Docker, where a unit could never mount.
 
+## What Stage 3 Built
+
+Stage 3 was done on December 15, 2026. Both test stacks run its images (`t20/…:s3`), made again from nothing.
+
+### Where It Differs From The Stage Above
+
+- **The versions joined what an operator reads, and nothing was renamed.** The stage above renames the plan's field
+  (`RepositoryMounts`). Stage 2 had given an operator a list of what it reads from outside the run
+  (`OperatorInputs`, the files of its scans), so the versions its code reads became a second list there. One field
+  says all an operator reads, and `RepositoryMounts` is deleted.
+- **`DatasetFileDocument` reads by the plan, not by a link under the version's name.** The stage above has an
+  attach leave a second link, by name. That was not built:
+  [below](#datasetfiledocument-reads-what-the-plan-names).
+- **The end-to-end spec gives the second person a unit of their own,** and ends it. A folder is a unit's, and on
+  Kubernetes a unit is its owner's alone. It gives them a warehouse too, which is kept: where a deployment keeps
+  results in warehouses, the editor executes nothing for a person who has none.
+
+### The Plan Names The Versions
+
+- **An operator's inputs list the versions its code reads** (`OperatorInputs.versions`, each an `InputVersion`).
+  A version has a name and a place. The name is its path with its kind in front:
+  `/dataset/owner@x.com/sales/v3`. The place is where it is in the file space: `datasets/7/3`.
+- **The compile writes the place into the code,** as the value of the parameter that names the version
+  (`UdfUiParameterSupport`). A place lets nobody read a file, so a stored plan still holds no secret.
+- **A plan is made for no unit in particular.** The place is the same on every unit, and the key that finds a
+  kept result covers it (`CacheKeyUtil`), so a result is reused on another unit. A plan that held a unit's own
+  folder would not be.
+- **Every compile for a run is given a resolver for the run's user** (`RepositoryVersionResolver.forUser`), where
+  Stage 2 gave none. A version the user may not read is answered as one that is not there, as the operator's
+  error: "Model file /model/owner@x.com/classifier/v1 not found." The unit is given nothing then.
+  `ResourceParameterRefused` is gone.
+- **A stored plan is format 7** (`PhysicalPlanCodec.FormatVersion`). `PhysicalOp.repositoryMounts` is gone, and a
+  change to a paused operator (`OperatorUpdate`) carries the versions its new code reads.
+
+### Attaching Whole Versions
+
+- **The attach route takes versions beside files:**
+  `{"files": ["datasets/7/3/raw/visits.csv"], "versions": ["models/4/2"]}`. A version is linked whole, every file
+  its manifest lists, under the checks a file has. Its row says it was asked for whole
+  (`computing_unit_attachment.whole`), and stays so whatever of it is asked for later.
+- **A create attaches both in one request,** before the unit is handed the plan (`ExecutionCreator`,
+  `PhysicalPlan.inputVersions`).
+- **A change to a paused operator attaches too** (`OperatorUpdates`): the versions its new code reads, with the
+  token of whoever asks for the change, before the unit is handed the change. A refusal is answered as a create
+  answers one: the file service's 403, 404, 409 or 503 with its reason, a 503 when it cannot be reached, a 504
+  after 45 seconds, and a 500 for anything else. The unit is handed no change then.
+- **The 45 seconds bound a whole version too.** On local disk that is no limit. On JuiceFS, by Stage 0's rates,
+  it is about 100,000 files, and fewer in one flat folder. Past that, attaching needs the instant kind
+  ([Later](#later)).
+
+### On The Unit
+
+- **The unit puts its folder in front of each place,** before a worker is handed the code
+  (`UdfRepositoryDirectories.mountedUnder`): on unit 42, `datasets/7/3` becomes
+  `/var/lib/texera/mounts/42/datasets/7/3`. The folder is the one a start names, which every node of the unit
+  mounts. The unit has no setting of its own for it (`mountRoot` is gone).
+- **What is no place of a version is refused,** so a plan cannot send code outside the unit's folder: `../..`,
+  `mounts/43/datasets/7/3`, `/etc`.
+- **A run that reads a version on a unit with no folder fails when it starts,** and a change is refused there,
+  each with the reason.
+- **A change replaces the versions an operator reads, and leaves it its files.** The worker is told the new
+  versions with the new code (`UpdateExecutorRequest.versions`).
+- **Nothing keeps such an operator on one node.** Every node has the folder.
+- **Known limit:** a text parameter of the same operator whose value is exactly a place the operator reads
+  (`datasets/7/3`) is rewritten with it.
+
+### `DatasetFileDocument` Reads What The Plan Names
+
+- **`DatasetFileDocument(path)` opens a file of a version the operator's parameters name,** from the unit's
+  folder. It asks no service and holds no token. `read_file()` returns the bytes as it did.
+- **Any other version is refused when the document is made,** whoever may read it: "Dataset version
+  /dataset/owner@x.com/other/v1 is not among the datasets and models this operator reads. An operator reads the
+  versions its parameters name: add a parameter to its code …, choose this version for it, and run the workflow
+  again."
+- **How it finds the folder.** The worker keeps the versions its operator reads and the unit's folder
+  (`ExecutorInputs`, in the worker's `core/storage`). It is told them before the code is loaded, and the versions
+  anew when the code is changed. A document looks its version up by name, and reads
+  `<the unit's folder>/<place>/<path in the version>`.
+- **Why not a link by name,** as the stage above has it. A name changes when a dataset is renamed, and a link
+  would not. On a unit that people share, each would see the names of what the others attached. And code could
+  open what another run attached though its own plan never named it: a kept result would then not say what it
+  was made from.
+- **A file may show a moment late** on a network filesystem. A document waits for it, for as long as a scan does
+  (`file-space.units.wait-seconds`, 5 seconds unless set), counted from when the worker was told its versions.
+- **A path names a model too** (`/model/…`, `ResourceType.MODEL`).
+- **Went:** `get_presigned_url`, the retries of its requests, and the two variables it read.
+
+### A Unit Holds No User Token
+
+- **`USER_JWT_TOKEN` and `FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT` left the unit.** The manager makes no
+  token for a pod, and no stack gives a unit an address of the file service. `DatasetFileDocument` was the last
+  reader of both.
+- **A node's environment is made from nothing of a user** (`ComputingUnitManagingResource.nodeEnvironment`): what
+  every unit is given, the memory of its JVM, and its telemetry.
+- **The manager no longer refuses to create a unit for want of a setting.** That endpoint was the one variable it
+  required, so the check and its 503 went with it.
+
+### What Answers Differently
+
+- A run whose operator names a dataset or a model in a parameter compiles and runs, on Docker too. Stage 2
+  refused it.
+- Such a run by someone who may not read the version fails when it compiles, with "… not found.".
+- A change to a paused operator may be answered 403, 404, 409, 503 or 504, where its unit could not be given what
+  the new code reads.
+- The attach route answers a request that names neither list with "The request names nothing to attach".
+- `DatasetFileDocument` refuses a version no parameter names. It asked the file service for any file its owner
+  may read.
+- A unit's pod has no `USER_JWT_TOKEN`.
+- Creating a unit is not answered 503 for a missing setting.
+
+### Checked
+
+On December 15, 2026, on one host.
+
+- **Every module's suite,** each in an sbt session of its own: 10,970 passed, in 21 modules. `"FileService/test"`:
+  678, in 27 suites. `"WorkflowCore/test"`: 1,247, and 1 pending. `"WorkflowCompiler/test"`: 274.
+  `"WorkflowCompilingService/test"`: 354, and 9 ignored. `"ComputingUnitManagingService/test"`: 432. The engine's
+  whole suite: 3,429, and one cancelled, as before. `"WorkflowOperator/test"`: 3,180 of 3,182, the two of
+  `OPVersionSpec` failing on this host as before.
+- `sbt scalafmtCheckAll "scalafixAll --check"` found nothing.
+- **Sixteen rules were removed in turn, and a test failed each time.** In the worker: the refusal of a version no
+  parameter names, the check of a place, the check of a path, the versions replaced at a change, and the worker
+  told at set-up and at a change. In the services: a token in a node's environment, the route dropping the
+  versions it is asked for, a whole version recorded as not whole, a version resolved with no check of who reads
+  it, the unit's refusal of what is no place, a create and a change that attach nothing, a change handed over
+  before its versions are attached, a change that keeps the old versions, and a start that leaves the code as the
+  plan has it.
+- **The worker's Python,** from `amber/`: `pytest src/test/python` with `TZ=UTC`, 1,679 passed and 58 skipped. 27
+  more could not start on this host: 18 want a plugin it lacks, 9 a PostgreSQL on port 5432. `ruff check` and
+  `ruff format --check` found nothing.
+- **The stacks' files:** `docker compose config` accepts the single-node file, alone and under the end-to-end
+  overlay. `bin/k8s/tests/test_helm_values.sh` and `test_lakekeeper_addresses.sh` pass.
+- **Images:** `bin/texera-2-0/build-images.sh t20/s3` built all seventeen from the stage's tree.
+- **Docker:** the stack's containers and every volume of its project were removed, and the stack made again.
+  Both demos were loaded. `corepack yarn playwright test`, with no model key: 43 passed, 12 skipped, none failed.
+  The two more that pass are the first two tests of `workflow/udf-folders.spec.ts`. Of the skipped, 8 ask a model,
+  2 need Kubernetes and 2 are the other app's.
+- **kind:** the cluster deleted and made again on the same images, and both demos loaded. The same tests with
+  `E2E_UNIT=kubernetes`: 45 passed, 10 skipped, none failed. The two more than on Docker are
+  `compute/unit-nodes.spec.ts` and the third test of `workflow/udf-folders.spec.ts`: on a unit of three nodes, the
+  three workers of one operator ran on the main node and on both worker nodes, and each read the model's file.
+- **What the new spec saw, on both stacks.** A UDF is given the folder of a dataset's version and of a model's,
+  under its unit's own folder, lists them and reads a nested file. Its five tries at writing there answer
+  `EROFS, EROFS, EROFS, EROFS, EACCES`: a new file in each folder, a change of mode and a removal are refused by
+  the mount, and an append by the file's own mode. `DatasetFileDocument` reads a file of the version, and refuses
+  another version by name. A second person, on a unit of their own, cannot run the workflow until the model is
+  shared with them. Once it is taken back, the folder is gone from their unit by the next sweep, and the workflow
+  fails again.
+- **In each of the three unit pods on kind:** one claim, `texera-file-space-units`, read-only, mounted twice by
+  sub-path: `environments` and `mounts/<cuid>`. The kernel has both read-only, and a write into either fails with
+  "Read-only file system". Under `/var/lib/texera/mounts` the unit sees its own folder alone. The pod is given 14
+  variables: its JVM's options, its id, the size of a request, telemetry, and the Iceberg catalog and object
+  store of its results. None is `USER_JWT_TOKEN`, none names the file service, LakeFS or the mounter, and no
+  variable of the running process has the shape of a signed token. The process runs as user and group 1001.
+- **On Docker,** the unit's container has `environments` and `mounts` read-only, runs as 1001, and of its 22
+  variables none names a token or the file service, in what it is given or in the running process.
+- **The sweep, in the file service's log on kind:** after the unshare, "Computing unit 111 no longer has
+  models/110/1: none who asked for them may still read them there."; and the folder of that unit, once it was
+  ended, was removed by the sweep that followed, within a minute.
+- **Through each gateway, by hand,** the checks of Stage 2 again, with one dataset made for them and deleted
+  after: a download and its headers, a range and one past the end, no compression, a cover, and a token that is
+  not one. All 21 pass on each.
+- **Not checked:**
+  - A whole version attached within the 45 seconds on a network filesystem: both stacks keep the space on local
+    disk.
+  - A UDF in Java or in R given a folder, end to end. The specs cover the parameter in each language; this host
+    has no R.
+  - A change to a paused operator that names a version, end to end: `OperatorUpdatesSpec` and the worker's tests
+    cover it, and no end-to-end test changes an operator while its execution is paused.
+  - A GPU node reading a folder: this machine has no GPU.
+  - The agent's demos and the other tests that ask a model, which spend credits. The agent's skills do not give
+    a UDF a folder yet.
+  - CI's workflows. `bin/local-dev` itself, whose launcher loses the one variable.
+  - The six commits of the stage were built and tested together at the last, not one by one.
+
 ## Stage 4: Many Machines
 
 - **One more profile now,** beside `local`: `juicefs`, which passed the check in Stage 0. `seaweedfs` follows when a
@@ -1135,11 +1312,14 @@ The handover asks to leave these alone while the engine branch has work in progr
 and 1 mostly add; Stage 2 is the large one and mostly deletes.
 
 - `common/config`: new `file-space.conf`; `storage.conf` loses `lakefs` and `input-links`; `environments.conf` says
-  builds are mounted, not fetched; `kubernetes.conf` loses the mounter and the cache size.
+  builds are mounted, not fetched; `kubernetes.conf` loses the mounter and the cache size; `EnvironmentalVariable`
+  loses the names of the two variables a unit is no longer given (Stage 3).
 - The storage code of `common/workflow-core`: the LakeFS classes, `InputLink.scala`, `LinkDocument`,
-  `RepositoryMountManager` deleted; `DocumentFactory`, `FileResolver`, `RepositoryKind`, `RepositoryMounts` changed.
+  `RepositoryMountManager` deleted; `DocumentFactory`, `FileResolver`, `RepositoryKind` changed; `RepositoryMounts`
+  changed, then deleted (Stage 3).
 - `access-control-service`: the mount route and its two helpers deleted.
-- `bin/single-node`, `bin/k8s`, `bin/local-dev`: the file space added; LakeFS and the mounter removed.
+- `bin/single-node`, `bin/k8s`, `bin/local-dev`: the file space added; LakeFS and the mounter removed; the address
+  of the file service that a unit was given removed (Stage 3).
 - Also `bin/mounter` and the file service's S3 proxy: deleted.
 - Not touched: `common/auth`. In `result-service`, one comment that names LakeFS.
 

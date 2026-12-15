@@ -192,8 +192,9 @@ Choices made while building, which nobody has confirmed yet:
    the rest where people put them.
 4. Models: The test stack's LiteLLM lists Claude Sonnet 5.5 and Claude Haiku 4.5, and the chat's first message
    chooses between them.
-5. The model's file: A model is read as a file, not as a mounted folder, since a unit mounts resources in Kubernetes
-   only.
+5. The model's file: The agent reads a model as a file, with a `FileScan`, as its skill says (`using-models.md`). A
+   parameter of a UDF's code can give the code the model's folder instead, on Docker too
+   ([The File Space](#the-file-space), item 12); the agent's skills do not use that yet.
 
 ## The Last Execution When A Workflow Is Opened Later
 
@@ -1218,10 +1219,12 @@ for a long call: one call that executes and waits a short while, and one that re
          pods that labels select at once (`deletecollection`).
       4. Placement: the cluster says each node's roles (`ClusterListener`, `GetNodeRoles`), and `NodePlacement`
          picks the node of each worker of an operator. An operator that prefers the coordinator, as a scan of a
-         file does, stays on the main node, and so does one that reads datasets or models the unit mounts: only the
-         main node's machine mounts them. An operator that runs on a GPU goes round the GPU nodes (`OnRole("gpu")`,
-         a new `LocationPreference`, stored as `ON_ROLE` with `locationRole`). Every other operator goes round all
-         the nodes, the Python UDFs among them. The stored plan's format is version 4, with new golden files.
+         file does, stays on the main node. One that reads datasets or models stayed there too while only the main
+         node's machine mounted them: the file space ended that ([its section](#the-file-space), items 11 and 12),
+         and every node has the unit's folder. An operator that runs on a GPU goes round the GPU nodes
+         (`OnRole("gpu")`, a new `LocationPreference`, stored as `ON_ROLE` with `locationRole`). Every other
+         operator goes round all the nodes, the Python UDFs among them. The stored plan's format was version 4
+         then, with new golden files.
       5. GPUs: a version marked gpu runs its GPU build on the GPU nodes of a unit that has any, and its CPU build on
          any node of a unit that has none, so Hugging Face still runs on a unit without a GPU. The Dashboard asks
          for the plan of a unit with GPU nodes (`PlanRequest.gpu`), and `CatalogEnvironmentResolver` binds the GPU
@@ -1288,9 +1291,9 @@ for a long call: one call that executes and waits a short while, and one that re
    not made again: a worker whose process ended starts again in its pod and joins anew, but a pod that is gone
    stays gone until the unit is made again. Runs with workers on a node that leaves fail, as fault tolerance is off.
    Worker nodes count toward no limit but their own (at most 4 for each unit): a unit is one of a user's 10 units
-   however many nodes it has. Every node has the unit's builds mounted from the file space. The datasets
-   and models a unit mounts are on its main node only, so an operator that reads them runs there, even one that
-   would run on a GPU node. GPU placement was checked by the specs alone: this machine has no GPU.
+   however many nodes it has. Every node has the unit's builds mounted from the file space, and with them the
+   unit's folder of the datasets and models it was given, so an operator that reads one runs on any node, a GPU
+   node too. GPU placement was checked by the specs alone: this machine has no GPU.
 
 ## The File Space
 
@@ -1356,13 +1359,31 @@ for a long call: one call that executes and waits a short while, and one that re
        and the licence entries are gone. Only the AWS files still name LakeFS (`bin/texera-2-0/aws`), until
        Stage 4. A Docker stack that was started before still has LakeFS's container: `corepack yarn stack:down`
        removes it too, and `docker volume rm texera-react_environment_builds` the volume Stage 1 stopped using.
-    3. Until Stage 3, an operator whose code names a dataset or a model in a parameter is refused when the
-       workflow compiles: a unit is given no whole folder of one yet.
-    4. Checked on images of the stage's tree (`t20/…:s2`), with both stacks made again from nothing: every
+    3. Checked on images of the stage's tree (`t20/…:s2`), with both stacks made again from nothing: every
        module's specs; the end-to-end tests that ask no model, of which 41 passed on Docker and 42 on kind, and
        none failed, the demos' 18 workflows among them; and by hand, a download and a cover through each gateway,
        the mounts in each unit's pod, and the three tools of "Executing A Workflow From An Agent Outside Texera"
        on kind. The design note lists each check, and what was not run, under "What Stage 2 Built".
+12. Stage 3 (folders for UDFs, on every node) was done on December 15, 2026.
+    1. A parameter of a UDF's code that names a version of a dataset or of a model gives the code the version's
+       directory: `/var/lib/texera/mounts/<unit>/datasets/<id>/<version>`, read-only, on every node of the unit,
+       and on Docker too. The plan names the version by its place in the file space (`datasets/7/3`). The
+       Dashboard has the file service attach it whole before the unit is handed the plan, or a change to a paused
+       operator, and the unit puts its own folder in front of the place.
+    2. Someone who may not read the version cannot run the workflow: it fails when it compiles, as if the version
+       were not there. A version that is unshared or deleted leaves the unit's folder within about a minute.
+    3. pytexera's `DatasetFileDocument` opens a file of a version the operator's parameters name, from that
+       folder, and refuses any other with a message to add a parameter. It asks no service.
+    4. A unit holds no token of its user and no address of the file service: `USER_JWT_TOKEN` and
+       `FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT` are gone from every stack. The unit manager no longer
+       refuses to create a unit for want of a setting: that endpoint was the one it required.
+    5. The stored plan's format is version 7: an operator's inputs list the versions its code reads.
+    6. Checked on images of the stage's tree (`t20/…:s3`), with both stacks made again from nothing: every
+       module's specs; sixteen rules removed in turn, a test failing each time; the end-to-end tests that ask no
+       model, of which 43 passed on Docker and 45 on kind, and none failed, the new
+       `workflow/udf-folders.spec.ts` among them, with its unit of three nodes on kind; and by hand, each unit's
+       pod and container, and a download through each gateway. The design note lists each check, and what was
+       not run, under "What Stage 3 Built".
 
 ## Kubernetes And AWS
 
@@ -1550,9 +1571,9 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
 3. A final review of the whole canvas change, for bugs, the design, the rules and the tests, has not run.
 4. Engine end to end: the harness (`sce-e2e-harness` on the fork) follows the engine up to `92383e2b6`. Bring it up to
    `736a3fbfc` (a create starts the execution, Envoy in Docker, a namespace and a token per execution) and run its
-   gate, for what the React tests do not reach: the debugger, retry, a lost unit, expiry. A unit still calls a
-   service in two places: a Python UDF's `DatasetFileDocument` asks the file service with its owner's token, and a
-   mount asks the access control service.
+   gate, for what the React tests do not reach: the debugger, retry, a lost unit, expiry. A unit no longer calls
+   the file service or the access control service: `DatasetFileDocument` reads the unit's folder, and nothing
+   mounts ([The File Space](#the-file-space), items 11 and 12).
 5. The agent, after the demo:
    1. Only the test stack sets `SHARED_EDITING_ENDPOINT`. Without it every agent saves through the Dashboard
       Service, as upstream's does, and a room's next save writes over what it saved. With it the Angular app's agents
@@ -1563,7 +1584,8 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    2. A file brought to the chat is a dataset at once, named after the file and the time, whether or not it is kept.
    3. A unit is used by its owner only (`COMPUTING_UNIT_SHARING_ENABLED` is off), so each person the agent answers
       needs a unit of their own.
-   4. A unit mounts a model in Kubernetes only: on single-node the agent reads the model's file instead.
+   4. The agent reads a model's file, with a `FileScan`. A UDF can be given a model's folder on every stack
+      since Stage 3 of the file space; the agent's skills do not use that yet.
    5. `agent-service/LICENSE-binary` does not list the packages that `@modelcontextprotocol/sdk` brings. Fourteen
       source files of `bio-mcp-service/` (its modules, API clients and utilities) have no license header, as on the
       prototype, and the service has no `LICENSE-binary`. Where those files came from must be settled before the
