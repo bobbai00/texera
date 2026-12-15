@@ -701,7 +701,7 @@ would have been written to be deleted. The stage goes in five steps, each with i
 |---|---|---|
 | 1 | The module: `VersionedFolders`, `Uploads`, `HardLinks` | done |
 | 2 | The file service keeps datasets and models in the file space | done |
-| 3 | Attaching, and every reader: the attach route and its sweep, the compile side, the Dashboard, the unit, the agent service, pytexera, both frontends | not started |
+| 3 | Attaching, and every reader: the attach route and its sweep, the compile side, the Dashboard, the unit, the agent service, pytexera, both frontends | in progress: the attach route, its sweep and the units' folders are done |
 | 4 | The columns LakeFS needed are dropped; LakeFS and the mounter are deleted from code, stacks and CI | not started |
 | 5 | Images, both stacks made again from nothing, the end-to-end runs | not started |
 
@@ -766,6 +766,40 @@ module's specs pass, because each uses its own fixtures. Deploy nothing from a c
 - **Went:** `LakeFSExceptionHandler` and `S3ProxyServlet`. `LakeFSFileNode` became `FileNode`. The service writes
   neither `repository_name` nor `physical_address`; step 4 drops the columns.
 
+### Attaching
+
+- **The route** is `POST /api/attachment/{unit}` in the file service. Its body names files by their place in the
+  space: `{"files": ["datasets/7/3/raw/visits.csv"]}`. It answers 204 once the unit has them. Whoever starts a run
+  calls it with the token of the run's user, before the unit is handed the plan. The gateway does not route it.
+- **Its checks** are the mount authority's. The user may run on the unit (`ComputingUnits.levelOf`, at least Write,
+  by the deployment's rule for sharing units). The user may read each version (at least Read), and each version
+  has a row. A version that is not there and one the user may not read are answered alike, with 403. A unit that
+  has ended, or has no folder, is a 409. A file its version does not have is a 404.
+- **A row says who asked** (`computing_unit_attachment`: unit, resource, version, user). The row is written first
+  and the links are made after it. An attach that is asked again leaves what the unit has and adds what it lacks.
+- **The sweep** runs each minute in the file service (`AttachmentSweepJob`). No setting turns it off: it is what
+  takes back access. For each unit that has a folder it reads the unit's rows. A row counts while its version is
+  there, its user may still read the version, and its user may still run on the unit. Rows that do not count are
+  deleted, and every version that no counting row names is detached: what was unshared, what was deleted, and what
+  an attach that was cut off left.
+- **An attach and a sweep of one unit are kept apart by a lock in the database,** taken for the unit. Attaches
+  share it while they write their rows. A sweep holds it alone, from before it reads the rows until it has
+  detached. So a sweep never takes what is being linked: the attach wrote its row before the sweep read, or writes
+  it after the sweep is done.
+- **An attach holds no database connection while it waits or links.** It asks for the lock without waiting, and
+  asks again every 100 ms for up to 30 s, then answers 503. So a sweep that has 100,000 links to remove from one
+  unit keeps that unit's attaches waiting, and nothing else of the service.
+- **The file service removes a unit's folder, not the unit manager.** The stage above has the manager remove it
+  after the pods. But the file service writes into the folder, and a folder is not removed while something writes
+  into it. So the manager makes the folder, with the unit and before its pods, and the sweep removes it once the
+  unit's row says it has ended: within a minute. A folder that no unit's row names is removed once it is an hour
+  old, because a unit that is being made has its folder before its row can be read.
+- **A unit is given one version while another is taken from it.** Detaching removes the folders it leaves empty,
+  and an attach may be making its version's folder under one of them at that moment: it makes it again
+  (`HardLinks`).
+- **Every pod of a unit mounts the unit's folder** read-only, through the `MountProvider`: `mounts/<unit>` of the
+  space at `<file-space.units.mounts>/<unit>`, which is `/var/lib/texera/mounts/42` for unit 42.
+
 ### What Answers Differently
 
 - A dataset or model that is created has no `repositoryName` (the field is still in the answer, empty, until
@@ -792,6 +826,18 @@ On December 14 and 15, 2026, on one host. Specs only: no stack runs this step ye
 - **Not checked:** the four commits of step 2 were built and tested together at the last, not one by one.
   Parts of one upload sent through two replicas of the file service at once, on a network filesystem. A download
   through the gateway, which step 5 runs.
+
+Step 3 so far, on December 15: the attach route, its sweep, and the units' folders.
+
+- `sbt "FileSpace/test"`: 249 passed. `"Config/test"`: 124. `"FileService/test"`: 660.
+  `"ComputingUnitManagingService/test"`: 435. The lint found nothing.
+- **Each rule of the attach and of the sweep was removed in turn, 23 of them, and a test failed each time:** who
+  may attach, what a row needs to count, the lock on each side, the wait that holds no connection, what is removed
+  and when.
+- A test that attaches and detaches four versions of one unit at once failed before `HardLinks` made a folder
+  again, and passes with it.
+- **Not checked:** nothing of step 3 ran on a stack. An attach beside a sweep on a network filesystem. Two
+  replicas of the file service sweeping at once, which the lock is for.
 
 ## Stage 3: Folders For UDFs, On Every Node
 
