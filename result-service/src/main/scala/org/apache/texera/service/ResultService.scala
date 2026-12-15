@@ -36,7 +36,7 @@ import java.nio.file.Path
 /**
   * Serves execution results, so they can be read without a computing unit (#5363). Results live
   * in Iceberg tables behind Lakekeeper, which manages table metadata but cannot return rows, so
-  * this service does the reading, the way file-service does in front of LakeFS.
+  * this service does the reading, the way file-service does in front of the file space.
   */
 class ResultService extends Application[ResultServiceConfiguration] with LazyLogging {
   override def initialize(bootstrap: Bootstrap[ResultServiceConfiguration]): Unit = {
