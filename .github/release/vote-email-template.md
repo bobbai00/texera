@@ -45,7 +45,6 @@ Container images are available at:
   ${IMAGE_REGISTRY}/texera-agent-service:${IMAGE_TAG}
   ${IMAGE_REGISTRY}/texera-notebook-migration-service:${IMAGE_TAG}
   ${IMAGE_REGISTRY}/texera-jupyter:${IMAGE_TAG}
-  ${IMAGE_REGISTRY}/texera-mounter:${IMAGE_TAG}
   ${IMAGE_REGISTRY}/texera-result-service:${IMAGE_TAG}
 
 These images are built from the source tarball included in this release.
