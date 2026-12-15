@@ -105,9 +105,6 @@ object EnvironmentalVariable {
   // How often a computing unit commits the record of an execution it runs
   val ENV_ICEBERG_TABLE_COMMIT_INTERVAL_MS = "STORAGE_ICEBERG_TABLE_COMMIT_INTERVAL_MS"
 
-  // LakeFS
-  val ENV_LAKEFS_ENDPOINT = "STORAGE_LAKEFS_ENDPOINT"
-
   // S3
   val ENV_S3_ENDPOINT = "STORAGE_S3_ENDPOINT"
   val ENV_S3_REGION = "STORAGE_S3_REGION"
