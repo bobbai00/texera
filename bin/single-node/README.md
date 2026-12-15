@@ -174,14 +174,12 @@ To change these ports, open the `.env` file and update the corresponding variabl
 - For the JupyterLab port (9100): change `JUPYTER_PORT=9100` to your desired port, e.g., `JUPYTER_PORT=9101`.
 
 ### Change how runs read files and install Python environments
-When Texera creates an execution, the compiling service makes its plan and finds where each dataset file the run reads is kept, the Dashboard service signs a link to each, and the computing unit reads the file through the link. The builds of Python environments are folders of the file space, the `file_space` volume: the unit manager unpacks each build into it once, and the computing unit has its folder of environments mounted read-only, so a run fetches nothing. Each of the following has a default, so add a line to the `.env` file only to override one:
+The versions of datasets and of models, and the builds of Python environments, are folders of the file space, the `file_space` volume. When Texera creates an execution, the compiling service makes its plan and says where in the file space each dataset file the run reads is, the Dashboard service has the file service give the computing unit those files, and the unit reads them in its own folder of the file space, which it has mounted read-only. The unit manager unpacks each build of an environment into the file space once, and the computing unit has the folder of environments mounted read-only too, so a run fetches nothing. Each of the following has a default, so add a line to the `.env` file only to override one:
 
 | Variable | What it sets | Default |
 | --- | --- | --- |
-| `STORAGE_INPUT_LINKS_S3_ENDPOINT` | The object-store address the links are signed for. Set it when computing units reach the store at another address than the services do. | `STORAGE_S3_ENDPOINT` |
-| `STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS` | The object-store addresses a computing unit reads links from, separated by commas. It must include the address the links are signed for. | `STORAGE_S3_ENDPOINT` |
-| `STORAGE_INPUT_LINKS_TTL_SECONDS` | How long a link works, in seconds, from 60 to 604800. A run that opens a file after its link expired fails and has to be run again. | `604800` (7 days) |
-| `CONSTANTS_MAX_LISTED_FILES` | The most files of dataset versions that one operator of a run may list. A workflow that lists more does not compile. A run that lists more than about 18,000 is refused however high this is set: its plan would be larger than the 16 MiB a plan may be. | `10000` |
+| `TEXERA_FILE_SPACE_UNITS_WAIT_SECONDS` | How long an operator waits for a file its computing unit was given to show in the unit's folder, in seconds. On one machine a file is there at once. | `5` |
+| `CONSTANTS_MAX_LISTED_FILES` | The most files of dataset versions that one operator of a run may list. A workflow that lists more does not compile. A run is also refused, however high this is set, when its plan would be larger than the 16 MiB a plan may be: each file it lists takes about three times the length of its path in the plan. | `10000` |
 | `TEXERA_ENVIRONMENT_BUILDS_BUCKET` | The bucket the archives of the builds of environments are kept in. The environment builder uploads them, and the unit manager unpacks them into the file space; a computing unit does not reach it. | `texera-environments` |
 | `TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES` | How long a run waits for a build of its environments that is still being made, in minutes. | `60` |
 

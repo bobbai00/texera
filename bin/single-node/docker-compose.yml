@@ -94,11 +94,12 @@ services:
         echo "RustFS user '$$STORAGE_S3_UNIT_AUTH_USERNAME' reaches bucket '$$BINARIES'."
 
   # Makes the folders of the file space on its volume, for the account the services that write
-  # it run as (1001). The file space is one folder tree where the builds of environments are
-  # folders (design/file-space.md): the unit manager has all of it, and the computing unit its
-  # folder of environments, read-only. A new volume is root's, and the folder a unit mounts must
-  # be there before the unit starts, so this runs first, as root. It changes nothing a folder
-  # holds, so it may run again on a kept volume.
+  # it run as (1001). The file space is one folder tree where the versions of datasets and of
+  # models, and the builds of environments, are folders (design/file-space.md): the file service
+  # and the unit manager have all of it, the compiling service all of it read-only, and the
+  # computing unit its folders of environments and of what it was given, read-only. A new volume
+  # is root's, and the folders a unit mounts must be there before the unit starts, so this runs
+  # first, as root. It changes nothing a folder holds, so it may run again on a kept volume.
   file-space-init:
     image: alpine:3.24.2
     container_name: texera-file-space-init
@@ -279,8 +280,15 @@ services:
         condition: service_started
       lakefs:
         condition: service_healthy
+      file-space-init:
+        condition: service_completed_successfully
     env_file:
       - .env
+    volumes:
+      # All of the file space, as one mount, where file-space.conf has it (file-space.root): the
+      # versions of datasets and of models are folders of it, and a computing unit is given a
+      # run's files by links in its own folder.
+      - file_space:/var/lib/texera/file-space
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:9092/api/healthcheck"]
       interval: 5s
@@ -389,8 +397,14 @@ services:
       # The plan of a run says where LakeFS keeps each dataset file the workflow reads.
       lakefs:
         condition: service_healthy
+      file-space-init:
+        condition: service_completed_successfully
     env_file:
       - .env
+    volumes:
+      # All of the file space, read-only: the plan of a run says where in it each dataset file
+      # the workflow reads is, and a file's first rows are read there for its schema.
+      - file_space:/var/lib/texera/file-space:ro
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:9090/api/healthcheck"]
       interval: 5s
@@ -434,7 +448,7 @@ services:
       - FILE_SERVICE_GET_DATASET_PRESIGNED_URL_ENDPOINT
       # Overrides, each with a default in the unit's own configuration.
       - MAX_WORKFLOW_WEBSOCKET_REQUEST_PAYLOAD_SIZE_KB
-      - STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS
+      - TEXERA_FILE_SPACE_UNITS_WAIT_SECONDS
       - TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES
       - STORAGE_ICEBERG_CATALOG_REST_CONNECTION_TIMEOUT_MS
       - STORAGE_ICEBERG_CATALOG_REST_SOCKET_TIMEOUT_MS
@@ -461,6 +475,16 @@ services:
         read_only: true
         volume:
           subpath: environments
+          nocopy: true
+      # The folders of computing units, where a unit is given the files of datasets and of models
+      # its runs read (file-space.units.mounts): unit 42 reads its own under mounts/42. This one
+      # machine is every unit of the stack, so it has them all, read-only.
+      - type: volume
+        source: file_space
+        target: /var/lib/texera/mounts
+        read_only: true
+        volume:
+          subpath: mounts
           nocopy: true
 
   # DashboardService provides endpoints for community resource (e.g. workflows, users) management
