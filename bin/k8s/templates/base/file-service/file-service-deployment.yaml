@@ -52,7 +52,7 @@ spec:
           ports:
             - containerPort: {{ .Values.fileService.service.port }}
           env:
-            # LakeFS & S3 Access
+            # S3 Access
             - name: STORAGE_S3_ENDPOINT
               value: {{ include "texera.s3.endpoint" . }}
             {{- if .Values.storage.s3.endpoint }}
@@ -69,18 +69,6 @@ spec:
                 secretKeyRef:
                   name: {{ include "texera.s3.secretName" . }}
                   key: {{ include "texera.s3.secretAccessKeyKey" . }}
-            - name: STORAGE_LAKEFS_ENDPOINT
-              value: http://{{ .Release.Name }}-lakefs:8000/api/v1
-            - name: STORAGE_LAKEFS_AUTH_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Release.Name }}-lakefs-secret
-                  key: access_key
-            - name: STORAGE_LAKEFS_AUTH_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Release.Name }}-lakefs-secret
-                  key: secret_key
             # TexeraDB Access
             - name: STORAGE_JDBC_URL
               value: jdbc:postgresql://{{ .Release.Name }}-postgresql:5432/texera_db?currentSchema=texera_db,public

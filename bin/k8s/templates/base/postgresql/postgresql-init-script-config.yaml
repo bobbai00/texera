@@ -29,12 +29,6 @@ data:
     export PGPASSWORD=$POSTGRES_PASSWORD
 
     # Execute SQL files in order
-    echo "Initializing LakeFS database..."
-    cat <<'EOF' > /tmp/texera_lakefs.sql
-{{ .Files.Get "files/texera_lakefs.sql" | indent 6 }}
-    EOF
-    psql -U postgres -f /tmp/texera_lakefs.sql
-
     echo "Initializing Iceberg catalog database..."
     cat <<'EOF' > /tmp/iceberg_postgres_catalog.sql
 {{ .Files.Get "files/iceberg_postgres_catalog.sql" | indent 6 }}

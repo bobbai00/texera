@@ -51,10 +51,6 @@ dependencies:
     repository: https://charts.rustfs.com
     condition: rustfs.enabled
 
-  - name: lakefs
-    version: 1.8.1
-    repository: https://charts.lakefs.io
-
   - name: gateway-helm
     version: 1.6.3
     repository: oci://docker.io/envoyproxy

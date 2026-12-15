@@ -37,7 +37,7 @@ persistence:
   rustfsHostLocalPath: ""
   postgresqlHostLocalPath: ""
 
-# Part 1: the configuration of Postgres, RustFS and LakeFS
+# Part 1: the configuration of Postgres and RustFS
 postgresql:
   image:
     repository: groonga/pgroonga
@@ -112,30 +112,6 @@ rustfs:
     enabled: true
     size: 20Gi
     storageClass: local-path
-
-lakefs:
-  secrets:
-    authEncryptSecretKey: random_string_for_lakefs
-    databaseConnectionString: postgres://postgres:root_password@texera-postgresql:5432/texera_lakefs?sslmode=disable
-  auth:
-    username: texera-admin
-    accessKey: AKIAIOSFOLKFSSAMPLES
-    secretKey: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
-  service:
-    port: 8000
-  lakefsConfig: |
-    database:
-      type: postgres
-    blockstore:
-      type: s3
-      s3:
-        endpoint: http://texera-rustfs-svc:9000
-        pre_signed_expiry: 15m
-        pre_signed_endpoint: http://localhost:31000
-        force_path_style: true
-        credentials:
-          access_key_id: texera_rustfs
-          secret_access_key: password
 
 # Part2: configurations of Texera-related micro services
 texeraImages:

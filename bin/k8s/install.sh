@@ -19,7 +19,7 @@
 # One-command install/upgrade of the Texera Helm chart.
 #
 # `helm install` on its own fails on a fresh checkout because the subchart
-# dependencies (postgresql, minio, lakefs, envoy-gateway, lakekeeper,
+# dependencies (postgresql, rustfs, envoy-gateway, lakekeeper,
 # metrics-server) are declared in Chart.yaml but not vendored into charts/.
 # This wrapper fetches them first (idempotent), then upgrades-or-installs.
 #

@@ -31,7 +31,7 @@ rustfs:
   persistence:
     enabled: false
 
-# External S3 object store shared by the app tier, LakeFS, and Lakekeeper.
+# External S3 object store shared by the app tier and Lakekeeper.
 storage:
   s3:
     # Regional S3 endpoint. For AWS S3 use https://s3.<region>.amazonaws.com.
@@ -49,36 +49,6 @@ storage:
     # key here. Empty, units get the key above.
     unitAccessKeyId: ""
     unitSecretAccessKey: ""
-
-# Point LakeFS at external S3: a region-only blockstore (the AWS SDK resolves
-# the endpoint from the region) with credentials injected via the same Secret
-# the chart/app uses.
-#
-# NOTE: the secretKeyRef "name" below is "texera-s3-credentials", which assumes
-# the Helm release is named "texera" (the chart generates the credentials Secret
-# as "<release>-s3-credentials"). If you install with a different release name,
-# or set storage.s3.existingSecret above, update both "name:" fields below to
-# match that Secret.
-lakefs:
-  lakefsConfig: |
-    database:
-      type: postgres
-    blockstore:
-      type: s3
-      s3:
-        region: us-west-2
-        pre_signed_expiry: 15m
-  extraEnvVars:
-    - name: AWS_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: texera-s3-credentials
-          key: access-key-id
-    - name: AWS_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: texera-s3-credentials
-          key: secret-access-key
 
 # Lakekeeper Iceberg warehouses on external S3: skip bucket creation (the bucket
 # pre-exists and the IAM principal may lack CreateBucket). The Dashboard service

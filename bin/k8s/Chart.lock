@@ -5,9 +5,6 @@ dependencies:
 - name: minio
   repository: https://charts.bitnami.com/bitnami
   version: 15.0.7
-- name: lakefs
-  repository: https://charts.lakefs.io
-  version: 1.8.1
 - name: gateway-helm
   repository: oci://docker.io/envoyproxy
   version: 1.6.3
