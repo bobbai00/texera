@@ -17,12 +17,11 @@
  * under the License.
  */
 
-package org.apache.texera.service.util
+package org.apache.texera.resource
 
 import org.apache.texera.dao.DatabaseFlatSpec
 import org.apache.texera.dao.jooq.generated.Tables.SITE_SETTINGS
 import org.apache.texera.filespace.{FileSpace, FileSpaceException, Folders}
-import org.apache.texera.resource.FileSpaceId
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
@@ -95,5 +94,33 @@ class ServiceFileSpaceSpec extends DatabaseFlatSpec() {
 
     intercept[FileSpaceException](open()).getMessage should include("is not there")
     FileSpaceId.of(getDSLContext) shouldBe None
+  }
+
+  "A service that keeps its files in the space" should "open it whatever provides it" in {
+    val space = ServiceFileSpace.open(root, getDSLContext)
+
+    space.root shouldBe root
+    FileSpaceId.of(getDSLContext) shouldBe Some(markOf(root))
+  }
+
+  it should "open the space another service opened, and tie it to the same database" in {
+    val first = open().get
+
+    val second = ServiceFileSpace.open(root, getDSLContext)
+
+    second.database shouldBe first.database
+    markOf(root) shouldBe FileSpaceId.of(getDSLContext).get
+  }
+
+  it should "refuse the file space of another database, as a service that may have none does" in {
+    ServiceFileSpace.open(root, getDSLContext)
+    getDSLContext
+      .deleteFrom(SITE_SETTINGS)
+      .where(SITE_SETTINGS.KEY.eq(FileSpaceId.SettingKey))
+      .execute()
+    Files.createDirectories(root.resolve(FileSpace.Datasets).resolve("1"))
+
+    intercept[FileSpaceException](ServiceFileSpace.open(root, getDSLContext)).getMessage should
+      include("is another database's")
   }
 }

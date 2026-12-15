@@ -17,10 +17,9 @@
  * under the License.
  */
 
-package org.apache.texera.service.util
+package org.apache.texera.resource
 
 import org.apache.texera.filespace.FileSpace
-import org.apache.texera.resource.FileSpaceId
 import org.jooq.DSLContext
 
 import java.nio.file.Path
@@ -40,12 +39,21 @@ object ServiceFileSpace {
     * @throws org.apache.texera.filespace.FileSpaceException if the folder is refused, with why
     */
   def open(provider: Option[String], root: Path, ctx: DSLContext): Option[FileSpace] =
-    provider.map { _ =>
-      val space = FileSpace.open(root)
-      space.tie(new FileSpace.Database {
-        override def space: Option[String] = FileSpaceId.of(ctx)
-        override def claim(id: String): String = FileSpaceId.claim(ctx, id)
-      })
-      space
-    }
+    provider.map(_ => open(root, ctx))
+
+  /**
+    * Opens the file space at `root` and ties it to this service's database, or checks that it
+    * is: for a service that keeps its files there, whatever provides the space.
+    *
+    * @param root where this service has the space mounted (file-space.root)
+    * @throws org.apache.texera.filespace.FileSpaceException if the folder is refused, with why
+    */
+  def open(root: Path, ctx: DSLContext): FileSpace = {
+    val opened = FileSpace.open(root)
+    opened.tie(new FileSpace.Database {
+      override def space: Option[String] = FileSpaceId.of(ctx)
+      override def claim(id: String): String = FileSpaceId.claim(ctx, id)
+    })
+    opened
+  }
 }

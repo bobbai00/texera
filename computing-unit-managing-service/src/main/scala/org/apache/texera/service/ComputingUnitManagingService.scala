@@ -26,6 +26,7 @@ import io.dropwizard.core.setup.{Bootstrap, Environment}
 import org.apache.texera.common.config.{FileSpaceConfig, KubernetesConfig, StorageConfig}
 import org.apache.texera.auth.{AuthFeatures, RequestLoggingFilter, RoleAnnotationEnforcer}
 import org.apache.texera.dao.SqlServer
+import org.apache.texera.resource.ServiceFileSpace
 import org.apache.texera.service.resource.{
   AdminComputingUnitResource,
   ComputingUnitAccessResource,
@@ -34,7 +35,7 @@ import org.apache.texera.service.resource.{
   HealthCheckResource
 }
 import org.apache.texera.service.environment.EnvironmentBuildJob
-import org.apache.texera.service.util.{IdleComputingUnitCleanupJob, ServiceFileSpace}
+import org.apache.texera.service.util.IdleComputingUnitCleanupJob
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 

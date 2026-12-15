@@ -32,6 +32,16 @@ import org.jooq.{DSLContext, Record, TableField}
 object Versions {
 
   /**
+    * Locks the row of resource `rid` until the transaction ends, waiting for whoever holds it.
+    *
+    * [[next]] takes this lock. So does whatever changes the files waiting to become the
+    * resource's next version, when a version is built from them: of two such changes of one
+    * resource, and of a change and the making of a version, one then runs after the other.
+    */
+  def lock(ctx: DSLContext, rid: Integer): Unit =
+    ctx.select(RESOURCE.RID).from(RESOURCE).where(RESOURCE.RID.eq(rid)).forNoKeyUpdate().fetch()
+
+  /**
     * The number the next version of resource `rid` takes: one more than the highest it has.
     *
     * It locks the resource's row until the transaction ends, so two versions made at once take
@@ -48,7 +58,7 @@ object Versions {
       resource: TableField[V, Integer],
       number: TableField[V, Integer]
   ): Integer = {
-    ctx.select(RESOURCE.RID).from(RESOURCE).where(RESOURCE.RID.eq(rid)).forNoKeyUpdate().fetch()
+    lock(ctx, rid)
     ctx
       .select(DSL.coalesce(DSL.max(number), Integer.valueOf(0)).plus(1))
       .from(number.getTable)

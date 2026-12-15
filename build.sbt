@@ -134,7 +134,7 @@ lazy val Observability =
   (project in file("common/observability")).settings(commonModuleSettings).dependsOn(Config)
 lazy val Resource = (project in file("common/resource"))
   .settings(commonModuleSettings)
-  .dependsOn(DAO, Auth, Util)
+  .dependsOn(DAO, Auth, Util, FileSpace)
   .dependsOn(DAO % "test->test") // reuse MockTexeraDB embedded Postgres in tests
 lazy val Auth = (project in file("common/auth"))
   .settings(commonModuleSettings)
