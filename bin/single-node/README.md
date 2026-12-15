@@ -47,8 +47,9 @@ You should see output messages like the following (your versions may be differen
 $ docker --version
 Docker version 27.5.1, build 9f9e405
 $ docker compose version
-Docker Compose version v2.23.0-desktop.1
+Docker Compose version v2.40.3
 ```
+Texera needs Docker Engine 26.0 and Docker Compose 2.26, or newer: it mounts one folder of a volume into the computing unit.
 
 
 By default, Texera services require ports **8080**, **9000**, and **9100** to be free. If any of these ports is already in use, the services will fail to start.
@@ -173,7 +174,7 @@ To change these ports, open the `.env` file and update the corresponding variabl
 - For the JupyterLab port (9100): change `JUPYTER_PORT=9100` to your desired port, e.g., `JUPYTER_PORT=9101`.
 
 ### Change how runs read files and install Python environments
-When Texera creates an execution, the compiling service makes its plan and finds where each dataset file the run reads is kept, the Dashboard service signs a link to each, and the computing unit reads the file through the link. A computing unit fetches the builds of a run's Python environments from the object store the first time a run needs them, and keeps them in a volume of its own. Each of the following has a default, so add a line to the `.env` file only to override one:
+When Texera creates an execution, the compiling service makes its plan and finds where each dataset file the run reads is kept, the Dashboard service signs a link to each, and the computing unit reads the file through the link. The builds of Python environments are folders of the file space, the `file_space` volume: the unit manager unpacks each build into it once, and the computing unit has its folder of environments mounted read-only, so a run fetches nothing. Each of the following has a default, so add a line to the `.env` file only to override one:
 
 | Variable | What it sets | Default |
 | --- | --- | --- |
@@ -181,7 +182,7 @@ When Texera creates an execution, the compiling service makes its plan and finds
 | `STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS` | The object-store addresses a computing unit reads links from, separated by commas. It must include the address the links are signed for. | `STORAGE_S3_ENDPOINT` |
 | `STORAGE_INPUT_LINKS_TTL_SECONDS` | How long a link works, in seconds, from 60 to 604800. A run that opens a file after its link expired fails and has to be run again. | `604800` (7 days) |
 | `CONSTANTS_MAX_LISTED_FILES` | The most files of dataset versions that one operator of a run may list. A workflow that lists more does not compile. A run that lists more than about 18,000 is refused however high this is set: its plan would be larger than the 16 MiB a plan may be. | `10000` |
-| `TEXERA_ENVIRONMENT_BUILDS_BUCKET` | The bucket the builds of environments are kept in. The unit manager writes them; computing units read them. | `texera-environments` |
+| `TEXERA_ENVIRONMENT_BUILDS_BUCKET` | The bucket the archives of the builds of environments are kept in. The environment builder uploads them, and the unit manager unpacks them into the file space; a computing unit does not reach it. | `texera-environments` |
 | `TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES` | How long a run waits for a build of its environments that is still being made, in minutes. | `60` |
 
 ### Give a computing unit another setting

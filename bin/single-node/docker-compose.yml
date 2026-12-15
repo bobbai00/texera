@@ -74,25 +74,48 @@ services:
           --region "$$STORAGE_S3_REGION" --bucket-lookup path
         rc bucket create --ignore-existing "local/$$STORAGE_ICEBERG_CATALOG_REST_S3_BUCKET"
         echo "RustFS bucket '$$STORAGE_ICEBERG_CATALOG_REST_S3_BUCKET' is ready."
-        # The builds of Python environments, which the environment builder uploads through links
-        # the unit manager signs, and which units only read.
+        # The archives of the builds of Python environments, which the environment builder
+        # uploads through links the unit manager signs, and which the manager unpacks into the
+        # file space.
         ENVIRONMENTS="$${TEXERA_ENVIRONMENT_BUILDS_BUCKET:-texera-environments}"
         rc bucket create --ignore-existing "local/$$ENVIRONMENTS"
         echo "RustFS bucket '$$ENVIRONMENTS' is ready."
-        # A computing unit's own user, which reaches the large-binaries bucket and reads the
-        # builds of environments, and nothing else: a unit reads and writes the lake's tables
-        # only through the catalog. RustFS gives a user one policy, so both are in it. Each
-        # command leaves what is there as it is or replaces it, so this job may run again on a
-        # kept volume.
+        # A computing unit's own user, which reaches the large-binaries bucket and nothing else:
+        # a unit reads and writes the lake's tables only through the catalog, and has the builds
+        # of environments as a folder of the file space (file-space-init). Each command leaves
+        # what is there as it is or replaces it, so this job may run again on a kept volume.
         BINARIES="$${STORAGE_S3_LARGE_BINARIES_BUCKET:-texera-large-binaries}"
         rc bucket create --ignore-existing "local/$$BINARIES"
-        # A unit lists the builds too, so that one not made yet is answered as not there.
-        printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]},{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::%s/*"]},{"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::%s"]}]}' \
-          "$$BINARIES" "$$BINARIES" "$$ENVIRONMENTS" "$$ENVIRONMENTS" > /tmp/unit-policy.json
+        printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]}]}' \
+          "$$BINARIES" "$$BINARIES" > /tmp/unit-policy.json
         rc admin policy create local texera-unit /tmp/unit-policy.json
         rc admin user add local "$$STORAGE_S3_UNIT_AUTH_USERNAME" "$$STORAGE_S3_UNIT_AUTH_PASSWORD"
         rc admin policy attach local texera-unit --user "$$STORAGE_S3_UNIT_AUTH_USERNAME"
-        echo "RustFS user '$$STORAGE_S3_UNIT_AUTH_USERNAME' reaches bucket '$$BINARIES' and reads '$$ENVIRONMENTS'."
+        echo "RustFS user '$$STORAGE_S3_UNIT_AUTH_USERNAME' reaches bucket '$$BINARIES'."
+
+  # Makes the folders of the file space on its volume, for the account the services that write
+  # it run as (1001). The file space is one folder tree where the builds of environments are
+  # folders (design/file-space.md): the unit manager has all of it, and the computing unit its
+  # folder of environments, read-only. A new volume is root's, and the folder a unit mounts must
+  # be there before the unit starts, so this runs first, as root. It changes nothing a folder
+  # holds, so it may run again on a kept volume.
+  file-space-init:
+    image: alpine:3.24.2
+    container_name: texera-file-space-init
+    restart: "no"
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - file_space:/file-space
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        cd /file-space
+        mkdir -p datasets models environments staging mounts
+        chown 1001:1001 . datasets models environments staging mounts
+        chmod 755 . datasets models environments staging mounts
+        echo "The file space's folders are ready."
 
   # PostgreSQL with PGroonga extension for full-text search.
   # Used by lakeFS and Texera's metadata storage.
@@ -309,11 +332,18 @@ services:
         condition: service_healthy
       environment-builder:
         condition: service_healthy
+      file-space-init:
+        condition: service_completed_successfully
     env_file:
       - .env
     environment:
       # It makes the builds of environments the catalog asks for in the builder below.
       - TEXERA_ENVIRONMENT_BUILDER_URL=http://environment-builder:8090
+      # And unpacks each into the file space, which is the volume below: one machine.
+      - TEXERA_FILE_SPACE_PROVIDER=local
+    volumes:
+      # All of the file space, as one mount, where file-space.conf has it (file-space.root).
+      - file_space:/var/lib/texera/file-space
     networks:
       - default
       - builder
@@ -327,9 +357,10 @@ services:
   # Makes the builds of Python environments, as the unit manager asks it to: each build installs
   # an environment's packages into a Python of its own, packs it and uploads it to the object
   # store (environment-builder/build.py). Installing a package can run the package's code, so
-  # the builder holds no credential: it reads the builds under a build and uploads it through
-  # links the manager signs. Its network reaches the manager, the object store and the package
-  # index, and nothing else of the stack. Each build has a folder and a uv cache of its own,
+  # the builder holds no credential and mounts nothing of the file space: it reads the builds
+  # under a build and uploads it through links the manager signs. Its network reaches the
+  # manager, the object store and the package index, and nothing else of the stack. Each build
+  # has a folder and a uv cache of its own,
   # though builds that run at once run as the same user; Kubernetes runs each in a pod of its own.
   environment-builder:
     image: ${IMAGE_REGISTRY:-ghcr.io/apache}/texera-environment-builder:${IMAGE_TAG:-latest}
@@ -376,6 +407,8 @@ services:
     depends_on:
       lakekeeper:
         condition: service_healthy
+      file-space-init:
+        condition: service_completed_successfully
     # No env_file here on purpose. A computing unit runs users' code, so it is given only what a
     # unit needs, not the whole .env (which holds the database, LakeFS and LiteLLM credentials,
     # and the key the services sign tokens with when AUTH_JWT_SECRET is set): the list the unit
@@ -393,7 +426,7 @@ services:
       - STORAGE_ICEBERG_CATALOG_REST_URI
       - STORAGE_ICEBERG_CATALOG_REST_WAREHOUSE_NAME
       # The object store, with the unit's own user, which reaches the large-binaries bucket and
-      # reads the builds of environments (rustfs-init makes both).
+      # nothing else (rustfs-init makes both).
       - STORAGE_S3_ENDPOINT
       - STORAGE_S3_REGION
       - STORAGE_S3_AUTH_USERNAME=${STORAGE_S3_UNIT_AUTH_USERNAME}
@@ -402,7 +435,6 @@ services:
       # Overrides, each with a default in the unit's own configuration.
       - MAX_WORKFLOW_WEBSOCKET_REQUEST_PAYLOAD_SIZE_KB
       - STORAGE_INPUT_LINKS_ALLOWED_ENDPOINTS
-      - TEXERA_ENVIRONMENT_BUILDS_BUCKET
       - TEXERA_ENVIRONMENTS_UNIT_WAIT_MINUTES
       - STORAGE_ICEBERG_CATALOG_REST_CONNECTION_TIMEOUT_MS
       - STORAGE_ICEBERG_CATALOG_REST_SOCKET_TIMEOUT_MS
@@ -419,9 +451,17 @@ services:
       - unit
     volumes:
       - workflow_result_data:/amber/user-resources
-      # The builds of the environments its runs used, which its image's Python is: kept across
-      # restarts, so a build is fetched once.
-      - environment_builds:/var/lib/texera/environments
+      # The builds of environments, which are its Python: the file space's folder of them,
+      # read-only, at the path they were built at. A build is there once the unit manager has
+      # unpacked it; the unit fetches nothing, and the code a run runs cannot change a build.
+      # A folder of a volume needs Docker Engine 26 and Compose 2.26, or newer.
+      - type: volume
+        source: file_space
+        target: /var/lib/texera/environments
+        read_only: true
+        volume:
+          subpath: environments
+          nocopy: true
 
   # DashboardService provides endpoints for community resource (e.g. workflows, users) management
   dashboard-service:
@@ -953,7 +993,9 @@ volumes:
   rustfs_data:
   postgres_data:
   workflow_result_data:
-  environment_builds:
+  # The file space (file-space-init). It goes with the database: the two are removed together,
+  # as `down -v` does, since the database's rows say which folders it holds.
+  file_space:
   # Observability storage. Each backend gets its own named volume so
   # an operator can drop one signal's history (e.g. logs) without
   # touching the others.

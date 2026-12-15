@@ -52,6 +52,7 @@ services:
     # The browser downloads files through presigned URLs that point here.
     ports: !override ["127.0.0.1:${REACT_S3_PORT:-19000}:9000"]
   rustfs-init: { container_name: texera-react-rustfs-init }
+  file-space-init: { container_name: texera-react-file-space-init }
   lakefs:
     container_name: texera-react-lakefs
     networks: { default: { aliases: [texera-lakefs] } }
