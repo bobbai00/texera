@@ -55,8 +55,15 @@ object Check {
   case object Mode extends Check("a mode is kept, and a read-only file refuses its owner's write")
   case object Program extends Check("a program runs from the folder")
 
-  // A manifest is written whole or not at all, and an upload arrives in parts, in any order.
-  case object Rename extends Check("a file renamed over another is found whole, old or new")
+  // A manifest is written under another name and renamed into place, so that a reader finds it
+  // whole or not at all. Nothing in the file space renames a file over one that is being read.
+  case object RenameIntoPlace
+      extends Check("a file renamed to a new name is found whole or not at all")
+  case object RenameOver
+      extends Check("a file renamed over another is found whole, old or new")
+      with Reported
+
+  // An upload arrives in parts, in any order.
   case object Offset extends Check("a file is written at any offset, by two writers at once")
   case object LargeOffset extends Check("a file is written past 4 GiB")
   case object Sync extends Check("fsync of a file is accepted")
@@ -94,7 +101,8 @@ object Check {
     SymbolicLink,
     Mode,
     Program,
-    Rename,
+    RenameIntoPlace,
+    RenameOver,
     Offset,
     LargeOffset,
     Sync,

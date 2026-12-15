@@ -300,24 +300,14 @@ class ConformanceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
         throw new AtomicMoveNotSupportedException(from.toString, to.toString, "not here")
     }
 
-    failureOf(Check.Rename, cannot) should startWith("AtomicMoveNotSupportedException")
+    val report = Conformance.check(folder, posix = cannot)
+
+    report.conforms shouldBe false
+    whyFailed(report, Check.RenameIntoPlace) should startWith("AtomicMoveNotSupportedException")
+    whyFailed(report, Check.RenameOver) should startWith("AtomicMoveNotSupportedException")
   }
 
-  it should "fail a filesystem where a reader finds no file during a rename" in {
-    val inTwoSteps = new Posix {
-      override def rename(from: Path, to: Path): Unit = {
-        Files.deleteIfExists(to)
-        Thread.sleep(20)
-        Files.move(from, to)
-      }
-    }
-
-    failureOf(Check.Rename, inTwoSteps, Settings(renames = 5)) should startWith(
-      "a reader found no file during a rename"
-    )
-  }
-
-  it should "fail a filesystem where a reader finds a file half written during a rename" in {
+  it should "fail a filesystem where a reader finds a file half written at its new name" in {
     val copies = new Posix {
       override def rename(from: Path, to: Path): Unit = {
         val bytes = Files.readAllBytes(from)
@@ -328,9 +318,37 @@ class ConformanceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       }
     }
 
-    failureOf(Check.Rename, copies, Settings(renames = 5)) should startWith(
-      "a reader found a file that is neither the old one nor the new one"
+    failureOf(Check.RenameIntoPlace, copies, Settings(renames = 5)) should startWith(
+      "a reader found a file that is not whole: "
     )
+  }
+
+  it should "fail a filesystem where a renamed file does not show at its new name" in {
+    val elsewhere = new Posix {
+      override def rename(from: Path, to: Path): Unit =
+        Files.move(from, to.resolveSibling(s"${to.getFileName}.elsewhere"))
+    }
+
+    failureOf(
+      Check.RenameIntoPlace,
+      elsewhere,
+      Settings(renames = 2, seenWithin = 300.millis)
+    ) shouldBe
+      "a reader found no file 300 milliseconds after one was renamed to the name"
+  }
+
+  it should "only report a filesystem where a reader finds no file while one is renamed over another" in {
+    // To a new name this is one step, so the check the file space needs passes.
+    val inTwoSteps = new Posix {
+      override def rename(from: Path, to: Path): Unit = {
+        Files.deleteIfExists(to)
+        Thread.sleep(20)
+        Files.move(from, to)
+      }
+    }
+
+    failureOf(Check.RenameOver, inTwoSteps, Settings(renames = 5)) shouldBe
+      "a reader found no file while another was renamed over it"
   }
 
   it should "fail a filesystem that writes at the end whatever the offset" in {

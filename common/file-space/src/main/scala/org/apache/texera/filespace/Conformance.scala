@@ -22,9 +22,9 @@ package org.apache.texera.filespace
 import org.apache.texera.filespace.Result.{Failed, Passed, Skipped}
 
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{FileSystemException, InvalidPathException, Path}
+import java.nio.file.{FileSystemException, InvalidPathException, NoSuchFileException, Path}
 import java.time.Instant
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import java.util.concurrent.{
   Callable,
   ExecutionException,
@@ -61,7 +61,7 @@ object Conformance {
     * @param links        how many hard links one file is asked to take. More than
     *                     [[LinksNeeded]] finds where the filesystem stops.
     * @param entries      how many files the listed folder holds
-    * @param renames      how many times a file is renamed over another while it is read
+    * @param renames      how many times a file is renamed while a reader looks for it
     * @param rounds       how many times each wait on the read-only mount is measured
     * @param seenWithin   how late the read-only mount may show a change
     * @param answerWithin how long one check may take: a filesystem that hangs fails it
@@ -441,45 +441,92 @@ final class Conformance private (
 
   // ---- renames, offsets, fsync ----
 
-  private def renames(): Unit =
-    check(Rename) {
-      val in = made(work.resolve("rename"))
-      val file = in.resolve("file")
-      val next = in.resolve("file.next")
-      // Two files that no mix of them could pass for: other bytes, and other lengths.
-      val old = Array.fill[Byte](64 * 1024)('o')
-      val replacement = Array.fill[Byte](96 * 1024)('n')
+  /**
+    * A reader on another thread that reads `file()` over and over until it is stopped, or until
+    * it finds something wrong: a file that is none of `whole`, or no file where `missing` is
+    * false.
+    */
+  private final class Reading(file: () => Path, whole: Seq[Array[Byte]], missing: Boolean) {
+    private val reading = new AtomicBoolean(true)
 
+    /** The last file it found whole. */
+    val found = new AtomicReference[Option[Path]](None)
+    @volatile var ended = false
+
+    private val result = aside {
+      try read()
+      finally ended = true
+    }
+
+    @tailrec private def read(): Option[String] =
+      if (!reading.get()) None
+      else {
+        val path = file()
+        Try(posix.read(path)) match {
+          case Failure(_: NoSuchFileException) if missing => read()
+          case Failure(_: NoSuchFileException) =>
+            Some("a reader found no file while another was renamed over it")
+          case Failure(other) =>
+            Some(s"a reader could not read the file during a rename: ${reasonOf(other)}")
+          case Success(bytes) if !whole.exists(_.sameElements(bytes)) =>
+            Some(s"a reader found a file that is not whole: ${count(bytes.length)} bytes")
+          case Success(_) =>
+            found.set(Some(path))
+            read()
+        }
+      }
+
+    def stop(): Unit = reading.set(false)
+
+    /** What it found wrong, if anything, once it has ended. */
+    def wrong: Option[String] = result()
+  }
+
+  private def renames(): Unit = {
+    // Two files that no mix of them could pass for: other bytes, and other lengths.
+    val old = Array.fill[Byte](64 * 1024)('o')
+    val replacement = Array.fill[Byte](96 * 1024)('n')
+
+    check(RenameIntoPlace) {
+      val in = made(work.resolve("rename-into-place"))
+      val next = in.resolve("next")
+      val name = new AtomicReference[Path](in.resolve("file-0"))
+      // It asks for each name before the file is there, as a unit that waits for a manifest does.
+      val reading = new Reading(() => name.get(), Seq(replacement), missing = true)
+      try for (round <- 1 to settings.renames) {
+        val file = in.resolve(s"file-$round")
+        name.set(file)
+        posix.write(next, replacement)
+        posix.rename(next, file)
+        must(!posix.exists(next), "the name it was renamed from is still there")
+        must(
+          waited(reading.found.get().contains(file) || reading.ended).isDefined,
+          s"a reader found no file ${settings.seenWithin} after one was renamed to the name"
+        )
+      } finally reading.stop()
+      reading.wrong.foreach(fail)
+      None
+    }
+
+    check(RenameOver) {
+      val in = made(work.resolve("rename-over"))
+      val file = in.resolve("file")
+      val next = in.resolve("next")
       posix.write(file, old)
       posix.write(next, replacement)
       posix.rename(next, file)
       must(!posix.exists(next), "the name it was renamed from is still there")
       must(posix.read(file).sameElements(replacement), "the file is not the one renamed over it")
 
-      val renaming = new AtomicBoolean(true)
-
-      /** Reads the file over and over while it is renamed over; what it found wrong, if anything. */
-      @tailrec def read(): Option[String] =
-        if (!renaming.get()) None
-        else
-          Try(posix.read(file)) match {
-            case Failure(gone) =>
-              Some(s"a reader found no file during a rename: ${reasonOf(gone)}")
-            case Success(bytes) if !bytes.sameElements(old) && !bytes.sameElements(replacement) =>
-              Some(
-                "a reader found a file that is neither the old one nor the new one: " +
-                  s"${count(bytes.length)} bytes"
-              )
-            case Success(_) => read()
-          }
-      val reader = aside(read())
+      val reading = new Reading(() => file, Seq(old, replacement), missing = false)
       try for (round <- 1 to settings.renames) {
         posix.write(next, if (round % 2 == 0) replacement else old)
         posix.rename(next, file)
-      } finally renaming.set(false)
-      reader().foreach(fail)
+      } finally reading.stop()
+      reading.wrong.foreach(fail)
       None
     }
+  }
 
   private def offsets(): Unit = {
     check(Offset) {
