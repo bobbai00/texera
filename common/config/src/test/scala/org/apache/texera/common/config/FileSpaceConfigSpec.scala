@@ -39,6 +39,15 @@ class FileSpaceConfigSpec extends AnyFlatSpec with Matchers {
     )
   }
 
+  it should "say where a unit sees its folders: beside the builds of environments, not in the space the services mount" in {
+    ifUnset("TEXERA_FILE_SPACE_UNITS_MOUNTS") {
+      FileSpaceConfig.unitsMounts shouldBe "/var/lib/texera/mounts"
+      ifUnset("TEXERA_FILE_SPACE_ROOT") {
+        FileSpaceConfig.unitsMounts should not startWith FileSpaceConfig.root
+      }
+    }
+  }
+
   "A profile's name" should "be one this Texera has" in {
     FileSpaceConfig.profileOf("local") shouldBe Some("local")
     FileSpaceConfig.profileOf(" local ") shouldBe Some("local")

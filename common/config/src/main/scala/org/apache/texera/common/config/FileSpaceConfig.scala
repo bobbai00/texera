@@ -52,4 +52,7 @@ object FileSpaceConfig {
 
   /** On Kubernetes, the claim a unit's pods mount their folders from, read-only. */
   val unitsClaim: String = conf.getString("file-space.units.claim")
+
+  /** Where a unit sees the folders of `mounts`: unit 42 reads its own under `<unitsMounts>/42`. */
+  val unitsMounts: String = conf.getString("file-space.units.mounts")
 }
