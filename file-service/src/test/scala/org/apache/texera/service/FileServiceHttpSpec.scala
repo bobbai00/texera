@@ -38,8 +38,9 @@ import java.net.URLEncoder
 import java.net.http.HttpResponse.BodyHandlers
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.Files
+import java.nio.file.{Files, Path}
 import java.util.zip.{GZIPInputStream, ZipInputStream}
+import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 
 /**
@@ -162,6 +163,18 @@ class FileServiceHttpSpec
     response.headers().firstValue(name).toScala
 
   private def textOf(response: HttpResponse[Array[Byte]]): String = new String(response.body, UTF_8)
+
+  /** The files under `folder`, each by its path in it. */
+  private def filesUnder(folder: Path): Set[String] = {
+    val walk = Files.walk(folder)
+    try walk
+      .iterator()
+      .asScala
+      .filter(Files.isRegularFile(_))
+      .map(file => folder.relativize(file).toString)
+      .toSet
+    finally walk.close()
+  }
 
   private def loggedIn: (String, String) =
     "Authorization" -> s"Bearer ${JwtAuth.jwtToken(JwtAuth.jwtClaims(owner))}"
@@ -496,6 +509,42 @@ class FileServiceHttpSpec
     ) shouldBe text
   }
 
+  it should "give the unit a version whole, beside the files asked for of another" in {
+    val cuid = ResourceFixtures.computingUnit(getDSLContext, owner.getUid, "over-http-unit-3")
+    val units = new UnitFolders(fileSpace)
+    units.make(cuid)
+    val mid = ResourceFixtures.model(getDSLContext, owner.getUid, name = "over-http-whole")
+    stageFile(modelFolders, mid, "weights.txt", text)
+    stageFile(modelFolders, mid, "labels/classes.txt", cover)
+    publishModelVersion(getDSLContext, mid, owner.getUid)
+    val asked =
+      s"""{"files": ["datasets/$did/1/raw/visits.csv"], "versions": ["models/$mid/1"]}"""
+
+    val response =
+      post(s"/api/attachment/$cuid", asked.getBytes(UTF_8), "application/json", loggedIn)
+
+    response.statusCode shouldBe 204
+    val folder = units.folderOf(cuid)
+    // Every file of the model's version, in its folders, and the version's files alone.
+    val model = folder.resolve(s"models/$mid/1")
+    filesUnder(model) shouldBe Set("weights.txt", "labels/classes.txt")
+    Files.readAllBytes(model.resolve("weights.txt")) shouldBe text
+    Files.readAllBytes(model.resolve("labels/classes.txt")) shouldBe cover
+    // Of the dataset's version, the one file asked for.
+    filesUnder(folder.resolve(s"datasets/$did/1")) shouldBe Set("raw/visits.csv")
+
+    // A request may name versions alone.
+    val only = post(
+      s"/api/attachment/$cuid",
+      s"""{"versions": ["datasets/$did/1"]}""".getBytes(UTF_8),
+      "application/json",
+      loggedIn
+    )
+    only.statusCode shouldBe 204
+    filesUnder(folder.resolve(s"datasets/$did/1")) shouldBe
+      Set("raw/data.bin", "raw/visits.csv", named, "cover.jpg", "empty.bin")
+  }
+
   it should "say why it gives nothing" in {
     val cuid = ResourceFixtures.computingUnit(getDSLContext, owner.getUid, "over-http-unit-2")
     new UnitFolders(fileSpace).make(cuid)
@@ -508,7 +557,23 @@ class FileServiceHttpSpec
 
     val noList = answerTo(s"/api/attachment/$cuid", "{}")
     noList.statusCode shouldBe 400
-    textOf(noList) should include("names no files to attach")
+    textOf(noList) should include("names nothing to attach")
+
+    // A version is named by its place, whole: not by a dataset, and not by a file of one.
+    Seq(s"datasets/$did", s"datasets/$did/1/raw/visits.csv", "../../etc").foreach { place =>
+      val noVersionPlace = answerTo(s"/api/attachment/$cuid", s"""{"versions": ["$place"]}""")
+      withClue(place) {
+        noVersionPlace.statusCode shouldBe 400
+        textOf(noVersionPlace) should include("is not the place of a version")
+      }
+    }
+
+    val noWholeVersion =
+      answerTo(s"/api/attachment/$cuid", s"""{"versions": ["datasets/$did/9"]}""")
+    noWholeVersion.statusCode shouldBe 403
+    textOf(noWholeVersion) should include(
+      s"Version 9 of dataset $did is not there, or you may not read it."
+    )
 
     val noUnit =
       answerTo("/api/attachment/987654", s"""{"files": ["datasets/$did/1/raw/visits.csv"]}""")

@@ -105,8 +105,9 @@ object UnitAttachments {
   * What computing units are given of datasets and of models (design/file-space.md). A unit reads
   * a version's files in its own folder of the file space, `mounts/<unit>`, which every machine
   * of the unit has mounted read-only: giving it a file makes a link there ([[HardLinks]]), and a
-  * row says who asked for the version (computing_unit_attachment). The links stay while one who
-  * asked may still read the version and run on the unit; [[sweep]] takes the rest.
+  * row says who asked for the version, and whether for all of it (computing_unit_attachment).
+  * The links stay while one who asked may still read the version and run on the unit; [[sweep]]
+  * takes the rest.
   *
   * An attach records its rows before it makes a link, and a sweep reads a unit's rows and takes
   * what none of them names while it holds the unit alone. So a sweep takes nothing that is being
@@ -140,12 +141,14 @@ class UnitAttachments(
   private def context: DSLContext = SqlServer.getInstance().createDSLContext()
 
   /**
-    * Gives unit `cuid` the files at `places`, for user `uid`: each a file of a version of a
-    * dataset or of a model, by its place in the file space (`datasets/7/3/raw/visits.csv`).
-    * What the unit has is left, so an attach that is asked again goes on where the one before
-    * stopped, and one that names more files adds them.
+    * Gives unit `cuid`, for user `uid`, the files at `places` and every file of the versions at
+    * `whole`: each a file of a version of a dataset or of a model, or such a version, by its
+    * place in the file space (`datasets/7/3/raw/visits.csv`, `models/9/1`). What the unit has
+    * is left, so an attach that is asked again goes on where the one before stopped, and one
+    * that names more adds it.
     *
-    * @throws BadRequestException  if one of `places` is not the place of a file
+    * @throws BadRequestException  if one of `places` is not the place of a file, or one of
+    *                              `whole` not the place of a version
     * @throws ForbiddenException   if the user may not run on the unit, or if a version is not
     *                              there or is not the user's to read
     * @throws ClientErrorException with 409, if the unit has ended or has no folder
@@ -153,8 +156,8 @@ class UnitAttachments(
     *                              given nothing of that version then
     * @throws ServiceUnavailableException if a sweep held the unit for as long as this waits
     */
-  def attach(cuid: Int, uid: Integer, places: Seq[String]): Unit = {
-    val asked = places
+  def attach(cuid: Int, uid: Integer, places: Seq[String], whole: Seq[String] = Nil): Unit = {
+    val files = places
       .map { place =>
         VersionPlace.fileAt(place).getOrElse {
           throw new BadRequestException(
@@ -163,12 +166,21 @@ class UnitAttachments(
         }
       }
       .groupMap(_._1)(_._2)
-      .toSeq
-      // In one order, so that two attaches that name the same versions record them in turn.
-      .sortBy { case (version, _) => (version.kind, version.id, version.version) }
-    val versions = asked.map(_._1)
+    val wholes = whole.map { place =>
+      VersionPlace.parse(place).getOrElse {
+        throw new BadRequestException(
+          s"'$place' is not the place of a version of a dataset or of a model in the file space."
+        )
+      }
+    }.toSet
+    // What to give of each version: None for all of it, whatever files of it are named too.
+    val asked: Seq[(VersionPlace, Option[Seq[String]])] =
+      (files.keySet ++ wholes).toSeq
+        // In one order, so that two attaches that name the same versions record them in turn.
+        .sortBy(version => (version.kind, version.id, version.version))
+        .map(version => version -> Option.unless(wholes(version))(files(version).distinct))
     val until = System.nanoTime() + waitsFor.toNanos
-    while (!recorded(cuid, uid, versions)) {
+    while (!recorded(cuid, uid, asked.map { case (version, of) => version -> of.isEmpty })) {
       if (System.nanoTime() - until >= 0)
         throw new ServiceUnavailableException(
           s"Computing unit $cuid is busy: what it may no longer read is being taken from it. " +
@@ -179,7 +191,7 @@ class UnitAttachments(
     }
     asked.foreach {
       case (version, paths) =>
-        try attacher.attach(cuid, version, Some(paths.distinct))
+        try attacher.attach(cuid, version, paths)
         catch {
           case missing: NoSuchFileException =>
             // The unit ended since, and its folder went with it.
@@ -192,16 +204,16 @@ class UnitAttachments(
     }
   }
 
-  // Records that `uid` asked for `versions` for the unit, if they may: false, with nothing
-  // recorded, while a sweep holds the unit or waits for it. Whoever waits asks again, so that
-  // none of the service's connections is held meanwhile.
-  private def recorded(cuid: Int, uid: Integer, versions: Seq[VersionPlace]): Boolean =
+  // Records that `uid` asked for `versions` for the unit, each whole or not, if they may:
+  // false, with nothing recorded, while a sweep holds the unit or waits for it. Whoever waits
+  // asks again, so that none of the service's connections is held meanwhile.
+  private def recorded(cuid: Int, uid: Integer, versions: Seq[(VersionPlace, Boolean)]): Boolean =
     withTransaction(context) { tx =>
       val held = hold(tx, cuid)
       if (held) {
         requireUsable(tx, cuid, uid)
-        versions.foreach(requireReadable(tx, _, uid))
-        versions.foreach(record(tx, cuid, uid, _))
+        versions.foreach { case (version, _) => requireReadable(tx, version, uid) }
+        versions.foreach { case (version, whole) => record(tx, cuid, uid, version, whole) }
       }
       held
     }
@@ -342,14 +354,35 @@ class UnitAttachments(
           "is not there, or you may not read it."
       )
 
-  private def record(tx: DSLContext, cuid: Int, uid: Integer, version: VersionPlace): Unit =
-    tx.insertInto(COMPUTING_UNIT_ATTACHMENT)
+  // One row for the unit, the version and the user. A version the user asked for whole stays
+  // whole in it, whatever of it the user asks for later.
+  private def record(
+      tx: DSLContext,
+      cuid: Int,
+      uid: Integer,
+      version: VersionPlace,
+      whole: Boolean
+  ): Unit = {
+    val row = tx
+      .insertInto(COMPUTING_UNIT_ATTACHMENT)
       .set(COMPUTING_UNIT_ATTACHMENT.CUID, Integer.valueOf(cuid))
       .set(COMPUTING_UNIT_ATTACHMENT.RID, Integer.valueOf(version.id))
       .set(COMPUTING_UNIT_ATTACHMENT.VNO, Integer.valueOf(version.version))
       .set(COMPUTING_UNIT_ATTACHMENT.UID, uid)
-      .onConflictDoNothing()
-      .execute()
+      .set(COMPUTING_UNIT_ATTACHMENT.WHOLE, java.lang.Boolean.valueOf(whole))
+    if (whole)
+      row
+        .onConflict(
+          COMPUTING_UNIT_ATTACHMENT.CUID,
+          COMPUTING_UNIT_ATTACHMENT.RID,
+          COMPUTING_UNIT_ATTACHMENT.VNO,
+          COMPUTING_UNIT_ATTACHMENT.UID
+        )
+        .doUpdate()
+        .set(COMPUTING_UNIT_ATTACHMENT.WHOLE, java.lang.Boolean.TRUE)
+        .execute()
+    else row.onConflictDoNothing().execute()
+  }
 
   // Held by each attach while it records, with other attaches, until the transaction ends:
   // false, with nothing held, while a sweep holds the unit or waits for it.

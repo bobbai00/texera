@@ -171,6 +171,27 @@ class UnitAttachmentsSpec
       .map(row => (row.value1().intValue, row.value2().intValue, row.value3().intValue))
       .toSeq
 
+  /** The versions unit `cuid` was given whole, by resource, version and who asked, in order. */
+  private def wholes(cuid: Int): Seq[(Int, Int, Int)] =
+    ctx
+      .select(
+        COMPUTING_UNIT_ATTACHMENT.RID,
+        COMPUTING_UNIT_ATTACHMENT.VNO,
+        COMPUTING_UNIT_ATTACHMENT.UID
+      )
+      .from(COMPUTING_UNIT_ATTACHMENT)
+      .where(COMPUTING_UNIT_ATTACHMENT.CUID.eq(Integer.valueOf(cuid)))
+      .and(COMPUTING_UNIT_ATTACHMENT.WHOLE.isTrue)
+      .orderBy(
+        COMPUTING_UNIT_ATTACHMENT.RID,
+        COMPUTING_UNIT_ATTACHMENT.VNO,
+        COMPUTING_UNIT_ATTACHMENT.UID
+      )
+      .fetch()
+      .asScala
+      .map(row => (row.value1().intValue, row.value2().intValue, row.value3().intValue))
+      .toSeq
+
   /** Everything under unit `cuid`'s folder, by its path in it: none for a unit with no folder. */
   private def has(cuid: Int): Seq[String] = {
     val folder = units.folderOf(cuid)
@@ -244,6 +265,204 @@ class UnitAttachmentsSpec
       kept(s"datasets/$did/1/a.csv")
     ) shouldBe true
     rows(cuid) shouldBe Seq((did, 1, owner.getUid.intValue))
+    // The unit has some of the version's files, not the version.
+    wholes(cuid) shouldBe empty
+  }
+
+  it should "give a unit every file of a version it names whole, as links to the version's own" in {
+    val did = dataset(owner, "a.csv" -> "a", "raw/b.csv" -> "b", "raw/deep/c.csv" -> "c")
+    val mid = model(owner, "config.json" -> "{}", "weights/m.pt" -> "w")
+    val cuid = unit(owner)
+
+    attachments().attach(cuid, owner.getUid, Seq.empty, Seq(s"models/$mid/1", s"datasets/$did/1"))
+
+    has(cuid) shouldBe Seq(
+      s"datasets/$did/1/a.csv",
+      s"datasets/$did/1/raw/b.csv",
+      s"datasets/$did/1/raw/deep/c.csv",
+      s"models/$mid/1/config.json",
+      s"models/$mid/1/weights/m.pt"
+    )
+    new String(Files.readAllBytes(inUnit(cuid, s"models/$mid/1/weights/m.pt")), UTF_8) shouldBe "w"
+    Files.isSameFile(
+      inUnit(cuid, s"datasets/$did/1/raw/deep/c.csv"),
+      kept(s"datasets/$did/1/raw/deep/c.csv")
+    ) shouldBe true
+    rows(cuid) should contain theSameElementsAs
+      Seq((did, 1, owner.getUid.intValue), (mid, 1, owner.getUid.intValue))
+    wholes(cuid) shouldBe rows(cuid)
+  }
+
+  it should "give only the version it names whole, not the versions before or after it" in {
+    val did = dataset(owner, "a.csv" -> "one")
+    addVersion(did, owner, "b.csv" -> "two")
+    addVersion(did, owner, "c.csv" -> "three")
+    val cuid = unit(owner)
+
+    attachments().attach(cuid, owner.getUid, Seq.empty, Seq(s"datasets/$did/2"))
+
+    // Version 2 holds what version 1 held and its own file; version 3's file is not in it.
+    has(cuid) shouldBe Seq(s"datasets/$did/2/a.csv", s"datasets/$did/2/b.csv")
+    wholes(cuid) shouldBe Seq((did, 2, owner.getUid.intValue))
+  }
+
+  it should "give whole versions and files of other versions at once" in {
+    val did = dataset(owner, "a.csv" -> "a", "b.csv" -> "b")
+    val mid = model(owner, "m.pt" -> "w", "tokenizer/vocab.txt" -> "v")
+    val cuid = unit(owner)
+
+    attachments().attach(cuid, owner.getUid, Seq(s"datasets/$did/1/b.csv"), Seq(s"models/$mid/1"))
+
+    has(cuid) shouldBe Seq(
+      s"datasets/$did/1/b.csv",
+      s"models/$mid/1/m.pt",
+      s"models/$mid/1/tokenizer/vocab.txt"
+    )
+    wholes(cuid) shouldBe Seq((mid, 1, owner.getUid.intValue))
+  }
+
+  it should "give all of a version that is named whole and by some of its files too" in {
+    val did = dataset(owner, "a.csv" -> "a", "b.csv" -> "b")
+    val cuid = unit(owner)
+
+    attachments().attach(
+      cuid,
+      owner.getUid,
+      Seq(s"datasets/$did/1/a.csv"),
+      Seq(s"datasets/$did/1", s"datasets/$did/1")
+    )
+
+    has(cuid) shouldBe Seq(s"datasets/$did/1/a.csv", s"datasets/$did/1/b.csv")
+    rows(cuid) shouldBe Seq((did, 1, owner.getUid.intValue))
+    wholes(cuid) shouldBe rows(cuid)
+  }
+
+  it should "add the rest of a version a unit has files of, once it is named whole, and keep it whole after" in {
+    val did = dataset(owner, "a.csv" -> "a", "b.csv" -> "b")
+    val cuid = unit(owner)
+    val once = attachments()
+    once.attach(cuid, owner.getUid, Seq(s"datasets/$did/1/a.csv"))
+    val first = Files.readAttributes(inUnit(cuid, s"datasets/$did/1/a.csv"), "unix:ino")
+    wholes(cuid) shouldBe empty
+
+    once.attach(cuid, owner.getUid, Seq.empty, Seq(s"datasets/$did/1"))
+
+    has(cuid) shouldBe Seq(s"datasets/$did/1/a.csv", s"datasets/$did/1/b.csv")
+    // The file it had is left as it was.
+    Files.readAttributes(inUnit(cuid, s"datasets/$did/1/a.csv"), "unix:ino") shouldBe first
+    wholes(cuid) shouldBe Seq((did, 1, owner.getUid.intValue))
+
+    // Asked again for a file of it, or for all of it: the unit has the version, and still does.
+    once.attach(cuid, owner.getUid, Seq(s"datasets/$did/1/b.csv"))
+    once.attach(cuid, owner.getUid, Seq.empty, Seq(s"datasets/$did/1"))
+    has(cuid) shouldBe Seq(s"datasets/$did/1/a.csv", s"datasets/$did/1/b.csv")
+    rows(cuid) shouldBe Seq((did, 1, owner.getUid.intValue))
+    wholes(cuid) shouldBe rows(cuid)
+  }
+
+  it should "say who named a version whole, apart from who named files of it" in {
+    val did = dataset(owner, "a.csv" -> "a", "b.csv" -> "b")
+    ResourceFixtures.share(ctx, did, reader.getUid, PrivilegeEnum.READ)
+    val cuid = unit(owner)
+    ResourceFixtures.share(ctx, cuid, reader.getUid, PrivilegeEnum.WRITE)
+
+    attachments(sharing = true).attach(cuid, owner.getUid, Seq(s"datasets/$did/1/a.csv"))
+    attachments(sharing = true).attach(cuid, reader.getUid, Seq.empty, Seq(s"datasets/$did/1"))
+
+    rows(cuid) should contain theSameElementsAs Seq(
+      (did, 1, owner.getUid.intValue),
+      (did, 1, reader.getUid.intValue)
+    )
+    wholes(cuid) shouldBe Seq((did, 1, reader.getUid.intValue))
+  }
+
+  it should "give a unit the folder of a whole version that holds no file" in {
+    val mid = model(owner)
+    val cuid = unit(owner)
+
+    attachments().attach(cuid, owner.getUid, Seq.empty, Seq(s"models/$mid/1"))
+
+    // Code that lists the version finds a folder with nothing in it, not a missing one.
+    Files.isDirectory(inUnit(cuid, s"models/$mid/1")) shouldBe true
+    has(cuid) shouldBe empty
+    wholes(cuid) shouldBe Seq((mid, 1, owner.getUid.intValue))
+  }
+
+  it should "refuse what is not the place of a version, and give nothing then" in {
+    val did = dataset(owner, "a.csv" -> "a")
+    val cuid = unit(owner)
+
+    for (
+      wrong <- Seq(
+        null,
+        "",
+        s"datasets/$did",
+        s"datasets/$did/1/",
+        s"datasets/$did/1/a.csv",
+        s"datasets/$did/../$did/1",
+        s"/datasets/$did/1",
+        s"environments/$did/1",
+        s"mounts/$cuid",
+        s"datasets/$did/v1",
+        s"datasets/$did/01",
+        "/etc"
+      )
+    )
+      withClue(s"'$wrong'") {
+        val refused = intercept[BadRequestException] {
+          attachments().attach(cuid, owner.getUid, Seq(s"datasets/$did/1/a.csv"), Seq(wrong))
+        }
+        refused.getMessage should include("is not the place of a version")
+      }
+
+    has(cuid) shouldBe empty
+    rows(cuid) shouldBe empty
+  }
+
+  it should "refuse a whole version the user may not read, as it refuses one that is not there" in {
+    val hidden = dataset(stranger, "a.csv" -> "a")
+    val mine = dataset(owner, "a.csv" -> "a")
+    val mid = model(owner, "m.pt" -> "w")
+    val cuid = unit(owner)
+
+    def refusedFor(version: String): String =
+      intercept[ForbiddenException] {
+        attachments().attach(cuid, owner.getUid, Seq(s"datasets/$mine/1/a.csv"), Seq(version))
+      }.getMessage
+
+    // In the words a file of it is refused in.
+    refusedFor(s"datasets/$hidden/1") shouldBe
+      s"Version 1 of dataset $hidden is not there, or you may not read it."
+    refusedFor(s"datasets/$mine/2") shouldBe
+      s"Version 2 of dataset $mine is not there, or you may not read it."
+    refusedFor("models/987654/1") shouldBe
+      "Version 1 of model 987654 is not there, or you may not read it."
+    // A model is no dataset.
+    refusedFor(s"datasets/$mid/1") shouldBe
+      s"Version 1 of dataset $mid is not there, or you may not read it."
+
+    // Nothing is given of a request that is refused, the files the user may read included.
+    has(cuid) shouldBe empty
+    rows(cuid) shouldBe empty
+  }
+
+  it should "refuse a whole version to a user who may not run on the unit, and to a unit that has ended" in {
+    val did = dataset(owner, isPublic = true, "a.csv" -> "a")
+    val cuid = unit(owner)
+    val version = Seq(s"datasets/$did/1")
+
+    val refused = intercept[ForbiddenException] {
+      attachments().attach(cuid, stranger.getUid, Seq.empty, version)
+    }
+    refused.getMessage shouldBe s"You may not run workflows on computing unit $cuid."
+    end(cuid)
+    val over = intercept[ClientErrorException] {
+      attachments().attach(cuid, owner.getUid, Seq.empty, version)
+    }
+    status(over) shouldBe 409
+
+    has(cuid) shouldBe empty
+    rows(cuid) shouldBe empty
   }
 
   it should "give files of several versions, of datasets and of models, at once" in {
@@ -603,6 +822,30 @@ class UnitAttachmentsSpec
     rows(cuid) shouldBe Seq((mine, 1, owner.getUid.intValue))
     // The version itself is as it was.
     Files.isRegularFile(kept(s"datasets/$did/1/a.csv")) shouldBe true
+  }
+
+  it should "take a version a unit was given whole, with its folder, once who asked may no longer read it" in {
+    val mid = model(stranger, "m.pt" -> "w", "tokenizer/vocab.txt" -> "v")
+    ResourceFixtures.share(ctx, mid, owner.getUid, PrivilegeEnum.READ)
+    val mine = dataset(owner, "b.csv" -> "b")
+    val cuid = unit(owner)
+    attachments().attach(cuid, owner.getUid, Seq.empty, Seq(s"models/$mid/1", s"datasets/$mine/1"))
+    attachments().sweep()
+    has(cuid) shouldBe Seq(
+      s"datasets/$mine/1/b.csv",
+      s"models/$mid/1/m.pt",
+      s"models/$mid/1/tokenizer/vocab.txt"
+    )
+
+    ResourceAccess.revoke(ctx, mid, owner.getUid)
+    val swept = attachments().sweep()
+
+    swept.versionsTaken should be >= 1
+    has(cuid) shouldBe Seq(s"datasets/$mine/1/b.csv")
+    Files.exists(inUnit(cuid, s"models/$mid")) shouldBe false
+    wholes(cuid) shouldBe Seq((mine, 1, owner.getUid.intValue))
+    // The version itself is as it was.
+    Files.isRegularFile(kept(s"models/$mid/1/tokenizer/vocab.txt")) shouldBe true
   }
 
   it should "leave a version that another who asked may still read" in {

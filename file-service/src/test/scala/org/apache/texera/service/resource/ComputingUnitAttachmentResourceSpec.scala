@@ -19,6 +19,8 @@
 
 package org.apache.texera.service.resource
 
+import com.fasterxml.jackson.module.scala.DefaultScalaModule
+import io.dropwizard.jackson.Jackson
 import jakarta.annotation.security.{PermitAll, RolesAllowed}
 import jakarta.ws.rs.{BadRequestException, ForbiddenException, HttpMethod, POST, Path => RoutePath}
 import org.apache.texera.auth.SessionUser
@@ -38,8 +40,9 @@ import java.nio.file.Files
 
 /**
   * Spec for [[ComputingUnitAttachmentResource]]: the route that gives a computing unit files of
-  * datasets and of models, as the Dashboard service calls it for a run's user. What may be
-  * given, and to whom, is [[org.apache.texera.service.util.UnitAttachmentsSpec]]'s.
+  * datasets and of models, and whole versions of them, as the Dashboard service calls it for a
+  * run's user. What may be given, and to whom, is
+  * [[org.apache.texera.service.util.UnitAttachmentsSpec]]'s.
   */
 class ComputingUnitAttachmentResourceSpec
     extends AnyFlatSpec
@@ -70,6 +73,7 @@ class ComputingUnitAttachmentResourceSpec
     Seq(owner, stranger).foreach(users.insert)
     did = ResourceFixtures.dataset(getDSLContext, owner.getUid, "attached-by-route")
     stageFile(datasetFolders, did, "raw/visits.csv", "visits".getBytes(UTF_8))
+    stageFile(datasetFolders, did, "raw/labs.csv", "labs".getBytes(UTF_8))
     publishDatasetVersion(getDSLContext, did, owner.getUid)
     cuid = ResourceFixtures.computingUnit(getDSLContext, owner.getUid, "unit-of-route")
     new UnitFolders(fileSpace).make(cuid)
@@ -79,38 +83,84 @@ class ComputingUnitAttachmentResourceSpec
     try shutdownDB()
     finally super.afterAll()
 
-  private def inUnit: java.nio.file.Path =
-    new UnitFolders(fileSpace).folderOf(cuid).resolve(s"datasets/$did/1/raw/visits.csv")
+  private def inUnit(file: String): java.nio.file.Path =
+    new UnitFolders(fileSpace).folderOf(cuid).resolve(s"datasets/$did/1/raw/$file")
+
+  // A request as the service reads its body: with Dropwizard's mapper and the module the
+  // service registers in it (`FileService.initialize`).
+  private def read(body: String): AttachRequest =
+    Jackson
+      .newObjectMapper()
+      .registerModule(DefaultScalaModule)
+      .readValue(body, classOf[AttachRequest])
 
   "The attach route" should "give the unit the files a request names, and answer 204" in {
     val answer =
       resource.attach(
         cuid,
-        AttachRequest(List(s"datasets/$did/1/raw/visits.csv")),
+        read(s"""{"files": ["datasets/$did/1/raw/visits.csv"]}"""),
         new SessionUser(owner)
       )
 
     answer.getStatus shouldBe 204
     answer.hasEntity shouldBe false
-    new String(Files.readAllBytes(inUnit), UTF_8) shouldBe "visits"
+    new String(Files.readAllBytes(inUnit("visits.csv")), UTF_8) shouldBe "visits"
+    // A file, not its version.
+    Files.exists(inUnit("labs.csv")) shouldBe false
+  }
+
+  it should "give the unit all of the versions a request names, with or without files beside them" in {
+    val answer =
+      resource.attach(
+        cuid,
+        read(s"""{"versions": ["datasets/$did/1"]}"""),
+        new SessionUser(owner)
+      )
+
+    answer.getStatus shouldBe 204
+    new String(Files.readAllBytes(inUnit("labs.csv")), UTF_8) shouldBe "labs"
+    resource
+      .attach(
+        cuid,
+        read(s"""{"files": ["datasets/$did/1/raw/visits.csv"], "versions": ["datasets/$did/1"]}"""),
+        new SessionUser(owner)
+      )
+      .getStatus shouldBe 204
+    // Lists that name nothing give nothing, to one who may run on the unit.
+    resource
+      .attach(cuid, read("""{"files": [], "versions": []}"""), new SessionUser(owner))
+      .getStatus shouldBe 204
   }
 
   it should "act for the user the request is of" in {
-    intercept[ForbiddenException] {
-      resource.attach(
-        cuid,
-        AttachRequest(List(s"datasets/$did/1/raw/visits.csv")),
-        new SessionUser(stranger)
+    for (
+      asked <- Seq(
+        AttachRequest(List(s"datasets/$did/1/raw/visits.csv"), null),
+        AttachRequest(null, List(s"datasets/$did/1"))
       )
-    }
+    )
+      intercept[ForbiddenException](resource.attach(cuid, asked, new SessionUser(stranger)))
   }
 
-  it should "refuse a request that names no list of files" in {
-    for (wrong <- Seq(null, AttachRequest(null)))
+  it should "refuse a request that names neither files nor versions" in {
+    for (wrong <- Seq(null, AttachRequest(null, null), read("{}"), read("""{"file": ["a"]}""")))
       intercept[BadRequestException](
         resource.attach(cuid, wrong, new SessionUser(owner))
       ).getMessage should
-        include("names no files to attach")
+        include("names nothing to attach")
+  }
+
+  it should "refuse what is no place of a file or of a version with 400" in {
+    intercept[BadRequestException] {
+      resource.attach(
+        cuid,
+        read(s"""{"versions": ["datasets/$did/1/raw/visits.csv"]}"""),
+        new SessionUser(owner)
+      )
+    }.getMessage should include("is not the place of a version")
+    intercept[BadRequestException] {
+      resource.attach(cuid, read(s"""{"files": ["datasets/$did/1"]}"""), new SessionUser(owner))
+    }.getMessage should include("is not the place of a file")
   }
 
   it should "be a POST of the unit's id, for a user who is logged in" in {
