@@ -329,7 +329,6 @@ object ComputingUnitManagingResource {
     EnvironmentalVariable.ENV_MAX_WORKFLOW_WEBSOCKET_REQUEST_PAYLOAD_SIZE_KB,
     EnvironmentalVariable.ENV_WEB_SERVER_WORKFLOW_STATE_CLEANUP_IN_SECONDS,
     EnvironmentalVariable.ENV_INPUT_LINKS_ALLOWED_ENDPOINTS,
-    EnvironmentalVariable.ENV_ENVIRONMENT_BUILDS_BUCKET,
     EnvironmentalVariable.ENV_ENVIRONMENTS_UNIT_WAIT_MINUTES,
     EnvironmentalVariable.ENV_ICEBERG_CATALOG_REST_CONNECTION_TIMEOUT_MS,
     EnvironmentalVariable.ENV_ICEBERG_CATALOG_REST_SOCKET_TIMEOUT_MS,

@@ -38,7 +38,9 @@ import io.fabric8.kubernetes.api.model.{
   PodList,
   PodListBuilder,
   Quantity,
-  ResourceRequirementsBuilder
+  ResourceRequirementsBuilder,
+  VolumeBuilder,
+  VolumeMountBuilder
 }
 import io.fabric8.kubernetes.client.dsl.{
   AnyNamespaceOperation,
@@ -56,12 +58,14 @@ import io.fabric8.kubernetes.client.V1NetworkAPIGroupDSL
 import io.fabric8.kubernetes.client.dsl.NetworkAPIGroupDSL
 import io.fabric8.kubernetes.client.{KubernetesClient => Fabric8Client, KubernetesClientException}
 import org.apache.texera.common.config.{EnvironmentsConfig, KubernetesConfig}
+import org.apache.texera.filespace.UnitMount
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.{mock, never, times, verify, when}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
 
 // Two layers are exercised here:
@@ -79,6 +83,47 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
   private val testPodMountRoot = "/mnt/test-mounts"
 
   private val namespace: String = KubernetesConfig.computeUnitPoolNamespace
+
+  /**
+    * A way to mount that keeps what it was asked, and answers one volume of its own with a
+    * mount for each folder: what a pod carries of it is then the provider's, and nothing a
+    * client wrote by itself.
+    */
+  private class RecordingProvider extends MountProvider {
+    val mounted: ArrayBuffer[(Int, Seq[UnitMount])] = ArrayBuffer.empty
+    val unmounted: ArrayBuffer[Int] = ArrayBuffer.empty
+
+    def storageOf(mounts: Seq[UnitMount]): UnitStorage =
+      UnitStorage(
+        Seq(
+          new VolumeBuilder()
+            .withName("the-providers")
+            .withNewPersistentVolumeClaim()
+            .withClaimName("the-providers-claim")
+            .withReadOnly(true)
+            .endPersistentVolumeClaim()
+            .build()
+        ),
+        mounts.map(mount =>
+          new VolumeMountBuilder()
+            .withName("the-providers")
+            .withSubPath(mount.folder)
+            .withMountPath(mount.at)
+            .withReadOnly(true)
+            .build()
+        )
+      )
+
+    override def mount(unit: Int, mounts: Seq[UnitMount]): UnitStorage = {
+      mounted += ((unit, mounts))
+      storageOf(mounts)
+    }
+
+    override def unmount(unit: Int): Unit = unmounted += unit
+  }
+
+  /** What every pod of a unit has of the file space: the builds of environments. */
+  private val unitFolders = Seq(UnitMount("environments", EnvironmentsConfig.root))
 
   // getVolumes/getVolumeMounts are null rather than empty when nothing was added.
   private def volumeNames(pod: Pod): List[String] =
@@ -471,24 +516,51 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     mountNames(container) should not contain "texera-mounts"
   }
 
-  it should "give the unit a disk of its own for the builds of environments, where they were built" in {
-    // A build's virtual environment names its own path, so it must be unpacked at the root the
-    // builder built it at; the pod asks for the disk, so it lands on a machine that has it.
+  it should "give the unit the builds of environments from the file space, where they were built, through its provider" in {
+    // A build's virtual environment names its own path, so the unit has the folder of
+    // environments at the root the builder built at. How it gets there is the provider's.
+    val provider = new RecordingProvider
     val built = captureCreatedPod(6) { (client, cuid) =>
-      new KubernetesClient(client).createPod(cuid, "1", "2Gi", "0", Map.empty)
+      new KubernetesClient(client, mountProvider = Some(provider))
+        .createPod(cuid, "1", "2Gi", "0", Map.empty)
     }
-    val size = KubernetesConfig.computingUnitEnvironmentCacheSize
+
+    provider.mounted shouldBe Seq((6, unitFolders))
+    val answered = provider.storageOf(unitFolders)
     val container = built.getSpec.getContainers.asScala.head
-    val mount = container.getVolumeMounts.asScala
-      .find(_.getName == KubernetesClient.EnvironmentBuildsVolume)
-      .getOrElse(fail("no mount of the builds of environments"))
-    mount.getMountPath shouldBe EnvironmentsConfig.root
-    val volume = built.getSpec.getVolumes.asScala
-      .find(_.getName == KubernetesClient.EnvironmentBuildsVolume)
-      .getOrElse(fail("no volume for the builds of environments"))
-    volume.getEmptyDir.getSizeLimit.toString shouldBe size
-    volume.getHostPath shouldBe null
-    container.getResources.getRequests.asScala("ephemeral-storage").toString shouldBe size
+    // The provider's volumes and mounts as they are, and no other.
+    built.getSpec.getVolumes.asScala shouldBe answered.volumes
+    container.getVolumeMounts.asScala shouldBe answered.mounts
+    // No disk of the pod's own for builds: none is fetched to it, so it asks for none.
+    built.getSpec.getVolumes.asScala.flatMap(volume => Option(volume.getEmptyDir)) shouldBe empty
+    Option(container.getResources.getRequests)
+      .map(_.asScala.keySet)
+      .getOrElse(Set.empty) should not contain "ephemeral-storage"
+  }
+
+  it should "mount the folder of environments read-only from the units' claim, as the local profile does" in {
+    val built = captureCreatedPod(6) { (client, cuid) =>
+      new KubernetesClient(client, mountProvider = Some(new ClaimSubPath("units-claim")))
+        .createPod(cuid, "1", "2Gi", "0", Map.empty)
+    }
+
+    val volumes = built.getSpec.getVolumes.asScala
+    volumes.map(_.getName) shouldBe Seq(ClaimSubPath.VolumeName)
+    volumes.head.getPersistentVolumeClaim.getClaimName shouldBe "units-claim"
+    volumes.head.getPersistentVolumeClaim.getReadOnly shouldBe true
+    val mounts = built.getSpec.getContainers.asScala.head.getVolumeMounts.asScala
+    mounts.map(mount => (mount.getSubPath, mount.getMountPath, mount.getReadOnly)) shouldBe
+      Seq(("environments", EnvironmentsConfig.root, true))
+  }
+
+  it should "give a unit no folder where the deployment has no file space" in {
+    val built = captureCreatedPod(6) { (client, cuid) =>
+      new KubernetesClient(client, mountProvider = None)
+        .createPod(cuid, "1", "2Gi", "0", Map.empty)
+    }
+
+    volumeNames(built) shouldBe empty
+    mountNames(built.getSpec.getContainers.asScala.head) shouldBe empty
   }
 
   it should "wire the mount contract into the pod only when mounting is enabled" in {
@@ -614,12 +686,14 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     val captor = ArgumentCaptor.forClass(classOf[Pod])
     when(client.resource(any(classOf[Pod]))).thenReturn(namespaceable)
     when(namespaceable.inNamespace(namespace)).thenReturn(resource)
+    val provider = new RecordingProvider
 
     new KubernetesClient(
       client,
       mountingEnabled = true,
       testAccessControlServiceUrl,
-      testPodMountRoot
+      testPodMountRoot,
+      Some(provider)
     ).createWorkerPod(11, 2, "4", "4Gi", "0", Map("UID" -> 9), Some("1Gi"), Some("curated:1"))
     verify(client).resource(captor.capture())
     val built = captor.getValue
@@ -645,8 +719,12 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     built.getSpec.getSubdomain shouldBe null
     volumeNames(built) should not contain "texera-mounts"
     nodeEnv.keySet should not contain "TEXERA_CU_ID"
-    // It fetches the builds its workers run, as the master does.
-    volumeNames(built) should contain allOf (KubernetesClient.EnvironmentBuildsVolume, "dshm")
+    // It has the builds its workers run, as the master has: every machine of a unit mounts
+    // the unit's folders.
+    provider.mounted shouldBe Seq((11, unitFolders))
+    volumeNames(built) shouldBe Seq("the-providers", "dshm")
+    container.getVolumeMounts.asScala.filter(_.getName == "the-providers") shouldBe
+      provider.storageOf(unitFolders).mounts
   }
 
   it should "give a worker with a GPU the GPU and the role that sends GPU operators to it" in {
@@ -714,13 +792,17 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     val policy = mock(classOf[Resource[NetworkPolicy]])
     when(stubbedPolicies(client).withName("computing-unit-8-nodes")).thenReturn(policy)
 
-    new KubernetesClient(client).deleteUnit(8)
+    val provider = new RecordingProvider
+
+    new KubernetesClient(client, mountProvider = Some(provider)).deleteUnit(8)
 
     verify(master, times(1)).delete()
     workers.foreach(worker => verify(worker, times(1)).delete())
     verify(policy, times(1)).delete()
     // Not every pod the labels select at once: the unit manager's Role may not (deletecollection).
     verify(ofUnitsWorkers, never()).delete()
+    // And what its provider made for the unit, once.
+    provider.unmounted shouldBe Seq(8)
   }
 
   it should "delete the rest of the unit when its master's pod cannot be deleted, and then fail with why" in {
@@ -731,9 +813,49 @@ class KubernetesClientSpec extends AnyFlatSpec with Matchers {
     val policy = mock(classOf[Resource[NetworkPolicy]])
     when(stubbedPolicies(client).withName("computing-unit-8-nodes")).thenReturn(policy)
 
-    val failure = intercept[KubernetesClientException](new KubernetesClient(client).deleteUnit(8))
+    val provider = new RecordingProvider
+
+    val failure = intercept[KubernetesClientException](
+      new KubernetesClient(client, mountProvider = Some(provider)).deleteUnit(8)
+    )
 
     failure.getMessage should include("pods is forbidden")
+    workers.foreach(worker => verify(worker, times(1)).delete())
+    verify(policy, times(1)).delete()
+    provider.unmounted shouldBe Seq(8)
+  }
+
+  it should "delete all of the unit when its provider cannot let go of its storage, and then fail with why" in {
+    val (client, master) =
+      clientWithNamedPod(KubernetesClient.generatePodName(8), pod(8, "Running"))
+    val (_, workers) = stubbedWorkers(client, 8, workersOf8)
+    val policy = mock(classOf[Resource[NetworkPolicy]])
+    when(stubbedPolicies(client).withName("computing-unit-8-nodes")).thenReturn(policy)
+    val provider = new RecordingProvider {
+      override def unmount(unit: Int): Unit =
+        throw new IllegalStateException(s"the volume of unit $unit is in use")
+    }
+
+    val failure = intercept[IllegalStateException](
+      new KubernetesClient(client, mountProvider = Some(provider)).deleteUnit(8)
+    )
+
+    failure.getMessage shouldBe "the volume of unit 8 is in use"
+    verify(master, times(1)).delete()
+    workers.foreach(worker => verify(worker, times(1)).delete())
+    verify(policy, times(1)).delete()
+  }
+
+  it should "delete a unit of a deployment that has no file space as before" in {
+    val (client, master) =
+      clientWithNamedPod(KubernetesClient.generatePodName(8), pod(8, "Running"))
+    val (_, workers) = stubbedWorkers(client, 8, workersOf8)
+    val policy = mock(classOf[Resource[NetworkPolicy]])
+    when(stubbedPolicies(client).withName("computing-unit-8-nodes")).thenReturn(policy)
+
+    noException should be thrownBy new KubernetesClient(client, mountProvider = None).deleteUnit(8)
+
+    verify(master, times(1)).delete()
     workers.foreach(worker => verify(worker, times(1)).delete())
     verify(policy, times(1)).delete()
   }

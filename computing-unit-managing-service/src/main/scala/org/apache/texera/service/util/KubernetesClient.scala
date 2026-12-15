@@ -29,6 +29,7 @@ import org.apache.texera.common.config.{
   KubernetesConfig,
   PekkoConfig
 }
+import org.apache.texera.filespace.{FileSpace, UnitMount}
 
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
@@ -49,7 +50,11 @@ class KubernetesClient(
     // By-name: only a deployment that opted into mounting has to supply these.
     accessControlServiceUrl: => String =
       MountingEnv.required(EnvironmentalVariable.ENV_ACCESS_CONTROL_SERVICE_URL),
-    podMountRoot: => String = MountingEnv.required(EnvironmentalVariable.ENV_MOUNT_IN_POD_ROOT)
+    podMountRoot: => String = MountingEnv.required(EnvironmentalVariable.ENV_MOUNT_IN_POD_ROOT),
+    // How a unit's folders of the file space reach its pods; None where the deployment has no
+    // file space, and a unit is given no folder. A constructor parameter for the same reason
+    // as mountingEnabled: the spec builds a pod each way.
+    mountProvider: Option[MountProvider] = MountProvider.forThisDeployment
 ) {
 
   private val namespace: String = KubernetesConfig.computeUnitPoolNamespace
@@ -58,9 +63,6 @@ class KubernetesClient(
   // The unit's own container. A pod can carry others, such as a Linkerd proxy sidecar, so
   // usage and limits are read from this one by name.
   val ComputeUnitContainerName: String = "computing-unit-master"
-
-  // The volume a unit's pod keeps the builds of environments on.
-  val EnvironmentBuildsVolume: String = "environment-builds"
 
   // The label `type` of a unit's master, which the units' headless service selects, and of its
   // workers, which it does not: a worker is reached at its pod's address.
@@ -313,11 +315,12 @@ class KubernetesClient(
       .toMap
 
   /**
-    * Deletes unit `cuid` from the cluster: its master's pod, its workers' and its network policy.
-    * Each pod goes by its name: the unit manager's Role may delete a pod, but not every pod that
-    * labels select at once (deletecollection). What can be deleted is, even when something before
-    * it could not be; the first failure is thrown then. Deleting what is not there does nothing,
-    * so a unit is deleted again without harm.
+    * Deletes unit `cuid` from the cluster: its master's pod, its workers', its network policy,
+    * and what its folders of the file space were mounted through. Each pod goes by its name: the
+    * unit manager's Role may delete a pod, but not every pod that labels select at once
+    * (deletecollection). What can be deleted is, even when something before it could not be; the
+    * first failure is thrown then. Deleting what is not there does nothing, so a unit is deleted
+    * again without harm.
     */
   def deleteUnit(cuid: Int): Unit = {
     val pods = client.pods().inNamespace(namespace)
@@ -341,8 +344,16 @@ class KubernetesClient(
         .withName(generateNodePolicyName(cuid))
         .delete()
     )
+    attempt(mountProvider.foreach(_.unmount(cuid)))
     failures.headOption.foreach(failure => throw failure)
   }
+
+  /**
+    * The folders of the file space that every machine of a unit has, each read-only: the builds
+    * of environments, which are its Python, where they were built.
+    */
+  private def unitMounts: Seq[UnitMount] =
+    Seq(UnitMount(FileSpace.Environments, EnvironmentsConfig.root))
 
   private def plainEnv(name: String, value: String): EnvVar =
     new EnvVarBuilder().withName(name).withValue(value).build()
@@ -402,14 +413,11 @@ class KubernetesClient(
 
     val envList = (baseEnv ++ nodeEnv ++ mounterEnv).asJava
 
-    // Setup the resource requirements. The disk is for the builds of environments (below).
+    // Setup the resource requirements. No disk of its own: the builds of environments are
+    // mounted from the file space (below), not fetched to the pod.
     val resourceBuilder = new ResourceRequirementsBuilder()
       .addToLimits("cpu", new Quantity(cpuLimit))
       .addToLimits("memory", new Quantity(memoryLimit))
-      .addToRequests(
-        "ephemeral-storage",
-        new Quantity(KubernetesConfig.computingUnitEnvironmentCacheSize)
-      )
 
     // Only add GPU resources if the requested amount is greater than 0
     if (gpuLimit != "0") {
@@ -492,13 +500,11 @@ class KubernetesClient(
         .endVolumeMount()
     }
 
-    // The builds of the environments its runs use, which are its Python: fetched from the
-    // object store, at the path they were built at.
-    containerBuilder
-      .addNewVolumeMount()
-      .withName(EnvironmentBuildsVolume)
-      .withMountPath(EnvironmentsConfig.root)
-      .endVolumeMount()
+    // Its folders of the file space, as the deployment's storage is mounted: the pod of every
+    // node of the unit has them, so a worker of an operator runs on any of them.
+    val storage =
+      mountProvider.fold(UnitStorage.Empty)(provider => provider.mount(cuid, unitMounts))
+    storage.mounts.foreach(mount => containerBuilder.addToVolumeMounts(mount))
 
     // If shmSize requested, mount /dev/shm
     shmSize.foreach { _ =>
@@ -511,17 +517,7 @@ class KubernetesClient(
 
     containerBuilder.endContainer()
 
-    // On the pod's own disk, for as long as the pod lives. A machine's own cache, shared by the
-    // units on it, would fetch each build once per machine rather than once per unit.
-    specBuilder
-      .addNewVolume()
-      .withName(EnvironmentBuildsVolume)
-      .withEmptyDir(
-        new EmptyDirVolumeSourceBuilder()
-          .withSizeLimit(new Quantity(KubernetesConfig.computingUnitEnvironmentCacheSize))
-          .build()
-      )
-      .endVolume()
+    storage.volumes.foreach(volume => specBuilder.addToVolumes(volume))
 
     // Add tmpfs volume if needed
     shmSize.foreach { size =>
@@ -571,7 +567,8 @@ object KubernetesClient
       // the class's default constructor arguments.
       KubernetesConfig.mounterEnabled,
       MountingEnv.required(EnvironmentalVariable.ENV_ACCESS_CONTROL_SERVICE_URL),
-      MountingEnv.required(EnvironmentalVariable.ENV_MOUNT_IN_POD_ROOT)
+      MountingEnv.required(EnvironmentalVariable.ENV_MOUNT_IN_POD_ROOT),
+      MountProvider.forThisDeployment
     )
 
 private object MountingEnv {

@@ -585,14 +585,13 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
   private val stateCleanup = "WEB_SERVER_WORKFLOW_STATE_CLEANUP_IN_SECONDS"
 
   // Mirrors the private production list too: the payload size, how long a unit keeps a
-  // workflow's state, where a unit may read input files from, where it fetches the builds of
-  // environments from and how long a run waits for one, how long its calls to the Iceberg REST
-  // catalog wait, and how often it commits an execution's record.
+  // workflow's state, where a unit may read input files from, how long a run waits for a
+  // build of an environment, how long its calls to the Iceberg REST catalog wait, and how
+  // often it commits an execution's record.
   private val optionalEnvNames = Seq(
     payloadSize,
     stateCleanup,
     EnvironmentalVariable.ENV_INPUT_LINKS_ALLOWED_ENDPOINTS,
-    EnvironmentalVariable.ENV_ENVIRONMENT_BUILDS_BUCKET,
     EnvironmentalVariable.ENV_ENVIRONMENTS_UNIT_WAIT_MINUTES,
     EnvironmentalVariable.ENV_ICEBERG_CATALOG_REST_CONNECTION_TIMEOUT_MS,
     EnvironmentalVariable.ENV_ICEBERG_CATALOG_REST_SOCKET_TIMEOUT_MS,
