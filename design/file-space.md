@@ -28,7 +28,7 @@ datasets, models and environments are stored and how they reach a computing unit
 |---|---|---|
 | 0 | Prove it: the conformance check, and a trial of the candidate filesystems | done on December 14, 2026: [What Stage 0 Found](#what-stage-0-found) |
 | 1 | The file space, and environments mounted from it | done on December 14, 2026: [What Stage 1 Built](#what-stage-1-built) |
-| 2 | Datasets and models are folders; LakeFS and the mounter leave | in progress: three of its five steps done, and most of the fourth: [What Stage 2 Built](#what-stage-2-built) |
+| 2 | Datasets and models are folders; LakeFS and the mounter leave | in progress: four of its five steps done, the stacks' run left: [What Stage 2 Built](#what-stage-2-built) |
 | 3 | Folders for UDFs, on every node | not started |
 | 4 | Many machines | not started |
 
@@ -702,7 +702,7 @@ would have been written to be deleted. The stage goes in five steps, each with i
 | 1 | The module: `VersionedFolders`, `Uploads`, `HardLinks` | done |
 | 2 | The file service keeps datasets and models in the file space | done |
 | 3 | Attaching, and every reader: the attach route and its sweep, the compile side, the Dashboard, the unit, the agent service, pytexera, both frontends | done |
-| 4 | The columns LakeFS needed are dropped; LakeFS and the mounter are deleted from code, stacks and CI | in progress: deleted from code, stacks and CI; the columns and the services' licence lists are still to do |
+| 4 | The columns LakeFS needed are dropped; LakeFS and the mounter are deleted from code, stacks and CI | done |
 | 5 | Images, both stacks made again from nothing, the end-to-end runs | not started |
 
 **From step 3 on, a workflow reads a dataset or a model that was made through the file service,** on a stack
@@ -738,7 +738,7 @@ builds them again. What is below was checked by the modules' own specs.
   a deployment needs a file space from this step on, where Stage 1 let one do without. On AWS, which has none
   until Stage 4, the file service does not start.
 - **A version's row** says how many files and bytes it has, and the digest of its manifest: `file_count`,
-  `size_bytes`, and `version_hash`, which step 4 renames to `digest`. Making a version is one transaction: the next
+  `size_bytes` and `digest`, the SHA-256 of the manifest's bytes. Making a version is one transaction: the next
   number (which holds the resource's row), the folder, then the row. The latest version is the one with the
   highest number.
 - **Sizes come from rows.** A listed dataset or model is as large as its latest version, and one with no version
@@ -768,8 +768,7 @@ builds them again. What is below was checked by the modules' own specs.
 - **Paths** are checked once (`ResourceNaming`): each name at most 255 bytes, the path at most 1,024, no empty
   name, no `.` or `..`, no NUL.
 - **Deleting** a dataset or a model removes its rows in the transaction and its folders after it.
-- **Went:** `LakeFSExceptionHandler` and `S3ProxyServlet`. `LakeFSFileNode` became `FileNode`. The service writes
-  neither `repository_name` nor `physical_address`; step 4 drops the columns.
+- **Went:** `LakeFSExceptionHandler` and `S3ProxyServlet`. `LakeFSFileNode` became `FileNode`.
 
 ### Attaching
 
@@ -898,10 +897,17 @@ Step 4 deletes, and decides a few things on its way.
   had that version only because the LakeFS SDK brought it; Dropwizard's own is 2.0.1, which does not name the 429
   status one resource answers with. Each service's runtime classpath was exported with and without the SDK:
   nothing else changes version, and the SDK's own jars are all that leave.
-- **Still to do in this step:** the columns LakeFS needed (`repository_name` of a dataset and of a model, a
-  version's `version_hash`, which becomes `digest`, and an upload session's `physical_address`), and the
-  services' licence lists (`LICENSE-binary`, `NOTICE-binary`). The lists still name the SDK's jars, and the
-  access-control service's is also behind the jars the file-space module brought it in Stage 1.
+- **The columns LakeFS needed are gone from the schema:** `repository_name` of a dataset and of a model, and an
+  upload session's `physical_address`. A version's `version_hash` is `digest`. `RepositoryKind` and the entries
+  the Dashboard lists lose `repositoryName`. The 24 hours an upload session lasts are named for that
+  (`S3StorageClient.UPLOAD_SESSION_EXPIRATION_TIME_HRS`), where they were named for LakeFS's address of the
+  upload.
+- **The services' licence lists follow what each one bundles** (`LICENSE-binary`, `NOTICE-binary`). The SDK's
+  jars leave five lists, and the jars the file-space module brought join four.
+- **Every service that depends on `common/resource` bundles the file-space module's two libraries,** since
+  `ServiceFileSpace` is there: commons-compress and zstd-jni, with what commons-compress brings, 8.9 MB a
+  package. That is the access-control service, the config service, the notebook migration service and the
+  catalog service too, which open no file space. Left as it is.
 
 ### Providing It To The Services
 
@@ -936,8 +942,8 @@ Step 4 deletes, and decides a few things on its way.
 
 ### What Answers Differently
 
-- A dataset or model that is created has no `repositoryName` (the field is still in the answer, empty, until
-  step 4).
+- A dataset or a model has no `repositoryName` in any answer, and a version names its `digest` where it named
+  `versionHash`.
 - An upload over its limit is refused with 413 and keeps its session, so it can be aborted or restarted.
 - A restart of an upload that fails leaves the upload it would have replaced whole.
 - A part that goes on after the length it announced is a 400.
@@ -1025,8 +1031,27 @@ Step 4 so far, on December 15: LakeFS and the mounter deleted from code, stacks 
   off (133), and no line of either names LakeFS or the mounter. `bin/k8s/tests/test_helm_values.sh` and
   `test_lakekeeper_addresses.sh` pass. `bin/local-dev`'s tests pass: 146 of its shell suite, 50 of its Python one.
 - **Not checked:** nothing of Stage 2 has run on a stack, so no packaged service has started without the SDK's
-  jars. CI's workflows, which need GitHub's runners. `bin/local-dev` itself. The licence check of each service's
-  package: the lists are corrected next.
+  jars. CI's workflows, which need GitHub's runners. `bin/local-dev` itself.
+
+The rest of step 4, on December 15: the licence lists, and the columns.
+
+- **The licence lists:** `sbt "<Project>/dist"` for the nine packaged services, then CI's two checks of each
+  package. `check_binary_deps.py`, in its strict mode, found nothing, and `generate_notice_binary.py` gave the
+  `NOTICE-binary` that is committed.
+- **After the columns went,** with the database's classes generated again from the changed schema, every
+  module's suite ran, each in an sbt session of its own: 10,932 passed in 21 modules. `"FileService/test"`: 660,
+  one fewer, the case that proved a rename leaves `repository_name` alone. `"DAO/test"`: 75. `"Resource/test"`: 79.
+  `"WorkflowCore/test"`: 1,248, and 1 pending. `"WorkflowCompilingService/test"`: 353, and 9 ignored.
+  `"ComputingUnitManagingService/test"`: 434. `"ResourceCatalogService/test"`: 80. `"WorkflowOperator/test"`:
+  3,176 of 3,178, as above. The engine's whole suite: 3,411 passed, and one cancelled.
+- `sbt scalafmtCheckAll "scalafixAll --check"` found nothing.
+- Angular app: the ten spec files whose fixtures lose the fields, 450 passed; `tsc` on the app and on its specs,
+  ESLint and Prettier found nothing.
+- **The fork's branch had moved** by one commit, three tools of the MCP server that execute a workflow, and it
+  was merged in. On the merged tree: the contract's drift check (48 operations, 10 kinds, 17 MCP tools) and its 19
+  tests; the MCP server's 25; the agent service's 796; the React app's 1,547 with its type check;
+  `"ResourceCatalogService/test"`: 80; the chart rendered as before.
+- **Not checked:** nothing of Stage 2 has run on a stack: step 5 does that, the three tools among it.
 
 ## Stage 3: Folders For UDFs, On Every Node
 
