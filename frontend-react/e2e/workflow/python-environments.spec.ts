@@ -41,6 +41,30 @@ class ProcessTupleOperator(UDFOperatorV2):
         yield tuple_
 `;
 
+// A UDF that tries to write where its unit has the builds of environments: at their root, and inside the build it
+// runs in. It adds what came of each try, and whether its own Python is one of those builds.
+const writing = `from pytexera import *
+import errno
+import os
+import sys
+
+class ProcessTupleOperator(UDFOperatorV2):
+    @overrides
+    def process_tuple(self, tuple_: Tuple, port: int) -> Iterator[Optional[TupleLike]]:
+        builds = "/var/lib/texera/environments"
+        tries = []
+        for folder in (builds, sys.prefix):
+            try:
+                with open(os.path.join(folder, "written-by-a-udf"), "w") as file:
+                    file.write("x")
+                tries.append("written")
+            except OSError as refused:
+                tries.append(errno.errorcode.get(refused.errno, str(refused.errno)))
+        runs_in_a_build = sys.prefix.startswith(builds + "/")
+        tuple_["wrote"] = ", ".join(tries) + "; in a build: " + str(runs_in_a_build)
+        yield tuple_
+`;
+
 /** Puts lines of text, then a Python UDF with `code` that adds `column` of `type`, on the canvas. */
 async function addUdf(editor: WorkflowEditor, lines: string, code: string, column: string, type: string) {
   await editor.addOperator("Text Input");
@@ -59,8 +83,8 @@ async function addUdf(editor: WorkflowEditor, lines: string, code: string, colum
 }
 
 test.describe("Python environments", () => {
-  // The computing unit has no Python of its own: it fetches the builds of the environment each operator runs in, and
-  // the first run on a new stack waits for Default's build.
+  // The computing unit has no Python of its own: it runs the builds of the environment each operator runs in, which
+  // it has mounted from the file space, and the first run on a new stack waits for Default's build.
   test.describe.configure({ timeout: 10 * 60_000 });
 
   test("a Python UDF runs in the environment picked on its card, which brings the package it imports", async ({
@@ -118,6 +142,23 @@ test.describe("Python environments", () => {
       ).toHaveAttribute("href", new RegExp(`/environments/${environment.rid}\\?version=${version}$`));
     }
     await expect(await ranIn(2)).toContainText(/Default v\d+/);
+  });
+
+  test("a Python UDF cannot change the builds its unit runs, which the unit has read-only", async ({
+    editor,
+    backend,
+  }) => {
+    const workflow = await backend.createWorkflow(backend.workflowName("read-only-builds"));
+    await editor.open(workflow);
+    await addUdf(editor, "ada", writing, "wrote", "string");
+    await editor.keepResult("Python UDF");
+
+    await editor.execute();
+    await expect(editor.operator("Python UDF")).toContainText(/Completed1 → 1 row/);
+    await editor.openResult("Python UDF", "1 row");
+    // Refused by the mount itself, a read-only file system (EROFS), at the root of the builds and inside the build
+    // the UDF runs in: not by a file's mode, which the account a unit runs as could change.
+    await expect(editor.resultCell("EROFS, EROFS; in a build: True")).toBeVisible();
   });
 
   test("a bar chart runs in Plotting, the environment it needs", async ({ editor, backend }) => {

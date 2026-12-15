@@ -58,7 +58,7 @@ for (const { demo, owner } of demos) {
     playwright,
     baseURL,
   }) => {
-    // A unit that is new fetches the builds of the environments first, and each workflow executes in turn.
+    // On a new stack the builds of the environments are made first, and each workflow executes in turn.
     test.setTimeout(20 * 60_000);
     const names = workflowNames(demo);
     const theirs = await Backend.signIn(playwright.request, owner).catch(() => undefined);

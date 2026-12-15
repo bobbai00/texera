@@ -31,7 +31,7 @@ class GenerateOperator(UDFSourceOperator):
 
 test.describe("a computing unit of several nodes", () => {
   test.skip(process.env.E2E_UNIT !== "kubernetes", "Only a deployment on Kubernetes makes a unit of several nodes.");
-  // Three pods start, and each node fetches Default's build before the run.
+  // Three pods start, and each node runs Default's build, which every pod of the unit has mounted.
   test.describe.configure({ timeout: 10 * 60_000 });
 
   test("spreads the workers of an operator across its main node and its worker nodes", async ({
