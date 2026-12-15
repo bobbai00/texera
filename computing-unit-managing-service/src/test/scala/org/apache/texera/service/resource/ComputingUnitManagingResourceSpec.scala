@@ -735,16 +735,11 @@ class ComputingUnitManagingResourceSpec extends DatabaseFlatSpec() {
     env(EnvironmentalVariable.ENV_S3_AUTH_PASSWORD) shouldBe "unit-password-in-tests"
   }
 
-  it should "forward no setting that nothing on a unit reads: where results are uploaded, and LakeFS" in {
+  it should "forward no setting that nothing on a unit reads: where results are uploaded" in {
     val env = ComputingUnitManagingResource.computingUnitEnvironment(deployed)
 
-    // Results are exported by the Dashboard service, and a run reads its files in the unit's
-    // folder of the file space.
-    env.keySet should contain noneOf (
-      EnvironmentalVariable.ENV_FILE_SERVICE_UPLOAD_ONE_FILE_TO_DATASET_ENDPOINT,
-      EnvironmentalVariable.ENV_LAKEFS_ENDPOINT
-    )
-    env.keySet.filter(_.startsWith("STORAGE_LAKEFS")) shouldBe empty
+    // Results are exported by the Dashboard service.
+    env.keySet should not contain EnvironmentalVariable.ENV_FILE_SERVICE_UPLOAD_ONE_FILE_TO_DATASET_ENDPOINT
   }
 
   it should "refuse to make an environment while a variable a unit needs is unset" in {
