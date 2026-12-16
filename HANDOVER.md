@@ -1299,7 +1299,10 @@ for a long call: one call that executes and waits a short while, and one that re
 
 1. Design: [`design/file-space.md`](design/file-space.md), approved on December 14, 2026. One folder tree holds
    datasets, models and environments, and units mount their part of it read-only. It has five stages; its Status
-   table says where each stands, and each stage ends by updating it.
+   table says where each stands, and each stage ends by updating it. Beside it,
+   [`design/file-and-directory-management.md`](design/file-and-directory-management.md) makes the case for it, from
+   use cases to evaluation, and [`design/file-space-questions.md`](design/file-space-questions.md) holds the
+   questions asked after Stage 3.
 2. Stage 0 is done (`29b4549fd`, `980edb3e0`, and the commit that added this section). The module
    `common/file-space` (sbt project `FileSpace`) holds the conformance check: `sbt "FileSpace/stage"`, then
    `common/file-space/target/universal/stage/bin/file-space <folder> [--read-only <mount>]`. A storage is supported

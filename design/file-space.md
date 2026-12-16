@@ -22,6 +22,10 @@
 Design note for Texera 2.0 (branch `t20/catalog`), approved on December 14, 2026. It is the plan of record for how
 datasets, models and environments are stored and how they reach a computing unit. Read it before changing either.
 
+Two notes sit beside it: [`file-and-directory-management.md`](file-and-directory-management.md) makes the case for
+it, from use cases to evaluation, and [`file-space-questions.md`](file-space-questions.md) holds the questions asked
+after Stage 3, with their answers.
+
 ## Status
 
 | Stage | What | Status |
@@ -30,7 +34,7 @@ datasets, models and environments are stored and how they reach a computing unit
 | 1 | The file space, and environments mounted from it | done on December 14, 2026: [What Stage 1 Built](#what-stage-1-built) |
 | 2 | Datasets and models are folders; LakeFS and the mounter leave | done on December 15, 2026: [What Stage 2 Built](#what-stage-2-built) |
 | 3 | Folders for UDFs, on every node | done on December 15, 2026: [What Stage 3 Built](#what-stage-3-built) |
-| 4 | Many machines | not started |
+| 4 | Many machines | in progress since December 15, 2026: the import with several writers is committed |
 
 Each stage ends by updating this table. Stage 0 adds what it measured.
 
@@ -1394,7 +1398,7 @@ Stage 0 ran what stood here. It left these:
 ## Questions The Discussion Settled
 
 The design came out of a discussion. These are its questions, in the order they came up, each with the answer the
-design holds.
+design holds. The questions asked after Stage 3 are in [`file-space-questions.md`](file-space-questions.md).
 
 1. **What is the abstraction for the disk of a computing unit?** A unit has no storage of its own to manage. What it
    reads is folders of one shared file space; what it produces goes to the tables and the object store.
