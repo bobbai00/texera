@@ -20,7 +20,7 @@
 package org.apache.texera.service.resource
 
 import jakarta.ws.rs._
-import org.apache.texera.amber.core.storage.util.LakeFSStorageClient
+import org.apache.texera.amber.core.storage.util.VersionedFileStorageClient
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.service.`type`.{ExistingUploadFile, ExistingUploadFilesRequest}
@@ -32,6 +32,8 @@ import scala.jdk.CollectionConverters._
 // that lets a client skip re-sending bytes, the owner facet for the list page,
 // and the framework/format metadata labels.
 class ModelApiForUiSpec extends ModelResourceTestSupport("model_ui_owner") {
+
+  private def storage: VersionedFileStorageClient = VersionedFileStorageClient.getInstance()
 
   private val strangerUser: User = mkUser("model_ui_stranger")
   override protected def extraUsers: Seq[User] = Seq(strangerUser)
@@ -410,7 +412,7 @@ class ModelApiForUiSpec extends ModelResourceTestSupport("model_ui_owner") {
   it should "still list a model whose repository size cannot be read" in {
     // An unreadable size degrades to 0 rather than dropping the row.
     val model = newModel()
-    LakeFSStorageClient.deleteRepo(model.model.getRepositoryName)
+    storage.deleteRepo(model.model.getRepositoryName)
 
     val listed = modelResource.listModels(sessionUser).find(_.model.getMid == model.model.getMid)
 

@@ -401,6 +401,10 @@ object ComputingUnitManagingResource {
       EnvironmentalVariable.ENV_JDBC_URL -> StorageConfig.jdbcUrl,
       EnvironmentalVariable.ENV_JDBC_USERNAME -> StorageConfig.jdbcUsername,
       EnvironmentalVariable.ENV_JDBC_PASSWORD -> StorageConfig.jdbcPassword,
+      // Which storage holds dataset and model files. A unit reads it directly when it lists the
+      // files of a version (FileListerSourceOpExec).
+      EnvironmentalVariable.ENV_VERSIONED_FILE_TYPE -> StorageConfig.versionedFileStorageType,
+      EnvironmentalVariable.ENV_S3_VERSIONED_FILES_BUCKET -> StorageConfig.s3VersionedFilesBucket,
       // Variables for reading files & exporting results
       // LakeFS endpoint is passed to CU to make CU work in dev mode(using localhost & using default LakeFS credentials)
       // LakeFS credentials should NOT be passed to CU

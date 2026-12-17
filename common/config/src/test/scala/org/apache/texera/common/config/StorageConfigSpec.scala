@@ -51,6 +51,21 @@ class StorageConfigSpec extends AnyFlatSpec with Matchers {
     StorageConfig.ENV_CLEANUP_INTERVAL_MINUTES shouldBe "STORAGE_CLEANUP_INTERVAL_MINUTES"
   }
 
+  "StorageConfig versioned file settings" should "default to LakeFS, so merging moves no deployment" in {
+    if (sys.env.get(EnvironmentalVariable.ENV_VERSIONED_FILE_TYPE).isEmpty) {
+      StorageConfig.versionedFileStorageType shouldBe "lakefs"
+    }
+  }
+
+  it should "default the S3 storage's bucket, and presign for the S3 endpoint itself" in {
+    if (sys.env.get(EnvironmentalVariable.ENV_S3_VERSIONED_FILES_BUCKET).isEmpty) {
+      StorageConfig.s3VersionedFilesBucket shouldBe "texera-versioned-files"
+    }
+    if (sys.env.get("STORAGE_S3_PRESIGNED_ENDPOINT").isEmpty) {
+      StorageConfig.s3PresignedEndpoint shouldBe ""
+    }
+  }
+
   "StorageConfig warehouse settings" should "be on by default, and only with the REST catalog" in {
     // Only assert when the env override is unset, since it would win otherwise.
     if (sys.env.get(StorageConfig.ENV_WAREHOUSE_ENABLED).isEmpty) {

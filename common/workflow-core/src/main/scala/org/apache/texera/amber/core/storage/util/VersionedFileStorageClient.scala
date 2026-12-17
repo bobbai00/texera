@@ -19,6 +19,8 @@
 
 package org.apache.texera.amber.core.storage.util
 
+import org.apache.texera.common.config.StorageConfig
+
 import java.io.{File, InputStream}
 import scala.util.control.NonFatal
 
@@ -40,7 +42,7 @@ case class RepositoryFile(path: String, sizeBytes: Long)
   * A staged (uncommitted) change in a repository.
   *
   * @param diffType  "added", "changed" or "removed"
-  * @param sizeBytes size of the changed file, None for directories
+  * @param sizeBytes size of the file after the change, 0 for a removal
   */
 case class Diff(
     path: String,
@@ -71,9 +73,13 @@ case class MultipartUpload(uploadId: String, physicalAddress: String)
   * changed and removed, and a linear history of versions. [[createCommit]] turns what is staged
   * into the next version and names it with a version hash; a version never changes afterwards.
   *
+  * The version hash `main` names the newest version with the staged changes applied, wherever a
+  * method reads a version.
+  *
   * Every failure the storage reports is thrown as a [[VersionedFileStorageException]].
   *
-  * [[LakeFSStorageClient]] is the implementation in use. Callers reach it through
+  * There are two implementations: [[LakeFSStorageClient]] and [[S3VersionedFileStorageClient]].
+  * `storage.versioned-file.type` picks one, and callers reach it through
   * [[VersionedFileStorageClient.getInstance]], never by name.
   */
 trait VersionedFileStorageClient {
@@ -85,7 +91,12 @@ trait VersionedFileStorageClient {
   // Repositories
   // ---------------------------------------------------------------------------------------------
 
-  /** Creates an empty repository. */
+  /**
+    * Creates an empty repository. Throws with status 409 if the name is taken.
+    *
+    * @throws java.lang.IllegalArgumentException if the name breaks
+    *   [[VersionedFileStorageClient.requireValidRepositoryName]]'s rule
+    */
   def initRepo(repoName: String): Unit
 
   /** Deletes a repository and every file stored for it. */
@@ -111,16 +122,25 @@ trait VersionedFileStorageClient {
   // Staging area
   // ---------------------------------------------------------------------------------------------
 
-  /** The staged (uncommitted) changes of a repository. */
+  /**
+    * The staged (uncommitted) changes of a repository, in path order. A file uploaded with the
+    * bytes it has in the newest version is no change.
+    */
   def retrieveUncommittedObjects(repoName: String): List[Diff]
 
-  /** Stages the removal of a file. */
+  /**
+    * Stages the removal of a file. A file that was only staged is dropped instead; a path with
+    * no file is left as it is.
+    */
   def deleteObject(repoName: String, filePath: String): Unit
 
   /** Discards the staged change of one file, restoring it to its last committed state. */
   def resetObjectUploadOrDeletion(repoName: String, filePath: String): Unit
 
-  /** Last-modified time of a staged file, as Unix epoch seconds. */
+  /**
+    * When the file at `filePath` was last uploaded, as Unix epoch seconds, looking at the newest
+    * version with the staged changes applied. Throws with status 404 if there is no file there.
+    */
   def getStagedObjectMtime(repoName: String, filePath: String): Long
 
   // ---------------------------------------------------------------------------------------------
@@ -136,7 +156,8 @@ trait VersionedFileStorageClient {
 
   /**
     * Uploads one part of the upload that `uploadId` and `physicalAddress` name, reading exactly
-    * `contentLength` bytes from `inputStream`.
+    * `contentLength` bytes from `inputStream`. The bytes go straight to the object store, and a
+    * failure there, such as an upload that is gone, is thrown as the store's client raises it.
     *
     * @return the part's ETag without quotes, which [[completeMultipartUpload]] takes back;
     *         empty if the storage returned none
@@ -151,7 +172,8 @@ trait VersionedFileStorageClient {
   ): String
 
   /**
-    * Assembles the uploaded parts into the staged file.
+    * Assembles the uploaded parts into the staged file, replacing any file staged at that path.
+    * Throws with status 404 if the upload is gone.
     *
     * @param partsList (part number, ETag) pairs, in any order
     */
@@ -175,10 +197,13 @@ trait VersionedFileStorageClient {
   // Versions
   // ---------------------------------------------------------------------------------------------
 
-  /** Commits the staged changes as a new version and returns its version hash. */
+  /**
+    * Commits the staged changes as a new version and returns its version hash. Throws with
+    * status 400 if nothing is staged.
+    */
   def createCommit(repoName: String, commitMessage: String): String
 
-  /** Every file of a version. */
+  /** Every file of a version, in path order. */
   def retrieveObjectsOfVersion(repoName: String, versionHash: String): List[RepositoryFile]
 
   /** Size in bytes of a file of a version. */
@@ -187,7 +212,10 @@ trait VersionedFileStorageClient {
   /** Downloads a file of a version to a temporary file, which the caller deletes. */
   def getFileFromRepo(repoName: String, versionHash: String, filePath: String): File
 
-  /** A time-limited URL that serves a file of a version to a client holding no credentials. */
+  /**
+    * A time-limited URL that serves a file of a version to a client holding no credentials, as an
+    * attachment named after the file, so that a browser saves it under that name.
+    */
   def getFilePresignedUrl(repoName: String, versionHash: String, filePath: String): String
 }
 
@@ -195,9 +223,37 @@ object VersionedFileStorageClient {
 
   @volatile private var replacement: Option[VersionedFileStorageClient] = None
 
-  /** The versioned file storage of this deployment. */
-  def getInstance(): VersionedFileStorageClient = replacement.getOrElse(LakeFSStorageClient)
+  private lazy val configured: VersionedFileStorageClient =
+    StorageConfig.versionedFileStorageType match {
+      case "lakefs" => LakeFSStorageClient
+      case "s3"     => S3VersionedFileStorageClient
+      case other =>
+        throw new IllegalArgumentException(
+          s"storage.versioned-file.type (STORAGE_VERSIONED_FILE_TYPE) is '$other'; " +
+            "it must be 'lakefs' or 's3'"
+        )
+    }
+
+  /** The versioned file storage of this deployment, as `storage.versioned-file.type` picks it. */
+  def getInstance(): VersionedFileStorageClient = replacement.getOrElse(configured)
 
   /** Makes `client` the instance every caller gets, in place of the default. */
   def replaceInstance(client: VersionedFileStorageClient): Unit = replacement = Some(client)
+
+  /**
+    * Throws unless `repoName` is 3 to 63 lowercase letters, digits and hyphens, not starting with
+    * a hyphen. This is LakeFS's rule (https://docs.lakefs.io/latest/understand/model/#repository);
+    * every implementation applies it, so any of them takes the names another one took.
+    */
+  def requireValidRepositoryName(repoName: String): Unit =
+    if (!RepositoryNamePattern.matches(repoName)) {
+      throw new IllegalArgumentException(
+        s"Invalid repository name: '$repoName'. " +
+          "Repository names must be 3-63 characters long, " +
+          "contain only lowercase letters, numbers, and hyphens, " +
+          "and cannot start with a hyphen."
+      )
+    }
+
+  private val RepositoryNamePattern = "^[a-z0-9][a-z0-9-]{2,62}$".r
 }

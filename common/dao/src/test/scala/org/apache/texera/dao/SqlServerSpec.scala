@@ -90,6 +90,40 @@ class SqlServerSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
   }
 
   // -------------------------------------------------------------------------
+  // SqlServer.createIndependentDSLContext
+  //
+  // MockTexeraDB points SqlServer at the test database, so the independent
+  // context reaches the same database as getDSLContext, through its own pool.
+  // -------------------------------------------------------------------------
+
+  "SqlServer.createIndependentDSLContext" should "reach the same database as the main context" in {
+    val dsl = getDSLContext
+    dsl.execute("CREATE TABLE IF NOT EXISTS _independent_ctx_test (v INT)")
+    try {
+      dsl.execute("INSERT INTO _independent_ctx_test VALUES (7)")
+      val independent = SqlServer.getInstance().createIndependentDSLContext()
+      independent.fetchCount(DSL.table(DSL.name("_independent_ctx_test"))) shouldBe 1
+    } finally {
+      dsl.execute("DROP TABLE IF EXISTS _independent_ctx_test")
+    }
+  }
+
+  it should "work outside a transaction that is open on the main context" in {
+    val dsl = getDSLContext
+    dsl.execute("CREATE TABLE IF NOT EXISTS _independent_ctx_test (v INT)")
+    try {
+      SqlServer.withTransaction(dsl) { ctx =>
+        ctx.execute("INSERT INTO _independent_ctx_test VALUES (7)")
+        // The insert is not committed yet, and only the transaction's own connection sees it.
+        val independent = SqlServer.getInstance().createIndependentDSLContext()
+        independent.fetchCount(DSL.table(DSL.name("_independent_ctx_test"))) shouldBe 0
+      }
+    } finally {
+      dsl.execute("DROP TABLE IF EXISTS _independent_ctx_test")
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // HikariCP pool lifecycle and configuration
   //
   // These tests create their own HikariDataSource against the embedded Postgres

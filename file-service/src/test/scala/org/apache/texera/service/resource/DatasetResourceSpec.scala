@@ -23,7 +23,7 @@ import ch.qos.logback.classic.{Level, Logger}
 import jakarta.ws.rs._
 import jakarta.ws.rs.core._
 import org.apache.texera.amber.core.storage.util.{
-  LakeFSStorageClient,
+  VersionedFileStorageClient,
   VersionedFileStorageException
 }
 import org.apache.texera.auth.SessionUser
@@ -77,6 +77,8 @@ class DatasetResourceSpec
     with MockTexeraDB
     with MockLakeFS
     with BeforeAndAfterEach {
+
+  private def storage: VersionedFileStorageClient = VersionedFileStorageClient.getInstance()
 
   // ---------- Response entity helpers ----------
   private def entityAsScalaMap(resp: Response): Map[String, Any] = {
@@ -196,12 +198,12 @@ class DatasetResourceSpec
 
   private lazy val testDatasetVersion: DatasetVersion = {
     try {
-      LakeFSStorageClient.initRepo(baseDataset.getRepositoryName)
+      storage.initRepo(baseDataset.getRepositoryName)
     } catch {
       case e: VersionedFileStorageException if e.status == 409 =>
     }
 
-    LakeFSStorageClient.writeFileToRepo(
+    writeFileToRepo(
       baseDataset.getRepositoryName,
       "test-cover.jpg",
       new ByteArrayInputStream(testImageBytes)
@@ -262,7 +264,7 @@ class DatasetResourceSpec
 
     // Multipart repo must exist for presigned multipart init to succeed.
     // If it already exists, ignore 409.
-    try LakeFSStorageClient.initRepo(multipartDataset.getRepositoryName)
+    try storage.initRepo(multipartDataset.getRepositoryName)
     catch {
       case e: VersionedFileStorageException if e.status == 409 => // ok
     }
@@ -390,7 +392,7 @@ class DatasetResourceSpec
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
 
-    LakeFSStorageClient.initRepo(dataset.getRepositoryName)
+    storage.initRepo(dataset.getRepositoryName)
 
     val response = datasetResource.deleteDataset(dataset.getDid, sessionUser)
 
@@ -408,7 +410,7 @@ class DatasetResourceSpec
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
 
-    LakeFSStorageClient.initRepo(dataset.getRepositoryName)
+    storage.initRepo(dataset.getRepositoryName)
 
     assertThrows[ForbiddenException] {
       datasetResource.deleteDataset(dataset.getDid, sessionUser2)
@@ -426,7 +428,7 @@ class DatasetResourceSpec
     dataset.setIsPublic(true)
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
-    // intentionally no LakeFSStorageClient.initRepo: the repository does not exist in LakeFS
+    // intentionally no storage.initRepo: the repository does not exist in LakeFS
 
     val ex = intercept[NotFoundException] {
       datasetResource.deleteDataset(dataset.getDid, sessionUser)
@@ -768,7 +770,7 @@ class DatasetResourceSpec
 
     nextDid() shouldBe didBefore
     val notFound = intercept[VersionedFileStorageException] {
-      LakeFSStorageClient.retrieveUncommittedObjects(s"dataset-$didBefore")
+      storage.retrieveUncommittedObjects(s"dataset-$didBefore")
     }
     notFound.status shouldEqual 404
   }
@@ -805,15 +807,15 @@ class DatasetResourceSpec
     dataset.setIsPublic(true)
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
-    LakeFSStorageClient.initRepo(repoName)
+    storage.initRepo(repoName)
 
     val committed = "committed".getBytes(StandardCharsets.UTF_8)
-    LakeFSStorageClient.writeFileToRepo(
+    writeFileToRepo(
       repoName,
       "committed.csv",
       new ByteArrayInputStream(committed)
     )
-    val commit = LakeFSStorageClient.createCommit(repoName, "commit existing file")
+    val commit = storage.createCommit(repoName, "commit existing file")
     val version = new DatasetVersion()
     version.setDid(dataset.getDid)
     version.setCreatorUid(ownerUser.getUid)
@@ -822,7 +824,7 @@ class DatasetResourceSpec
     new DatasetVersionDao(getDSLContext.configuration()).insert(version)
 
     val staged = "staged".getBytes(StandardCharsets.UTF_8)
-    LakeFSStorageClient.writeFileToRepo(repoName, "staged.csv", new ByteArrayInputStream(staged))
+    writeFileToRepo(repoName, "staged.csv", new ByteArrayInputStream(staged))
 
     val resp = datasetResource.findExistingUploadFiles(
       dataset.getDid,
@@ -854,15 +856,15 @@ class DatasetResourceSpec
     dataset.setIsPublic(true)
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
-    LakeFSStorageClient.initRepo(repoName)
+    storage.initRepo(repoName)
 
     val committed = "committed".getBytes(StandardCharsets.UTF_8)
-    LakeFSStorageClient.writeFileToRepo(
+    writeFileToRepo(
       repoName,
       "committed.csv",
       new ByteArrayInputStream(committed)
     )
-    val commit = LakeFSStorageClient.createCommit(repoName, "commit normalized file")
+    val commit = storage.createCommit(repoName, "commit normalized file")
     val version = new DatasetVersion()
     version.setDid(dataset.getDid)
     version.setCreatorUid(ownerUser.getUid)
@@ -893,7 +895,7 @@ class DatasetResourceSpec
     dataset.setIsPublic(true)
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
-    LakeFSStorageClient.initRepo(repoName)
+    storage.initRepo(repoName)
 
     val resp = datasetResource.findExistingUploadFiles(
       dataset.getDid,
@@ -973,7 +975,7 @@ class DatasetResourceSpec
     dataset.setIsPublic(true)
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
-    // intentionally no LakeFSStorageClient.initRepo: the repository does not exist in LakeFS
+    // intentionally no storage.initRepo: the repository does not exist in LakeFS
 
     val ex = intercept[NotFoundException] {
       datasetResource.getDataset(dataset.getDid, sessionUser)
@@ -1089,7 +1091,7 @@ class DatasetResourceSpec
     dataset.setIsPublic(true)
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
-    LakeFSStorageClient.initRepo(repoName)
+    storage.initRepo(repoName)
 
     val result = datasetResource.listDatasets(sessionUser)
 
@@ -1107,9 +1109,9 @@ class DatasetResourceSpec
     dataset.setIsPublic(true)
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
-    LakeFSStorageClient.initRepo(repoName)
+    storage.initRepo(repoName)
     // Simulate the DB/LakeFS mismatch: delete the repo directly, leaving the DB row.
-    LakeFSStorageClient.deleteRepo(repoName)
+    storage.deleteRepo(repoName)
 
     val result = datasetResource.listDatasets(sessionUser)
 
@@ -1126,7 +1128,7 @@ class DatasetResourceSpec
     dataset.setIsPublic(true)
     dataset.setIsDownloadable(true)
     datasetDao.insert(dataset)
-    LakeFSStorageClient.initRepo(repoName)
+    storage.initRepo(repoName)
 
     // Grant explicit READ access so the dataset is fetched by BOTH the explicit-access
     // path and the public path — exercises the dedup branch in the merge loop.
@@ -2737,7 +2739,7 @@ class DatasetResourceSpec
     finishUpload(filePath).getStatus shouldEqual 200
     // If anything "accepted" the extra bytes, the committed object would exceed declared size.
     val repoName = multipartDataset.getRepositoryName
-    val downloaded = LakeFSStorageClient.getFileFromRepo(repoName, "main", filePath)
+    val downloaded = storage.getFileFromRepo(repoName, "main", filePath)
     Files.size(Paths.get(downloaded.toURI)) shouldEqual declared.toLong
 
     val expected = sha256OfChunks(Seq(first))
@@ -2929,7 +2931,7 @@ class DatasetResourceSpec
     finishUpload(filePath).getStatus shouldEqual 200
 
     val repoName = multipartDataset.getRepositoryName
-    val downloaded = LakeFSStorageClient.getFileFromRepo(repoName, "main", filePath)
+    val downloaded = storage.getFileFromRepo(repoName, "main", filePath)
     val gotBytes = Files.readAllBytes(Paths.get(downloaded.toURI))
 
     gotBytes.toSeq shouldEqual bytes1.toSeq
@@ -2976,7 +2978,7 @@ class DatasetResourceSpec
     // Oversized objects must not remain accessible after finish (rollback happened).
     val repoName = multipartDataset.getRepositoryName
     val notFound = intercept[VersionedFileStorageException] {
-      LakeFSStorageClient.getFileFromRepo(repoName, "main", filePath)
+      storage.getFileFromRepo(repoName, "main", filePath)
     }
     notFound.status shouldEqual 404
 
@@ -3364,7 +3366,7 @@ class DatasetResourceSpec
 
     val repoName = multipartDataset.getRepositoryName
     val ref = "main"
-    val downloaded = LakeFSStorageClient.getFileFromRepo(repoName, ref, filePath)
+    val downloaded = storage.getFileFromRepo(repoName, ref, filePath)
 
     val got = sha256OfFile(Paths.get(downloaded.toURI))
     got.toSeq shouldEqual expected.toSeq
@@ -3391,7 +3393,7 @@ class DatasetResourceSpec
 
     val repoName = multipartDataset.getRepositoryName
     val ref = "main"
-    val downloaded = LakeFSStorageClient.getFileFromRepo(repoName, ref, filePath)
+    val downloaded = storage.getFileFromRepo(repoName, ref, filePath)
 
     val gotHash = sha256OfFile(Paths.get(downloaded.toURI))
     gotHash.toSeq should not equal intendedHash.toSeq
@@ -3729,11 +3731,11 @@ class DatasetResourceSpec
   "LakeFS pagination" should "return all files when count exceeds one page for both uncommitted and committed objects" taggedAs Slow in {
     val repoName =
       s"pagination-${System.nanoTime()}-${Random.alphanumeric.take(6).mkString.toLowerCase}"
-    LakeFSStorageClient.initRepo(repoName)
+    storage.initRepo(repoName)
 
     val totalFiles = 110
     (1 to totalFiles).foreach { i =>
-      LakeFSStorageClient.writeFileToRepo(
+      writeFileToRepo(
         repoName,
         s"file-$i.txt",
         new ByteArrayInputStream(s"content-$i".getBytes(StandardCharsets.UTF_8))
@@ -3741,11 +3743,11 @@ class DatasetResourceSpec
     }
 
     // before commit: 110 files should appear as uncommitted diffs
-    LakeFSStorageClient.retrieveUncommittedObjects(repoName).size shouldEqual totalFiles
+    storage.retrieveUncommittedObjects(repoName).size shouldEqual totalFiles
 
     // after commit: 110 files should appear as committed objects
-    val commit = LakeFSStorageClient.createCommit(repoName, "commit all files")
-    LakeFSStorageClient.retrieveObjectsOfVersion(repoName, commit).size shouldEqual totalFiles
+    val commit = storage.createCommit(repoName, "commit all files")
+    storage.retrieveObjectsOfVersion(repoName, commit).size shouldEqual totalFiles
   }
 
   // ===========================================================================
@@ -3774,17 +3776,17 @@ class DatasetResourceSpec
     dataset.setOwnerUid(ownerUser.getUid)
     datasetDao.insert(dataset)
 
-    LakeFSStorageClient.initRepo(repositoryName)
+    storage.initRepo(repositoryName)
     files.foreach {
       case (path, content) =>
-        LakeFSStorageClient.writeFileToRepo(
+        writeFileToRepo(
           repositoryName,
           path,
           new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))
         )
     }
     // The file-node reads list COMMITTED objects, so commit before pinning the hash.
-    val commit = LakeFSStorageClient.createCommit(repositoryName, s"seed $prefix")
+    val commit = storage.createCommit(repositoryName, s"seed $prefix")
 
     val version = new DatasetVersion
     version.setDid(dataset.getDid)
@@ -3988,13 +3990,13 @@ class DatasetResourceSpec
   // repository holds one staged (uncommitted) file and no version row yet.
   private def seedDatasetWithStagedFile(prefix: String): Dataset = {
     val dataset = seedDataset(s"$prefix-${System.nanoTime()}", ownerUser.getUid)
-    LakeFSStorageClient.initRepo(dataset.getRepositoryName)
+    storage.initRepo(dataset.getRepositoryName)
     stageFile(dataset, "staged.txt")
     dataset
   }
 
   private def stageFile(dataset: Dataset, path: String): Unit =
-    LakeFSStorageClient.writeFileToRepo(
+    writeFileToRepo(
       dataset.getRepositoryName,
       path,
       new ByteArrayInputStream("content".getBytes(StandardCharsets.UTF_8))
@@ -4040,7 +4042,7 @@ class DatasetResourceSpec
 
     // Nothing was committed: the file is still staged, so the dataset page keeps showing it
     // as a pending change.
-    LakeFSStorageClient
+    storage
       .retrieveUncommittedObjects(dataset.getRepositoryName)
       .map(_.path) shouldBe List("staged.txt")
 
@@ -4084,7 +4086,7 @@ class DatasetResourceSpec
 
     // Nothing was committed: the file is still staged and no version row exists, so the retry
     // with a usable description succeeds as the first version.
-    LakeFSStorageClient
+    storage
       .retrieveUncommittedObjects(dataset.getRepositoryName)
       .map(_.path) shouldBe List("staged.txt")
     val retried = createVersion(dataset, "2024-01 snapshot")

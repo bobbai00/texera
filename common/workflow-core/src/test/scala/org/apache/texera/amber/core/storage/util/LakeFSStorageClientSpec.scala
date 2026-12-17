@@ -558,6 +558,48 @@ class LakeFSStorageClientSpec
     onlyRequest.query.get("path") shouldBe Some(path)
   }
 
+  it should "report an upload the object store no longer has with status 404" in {
+    val repo = "texera-mpu"
+    stub {
+      case StubRequest("PUT", p, _, _)
+          if p == s"/api/v1/repositories/$repo/branches/main/staging/pmpu/upload-gone" =>
+        // As for an abort, lakeFS wraps the store's NoSuchUpload in a 500.
+        StubResponse(500, """{"message":"NoSuchUpload: The specified upload does not exist."}""")
+    }
+
+    val ex = intercept[VersionedFileStorageException] {
+      LakeFSStorageClient.completeMultipartUpload(
+        repo,
+        "data/big.bin",
+        "upload-gone",
+        List(1 -> "etag-1"),
+        "s3://b/phys"
+      )
+    }
+    // An upload that was aborted or cleaned up meanwhile is gone, which is not a server error.
+    ex.status shouldEqual 404
+  }
+
+  it should "keep any other server error a server error" in {
+    val repo = "texera-mpu"
+    stub {
+      case StubRequest("PUT", p, _, _)
+          if p == s"/api/v1/repositories/$repo/branches/main/staging/pmpu/upload-1" =>
+        StubResponse(500, """{"message":"connection refused"}""")
+    }
+
+    val ex = intercept[VersionedFileStorageException] {
+      LakeFSStorageClient.completeMultipartUpload(
+        repo,
+        "data/big.bin",
+        "upload-1",
+        List(1 -> "etag-1"),
+        "s3://b/phys"
+      )
+    }
+    ex.status shouldEqual 500
+  }
+
   "abortMultipartUpload" should "delete the upload and name its physical address" in {
     val repo = "texera-mpu"
     val path = "data/big.bin"

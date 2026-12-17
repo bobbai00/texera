@@ -84,6 +84,9 @@ object StorageConfig {
   val icebergTableCommitMaxRetryWaitMs: Int =
     conf.getInt("storage.iceberg.table.commit.retry.max-wait-ms")
 
+  // Versioned file storage: "lakefs" or "s3"
+  val versionedFileStorageType: String = conf.getString("storage.versioned-file.type")
+
   // LakeFS specifics
   // lakefsEndpoint is a var because in test we need to override it to point to the test container
   var lakefsEndpoint: String = conf.getString("storage.lakefs.endpoint")
@@ -100,6 +103,8 @@ object StorageConfig {
   val s3Username: String = conf.getString("storage.s3.auth.username")
   val s3Password: String = conf.getString("storage.s3.auth.password")
   val s3LargeBinariesBucket: String = conf.getString("storage.s3.large-binaries-bucket")
+  val s3VersionedFilesBucket: String = conf.getString("storage.s3.versioned-files-bucket")
+  val s3PresignedEndpoint: String = conf.getString("storage.s3.presigned-endpoint")
   val s3MultipartUploadPartSize: Long = parseSizeStringToBytes(
     conf.getString("storage.s3.multipart.part-size")
   )

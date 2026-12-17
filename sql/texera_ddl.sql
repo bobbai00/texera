@@ -731,6 +731,34 @@ CREATE TABLE IF NOT EXISTS user_jupyter
     FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE
 );
 
+-- The S3 implementation of versioned file storage (storage.versioned-file.type = s3) keeps the
+-- files and version manifests of each repository in S3, and in these tables each repository's
+-- newest version and the changes staged on top of it.
+CREATE TABLE IF NOT EXISTS versioned_file_repository
+(
+    name              VARCHAR(128) PRIMARY KEY,
+    head_version_hash VARCHAR(64)  DEFAULT NULL
+);
+
+-- A staged upload names the object that holds its bytes; a staged removal has no object.
+CREATE TABLE IF NOT EXISTS versioned_file_staged_change
+(
+    repository_name VARCHAR(128) NOT NULL,
+    path            TEXT         NOT NULL,
+    object_key      TEXT         DEFAULT NULL,
+    size_bytes      BIGINT       DEFAULT NULL,
+    etag            TEXT         DEFAULT NULL,
+    staged_at       TIMESTAMPTZ  NOT NULL DEFAULT now(),
+
+    PRIMARY KEY (repository_name, path),
+
+    FOREIGN KEY (repository_name) REFERENCES versioned_file_repository(name) ON DELETE CASCADE,
+
+    CONSTRAINT chk_versioned_file_staged_change_upload
+        CHECK ((object_key IS NULL) = (size_bytes IS NULL)
+           AND (object_key IS NULL) = (etag IS NULL))
+);
+
 -- START Fulltext search index creation (DO NOT EDIT THIS LINE)
 CREATE EXTENSION IF NOT EXISTS pgroonga;
 

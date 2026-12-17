@@ -110,16 +110,7 @@ object LakeFSStorageClient extends VersionedFileStorageClient with LazyLogging {
   override def initRepo(
       repoName: String
   ): Unit = {
-    // validate repoName, see https://docs.lakefs.io/latest/understand/model/#repository
-    val repoNamePattern = "^[a-z0-9][a-z0-9-]{2,62}$".r
-    if (!repoNamePattern.matches(repoName)) {
-      throw new IllegalArgumentException(
-        s"Invalid repository name: '$repoName'. " +
-          "Repository names must be 3-63 characters long, " +
-          "contain only lowercase letters, numbers, and hyphens, " +
-          "and cannot start with a hyphen."
-      )
-    }
+    VersionedFileStorageClient.requireValidRepositoryName(repoName)
 
     // create repository
     val storageNamespace = s"$storageNamespaceURI/$repoName"
@@ -287,7 +278,7 @@ object LakeFSStorageClient extends VersionedFileStorageClient with LazyLogging {
     completePresignMultipartUpload.setPhysicalAddress(physicalAddress)
 
     toRepositoryFile(
-      execute(
+      executeOnUpload(
         experimentalApi
           .completePresignMultipartUpload(repoName, branchName, uploadId, filePath)
           .completePresignMultipartUpload(completePresignMultipartUpload)
@@ -297,20 +288,35 @@ object LakeFSStorageClient extends VersionedFileStorageClient with LazyLogging {
   }
 
   /**
-    * Aborts a multipart upload operation for a given file.
-    *
-    * An upload that is already gone is reported with status 404 in both shapes LakeFS gives it,
-    * because LakeFS does not normalise its object store's answer:
+    * Runs a call on a multipart upload, as [[execute]] does, except that an upload that is
+    * already gone is reported with status 404 in both shapes LakeFS gives it, because LakeFS does
+    * not normalise its object store's answer:
     *
     *   - `404` — LakeFS itself has no record of the upload.
-    *   - `500` whose body carries the object store's `NoSuchUpload` — LakeFS forwarded the abort
+    *   - `500` whose body carries the object store's `NoSuchUpload` — LakeFS forwarded the call
     *     and the store reported the upload gone. LakeFS wraps that backend status in a 500
     *     rather than passing the 404 through.
     *
-    * The second case is what a spec-conforming store returns: `AbortMultipartUpload` on an
-    * unknown upload id is a `NoSuchUpload` error in the S3 API. (MinIO, the store Texera used
-    * before RustFS, answered such an abort with success instead.) Matching on the `NoSuchUpload`
-    * code rather than on the bare 500 keeps every other server error an error.
+    * The second case is what a spec-conforming store returns: completing or aborting an unknown
+    * upload id is a `NoSuchUpload` error in the S3 API. (MinIO, the store Texera used before
+    * RustFS, answered such an abort with success instead.) Matching on the `NoSuchUpload` code
+    * rather than on the bare 500 keeps every other server error an error.
+    */
+  private def executeOnUpload[T](request: => T): T =
+    try request
+    catch {
+      case e: ApiException =>
+        val uploadIsGone =
+          e.getCode == 500 && Option(e.getResponseBody).exists(_.contains("NoSuchUpload"))
+        throw new VersionedFileStorageException(
+          if (uploadIsGone) 404 else e.getCode,
+          e.getMessage,
+          e
+        )
+    }
+
+  /**
+    * Aborts a multipart upload operation for a given file.
     *
     * @param repoName        Repository name.
     * @param filePath        File path within the repository.
@@ -326,21 +332,12 @@ object LakeFSStorageClient extends VersionedFileStorageClient with LazyLogging {
     val abortPresignMultipartUpload: AbortPresignMultipartUpload = new AbortPresignMultipartUpload
     abortPresignMultipartUpload.setPhysicalAddress(physicalAddress)
 
-    try {
+    executeOnUpload(
       experimentalApi
         .abortPresignMultipartUpload(repoName, branchName, uploadId, filePath)
         .abortPresignMultipartUpload(abortPresignMultipartUpload)
         .execute()
-    } catch {
-      case e: ApiException =>
-        val uploadIsGone =
-          e.getCode == 500 && Option(e.getResponseBody).exists(_.contains("NoSuchUpload"))
-        throw new VersionedFileStorageException(
-          if (uploadIsGone) 404 else e.getCode,
-          e.getMessage,
-          e
-        )
-    }
+    )
   }
 
   /**

@@ -23,10 +23,14 @@ import org.apache.texera.common.config.StorageConfig
 import software.amazon.awssdk.auth.credentials.{AwsBasicCredentials, StaticCredentialsProvider}
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.s3.model._
+import software.amazon.awssdk.services.s3.presigner.S3Presigner
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest
 import software.amazon.awssdk.services.s3.{S3Client, S3Configuration}
 import software.amazon.awssdk.core.sync.RequestBody
 
 import java.io.{ByteArrayInputStream, InputStream}
+import java.net.URI
+import java.time.Duration
 import scala.jdk.CollectionConverters._
 
 /**
@@ -55,6 +59,23 @@ object S3StorageClient {
       .serviceConfiguration(
         S3Configuration.builder().pathStyleAccessEnabled(true).build()
       )
+      .build()
+  }
+
+  // Signs download URLs for the presigned endpoint when one is set, because the client that
+  // follows them may reach the store at another address than this service does.
+  private lazy val s3Presigner: S3Presigner = {
+    val credentials = AwsBasicCredentials.create(StorageConfig.s3Username, StorageConfig.s3Password)
+    val endpoint =
+      Option(StorageConfig.s3PresignedEndpoint)
+        .filter(_.nonEmpty)
+        .getOrElse(StorageConfig.s3Endpoint)
+    S3Presigner
+      .builder()
+      .credentialsProvider(StaticCredentialsProvider.create(credentials))
+      .region(Region.of(StorageConfig.s3Region))
+      .endpointOverride(URI.create(endpoint))
+      .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
       .build()
   }
 
@@ -331,4 +352,114 @@ object S3StorageClient {
     s3Client.uploadPart(req, requestBody)
   }
 
+  /** Throws unless the bucket exists and the configured credentials reach it. */
+  def headBucket(bucketName: String): Unit =
+    s3Client.headBucket(HeadBucketRequest.builder().bucket(bucketName).build())
+
+  /** Writes `bytes` as the object `objectKey` in one request. */
+  def putObject(bucketName: String, objectKey: String, bytes: Array[Byte]): Unit =
+    s3Client.putObject(
+      PutObjectRequest.builder().bucket(bucketName).key(objectKey).build(),
+      RequestBody.fromBytes(bytes)
+    )
+
+  /** Size in bytes of an object. */
+  def objectSize(bucketName: String, objectKey: String): Long =
+    s3Client
+      .headObject(HeadObjectRequest.builder().bucket(bucketName).key(objectKey).build())
+      .contentLength()
+      .longValue()
+
+  /** Starts a multipart upload of `objectKey` and returns its upload id. */
+  def createMultipartUpload(bucketName: String, objectKey: String): String =
+    s3Client
+      .createMultipartUpload(
+        CreateMultipartUploadRequest.builder().bucket(bucketName).key(objectKey).build()
+      )
+      .uploadId()
+
+  /**
+    * Assembles the uploaded parts into the object `objectKey`.
+    *
+    * @param parts (part number, ETag) pairs, in ascending part number
+    * @return the object's ETag as the store returns it
+    */
+  def completeMultipartUpload(
+      bucketName: String,
+      objectKey: String,
+      uploadId: String,
+      parts: Seq[(Int, String)]
+  ): String = {
+    val completedParts = parts.map {
+      case (partNumber, eTag) => CompletedPart.builder().partNumber(partNumber).eTag(eTag).build()
+    }
+    s3Client
+      .completeMultipartUpload(
+        CompleteMultipartUploadRequest
+          .builder()
+          .bucket(bucketName)
+          .key(objectKey)
+          .uploadId(uploadId)
+          .multipartUpload(CompletedMultipartUpload.builder().parts(completedParts.asJava).build())
+          .build()
+      )
+      .eTag()
+  }
+
+  /** Cancels a multipart upload and drops its parts. */
+  def abortMultipartUpload(bucketName: String, objectKey: String, uploadId: String): Unit =
+    s3Client.abortMultipartUpload(
+      AbortMultipartUploadRequest
+        .builder()
+        .bucket(bucketName)
+        .key(objectKey)
+        .uploadId(uploadId)
+        .build()
+    )
+
+  /** Cancels every multipart upload in progress whose key begins with `prefix`. */
+  def abortMultipartUploads(bucketName: String, prefix: String): Unit =
+    s3Client
+      .listMultipartUploadsPaginator(
+        ListMultipartUploadsRequest.builder().bucket(bucketName).prefix(prefix).build()
+      )
+      .uploads()
+      .asScala
+      .foreach { upload =>
+        try abortMultipartUpload(bucketName, upload.key(), upload.uploadId())
+        catch {
+          // completed or aborted since it was listed
+          case e: S3Exception
+              if Option(e.awsErrorDetails()).exists(_.errorCode() == "NoSuchUpload") =>
+        }
+      }
+
+  /**
+    * A URL that serves the object `objectKey` to a client holding no credentials, for `expiry`.
+    *
+    * @param contentDisposition the Content-Disposition header the store answers with
+    */
+  def presignGetObject(
+      bucketName: String,
+      objectKey: String,
+      expiry: Duration,
+      contentDisposition: String
+  ): String =
+    s3Presigner
+      .presignGetObject(
+        GetObjectPresignRequest
+          .builder()
+          .signatureDuration(expiry)
+          .getObjectRequest(
+            GetObjectRequest
+              .builder()
+              .bucket(bucketName)
+              .key(objectKey)
+              .responseContentDisposition(contentDisposition)
+              .build()
+          )
+          .build()
+      )
+      .url()
+      .toString
 }

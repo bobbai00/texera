@@ -20,11 +20,14 @@
 package org.apache.texera.service
 
 import com.dimafeng.testcontainers._
+import org.apache.texera.amber.core.storage.util.VersionedFileStorageClient
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.service.util.{RustFSContainer, S3StorageClient}
 import org.scalatest.{BeforeAndAfterAll, Suite}
 import org.testcontainers.containers.Network
 import org.testcontainers.utility.DockerImageName
+
+import java.io.{ByteArrayInputStream, InputStream}
 
 /**
   * Trait to spin up a LakeFS + RustFS + Postgres stack using Testcontainers,
@@ -135,7 +138,32 @@ trait MockLakeFS extends ForAllTestContainer with BeforeAndAfterAll { self: Suit
     StorageConfig.s3Endpoint = objectStoreEndpoint
     StorageConfig.lakefsEndpoint = lakefsApiBasePath
 
-    // create S3 bucket used by lakeFS in tests
+    // create the buckets of both versioned file storages, so either one can be selected
     S3StorageClient.createBucketIfNotExist(StorageConfig.lakefsBucketName)
+    S3StorageClient.createBucketIfNotExist(StorageConfig.s3VersionedFilesBucket)
+  }
+
+  /**
+    * Stages `content` at `filePath` in `repoName` through the configured versioned file storage's
+    * upload calls, in one part, so a spec can put files in place without the upload endpoints.
+    */
+  protected def writeFileToRepo(repoName: String, filePath: String, content: InputStream): Unit = {
+    val bytes = content.readAllBytes()
+    val storage = VersionedFileStorageClient.getInstance()
+    val upload = storage.initiateMultipartUpload(repoName, filePath, 1)
+    val etag = storage.uploadPart(
+      upload.uploadId,
+      upload.physicalAddress,
+      1,
+      new ByteArrayInputStream(bytes),
+      bytes.length.toLong
+    )
+    storage.completeMultipartUpload(
+      repoName,
+      filePath,
+      upload.uploadId,
+      List(1 -> etag),
+      upload.physicalAddress
+    )
   }
 }

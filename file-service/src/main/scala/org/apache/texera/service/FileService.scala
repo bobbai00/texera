@@ -27,7 +27,10 @@ import io.dropwizard.core.Application
 import io.dropwizard.core.setup.{Bootstrap, Environment}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.common.util.RetryUtil
-import org.apache.texera.amber.core.storage.util.VersionedFileStorageClient
+import org.apache.texera.amber.core.storage.util.{
+  S3VersionedFileStorageClient,
+  VersionedFileStorageClient
+}
 import org.apache.texera.auth.{AuthFeatures, RequestLoggingFilter, RoleAnnotationEnforcer}
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.service.`type`.LakeFSFileNode
@@ -75,9 +78,13 @@ class FileService extends Application[FileServiceConfiguration] with LazyLogging
       StorageConfig.jdbcPassword
     )
 
-    // check if the texera dataset bucket exists, if not create it
+    // create the bucket where the selected versioned file storage keeps dataset and model files
+    val versionedFilesBucket = VersionedFileStorageClient.getInstance() match {
+      case S3VersionedFileStorageClient => StorageConfig.s3VersionedFilesBucket
+      case _                            => StorageConfig.lakefsBucketName
+    }
     awaitDependency("reach the texera dataset bucket") {
-      S3StorageClient.createBucketIfNotExist(StorageConfig.lakefsBucketName)
+      S3StorageClient.createBucketIfNotExist(versionedFilesBucket)
     }
     // ensure the large-binary S3 bucket exists before any workflow execution attempts to use it
     awaitDependency("reach the large-binary bucket") {

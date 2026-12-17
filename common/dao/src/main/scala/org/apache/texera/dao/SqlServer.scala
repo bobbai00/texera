@@ -42,12 +42,12 @@ import org.jooq.{DSLContext, SQLDialect}
 class SqlServer private (url: String, user: String, password: String) {
   val SQL_DIALECT: SQLDialect = SQLDialect.POSTGRES
 
-  private val hikariConfig: HikariConfig = {
+  private def hikariConfig(poolName: String): HikariConfig = {
     val cfg = new HikariConfig()
     cfg.setJdbcUrl(url)
     cfg.setUsername(user)
     cfg.setPassword(password)
-    cfg.setPoolName("texera-hikari")
+    cfg.setPoolName(poolName)
     cfg.setMaximumPoolSize(10)
     cfg.setMinimumIdle(2)
     // How long a caller waits for a connection before throwing (ms)
@@ -59,11 +59,29 @@ class SqlServer private (url: String, user: String, password: String) {
     cfg
   }
 
-  private val dataSource: HikariDataSource = new HikariDataSource(hikariConfig)
+  private val dataSource: HikariDataSource = new HikariDataSource(hikariConfig("texera-hikari"))
 
   var context: DSLContext = DSL.using(dataSource, SQL_DIALECT)
 
   def createDSLContext(): DSLContext = context
+
+  // Opened on first use, so a service that never asks for it keeps a single pool.
+  private var independentDataSource: Option[HikariDataSource] = None
+
+  /**
+    * A context on a second pool to the same database, for code that needs a connection while its
+    * caller may hold one inside a transaction. Taking that connection from the main pool can
+    * leave every connection held by a caller that waits for one more.
+    */
+  def createIndependentDSLContext(): DSLContext =
+    synchronized {
+      val pool = independentDataSource.getOrElse {
+        val opened = new HikariDataSource(hikariConfig("texera-hikari-independent"))
+        independentDataSource = Some(opened)
+        opened
+      }
+      DSL.using(pool, SQL_DIALECT)
+    }
 
   def replaceDSLContext(newContext: DSLContext): Unit = {
     context = newContext
@@ -71,6 +89,7 @@ class SqlServer private (url: String, user: String, password: String) {
 
   def close(): Unit = {
     if (!dataSource.isClosed) dataSource.close()
+    synchronized(independentDataSource.foreach(_.close()))
   }
 }
 
