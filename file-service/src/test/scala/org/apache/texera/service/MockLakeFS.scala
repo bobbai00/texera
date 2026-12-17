@@ -22,7 +22,7 @@ package org.apache.texera.service
 import com.dimafeng.testcontainers._
 import org.apache.texera.amber.core.storage.util.VersionedFileStorageClient
 import org.apache.texera.common.config.StorageConfig
-import org.apache.texera.service.util.{RustFSContainer, S3StorageClient}
+import org.apache.texera.service.util.{RustFSContainer, S3StorageClient, TestObjectStore}
 import org.scalatest.{BeforeAndAfterAll, Suite}
 import org.testcontainers.containers.Network
 import org.testcontainers.utility.DockerImageName
@@ -30,8 +30,9 @@ import org.testcontainers.utility.DockerImageName
 import java.io.{ByteArrayInputStream, InputStream}
 
 /**
-  * Trait to spin up a LakeFS + RustFS + Postgres stack using Testcontainers,
-  * similar to how MockTexeraDB uses EmbeddedPostgres.
+  * Trait to spin up a LakeFS + object store + Postgres stack using Testcontainers,
+  * similar to how MockTexeraDB uses EmbeddedPostgres. The object store is RustFS unless
+  * TEXERA_TEST_OBJECT_STORE picks another (see [[TestObjectStore]]).
   */
 trait MockLakeFS extends ForAllTestContainer with BeforeAndAfterAll { self: Suite =>
   // network for containers to communicate
@@ -58,17 +59,18 @@ trait MockLakeFS extends ForAllTestContainer with BeforeAndAfterAll { self: Suit
     finally socket.close()
   }
 
-  // RustFS for object storage
-  val objectStore: GenericContainer = RustFSContainer()
+  // the object store under LakeFS and the S3 storage
+  val testObjectStore: TestObjectStore = TestObjectStore.configured()
+  val objectStore: GenericContainer = testObjectStore.container
   objectStore.container.withNetwork(network)
   objectStore.container.withCreateContainerCmdModifier { cmd =>
     import com.github.dockerjava.api.model.{ExposedPort, PortBinding, Ports}
-    // RustFSContainer exposes only the S3 port, so pinning it is the whole
-    // binding set; the console is not started.
+    // The store's container exposes only the S3 port, so pinning it is the whole
+    // binding set.
     cmd.getHostConfig.withPortBindings(
       new PortBinding(
         Ports.Binding.bindPort(objectStoreHostPort),
-        ExposedPort.tcp(RustFSContainer.Port)
+        ExposedPort.tcp(testObjectStore.port)
       )
     )
   }
@@ -93,7 +95,7 @@ trait MockLakeFS extends ForAllTestContainer with BeforeAndAfterAll { self: Suit
       "LAKEFS_BLOCKSTORE_TYPE" -> "s3",
       "LAKEFS_BLOCKSTORE_S3_FORCE_PATH_STYLE" -> "true",
       "LAKEFS_BLOCKSTORE_S3_ENDPOINT" -> s"http://${objectStore.container.getNetworkAliases
-        .get(0)}:${RustFSContainer.Port}",
+        .get(0)}:${testObjectStore.port}",
       "LAKEFS_BLOCKSTORE_S3_PRE_SIGNED_ENDPOINT" -> s"http://localhost:$objectStoreHostPort",
       "LAKEFS_BLOCKSTORE_S3_CREDENTIALS_ACCESS_KEY_ID" -> RustFSContainer.DefaultUser,
       "LAKEFS_BLOCKSTORE_S3_CREDENTIALS_SECRET_ACCESS_KEY" -> RustFSContainer.DefaultPassword,
@@ -113,11 +115,12 @@ trait MockLakeFS extends ForAllTestContainer with BeforeAndAfterAll { self: Suit
 
   def lakefsBaseUrl: String = s"http://${lakefs.host}:${lakefs.mappedPort(8000)}"
   def objectStoreEndpoint: String =
-    s"http://${objectStore.host}:${objectStore.mappedPort(RustFSContainer.Port)}"
+    s"http://${objectStore.host}:${objectStore.mappedPort(testObjectStore.port)}"
   def lakefsApiBasePath: String = s"$lakefsBaseUrl/api/v1"
 
   override def afterStart(): Unit = {
     super.afterStart()
+    testObjectStore.afterStart()
 
     // setup LakeFS (idempotent-ish, but will fail if it truly cannot run)
     val lakefsSetupResult = lakefs.container.execInContainer(

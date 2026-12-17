@@ -44,8 +44,9 @@ import scala.util.Random
 
 /**
   * Times the same workloads on [[LakeFSStorageClient]] and [[S3VersionedFileStorageClient]], on
-  * one RustFS and one machine. Opt-in: it runs only when TEXERA_VERSIONED_FILE_BENCHMARK=true, and
-  * writes every sample to TEXERA_VERSIONED_FILE_BENCHMARK_OUT (default target/benchmark.csv).
+  * one object store (RustFS, or the one TEXERA_TEST_OBJECT_STORE picks) and one machine. Opt-in:
+  * it runs only when TEXERA_VERSIONED_FILE_BENCHMARK=true, and writes every sample, tagged with
+  * the object store, to TEXERA_VERSIONED_FILE_BENCHMARK_OUT (default target/benchmark.csv).
   * TEXERA_VERSIONED_FILE_BENCHMARK_FILES (default 10,100,1000),
   * TEXERA_VERSIONED_FILE_BENCHMARK_ROUNDS (default 3) and
   * TEXERA_VERSIONED_FILE_BENCHMARK_UPLOAD_THREADS (default 8) size it.
@@ -86,7 +87,13 @@ class VersionedFileStorageBenchmark
   private val storages: List[(String, VersionedFileStorageClient)] =
     List("lakefs" -> LakeFSStorageClient, "s3" -> S3VersionedFileStorageClient)
 
-  private case class Sample(storage: String, workload: String, operation: String, millis: Double)
+  private case class Sample(
+      storage: String,
+      objectStore: String,
+      workload: String,
+      operation: String,
+      millis: Double
+  )
   private val samples = ListBuffer[Sample]()
   private var recording = true
 
@@ -107,7 +114,11 @@ class VersionedFileStorageBenchmark
     val start = System.nanoTime()
     val result = body
     val millis = (System.nanoTime() - start) / 1e6
-    if (recording) samples.synchronized(samples += Sample(storage, workload, operation, millis))
+    if (recording) {
+      samples.synchronized(
+        samples += Sample(storage, testObjectStore.name, workload, operation, millis)
+      )
+    }
     result
   }
 
@@ -267,8 +278,8 @@ class VersionedFileStorageBenchmark
   override protected def afterAll(): Unit = {
     if (enabled && samples.nonEmpty) {
       Files.createDirectories(output.toAbsolutePath.getParent)
-      val lines = "storage,workload,operation,millis" +: samples.toList.map(s =>
-        s"${s.storage},${s.workload},${s.operation},${s.millis}"
+      val lines = "storage,object_store,workload,operation,millis" +: samples.toList.map(s =>
+        s"${s.storage},${s.objectStore},${s.workload},${s.operation},${s.millis}"
       )
       Files.write(output, lines.mkString("\n").getBytes)
       println(s"Benchmark samples written to ${output.toAbsolutePath}")

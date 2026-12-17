@@ -24,8 +24,9 @@ import org.apache.texera.common.config.StorageConfig
 import org.scalatest.{BeforeAndAfterAll, Suite}
 
 /**
-  * Base trait for tests requiring S3 storage (RustFS).
-  * Provides access to a single shared RustFS container across all test suites.
+  * Base trait for tests requiring S3 storage (RustFS, unless TEXERA_TEST_OBJECT_STORE picks
+  * another store; see [[TestObjectStore]]).
+  * Provides access to a single shared object store container across all test suites.
   *
   * Usage: Mix this trait into any test suite that needs S3 storage.
   */
@@ -40,16 +41,18 @@ trait S3StorageTestBase extends BeforeAndAfterAll { this: Suite =>
 
 object S3StorageTestBase {
   private lazy val container: GenericContainer = {
-    val c = RustFSContainer(region = StorageConfig.s3Region)
+    val store = TestObjectStore.configured(region = StorageConfig.s3Region)
+    val c = store.container
     c.start()
+    store.afterStart()
 
-    val endpoint = s"http://${c.host}:${c.mappedPort(RustFSContainer.Port)}"
+    val endpoint = s"http://${c.host}:${c.mappedPort(store.port)}"
     StorageConfig.s3Endpoint = endpoint
 
-    println(s"[S3Storage] Started shared RustFS at $endpoint")
+    println(s"[S3Storage] Started shared ${store.name} at $endpoint")
 
     sys.addShutdownHook {
-      println("[S3Storage] Stopping shared RustFS...")
+      println(s"[S3Storage] Stopping shared ${store.name}...")
       c.stop()
     }
 
