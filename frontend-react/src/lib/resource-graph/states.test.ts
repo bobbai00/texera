@@ -1,0 +1,154 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { describe, expect, it } from "vitest";
+import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { Attribute } from "@/lib/workflow/compilation";
+import { link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
+import { resourceGraphOf } from "./graph";
+import { type ExecutionShown, type ResultStatus, resultStatusesOf } from "./states";
+
+const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
+
+/** A scan and a filter after it: the filter's result is the one each case looks at. */
+const chain = resourceGraphOf(
+  workflowContent([operator("CSVFileScan", "scan"), operator("Filter", "filter")], [link("scan", "filter")]),
+  schemas
+);
+const at = (state: string, outputRows = 3): OperatorProgress => ({ state, inputRows: 10, outputRows });
+const table = (totalRows: number, earlier?: number): OperatorResult => ({
+  kind: "table",
+  totalRows,
+  revision: 1,
+  ...(earlier !== undefined && { earlier: { executionId: earlier } }),
+});
+const chart: OperatorResult = { kind: "visualization", html: "<p>bars</p>", revision: 1 };
+const columns = (...names: string[]): Attribute[] =>
+  names.map(attributeName => ({ attributeName, attributeType: "string" }));
+
+/** Where the filter's result stands, as the editor shows this. */
+const filterResult = (shown: ExecutionShown) => resultStatusesOf(chain, shown)["filter:output-0"];
+
+describe("resultStatusesOf", () => {
+  it.each<[string, ExecutionShown, ResultStatus]>([
+    ["planned, with no execution shown", {}, { state: "planned", visualization: false, earlier: false }],
+    [
+      "planned while its operator has not started, with no rows said",
+      { progress: { filter: at("Uninitialized", 0) } },
+      { state: "planned", visualization: false, earlier: false, operatorState: "Uninitialized" },
+    ],
+    ...["Initializing", "Running", "Pausing", "Paused", "Resuming", "Recovering"].map(
+      (state): [string, ExecutionShown, ResultStatus] => [
+        `running while its operator is ${state}, with the rows put out so far`,
+        { progress: { filter: at(state) } },
+        { state: "running", rows: 3, visualization: false, earlier: false, operatorState: state },
+      ]
+    ),
+    [
+      "running while its operator works, though the rows so far are kept",
+      { progress: { filter: at("Running") }, results: { filter: table(2) } },
+      { state: "running", rows: 2, visualization: false, earlier: false, operatorState: "Running" },
+    ],
+    [
+      "kept once its operator completed and its rows are stored, by how many are stored",
+      { progress: { filter: at("Completed") }, results: { filter: table(5) } },
+      { state: "kept", rows: 5, visualization: false, earlier: false, operatorState: "Completed" },
+    ],
+    [
+      "not kept once its operator completed and nothing stored its rows",
+      { progress: { filter: at("Completed") } },
+      { state: "not-kept", rows: 3, visualization: false, earlier: false, operatorState: "Completed" },
+    ],
+    ...["Failed", "Killed", "Terminated"].map((state): [string, ExecutionShown, ResultStatus] => [
+      `failed when its operator is ${state}`,
+      { progress: { filter: at(state) }, results: { filter: table(1) } },
+      { state: "failed", rows: 1, visualization: false, earlier: false, operatorState: state },
+    ]),
+    [
+      "kept by an earlier execution that still holds, with nothing of it in the execution shown",
+      { results: { filter: table(7, 41) } },
+      { state: "kept", rows: 7, visualization: false, earlier: true },
+    ],
+    [
+      "planned when its operator's state is one the app does not know and nothing is kept",
+      { progress: { filter: at("Sleeping") } },
+      { state: "planned", visualization: false, earlier: false, operatorState: "Sleeping" },
+    ],
+    [
+      "a visualization that is kept, with no rows said",
+      { progress: { filter: at("Completed", 1) }, results: { filter: chart } },
+      { state: "kept", rows: 1, visualization: true, earlier: false, operatorState: "Completed" },
+    ],
+    [
+      "with its columns, as the compiling service says them",
+      { outputSchemas: { filter: [columns("name", "mass")] } },
+      { state: "planned", columns: 2, visualization: false, earlier: false },
+    ],
+    [
+      "a visualization before it is made, from the one column of a page its operator puts out",
+      { outputSchemas: { filter: [columns("html-content")] } },
+      { state: "planned", columns: 1, visualization: true, earlier: false },
+    ],
+    [
+      "with no columns where the compiling service says none, or of another output",
+      { outputSchemas: { filter: [undefined, columns("a")] } },
+      { state: "planned", visualization: false, earlier: false },
+    ],
+  ])("says a result is %s", (_, shown, expected) => {
+    expect(filterResult(shown)).toEqual(expected);
+  });
+
+  it("gives each result of an operator with two outputs its state, and rows only to the first, which is read", () => {
+    const graph = resourceGraphOf(workflowContent([operator("Split", "split")]), schemas);
+    const shown: ExecutionShown = {
+      progress: { split: at("Completed", 9) },
+      results: { split: table(6) },
+      outputSchemas: { split: [columns("a"), columns("a", "b")] },
+    };
+    expect(resultStatusesOf(graph, shown)).toEqual({
+      "split:output-0": {
+        state: "kept",
+        rows: 6,
+        columns: 1,
+        visualization: false,
+        earlier: false,
+        operatorState: "Completed",
+      },
+      "split:output-1": {
+        state: "not-kept",
+        columns: 2,
+        visualization: false,
+        earlier: false,
+        operatorState: "Completed",
+      },
+    });
+  });
+
+  it("keeps a result of an operator left out of executions planned, whatever is said of the operator", () => {
+    const graph = resourceGraphOf(workflowContent([{ ...operator("Filter", "off"), isDisabled: true }]), schemas);
+    expect(resultStatusesOf(graph, { progress: { off: at("Completed") }, results: { off: table(4) } })).toEqual({
+      "off:output-0": { state: "planned", visualization: false, earlier: false },
+    });
+  });
+
+  it("says nothing of an operation that makes no result", () => {
+    const graph = resourceGraphOf(workflowContent([{ ...operator("Filter", "sink"), outputPorts: [] }]), schemas);
+    expect(resultStatusesOf(graph, { progress: { sink: at("Completed") } })).toEqual({});
+  });
+});
