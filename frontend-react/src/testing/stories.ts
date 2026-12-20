@@ -111,12 +111,12 @@ const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
 const drawing = { timeout: 5000 };
 
 /**
- * A workflow's canvas in the story, once it is drawn as it stays: React Flow shows each card and chip only once it has
- * measured it, places a card's chips by the card's size, and fits the workflow into view, each a moment after the
- * other. It is drawn once everything on it is shown, and nothing moved over two frames.
+ * A workflow's canvas in the story, or another canvas by its label, once it is drawn as it stays: React Flow shows each
+ * card and chip only once it has measured it, places a card's chips by the card's size, and fits the workflow into
+ * view, each a moment after the other. It is drawn once everything on it is shown, and nothing moved over two frames.
  */
-export async function drawnCanvas(canvasElement: HTMLElement): Promise<HTMLElement> {
-  const flow = await within(canvasElement).findByLabelText("Workflow canvas", {}, drawing);
+export async function drawnCanvas(canvasElement: HTMLElement, label = "Workflow canvas"): Promise<HTMLElement> {
+  const flow = await within(canvasElement).findByLabelText(label, {}, drawing);
   const places = () =>
     [...flow.querySelectorAll<HTMLElement>(".react-flow__viewport, .react-flow__node")].map(
       each => each.style.transform

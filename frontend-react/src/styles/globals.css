@@ -117,6 +117,18 @@
 }
 
 /*
+ * Thin lines across a surface, as on a result that an execution made and did not keep: it was there, and is no more.
+ * They are drawn in the muted color, faint, so what is written on the surface reads as well as on a plain one.
+ */
+@utility bg-hatched {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--muted-foreground) 22%, transparent) 0 --spacing(0.25),
+    transparent --spacing(0.25) --spacing(1.5)
+  );
+}
+
+/*
  * A chat that moves from one page to the next in a view transition, as from the start page into a workflow's editor,
  * where it is the Agent panel on the right: it takes long enough to be seen moving, and none for someone who asks for
  * less motion.
