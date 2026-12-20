@@ -29,7 +29,7 @@ one graph of resources, and a session is a shared piece of it. The prototype is 
 | Stage | What it ends in | Status |
 |---|---|---|
 | 0 | This note | done on December 19, 2026 |
-| 1 | See it: a workflow drawn as resources and operations | in progress since December 19, 2026 |
+| 1 | See it: a workflow drawn as resources and operations | built on December 20, 2026, under review: [What Stage 1 Built](#what-stage-1-built) |
 | 2 | Work in it: the session kind, its page, editing and executing from the new canvas | not started |
 | 3 | A result is a resource | not started |
 | 4 | An operation is a record | not started |
@@ -155,6 +155,26 @@ Read at `9cff195ee` on December 19, 2026.
 | An execution records the newest saved version of its workflow (`getLatestVersion`), which can differ from the draft that was executed. `lineage` rows are written only when a version is saved. | 4 |
 | Who asked the agent for each operator (table `agent_edit`) is only on branch `claude/catalog-discussion-11e9b9`. | 4 needs it; how the branches meet is settled outside this one |
 | The agent asks before `edit_workflow` and never before an execution; its `execute_workflow` goes to the Dashboard Service, not through the room; a chat is bound to one workflow (`conversation.wid`). | 5 |
+
+### What Stage 1 Built
+
+The workflow editor has a switch, **Operators | Resources**, and opens on Operators. Resources draws the same workflow
+document as a graph of resources, live, and changes nothing: no service, table, contract or stored field changed.
+
+| Piece | Where (`frontend-react/src/`) | What it does |
+|---|---|---|
+| The mapping | `lib/resource-graph/graph.ts` | Each version of a dataset or a model, and each external resource at a commit, is one node however many operators read it; each output port is one result; each operator is one operation, from what it reads to what it makes; a comment box stays a note. Nothing else is a node. |
+| States | `lib/resource-graph/states.ts` | Where each result stands, from what the editor knows of the execution shown: planned, being made, kept, not kept, failed. |
+| Layout | `lib/resource-graph/layout.ts` | dagre, left to right. An operation with one result stands right before it, as one unit; one with several stands alone and its lines leave its mark. What an operation reads keeps the order its operators have on the workflow's canvas, from the top, and then its ports. Notes go in a row under the graph. |
+| The canvas | `features/resource-graph/` | A capsule for a named resource (name, kind, version), a tile for a result (rows and columns, or what it is), a mark for an operation (its operator's picture and name, once, where its lines meet). The outline is the state; only planned is dashed. A kept result opens its rows, a capsule its resource's page, an operation its operator's settings to read. Who is at an operation stands before its name. |
+| Shared pieces | `components/canvas/`, `lib/workflow/operator-name.ts` | Moved out of the workflow feature so both canvases draw them: presence, avatars, operator pictures, the note, the result card, a card under a node. |
+
+What it showed:
+
+1. The demo's executions kept no result, so on the demo workflows every result is "not kept".
+2. The app keeps and reads only an operator's first output, so a result of a later port shows as not kept.
+3. Executed again, a workflow reuses its kept results and skips what led to them: those operators report 0 rows, in
+   both views. In the design, reuse is an offer while planning (stage 3).
 
 ### A Word Already Taken
 

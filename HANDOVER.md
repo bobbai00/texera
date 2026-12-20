@@ -1467,7 +1467,11 @@ day.
 2. The one shortcut of the prototype, which is storage and not the design: a session's drafts are kept as a workflow
    document, so the room, undo, presence, saving, versions and the engine stay as they are through stage 2. What
    anyone sees speaks of resources and operations.
-3. Stage 0 is the design note. Stage 1 is under way.
+3. Stage 0 is the design note. Stage 1 draws any workflow as a resource graph behind the editor's "Operators |
+   Resources" switch, without changing what is stored; the note's "What Stage 1 Built" says what each piece is and
+   what it showed. Its pictures are made from Storybook (`frontend-react/src/features/resource-graph/`) and from the
+   diabetes demo. Stage 2 starts with the session kind, and first raises the word "session", which the code already
+   uses for three other things.
 
 ## How To Run And Check
 
