@@ -18,6 +18,7 @@
  */
 
 import type { ClipboardEvent, KeyboardEvent } from "react";
+import { editingNotice } from "@/components/canvas/presence";
 import { freshPiece, pieceOf, pieceText, readPiece } from "@/lib/workflow/clipboard";
 import type { OperatorPatch, WorkflowDocument } from "@/lib/workflow/document";
 import type { Point, WorkflowContent, WorkflowPiece } from "@/lib/workflow/model";
@@ -25,7 +26,6 @@ import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
 import type { Selection } from "./components/workflow-canvas";
 import { typing } from "./keys";
-import { editingNotice } from "./presence";
 
 export interface CanvasCommands {
   copy: () => void;

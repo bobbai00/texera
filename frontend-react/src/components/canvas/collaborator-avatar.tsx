@@ -19,7 +19,7 @@
 
 import { UserAvatar } from "@/components/user-avatar";
 import type { Collaborator } from "@/lib/workflow/room";
-import { presenceClassNames } from "../presence";
+import { presenceClassNames } from "./presence";
 
 /** Someone else in the workflow's room, as their avatar in their color, the color of their cursor. */
 export function CollaboratorAvatar({ collaborator }: { collaborator: Collaborator }) {

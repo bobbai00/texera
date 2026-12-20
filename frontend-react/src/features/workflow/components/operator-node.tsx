@@ -36,6 +36,8 @@ import {
   XIcon,
 } from "lucide-react";
 import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef } from "react";
+import { operatorImage } from "@/components/canvas/operator-images";
+import { editingNotice, editingParts, presenceClassNames } from "@/components/canvas/presence";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { OperatorProgress } from "@/lib/execution/client";
@@ -47,8 +49,6 @@ import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
 import { settingLines, settingsText, summaryOf } from "@/lib/workflow/summary";
 import { ownEvents } from "../keys";
-import { operatorImage } from "../operator-images";
-import { editingNotice, editingParts, presenceClassNames } from "../presence";
 import { CardCanvasContext, cardPartId, resourcesHandle } from "./card-canvas";
 import type { ExecutionUpTo } from "./workflow-canvas";
 

@@ -54,6 +54,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { CommentNode, type CommentNodeType } from "@/components/canvas/comment-node";
+import { presenceClassNames } from "@/components/canvas/presence";
 import { useFloatingInsets } from "@/components/floating/area-context";
 import { FloatingFront } from "@/components/floating/floating-front";
 import type { Insets } from "@/components/floating/geometry";
@@ -79,15 +81,13 @@ import type { Mark, Marks } from "@/lib/workflow/diff";
 import type { ElementIds, OperatorPatch } from "@/lib/workflow/document";
 import { linkProblem } from "@/lib/workflow/links";
 import type { Derivation, Link, Operator, Point, PortRef, WorkflowContent } from "@/lib/workflow/model";
-import type { Collaborator } from "@/lib/workflow/room";
+import { operatorName, typeName } from "@/lib/workflow/operator-name";
 import { newLinkId, type OperatorSchema } from "@/lib/workflow/operator-schema";
+import type { Collaborator } from "@/lib/workflow/room";
 import { resourcesOf } from "@/lib/workflow/resources";
 import { typing } from "../keys";
 import { operatorDragType } from "../operator-drag";
-import { operatorName, typeName } from "../operator-name";
-import { presenceClassNames } from "../presence";
 import { CardCanvasContext, type CardPart, cardPartId, resourcesHandle } from "./card-canvas";
-import { CommentNode, type CommentNodeType } from "./comment-node";
 import { DerivationChipNode, type DerivationChipNodeType } from "./derivation-chip-node";
 import { OperatorNode, type OperatorNodeType } from "./operator-node";
 import { ResourceChipNode, type ResourceChipNodeType } from "./resource-chip-node";

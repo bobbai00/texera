@@ -19,7 +19,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { type ReactNode, useId } from "react";
+import { type ReactElement, type ReactNode, useId } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { PageLink, type PageTarget } from "@/components/layout/page-link";
 import { Button } from "@/components/ui/button";
@@ -60,22 +60,44 @@ export interface ResourceChipProps {
  */
 export function ResourceChip({ path, reader = "user", className }: ResourceChipProps) {
   const { icon: Icon, tone }: ResourceKindInfo = resourceKinds[path.kind];
+  return (
+    <ResourcePopover
+      path={path}
+      reader={reader}>
+      <button
+        type="button"
+        title={resourcePath(path)}
+        className={cn(chipLook, tone?.border, className)}>
+        <Icon
+          aria-hidden
+          className={cn("size-3.5 shrink-0", tone?.text)}
+        />
+        <span className="min-w-0 truncate font-medium">{path.name}</span>{" "}
+        <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{path.version}</span>
+      </button>
+    </ResourcePopover>
+  );
+}
+
+export interface ResourcePopoverProps {
+  /** The version that is read, and the file in it, where the path names one. */
+  path: ResourcePath;
+  /** Who opens it, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
+  reader?: Reader;
+  /** What opens it: a button that draws the resource, as a chip does. */
+  children: ReactElement;
+}
+
+/**
+ * What a version that something reads says once what draws it is clicked, whatever draws it: what its path says, and
+ * what the backend says of the resource, asked only then, with a link to its page, at that version where the page
+ * shows one. A chip opens it, and so does a resource on a graph of resources.
+ */
+export function ResourcePopover({ path, reader = "user", children }: ResourcePopoverProps) {
   const title = useId();
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          title={resourcePath(path)}
-          className={cn(chipLook, tone?.border, className)}>
-          <Icon
-            aria-hidden
-            className={cn("size-3.5 shrink-0", tone?.text)}
-          />
-          <span className="min-w-0 truncate font-medium">{path.name}</span>{" "}
-          <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{path.version}</span>
-        </button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent aria-labelledby={title}>
         <Details
           path={path}

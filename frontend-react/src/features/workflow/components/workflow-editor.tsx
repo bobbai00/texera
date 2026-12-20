@@ -27,6 +27,7 @@ import {
   Undo2Icon,
 } from "lucide-react";
 import { type KeyboardEvent, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { CollaboratorAvatar } from "@/components/canvas/collaborator-avatar";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { FloatingArea } from "@/components/floating/floating-area";
 import { FloatingPanel } from "@/components/floating/floating-panel";
@@ -44,13 +45,13 @@ import { codeLanguage, codeLanguageNames } from "@/lib/workflow/code";
 import { heldByOthers } from "@/lib/workflow/holds";
 import { layout } from "@/lib/workflow/layout";
 import type { Operator, Point } from "@/lib/workflow/model";
+import { operatorName } from "@/lib/workflow/operator-name";
 import { newOperator, type OperatorMetadata, type OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
 import { parameterDeclaration, type ParameterType, udfParametersProperty } from "@/lib/workflow/udf-parameters";
 import type { WorkflowVersion } from "@/lib/workflow/versions";
 import { createWorkflow, type Workflow } from "../api";
 import { typing, undoing } from "../keys";
-import { operatorName } from "../operator-name";
 import { useCanvasCommands } from "../use-canvas-commands";
 import { useCardDensity } from "../use-card-density";
 import { useChipsShown } from "../use-chips-shown";
@@ -60,7 +61,6 @@ import { type Comparison, type PastView, type PastWorkflow, useWorkflowHistory }
 import { useWorkspaceViews } from "../use-workspace-views";
 import type { WorkspaceView } from "../workspace-views";
 import { CanvasMenu } from "./canvas-menu";
-import { CollaboratorAvatar } from "./collaborator-avatar";
 import { CommentThread } from "./comment-thread";
 import { OperatorMenu } from "./operator-menu";
 import { OperatorProperties } from "./operator-properties";

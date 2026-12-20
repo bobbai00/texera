@@ -20,10 +20,10 @@
 import { cn } from "cn";
 import { SearchIcon } from "lucide-react";
 import { useState } from "react";
+import { operatorImage } from "@/components/canvas/operator-images";
 import { Input } from "@/components/ui/input";
 import type { OperatorGroup, OperatorMetadata, OperatorSchema } from "@/lib/workflow/operator-schema";
 import { operatorDragType } from "../operator-drag";
-import { operatorImage } from "../operator-images";
 
 export interface OperatorMenuProps {
   metadata: OperatorMetadata;

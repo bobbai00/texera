@@ -43,10 +43,10 @@ import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
 import { operatorMetadataQuery, type Workflow, workflowQuery } from "@/features/workflow/api";
 import { PublicWorkflowPage } from "@/features/workflow/components/public-workflow-page";
 import { WorkflowEditor } from "@/features/workflow/components/workflow-editor";
-import { operatorName } from "@/features/workflow/operator-name";
 import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
 import type { Session } from "@/lib/session";
 import { getSession, readerOf } from "@/lib/session";
+import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 
 // A workflow's one address, for everyone: its owner and the people it is shared with have its editor here, and

@@ -90,7 +90,7 @@ for the layout and the commands.
     people in the UI only: the service, undo, redo and restoring a version do not look at it. Someone who may only
     look, or who looks at a version, claims nothing.
   - Someone else is drawn in their color through `presenceClassNames`, and who is editing is worded by
-    `editingNotice` (`presence.ts`).
+    `editingNotice` (`components/canvas/presence.ts`).
   - An operator is a card on the canvas (`operator-node.tsx`), and its settings are edited in its card, never in a
     panel: one card open per viewer, with the operator's properties in it (`operator-properties.tsx`). The canvas only
     asks for a card to open or close (`editing`, `onEdit`). In the editor, `edit()` opens and closes it, except that a
@@ -99,9 +99,9 @@ for the layout and the commands.
     every card needs of the canvas reaches it through `CardCanvasContext` (`card-canvas.ts`), never through a node's
     data. What floats over the canvas is the workspace, the details (what a version changed, comments, code) and the
     execution's panel.
-  - An operator's name is `operatorName` (`operator-name.ts`). What a card says of its settings is `summary.ts`, whose
-    `valueText` is the one way a value is written, as in what a version changed; rows are `formatRows`
-    (`lib/format.ts`). How much a card says, and whether its chips show, are each viewer's choices
+  - An operator's name is `operatorName` (`lib/workflow/operator-name.ts`). What a card says of its settings is
+    `summary.ts`, whose `valueText` is the one way a value is written, as in what a version changed; rows are
+    `formatRows` (`lib/format.ts`). How much a card says, and whether its chips show, are each viewer's choices
     (`use-card-density.ts`, `use-chips-shown.ts`).
   - A path of a dataset's or a model's version, or of a file in one, is read and written by `lib/resource-path.ts`, as
     the server reads it (`FileResolver.scala`), never split by hand; the versions an operator reads are `resources.ts`.
@@ -132,9 +132,9 @@ for the layout and the commands.
     clipboard.
   - A Texera keyword of an operator's JSON schema (`autofill`, `hideTarget`, `toggleHidden`, `widget`) is read in
     `property-schema.ts` and nowhere else; the form draws what that file says.
-  - The canvas library is React Flow, used only in `workflow-canvas.tsx` and the nodes it draws
-    (`operator-node.tsx`, `comment-node.tsx`, `resource-chip-node.tsx`, `derivation-chip-node.tsx`,
-    `result-chip-node.tsx`). The canvas reports
+  - The canvas library is React Flow, used only in `workflow-canvas.tsx`, the nodes it draws (`operator-node.tsx`,
+    `resource-chip-node.tsx`, `derivation-chip-node.tsx`, `result-chip-node.tsx`) and the pieces of a canvas in
+    `components/canvas/` (`comment-node.tsx`, `under-node.tsx`). The canvas reports
     what is selected and where it was right-clicked; what can be done there is the editor's (`use-canvas-commands.ts`,
     `canvas-menu.tsx`). A menu item that cannot be chosen for a reason stays where the keyboard goes, and says why
     under its name.

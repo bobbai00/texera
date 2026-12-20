@@ -26,10 +26,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { codeLanguage, codeProperty } from "@/lib/workflow/code";
 import { isUnchanged, type OperatorChange, type ValueChange, type WorkflowDiff } from "@/lib/workflow/diff";
 import type { Link, Operator, PortDescription } from "@/lib/workflow/model";
+import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import { fieldLabel, type PropertyField, resolve } from "@/lib/workflow/property-schema";
 import { changeTexts, valueText } from "@/lib/workflow/summary";
-import { operatorName } from "../operator-name";
 
 export interface VersionChangesProps {
   diff: WorkflowDiff;
