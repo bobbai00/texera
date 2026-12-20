@@ -62,6 +62,7 @@ export function useLocalEditing({ content, metadata }: LocalEditingOptions): Wor
     schemas,
     // Nothing is compiled: no columns are known to arrive anywhere, and nothing is found wrong.
     inputSchemas: none,
+    outputSchemas: none,
     problems: none,
     lostOfflineChanges: false,
     acknowledgeLostChanges: () => {},

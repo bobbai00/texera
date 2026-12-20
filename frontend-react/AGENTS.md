@@ -133,11 +133,22 @@ for the layout and the commands.
   - A Texera keyword of an operator's JSON schema (`autofill`, `hideTarget`, `toggleHidden`, `widget`) is read in
     `property-schema.ts` and nowhere else; the form draws what that file says.
   - The canvas library is React Flow, used only in `workflow-canvas.tsx`, the nodes it draws (`operator-node.tsx`,
-    `resource-chip-node.tsx`, `derivation-chip-node.tsx`, `result-chip-node.tsx`) and the pieces of a canvas in
-    `components/canvas/` (`comment-node.tsx`, `under-node.tsx`). The canvas reports
+    `resource-chip-node.tsx`, `derivation-chip-node.tsx`, `result-chip-node.tsx`), the canvas of a resource graph and
+    its nodes (`resource-graph-canvas.tsx`, `graph-nodes.tsx`) and the pieces of a canvas in `components/canvas/`
+    (`comment-node.tsx`, `under-node.tsx`). The canvas reports
     what is selected and where it was right-clicked; what can be done there is the editor's (`use-canvas-commands.ts`,
     `canvas-menu.tsx`). A menu item that cannot be chosen for a reason stays where the keyboard goes, and says why
     under its name.
+- **Resource graphs** (`lib/resource-graph/`, `features/resource-graph/`) draw a workflow as what it reads and what it
+  makes (`design/session.md`):
+  - `graph.ts` reads a workflow's content as resources (each version of a dataset or a model, each external resource
+    at a commit, each output port's result) and operations (each operator, from what it reads to what it makes); a
+    comment box stays a note, and nothing else is a node. Where each result stands in the execution shown is
+    `states.ts`, and where each element is drawn is `layout.ts` (dagre, left to right). None of them imports React,
+    and the workflow keeps nothing of what they say.
+  - The canvas (`resource-graph-canvas.tsx`) draws, follows the room and opens; it changes nothing. A kept result
+    opens the editor's own card of rows (`result`), and an operation its operator's settings, to read (`settings`).
+    The route gives it to the editor (`resources`), whose switch shows it in place of the operators.
 - **The files of a resource** (`components/files/`), a dataset's or a model's version or an external resource's
   repository, are a tree (`files.ts`, `FileTree`). What kind a file is, and so how it is shown, is the table in
   `file-kinds.ts`, by its extension, since the File Service types nearly every file the same. `preview.ts` reads what is

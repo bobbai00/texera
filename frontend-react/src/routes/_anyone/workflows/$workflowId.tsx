@@ -40,6 +40,7 @@ import { ResultView } from "@/features/execution/components/result-view";
 import { useEarlierResults } from "@/features/execution/earlier-results";
 import { useExecution } from "@/features/execution/use-execution";
 import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
+import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
 import { operatorMetadataQuery, type Workflow, workflowQuery } from "@/features/workflow/api";
 import { PublicWorkflowPage } from "@/features/workflow/components/public-workflow-page";
 import { WorkflowEditor } from "@/features/workflow/components/workflow-editor";
@@ -198,6 +199,8 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
         progress={shown.operators}
         results={shown.results}
         result={result}
+        // The same workflow as a graph of what it reads and makes, which the editor's switch shows.
+        resources={drawn => <ResourceGraphCanvas {...drawn} />}
         propertyControls={propertyControls}
         operatorUnavailable={missingEnvironments}
         executeUpTo={executeUpTo}

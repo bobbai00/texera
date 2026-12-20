@@ -41,6 +41,8 @@ export interface WorkflowEditing extends RoomState {
   schemas: Map<string, OperatorSchema>;
   /** The columns that arrive at each input port of each operator, as the compiling service last said. */
   inputSchemas: PortSchemas;
+  /** The columns each operator puts out on each output port, as the compiling service last said. */
+  outputSchemas: PortSchemas;
   /** Why each operator that cannot be executed cannot, by its id. An execution needs this to be empty. */
   problems: Record<string, string>;
   /**
@@ -118,6 +120,7 @@ export function useWorkflowEditing(workflowId: number, metadata: OperatorMetadat
     history,
     schemas,
     inputSchemas: arriving,
+    outputSchemas: compilation.outputSchemas,
     problems,
     lostOfflineChanges,
     acknowledgeLostChanges: () => setLostOfflineChanges(false),

@@ -38,13 +38,15 @@ import { resourceKinds } from "@/components/resource/kinds";
 import { ResourceOrigin } from "@/components/resource/resource-origin";
 import { ResourceProject } from "@/components/resource/resource-project";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import { formatTime } from "@/lib/format";
 import { operatorSpacing } from "@/lib/workflow/canvas-geometry";
 import { codeLanguage, codeLanguageNames } from "@/lib/workflow/code";
+import type { PortSchemas } from "@/lib/workflow/compilation";
 import { heldByOthers } from "@/lib/workflow/holds";
 import { layout } from "@/lib/workflow/layout";
-import type { Operator, Point } from "@/lib/workflow/model";
+import type { Operator, Point, WorkflowContent } from "@/lib/workflow/model";
 import { operatorName } from "@/lib/workflow/operator-name";
 import { newOperator, type OperatorMetadata, type OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
@@ -73,6 +75,30 @@ import { WorkflowSettingsForm } from "./workflow-settings";
 import { type ExecutionUpTo, type Selection, WorkflowCanvas } from "./workflow-canvas";
 import { WorkspacePanel } from "./workspace-panel";
 
+/**
+ * What the editor shows of the workflow, for another feature to draw it as a graph of resources: the workflow, or the
+ * version shown, with what the editor knows of it.
+ */
+export interface ResourcesShown {
+  content: WorkflowContent;
+  schemas: Map<string, OperatorSchema>;
+  /** The columns each operator puts out on each of its outputs, as the compiling service last said. */
+  outputSchemas: PortSchemas;
+  /** What each operator is doing in the execution being shown: none for a version. */
+  progress?: Record<string, OperatorProgress>;
+  /** What the execution being shown kept of each operator's output: none for a version. */
+  results?: Record<string, OperatorResult>;
+  /** What the card of a kept result holds. */
+  result?: (operatorId: string) => ReactNode;
+  /** Others in the workflow's room: none for a version. */
+  collaborators?: Collaborator[];
+  /** An operator's settings, to read. */
+  settings: (operator: Operator) => ReactNode;
+}
+
+/** How the editor draws the workflow: as its operators, which are edited there, or as a graph of resources. */
+type CanvasView = "operators" | "resources";
+
 export interface WorkflowEditorProps {
   workflow: Workflow;
   metadata: OperatorMetadata;
@@ -88,6 +114,11 @@ export interface WorkflowEditorProps {
    * shown kept of the operator's output.
    */
   result?: (operatorId: string) => ReactNode;
+  /**
+   * The workflow drawn as a graph of resources, from another feature: the toolbar's switch shows it in place of the
+   * canvas of operators, which the editor opens on. Without it, there is no switch.
+   */
+  resources?: (shown: ResourcesShown) => ReactNode;
   /** Controls at the end of the toolbar, such as those that start and stop an execution. */
   toolbar?: ReactNode;
   /** A panel of another feature's that floats over the canvas beside the editor's own, such as what an execution
@@ -172,6 +203,7 @@ export function WorkflowEditor({
   progress,
   results,
   result,
+  resources,
   toolbar,
   panel,
   agent,
@@ -189,7 +221,7 @@ export function WorkflowEditor({
   show,
 }: WorkflowEditorProps) {
   const { entry, offline, save, saveProblem, collaborators, me } = editing;
-  const { document, room, content, history, schemas, inputSchemas, problems } = editing;
+  const { document, room, content, history, schemas, inputSchemas, outputSchemas, problems } = editing;
   const { lostOfflineChanges, acknowledgeLostChanges } = editing;
   const { readonly } = workflow;
   // Where the catalog cannot say what the user may do with it, they are taken for one who may edit it, if they may.
@@ -243,6 +275,8 @@ export function WorkflowEditor({
   /** Whether the canvas shows a small map of the whole workflow, which lies over a corner of it. */
   const [map, setMap] = useState(false);
   const [density, setDensity] = useCardDensity();
+  // Each visit opens on the operators, which are edited there.
+  const [canvasView, setCanvasView] = useState<CanvasView>("operators");
   const [chips, setChips] = useChipsShown();
   const [comparison, setComparison] = useState<Comparison>("previous");
   /** The version this user restored last, until they have seen that it is restored. */
@@ -599,6 +633,24 @@ export function WorkflowEditor({
     );
   }
 
+  /** An operator's properties to read only, as an operation on the graph of resources shows them. */
+  function propertiesToRead(operator: Operator): ReactNode {
+    const schema = schemas.get(operator.operatorType);
+    return (
+      schema && (
+        <OperatorProperties
+          operator={operator}
+          schema={schema}
+          inputSchemas={viewing ? [] : (inputSchemas[operator.operatorID] ?? [])}
+          problem={viewing ? undefined : problems[operator.operatorID]}
+          controls={propertyControls}
+          disabled
+          onProperty={() => undefined}
+        />
+      )
+    );
+  }
+
   const workspacePanel = (
     <WorkspacePanel
       panel={workspace}
@@ -680,6 +732,28 @@ export function WorkflowEditor({
         </div>
         {/* In a narrow place the controls move to a line of their own, under the name. */}
         <div className="flex flex-wrap items-center gap-1">
+          {resources && (
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              aria-label="View"
+              value={canvasView}
+              className="mr-2"
+              // The view that is on stays on when it is pressed again: the workflow is always drawn one way.
+              onValueChange={value => (value === "operators" || value === "resources") && setCanvasView(value)}>
+              <ToggleGroupItem
+                value="operators"
+                title="The workflow as its operators and their links">
+                Operators
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="resources"
+                title="The workflow as what it reads and makes, and how each result is made">
+                Resources
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
           {collaborators.length > 0 && (
             <ul
               aria-label="Also editing"
@@ -835,70 +909,85 @@ export function WorkflowEditor({
             {agent}
           </>
         }>
-        <div
-          className="size-full"
-          {...(viewing ? {} : commands.handlers)}>
-          <WorkflowCanvas
-            content={shownContent}
-            schemas={schemas}
-            density={density}
-            problems={viewing ? undefined : problems}
-            progress={viewing ? undefined : progress}
-            // A version reads what its settings say, and kept nothing: the results are the execution's on screen.
-            results={viewing ? undefined : results}
-            chips={chips}
-            result={result}
-            collaborators={viewing ? undefined : collaborators}
-            held={held}
-            shown={followed && !viewing ? followed.selection : revealed}
-            readOnly={onlyLooking}
-            draftComment={viewing ? undefined : draftComment}
-            marks={viewing?.marks}
-            map={map}
-            onMove={positions => document.move(positions)}
-            onLink={link => document.link(link)}
-            onRemove={elements => document.remove(elements)}
-            onPatch={(operatorId, patch) => document.patchOperator(operatorId, patch)}
-            editing={opened?.operatorID}
-            justAdded={openCard?.added}
-            openToRead={openCard?.toRead}
-            onEdit={operatorId => edit(operatorId)}
-            card={properties}
-            // A version is looked at, not executed.
-            executeUpTo={viewing ? undefined : executeUpTo}
-            onAddOperator={addOperator}
-            onSelect={handleSelect}
-            onPoint={position => {
-              pointer.current = position;
-              if (!viewing) room.point(position);
-            }}
-            menu={
-              viewing
-                ? undefined
-                : target => (
-                    <CanvasMenu
-                      target={target}
-                      operators={selectedOperators}
-                      commands={commands}
-                      readonly={readonly}
-                      onComment={() => setDraftComment(target.at)}
-                      onArrange={() => document.move(layout(content))}
-                      upTo={selected && executeUpTo?.(selected.operatorID)}
-                      onAsk={
-                        selected &&
-                        onAskAgent &&
-                        (() =>
-                          onAskAgent({
-                            operatorId: selected.operatorID,
-                            name: operatorName(selected, schemas),
-                            operatorType: selected.operatorType,
-                          }))
-                      }
-                    />
-                  )
-            }
-          />
-        </div>
+        {resources && canvasView === "resources" ? (
+          <div className="size-full">
+            {resources({
+              content: shownContent,
+              schemas,
+              outputSchemas: viewing ? {} : outputSchemas,
+              progress: viewing ? undefined : progress,
+              results: viewing ? undefined : results,
+              result,
+              collaborators: viewing ? undefined : collaborators,
+              settings: propertiesToRead,
+            })}
+          </div>
+        ) : (
+          <div
+            className="size-full"
+            {...(viewing ? {} : commands.handlers)}>
+            <WorkflowCanvas
+              content={shownContent}
+              schemas={schemas}
+              density={density}
+              problems={viewing ? undefined : problems}
+              progress={viewing ? undefined : progress}
+              // A version reads what its settings say, and kept nothing: the results are the execution's on screen.
+              results={viewing ? undefined : results}
+              chips={chips}
+              result={result}
+              collaborators={viewing ? undefined : collaborators}
+              held={held}
+              shown={followed && !viewing ? followed.selection : revealed}
+              readOnly={onlyLooking}
+              draftComment={viewing ? undefined : draftComment}
+              marks={viewing?.marks}
+              map={map}
+              onMove={positions => document.move(positions)}
+              onLink={link => document.link(link)}
+              onRemove={elements => document.remove(elements)}
+              onPatch={(operatorId, patch) => document.patchOperator(operatorId, patch)}
+              editing={opened?.operatorID}
+              justAdded={openCard?.added}
+              openToRead={openCard?.toRead}
+              onEdit={operatorId => edit(operatorId)}
+              card={properties}
+              // A version is looked at, not executed.
+              executeUpTo={viewing ? undefined : executeUpTo}
+              onAddOperator={addOperator}
+              onSelect={handleSelect}
+              onPoint={position => {
+                pointer.current = position;
+                if (!viewing) room.point(position);
+              }}
+              menu={
+                viewing
+                  ? undefined
+                  : target => (
+                      <CanvasMenu
+                        target={target}
+                        operators={selectedOperators}
+                        commands={commands}
+                        readonly={readonly}
+                        onComment={() => setDraftComment(target.at)}
+                        onArrange={() => document.move(layout(content))}
+                        upTo={selected && executeUpTo?.(selected.operatorID)}
+                        onAsk={
+                          selected &&
+                          onAskAgent &&
+                          (() =>
+                            onAskAgent({
+                              operatorId: selected.operatorID,
+                              name: operatorName(selected, schemas),
+                              operatorType: selected.operatorType,
+                            }))
+                        }
+                      />
+                    )
+              }
+            />
+          </div>
+        )}
       </FloatingArea>
     </div>
   );
