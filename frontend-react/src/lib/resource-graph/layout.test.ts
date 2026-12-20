@@ -20,7 +20,7 @@
 import { describe, expect, it } from "vitest";
 import type { Point, WorkflowContent } from "@/lib/workflow/model";
 import { emptyContent } from "@/lib/workflow/model";
-import { link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
+import { inColumns, link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
 import { type ResourceGraph, resourceGraphOf } from "./graph";
 import { graphSizes, joinedResult, resourceGraphLayout } from "./layout";
 
@@ -122,12 +122,30 @@ describe("resourceGraphLayout", () => {
     expect(overlaps(boxesOf(graph, places))).toEqual([]);
   });
 
-  it.each(workflows)("starts %s at the top left corner, the names over the top row included", (_, content) => {
+  it.each(workflows)("starts %s at the top left corner, with the room of a name over the top row", (_, content) => {
     const graph = graphOf(content);
-    const boxes = boxesOf(graph, resourceGraphLayout(graph)).filter(box => !box.id.startsWith("note"));
+    const places = resourceGraphLayout(graph);
+    const resources = new Set(graph.resources.map(node => node.id));
+    // A resource has the room of a name over it, as a mark has its name.
+    const boxes = boxesOf(graph, places)
+      .filter(box => !box.id.startsWith("note"))
+      .map(box => (resources.has(box.id) ? { ...box, y: box.y - graphSizes.name } : box));
 
     expect(Math.min(...boxes.map(box => box.x))).toBe(0);
     expect(Math.min(...boxes.map(box => box.y))).toBe(0);
+  });
+
+  it("runs a line straight from a version to the operation that reads it, and on to the next in the row", () => {
+    const graph = graphOf(workflows[0][1]);
+    const places = resourceGraphLayout(graph);
+    const { named, mark, result } = graphSizes;
+    const version = graph.resources.find(node => node.kind === "dataset")!.id;
+    const row = middle(places[version], named.height);
+
+    expect(middle(places.scan, mark.height)).toBe(row);
+    expect(middle(places["scan:output-0"], result.height)).toBe(row);
+    expect(middle(places.filter, mark.height)).toBe(row);
+    expect(middle(places["limit:output-0"], result.height)).toBe(row);
   });
 
   it("reads from left to right: each resource after what it is made from, and an operation's mark before its result", () => {
@@ -158,6 +176,79 @@ describe("resourceGraphLayout", () => {
     expect(first.x).toBe(second.x);
     expect(first.x).toBeGreaterThan(places.split.x + graphSizes.mark.width);
     expect(Math.abs(first.y - second.y)).toBeGreaterThanOrEqual(graphSizes.result.height);
+  });
+
+  it.each<[string, WorkflowContent]>([
+    [
+      "in the order its links were drawn",
+      workflowContent(
+        [scan("left"), scan("right", "/dataset/texera/islands/v2/islands.csv"), operator("HashJoin", "join")],
+        [link("left", "join", 0), link("right", "join", 1)]
+      ),
+    ],
+    [
+      "when its links and operators were drawn the other way round",
+      workflowContent(
+        [scan("right", "/dataset/texera/islands/v2/islands.csv"), scan("left"), operator("HashJoin", "join")],
+        [link("right", "join", 1), link("left", "join", 0)]
+      ),
+    ],
+  ])("stands what an operation reads in the order of its ports, from the top, %s", (_, content) => {
+    const places = resourceGraphLayout(graphOf(content));
+
+    expect(places.left.y).toBeLessThan(places.right.y);
+    expect(places["/dataset/texera/penguins/v1"].y).toBeLessThan(places["/dataset/texera/islands/v2"].y);
+  });
+
+  it("stands the results an operation reads as their operators stand on the workflow's canvas, before its ports", () => {
+    // The scan on the join's second port stands over the one on its first, on the workflow's canvas.
+    const content = inColumns(
+      workflowContent(
+        [scan("left"), scan("right", "/dataset/texera/islands/v2/islands.csv"), operator("HashJoin", "join")],
+        [link("left", "join", 0), link("right", "join", 1)]
+      ),
+      { right: [0, 0], left: [0, 1], join: [1, 0] }
+    );
+    const places = resourceGraphLayout(graphOf(content), content.operatorPositions);
+
+    expect(places.right.y).toBeLessThan(places.left.y);
+    // Without where they stand, the order of the ports.
+    const portOrder = resourceGraphLayout(graphOf(content));
+    expect(portOrder.left.y).toBeLessThan(portOrder.right.y);
+  });
+
+  it("stands the results of an operation in the order of its output ports, and what reads each in the same order", () => {
+    const content = workflowContent(
+      [operator("Limit", "test"), operator("Limit", "train"), scan("scan"), operator("Split", "split")],
+      [link("split", "test", 0, 1), link("split", "train", 0, 0), link("scan", "split")]
+    );
+    const places = resourceGraphLayout(graphOf(content));
+
+    expect(places["split:output-0"].y).toBeLessThan(places["split:output-1"].y);
+    expect(places.train.y).toBeLessThan(places.test.y);
+  });
+
+  it("places every element when two operations read the same two results in opposite orders", () => {
+    const content = workflowContent(
+      [
+        scan("a"),
+        scan("b", "/dataset/texera/islands/v2/islands.csv"),
+        scan("c", "/dataset/texera/birds/v1/birds.csv"),
+        operator("HashJoin", "ab"),
+        operator("HashJoin", "ba"),
+        operator("Limit", "limit"),
+      ],
+      [link("a", "ab", 0), link("b", "ab", 1), link("b", "ba", 0), link("a", "ba", 1), link("c", "limit")]
+    );
+    const graph = graphOf(content);
+    const places = resourceGraphLayout(graph);
+
+    for (const id of [...graph.resources, ...graph.operations].map(each => each.id)) {
+      expect(Number.isFinite(places[id]?.x) && Number.isFinite(places[id]?.y), id).toBe(true);
+    }
+    expect(overlaps(boxesOf(graph, places))).toEqual([]);
+    // The first to read them keeps its order.
+    expect(places.a.y).toBeLessThan(places.b.y);
   });
 
   it("puts the notes under the graph, each under the operation it was nearest to, and none on another", () => {

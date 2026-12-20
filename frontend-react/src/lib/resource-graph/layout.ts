@@ -21,7 +21,11 @@
 // and each operation in a column after everything it is made from. An operation with one result stands right before
 // it, its mark and the result one unit; one with several, or none, stands alone, and its lines leave its mark. Notes
 // go under the graph, each under the operation it was nearest to on the workflow's canvas. Nothing lies on anything
-// else, the name over each mark included. The places are the viewer's own: a workflow keeps none of them.
+// else, the name over each mark included. Each element has the room of a name over it, as a mark does, so that the
+// middles of a row are on one line and a line between two of them runs straight. In a column, the results an operation
+// reads stand in the order their operators stand on the workflow's canvas from the top, or else of its ports, and the
+// results of one that makes several in the order of its ports. The places are the viewer's own: a workflow keeps none
+// of them.
 
 import dagre, { type Graph } from "@dagrejs/dagre";
 import type { Point } from "@/lib/workflow/model";
@@ -61,6 +65,8 @@ const unit = {
 };
 /** An operation that stands alone: its mark, under its name, which may be as wide as `nameWidth`. */
 const alone = { width: graphSizes.nameWidth, height: graphSizes.name + graphSizes.mark.height };
+/** A resource in a box of its own, under the room of a name, as a mark stands under its name. */
+const roomed = ({ width, height }: { width: number; height: number }) => ({ width, height: graphSizes.name + height });
 
 /** The one result that an operation stands right before, as one unit with it: of one that makes exactly one. */
 export function joinedResult(operation: Operation): string | undefined {
@@ -70,9 +76,13 @@ export function joinedResult(operation: Operation): string | undefined {
 /**
  * Where each element of a resource graph is drawn, by its id on the graph: each resource, the mark of each operation
  * and each note, by its top left corner, from the top left corner of the graph, where the name over a mark of the top
- * row may start.
+ * row may start. `positions` are where the operators stand on the workflow's canvas, by their ids, whose order from
+ * the top the results they make keep where they are read together.
  */
-export function resourceGraphLayout(graph: ResourceGraph): Record<string, Point> {
+export function resourceGraphLayout(
+  graph: ResourceGraph,
+  positions: Record<string, Point> = {}
+): Record<string, Point> {
   const layout = new dagre.graphlib.Graph();
   layout.setGraph({ rankdir: "LR", ranksep: columnGap, nodesep: rowGap });
   layout.setDefaultEdgeLabel(() => ({}));
@@ -86,7 +96,7 @@ export function resourceGraphLayout(graph: ResourceGraph): Record<string, Point>
   }
   for (const node of graph.resources) {
     if (boxOf.has(node.id)) continue;
-    layout.setNode(node.id, { ...(node.kind === "result" ? graphSizes.result : graphSizes.named) });
+    layout.setNode(node.id, roomed(node.kind === "result" ? graphSizes.result : graphSizes.named));
     boxOf.set(node.id, node.id);
   }
   for (const operation of graph.operations) {
@@ -96,7 +106,7 @@ export function resourceGraphLayout(graph: ResourceGraph): Record<string, Point>
     }
     if (joinedResult(operation) === undefined) for (const id of operation.makes) layout.setEdge(operation.id, id);
   }
-  dagre.layout(layout);
+  dagre.layout(layout, { constraints: inReadingOrder(graph, boxOf, positions) });
 
   /** The top left corner of a box of the layout: dagre places its center. */
   const corner = (id: string): Point & { width: number; height: number } => {
@@ -105,7 +115,9 @@ export function resourceGraphLayout(graph: ResourceGraph): Record<string, Point>
   };
   const places: Record<string, Point> = {};
   for (const node of graph.resources) {
-    if (boxOf.get(node.id) === node.id) places[node.id] = round(corner(node.id));
+    if (boxOf.get(node.id) !== node.id) continue;
+    const box = corner(node.id);
+    places[node.id] = round({ x: box.x, y: box.y + graphSizes.name });
   }
   // Under the name, a mark of a unit stands beside its result, centered on it, and a mark alone in the middle.
   const lefts: Record<string, number> = {};
@@ -123,6 +135,54 @@ export function resourceGraphLayout(graph: ResourceGraph): Record<string, Point>
   }
   Object.assign(places, notePlaces(graph, lefts, bottomOf(layout)));
   return places;
+}
+
+/** Two boxes of the layout, the one that stands over the other where the two are in one column. */
+interface Above {
+  left: string;
+  right: string;
+}
+
+/**
+ * Which boxes stand over which where they share a column: the results each operation reads, in the order their
+ * operators stand on the workflow's canvas from the top, and where two stand as high, in the order of its input ports;
+ * then the versions it reads; and the results of one that makes several, in the order of its output ports. A pair that
+ * would turn round the ones before it, by way of others, is left out: dagre leaves out of a column the boxes whose
+ * pairs go round in a circle.
+ */
+function inReadingOrder(graph: ResourceGraph, boxOf: Map<string, string>, positions: Record<string, Point>): Above[] {
+  const madeBy = new Map(graph.resources.flatMap(node => (node.kind === "result" ? [[node.id, node.operation]] : [])));
+  /** How high what is read stands: a result as high as its operator, and a version under every result. */
+  const heightOf = (resource: string) => {
+    const operation = madeBy.get(resource);
+    return operation === undefined ? Infinity : (positions[operation]?.y ?? 0);
+  };
+  const under = new Map<string, string[]>();
+  /** Whether a box already stands over another, by way of the pairs kept so far. */
+  const over = (upper: string, lower: string, seen = new Set<string>()): boolean =>
+    upper === lower ||
+    (!seen.has(upper) && (seen.add(upper), (under.get(upper) ?? []).some(next => over(next, lower, seen))));
+  const pairs: Above[] = [];
+  const keepOrder = (boxes: string[]) => {
+    const each = [...new Set(boxes)];
+    for (const [index, lower] of each.entries()) {
+      const upper = each[index - 1];
+      if (upper === undefined || over(lower, upper) || over(upper, lower)) continue;
+      under.set(upper, [...(under.get(upper) ?? []), lower]);
+      pairs.push({ left: upper, right: lower });
+    }
+  };
+  for (const operation of graph.operations) {
+    const read = operation.reads
+      .flatMap(({ resource }, index) => {
+        const box = boxOf.get(resource);
+        return box === undefined || box === operation.id ? [] : [{ box, height: heightOf(resource), index }];
+      })
+      .toSorted((a, b) => (a.height === b.height ? a.index - b.index : a.height < b.height ? -1 : 1));
+    keepOrder(read.map(({ box }) => box));
+    if (joinedResult(operation) === undefined) keepOrder(operation.makes);
+  }
+  return pairs;
 }
 
 /**
