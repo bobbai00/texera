@@ -1,0 +1,164 @@
+<!--
+  ~ Licensed to the Apache Software Foundation (ASF) under one
+  ~ or more contributor license agreements.  See the NOTICE file
+  ~ distributed with this work for additional information
+  ~ regarding copyright ownership.  The ASF licenses this file
+  ~ to you under the Apache License, Version 2.0 (the
+  ~ "License"); you may not use this file except in compliance
+  ~ with the License.  You may obtain a copy of the License at
+  ~
+  ~   http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing,
+  ~ software distributed under the License is distributed on an
+  ~ "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+  ~ KIND, either express or implied.  See the License for the
+  ~ specific language governing permissions and limitations
+  ~ under the License.
+-->
+
+# Sessions: People And Agents Work On One Graph Of Resources
+
+Design note for Texera 2.0 (branch `t20/catalog`), accepted by the user on December 19, 2026, with its plan in five
+stages. Chat agents are conversation-centric: what they make lives in a chat. In Texera 2.0 people and agents work on
+one graph of resources, and a session is a shared piece of it. The prototype is built on its own branch,
+`claude/session-prototype-87ef29`, cut from `t20/catalog` at `9cff195ee`.
+
+## Status
+
+| Stage | What it ends in | Status |
+|---|---|---|
+| 0 | This note | done on December 19, 2026 |
+| 1 | See it: a workflow drawn as resources and operations | in progress since December 19, 2026 |
+| 2 | Work in it: the session kind, its page, editing and executing from the new canvas | not started |
+| 3 | A result is a resource | not started |
+| 4 | An operation is a record | not started |
+| 5 | Agents use session tools | not started |
+
+Each stage ends by updating this table.
+
+## The Model In One Minute
+
+### Three Terms
+
+| Term | In the graph | What it is |
+|---|---|---|
+| Resource | a node | Anything with an owner, access and versions: a dataset, a model, an external resource. A result becomes a kind of its own. |
+| Operation | an edge | One record of what it read, what it wrote and what was done (operator, settings, code), with which environment and computing unit, who asked, who approved, in which chat message. |
+| Session | a new kind of resource | Its members, the resources put on it, planned operations, layout and notes. It points at resources and does not own them. |
+
+The model as a whole is the **resource graph**; a session is one bounded, shared piece of it. A session is kept: it
+has an owner, access and a name. What is live is its room; it is not a runtime. A conversation is the chat inside a
+session.
+
+### The Same Work, Drawn Both Ways
+
+```
+A workflow: operators are boxes, data rides the links, what they read hangs on them
+
+     NHANES v1                     Undiagnosed risk v1
+         ┊                                 ┊
+  [ CSV File Scan ] ──────────▶ [ Python UDF ] ──▶ [ Aggregate ]
+
+A resource graph: resources are nodes, an operator rides the line that made a result
+
+  ( NHANES v1 ) ─ Scan ─▶ ▭ 5,265 rows ─┐
+                                        ├─ UDF ─▶ ▭ 5,265 rows ─ Aggregate ─▶ ▭ 3 rows
+  ( Undiagnosed risk v1 ) ──────────────┘
+```
+
+### What Is Drawn
+
+| Shown as | What |
+|---|---|
+| A node | dataset, model, external resource: a capsule with its name, version and kind. A result: a tile that says what it is (rows and columns, or the kind of output). |
+| Its outline | its state: planned, running, kept, not kept, failed. Dashed means planned, and nothing else. |
+| A line | "made from", the one kind of line. It carries its operator, drawn once per operation where its lines meet. An execution is drawn as the edges it ran. |
+| On an operation, when it is opened | environment, code, computing unit, warehouse, conversation: never as nodes or lines |
+| Presence | people and agents |
+| Not drawn | a workflow (it stays a kind for now: a saved path that is applied to make edges), a project |
+
+An opened node has six parts: name, what, how, with, where, who.
+
+### Operations
+
+| Operation | Reads | Makes |
+|---|---|---|
+| transform | resources | a result, by an operator |
+| import | something outside | a dataset version |
+| keep | a result | a dataset or model version |
+| build | a definition | an environment |
+
+An agent's own code is executed as an operation too, so that an edge is the only way anything is made. A result that
+was made is revised (a new version) or branched (a sibling), never silently replaced. Reusing a result that exists
+already is an offer made while planning, not a rule of identity.
+
+### Four Session Tools
+
+| Tool | Mirrors today's | What it does |
+|---|---|---|
+| `get_session` | `get_workflow` | Reads a session: its nodes, its edges, its notes |
+| `edit_session` | `edit_workflow` | Changes its drafts |
+| `execute` | `execute_workflow` | Executes planned operations. Approval sits here. |
+| `get_result` | `get_operator_result` | Reads a result |
+
+The four are the same for the app, the app's agent, an outside agent and a script, written once in the API contract
+(`api/`) and marked `x-mcp`. Naming, sharing and keeping stay catalog tools.
+
+### Drafts And Facts
+
+| | Drafts | Facts |
+|---|---|---|
+| What | planned nodes and edges, layout, notes | what ran, what it made, who may read it |
+| Where | the session's room | the catalog |
+| Who writes | anyone in the session | the server only |
+| Approval | none | on `execute` and on the catalog tools |
+
+## The Prototype's One Shortcut
+
+**This is storage, not the design.** A workflow and a session hold the same graph drawn the other way round: an
+operator is an edge, and each of its outputs is a node. So the prototype keeps a session's drafts in the form the room
+and the engine use already, the workflow document. The room, merging, undo, presence, saving, versions and the engine
+stay as they are through stage 2.
+
+| A person, an agent or an API caller sees | The prototype stores |
+|---|---|
+| a dataset, model or external resource that an operation reads | a setting of an operator that names a version, or what the operator says it was made from (`derivedFrom`) |
+| a result | an output port of an operator |
+| an operation, with its lines | an operator, with the links into it |
+| a note | a comment box |
+
+Beyond this shortcut the prototype is designed from the concept. The user: "don't be influenced by existing cache
+implementation".
+
+## The Plan
+
+| Stage | Ends in | Size |
+|---|---|---|
+| 1. See it | A new canvas draws any workflow document as resource cards and operation lines, and the editor switches to it. UI only. | about 2,500 lines |
+| 2. Work in it | The session kind, its list and its page (resources on the left, the canvas, the chat on the right, the people on top); editing and executing from the new canvas | about 5,000 |
+| 3. A result is a resource | Kind RESULT with versions, owned by who executed it, not deleted while it is a resource, read by the catalog's rule; its page; sharing one result; a locked node for what a person may not read. Then an operator that reads a stored result, and keep as a dataset version. | about 5,000, in two parts |
+| 4. An operation is a record | One catalog call that returns a session's graph as facts; an execution records the version it actually ran; the edge's detail | about 2,500 |
+| 5. Agents use session tools | The four tools in the room service and the contract, handed over by the catalog as the execution tools are today; the app's agent on them; approval moves from edits to `execute`; an outside agent joins a session over MCP; the diabetes demo told in a session | about 5,000 |
+
+The sizes are rough yardsticks from earlier commits. Later, not now: four views of the graph (access, storage,
+compute, freshness), offering someone else's result for reuse, saving a path as a workflow.
+
+### What Today's Code Does That The Plan Changes
+
+Read at `9cff195ee` on December 19, 2026.
+
+| Today | Stage |
+|---|---|
+| A result is a row of `operator_port_executions`, stored as an Iceberg table and deleted a day after its execution ends (`result-cleanup.ttl-in-seconds = 86400`). Who started the execution or may use its unit reads it (`ResultResource.requireReadable`), not the catalog's rule. No operator reads a stored result. | 3 |
+| `resource_kind_enum` has WORKFLOW, DATASET, MODEL, COMPUTING_UNIT, WAREHOUSE, ENVIRONMENT, EXECUTION, CONVERSATION, EXTERNAL_RESOURCE, PROJECT. `ResourceAccess.standings` lets access flow from the `created_in` row only when that row is a conversation. | 2 |
+| An execution records the newest saved version of its workflow (`getLatestVersion`), which can differ from the draft that was executed. `lineage` rows are written only when a version is saved. | 4 |
+| Who asked the agent for each operator (table `agent_edit`) is only on branch `claude/catalog-discussion-11e9b9`. | 4 needs it; how the branches meet is settled outside this one |
+| The agent asks before `edit_workflow` and never before an execution; its `execute_workflow` goes to the Dashboard Service, not through the room; a chat is bound to one workflow (`conversation.wid`). | 5 |
+
+### A Word Already Taken
+
+In the code, "session" already means the signed-in user (`SessionUser`; `Session` and `getSession` in
+`frontend-react/src/lib/session.ts`, `useSession` in `src/app/use-session.ts`), an upload in progress
+(`dataset_upload_session`) and a websocket connection (`SessionState`). It is in no file of `api/` and is no kind.
+Nothing is renamed before stage 2, which raises it first.

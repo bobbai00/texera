@@ -1454,6 +1454,21 @@ Kubernetes too, and one deployment is up on AWS.
    lets units read the bucket of builds; that change was not applied, and not validated, as this machine
    has no Terraform.
 
+## Sessions And The Resource Graph
+
+On branch `claude/session-prototype-87ef29`, cut from `t20/catalog` at `9cff195ee`, December 19, 2026. From the
+user's position for Texera 2.0, "Resource-Centric Collaboration between Scientists and AI Agents": people and agents
+work on one graph of resources instead of in a chat. They accepted its design and a prototype in five stages that
+day.
+
+1. Design: [`design/session.md`](design/session.md). A resource is a node, an operation is an edge, and a session is a
+   new kind of resource that holds a shared piece of the graph. Its Status table says where each stage stands, and
+   each stage ends by updating it.
+2. The one shortcut of the prototype, which is storage and not the design: a session's drafts are kept as a workflow
+   document, so the room, undo, presence, saving, versions and the engine stay as they are through stage 2. What
+   anyone sees speaks of resources and operations.
+3. Stage 0 is the design note. Stage 1 is under way.
+
 ## How To Run And Check
 
 From `frontend-react/`, with Node 24 and Yarn 4.14.1 through corepack:
