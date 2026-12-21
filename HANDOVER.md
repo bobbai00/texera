@@ -1470,8 +1470,30 @@ day.
 3. Stage 0 is the design note. Stage 1 draws any workflow as a resource graph behind the editor's "Operators |
    Resources" switch, without changing what is stored; the note's "What Stage 1 Built" says what each piece is and
    what it showed. Its pictures are made from Storybook (`frontend-react/src/features/resource-graph/`) and from the
-   diabetes demo. Stage 2 starts with the session kind, and first raises the word "session", which the code already
-   uses for three other things.
+   diabetes demo.
+4. Stage 2, part A, December 20, 2026: a session is a kind of resource, SESSION, that the catalog makes and lists, and
+   the React app lists it and opens it at `/alpha/sessions`. The note's "What Stage 2 Part A Built" says where each
+   piece is. First, the frontend's sign-in stopped being called a session (`lib/sign-in.ts`, `SignedInUser`,
+   `useSignedInUser`). Part B is next: putting resources and operations on a session from its page, executing them,
+   and its chat.
+5. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch since December 20,
+   2026: the images `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh`, the four services
+   Compose builds from it, and the React app from this worktree's `frontend-react/dist`, which the front serves through
+   a bind mount, so a new `corepack yarn build` there changes what it serves. Its database was made new from this
+   branch's DDL, and the diabetes and brain-imaging demos were loaded again. On it is alice's "TEST session - kidney
+   failure risk" (57), shared with bob, whose draft holds a copy of the demo workflow "Kidney failure risk by CKD
+   stage". Before, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
+   the app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
+
+   ```bash
+   corepack yarn stack:down && IMAGE_REGISTRY=t20 IMAGE_TAG=s3 corepack yarn stack:up
+   ```
+
+   and then, from the main checkout:
+
+   ```bash
+   python3 bin/texera-2-0/examples/diabetes/load.py --gw http://127.0.0.1:18080 && python3 bin/texera-2-0/examples/brain-imaging/load.py --gw http://127.0.0.1:18080
+   ```
 
 ## How To Run And Check
 

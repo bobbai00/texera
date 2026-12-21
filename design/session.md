@@ -30,7 +30,7 @@ one graph of resources, and a session is a shared piece of it. The prototype is 
 |---|---|---|
 | 0 | This note | done on December 19, 2026 |
 | 1 | See it: a workflow drawn as resources and operations | built on December 20, 2026, under review: [What Stage 1 Built](#what-stage-1-built) |
-| 2 | Work in it: the session kind, its page, editing and executing from the new canvas | not started |
+| 2 | Work in it: the session kind, its page, editing and executing from the new canvas | part A built on December 20, 2026, under review: [What Stage 2 Part A Built](#what-stage-2-part-a-built); part B not started |
 | 3 | A result is a resource | not started |
 | 4 | An operation is a record | not started |
 | 5 | Agents use session tools | not started |
@@ -151,7 +151,8 @@ Read at `9cff195ee` on December 19, 2026.
 | Today | Stage |
 |---|---|
 | A result is a row of `operator_port_executions`, stored as an Iceberg table and deleted a day after its execution ends (`result-cleanup.ttl-in-seconds = 86400`). Who started the execution or may use its unit reads it (`ResultResource.requireReadable`), not the catalog's rule. No operator reads a stored result. | 3 |
-| `resource_kind_enum` has WORKFLOW, DATASET, MODEL, COMPUTING_UNIT, WAREHOUSE, ENVIRONMENT, EXECUTION, CONVERSATION, EXTERNAL_RESOURCE, PROJECT. `ResourceAccess.standings` lets access flow from the `created_in` row only when that row is a conversation. | 2 |
+| `resource_kind_enum` has SESSION since stage 2, part A. `ResourceAccess.standings` lets access flow from the `created_in` row only when that row is a conversation, so nothing is made in a session yet. | 2, part B |
+| Executed again, a workflow reuses its kept results and skips the operators that led to them, which then report 0 rows, in both views. | 3 |
 | An execution records the newest saved version of its workflow (`getLatestVersion`), which can differ from the draft that was executed. `lineage` rows are written only when a version is saved. | 4 |
 | Who asked the agent for each operator (table `agent_edit`) is only on branch `claude/catalog-discussion-11e9b9`. | 4 needs it; how the branches meet is settled outside this one |
 | The agent asks before `edit_workflow` and never before an execution; its `execute_workflow` goes to the Dashboard Service, not through the room; a chat is bound to one workflow (`conversation.wid`). | 5 |
@@ -190,9 +191,41 @@ Decided on December 20, 2026, before stage 2's code, within the one shortcut.
 | The contract (`api/`) | Kind `session`, plural `sessions`, not versioned: its draft's versions are the room's saves, read through the Dashboard Service as a workflow's are. Its own routes, as a project's: `createSession` and `listSessions`. It is read, renamed, shared and moved through the generic routes (`getResourceOfKind`, `updateResource`, `listAccess`, `grantAccess`, `revokeAccess`, `moveToProject`). |
 | The canvas while it is edited | It keeps its automatic layout, and nobody places a node: a person or an agent changes what is on the graph, and everyone sees the same picture of it. |
 
+### What Stage 2 Part A Built
+
+A session is made, listed, opened, renamed, shared and deleted as the other kinds are, and the people in it see each
+other and the same graph. Nothing is put on it or executed from its page yet: that is part B, with its chat.
+
+| Piece | Where | What it does |
+|---|---|---|
+| The kind | `sql/texera_ddl.sql`, `api/catalog/kinds/session.tsp`, and the code generated from it | SESSION in `resource_kind_enum`. `createSession` and `listSessions` at `/v1/sessions`; the routes every kind has for the rest. |
+| The catalog | `resource-catalog-service/…/catalog/Sessions.scala`, `resource/SessionsResource.scala` | Makes the session's row and its empty draft in one transaction, in the project the `Texera-Project` header names, and lists sessions as it lists any kind. |
+| The draft | `amber/…/dashboard/user/workflow/Workflows.scala` (`levelOf`) | The Dashboard Service opens, saves, executes and deletes a session's draft as it does a workflow's. Its lists of workflows still ask for WORKFLOW and leave sessions out. |
+| The app | `frontend-react/src/features/session/`, `routes/_signed-in/_dashboard/sessions/`, `routes/_signed-in/sessions/$sessionId.tsx` | "Sessions" is the first link of "Your work". The list makes a new session in the working project and opens it. The page has a bar with the name, the project, where saving stands and the people in it; under it, what is on the session (`features/resource-graph/components/resource-graph-list.tsx`), its resource graph, and the chat's place, empty until part B. |
+
+"Sessions" comes first in the sidebar because a session is where work starts: the kinds under it are what a session
+reads and makes.
+
+What it showed, on the test stack rebuilt from this branch:
+
+1. Alice made a session from the list, renamed it on its page and shared it with Bob, who could then edit it. A second
+   session was deleted from its page, with its draft. In the first one together, each saw the other on top and the same
+   graph.
+2. The room, presence, saving, sharing and deleting worked on a session unchanged, as the one shortcut meant them to.
+3. Nothing can be put on a session from its page yet. The test session's operators were saved to its draft through the
+   Dashboard Service's save endpoint, copied from the demo workflow "Kidney failure risk by CKD stage".
+4. The canvas between the two side panels is narrow: at 1600 pixels wide with the app's sidebar open it is about 750,
+   and a graph of eight steps in a row is drawn at about a third of its size. At 1920 with the sidebar folded it reads
+   well.
+5. Two people in a room can get the same colour: a colour is the connection's id modulo six (`lib/workflow/room.ts`),
+   so it happens about one time in six, on a session's page as in the editor.
+
 ### A Word Already Taken
 
-In the code, "session" already means the signed-in user (`SessionUser`; `Session` and `getSession` in
+Before stage 2, "session" meant the signed-in user in the code (`SessionUser`; `Session` and `getSession` in
 `frontend-react/src/lib/session.ts`, `useSession` in `src/app/use-session.ts`), an upload in progress
-(`dataset_upload_session`) and a websocket connection (`SessionState`). It is in no file of `api/` and is no kind.
-Nothing is renamed before stage 2, which raises it first.
+(`dataset_upload_session`) and a websocket connection (`SessionState`). Stage 2 gives the word to the new kind wherever
+a person, an API caller or a frontend developer meets it. The frontend's sign-in took the words the code and the UI
+already used for signing in: `lib/sign-in.ts`, `SignedInUser`, `getSignedInUser`, `signInWith`, `useSignedInUser`. The
+editor's run of saves close together, which its own comment called "one stretch of work", is a `WorkStretch`. The
+backend's `SessionUser`, `dataset_upload_session` and the websocket's `SessionState` stay as they are.
