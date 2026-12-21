@@ -62,6 +62,14 @@ describe("ResourcePageHeader", () => {
     expect(screen.getByRole("link", { name: "Keep this file" })).toHaveAttribute("href", "/?chat=57");
   });
 
+  it("says the session the resource was made in, by its chat, which opens the session", () => {
+    const session = { kind: "session", id: 61, name: "Who is at risk" } as const;
+    const { container } = renderWithProviders(<ResourcePageHeader resource={{ ...iris, createdIn: session }} />);
+
+    expect(container).toHaveTextContent("Created Nov 12, 2026 · Made in the session Who is at risk");
+    expect(screen.getByRole("link", { name: "Who is at risk" })).toHaveAttribute("href", "/sessions/61");
+  });
+
   it("says that the resource is shared with the user through a chat, when that is how they have it", () => {
     const chat = { kind: "conversation", id: 57, name: "Keep this file" } as const;
     const { container } = renderWithProviders(

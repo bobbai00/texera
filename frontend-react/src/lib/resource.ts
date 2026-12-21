@@ -84,14 +84,14 @@ export interface Resource extends ResourceRef {
   /** What its files take, in bytes, where the backend says: of a dataset or a model. */
   size?: number;
   access: AccessLevel;
-  /** The chat that made it, for a resource made in one. */
+  /** The chat or the session it was made in, for a resource made in one. */
   createdIn?: NamedResourceRef;
   /** The project it is in, for a resource in one, where the backend says. */
   project?: NamedResourceRef;
   /**
-   * The chat or the project through which the resource reached the user, when that is how it did: it was made in
-   * that chat, or it is in that project, and the chat or the project is shared with them. Whoever takes the chat or
-   * the project back takes the resource back with it.
+   * The chat, the session or the project through which the resource reached the user, when that is how it did: it
+   * was made in that chat or session, or it is in that project, and that is shared with them. Whoever takes it back
+   * takes the resource back with it.
    */
   sharedThrough?: NamedResourceRef;
   /**

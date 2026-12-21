@@ -35,9 +35,9 @@ export function ResourceLink({ resource }: { resource: NamedResourceRef }) {
 }
 
 /**
- * Where a resource came from, in a few words: the chat that made it, or, when a chat or a project is how the resource
- * reached the user, that it is shared with them through that chat or project. Nothing, for a resource no chat made
- * that reached the user no other way.
+ * Where a resource came from, in a few words: the chat or the session it was made in, or, when a chat, a session or a
+ * project is how the resource reached the user, that it is shared with them through it. Nothing, for a resource made
+ * in neither that reached the user no other way.
  */
 export function ResourceOrigin({ resource }: { resource: Pick<Resource, "createdIn" | "sharedThrough"> }) {
   const { sharedThrough: through, createdIn } = resource;
@@ -51,7 +51,7 @@ export function ResourceOrigin({ resource }: { resource: Pick<Resource, "created
   if (!createdIn) return null;
   return (
     <>
-      Made in the chat <ResourceLink resource={createdIn} />
+      Made in the {kindWord(createdIn.kind)} <ResourceLink resource={createdIn} />
     </>
   );
 }
