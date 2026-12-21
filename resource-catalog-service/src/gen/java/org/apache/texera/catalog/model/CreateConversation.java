@@ -68,7 +68,7 @@ public class CreateConversation   {
   }
 
   /**
-   * The rid of the workflow the conversation is about, when it starts with one; or of the session it is started in, whose draft it works on. A conversation started in a session is made in it: whoever the session is shared with reaches it, and so does what its agent makes.
+   * The rid of the workflow the conversation is about, when it starts with one.
    **/
   public CreateConversation workflow(Integer workflow) {
     this.workflow = workflow;

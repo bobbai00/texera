@@ -28,7 +28,7 @@ public interface EnvironmentsApi {
      *
      * @param createEnvironment The body of the request.
      * @param texeraProject The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @POST
     @Path("/v1/environments")
@@ -77,7 +77,7 @@ public interface EnvironmentsApi {
      * <p>{@code GET /v1/environments/{rid}}, which asks {@code read} of the caller.
      *
      * @param rid The rid of the resource.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/environments/{rid}")
@@ -95,7 +95,7 @@ public interface EnvironmentsApi {
      *
      * @param rid The rid of the resource.
      * @param vno The number of the version.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/environments/{rid}/versions/{vno}")
@@ -112,7 +112,7 @@ public interface EnvironmentsApi {
      * <p>{@code GET /v1/environments/{rid}/versions}, which asks {@code read} of the caller.
      *
      * @param rid The rid of the resource.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/environments/{rid}/versions")
@@ -134,7 +134,7 @@ public interface EnvironmentsApi {
      * @param project Only what is in one project: the rid of that project.
      * @param limit The most items to answer with.
      * @param cursor Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/environments")

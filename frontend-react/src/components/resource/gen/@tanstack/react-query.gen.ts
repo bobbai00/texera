@@ -3,8 +3,8 @@
 import { type InfiniteData, infiniteQueryOptions, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { addExternalResource, appendMessages, createConversation, createEnvironment, createEnvironmentVersion, createProject, createSession, deleteConversation, deleteEnvironment, deleteExternalResource, deleteResource, evaluateAccess, executeWorkflow, findUser, getConversation, getConversationResources, getCurrentUser, getEnvironment, getEnvironmentVersion, getExecution, getExternalResource, getLineage, getResource, getResourceOfKind, getVersion, grantAccess, listAccess, listConversations, listEnvironments, listEnvironmentVersions, listExternalResourceFiles, listExternalResources, listMessages, listProjects, listResources, listSessions, listVersions, moveEnvironmentToProject, moveToProject, type Options, readExecutionResult, readExternalResourceFile, recordRead, removeEnvironmentFromProject, removeFromProject, revokeAccess, searchResources, updateConversation, updateEnvironment, updateExternalResource, updateResource } from '../sdk.gen';
-import type { AddExternalResourceData, AddExternalResourceError, AddExternalResourceResponse, AppendMessagesData, AppendMessagesError, AppendMessagesResponse, CreateConversationData, CreateConversationError, CreateConversationResponse, CreateEnvironmentData, CreateEnvironmentError, CreateEnvironmentResponse, CreateEnvironmentVersionData, CreateEnvironmentVersionError, CreateEnvironmentVersionResponse, CreateProjectData, CreateProjectError, CreateProjectResponse, CreateSessionData, CreateSessionError, CreateSessionResponse, DeleteConversationData, DeleteConversationError, DeleteConversationResponse, DeleteEnvironmentData, DeleteEnvironmentError, DeleteEnvironmentResponse, DeleteExternalResourceData, DeleteExternalResourceError, DeleteExternalResourceResponse, DeleteResourceData, DeleteResourceError, DeleteResourceResponse, EvaluateAccessData, EvaluateAccessError, EvaluateAccessResponse, ExecuteWorkflowData, ExecuteWorkflowError, ExecuteWorkflowResponse, FindUserData, FindUserError, FindUserResponse, GetConversationData, GetConversationError, GetConversationResourcesData, GetConversationResourcesError, GetConversationResourcesResponse, GetConversationResponse, GetCurrentUserData, GetCurrentUserError, GetCurrentUserResponse, GetEnvironmentData, GetEnvironmentError, GetEnvironmentResponse, GetEnvironmentVersionData, GetEnvironmentVersionError, GetEnvironmentVersionResponse, GetExecutionData, GetExecutionError, GetExecutionResponse, GetExternalResourceData, GetExternalResourceError, GetExternalResourceResponse, GetLineageData, GetLineageError, GetLineageResponse, GetResourceData, GetResourceError, GetResourceOfKindData, GetResourceOfKindError, GetResourceOfKindResponse, GetResourceResponse, GetVersionData, GetVersionError, GetVersionResponse, GrantAccessData, GrantAccessError, GrantAccessResponse, ListAccessData, ListAccessError, ListAccessResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListEnvironmentsData, ListEnvironmentsError, ListEnvironmentsResponse, ListEnvironmentVersionsData, ListEnvironmentVersionsError, ListEnvironmentVersionsResponse, ListExternalResourceFilesData, ListExternalResourceFilesError, ListExternalResourceFilesResponse, ListExternalResourcesData, ListExternalResourcesError, ListExternalResourcesResponse, ListMessagesData, ListMessagesError, ListMessagesResponse, ListProjectsData, ListProjectsError, ListProjectsResponse, ListResourcesData, ListResourcesError, ListResourcesResponse, ListSessionsData, ListSessionsError, ListSessionsResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, MoveEnvironmentToProjectData, MoveEnvironmentToProjectError, MoveEnvironmentToProjectResponse, MoveToProjectData, MoveToProjectError, MoveToProjectResponse, ReadExecutionResultData, ReadExecutionResultError, ReadExecutionResultResponse, ReadExternalResourceFileData, ReadExternalResourceFileError, ReadExternalResourceFileResponse, RecordReadData, RecordReadError, RecordReadResponse, RemoveEnvironmentFromProjectData, RemoveEnvironmentFromProjectError, RemoveEnvironmentFromProjectResponse, RemoveFromProjectData, RemoveFromProjectError, RemoveFromProjectResponse, RevokeAccessData, RevokeAccessError, RevokeAccessResponse, SearchResourcesData, SearchResourcesError, SearchResourcesResponse, UpdateConversationData, UpdateConversationError, UpdateConversationResponse, UpdateEnvironmentData, UpdateEnvironmentError, UpdateEnvironmentResponse, UpdateExternalResourceData, UpdateExternalResourceError, UpdateExternalResourceResponse, UpdateResourceData, UpdateResourceError, UpdateResourceResponse } from '../types.gen';
+import { addExternalResource, appendMessages, createConversation, createEnvironment, createEnvironmentVersion, createProject, deleteConversation, deleteEnvironment, deleteExternalResource, deleteResource, evaluateAccess, executeWorkflow, findUser, getConversation, getConversationResources, getCurrentUser, getEnvironment, getEnvironmentVersion, getExecution, getExternalResource, getLineage, getResource, getResourceOfKind, getVersion, grantAccess, listAccess, listConversations, listEnvironments, listEnvironmentVersions, listExternalResourceFiles, listExternalResources, listMessages, listProjects, listResources, listVersions, moveEnvironmentToProject, moveToProject, type Options, readExecutionResult, readExternalResourceFile, recordRead, removeEnvironmentFromProject, removeFromProject, revokeAccess, searchResources, updateConversation, updateEnvironment, updateExternalResource, updateResource } from '../sdk.gen';
+import type { AddExternalResourceData, AddExternalResourceError, AddExternalResourceResponse, AppendMessagesData, AppendMessagesError, AppendMessagesResponse, CreateConversationData, CreateConversationError, CreateConversationResponse, CreateEnvironmentData, CreateEnvironmentError, CreateEnvironmentResponse, CreateEnvironmentVersionData, CreateEnvironmentVersionError, CreateEnvironmentVersionResponse, CreateProjectData, CreateProjectError, CreateProjectResponse, DeleteConversationData, DeleteConversationError, DeleteConversationResponse, DeleteEnvironmentData, DeleteEnvironmentError, DeleteEnvironmentResponse, DeleteExternalResourceData, DeleteExternalResourceError, DeleteExternalResourceResponse, DeleteResourceData, DeleteResourceError, DeleteResourceResponse, EvaluateAccessData, EvaluateAccessError, EvaluateAccessResponse, ExecuteWorkflowData, ExecuteWorkflowError, ExecuteWorkflowResponse, FindUserData, FindUserError, FindUserResponse, GetConversationData, GetConversationError, GetConversationResourcesData, GetConversationResourcesError, GetConversationResourcesResponse, GetConversationResponse, GetCurrentUserData, GetCurrentUserError, GetCurrentUserResponse, GetEnvironmentData, GetEnvironmentError, GetEnvironmentResponse, GetEnvironmentVersionData, GetEnvironmentVersionError, GetEnvironmentVersionResponse, GetExecutionData, GetExecutionError, GetExecutionResponse, GetExternalResourceData, GetExternalResourceError, GetExternalResourceResponse, GetLineageData, GetLineageError, GetLineageResponse, GetResourceData, GetResourceError, GetResourceOfKindData, GetResourceOfKindError, GetResourceOfKindResponse, GetResourceResponse, GetVersionData, GetVersionError, GetVersionResponse, GrantAccessData, GrantAccessError, GrantAccessResponse, ListAccessData, ListAccessError, ListAccessResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListEnvironmentsData, ListEnvironmentsError, ListEnvironmentsResponse, ListEnvironmentVersionsData, ListEnvironmentVersionsError, ListEnvironmentVersionsResponse, ListExternalResourceFilesData, ListExternalResourceFilesError, ListExternalResourceFilesResponse, ListExternalResourcesData, ListExternalResourcesError, ListExternalResourcesResponse, ListMessagesData, ListMessagesError, ListMessagesResponse, ListProjectsData, ListProjectsError, ListProjectsResponse, ListResourcesData, ListResourcesError, ListResourcesResponse, ListVersionsData, ListVersionsError, ListVersionsResponse, MoveEnvironmentToProjectData, MoveEnvironmentToProjectError, MoveEnvironmentToProjectResponse, MoveToProjectData, MoveToProjectError, MoveToProjectResponse, ReadExecutionResultData, ReadExecutionResultError, ReadExecutionResultResponse, ReadExternalResourceFileData, ReadExternalResourceFileError, ReadExternalResourceFileResponse, RecordReadData, RecordReadError, RecordReadResponse, RemoveEnvironmentFromProjectData, RemoveEnvironmentFromProjectError, RemoveEnvironmentFromProjectResponse, RemoveFromProjectData, RemoveFromProjectError, RemoveFromProjectResponse, RevokeAccessData, RevokeAccessError, RevokeAccessResponse, SearchResourcesData, SearchResourcesError, SearchResourcesResponse, UpdateConversationData, UpdateConversationError, UpdateConversationResponse, UpdateEnvironmentData, UpdateEnvironmentError, UpdateEnvironmentResponse, UpdateExternalResourceData, UpdateExternalResourceError, UpdateExternalResourceResponse, UpdateResourceData, UpdateResourceError, UpdateResourceResponse } from '../types.gen';
 
 /**
  * Check the caller's access to one resource, for a service that must decide before it serves them.
@@ -807,71 +807,6 @@ export const getLineageOptions = (options: Options<GetLineageData>) => queryOpti
     },
     queryKey: getLineageQueryKey(options)
 });
-
-export const listSessionsQueryKey = (options?: Options<ListSessionsData>) => createQueryKey('listSessions', options);
-
-/**
- * List the sessions the caller may read, newest first.
- */
-export const listSessionsOptions = (options?: Options<ListSessionsData>) => queryOptions<ListSessionsResponse, ListSessionsError, ListSessionsResponse, ReturnType<typeof listSessionsQueryKey>>({
-    queryFn: async ({ queryKey, signal }) => {
-        const { data } = await listSessions({
-            ...options,
-            ...queryKey[0],
-            signal,
-            throwOnError: true
-        });
-        return data;
-    },
-    queryKey: listSessionsQueryKey(options)
-});
-
-export const listSessionsInfiniteQueryKey = (options?: Options<ListSessionsData>): QueryKey<Options<ListSessionsData>> => createQueryKey('listSessions', options, true);
-
-/**
- * List the sessions the caller may read, newest first.
- */
-export const listSessionsInfiniteOptions = (options?: Options<ListSessionsData>) => {
-    const opts = infiniteQueryOptions<ListSessionsResponse, ListSessionsError, InfiniteData<ListSessionsResponse>, QueryKey<Options<ListSessionsData>>, string | Pick<QueryKey<Options<ListSessionsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
-    // @ts-ignore
-    {
-        queryFn: async ({ pageParam, queryKey, signal }) => {
-            // @ts-ignore
-            const page: Pick<QueryKey<Options<ListSessionsData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
-                query: {
-                    cursor: pageParam
-                }
-            };
-            const params = createInfiniteParams(queryKey, page);
-            const { data } = await listSessions({
-                ...options,
-                ...params,
-                signal,
-                throwOnError: true
-            });
-            return data;
-        },
-        queryKey: listSessionsInfiniteQueryKey(options)
-    });
-    return opts as Omit<typeof opts, 'initialData'>;
-};
-
-/**
- * Make a session, which the caller owns, with an empty draft. It is private to the caller until they share it.
- */
-export const createSessionMutation = (options?: Partial<Options<CreateSessionData>>): UseMutationOptions<CreateSessionResponse, CreateSessionError, Options<CreateSessionData>> => {
-    const mutationOptions: UseMutationOptions<CreateSessionResponse, CreateSessionError, Options<CreateSessionData>> = {
-        mutationFn: async (fnOptions) => {
-            const { data } = await createSession({
-                ...options,
-                ...fnOptions,
-                throwOnError: true
-            });
-            return data;
-        }
-    };
-    return mutationOptions;
-};
 
 export const findUserQueryKey = (options: Options<FindUserData>) => createQueryKey('findUser', options);
 

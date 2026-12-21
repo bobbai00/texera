@@ -221,7 +221,7 @@ describe("resourceGraphOf", () => {
     ]);
   });
 
-  it("draws what is put on a session's draft once, with what operations read, and what no operator names after", () => {
+  it("draws what is put on the workflow once, with what operations read, and what no operator names after", () => {
     const repository: DraftResource = { rid: 9, name: "brainglobe", revision: "abc123" };
     const content = {
       ...workflowContent([scan("scan", `${penguins}/a.csv`)]),

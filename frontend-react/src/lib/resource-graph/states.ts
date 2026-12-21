@@ -21,7 +21,7 @@
 // operator did, what the execution kept of its first output, or an earlier execution that still holds, and the
 // columns the compiling service says each output has. A result is planned until its operator works on it, running
 // while it does, kept when its rows are stored, not kept when it was made and nothing stored it, and failed when its
-// operator failed or was stopped. Its outline on the canvas says which (design/session.md).
+// operator failed or was stopped. Its outline on the canvas says which (design/workflow-graph.md).
 
 import type { ExecutionSnapshot, OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { ExecutionState } from "@/lib/execution/protocol";

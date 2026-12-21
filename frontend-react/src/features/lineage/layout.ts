@@ -48,7 +48,7 @@ export interface Arrow {
 
 export interface Column {
   key: string;
-  label: "Data" | "Model" | "Code" | "Workflow" | "Session" | "Workflow and session" | "Execution" | "Result";
+  label: "Data" | "Model" | "Code" | "Workflow" | "Execution" | "Result";
   x: number;
   y: number;
   count: number;
@@ -272,8 +272,7 @@ export function layOut(view: LineageView, level: Level): Layout {
   if (view.models.length)
     columns.push({ key: "model", label: "Model", x: 0, y: modelHeading, count: view.models.length });
   if (view.code.length) columns.push({ key: "code", label: "Code", x: 0, y: codeHeading, count: view.code.length });
-  if (held.work.size)
-    columns.push({ key: "work", label: workLabel(view, held.work), x: workX, y: 0, count: held.work.size });
+  if (held.work.size) columns.push({ key: "work", label: "Workflow", x: workX, y: 0, count: held.work.size });
   if (held.exec.size) columns.push({ key: "exec", label: "Execution", x: execX, y: 0, count: held.exec.size });
   if (held.result.size) columns.push({ key: "result", label: "Result", x: resultX, y: 0, count: held.result.size });
 
@@ -285,13 +284,6 @@ export function layOut(view: LineageView, level: Level): Layout {
   }
   for (const column of columns) width = Math.max(width, column.x + 8);
   return { places, arrows: arrowsOf(view, places, level), columns, width, height };
-}
-
-/** What the column of what read and was executed holds: workflows, sessions, whose drafts are workflows, or both. */
-function workLabel(view: LineageView, work: Set<string>): Column["label"] {
-  const sessions = [...work].filter(id => view.boxes.get(id)?.resource.kind === "session").length;
-  if (sessions === 0) return "Workflow";
-  return sessions === work.size ? "Session" : "Workflow and session";
 }
 
 /** The arrows, left to right: what each workflow reads and was made from, its executions, what they kept. */

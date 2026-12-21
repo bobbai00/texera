@@ -63,7 +63,7 @@ const counting: Derivation = {
   symbol: "count_points_per_brain_region",
 };
 
-/** A version of a dataset, and an external resource at a commit, as a session's draft holds them. */
+/** A version of a dataset, and an external resource at a commit, as a workflow holds them once they are put on it. */
 const nhanes: DraftResource = { path: "/dataset/alice@texera.org/NHANES/v2" };
 const repository: DraftResource = { rid: counting.rid, name: counting.name, revision: counting.revision };
 
@@ -473,7 +473,7 @@ describe("WorkflowDocument", () => {
     expect(JSON.stringify(theirs.content())).toBe(JSON.stringify(mine.content()));
   });
 
-  it("puts resources on a session's draft one by one, takes one off, and undoes it", async () => {
+  it("puts resources on the workflow one by one, takes one off, and undoes it", async () => {
     const mine = new WorkflowDocument();
     const theirs = coEditorOf(mine);
     expect(mine.content()).not.toHaveProperty("resources");
@@ -667,7 +667,7 @@ describe("applyChanges", () => {
     expect(mine.code("udf")?.toJSON()).toBe("# mine\ndef a():\n    return 1\n");
   });
 
-  it("puts on and takes off the resources of a session's draft as the agent changed them", () => {
+  it("puts on and takes off the resources of the workflow as the agent changed them", () => {
     const base = { ...workflowContent([operator("Limit", "limit")]), resources: [nhanes] };
     const doc = writtenAs(base);
     const inRoom = new WorkflowDocument(doc);

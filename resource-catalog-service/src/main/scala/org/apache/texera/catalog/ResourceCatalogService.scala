@@ -37,7 +37,6 @@ import org.apache.texera.catalog.resource.{
   LineagesResource,
   PermissionFilter,
   ResourcesResource,
-  SessionsResource,
   UsersResource
 }
 import org.apache.texera.catalog.model.ExecutionResult
@@ -105,7 +104,6 @@ class ResourceCatalogService
     environment.jersey.register(classOf[ConversationsResource])
     environment.jersey.register(classOf[ExternalResourcesResource])
     environment.jersey.register(classOf[ProjectsResource])
-    environment.jersey.register(classOf[SessionsResource])
     environment.jersey.register(classOf[EnvironmentsResource])
     environment.jersey.register(classOf[LineagesResource])
     environment.jersey.register(classOf[ExecutionsResource])

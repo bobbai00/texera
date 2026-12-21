@@ -80,30 +80,6 @@ describe("the layout of a lineage, zoomed in", () => {
   });
 });
 
-describe("the column of what read and was executed", () => {
-  /** The lineage of the spots, read by a workflow and by a session, or by either. */
-  const readBy = (kinds: ("workflow" | "session")[]) => {
-    const read = repositoryLineage(spots);
-    const by = read.resources.find(each => each.rid === workflow)!;
-    const resources = [
-      ...read.resources.filter(each => each.rid !== workflow),
-      ...kinds.map((kind, index) => ({ ...by, rid: workflow + index, kind })),
-    ];
-    const edges = kinds.flatMap((_, index) =>
-      read.edges.map(edge => ({ ...edge, to: { ...edge.to, rid: workflow + index } }))
-    );
-    return { ...read, resources, edges, executions: [], results: [] };
-  };
-  const label = (kinds: ("workflow" | "session")[]) =>
-    layOut(viewOf(readBy(kinds)), "resources").columns.find(column => column.key === "work")?.label;
-
-  it("says what it holds: workflows, sessions, or both", () => {
-    expect(label(["workflow"])).toBe("Workflow");
-    expect(label(["session"])).toBe("Session");
-    expect(label(["workflow", "session"])).toBe("Workflow and session");
-  });
-});
-
 describe("the layout of a lineage, zoomed out", () => {
   const view = viewOf(repositoryLineage());
   const layout = layOut(view, "resources");

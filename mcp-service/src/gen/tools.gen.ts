@@ -342,8 +342,7 @@ export const TOOLS: Tool[] = [
             "executions",
             "conversations",
             "external-resources",
-            "projects",
-            "sessions"
+            "projects"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },
@@ -468,8 +467,7 @@ export const TOOLS: Tool[] = [
             "executions",
             "conversations",
             "external-resources",
-            "projects",
-            "sessions"
+            "projects"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },
@@ -600,8 +598,7 @@ export const TOOLS: Tool[] = [
             "execution",
             "conversation",
             "external-resource",
-            "project",
-            "session"
+            "project"
           ],
           "description": "Only resources of one kind."
         },
@@ -667,8 +664,7 @@ export const TOOLS: Tool[] = [
             "executions",
             "conversations",
             "external-resources",
-            "projects",
-            "sessions"
+            "projects"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },
@@ -729,8 +725,7 @@ export const TOOLS: Tool[] = [
             "executions",
             "conversations",
             "external-resources",
-            "projects",
-            "sessions"
+            "projects"
           ],
           "description": "The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit."
         },

@@ -67,13 +67,9 @@ object Conversations {
   /**
     * Starts a conversation that is `creator`'s.
     *
-    * @param workflow the workflow it is opened in, which `creator` must be able to read; or the
-    *                 session it is opened in, whose draft is the workflow it works on. A chat of
-    *                 a session is made in the session, so `creator` must be able to write in it,
-    *                 and whoever the session is shared with reaches the chat
+    * @param workflow the workflow it is opened in, which `creator` must be able to read
     * @param project  the project it is in, which `creator` must be able to write in; what it
-    *                 makes goes into that project too. Without one, a chat of a session is in
-    *                 the session's project
+    *                 makes goes into that project too
     * @return its rid
     */
   def create(
@@ -87,13 +83,12 @@ object Conversations {
     if (Option(modelType).forall(_.trim.isEmpty))
       throw new BadRequestException("A conversation needs the model it talks to.")
     SqlServer.withTransaction(ctx) { tx =>
-      val about = workflow.map(requireWorkflow(tx, _, creator, orSession = true))
+      workflow.foreach(requireWorkflow(tx, _, creator))
       val cid = Resources.create(
         tx,
         ResourceKindEnum.CONVERSATION,
         name.map(_.trim).filter(_.nonEmpty).getOrElse(Untitled),
         creator,
-        createdIn = about.filter(_.getKind == ResourceKindEnum.SESSION).map(_.getRid),
         project = project
       )
       tx.insertInto(CONVERSATION)
@@ -181,12 +176,9 @@ object Conversations {
     }
   }
 
-  /**
-    * Has conversation `cid` work on `workflow`, which `uid` must be able to read. A chat is put
-    * on a session only when it is started there, since it is made in the session then.
-    */
+  /** Has conversation `cid` work on `workflow`, which `uid` must be able to read. */
   def setWorkflow(ctx: DSLContext, cid: Integer, workflow: Integer, uid: Integer): Unit = {
-    requireWorkflow(ctx, workflow, uid, orSession = false)
+    requireWorkflow(ctx, workflow, uid)
     ctx
       .update(CONVERSATION)
       .set(CONVERSATION.WID, workflow)
@@ -305,25 +297,10 @@ object Conversations {
       .asScala
       .toSeq
 
-  /**
-    * The workflow `wid` a chat works on, which `uid` must be able to read; with `orSession`, a
-    * session's too, whose draft is the workflow the chat works on.
-    */
-  private def requireWorkflow(
-      ctx: DSLContext,
-      wid: Integer,
-      uid: Integer,
-      orSession: Boolean
-  ): ResourceRecord = {
+  private def requireWorkflow(ctx: DSLContext, wid: Integer, uid: Integer): Unit = {
     val (resource, _) = Catalog.require(ctx, wid, uid, AccessLevel.Read)
-    val kinds =
-      if (orSession) Set(ResourceKindEnum.WORKFLOW, ResourceKindEnum.SESSION)
-      else Set(ResourceKindEnum.WORKFLOW)
-    if (!kinds.contains(resource.getKind))
-      throw new BadRequestException(
-        s"Resource $wid is not a workflow${if (orSession) " or a session" else ""}."
-      )
-    resource
+    if (resource.getKind != ResourceKindEnum.WORKFLOW)
+      throw new BadRequestException(s"Resource $wid is not a workflow.")
   }
 
   /**

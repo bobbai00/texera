@@ -73,7 +73,6 @@ class CatalogApiSpec
     .addProvider(classOf[UsersResource])
     .addProvider(classOf[ConversationsResource])
     .addProvider(classOf[ProjectsResource])
-    .addProvider(classOf[SessionsResource])
     .build()
 
   private def newUser(name: String): User = {
@@ -503,104 +502,5 @@ class CatalogApiSpec
     as(bob, s"/v1/projects/$pid").delete().getStatus shouldBe 204
     ok(as(bob, s"/v1/workflows/$workflow").get()).has("project") shouldBe false
     as(alice, s"/v1/resources/$workflow").get().getStatus shouldBe 404
-  }
-
-  "A session" should "be made with an empty draft, listed apart from workflows, and renamed and shared as any resource" in {
-    val lab = ok(as(bob, "/v1/projects").post(json("""{"name":"Diabetes research"}""")))
-      .get("rid")
-      .asInt()
-    val made = ok(
-      as(bob, "/v1/sessions", "Texera-Project" -> lab.toString)
-        .post(json("""{"name":"Who is at risk","description":"  "}"""))
-    )
-    made.get("kind").asText() shouldBe "session"
-    made.get("accessLevel").asText() shouldBe "OWN"
-    made.has("description") shouldBe false
-    made.get("project").get("rid").asInt() shouldBe lab
-    val sid = made.get("rid").asInt()
-    // Its draft is the workflow document with its own id, with nothing on it.
-    ctx
-      .select(WORKFLOW.CONTENT)
-      .from(WORKFLOW)
-      .where(WORKFLOW.WID.eq(sid))
-      .fetchOne(WORKFLOW.CONTENT) shouldBe Sessions.EmptyDraft
-
-    // A session is listed as one, never as a workflow.
-    val workflow = newWorkflow(bob, "Onset rate by pregnancies")
-    rids(ok(as(bob, "/v1/sessions").get())) shouldBe Set(sid)
-    rids(ok(as(bob, s"/v1/sessions?project=$lab").get())) shouldBe Set(sid)
-    rids(ok(as(bob, "/v1/workflows").get())) shouldBe Set(workflow)
-    ok(as(bob, s"/v1/sessions/$sid").get()).get("name").asText() shouldBe "Who is at risk"
-    as(bob, s"/v1/workflows/$sid").get().getStatus shouldBe 404
-
-    // It is renamed and shared through the routes every kind has.
-    ok(as(bob, s"/v1/sessions/$sid").method("PATCH", json("""{"name":"Who is at risk, by age"}""")))
-      .get("name")
-      .asText() shouldBe "Who is at risk, by age"
-    as(alice, s"/v1/sessions/$sid").get().getStatus shouldBe 404
-    ok(as(bob, s"/v1/sessions/$sid/access/${alice.getUid}").put(json("""{"privilege":"WRITE"}""")))
-    rids(ok(as(alice, "/v1/sessions?shared=true").get())) shouldBe Set(sid)
-    ok(as(alice, s"/v1/sessions/$sid").get()).get("accessLevel").asText() shouldBe "WRITE"
-
-    // A session has a name, and goes only into a project its maker may write in.
-    as(bob, "/v1/sessions").post(json("""{"name":"  "}""")).getStatus shouldBe 400
-    as(alice, "/v1/sessions", "Texera-Project" -> lab.toString)
-      .post(json("""{"name":"Hers"}"""))
-      .getStatus shouldBe 404
-
-    // Its draft keeps what its executions made, so its owner deletes it through the Dashboard
-    // Service, as a workflow.
-    as(bob, s"/v1/sessions/$sid").delete().getStatus shouldBe 405
-  }
-
-  it should "hold the chats started in it, which whoever it is shared with reaches" in {
-    val lab = ok(as(bob, "/v1/projects").post(json("""{"name":"Diabetes research"}""")))
-      .get("rid")
-      .asInt()
-    val sid = ok(
-      as(bob, "/v1/sessions", "Texera-Project" -> lab.toString)
-        .post(json("""{"name":"Who is at risk"}"""))
-    ).get("rid").asInt()
-
-    // A chat started in the session works on its draft, is made in it and is in its project.
-    val chat = ok(
-      as(bob, "/v1/conversations").post(
-        json(s"""{"modelType":"claude-haiku-5.5","workflow":$sid}""")
-      )
-    )
-    chat.get("workflow").get("rid").asInt() shouldBe sid
-    chat.get("workflow").get("kind").asText() shouldBe "session"
-    chat.get("project").get("rid").asInt() shouldBe lab
-    val cid = chat.get("rid").asInt()
-    ctx
-      .select(RESOURCE.CREATED_IN)
-      .from(RESOURCE)
-      .where(RESOURCE.RID.eq(cid))
-      .fetchOne(RESOURCE.CREATED_IN) shouldBe sid
-
-    // Alice reaches it once the session is shared with her, and not before.
-    as(alice, s"/v1/conversations/$cid").get().getStatus shouldBe 404
-    ok(as(bob, s"/v1/sessions/$sid/access/${alice.getUid}").put(json("""{"privilege":"WRITE"}""")))
-    ok(as(alice, s"/v1/conversations/$cid").get()).get("accessLevel").asText() shouldBe "WRITE"
-    rids(ok(as(alice, s"/v1/conversations?workflow=$sid").get())) shouldBe Set(cid)
-
-    // Starting one needs write access to the session; a chat is put on a session only there.
-    ok(as(bob, s"/v1/sessions/$sid/access/${alice.getUid}").put(json("""{"privilege":"READ"}""")))
-    as(alice, "/v1/conversations")
-      .post(json(s"""{"modelType":"claude-haiku-5.5","workflow":$sid}"""))
-      .getStatus shouldBe 403
-    as(bob, s"/v1/conversations/${newChat(bob)}")
-      .method("PATCH", json(s"""{"workflow":$sid}"""))
-      .getStatus shouldBe 400
-  }
-
-  it should "never be made public, as a project is never public" in {
-    val sid =
-      ok(as(bob, "/v1/sessions").post(json("""{"name":"Who is at risk"}"""))).get("rid").asInt()
-
-    val refused = as(bob, s"/v1/sessions/$sid").method("PATCH", json("""{"isPublic":true}"""))
-    refused.getStatus shouldBe 400
-    refused.readEntity(classOf[String]) should include("A session is shared with named people only")
-    ok(as(bob, s"/v1/sessions/$sid/access").get()).get("isPublic").asBoolean() shouldBe false
   }
 }

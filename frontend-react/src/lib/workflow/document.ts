@@ -27,7 +27,7 @@
 //   an operator's properties      one by one: two people changing different properties both keep their change
 //   an operator's code            letter by letter: two people typing in one piece of code both keep their typing
 //   the comments in a box         one by one: two people commenting at once both keep their comment
-//   the resources on a draft      one by one: two people putting a resource on a session both keep theirs
+//   the resources put on it       one by one: two people putting a resource on the workflow both keep theirs
 
 import * as Y from "yjs";
 import { codeLanguage, codeProperty } from "./code";
@@ -79,7 +79,7 @@ function partsOf(doc: Y.Doc) {
     positions: doc.getMap<Point>("positions"),
     links: doc.getMap<Link>("links"),
     commentBoxes: doc.getMap<Y.Map<unknown>>("commentBoxes"),
-    /** The resources put on a session's draft, by their keys (draftResourceKey). */
+    /** The resources put on the workflow, by their keys (draftResourceKey). */
     resources: doc.getMap<DraftResource>("resources"),
     /** The settings, and every other part of the content that is not drawn, such as the Form View's formBinding. */
     rest: doc.getMap<unknown>("rest"),
@@ -97,7 +97,7 @@ export function readContent(doc: Y.Doc): WorkflowContent {
     operatorPositions: positions.toJSON(),
     links: sortedValues(links.toJSON() as Record<string, Link>),
     commentBoxes: sortedValues(commentBoxes.toJSON() as Record<string, CommentBox>),
-    // Only a session's draft has resources put on it: a workflow's content stays as it was.
+    // A workflow with no resource put on it is saved without the part, as it was before resources could be.
     ...(resources.size > 0 && { resources: sortedValues(resources.toJSON() as Record<string, DraftResource>) }),
   };
 }
@@ -417,13 +417,13 @@ export class WorkflowDocument {
     });
   }
 
-  /** Puts a resource on a session's draft. One that is on it already stays as it is. */
+  /** Puts a resource on the workflow. One that is on it already stays as it is. */
   putResource(resource: DraftResource): void {
     const key = draftResourceKey(resource);
     if (!this.resources.has(key)) this.change(() => this.resources.set(key, resource));
   }
 
-  /** Takes a resource off a session's draft, by its key (draftResourceKey). */
+  /** Takes a resource off the workflow, by its key (draftResourceKey). */
   removeResource(key: string): void {
     if (this.resources.has(key)) this.change(() => this.resources.delete(key));
   }

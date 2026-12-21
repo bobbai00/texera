@@ -11,7 +11,6 @@ tags:
   - name: Executions
   - name: External resources
   - name: Projects
-  - name: Sessions
   - name: Environments
   - name: Lineage
 paths:
@@ -901,77 +900,6 @@ paths:
       tags:
         - Lineage
       x-texera-permission: read
-  /v1/sessions:
-    post:
-      operationId: createSession
-      description: Make a session, which the caller owns, with an empty draft. It is private to the caller until they share it.
-      parameters:
-        - $ref: '#/components/parameters/ProjectContext'
-      responses:
-        '200':
-          description: The request has succeeded.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Resource'
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      tags:
-        - Sessions
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateSession'
-      x-texera-permission: self
-    get:
-      operationId: listSessions
-      description: List the sessions the caller may read, newest first.
-      parameters:
-        - name: q
-          in: query
-          required: false
-          description: Words to look for in the names and the descriptions.
-          schema:
-            type: string
-          explode: false
-        - name: shared
-          in: query
-          required: false
-          description: True for only the sessions others shared with the caller.
-          schema:
-            type: boolean
-          explode: false
-        - name: project
-          in: query
-          required: false
-          description: 'Only the sessions in one project: the rid of that project.'
-          schema:
-            $ref: '#/components/schemas/Rid'
-          explode: false
-        - $ref: '#/components/parameters/Paging.limit'
-        - $ref: '#/components/parameters/Paging.cursor'
-      responses:
-        '200':
-          description: The request has succeeded.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ResourcePage'
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      tags:
-        - Sessions
-      x-texera-permission: list
   /v1/users:
     get:
       operationId: findUser
@@ -1452,7 +1380,7 @@ components:
       name: Texera-Conversation
       in: header
       required: false
-      description: 'The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.'
+      description: 'The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.'
       schema:
         $ref: '#/components/schemas/Rid'
     ConversationPath:
@@ -1751,7 +1679,7 @@ components:
         workflow:
           allOf:
             - $ref: '#/components/schemas/Rid'
-          description: 'The rid of the workflow the conversation is about, when it starts with one; or of the session it is started in, whose draft it works on. A conversation started in a session is made in it: whoever the session is shared with reaches it, and so does what its agent makes.'
+          description: The rid of the workflow the conversation is about, when it starts with one.
       description: A conversation to start.
     CreateEnvironment:
       type: object
@@ -1807,16 +1735,6 @@ components:
         description:
           type: string
       description: A project to make.
-    CreateSession:
-      type: object
-      required:
-        - name
-      properties:
-        name:
-          type: string
-        description:
-          type: string
-      description: A session to make.
     Environment:
       type: object
       required:
@@ -2242,7 +2160,6 @@ components:
         - conversations
         - external-resources
         - projects
-        - sessions
       description: 'A kind as a path names it: its plural.'
     Lineage:
       type: object
@@ -2658,7 +2575,7 @@ components:
         sharedThrough:
           allOf:
             - $ref: '#/components/schemas/ResourceRef'
-          description: 'The conversation, the session or the project that gives the caller their level, when it comes through one: the resource was made in that conversation or that session, or is in that project, which is shared with the caller.'
+          description: 'The conversation or the project that gives the caller their level, when it comes through one: the resource was made in that conversation, or is in that project, which is shared with the caller.'
       description: A resource of any kind, with what every kind has in common, as the caller sees it.
     ResourceKind:
       type: string
@@ -2673,7 +2590,6 @@ components:
         - conversation
         - external-resource
         - project
-        - session
       description: The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
       x-texera-kind:
         - kind: workflow
@@ -2705,9 +2621,6 @@ components:
           versioned: false
         - kind: project
           plural: projects
-          versioned: false
-        - kind: session
-          plural: sessions
           versioned: false
     ResourcePage:
       type: object
@@ -2769,7 +2682,7 @@ components:
         workflow:
           allOf:
             - $ref: '#/components/schemas/Rid'
-          description: The rid of the workflow the conversation is about. A conversation is put on a session only when it is started there.
+          description: The rid of the workflow the conversation is about.
       description: What of a conversation to change. A field that is left out stays as it is.
     UpdateResource:
       type: object

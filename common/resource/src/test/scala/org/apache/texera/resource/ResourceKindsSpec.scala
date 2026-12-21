@@ -372,7 +372,7 @@ class ResourceKindsSpec
       "d",
       bob.getUid,
       createdIn = Some(workflow)
-    ) shouldBe Left(Refusal.BadRequest(s"Resource $workflow is not a conversation or a session."))
+    ) shouldBe Left(Refusal.BadRequest(s"Resource $workflow is not a conversation."))
   }
 
   "tryUpdate" should "change what is given, and answer with the refusal that update raises" in {

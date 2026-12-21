@@ -146,7 +146,7 @@ const lineOnly = {
 const nobody: Collaborator[] = [];
 
 /**
- * The canvas of a workflow as a graph of resources (design/session.md): the versions of datasets and models it reads
+ * The canvas of a workflow as a graph of resources (design/workflow-graph.md): the versions of datasets and models it reads
  * and the external resources it was made from, each once, as capsules; each output of each operator as a result, a
  * tile whose outline says where it stands in the execution shown; and each operator once, as the operation that makes
  * its results from what it reads, drawn where its lines meet. It lays itself out from left to right, and follows the

@@ -27,7 +27,6 @@ import {
   MessagesSquareIcon,
   PackageIcon,
   ServerIcon,
-  WaypointsIcon,
   WorkflowIcon,
 } from "lucide-react";
 import type { PageTarget } from "@/components/layout/page-link";
@@ -175,17 +174,6 @@ export const resourceKinds = {
     versionPage: (id, version) =>
       linkOptions({ to: "/environments/$environmentId", params: { environmentId: id }, search: { version } }),
     // The built-in ones are for every signed-in user, but not for guests: no environment is public in the app's sense.
-    canBePublic: false,
-  },
-  // A graph of resources that people and agents work on together, where each operation leads from what it reads to
-  // what it makes (design/session.md).
-  session: {
-    singular: "Session",
-    plural: "Sessions",
-    icon: WaypointsIcon,
-    listPage: linkOptions({ to: "/sessions" }),
-    page: id => linkOptions({ to: "/sessions/$sessionId", params: { sessionId: id } }),
-    // A session is for the people it is shared with, as a chat is.
     canBePublic: false,
   },
 } satisfies Record<ResourceKind, ResourceKindInfo>;

@@ -51,7 +51,7 @@ export interface MockDb {
   projects: MockProject[];
   /** The datasets, with their versions and files. A test adds one with addDataset() from ./dataset. */
   datasets: MockDataset[];
-  /** A test adds one with addWorkflow() from ./workflow, and a session, whose draft is one, with addSession(). */
+  /** A test adds one with addWorkflow() from ./workflow. */
   workflows: MockWorkflow[];
   /** A test adds one with addModel() from ./model. */
   models: MockModel[];

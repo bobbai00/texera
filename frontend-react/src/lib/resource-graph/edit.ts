@@ -17,7 +17,7 @@
  * under the License.
  */
 
-// An operation added on a graph of resources, from what it reads (design/session.md): a result on the graph, or a file
+// An operation added on a graph of resources, from what it reads (design/workflow-graph.md): a result on the graph, or a file
 // of a version. Nobody places it: the graph lays itself out, and the operator only needs a place on the workflow's own
 // canvas, where it stands one column to the right of the operator it reads from, or under every operator.
 

@@ -42,8 +42,7 @@ namespace Texera;
       plural: "external-resources",
       versioned: false,
     },
-    #{ kind: "project", plural: "projects", versioned: false },
-    #{ kind: "session", plural: "sessions", versioned: false }
+    #{ kind: "project", plural: "projects", versioned: false }
   ]
 )
 enum ResourceKind {
@@ -57,7 +56,6 @@ enum ResourceKind {
   conversation,
   externalResource: "external-resource",
   project,
-  session,
 }
 
 @doc("A kind as a path names it: its plural.")
@@ -72,7 +70,6 @@ enum KindPlural {
   conversations,
   externalResources: "external-resources",
   projects,
-  sessions,
 }
 
 @doc("What a resource's access list gives a user: to read it, or to read and change it.")
@@ -134,7 +131,7 @@ model Resource {
   @doc("The caller's own level on the resource.")
   accessLevel: AccessLevel;
 
-  @doc("The conversation, the session or the project that gives the caller their level, when it comes through one: the resource was made in that conversation or that session, or is in that project, which is shared with the caller.")
+  @doc("The conversation or the project that gives the caller their level, when it comes through one: the resource was made in that conversation, or is in that project, which is shared with the caller.")
   sharedThrough?: ResourceRef;
 }
 
@@ -237,7 +234,7 @@ model ProjectContext {
 
 @doc("The conversation a request is made for.")
 model ConversationContext {
-  @doc("The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.")
+  @doc("The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.")
   @header("Texera-Conversation")
   conversation?: Rid;
 }

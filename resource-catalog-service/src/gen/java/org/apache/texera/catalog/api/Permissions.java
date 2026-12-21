@@ -60,7 +60,6 @@ public final class Permissions {
     byOperation.put("createEnvironment", Permission.SELF);
     byOperation.put("createEnvironmentVersion", Permission.WRITE);
     byOperation.put("createProject", Permission.SELF);
-    byOperation.put("createSession", Permission.SELF);
     byOperation.put("deleteConversation", Permission.OWN);
     byOperation.put("deleteEnvironment", Permission.OWN);
     byOperation.put("deleteExternalResource", Permission.OWN);
@@ -89,7 +88,6 @@ public final class Permissions {
     byOperation.put("listMessages", Permission.READ);
     byOperation.put("listProjects", Permission.LIST);
     byOperation.put("listResources", Permission.LIST);
-    byOperation.put("listSessions", Permission.LIST);
     byOperation.put("listVersions", Permission.READ);
     byOperation.put("moveEnvironmentToProject", Permission.OWN);
     byOperation.put("moveToProject", Permission.OWN);
@@ -139,8 +137,6 @@ public final class Permissions {
     byRoute.put("GET /v1/resources", Permission.LIST);
     byRoute.put("GET /v1/resources/{rid}", Permission.READ);
     byRoute.put("GET /v1/resources/{rid}/lineage", Permission.READ);
-    byRoute.put("GET /v1/sessions", Permission.LIST);
-    byRoute.put("POST /v1/sessions", Permission.SELF);
     byRoute.put("GET /v1/users", Permission.SELF);
     byRoute.put("GET /v1/users/me", Permission.SELF);
     byRoute.put("POST /v1/workflows/{rid}/executions", Permission.READ);

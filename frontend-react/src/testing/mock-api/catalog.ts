@@ -52,7 +52,6 @@ import {
 } from "./environment";
 import { sizeOf } from "./external-resource";
 import type { MockDb } from "./index";
-import { addSession, documents } from "./workflow";
 
 /** What a chat with the agent adds to its resource (the conversation table). Who owns it and who it is shared with are in db.resources. */
 export interface MockConversation {
@@ -83,8 +82,6 @@ export interface ConversationSeed {
   grants?: MockResource["grants"];
   /** The project it is in, by its rid, which what it makes goes into too. */
   project?: number;
-  /** The session it was started in, by its rid, which it is made in. */
-  createdIn?: number;
   creationTime?: number;
 }
 
@@ -107,7 +104,6 @@ export function addConversation(db: MockDb, seed: ConversationSeed): MockConvers
     isPublic: false,
     grants: seed.grants ?? [],
     ...(seed.project !== undefined && { project: seed.project }),
-    ...(seed.createdIn !== undefined && { createdIn: seed.createdIn }),
   });
   return conversation;
 }
@@ -208,8 +204,7 @@ export function catalogHandlers(db: MockDb) {
   function sharedOf(resource: MockResource): { name: string; description?: string | null; creationTime: number } {
     const { type, id } = resource;
     const record =
-      // A session's name is its draft's, as both are the one resource row (Workflows.joined).
-      type === "workflow" || type === "session"
+      type === "workflow"
         ? db.workflows.find(each => each.wid === id)
         : type === "dataset"
           ? db.datasets.find(each => each.did === id)
@@ -278,7 +273,7 @@ export function catalogHandlers(db: MockDb) {
   /** A conversation as the contract answers it: a resource, with what a chat adds to one. */
   function conversationView(resource: MockResource, uid: number) {
     const conversation = db.conversations.find(each => each.cid === resource.id)!;
-    const workflow = db.resources.find(each => documents.has(each.type) && each.id === conversation.wid);
+    const workflow = db.resources.find(each => each.type === "workflow" && each.id === conversation.wid);
     return {
       ...view(resource, uid),
       modelType: conversation.modelType,
@@ -448,19 +443,13 @@ export function catalogHandlers(db: MockDb) {
     return undefined;
   }
 
-  /**
-   * A workflow that a conversation is to be about, which its user must be able to read, or, as it is started, a session
-   * it is started in, which they must be able to write in (Conversations.requireWorkflow, Resources.madeIn).
-   */
-  function workflowFor(user: TestUser, wid: number, orSession = false): Response | undefined {
+  /** A workflow that a conversation is to be about, which its user must be able to read (Conversations.requireWorkflow). */
+  function workflowFor(user: TestUser, wid: number): Response | undefined {
     const workflow = db.resources.find(each => each.id === wid);
-    const level = workflow ? standingOf(db, workflow, user.uid).level : "NONE";
-    if (!workflow || !atLeast(level, "READ")) return refusal(404, `No resource ${wid}.`);
-    if (orSession && workflow.type === "session") {
-      return atLeast(level, "WRITE") ? undefined : refusal(403, `You need edit access to resource ${wid}.`);
+    if (!workflow || !atLeast(standingOf(db, workflow, user.uid).level, "READ")) {
+      return refusal(404, `No resource ${wid}.`);
     }
-    if (workflow.type === "workflow") return undefined;
-    return refusal(400, `Resource ${wid} is not a workflow${orSession ? " or a session" : ""}.`);
+    return workflow.type === "workflow" ? undefined : refusal(400, `Resource ${wid} is not a workflow.`);
   }
 
   return [
@@ -534,19 +523,15 @@ export function catalogHandlers(db: MockDb) {
       if (notInProject) return notInProject;
       if (!asked.modelType?.trim()) return refusal(400, "A conversation needs the model it talks to.");
       if (asked.workflow !== undefined) {
-        const refused = workflowFor(user, asked.workflow, true);
+        const refused = workflowFor(user, asked.workflow);
         if (refused) return refused;
       }
-      // A chat started in a session is made in it, and goes into its project unless the header names another.
-      const session = db.resources.find(each => each.type === "session" && each.id === asked.workflow);
-      const inProject = typeof project === "number" ? project : session?.project;
       const conversation = addConversation(db, {
         ownerUid: user.uid,
         name: asked.name?.trim() || undefined,
         modelType: asked.modelType.trim(),
         workflowId: asked.workflow,
-        ...(session && { createdIn: session.id }),
-        ...(inProject !== undefined && { project: inProject }),
+        ...(typeof project === "number" && { project }),
       });
       return HttpResponse.json(conversationView(conversationOf(conversation.cid)!, user.uid));
     }),
@@ -847,34 +832,6 @@ export function catalogHandlers(db: MockDb) {
         creationTime: Date.now(),
       });
       return HttpResponse.json(view(projectOf(project.rid)!, user.uid));
-    }),
-
-    // POST /v1/sessions {name, description?} -> the session, which the caller owns, private to them until they share
-    // it, with its empty draft, in the project the Texera-Project header names, if it names one
-    // (SessionsResource.createSession).
-    http.post("/api/v1/sessions", async ({ request }) => {
-      const user = signedInUser(db, request);
-      if (user instanceof Response) return user;
-      const asked = (await request.json()) as { name?: string; description?: string } | null;
-      if (!asked) return refusal(400, "Name the session.");
-      const name = named(asked.name ?? "");
-      if (name instanceof Response) return name;
-      const project = projectFor(db, user.uid, "session", projectNamed(request));
-      const notInProject = asRefusal(project);
-      if (notInProject) return notInProject;
-      const draft = addSession(db, {
-        name,
-        description: asked.description?.trim() || null,
-        ownerUid: user.uid,
-        creationTime: Date.now(),
-        ...(typeof project === "number" && { project }),
-      });
-      return HttpResponse.json(
-        view(
-          db.resources.find(each => each.id === draft.wid)!,
-          user.uid
-        )
-      );
     }),
 
     // PUT /v1/{kind}/{rid}/project {project} -> the resource, in that project: its owner's to do, who must be able to

@@ -43,7 +43,7 @@ public interface ResourcesApi {
      * Agents have it as the MCP tool {@code get_resource}.
      *
      * @param rid The rid of the resource.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/resources/{rid}")
@@ -60,7 +60,7 @@ public interface ResourcesApi {
      *
      * @param kind The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
      * @param rid The rid of the resource.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/{kind}/{rid}")
@@ -79,7 +79,7 @@ public interface ResourcesApi {
      * @param kind The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
      * @param rid The rid of the resource.
      * @param vno The number of the version.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/{kind}/{rid}/versions/{vno}")
@@ -103,7 +103,7 @@ public interface ResourcesApi {
      * @param project Only what is in one project: the rid of that project.
      * @param limit The most items to answer with.
      * @param cursor Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/{kind}")
@@ -127,7 +127,7 @@ public interface ResourcesApi {
      *
      * @param kind The kind of resource, in the plural, as paths name it: `workflows` for a workflow, `computing-units` for a computing unit.
      * @param rid The rid of the resource.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/{kind}/{rid}/versions")
@@ -186,7 +186,7 @@ public interface ResourcesApi {
      * @param project Only what is in one project: the rid of that project.
      * @param limit The most items to answer with.
      * @param cursor Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      */
     @GET
     @Path("/v1/resources")

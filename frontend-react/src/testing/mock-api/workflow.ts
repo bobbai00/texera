@@ -33,10 +33,7 @@ import { signedInUser } from "./auth";
 import { evaluate } from "./engine";
 import type { MockDb } from "./index";
 
-/**
- * A workflow, or the draft of a session, which is a workflow with the session's own id (design/session.md). Its owner,
- * and who it is shared with, are in db.resources.
- */
+/** A workflow. Its owner, and who it is shared with, are in db.resources. */
 export interface MockWorkflow {
   wid: number;
   name: string;
@@ -105,19 +102,6 @@ export function addWorkflow(db: MockDb, seed: WorkflowSeed): MockWorkflow {
 }
 
 /**
- * Adds a session, as if its owner had made it, and returns its draft: the session is a resource of its own kind, and
- * its draft is a workflow with its id, which the workflow endpoints open, save and delete (Workflows.levelOf).
- */
-export function addSession(db: MockDb, seed: WorkflowSeed): MockWorkflow {
-  const draft = addWorkflow(db, seed);
-  db.resources.find(resource => resource.id === draft.wid)!.type = "session";
-  return draft;
-}
-
-/** The kinds whose document is a workflow: a workflow, and a session, whose draft is one (Workflows.Documents). */
-export const documents = new Set(["workflow", "session"]);
-
-/**
  * A workflow as the search sends it (DashboardWorkflow, built by WorkflowSearchQueryBuilder.toEntry). The search
  * selects only some columns of the workflow, so content comes back null.
  */
@@ -158,9 +142,8 @@ export function recordsOf(saves: [time: number, content: WorkflowContent][]): Ve
 }
 
 export function workflowHandlers(db: MockDb) {
-  // A session's draft is opened, saved and deleted here as a workflow is.
   const resourceOf = (wid: number) =>
-    db.resources.find(resource => documents.has(resource.type) && resource.id === wid);
+    db.resources.find(resource => resource.type === "workflow" && resource.id === wid);
 
   return [
     // GET /resources/operator-metadata -> {operators, groups}: every operator type, the same for everyone.
@@ -244,7 +227,7 @@ export function workflowHandlers(db: MockDb) {
       const { wids } = (await request.json()) as { wids: number[] };
       if (wids.every(wid => resourceOf(wid)?.ownerUid === user.uid)) {
         db.workflows = db.workflows.filter(workflow => !wids.includes(workflow.wid));
-        db.resources = db.resources.filter(resource => !documents.has(resource.type) || !wids.includes(resource.id));
+        db.resources = db.resources.filter(resource => resource.type !== "workflow" || !wids.includes(resource.id));
       }
       return new HttpResponse(null, { status: 204 });
     }),

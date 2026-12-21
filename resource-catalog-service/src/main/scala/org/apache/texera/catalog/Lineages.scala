@@ -62,9 +62,8 @@ import scala.util.Try
   * its save wrote ([[WorkflowLineage]]); an execution executes a workflow version and keeps
   * results.
   *
-  *  - A workflow, or a session, whose draft is a workflow document: its versions that have
-  *    executions, and its newest; all that they name; and the results its executions kept. A
-  *    session stands as itself wherever it is on a graph, with its draft's versions.
+  *  - A workflow: its versions that have executions, and its newest; all that they name; and the
+  *    results its executions kept.
   *  - A dataset, a model or a repository: what came of it alone. The versions that name it, of the
   *    workflows the caller may read: those that have executions, and each workflow's newest; and
   *    of the results their executions kept, the ones of an operator that names it or of one its
@@ -90,13 +89,6 @@ import scala.util.Try
   * ([[Catalog.findAll]]).
   */
 object Lineages {
-
-  /**
-    * The kinds whose versions are the saves of a workflow document: a workflow, and a session,
-    * whose draft is one (`Workflows.Documents` in the Dashboard Service).
-    */
-  private val Documents: Set[ResourceKindEnum] =
-    Set(ResourceKindEnum.WORKFLOW, ResourceKindEnum.SESSION)
 
   /** How many executions of a workflow version the graph has, the newest; it counts the rest. */
   val MostExecutions = 3
@@ -191,7 +183,7 @@ object Lineages {
     val rid = subject.getRid.intValue
     // The workflow versions on the graph, the newest first.
     val shown = (subject.getKind match {
-      case kind if Documents(kind) => versionsOf(ctx, rid)
+      case ResourceKindEnum.WORKFLOW => versionsOf(ctx, rid)
       case ResourceKindEnum.DATASET | ResourceKindEnum.MODEL | ResourceKindEnum.EXTERNAL_RESOURCE =>
         versionsNaming(ctx, rid, uid)
       case _ => Seq.empty
@@ -207,7 +199,7 @@ object Lineages {
 
     // A workflow's graph has all that its versions name and all that its executions kept; another
     // resource's has, of those, only what names the resource and what came of it.
-    val ofWorkflow = Documents(subject.getKind)
+    val ofWorkflow = subject.getKind == ResourceKindEnum.WORKFLOW
 
     // What each version names, by the operators in the order its workflow has them now.
     val rows = WorkflowLineage
@@ -335,7 +327,7 @@ object Lineages {
         .name(if (named) resource.getName else null)
         .readable(named)
         .versions(
-          (if (Documents(resource.getKind)) workflowVersions(of)
+          (if (resource.getKind == ResourceKindEnum.WORKFLOW) workflowVersions(of)
            else versionsOfSource(of, named)).asJava
         )
         .revision(pins.get(of).map(_.revision).orNull)

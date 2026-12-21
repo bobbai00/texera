@@ -25,7 +25,7 @@ import { FloatingArea } from "@/components/floating/floating-area";
 import { admin, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addChat, type AnswerStep, cutOff, readOnly } from "@/testing/mock-api/agent";
-import { addSession, addWorkflow } from "@/testing/mock-api/workflow";
+import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
 import { signedInUserFor } from "@/testing/sign-in";
@@ -159,14 +159,13 @@ async function openAsking(onShowOperator = vi.fn(), before?: (workflowId: number
 }
 
 /** Shows the panel of a workflow that is there already, to one of its people, once the page knows their project. */
-async function openPanel(workflowId: number, user: TestUser, kind?: "workflow" | "session") {
+async function openPanel(workflowId: number, user: TestUser) {
   const view = renderWithProviders(
     <FloatingArea
       className="h-200 w-300"
       panels={
         <AgentPanel
           workflowId={workflowId}
-          {...(kind && { kind })}
           userId={user.uid}
         />
       }>
@@ -636,21 +635,6 @@ describe("AgentPanel", () => {
     expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Thanks");
     expect(db.conversations).toHaveLength(2);
     expect(db.agent.chats.at(-1)?.steps.at(-2)).toMatchObject({ content: "Thanks", author: { uid: reader.uid } });
-  });
-
-  it("asks about the session on a session's page, and starts a chat made in the session", async () => {
-    const { wid } = addSession(db, { name: "Who is at risk", content: workflowContent([]) });
-    const { user } = await openPanel(wid, admin, "session");
-
-    expect(await screen.findByText("Ask the agent about this session")).toBeVisible();
-    expect(screen.getByText(/adds operations on them here on the graph/)).toBeVisible();
-
-    await user.type(box(), "Which patients are at risk?{Enter}");
-
-    expect(await screen.findByRole("region", { name: "You said" })).toHaveTextContent("Which patients are at risk?");
-    await waitFor(() => expect(db.conversations).toHaveLength(1));
-    const chat = db.resources.find(each => each.type === "conversation")!;
-    expect(chat.createdIn).toBe(wid);
   });
 
   it("shows no chat about a workflow to someone the chat is not shared with, though they may open the workflow", async () => {

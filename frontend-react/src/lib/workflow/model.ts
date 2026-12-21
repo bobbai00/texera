@@ -116,13 +116,13 @@ export interface WorkflowSettings {
 }
 
 /**
- * A resource put on a session's draft (design/session.md), which no operation needs to read, by the address an operator
+ * A resource put on a workflow (design/workflow-graph.md), which no operation needs to read, by the address an operator
  * names it with: a version of a dataset or of a model by its path, as `resourcePath` writes it, or an external
  * resource at a commit, as an operator names the one it was made from.
  */
 export type DraftResource = { path: string } | Pick<Derivation, "rid" | "name" | "revision">;
 
-/** The key a resource put on a draft is kept by: its address, which is also its id on the resource graph. */
+/** The key a resource put on a workflow is kept by: its address, which is also its id on the resource graph. */
 export function draftResourceKey(resource: DraftResource): string {
   return "path" in resource ? resource.path : `/external-resource/${resource.rid}/${resource.revision}`;
 }
@@ -135,7 +135,7 @@ export interface WorkflowContent {
   links: Link[];
   commentBoxes: CommentBox[];
   settings: WorkflowSettings;
-  /** The resources put on a session's draft, in the order of their keys. A workflow has none. */
+  /** The resources put on the workflow, in the order of their keys: none, until one is put on it. */
   resources?: DraftResource[];
   [key: string]: unknown;
 }

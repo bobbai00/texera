@@ -715,41 +715,6 @@ class LineageSpec
     )
   }
 
-  "A session" should "stand as itself on the lineage of a dataset it reads, with its draft's versions" in {
-    val w = world()
-    // Bob's session reads the penguins; its draft was saved twice, and the first save executed.
-    val sid = ResourceFixtures.workflow(ctx, bob.getUid, "Who lives where").intValue
-    ctx
-      .update(RESOURCE)
-      .set(RESOURCE.KIND, ResourceKindEnum.SESSION)
-      .where(RESOURCE.RID.eq(Int.box(sid)))
-      .execute()
-    val first = save(sid, content(scan("penguins", "v1")), day = 8)
-    execution(first, bob, day = 8, name = "Where they live")
-    val second = save(sid, content(scan("penguins", "v2 - by island")), day = 9)
-
-    val lineage = this.lineage(bob, w.penguins)
-
-    resourcesIn(lineage) should contain((sid, "session", Some("Who lives where"), true))
-    versionsIn(lineage, sid) shouldBe Seq(
-      (2, second, None, None, Some(0)),
-      (1, first, None, None, Some(1))
-    )
-    // Each edge into the session ends on one of the versions it has.
-    edgesIn(lineage).filter(_.to._1 == sid).map(edge => (edge.from, edge.to)) shouldBe Seq(
-      ((w.penguins, Some(2)), (sid, 2)),
-      ((w.penguins, Some(1)), (sid, 1))
-    )
-
-    // Its own lineage is its draft's, as a workflow's is.
-    val own = this.lineage(bob, sid)
-    resourcesIn(own).map(resource => (resource._1, resource._2)) shouldBe Seq(
-      (sid, "session"),
-      (w.penguins, "dataset")
-    )
-    versionsIn(own, sid).map(_._1) shouldBe Seq(2, 1)
-  }
-
   "Another kind of resource" should "have a lineage of itself alone" in {
     val chat = ResourceFixtures.conversation(ctx, bob.getUid, "Penguin chat").intValue
 

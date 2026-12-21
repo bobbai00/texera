@@ -63,7 +63,6 @@ describe("the pages for signed-in users", () => {
       .map(link => [link.textContent, link.getAttribute("href")]);
     expect(links).toEqual([
       // The page of a kind lists what the user may open of it: their own, what is shared with them, what is public.
-      ["Sessions", "/sessions"],
       ["Workflows", "/workflows"],
       ["Datasets", "/datasets"],
       ["Models", "/models"],

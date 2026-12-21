@@ -140,22 +140,21 @@ for the layout and the commands.
     `canvas-menu.tsx`). A menu item that cannot be chosen for a reason stays where the keyboard goes, and says why
     under its name.
 - **Resource graphs** (`lib/resource-graph/`, `features/resource-graph/`) draw a workflow as what it reads and what it
-  makes (`design/session.md`):
+  makes (`design/workflow-graph.md`):
   - `graph.ts` reads a workflow's content as resources (each version of a dataset or a model, each external resource
     at a commit, each output port's result) and operations (each operator, from what it reads to what it makes); a
     comment box stays a note, and nothing else is a node. Where each result stands in the execution shown is
     `states.ts`, and where each element is drawn is `layout.ts` (dagre, left to right). None of them imports React,
     and the workflow keeps nothing of what they say.
-  - The canvas (`resource-graph-canvas.tsx`) draws, follows the room and opens; it changes nothing. A kept result
-    opens the editor's own card of rows (`result`), and an operation its operator's settings, to read (`settings`).
-    The route gives it to the editor (`resources`), whose switch shows it in place of the operators.
+  - The canvas (`resource-graph-canvas.tsx`) draws, follows the room and opens. A kept result opens the editor's own
+    card of rows (`result`), and an operation its operator's settings (`settings`). What it changes, it asks the page
+    for (`GraphChanges`): adding an operation from what it reads, removing one, executing up to a result.
   - The list beside a graph (`resource-graph-list.tsx`) reads the same content: what the graph reads, each once, and
     the results its operations make, in the order the graph is read from left to right.
-- **Sessions** (`features/session/`): a session is a resource the catalog makes and lists (`createSession`,
-  `listSessions`), and reads, renames, shares and moves through the routes every kind has. Its draft is a workflow
-  document with the session's own id (`design/session.md`), so its route enters the same room as the editor
-  (`useWorkflowEditing`) and gives the page the resource graph's canvas and list. Its owner deletes it through the
-  Dashboard Service, as a workflow, which drops what its executions keep (`sessionDeletion`).
+  - The route gives both to the editor (`resources`), which opens on the graph, with the list in the workspace panel's
+    first view, "On this workflow"; the toolbar's switch shows the canvas of operators in the graph's place. The
+    editor does the changing: putting a resource on the workflow (`put-resource.tsx`), adding an operation from a
+    version or a result (`add-operation.tsx`), and opening an operation's code in its code panel.
 - **The files of a resource** (`components/files/`), a dataset's or a model's version or an external resource's
   repository, are a tree (`files.ts`, `FileTree`). What kind a file is, and so how it is shown, is the table in
   `file-kinds.ts`, by its extension, since the File Service types nearly every file the same. `preview.ts` reads what is

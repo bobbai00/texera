@@ -24,7 +24,6 @@ export const KINDS: readonly Kind[] = [
   { kind: "conversation", plural: "conversations", versioned: false },
   { kind: "external-resource", plural: "external-resources", versioned: false },
   { kind: "project", plural: "projects", versioned: false },
-  { kind: "session", plural: "sessions", versioned: false },
 ];
 
 /** The kind that a resource says. */

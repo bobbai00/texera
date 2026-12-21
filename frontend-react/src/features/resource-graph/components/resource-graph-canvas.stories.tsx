@@ -406,13 +406,13 @@ export const WithANote: Story = {
   },
 };
 
-/** What a session's page is told when the workflow is executed up to an operator's result. */
+/** What a workflow's page is told when the workflow is executed up to an operator's result. */
 const executedUpTo = fn<(operatorId: string) => void>();
 
 /**
- * On a session's page, whoever may change the session adds an operation from a version or a result, executes up to a
+ * On a workflow's page, whoever may change the workflow adds an operation from a version or a result, executes up to a
  * result, and removes an operation from its card. The buttons show while the pointer is over a node or the keyboard
- * is in it. A version put on the session that nothing reads yet is drawn alone.
+ * is in it. A version put on the workflow that nothing reads yet is drawn alone.
  */
 export const Changed: Story = {
   args: {

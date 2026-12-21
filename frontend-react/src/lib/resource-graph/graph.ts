@@ -17,12 +17,12 @@
  * under the License.
  */
 
-// The resource graph of a workflow (design/session.md): what it reads and what it makes, as resources, and how each
+// The resource graph of a workflow (design/workflow-graph.md): what it reads and what it makes, as resources, and how each
 // result is made, as operations. A workflow holds the same graph the other way round: an operator is an operation, an
 // edge from everything it reads to each result it makes, and each output port of an operator is one result. A version
 // of a dataset or a model that operators' settings name is one resource, however many read it, and so is an external
-// resource at a commit that operators say they were made from. A resource put on a session's draft that no operation
-// reads is a node too. A comment box is a note. Nothing else is a node. The prototype keeps a graph as a workflow
+// resource at a commit that operators say they were made from. A resource put on the workflow that no operation reads
+// is a node too. A comment box is a note. Nothing else is a node. The prototype keeps a graph as a workflow
 // document, its one shortcut, and this is where the document is read as one.
 
 import { parseResourcePath, type ResourcePath, resourcePath } from "@/lib/resource-path";
@@ -114,14 +114,14 @@ export interface Note {
 
 export interface ResourceGraph {
   /**
-   * Each resource once, in the order the workflow's operators first name it, then those put on a session's draft
-   * that no operator names, in the order of their keys.
+   * Each resource once, in the order the workflow's operators first name it, then those put on the workflow that no
+   * operator names, in the order of their keys.
    */
   resources: ResourceNode[];
   /** Each operator once, in the workflow's order. */
   operations: Operation[];
   notes: Note[];
-  /** The resources put on a session's draft, by their ids on the graph: each with the key the draft keeps it by. */
+  /** The resources put on the workflow, by their ids on the graph: each with the key the workflow keeps it by. */
   put: Map<string, string>;
 }
 
@@ -195,7 +195,7 @@ export function resourceGraphOf(content: WorkflowContent, schemas: Map<string, O
     };
   });
 
-  // What is put on a session's draft is drawn once, with what operations read: one no operator names comes after.
+  // What is put on the workflow is drawn once, with what operations read: one no operator names comes after.
   const put = new Map<string, string>();
   for (const resource of content.resources ?? []) {
     const node = draftResourceNode(resource);
@@ -212,7 +212,7 @@ export function resourceGraphOf(content: WorkflowContent, schemas: Map<string, O
 }
 
 /**
- * The node of a resource put on a session's draft: a version, whatever file its path names, or an external resource
+ * The node of a resource put on a workflow: a version, whatever file its path names, or an external resource
  * at its commit. None for a path the server would not read as a version's.
  */
 export function draftResourceNode(resource: DraftResource): VersionNode | ExternalNode | undefined {

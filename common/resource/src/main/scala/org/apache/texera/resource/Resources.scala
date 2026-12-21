@@ -49,14 +49,13 @@ object Resources {
   /**
     * Makes the shared row of a new resource, owned by `creator`.
     *
-    * @param createdIn the conversation or the session the resource is made in, if it is made in
-    *                  one: `creator` must be able to write in it, since whoever it is shared with
-    *                  reaches what was made in it. What a chat of a session makes is made in the
-    *                  session (see [[madeIn]])
+    * @param createdIn the conversation the resource is made in, if it is made in one: `creator`
+    *                  must be able to write in it, since whoever the conversation is shared with
+    *                  reaches what was made in it
     * @param project   the project the request names for it, if it names one. The resource goes
-    *                  into that project, else into the project of what it is made in, else into
-    *                  none; `creator` must be able to write in the project it goes into, since
-    *                  whoever the project is shared with reaches what is in it
+    *                  into that project, else into the project of the conversation it is made
+    *                  in, else into none; `creator` must be able to write in the project it goes
+    *                  into, since whoever the project is shared with reaches what is in it
     * @return the new resource's rid, which is also the id of its kind's row
     */
   def create(
@@ -84,14 +83,18 @@ object Resources {
       project: Option[Integer] = None
   ): Either[Refusal, Integer] =
     for {
-      container <- madeIn(ctx, kind, creator, createdIn)
+      conversation <- madeIn(ctx, kind, creator, createdIn)
       in <- projectFor(
         ctx,
         kind,
         creator,
-        project.orElse(container.flatMap(c => Option(c.getProject)))
+        project.orElse(conversation.flatMap(c => Option(c.getProject)))
       )
-      _ <- notPublic(kind, isPublic).toLeft(())
+      _ <- Either.cond(
+        !(kind == ResourceKindEnum.PROJECT && isPublic),
+        (),
+        Refusal.BadRequest(ProjectNotPublic)
+      )
       trimmed <- named(name)
     } yield ctx
       .insertInto(RESOURCE)
@@ -101,19 +104,16 @@ object Resources {
       .set(RESOURCE.CREATED_BY, creator)
       .set(RESOURCE.OWNER_UID, creator)
       .set(RESOURCE.IS_PUBLIC, java.lang.Boolean.valueOf(isPublic))
-      .set(RESOURCE.CREATED_IN, container.map(_.getRid).orNull)
+      .set(RESOURCE.CREATED_IN, createdIn.orNull)
       .set(RESOURCE.PROJECT, in.orNull)
       .returning(RESOURCE.RID)
       .fetchOne()
       .getRid
 
   /**
-    * Whether `creator` may make a resource of `kind` in `createdIn`, a conversation or a session,
-    * and what it is made in then. What a chat of a session makes is made in the session, where the
-    * creator may write in it: whoever the session is shared with reaches it then, one step from the
-    * session, as they reach the chat itself.
+    * Whether `creator` may make a resource of `kind` in the conversation `createdIn`.
     *
-    * @return what it is made in, when it is made in something
+    * @return the conversation, when there is one
     */
   private def madeIn(
       ctx: DSLContext,
@@ -125,33 +125,17 @@ object Resources {
       case None => Right(None)
       case Some(cid) =>
         ResourceAccess.check(ctx, cid, creator, AccessLevel.Write).flatMap {
-          case (container, _) =>
-            val word = container.getKind.getLiteral
-            if (!ResourceAccess.Containers.contains(container.getKind))
-              Left(Refusal.BadRequest(s"Resource $cid is not a conversation or a session."))
-            else if (kind == container.getKind)
-              Left(Refusal.BadRequest(s"A $word is not made in a $word."))
-            // Through the container, its people would reach the project, but not what is in it.
+          case (conversation, _) =>
+            if (conversation.getKind != ResourceKindEnum.CONVERSATION)
+              Left(Refusal.BadRequest(s"Resource $cid is not a conversation."))
+            else if (kind == ResourceKindEnum.CONVERSATION)
+              Left(Refusal.BadRequest("A conversation is not made in a conversation."))
+            // Through the conversation, its people would reach the project, but not what is in it.
             else if (kind == ResourceKindEnum.PROJECT)
-              Left(Refusal.BadRequest(s"A project is not made in a $word."))
-            else Right(Some(sessionOf(ctx, container, creator).getOrElse(container)))
+              Left(Refusal.BadRequest("A project is not made in a conversation."))
+            else Right(Some(conversation))
         }
     }
-
-  /** The session a conversation was made in, where `creator` may write in it. */
-  private def sessionOf(
-      ctx: DSLContext,
-      conversation: ResourceRecord,
-      creator: Integer
-  ): Option[ResourceRecord] =
-    Option(conversation.getCreatedIn)
-      .filter(_ => conversation.getKind == ResourceKindEnum.CONVERSATION)
-      .flatMap(sid => ResourceAccess.find(ctx, sid, creator))
-      .collect {
-        case (session, standing)
-            if session.getKind == ResourceKindEnum.SESSION && standing.level >= AccessLevel.Write =>
-          session
-      }
 
   /**
     * Whether `uid` may put a resource of `kind` into the project `project`: it must be a project,
@@ -178,18 +162,8 @@ object Resources {
         }
     }
 
-  /**
-    * The kinds that are never public, each with why: they are shared with named people only. What a
-    * public session would be is not decided (design/session.md).
-    */
-  private final val NeverPublic: Map[ResourceKindEnum, String] = Map(
-    ResourceKindEnum.PROJECT -> "A project is shared with named people only, never made public.",
-    ResourceKindEnum.SESSION -> "A session is shared with named people only, never made public."
-  )
-
-  /** The refusal of making a resource of `kind` public, when it would be made so. */
-  private def notPublic(kind: ResourceKindEnum, isPublic: Boolean): Option[Refusal] =
-    if (isPublic) NeverPublic.get(kind).map(Refusal.BadRequest(_)) else None
+  private final val ProjectNotPublic =
+    "A project is shared with named people only, never made public."
 
   /**
     * Puts `resource` into the project `project`, out of the one it was in, or, with None, takes
@@ -258,22 +232,18 @@ object Resources {
   ): Option[Refusal] =
     name.map(named) match {
       case Some(Left(refusal)) => Some(refusal)
+      case _
+          if isPublic
+            .contains(true) && find(ctx, rid).exists(_.getKind == ResourceKindEnum.PROJECT) =>
+        Some(Refusal.BadRequest(ProjectNotPublic))
       case valid =>
-        val refused =
-          if (isPublic.contains(true))
-            find(ctx, rid).flatMap(found => notPublic(found.getKind, true))
-          else None
-        if (refused.isEmpty) {
-          val changes = new java.util.HashMap[org.jooq.Field[_], Any]()
-          valid.foreach(_.foreach(value => changes.put(RESOURCE.NAME, value)))
-          description.foreach(value => changes.put(RESOURCE.DESCRIPTION, value.orNull))
-          isPublic.foreach(value =>
-            changes.put(RESOURCE.IS_PUBLIC, java.lang.Boolean.valueOf(value))
-          )
-          if (!changes.isEmpty)
-            ctx.update(RESOURCE).set(changes).where(RESOURCE.RID.eq(rid)).execute()
-        }
-        refused
+        val changes = new java.util.HashMap[org.jooq.Field[_], Any]()
+        valid.foreach(_.foreach(value => changes.put(RESOURCE.NAME, value)))
+        description.foreach(value => changes.put(RESOURCE.DESCRIPTION, value.orNull))
+        isPublic.foreach(value => changes.put(RESOURCE.IS_PUBLIC, java.lang.Boolean.valueOf(value)))
+        if (!changes.isEmpty)
+          ctx.update(RESOURCE).set(changes).where(RESOURCE.RID.eq(rid)).execute()
+        None
     }
 
   /** Deletes the shared row, and with it the kind's row and whatever references either. */

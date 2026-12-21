@@ -41,8 +41,6 @@ export interface Chat extends Resource {
   modelType: string;
   /** The workflow it is about, once it has one: the one its agent started, or the one it was started in. */
   workflowId?: number;
-  /** The session it was started in, for a chat started on a session's page: its workflow is the session's draft. */
-  sessionId?: number;
   /** When someone last wrote in it, or, while nobody has, when it was started. In epoch milliseconds. */
   lastActiveAt: number;
 }
@@ -61,7 +59,6 @@ function fromConversation(conversation: Conversation): Chat {
     kind: "conversation",
     modelType,
     ...(workflow && { workflowId: workflow.rid }),
-    ...(workflow?.kind === "session" && { sessionId: workflow.rid }),
     lastActiveAt: lastMessageTime === undefined ? resource.createdAt : Date.parse(lastMessageTime),
   };
 }

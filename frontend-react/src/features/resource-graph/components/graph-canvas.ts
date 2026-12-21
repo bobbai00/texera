@@ -35,7 +35,7 @@ export interface ExecutionUpTo {
 }
 
 /**
- * What a page that changes the graph does on it, as a session's does: each, where it is given, is offered on the nodes
+ * What a page that changes the graph does on it, as a workflow's does: each, where it is given, is offered on the nodes
  * it is about. Without them, nothing on the graph changes it.
  */
 export interface GraphChanges {

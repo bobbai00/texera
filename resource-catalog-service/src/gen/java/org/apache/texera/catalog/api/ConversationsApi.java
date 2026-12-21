@@ -43,7 +43,7 @@ public interface ConversationsApi {
      * <p>{@code POST /v1/conversations}, which asks {@code self} of the caller.
      *
      * @param createConversation The body of the request.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
      * @param texeraProject The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
      */
     @POST

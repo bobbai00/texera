@@ -37,11 +37,6 @@ export const chatTransitionName = "agent-chat";
 
 export interface AgentPanelProps {
   workflowId: number;
-  /**
-   * What the workflow is to the person: a workflow of its own, or a session's draft, which the chat then calls the
-   * session, whose graph it works on. By default, a workflow.
-   */
-  kind?: "workflow" | "session";
   /** The signed-in user. */
   userId: number;
   /** The chat to open first, by its id, as the one the user started on the start page. */
@@ -81,7 +76,6 @@ export interface AgentPanelProps {
  */
 export function AgentPanel({
   workflowId,
-  kind = "workflow",
   userId,
   chatId,
   warehouseId,
@@ -165,12 +159,10 @@ export function AgentPanel({
           }
           empty={
             <div className="flex min-h-72 flex-col justify-center gap-3 p-4 text-sm">
-              <p className="font-medium">Ask the agent about this {kind}</p>
+              <p className="font-medium">Ask the agent about this workflow</p>
               <p className="text-muted-foreground">
-                {kind === "session"
-                  ? "It finds your datasets and models, adds operations on them here on the graph, executes them,"
-                  : "It finds your datasets and models, builds the workflow here on the canvas, executes it,"}{" "}
-                and tells you what it found. The chat is yours alone until you share it.
+                It finds your datasets and models, builds the workflow here on the canvas, executes it, and tells you
+                what it found. The chat is yours alone until you share it.
               </p>
             </div>
           }

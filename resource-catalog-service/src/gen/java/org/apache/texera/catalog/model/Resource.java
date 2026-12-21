@@ -262,7 +262,7 @@ public class Resource   {
   }
 
   /**
-   * The conversation, the session or the project that gives the caller their level, when it comes through one: the resource was made in that conversation or that session, or is in that project, which is shared with the caller.
+   * The conversation or the project that gives the caller their level, when it comes through one: the resource was made in that conversation, or is in that project, which is shared with the caller.
    **/
   public Resource sharedThrough(ResourceRef sharedThrough) {
     this.sharedThrough = sharedThrough;
