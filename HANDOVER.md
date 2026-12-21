@@ -1466,9 +1466,8 @@ of nodes, resources and operations, and no backward compatibility.
    nodes are resources and operations, joined by "reads" and "makes" edges; one compiler turns it into the engine's
    plan. Its Status table says where each of its five steps stands, and each step ends by updating it. The items
    below tell what was built before it.
-2. The one shortcut of the prototype, which is storage and not the design: a session's drafts are kept as a workflow
-   document, so the room, undo, presence, saving, versions and the engine stay as they are through stage 2. What
-   anyone sees speaks of resources and operations.
+2. Until step 2, a workflow's document is today's, its operators and links: its page draws it as resources and
+   operations, and step 2 replaces the document with the new shape.
 3. Stage 0 is the design note. Stage 1 draws any workflow as a resource graph behind the editor's "Operators |
    Resources" switch, without changing what is stored; the note's "What Stage 1 Built" says what each piece is and
    what it showed. Its pictures are made from Storybook (`frontend-react/src/features/resource-graph/`) and from the
@@ -1478,20 +1477,37 @@ of nodes, resources and operations, and no backward compatibility.
    piece is. First, the frontend's sign-in stopped being called a session (`lib/sign-in.ts`, `SignedInUser`,
    `useSignedInUser`). Part B, the same day: resources and operations are put on a session from its page, it is
    executed from there, and the chat on its right is the app's agent on its draft; "What Stage 2 Part B Built" says
-   what each piece is and what it showed. Stage 3 is next, when the user says so.
-5. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch since December 20,
-   2026: the images `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh`, the four services
-   Compose builds from it, and the React app from this worktree's `frontend-react/dist`, which the front serves through
-   a bind mount, so a new `corepack yarn build` there changes what it serves. Its database was made new from this
-   branch's DDL, and the diabetes and brain-imaging demos were loaded again. On it is alice's "TEST session - kidney
-   failure risk" (57), shared with bob, whose draft holds a copy of the demo workflow "Kidney failure risk by CKD
-   stage" and, from part B's check, a version of "Chronic-kidney-disease-patients" read by a CSV File Scan and a
-   Limit. Also from part B: the chats "TEST chat on session 57" (60) and "TEST: add one Limit operator…" (62), made in
-   the session, and the external resource "TEST brainglobe-space" (61), made through chat 60. Workflow 59, "Undiagnosed
-   diabetes risk in NHANES", in project 6, is the user's own workflow put back after the database was made new. The
+   what each piece is and what it showed. Step 1 of the new plan took the kind away and kept the page's pieces.
+5. Step 1 of the new plan, December 20, 2026 (the note's "What Step 1 Built"): there is no SESSION kind; a
+   workflow's page opens on its graph, with what is on it on the left, the chat on the right and the people on top,
+   and its operators are behind the toolbar's "Operators" switch until step 2. The Angular app is gone, with its CI
+   job, `bin/local-dev`, `bin/local-dev.sh`, `bin/frontend-proto-gen.sh` and `docs/contribution-guidelines`. The
+   Dashboard Service serves the API alone, and the site's address sends people to the React app at `/alpha/`: on the
+   test stack its front does, on Kubernetes the chart's route. `bin/single-node` on its own serves no app. A merge
+   that changes `frontend/` or `bin/local-dev` meets their deletion here: keep them deleted. These had a page only in
+   the Angular app, and the React app has none for them; their backends are still there:
+   1. the administrator's Gmail settings (the account Texera sends its emails from) and computing-unit images;
+   2. warehouses, which the React app only picks, for an execution and for the agent;
+   3. the forum, the feedback page, search across kinds, the About page and the landing page (the React app's admin
+      settings no longer show the Home, Forum and About switches);
+   4. a workflow's form view;
+   5. signing in with Google, Apple or ORCID: the React app has a username and password, and signing up;
+   6. in the editor: importing a Jupyter notebook and the notebook panel (the notebook migration service has no
+      client now), exporting a result to a dataset or a file, the Hugging Face model picker and the audio and image
+      uploads of the Hugging Face operators, and the agents of the Angular agent panel (the React app has its chat).
+6. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch since December 20,
+   2026: the images `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh` (last at step 1,
+   `79d78035c`), the four services Compose builds from it, and the React app from this worktree's
+   `frontend-react/dist`, which the front serves through a bind mount, so a new `corepack yarn build` there changes what
+   it serves. At step 1 its database was made new from this branch's DDL, and the diabetes and brain-imaging demos were
+   loaded again: alice's project "Diabetes research" (6) with its 15 workflows (34 to 48), bob's three (52 to 54), and
+   each one's "Local unit" (55 and 56). Workflow 57, "Undiagnosed diabetes risk in NHANES", in project 6, is the user's
+   own, put back after the database was made new by
+   `.claude/drafts/workflow-graph/step-1/before-reset/restore.py` in this worktree, beside its saved content. The
    end-to-end tests registered their people there (`e2e-reader`, `e2e-project-owner`, `e2e-project-member`) and keep
-   two computing units named "End-to-end tests" (63 and 89). Before, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
-   the app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
+   one computing unit named "End-to-end tests" (58); the units they ended stay listed as ended (59, 79 and 117).
+   Before, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with the
+   app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
 
    ```bash
    corepack yarn stack:down && IMAGE_REGISTRY=t20 IMAGE_TAG=s3 corepack yarn stack:up
@@ -1535,8 +1551,7 @@ detailed cards, status rows, an open card, a held card, the chips and their popo
 From `agent-service/`, with Bun 1.3: `bun test` (466 tests), `bun run typecheck` and `bun run format:check` pass.
 From `bio-mcp-service/`: `bun test` (4 tests), `bun run typecheck` and `bun run format:check` pass.
 
-The dev server needs a backend: `TEXERA_GATEWAY` pointing at a gateway, or `TEXERA_LOCAL_DEV=1` with the services of
-`bin/local-dev.sh`. The end-to-end tests run on `corepack yarn stack:up` (`frontend-react/e2e/stack`): bin/single-node
+The dev server needs a backend: `TEXERA_GATEWAY` pointing at a gateway, such as the test stack's. The end-to-end tests run on `corepack yarn stack:up` (`frontend-react/e2e/stack`): bin/single-node
 as a project of its own, computing unit included, with a front that serves the React app and the shared editing
 service before the deployment's Envoy gateway. The front serves the app from `frontend-react/dist`, the build on this
 machine, not from an image: `corepack yarn build` comes first after a change to the app, or the stack runs the build
@@ -1572,8 +1587,8 @@ The images, and the catalog's two services in the Compose stacks:
    to that gateway with everything else.
 6. Agent service: `.env` tells it where the MCP server and the gateway are (`TEXERA_MCP_ENDPOINT`,
    `TEXERA_GATEWAY_ENDPOINT`), and it starts once the MCP server is healthy.
-7. Local development: `bin/local-dev.sh` does not start the two services. Its gateway reaches them on the host, as
-   it does the others, once someone starts them there (ports 9097 and 9099).
+7. Local development: `bin/local-dev.sh` did not start the two services. On `claude/session-prototype-87ef29` it is
+   gone, with the Angular app, since December 20, 2026.
 8. What was checked: Docker Compose accepts both stacks' files, Envoy accepts `envoy.yaml` (`--mode validate`), and
    the build script prints its plan. No image was built and no stack was started with the two services.
 

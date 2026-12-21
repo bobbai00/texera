@@ -32,7 +32,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 
 | Step | What it ends in | Status |
 |---|---|---|
-| 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | in progress |
+| 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
 | 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | not started |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | not started |
 | 4 | An operation is a record: what each run read and made, how, and who asked | not started |
@@ -147,6 +147,18 @@ and no service has to read the room.
    `bin/dockerfiles/texera-web-application.dockerfile` (the image still builds), `.github/workflows/build.yml`'s jobs
    for it, `bin/local-dev/` and its tests, and `docs/contribution-guidelines`.
 4. The test stack is rebuilt from this branch with a new database, and the demos are loaded again.
+
+### What Step 1 Built
+
+| Piece | Where |
+|---|---|
+| A workflow's page opens on its graph: what is on it on the left, the chat on the right, the people on top; settings and code in the editor's own panels | `frontend-react/src/features/workflow/components/workflow-editor.tsx`, with `PutResource` and `AddOperation` beside it |
+| The operators, until step 2, behind the toolbar's "Operators" switch | the same file (`canvasView`) |
+| No SESSION kind: the DDL, the contract and its clients, the catalog, the Dashboard Service's documents, the app | `sql/texera_ddl.sql`, `api/`, `resource-catalog-service/`, `amber/`, `frontend-react/` |
+| No Angular app: the Dashboard Service serves the API alone, and the site's address sends people to `/alpha/` | `TexeraWebApplication.scala`; the test stack's `frontend-react/e2e/stack/nginx.conf`; the chart's `templates/routes.yaml` |
+| A new database, with the demos loaded again | the test stack, described in `HANDOVER.md` |
+
+What the Angular app had and the React app does not is listed in `HANDOVER.md`, under this work's section.
 
 ## Step 2: The New Workflow
 
