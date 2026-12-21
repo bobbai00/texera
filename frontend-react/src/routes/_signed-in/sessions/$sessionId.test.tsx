@@ -166,16 +166,16 @@ describe("a session's page", () => {
     const { user } = await openSession(wid);
     const grace = await joiner(wid, "Grace");
 
-    await user.click(screen.getByRole("button", { name: "Put a resource on this session" }));
-    let dialog = await screen.findByRole("dialog", { name: "Put a resource on this session" });
+    await user.click(screen.getByRole("button", { name: "Put a resource on this workflow" }));
+    let dialog = await screen.findByRole("dialog", { name: "Put a resource on this workflow" });
     await user.click(await within(dialog).findByRole("button", { name: /NHANES/ }));
     await user.click(await within(dialog).findByRole("button", { name: /^v1/ }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const nhanes = { path: "/dataset/texera/NHANES/v1" };
     await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes]));
 
-    await user.click(screen.getByRole("button", { name: "Put a resource on this session" }));
-    dialog = await screen.findByRole("dialog", { name: "Put a resource on this session" });
+    await user.click(screen.getByRole("button", { name: "Put a resource on this workflow" }));
+    dialog = await screen.findByRole("dialog", { name: "Put a resource on this workflow" });
     await user.click(within(dialog).getByRole("tab", { name: "External resources" }));
     await user.click(await within(dialog).findByRole("button", { name: /brainglobe-utils/ }));
     const atCommit = { rid: repository.rid, name: "brainglobe-utils", revision: repository.revision };
@@ -329,7 +329,7 @@ describe("a session's page", () => {
     expect(screen.getByRole("status")).toHaveTextContent("View only");
     expect(screen.queryByRole("button", { name: "More actions for Heavy penguins" })).not.toBeInTheDocument();
     // Nothing is put on it, added to it or undone on it.
-    expect(screen.queryByRole("button", { name: "Put a resource on this session" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Put a resource on this workflow" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Add an operation/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });

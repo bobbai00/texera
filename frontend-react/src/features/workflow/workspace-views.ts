@@ -17,10 +17,18 @@
  * under the License.
  */
 
-import { HistoryIcon, ListChecksIcon, type LucideIcon, ShapesIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  HistoryIcon,
+  ListChecksIcon,
+  ListIcon,
+  type LucideIcon,
+  ShapesIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 
 /** What the workflow's workspace panel shows, one at a time, in the order its rail has until the user changes it. */
 export const workspaceViews = {
+  contents: { title: "On this workflow", icon: ListIcon },
   operators: { title: "Operators", icon: ShapesIcon },
   versions: { title: "Versions", icon: HistoryIcon },
   executions: { title: "Executions", icon: ListChecksIcon },
@@ -35,9 +43,9 @@ function isWorkspaceView(kept: unknown): kept is WorkspaceView {
   return typeof kept === "string" && kept in workspaceViews;
 }
 
-/** The view the browser kept, if it is one; the operators otherwise. */
+/** The view the browser kept, if it is one; what is on the workflow otherwise. */
 export function workspaceViewOf(kept: unknown): WorkspaceView {
-  return isWorkspaceView(kept) ? kept : "operators";
+  return isWorkspaceView(kept) ? kept : "contents";
 }
 
 /**

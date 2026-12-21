@@ -29,7 +29,7 @@ import type { Operator, WorkflowContent } from "@/lib/workflow/model";
 import type { Collaborator } from "@/lib/workflow/room";
 import { backendRequests, drawnCanvas, recordRequests, smallText, withoutProjects } from "@/testing/stories";
 import { link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
-import { PutResource } from "./put-resource";
+import { PutResource } from "@/features/workflow/components/put-resource";
 import { SessionPage } from "./session-page";
 
 const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
@@ -196,7 +196,7 @@ export const Changing: Story = {
     await expect(canvas.getByRole("button", { name: "Redo" })).toBeDisabled();
 
     const listed = canvas.getByRole("region", { name: "On this session" });
-    await expect(within(listed).getByRole("button", { name: "Put a resource on this session" })).toBeVisible();
+    await expect(within(listed).getByRole("button", { name: "Put a resource on this workflow" })).toBeVisible();
     await userEvent.click(within(listed).getByRole("button", { name: "Remove nhanes-2017 v1" }));
     await expect(removed).toHaveBeenCalledWith(survey);
     // What an operation reads stays on the session while it does.

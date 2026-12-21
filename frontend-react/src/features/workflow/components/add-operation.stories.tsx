@@ -30,7 +30,7 @@ import { AddOperation } from "./add-operation";
 
 const created = Date.UTC(2026, 10, 12, 12);
 
-/** A version of Alice's survey on the session, as its graph draws it. */
+/** A version of Alice's survey on the workflow, as its graph draws it. */
 const survey: VersionNode = {
   kind: "dataset",
   id: "dataset:/alice@example.com/nhanes-2017/v1",

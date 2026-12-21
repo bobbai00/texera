@@ -49,7 +49,7 @@ export interface AddOperationProps {
 }
 
 /**
- * Adds an operation to a session's graph from what it reads, in a dialog: for a version, which of its files, the first
+ * Adds an operation to a workflow's graph from what it reads, in a dialog: for a version, which of its files, the first
  * one to begin with, and then the operator, as the editor's menu offers them.
  */
 export function AddOperation({ from, menu, onAdd, onClose }: AddOperationProps) {

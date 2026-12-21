@@ -20,6 +20,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
+import { ResourceGraphList } from "@/features/resource-graph/components/resource-graph-list";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { WorkflowContent } from "@/lib/workflow/model";
 import { useLocalEditing } from "@/testing/editing";
@@ -46,7 +47,11 @@ function LocalEditor({ content, progress, results, resources = false }: LocalEdi
       user={{ id: 1, name: "texera" }}
       progress={progress}
       results={results}
-      resources={resources ? drawn => <ResourceGraphCanvas {...drawn} /> : undefined}
+      resources={
+        resources
+          ? { graph: drawn => <ResourceGraphCanvas {...drawn} />, list: drawn => <ResourceGraphList {...drawn} /> }
+          : undefined
+      }
     />
   );
 }
@@ -133,28 +138,28 @@ export const EditingInTheCard: Story = {
 };
 
 /**
- * The toolbar's switch draws the workflow as a graph of what it reads and makes, in place of its operators, and back.
- * The editor opens on the operators, and an operation on the graph opens its operator's settings only to read.
+ * The editor opens on the workflow as a graph of what it reads and makes, with what is on it listed in the workspace
+ * panel, and an operation on the graph opens its operator's settings to change. The toolbar's switch draws its
+ * operators in place of the graph, and back.
  */
 export const OperatorsOrResources: Story = {
   args: { resources: true },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
-    await drawnCanvas(canvasElement);
     const view = (name: string) => page.getByRole("radio", { name });
-    await expect(view("Operators")).toBeChecked();
-
-    await userEvent.click(view("Resources"));
     const graph = await drawnCanvas(canvasElement, "Resource graph");
+    await expect(view("Resources")).toBeChecked();
     await expect(page.queryByLabelText("Workflow canvas")).not.toBeInTheDocument();
     // The version the scan reads is drawn once, and each operator once.
     await expect(within(graph).getAllByTitle("/dataset/texera/penguins/v1")).toHaveLength(1);
     for (const name of ["CSV File Scan", "Limit", "Sort"]) {
       await expect(within(graph).getByRole("button", { name })).toBeVisible();
     }
+    const contents = page.getByRole("region", { name: "On this workflow" });
+    await expect(within(contents).getByText("Limit")).toBeVisible();
     await userEvent.click(within(graph).getByRole("button", { name: "Limit" }));
     const card = await page.findByRole("region", { name: "Limit" });
-    await expect(within(card).getByLabelText("Limit *")).toBeDisabled();
+    await expect(within(card).getByLabelText("Limit *")).toBeEnabled();
 
     await userEvent.click(view("Operators"));
     await drawnCanvas(canvasElement);

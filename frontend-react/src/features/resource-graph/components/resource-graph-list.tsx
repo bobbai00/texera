@@ -46,8 +46,8 @@ export interface ResourceGraphListProps {
   /** Who opens a version, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
   reader?: Reader;
   /**
-   * Takes a resource put on a session's draft off it, by the key the draft keeps it by: offered for each that no
-   * operation reads. Without it, nothing is taken off here.
+   * Takes a resource put on the workflow off it, by the key it is kept by: offered for each that no operation reads.
+   * Without it, nothing is taken off here.
    */
   onRemoveResource?: (key: string) => void;
 }
@@ -55,8 +55,8 @@ export interface ResourceGraphListProps {
 /**
  * What is on a graph of resources, as a list beside it: the resources it reads, each once, drawn as on the graph, and
  * the results its operations make, each under the name of the operation that makes it, with where it stands, each in
- * the order the graph reads from left to right. It is read from the same document as the graph, so the two agree. On a
- * session, a resource put on it that no operation reads is taken off it here.
+ * the order the graph reads from left to right. It is read from the same document as the graph, so the two agree. A
+ * resource put on the workflow that no operation reads is taken off it here, where that is offered.
  */
 export function ResourceGraphList({
   content,
@@ -93,10 +93,10 @@ export function ResourceGraphList({
     );
   }
   const operations = new Map(graph.operations.map(operation => [operation.id, operation]));
-  // What an operation reads is on the graph for it: only what none reads is taken off the session as it is.
+  // What an operation reads is on the graph for it: only what none reads is taken off the workflow as it is.
   const read = new Set(graph.operations.flatMap(operation => operation.reads.map(({ resource }) => resource)));
   return (
-    <div className="flex flex-col gap-5 p-3">
+    <div className="flex flex-col gap-5">
       {named.length > 0 && (
         <Section title="Resources">
           {named.map(node => {
@@ -116,7 +116,7 @@ export function ResourceGraphList({
                     variant="outline"
                     size="icon-xs"
                     aria-label={`Remove ${name}`}
-                    title={`Remove ${name} from this session`}
+                    title={`Remove ${name} from this workflow`}
                     className="absolute -top-2 -right-2 rounded-full bg-card shadow-xs"
                     onClick={() => onRemoveResource(key)}>
                     <XIcon />

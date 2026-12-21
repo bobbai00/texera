@@ -114,11 +114,11 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** A dataset opens its versions, newest first; choosing one puts it on the session by its path, and closes the dialog. */
+/** A dataset opens its versions, newest first; choosing one puts it on the workflow by its path, and closes the dialog. */
 export const AVersion: Story = {
   play: async ({ canvas, args }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Put a resource on this session" }));
-    const dialog = await screen.findByRole("dialog", { name: "Put a resource on this session" });
+    await userEvent.click(canvas.getByRole("button", { name: "Put a resource on this workflow" }));
+    const dialog = await screen.findByRole("dialog", { name: "Put a resource on this workflow" });
     const datasets = within(dialog).getByRole("list", { name: "Datasets" });
     await expect(
       within(datasets)
@@ -139,11 +139,11 @@ export const AVersion: Story = {
   },
 };
 
-/** An external resource is put on the session at the commit it is pinned at. */
+/** An external resource is put on the workflow at the commit it is pinned at. */
 export const AnExternalResource: Story = {
   play: async ({ canvas, args }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Put a resource on this session" }));
-    const dialog = await screen.findByRole("dialog", { name: "Put a resource on this session" });
+    await userEvent.click(canvas.getByRole("button", { name: "Put a resource on this workflow" }));
+    const dialog = await screen.findByRole("dialog", { name: "Put a resource on this workflow" });
     await userEvent.click(within(dialog).getByRole("tab", { name: "External resources" }));
     const listed = await within(dialog).findByRole("list", { name: "External resources" });
     await expect(listed).toHaveTextContent("brainglobe-utils4c1f0a9");

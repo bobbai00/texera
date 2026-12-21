@@ -28,7 +28,7 @@ import { codeProperty } from "@/lib/workflow/code";
 import { WorkflowDocument } from "@/lib/workflow/document";
 import { holderOf } from "@/lib/workflow/holds";
 import { layout } from "@/lib/workflow/layout";
-import type { CommentBox, WorkflowContent } from "@/lib/workflow/model";
+import { type CommentBox, emptyContent, type WorkflowContent } from "@/lib/workflow/model";
 import { WorkflowRoom } from "@/lib/workflow/room";
 import { dragOnCanvas } from "@/testing/canvas";
 import { signOut } from "@/lib/sign-in";
@@ -122,12 +122,24 @@ async function select(user: UserEvent, name: string) {
   return screen.findByRole("region", { name: `Properties of ${name}` });
 }
 
-async function openEditor(wid: number, signedIn = signedInUserFor(admin)) {
+/**
+ * Opens a workflow's page, on the canvas of its operators unless the graph of its resources is asked for: the page opens
+ * on the graph, and the toolbar's switch draws the operators in its place.
+ */
+async function openEditor(
+  wid: number,
+  signedIn = signedInUserFor(admin),
+  view: "operators" | "resources" = "operators"
+) {
   const rendered = renderApp(`/workflows/${wid}`, { signedIn });
   // The editor is loaded on demand and enters the workflow's room first, which takes the first test a moment. Its
   // canvas is drawn once the panels over it are measured.
   await screen.findByRole("heading", { level: 1, name: "Heavy penguins" }, { timeout: 5000 });
-  await screen.findByLabelText("Workflow canvas");
+  await screen.findByLabelText("Resource graph");
+  if (view === "operators") {
+    fireEvent.click(screen.getByRole("radio", { name: "Operators" }));
+    await screen.findByLabelText("Workflow canvas");
+  }
   return rendered;
 }
 
@@ -733,11 +745,13 @@ describe("a public workflow, for whoever it is not shared with", () => {
 
     const asOwner = renderApp(`/workflows/${wid}`, { signedIn: signedInUserFor(reader) });
     expect(await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 })).toBeInTheDocument();
-    expect(screen.getByRole("searchbox", { name: "Search operators" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Put a resource on this workflow" })).toBeInTheDocument();
     asOwner.unmount();
 
     renderApp(`/workflows/${wid}`, { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 })).toHaveTextContent("View only");
+    await screen.findByRole("region", { name: "On this workflow" });
+    expect(screen.queryByRole("button", { name: "Put a resource on this workflow" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Make a copy" })).not.toBeInTheDocument();
   });
 
@@ -1828,7 +1842,11 @@ describe("the workflow's executions", () => {
     expect(
       await screen.findByText("This workflow has no version 99 to show.", {}, { timeout: 5000 })
     ).toBeInTheDocument();
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    // The workflow itself is shown in its place.
+    const graph = await screen.findByLabelText("Resource graph");
+    for (const name of ["CSV File Scan", "Filter", "Limit"]) {
+      expect(await within(graph).findByRole("button", { name })).toBeInTheDocument();
+    }
   });
 });
 
@@ -2589,5 +2607,257 @@ describe("what an operator was made from", () => {
     expect(await within(shown).findByRole("textbox", { name: "Text of analysis.py" })).toHaveTextContent(
       "def calculate_densities():"
     );
+  });
+});
+
+describe("a workflow's page, on the graph of its resources", () => {
+  /** The penguins of one version of a dataset, and the heavier ones: scan -> filter, each with a name of its own. */
+  const penguinGraph = workflowContent(
+    [
+      {
+        ...operator("CSVFileScan", "scan", { fileName: "/dataset/texera/penguins/v1/penguins.csv" }),
+        customDisplayName: "Load penguins",
+      },
+      {
+        ...operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
+        customDisplayName: "Heavier ones",
+      },
+    ],
+    [link("scan", "filter")]
+  );
+  /** The penguins with one more operation, whose code weighs the heavier ones. */
+  const weighed = workflowContent(
+    [
+      ...penguinGraph.operators,
+      { ...operator("PythonUDFV2", "udf", { [codeProperty]: "yield tuple_\n" }), customDisplayName: "Weigh them" },
+    ],
+    [...penguinGraph.links, link("filter", "udf")]
+  );
+  const contents = () => screen.getByRole("region", { name: "On this workflow" });
+
+  it("opens on the graph, with what it reads and what is made of it listed beside it, and the chat", async () => {
+    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: penguinGraph });
+    await openEditor(wid, signedInUserFor(admin), "resources");
+
+    expect(screen.getByRole("radio", { name: "Resources" })).toBeChecked();
+    const read = await within(contents()).findByRole("region", { name: "Resources" });
+    expect(within(read).getByRole("button", { name: /penguins/ })).toHaveTextContent("Dataset · v1");
+    const made = within(contents()).getByRole("region", { name: "Results" });
+    expect(
+      within(made)
+        .getAllByRole("listitem")
+        .map(item => item.textContent)
+    ).toEqual([expect.stringContaining("Load penguins"), expect.stringContaining("Heavier ones")]);
+    // The chat with the agent comes beside the graph, in a panel of its own.
+    expect(screen.getByRole("region", { name: "Agent" })).toBeVisible();
+  });
+
+  it("folds the list and the chat, which stay folded when the page is opened again", async () => {
+    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: penguinGraph });
+    const { user, unmount } = await openEditor(wid, signedInUserFor(admin), "resources");
+
+    await user.click(screen.getByRole("button", { name: "Minimize On this workflow" }));
+    await user.click(screen.getByRole("button", { name: "Minimize Agent" }));
+    expect(screen.queryByRole("region", { name: "On this workflow" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Agent" })).not.toBeInTheDocument();
+
+    unmount();
+    await openEditor(wid, signedInUserFor(admin), "resources");
+    expect(screen.queryByRole("region", { name: "On this workflow" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "On this workflow" }));
+    expect(await screen.findByRole("region", { name: "On this workflow" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Agent" })).not.toBeInTheDocument();
+  });
+
+  it("shows who else is on it, and each sees the graph change as another changes it", async () => {
+    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: penguinGraph });
+    await openEditor(wid, signedInUserFor(admin), "resources");
+    const grace = await coEditor(wid, "Grace");
+
+    const people = await screen.findByRole("list", { name: "Also editing" });
+    expect(within(people).getByRole("button", { name: "Follow Grace" })).toBeVisible();
+    grace.document.add({
+      operators: [{ ...operator("Limit", "limit", { limit: 5 }), customDisplayName: "First five" }],
+    });
+    grace.document.link(link("filter", "limit"));
+    const made = within(contents()).getByRole("region", { name: "Results" });
+    await waitFor(() => expect(made).toHaveTextContent("First five"));
+
+    grace.room.leave();
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Also editing" })).not.toBeInTheDocument());
+  });
+
+  it("puts a version and an external resource on it, which the others see at once, and takes one off", async () => {
+    addDataset(db, { name: "NHANES", versions: [{ name: "v1", files: { "exam.csv": "seqn,age\n1,40" } }] });
+    const repository = addExternalResource(db, { name: "brainglobe-utils" });
+    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: emptyContent });
+    const { user } = await openEditor(wid, signedInUserFor(admin), "resources");
+    const grace = await coEditor(wid, "Grace");
+
+    await user.click(screen.getByRole("button", { name: "Put a resource on this workflow" }));
+    let dialog = await screen.findByRole("dialog", { name: "Put a resource on this workflow" });
+    await user.click(await within(dialog).findByRole("button", { name: /NHANES/ }));
+    await user.click(await within(dialog).findByRole("button", { name: /^v1/ }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const nhanes = { path: "/dataset/texera/NHANES/v1" };
+    await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes]));
+
+    await user.click(screen.getByRole("button", { name: "Put a resource on this workflow" }));
+    dialog = await screen.findByRole("dialog", { name: "Put a resource on this workflow" });
+    await user.click(within(dialog).getByRole("tab", { name: "External resources" }));
+    await user.click(await within(dialog).findByRole("button", { name: /brainglobe-utils/ }));
+    const atCommit = { rid: repository.rid, name: "brainglobe-utils", revision: repository.revision };
+    await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes, atCommit]));
+
+    // Each is on the list and on the graph.
+    const read = within(contents()).getByRole("region", { name: "Resources" });
+    expect(within(read).getByRole("button", { name: /^NHANES/ })).toHaveTextContent("Dataset · v1");
+    expect(within(read).getByRole("link", { name: /brainglobe-utils/ })).toBeVisible();
+    const canvas = screen.getByLabelText("Resource graph");
+    expect(await within(canvas).findByRole("button", { name: /^NHANES/ })).toBeVisible();
+
+    // Changes made within a moment of each other are one step to undo; this one is apart.
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await user.click(within(read).getByRole("button", { name: "Remove NHANES v1" }));
+    await waitFor(() => expect(grace.document.content().resources).toEqual([atCommit]));
+    expect(within(canvas).queryByRole("button", { name: /^NHANES/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes, atCommit]));
+    await waitFor(() => expect(savedContent(wid).resources).toEqual([nhanes, atCommit]));
+  });
+
+  it("adds an operation that reads a file of a version on it, opens its settings, and removes it", async () => {
+    addDataset(db, {
+      name: "NHANES",
+      versions: [{ name: "v1", files: { "exam.csv": "seqn,age\n1,40", "labs.csv": "seqn,a1c\n1,6.1" } }],
+    });
+    const nhanes = { path: "/dataset/texera/NHANES/v1" };
+    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: { ...emptyContent, resources: [nhanes] } });
+    const { user } = await openEditor(wid, signedInUserFor(admin), "resources");
+    const canvas = screen.getByLabelText("Resource graph");
+
+    await user.click(await within(canvas).findByRole("button", { name: "Add an operation that reads NHANES v1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
+    expect(within(dialog).getByText("It reads NHANES v1.")).toBeVisible();
+    // The first file is chosen to begin with; another is chosen with a click.
+    expect(await within(dialog).findByRole("button", { name: "exam.csv" })).toHaveAttribute("aria-current", "true");
+    await user.click(within(dialog).getByRole("button", { name: "labs.csv" }));
+    // A type that reads no file is greyed, and says why.
+    expect(within(dialog).getByRole("button", { name: "Filter" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(within(dialog).getByRole("button", { name: "CSV File Scan" }));
+
+    // It reads the file chosen, its result is planned, and its card opens with its settings to change.
+    await waitFor(() =>
+      expect(savedContent(wid).operators.map(each => each.operatorProperties.fileName)).toEqual([
+        "/dataset/texera/NHANES/v1/labs.csv",
+      ])
+    );
+    const card = await screen.findByRole("region", { name: "CSV File Scan" });
+    expect(within(card).getByText("labs.csv")).toBeVisible();
+    expect(within(contents()).getByRole("region", { name: "Results" })).toHaveTextContent("CSV File Scan");
+    // What an operation reads stays on the workflow while it does.
+    expect(screen.queryByRole("button", { name: "Remove NHANES v1" })).not.toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "Remove CSV File Scan" }));
+    await waitFor(() => expect(savedContent(wid).operators).toEqual([]));
+    expect(screen.getByRole("button", { name: "Remove NHANES v1" })).toBeVisible();
+  });
+
+  it("adds an operation that reads a result, linked to it, and executes up to it", async () => {
+    db.files["/dataset/texera/penguins/v1/penguins.csv"] = penguins;
+    addComputingUnit(db, { name: "Small unit" });
+    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: penguinGraph });
+    const { user } = await openEditor(wid, signedInUserFor(admin), "resources");
+    const canvas = screen.getByLabelText("Resource graph");
+
+    await user.click(
+      await within(canvas).findByRole("button", { name: "Add an operation that reads the result of Heavier ones" })
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
+    // A type that reads no input cannot read a result.
+    expect(within(dialog).getByRole("button", { name: "CSV File Scan" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(within(dialog).getByRole("button", { name: "Limit" }));
+    await waitFor(() =>
+      expect(savedContent(wid).links.filter(each => each.source.operatorID === "filter")).toHaveLength(1)
+    );
+    const limit = savedContent(wid).operators.find(each => each.operatorType === "Limit")!;
+    expect(savedContent(wid).links.find(each => each.source.operatorID === "filter")?.target.operatorID).toBe(
+      limit.operatorID
+    );
+
+    // The new operation's settings are not set yet, so the whole workflow cannot be executed, but what comes before it
+    // can.
+    const upTo = within(canvas).getByRole("button", { name: "Execute up to Heavier ones" });
+    await waitFor(() => expect(upTo).not.toHaveAttribute("aria-disabled", "true"));
+    expect(screen.getByRole("button", { name: "Execute" })).toBeDisabled();
+    await user.click(upTo);
+
+    // What was executed is kept, and shows its rows when it is selected; what comes after it is still planned.
+    const kept = await within(canvas).findByRole(
+      "button",
+      { name: /^Result of Heavier ones, kept/ },
+      { timeout: 5000 }
+    );
+    expect(within(canvas).getByText(/Result of Limit, not executed yet/)).toBeInTheDocument();
+    await user.click(kept);
+    const preview = await screen.findByRole("region", { name: "Result of Heavier ones" });
+    expect(await within(preview).findByText("Gentoo")).toBeVisible();
+  });
+
+  it("opens an operation's code in the editor's own panel, and saves what is typed there", async () => {
+    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: weighed });
+    const { user } = await openEditor(wid, signedInUserFor(admin), "resources");
+    const canvas = screen.getByLabelText("Resource graph");
+
+    await user.click(await within(canvas).findByRole("button", { name: "Weigh them" }));
+    const card = await screen.findByRole("region", { name: "Weigh them" });
+    await user.click(within(card).getByRole("button", { name: "Edit the Python code" }));
+    const panel = await screen.findByRole("region", { name: "Code of Weigh them" });
+    expect(panel).toHaveTextContent("Python");
+    const editor = await within(panel).findByRole("textbox", { name: "Code of Weigh them" });
+    expect(editor).toHaveTextContent("yield tuple_");
+
+    typeAtStart(editor, "# heavier\n");
+    await waitFor(() =>
+      expect(savedOperator(wid, "udf")?.operatorProperties[codeProperty]).toBe("# heavier\nyield tuple_\n")
+    );
+    await user.click(within(panel).getByRole("button", { name: "Close the code" }));
+    expect(screen.queryByRole("region", { name: "Code of Weigh them" })).not.toBeInTheDocument();
+  });
+
+  it("is shown to someone it is shared with to view, who changes nothing on the graph", async () => {
+    const { wid } = addWorkflow(db, {
+      name: "Heavy penguins",
+      content: penguinGraph,
+      grants: [{ uid: reader.uid, privilege: "READ" }],
+    });
+    await openEditor(wid, signedInUserFor(reader), "resources");
+
+    expect(screen.getByRole("toolbar", { name: "Workflow" })).toHaveTextContent("View only");
+    await within(contents()).findByRole("region", { name: "Results" });
+    // Nothing is put on it, added to it or undone on it.
+    expect(screen.queryByRole("button", { name: "Put a resource on this workflow" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add an operation/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("opens an operation's code only to read for someone it is shared with to view", async () => {
+    const { wid } = addWorkflow(db, {
+      name: "Heavy penguins",
+      content: weighed,
+      grants: [{ uid: reader.uid, privilege: "READ" }],
+    });
+    const { user } = await openEditor(wid, signedInUserFor(reader), "resources");
+
+    await user.click(
+      await within(screen.getByLabelText("Resource graph")).findByRole("button", { name: "Weigh them" })
+    );
+    await user.click(screen.getByRole("button", { name: "View the Python code" }));
+    const panel = await screen.findByRole("region", { name: "Code of Weigh them" });
+    expect(panel).toHaveTextContent("Python, view only");
+    const editor = await within(panel).findByRole("textbox", { name: "Code of Weigh them" });
+    // The editor takes no typing: CodeMirror's state is read only.
+    expect(EditorView.findFromDOM(editor.closest<HTMLElement>(".cm-editor")!)!.state.readOnly).toBe(true);
   });
 });

@@ -21,24 +21,25 @@ import { describe, expect, it } from "vitest";
 import { reordered, workspaceOrderOf, workspaceViewOf } from "./workspace-views";
 
 describe("the views of the workspace panel", () => {
-  it("are shown as the browser kept them, or start on the operators", () => {
+  it("are shown as the browser kept them, or start on what is on the workflow", () => {
     expect(workspaceViewOf("versions")).toBe("versions");
-    expect(workspaceViewOf("history")).toBe("operators");
-    expect(workspaceViewOf(undefined)).toBe("operators");
+    expect(workspaceViewOf("history")).toBe("contents");
+    expect(workspaceViewOf(undefined)).toBe("contents");
   });
 
   it("are in the order the browser kept, with what it does not name after, in their own order", () => {
-    expect(workspaceOrderOf(["settings", "versions", "operators", "executions"])).toEqual([
+    expect(workspaceOrderOf(["settings", "versions", "contents", "operators", "executions"])).toEqual([
       "settings",
       "versions",
+      "contents",
       "operators",
       "executions",
     ]);
-    expect(workspaceOrderOf(["settings"])).toEqual(["settings", "operators", "versions", "executions"]);
+    expect(workspaceOrderOf(["settings"])).toEqual(["settings", "contents", "operators", "versions", "executions"]);
   });
 
   it("are in their own order when the browser kept nothing it can use", () => {
-    const own = ["operators", "versions", "executions", "settings"];
+    const own = ["contents", "operators", "versions", "executions", "settings"];
     expect(workspaceOrderOf(undefined)).toEqual(own);
     expect(workspaceOrderOf("versions")).toEqual(own);
     expect(workspaceOrderOf(["history", 3, null, "versions", "versions"])).toEqual([
@@ -50,6 +51,7 @@ describe("the views of the workspace panel", () => {
   it("keep the place of a view the user does not see when they put the others in a new order", () => {
     const order = workspaceOrderOf(undefined);
     expect(reordered(order, ["settings", "versions", "executions"])).toEqual([
+      "contents",
       "operators",
       "settings",
       "versions",

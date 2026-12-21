@@ -41,17 +41,17 @@ import type { Resource } from "@/lib/resource";
 import { resourcePath } from "@/lib/resource-path";
 import type { DraftResource } from "@/lib/workflow/model";
 
-/** The kinds of resource that are put on a session: a version of a dataset or of a model, or an external resource. */
+/** The kinds of resource that are put on a workflow: a version of a dataset or of a model, or an external resource. */
 const kinds = ["dataset", "model", "external-resource"] as const;
 type PutKind = (typeof kinds)[number];
 
 export interface PutResourceProps {
-  /** Puts the resource chosen on the session. */
+  /** Puts the resource chosen on the workflow. */
   onPut: (resource: DraftResource) => void;
 }
 
 /**
- * The button that puts a resource on a session, and the dialog it opens: the user's datasets, models and external
+ * The button that puts a resource on a workflow, and the dialog it opens: the user's datasets, models and external
  * resources, each kind in a tab, those they own and those shared with them. A dataset or a model opens its versions,
  * newest first, to choose one; an external resource is put on at the commit it is pinned at.
  */
@@ -71,14 +71,14 @@ export function PutResource({ onPut }: PutResourceProps) {
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="Put a resource on this session"
-          title="Put a resource on this session">
+          aria-label="Put a resource on this workflow"
+          title="Put a resource on this workflow">
           <PlusIcon />
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Put a resource on this session</DialogTitle>
+          <DialogTitle>Put a resource on this workflow</DialogTitle>
           <DialogDescription>
             A version of a dataset or a model, or an external resource at its commit.
           </DialogDescription>
@@ -143,7 +143,7 @@ function Chooser({ kind, onPut }: { kind: PutKind; onPut: (resource: DraftResour
         <EmptyState
           icon={Icon}
           title={`No ${plural.toLowerCase()} found`}
-          description={`A ${singular.toLowerCase()} you own or that is shared with you is put on a session.`}
+          description={`A ${singular.toLowerCase()} you own or that is shared with you is put on a workflow.`}
         />
       ) : (
         <ul
@@ -182,7 +182,7 @@ function Chooser({ kind, onPut }: { kind: PutKind; onPut: (resource: DraftResour
   );
 }
 
-/** A dataset's or a model's versions, newest first: choosing one puts it on the session. */
+/** A dataset's or a model's versions, newest first: choosing one puts it on the workflow. */
 function Versions({
   kind,
   resource,
@@ -214,7 +214,7 @@ function Versions({
         <EmptyState
           icon={resourceKinds[kind].icon}
           title="No versions yet"
-          description="A version is what is put on a session: make one of its files first."
+          description="A version is what is put on a workflow: make one of its files first."
         />
       ) : (
         <ul

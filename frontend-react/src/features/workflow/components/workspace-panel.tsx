@@ -33,8 +33,11 @@ export interface WorkspacePanelProps {
   /** The view that is shown, which is one of `views`. */
   view: WorkspaceView;
   onView: (view: WorkspaceView) => void;
-  /** The views the panel offers, in the order of its rail, each with what it holds. */
-  views: { view: WorkspaceView; content: ReactNode }[];
+  /**
+   * The views the panel offers, in the order of its rail, each with what it holds, and what is done from the panel's
+   * head while it is shown, as putting a resource on the workflow.
+   */
+  views: { view: WorkspaceView; content: ReactNode; actions?: ReactNode }[];
   /** The user put the views of the rail in this order. */
   onReorder: (views: WorkspaceView[]) => void;
 }
@@ -51,8 +54,8 @@ const silent: Announcements = {
 };
 
 /**
- * The workflow's workspace: its operators to add, its versions, its executions and its settings, one at a time, as
- * a floating panel with a rail of their icons. Minimized, the panel keeps its rail, and a view chosen there shows
+ * The workflow's workspace: what is on it, its operators to add, its versions, its executions and its settings, one at
+ * a time, as a floating panel with a rail of their icons. Minimized, the panel keeps its rail, and a view chosen there shows
  * the panel again. The icons are put in another order by dragging them, or with Alt and an arrow key.
  */
 export function WorkspacePanel({ panel, view, onView, views, onReorder }: WorkspacePanelProps) {
@@ -70,6 +73,7 @@ export function WorkspacePanel({ panel, view, onView, views, onReorder }: Worksp
   }
 
   const { title, icon } = workspaceViews[view];
+  const actions = views.find(each => each.view === view)?.actions;
   return (
     <Tabs
       value={view}
@@ -79,6 +83,7 @@ export function WorkspacePanel({ panel, view, onView, views, onReorder }: Worksp
         panel={panel}
         title={title}
         icon={icon}
+        actions={actions}
         rail={
           <DndContext
             sensors={sensors}

@@ -41,6 +41,8 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import { formatTime } from "@/lib/format";
+import { newOperation } from "@/lib/resource-graph/edit";
+import { resourceGraphOf } from "@/lib/resource-graph/graph";
 import { operatorSpacing } from "@/lib/workflow/canvas-geometry";
 import { codeLanguage, codeLanguageNames } from "@/lib/workflow/code";
 import type { PortSchemas } from "@/lib/workflow/compilation";
@@ -62,11 +64,13 @@ import type { WorkflowEditing } from "../use-workflow-editing";
 import { type Comparison, type PastView, type PastWorkflow, useWorkflowHistory } from "../use-workflow-history";
 import { useWorkspaceViews } from "../use-workspace-views";
 import type { WorkspaceView } from "../workspace-views";
+import { AddOperation } from "./add-operation";
 import { CanvasMenu } from "./canvas-menu";
 import { CommentThread } from "./comment-thread";
 import { OperatorMenu } from "./operator-menu";
 import { OperatorProperties } from "./operator-properties";
 import type { PropertyControls } from "./property-form";
+import { PutResource } from "./put-resource";
 import { VersionBar } from "./version-bar";
 import { VersionChanges } from "./version-changes";
 import { VersionList } from "./version-list";
@@ -75,9 +79,16 @@ import { WorkflowSettingsForm } from "./workflow-settings";
 import { type ExecutionUpTo, type Selection, WorkflowCanvas } from "./workflow-canvas";
 import { WorkspacePanel } from "./workspace-panel";
 
+/** A card for the graph of resources to open: a result's or an operation's, by its id on the graph. */
+export interface GraphOpening {
+  kind: "result" | "operation";
+  id: string;
+}
+
 /**
- * What the editor shows of the workflow, for another feature to draw it as a graph of resources: the workflow, or the
- * version shown, with what the editor knows of it.
+ * What the editor shows of the workflow, for another feature to draw it as a graph of resources and to list what is on
+ * it: the workflow, or the version shown, with what the editor knows of it, and what is changed from the graph by
+ * whoever may change the workflow.
  */
 export interface ResourcesShown {
   content: WorkflowContent;
@@ -92,8 +103,20 @@ export interface ResourcesShown {
   result?: (operatorId: string) => ReactNode;
   /** Others in the workflow's room: none for a version. */
   collaborators?: Collaborator[];
-  /** An operator's settings, to read. */
+  /** An operation's settings: to change, or to read in a version, for a reader, or while someone else edits them. */
   settings: (operator: Operator) => ReactNode;
+  /** What the graph says while nothing is on it. */
+  empty?: string;
+  /** A card for the graph to open, as an added operation's: none for a version. */
+  opening?: GraphOpening;
+  /** Executing the workflow up to an operation, by its operator's id: none for a version. */
+  executeUpTo?: (operatorId: string) => ExecutionUpTo;
+  /** Adds an operation that reads a version or a result, by its id on the graph. */
+  onAddFrom?: (id: string) => void;
+  /** Removes an operation, by its operator's id, with the links on it. */
+  onRemove?: (operatorId: string) => void;
+  /** Takes a resource that no operation reads off the workflow, by the key it is kept by. */
+  onRemoveResource?: (key: string) => void;
 }
 
 /** How the editor draws the workflow: as its operators, which are edited there, or as a graph of resources. */
@@ -115,10 +138,11 @@ export interface WorkflowEditorProps {
    */
   result?: (operatorId: string) => ReactNode;
   /**
-   * The workflow drawn as a graph of resources, from another feature: the toolbar's switch shows it in place of the
-   * canvas of operators, which the editor opens on. Without it, there is no switch.
+   * The workflow as a graph of resources, from another feature: the graph, which the editor opens on, and which the
+   * toolbar's switch shows in place of the canvas of operators, and the list of what is on it, which the workspace
+   * panel shows. Without it, the editor has the canvas of operators alone.
    */
-  resources?: (shown: ResourcesShown) => ReactNode;
+  resources?: { graph: (shown: ResourcesShown) => ReactNode; list: (shown: ResourcesShown) => ReactNode };
   /** Controls at the end of the toolbar, such as those that start and stop an execution. */
   toolbar?: ReactNode;
   /** A panel of another feature's that floats over the canvas beside the editor's own, such as what an execution
@@ -184,11 +208,13 @@ const nothing: Selection = { operators: [], links: [], commentBoxes: [] };
 const nothingHeld: ReadonlyMap<string, Collaborator> = new Map();
 
 /**
- * The workflow editor: the canvas, with panels that float over it. An operator's settings are edited in its card on the
- * canvas, one card open at a time, and chips around its card name the datasets and models it reads and show the result
- * it kept, unless the user hides them. The workspace panel holds the operators to add, the versions, the executions and
- * the settings; the panel on the right holds the comments of what is selected, the code opened from this user's card or
- * the code of the person they follow, or what a version shown changed. Each is moved, resized and minimized as the user
+ * The workflow editor: the workflow drawn as a graph of resources, or as its operators on a canvas, with panels that
+ * float over it. On the graph, an operation is added from what it reads, and its settings are edited in its card. On
+ * the canvas, an operator's settings are edited in its card, one card open at a time, and chips around its card name
+ * the datasets and models it reads and show the result it kept, unless the user hides them. The workspace panel holds
+ * what is on the workflow, the operators to add, the versions, the executions and the settings; the panel on the right
+ * holds the comments of what is selected, the code opened from this user's card or the code of the person they follow,
+ * or what a version shown changed. Each is moved, resized and minimized as the user
  * likes. The editor shows where the other people editing the workflow are, and lets the user follow one of them. One
  * person at a time edits an operator's settings: whoever opened its card first holds it (holds.ts), and the others see
  * who, and open its card only to read, changing nothing of it until they are done; its code stays anyone's to type in.
@@ -261,13 +287,22 @@ export function WorkflowEditor({
   const [revealed, setRevealed] = useState<string[]>();
   /** The operator the page last asked to show, which is shown when another is asked for. */
   const [shownLast, setShownLast] = useState(show);
+  /** What an operation is being added from on the graph, by its id there. */
+  const [addingFrom, setAddingFrom] = useState<string>();
+  /** The card the graph is to open next: an operation's, once it is added or the page asks to show it. */
+  const [opening, setOpening] = useState<GraphOpening>();
 
   const workspace = useFloatingPanel({ id: "workflow-workspace", dock: "left", size: { width: 280, height: 480 } });
   const details = useFloatingPanel({ id: "workflow-details", dock: "right", size: { width: 320 } });
   const codeWindow = useFloatingPanel({ id: "workflow-code", dock: "right", size: { width: 560, height: 720 } });
+  // Each visit opens on the graph of resources, where there is one.
+  const [canvasView, setCanvasView] = useState<CanvasView>(resources ? "resources" : "operators");
+  const onGraph = resources !== undefined && canvasView === "resources";
   const rail = useWorkspaceViews([
-    // Nothing is added to a version, nor by someone who may only view the workflow.
-    ...(readonly || version !== undefined ? [] : (["operators"] as const)),
+    // On the graph, what is on the workflow is listed, and an operation is added from what it reads; on the canvas,
+    // from the operators. Nothing is added to a version, nor by someone who may only view the workflow.
+    ...(onGraph ? (["contents"] as const) : []),
+    ...(readonly || version !== undefined || onGraph ? [] : (["operators"] as const)),
     "versions",
     ...(executions ? (["executions"] as const) : []),
     "settings",
@@ -275,8 +310,6 @@ export function WorkflowEditor({
   /** Whether the canvas shows a small map of the whole workflow, which lies over a corner of it. */
   const [map, setMap] = useState(false);
   const [density, setDensity] = useCardDensity();
-  // Each visit opens on the operators, which are edited there.
-  const [canvasView, setCanvasView] = useState<CanvasView>("operators");
   const [chips, setChips] = useChipsShown();
   const [comparison, setComparison] = useState<Comparison>("previous");
   /** The version this user restored last, until they have seen that it is restored. */
@@ -348,6 +381,7 @@ export function WorkflowEditor({
     if (show && !viewing && content.operators.some(each => each.operatorID === show.operatorId)) {
       goOwnWay();
       setRevealed([show.operatorId]);
+      setOpening({ kind: "operation", id: show.operatorId });
     }
   }
   // While this user follows someone, which code is open is theirs to say.
@@ -427,25 +461,41 @@ export function WorkflowEditor({
   }
 
   /**
-   * Opens or closes the code of the operator whose card is open. Either is this user's own doing, so they follow no
-   * one after it.
+   * Opens the code of an operator whose card is open, on the canvas or on the graph, or closes the code. Either is this
+   * user's own doing, so they follow no one after it.
    */
-  function setCodeOpen(open: boolean) {
+  function openCode(operatorId: string | undefined) {
     goOwnWay();
-    setOpenedCode(open ? opened?.operatorID : undefined);
+    setOpenedCode(operatorId);
   }
 
-  /**
-   * Declares one more parameter in the code of the operator whose card is open, and says why it could not, if it
-   * could not.
-   */
-  function addParameter(name: string, type: ParameterType): string | undefined {
-    const text = opened && document.code(opened.operatorID);
-    if (!opened || !text) return "The code cannot be changed here.";
+  /** Declares one more parameter in an operator's code, and says why it could not, if it could not. */
+  function addParameter(operatorId: string, name: string, type: ParameterType): string | undefined {
+    const text = document.code(operatorId);
+    if (!text) return "The code cannot be changed here.";
     const declaration = parameterDeclaration(text.toJSON(), name, type);
     if ("problem" in declaration) return declaration.problem;
-    document.typeCode(opened.operatorID, declaration.offset, declaration.text);
+    document.typeCode(operatorId, declaration.offset, declaration.text);
     return undefined;
+  }
+
+  /** What an operation is being added from, as the graph has it, with the name of the operation that made a result. */
+  const from = addingFrom === undefined ? undefined : addedFrom(content, schemas, addingFrom);
+
+  /** Adds an operation of a type that reads what it is being added from: a result, or a file of a version. */
+  function addOperation(operatorType: string, file?: string) {
+    const schema = schemas.get(operatorType);
+    setAddingFrom(undefined);
+    if (!schema || !from || from.node.kind === "external-resource") return;
+    if (from.node.kind !== "result" && file === undefined) return;
+    const piece = newOperation(
+      content,
+      schema,
+      from.node.kind === "result" ? { result: from.node } : { version: from.node, file: file ?? "" }
+    );
+    document.add(piece);
+    // A new operation is there to be set: its card opens with its settings.
+    setOpening({ kind: "operation", id: piece.operators[0].operatorID });
   }
 
   /**
@@ -587,7 +637,7 @@ export function WorkflowEditor({
               </ul>
             )
           }
-          onClose={() => setCodeOpen(false)}
+          onClose={() => openCode(undefined)}
           closeLabel="Close the code">
           <Suspense fallback={<PagePending />}>
             <CodePanel
@@ -625,17 +675,21 @@ export function WorkflowEditor({
           codeReadOnly={onlyLooking}
           onProperty={(key, value) => document.setOperatorProperty(operator.operatorID, key, value)}
           // A version's code is read in its changes, as how it differs.
-          onOpenCode={viewing ? undefined : () => setCodeOpen(true)}
+          onOpenCode={viewing ? undefined : () => openCode(operator.operatorID)}
           parametersProblem={parametersProblem}
-          onAddParameter={addParameter}
+          onAddParameter={(name, type) => addParameter(operator.operatorID, name, type)}
         />
       )
     );
   }
 
-  /** An operator's properties to read only, as an operation on the graph of resources shows them. */
-  function propertiesToRead(operator: Operator): ReactNode {
+  /**
+   * What an operation's card on the graph holds: its operator's settings, to change, or to read in a version, for a
+   * reader, or while someone else holds it on the canvas. Its code opens in the panel on the right.
+   */
+  function operationSettings(operator: Operator): ReactNode {
     const schema = schemas.get(operator.operatorType);
+    const toRead = onlyLooking || held.has(operator.operatorID);
     return (
       schema && (
         <OperatorProperties
@@ -644,19 +698,51 @@ export function WorkflowEditor({
           inputSchemas={viewing ? [] : (inputSchemas[operator.operatorID] ?? [])}
           problem={viewing ? undefined : problems[operator.operatorID]}
           controls={propertyControls}
-          disabled
-          onProperty={() => undefined}
+          disabled={toRead}
+          codeReadOnly={onlyLooking}
+          onProperty={(key, value) => document.setOperatorProperty(operator.operatorID, key, value)}
+          onOpenCode={viewing ? undefined : () => openCode(operator.operatorID)}
+          {...(operator.operatorID === stepped?.operatorID && { parametersProblem })}
+          {...(!toRead && {
+            onAddParameter: (name: string, type: ParameterType) => addParameter(operator.operatorID, name, type),
+          })}
         />
       )
     );
   }
+
+  /** The workflow, or the version shown, as the graph and the list of what is on it draw it. */
+  const shownResources: ResourcesShown = {
+    content: shownContent,
+    schemas,
+    outputSchemas: viewing ? {} : outputSchemas,
+    progress: viewing ? undefined : progress,
+    results: viewing ? undefined : results,
+    result,
+    collaborators: viewing ? undefined : collaborators,
+    settings: operationSettings,
+    // A version is looked at, not executed.
+    ...(!viewing && { opening, executeUpTo }),
+    ...(!onlyLooking && {
+      empty: "Nothing is on this workflow yet: put a resource on it from the list.",
+      onAddFrom: setAddingFrom,
+      onRemove: (operatorId: string) => document.remove({ operators: [operatorId] }),
+      onRemoveResource: (key: string) => document.removeResource(key),
+    }),
+  };
 
   const workspacePanel = (
     <WorkspacePanel
       panel={workspace}
       view={rail.view}
       onView={rail.choose}
-      views={rail.views.map(each => ({ view: each, content: workspaceContent(each) }))}
+      views={rail.views.map(each => ({
+        view: each,
+        content: workspaceContent(each),
+        // A resource is put on the workflow from the head of the list of what is on it.
+        ...(each === "contents" &&
+          !onlyLooking && { actions: <PutResource onPut={put => document.putResource(put)} /> }),
+      }))}
       onReorder={rail.reorder}
     />
   );
@@ -664,6 +750,8 @@ export function WorkflowEditor({
   /** What each view of the workspace panel holds. */
   function workspaceContent(each: WorkspaceView): ReactNode {
     switch (each) {
+      case "contents":
+        return resources?.list(shownResources);
       case "operators":
         return (
           <OperatorMenu
@@ -909,19 +997,8 @@ export function WorkflowEditor({
             {agent}
           </>
         }>
-        {resources && canvasView === "resources" ? (
-          <div className="size-full">
-            {resources({
-              content: shownContent,
-              schemas,
-              outputSchemas: viewing ? {} : outputSchemas,
-              progress: viewing ? undefined : progress,
-              results: viewing ? undefined : results,
-              result,
-              collaborators: viewing ? undefined : collaborators,
-              settings: propertiesToRead,
-            })}
-          </div>
+        {resources && onGraph ? (
+          <div className="size-full">{resources.graph(shownResources)}</div>
         ) : (
           <div
             className="size-full"
@@ -989,6 +1066,29 @@ export function WorkflowEditor({
           </div>
         )}
       </FloatingArea>
+      {from && from.node.kind !== "external-resource" && (
+        <AddOperation
+          from={from.node.kind === "result" ? { result: from.maker ?? "an operation" } : { version: from.node }}
+          menu={(unavailable, onAdd) => (
+            <OperatorMenu
+              metadata={metadata}
+              unavailable={type => operatorUnavailable?.(type) ?? unavailable(type)}
+              onAdd={onAdd}
+            />
+          )}
+          onAdd={addOperation}
+          onClose={() => setAddingFrom(undefined)}
+        />
+      )}
     </div>
   );
+}
+
+/** A node of the workflow's graph by its id there, with the name of the operation that made it, for a result. */
+function addedFrom(content: WorkflowContent, schemas: Map<string, OperatorSchema>, id: string) {
+  const graph = resourceGraphOf(content, schemas);
+  const node = graph.resources.find(each => each.id === id);
+  if (!node) return undefined;
+  const maker = node.kind === "result" ? graph.operations.find(each => each.id === node.operation)?.name : undefined;
+  return { node, maker };
 }

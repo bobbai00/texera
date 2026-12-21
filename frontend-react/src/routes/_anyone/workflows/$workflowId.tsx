@@ -41,11 +41,13 @@ import { useEarlierResults } from "@/features/execution/earlier-results";
 import { useExecution } from "@/features/execution/use-execution";
 import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
 import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
+import { ResourceGraphList } from "@/features/resource-graph/components/resource-graph-list";
 import { operatorMetadataQuery, type Workflow, workflowQuery } from "@/features/workflow/api";
 import { PublicWorkflowPage } from "@/features/workflow/components/public-workflow-page";
 import { WorkflowEditor } from "@/features/workflow/components/workflow-editor";
 import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
 import type { SignedInUser } from "@/lib/sign-in";
+import { progressOf } from "@/lib/resource-graph/states";
 import { getSignedInUser, readerOf } from "@/lib/sign-in";
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
@@ -163,10 +165,15 @@ function Editor({
   const { content, problems, schemas } = editing;
   const executeUpTo = useExecutionUpTo(execution, content, problems);
   // What is shown of the execution: its own results, and after them, for an operator it has none of, the result an
-  // earlier execution kept, while that one still holds for the workflow as it is.
+  // earlier execution kept, while that one still holds for the workflow as it is. An operator that went wrong, or
+  // that a stop left at work, is shown failed (progressOf).
   const earlier = useEarlierResults(workflowId, content, problems, execution);
   const shown = useMemo(
-    () => ({ ...execution.snapshot, results: { ...execution.snapshot.results, ...earlier } }),
+    () => ({
+      ...execution.snapshot,
+      operators: progressOf(execution.snapshot),
+      results: { ...execution.snapshot.results, ...earlier },
+    }),
     [earlier, execution.snapshot]
   );
   // What the card of a result holds, which its chip opens on the canvas: the result as the execution shows it.
@@ -207,8 +214,12 @@ function Editor({
         progress={shown.operators}
         results={shown.results}
         result={result}
-        // The same workflow as a graph of what it reads and makes, which the editor's switch shows.
-        resources={drawn => <ResourceGraphCanvas {...drawn} />}
+        // The same workflow as a graph of what it reads and makes, which the editor opens on, and the list of what is
+        // on it.
+        resources={{
+          graph: drawn => <ResourceGraphCanvas {...drawn} />,
+          list: drawn => <ResourceGraphList {...drawn} />,
+        }}
         propertyControls={propertyControls}
         operatorUnavailable={missingEnvironments}
         executeUpTo={executeUpTo}
