@@ -74,7 +74,7 @@ class WorkflowCompilationResource extends LazyLogging {
       @Auth user: SessionUser
   ): WorkflowCompilationResponse = {
     val plan =
-      try WorkflowToPlan.make(workflow)
+      try WorkflowToPlan.make(workflow, FileResolver.versionPathsFor(user.getUid))
       catch { case refused: WorkflowRefused => throw new BadRequestException(refused.getMessage) }
     // A placeholder context: compiling for the editor needs no workflow of the catalog's.
     val compiled = new WorkflowCompiler(

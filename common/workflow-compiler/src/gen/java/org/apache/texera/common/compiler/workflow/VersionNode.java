@@ -10,14 +10,15 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.annotation.JsonTypeName;
 
 /**
- * A version of a dataset or of a model on a workflow.
+ * A version of a dataset or of a model on a workflow. It names the version by its ids, which a rename leaves as they are; the compiler finds the path its operators name it with. A read of it names the file it reads.
  **/
 
 @JsonTypeName("VersionNode")
 
 public class VersionNode   {
   private String id;
-  private String path;
+  private Integer rid;
+  private Integer vno;
   private Point position;
 
   public VersionNode() {
@@ -26,11 +27,13 @@ public class VersionNode   {
   @JsonCreator
   public VersionNode(
     @JsonProperty(required = true, value = "id") String id,
-    @JsonProperty(required = true, value = "path") String path,
+    @JsonProperty(required = true, value = "rid") Integer rid,
+    @JsonProperty(required = true, value = "vno") Integer vno,
     @JsonProperty(required = true, value = "position") Point position
   ) {
     this.id = id;
-    this.path = path;
+    this.rid = rid;
+    this.vno = vno;
     this.position = position;
   }
 
@@ -54,22 +57,41 @@ public class VersionNode   {
   }
 
   /**
-   * The version, by the path operators name it with: /dataset/&lt;owner&#39;s email&gt;/&lt;dataset&#39;s name&gt;/&lt;version&#39;s name&gt;, or /model/... for a model&#39;s. A read of it names the file it reads.
+   * The dataset or the model.
    **/
-  public VersionNode path(String path) {
-    this.path = path;
+  public VersionNode rid(Integer rid) {
+    this.rid = rid;
     return this;
   }
 
   
-  @JsonProperty(required = true, value = "path")
-  public String getPath() {
-    return path;
+  @JsonProperty(required = true, value = "rid")
+  public Integer getRid() {
+    return rid;
   }
 
-  @JsonProperty(required = true, value = "path")
-  public void setPath(String path) {
-    this.path = path;
+  @JsonProperty(required = true, value = "rid")
+  public void setRid(Integer rid) {
+    this.rid = rid;
+  }
+
+  /**
+   * The version&#39;s number among the resource&#39;s versions.
+   **/
+  public VersionNode vno(Integer vno) {
+    this.vno = vno;
+    return this;
+  }
+
+  
+  @JsonProperty(required = true, value = "vno")
+  public Integer getVno() {
+    return vno;
+  }
+
+  @JsonProperty(required = true, value = "vno")
+  public void setVno(Integer vno) {
+    this.vno = vno;
   }
 
   /**
@@ -101,13 +123,14 @@ public class VersionNode   {
     }
     VersionNode versionNode = (VersionNode) o;
     return Objects.equals(this.id, versionNode.id) &&
-        Objects.equals(this.path, versionNode.path) &&
+        Objects.equals(this.rid, versionNode.rid) &&
+        Objects.equals(this.vno, versionNode.vno) &&
         Objects.equals(this.position, versionNode.position);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(id, path, position);
+    return Objects.hash(id, rid, vno, position);
   }
 
   @Override
@@ -116,7 +139,8 @@ public class VersionNode   {
     sb.append("class VersionNode {\n");
     
     sb.append("    id: ").append(toIndentedString(id)).append("\n");
-    sb.append("    path: ").append(toIndentedString(path)).append("\n");
+    sb.append("    rid: ").append(toIndentedString(rid)).append("\n");
+    sb.append("    vno: ").append(toIndentedString(vno)).append("\n");
     sb.append("    position: ").append(toIndentedString(position)).append("\n");
     sb.append("}");
     return sb.toString();

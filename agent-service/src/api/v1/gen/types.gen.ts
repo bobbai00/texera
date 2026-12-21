@@ -1198,7 +1198,7 @@ export type Version = {
 };
 
 /**
- * A version of a dataset or of a model on a workflow.
+ * A version of a dataset or of a model on a workflow. It names the version by its ids, which a rename leaves as they are; the compiler finds the path its operators name it with. A read of it names the file it reads.
  */
 export type VersionNode = {
     /**
@@ -1206,9 +1206,13 @@ export type VersionNode = {
      */
     id: string;
     /**
-     * The version, by the path operators name it with: /dataset/<owner's email>/<dataset's name>/<version's name>, or /model/... for a model's. A read of it names the file it reads.
+     * The dataset or the model.
      */
-    path: string;
+    rid: Rid;
+    /**
+     * The version's number among the resource's versions.
+     */
+    vno: Vno;
     position: Point;
 };
 

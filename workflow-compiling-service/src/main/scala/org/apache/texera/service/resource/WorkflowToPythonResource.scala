@@ -84,7 +84,7 @@ class WorkflowToPythonResource extends LazyLogging {
       @Auth user: SessionUser
   ): WorkflowToPythonResponse = {
     try {
-      val logicalPlanPojo = WorkflowToPlan.make(workflow)
+      val logicalPlanPojo = WorkflowToPlan.make(workflow, FileResolver.versionPathsFor(user.getUid))
       val logicalPlan = LogicalPlan(logicalPlanPojo)
       // Two things come from compiling first. A scan source generates its reader from the
       // schema it reads off the file, and that schema can only be read from a resolved URI,

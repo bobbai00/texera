@@ -22,6 +22,7 @@ package org.apache.texera.common.compiler
 import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.databind.{DeserializationFeature, ObjectReader}
 import com.fasterxml.jackson.databind.node.{ArrayNode, ObjectNode}
+import org.apache.texera.amber.core.storage.VersionPathResolver
 import org.apache.texera.amber.core.workflow.{ExecutionMode, PortIdentity, WorkflowSettings}
 import org.apache.texera.amber.operator.LogicalOp
 import org.apache.texera.amber.util.JSONUtils.objectMapper
@@ -44,8 +45,9 @@ import scala.jdk.CollectionConverters.IteratorHasAsScala
   * place that knows both. Each operation that is not disabled becomes the logical operator of the
   * same id, with its settings and those its setting ports read filled in; each result that such
   * an operation reads through a data port becomes a link from the output port that makes it; and
-  * an operation whose result is kept has its output viewed. A read of an external resource says
-  * where code came from, and puts nothing in the plan.
+  * an operation whose result is kept has its output viewed. A version is named by its ids, and
+  * its path, which the operators take, is found for whoever the workflow is compiled for. A read
+  * of an external resource says where code came from, and puts nothing in the plan.
   *
   * A workflow that breaks the rules of its shape is refused ([[WorkflowGraph.of]]); an operator's
   * own errors are the compiler's to find.
@@ -68,17 +70,23 @@ object WorkflowToPlan {
     * every operation upstream of it, which views the target's result and those kept upstream of
     * it ([[LogicalPlanPojo.upstreamOf]]).
     *
+    * @param paths  finds the path of each version the workflow reads, for whoever it is compiled for
     * @param target the id of the result to execute up to; None for the whole workflow
-    * @throws WorkflowRefused if the workflow breaks a rule of its shape, if an operation's
-    *                         settings are not those of an operator, or if the target is no result
-    *                         of an operation that is executed
+    * @throws WorkflowRefused if the workflow breaks a rule of its shape, if it reads a version
+    *                         `paths` finds no path of, if an operation's settings are not those
+    *                         of an operator, or if the target is no result of an operation that
+    *                         is executed
     */
-  def make(workflow: WorkflowContent, target: Option[String] = None): LogicalPlanPojo = {
+  def make(
+      workflow: WorkflowContent,
+      paths: VersionPathResolver,
+      target: Option[String] = None
+  ): LogicalPlanPojo = {
     val graph = WorkflowGraph.of(workflow)
     val executed = graph.operations.filterNot(isDisabled)
     val ids = executed.map(_.getId).toSet
     val whole = LogicalPlanPojo(
-      operators = executed.map(operatorOf(_, graph)).toList,
+      operators = executed.map(operatorOf(_, graph, paths)).toList,
       links = graph.reads
         .flatMap(linkOf(_, graph))
         .filter(link => ids(link.fromOpId.id) && ids(link.toOpId.id))
@@ -151,9 +159,13 @@ object WorkflowToPlan {
     * The logical operator of `node`: its settings, with what its setting ports read in their
     * places, its id, type and ports, as the editor sent an operator in a plan.
     */
-  private def operatorOf(node: OperationNode, graph: WorkflowGraph): LogicalOp = {
+  private def operatorOf(
+      node: OperationNode,
+      graph: WorkflowGraph,
+      paths: VersionPathResolver
+  ): LogicalOp = {
     val operator = objectMapper.valueToTree[ObjectNode](node.getSettings)
-    graph.readsInto.getOrElse(node.getId, Nil).foreach(fill(operator, node, _, graph))
+    graph.readsInto.getOrElse(node.getId, Nil).foreach(fill(operator, node, _, graph, paths))
     operator.put("operatorID", node.getId)
     operator.put("operatorType", node.getOperatorType)
     operator.set[ObjectNode]("inputPorts", objectMapper.valueToTree(node.getInputPorts))
@@ -173,11 +185,12 @@ object WorkflowToPlan {
       operator: ObjectNode,
       node: OperationNode,
       read: Read,
-      graph: WorkflowGraph
+      graph: WorkflowGraph,
+      paths: VersionPathResolver
   ): Unit =
     kindOfPort(node, read.getPort) match {
       case Some(SettingPort) =>
-        val path = graph.version(read.getResource).getPath
+        val path = pathOf(read, graph, paths)
         operator.put(
           read.getPort.stripPrefix(SettingPrefix),
           Option(read.getFile).fold(path)(file => s"$path/$file")
@@ -197,7 +210,20 @@ object WorkflowToPlan {
           .getOrElse(
             refuse(s"Operation ${node.getId} has no parameter $name to read a version into.")
           )
-        parameter.put("value", graph.version(read.getResource).getPath)
+        parameter.put("value", pathOf(read, graph, paths))
       case _ => // a data port, or the code's: nothing of the operator's settings
     }
+
+  // The path of the version a read into a setting port reads.
+  private def pathOf(read: Read, graph: WorkflowGraph, paths: VersionPathResolver): String = {
+    val version = graph.version(read.getResource)
+    paths
+      .resolve(version.getRid, version.getVno)
+      .getOrElse(
+        refuse(
+          s"Read ${read.getId} is of version ${version.getVno} of resource ${version.getRid}, " +
+            "which does not exist or which you may not read."
+        )
+      )
+  }
 }

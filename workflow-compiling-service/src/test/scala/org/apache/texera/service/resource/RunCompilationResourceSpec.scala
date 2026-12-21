@@ -31,7 +31,7 @@ import org.apache.texera.amber.core.executor.{
   OpExecWithCode,
   OperatorInputs
 }
-import org.apache.texera.amber.core.storage.InputFileLocator
+import org.apache.texera.amber.core.storage.{FileResolver, InputFileLocator}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
@@ -127,6 +127,7 @@ class RunCompilationResourceSpec
         bindings(uid)
       },
       PlanToRun.repositoriesFor,
+      FileResolver.versionPathsFor,
       compiles,
       deadline
     )

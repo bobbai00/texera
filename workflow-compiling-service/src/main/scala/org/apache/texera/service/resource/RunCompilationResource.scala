@@ -32,7 +32,11 @@ import jakarta.ws.rs.{
   Produces,
   WebApplicationException
 }
-import org.apache.texera.amber.core.storage.RepositoryVersionResolver
+import org.apache.texera.amber.core.storage.{
+  FileResolver,
+  RepositoryVersionResolver,
+  VersionPathResolver
+}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.WorkflowContext
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
@@ -175,6 +179,7 @@ object RunCompilationResource {
   *
   * @param bindingsFor     what a run's plan is bound to, for a user, on a unit with a GPU or not
   * @param repositoriesFor what pins the dataset and model versions a change names, for a user
+  * @param versionPathsFor what finds the paths of the versions a workflow names, for a user
   */
 @Consumes(Array(MediaType.APPLICATION_JSON))
 @Produces(Array(MediaType.APPLICATION_JSON))
@@ -183,6 +188,7 @@ object RunCompilationResource {
 class RunCompilationResource(
     bindingsFor: (Integer, Boolean) => CompileFor.Run,
     repositoriesFor: Integer => RepositoryVersionResolver,
+    versionPathsFor: Integer => VersionPathResolver,
     compiles: ExecutorService,
     compileDeadline: FiniteDuration
 ) extends LazyLogging {
@@ -192,6 +198,7 @@ class RunCompilationResource(
     this(
       PlanToRun.bindingsFor,
       PlanToRun.repositoriesFor,
+      FileResolver.versionPathsFor,
       RunCompilationResource.compiles,
       RunCompilationResource.CompileDeadline
     )
@@ -209,7 +216,11 @@ class RunCompilationResource(
     val uid = user.getUid
     try {
       val plan = withinDeadline {
-        val logicalPlan = WorkflowToPlan.make(request.workflow, Option(request.target).flatten)
+        val logicalPlan = WorkflowToPlan.make(
+          request.workflow,
+          versionPathsFor(uid),
+          Option(request.target).flatten
+        )
         val run = new WorkflowContext(
           WorkflowIdentity(request.workflowId),
           ExecutionIdentity(request.executionId),

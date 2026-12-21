@@ -31,7 +31,6 @@ import org.apache.texera.common.compiler.workflow.{
   OperationNode,
   Port,
   Read,
-  VersionNode,
   WorkflowContent,
   ExecutionMode => SettingsMode
 }
@@ -42,7 +41,7 @@ import scala.jdk.CollectionConverters.{ListHasAsScala, MapHasAsJava, SeqHasAsJav
 
 class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
 
-  import WorkflowOf.{made, operation, origin, read}
+  import WorkflowOf.{egfr, made, nhanes, operation, origin, paths, read, version}
 
   private def scan(id: String = "scan"): OperationNode =
     operation(TestOperators.smallCsvScanOpDesc(), id)
@@ -58,10 +57,10 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     )
 
   private def refused(sent: WorkflowContent, target: Option[String] = None): String =
-    intercept[WorkflowRefused](WorkflowToPlan.make(sent, target)).getMessage
+    intercept[WorkflowRefused](WorkflowToPlan.make(sent, paths, target)).getMessage
 
   "WorkflowToPlan.make" should "make one operator of each operation, with its id, settings and ports" in {
-    val plan = WorkflowToPlan.make(chain())
+    val plan = WorkflowToPlan.make(chain(), paths)
 
     plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search", "search-2")
     plan.operators.head shouldBe a[CSVScanSourceOpDesc]
@@ -75,12 +74,12 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     val extra = chain()
     extra.getOperations.get(1).getSettings.put("noSuchSetting", "kept nowhere")
 
-    WorkflowToPlan.make(extra).operators.map(_.operatorIdentifier.id) shouldBe
+    WorkflowToPlan.make(extra, paths).operators.map(_.operatorIdentifier.id) shouldBe
       List("scan", "search", "search-2")
   }
 
   it should "link the port that makes a result to each data port that reads it" in {
-    WorkflowToPlan.make(chain()).links shouldBe List(
+    WorkflowToPlan.make(chain(), paths).links shouldBe List(
       new LogicalLink("scan", PortIdentity(), "search", PortIdentity()),
       new LogicalLink("search", PortIdentity(), "search-2", PortIdentity())
     )
@@ -92,7 +91,8 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       WorkflowOf(
         Seq(scan(), join),
         Seq(read("scan:output-0", "join", "input-0"), read("scan:output-0", "join", "input-1"))
-      )
+      ),
+      paths
     )
 
     plan.links shouldBe List(
@@ -105,23 +105,38 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     val kept = chain()
     kept.setResults(List(made("scan"), made("search", kept = true), made("search-2")).asJava)
 
-    WorkflowToPlan.make(kept).opsToViewResult shouldBe List("search")
+    WorkflowToPlan.make(kept, paths).opsToViewResult shouldBe List("search")
   }
 
   it should "fill a setting from the version it reads, with the file the read names" in {
-    val version = new VersionNode("nhanes", "/dataset/alice@example.org/NHANES/v1", origin)
+    val nhanesV1 = version("nhanes", nhanes)
     val reader = scan()
     reader.getSettings.remove("fileName")
     val plan = WorkflowToPlan.make(
       WorkflowOf(
         Seq(reader),
         Seq(read("nhanes", "scan", "setting:fileName")._file("exam/2017.csv")),
-        Seq(version)
-      )
+        Seq(nhanesV1)
+      ),
+      paths
     )
 
     plan.operators.head.asInstanceOf[CSVScanSourceOpDesc].fileName shouldBe
       Some("/dataset/alice@example.org/NHANES/v1/exam/2017.csv")
+  }
+
+  it should "refuse a read of a version that it finds no path of, for whoever it compiles for" in {
+    val reader = scan()
+    reader.getSettings.remove("fileName")
+
+    refused(
+      WorkflowOf(
+        Seq(reader),
+        Seq(read("hidden", "scan", "setting:fileName")._file("exam/2017.csv")),
+        Seq(version("hidden", (99, 2)))
+      )
+    ) shouldBe "Read hidden->scan:setting:fileName is of version 2 of resource 99, which does " +
+      "not exist or which you may not read."
   }
 
   it should "give a UDF's parameter the version it reads" in {
@@ -137,13 +152,14 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
         ).asJava
       )
     )
-    val version = new VersionNode("egfr", "/model/alice@example.org/CKD-EPI eGFR/v1", origin)
+    val egfrV1 = version("egfr", egfr)
     val plan = WorkflowToPlan.make(
       WorkflowOf(
         Seq(scan(), python),
         Seq(read("scan:output-0", "udf"), read("egfr", "udf", "parameter:model")),
-        Seq(version)
-      )
+        Seq(egfrV1)
+      ),
+      paths
     )
 
     val parameters = plan.operators(1).asInstanceOf[PythonUDFOpDescV2].uiParameters
@@ -160,18 +176,19 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
         chain().getOperations.asScala.toSeq,
         chain().getReads.asScala.toSeq :+ code,
         external = Seq(repository)
-      )
+      ),
+      paths
     )
 
     objectMapper.writeValueAsString(withCode) shouldBe objectMapper.writeValueAsString(
-      WorkflowToPlan.make(chain())
+      WorkflowToPlan.make(chain(), paths)
     )
   }
 
   it should "leave out a disabled operation and the links to and from it" in {
     val off = chain()
     off.getOperations.get(1).setDisabled(true)
-    val plan = WorkflowToPlan.make(off)
+    val plan = WorkflowToPlan.make(off, paths)
 
     plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search-2")
     plan.links shouldBe Nil
@@ -182,7 +199,7 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     kept.setResults(
       List(made("scan", kept = true), made("search"), made("search-2", kept = true)).asJava
     )
-    val plan = WorkflowToPlan.make(kept, Some("search:output-0"))
+    val plan = WorkflowToPlan.make(kept, paths, Some("search:output-0"))
 
     plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search")
     plan.opsToViewResult shouldBe List("scan", "search")
@@ -206,20 +223,20 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
   }
 
   it should "refuse a read into a parameter the UDF does not have" in {
-    val version = new VersionNode("egfr", "/model/alice@example.org/eGFR/v1", origin)
+    val egfrV1 = version("egfr", egfr)
     val python = operation(TestOperators.pythonOpDesc(), "udf")
 
     refused(
-      WorkflowOf(Seq(python), Seq(read("egfr", "udf", "parameter:model")), Seq(version))
+      WorkflowOf(Seq(python), Seq(read("egfr", "udf", "parameter:model")), Seq(egfrV1))
     ) shouldBe
       "Operation udf has no parameter model to read a version into."
   }
 
   it should "refuse a workflow that breaks a rule of its shape, naming the node or the edge" in {
-    val version = new VersionNode("v", "/dataset/alice@example.org/NHANES/v1", origin)
+    val nhanesV1 = version("v", nhanes)
     val repository = new ExternalResourceNode("repo", 7, "repo", "4f2a9c1", origin)
     def withReads(reads: Read*): WorkflowContent =
-      WorkflowOf(chain().getOperations.asScala.toSeq, reads, Seq(version), Seq(repository))
+      WorkflowOf(chain().getOperations.asScala.toSeq, reads, Seq(nhanesV1), Seq(repository))
     val looped = chain()
     looped.setReads(
       (looped.getReads.asScala :+ read("search-2:output-0", "search", "input-0")).asJava
@@ -293,7 +310,8 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       environments = TestOperators.fixtureEnvironment(_)
     )
 
-    val compiled = new WorkflowCompiler(context, bindings).compile(WorkflowToPlan.make(chain()))
+    val compiled =
+      new WorkflowCompiler(context, bindings).compile(WorkflowToPlan.make(chain(), paths))
 
     compiled.operatorIdToError shouldBe empty
     compiled.operatorIdToOutputSchemas(OperatorIdentity("search-2"))(

@@ -20,6 +20,7 @@
 package org.apache.texera.common.compiler
 
 import com.fasterxml.jackson.databind.node.ObjectNode
+import org.apache.texera.amber.core.storage.VersionPathResolver
 import org.apache.texera.amber.operator.LogicalOp
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.model.LogicalPlanPojo
@@ -72,6 +73,19 @@ object WorkflowOf {
   /** What output port `port` of operation `maker` makes. */
   def made(maker: String, kept: Boolean = false, port: String = "output-0"): ResultNode =
     new ResultNode(resultOf(maker, port), maker, port, kept, origin)
+
+  /** The NHANES dataset's first version, and the paths of the versions the specs' workflows read. */
+  val nhanes: (Int, Int) = (12, 1)
+  val egfr: (Int, Int) = (13, 1)
+  val paths: VersionPathResolver = (rid, vno) =>
+    Map(
+      nhanes -> "/dataset/alice@example.org/NHANES/v1",
+      egfr -> "/model/alice@example.org/CKD-EPI eGFR/v1"
+    ).get((rid, vno))
+
+  /** A version node `id` of version `vno` of resource `rid`. */
+  def version(id: String, ids: (Int, Int)): VersionNode =
+    new VersionNode(id, ids._1, ids._2, origin)
 
   /** A read of `resource` into port `port` of operation `reader`. */
   def read(resource: String, reader: String, port: String = "input-0"): Read =

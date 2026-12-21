@@ -24,6 +24,7 @@ import org.apache.texera.amber.core.storage.{
   Datasets,
   FileResolver,
   Models,
+  RepositoryKind,
   RepositoryVersionResolver,
   ResourceType,
   VersionedFile
@@ -160,6 +161,40 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
 
     ResourceFixtures.share(getDSLContext, privateDatasetDid, grantedUser.getUid, PrivilegeEnum.READ)
     ResourceFixtures.share(getDSLContext, privateModelMid, grantedUser.getUid, PrivilegeEnum.READ)
+  }
+
+  // ---------------------------------------------------------------------------
+  // versionPathOf
+  // ---------------------------------------------------------------------------
+
+  private def ridOf(kind: RepositoryKind[_], name: String): Int =
+    kind.idOf(getDSLContext, testUser.getEmail, name).get.intValue
+
+  "versionPathOf" should "write the path operators name a version by, from its ids" in {
+    assert(
+      FileResolver
+        .versionPathOf(ridOf(Datasets, "test_dataset"), 2, otherUser.getUid)
+        .contains("/dataset/test_user@test.com/test_dataset/v2")
+    )
+    assert(
+      FileResolver
+        .versionPathOf(ridOf(Models, "test_model"), 1, otherUser.getUid)
+        .contains("/model/test_user@test.com/test_model/v1")
+    )
+  }
+
+  it should "find a private version for those who may read it, and for no one else" in {
+    val did = ridOf(Datasets, "private_dataset")
+    val path = Some("/dataset/test_user@test.com/private_dataset/v1")
+    assert(FileResolver.versionPathOf(did, 1, testUser.getUid) == path)
+    assert(FileResolver.versionPathOf(did, 1, grantedUser.getUid) == path)
+    assert(FileResolver.versionPathOf(did, 1, otherUser.getUid).isEmpty)
+    assert(FileResolver.versionPathOf(ridOf(Models, "private_model"), 1, otherUser.getUid).isEmpty)
+  }
+
+  it should "find nothing of a version or a resource that does not exist" in {
+    assert(FileResolver.versionPathOf(ridOf(Datasets, "test_dataset"), 9, testUser.getUid).isEmpty)
+    assert(FileResolver.versionPathOf(Int.MaxValue, 1, testUser.getUid).isEmpty)
   }
 
   // ---------------------------------------------------------------------------

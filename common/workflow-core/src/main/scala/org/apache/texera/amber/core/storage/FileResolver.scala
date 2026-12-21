@@ -23,8 +23,11 @@ import org.apache.commons.vfs2.FileNotFoundException
 import org.apache.texera.amber.core.executor.InputVersion
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
+import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
 import org.apache.texera.dao.jooq.generated.tables.DatasetVersion.DATASET_VERSION
 import org.apache.texera.dao.jooq.generated.tables.ModelVersion.MODEL_VERSION
+import org.apache.texera.dao.jooq.generated.tables.Resource.RESOURCE
+import org.apache.texera.dao.jooq.generated.tables.User.USER
 import org.apache.texera.filespace.{FileSpace, VersionPlace}
 import org.apache.texera.resource.AccessLevel
 
@@ -127,6 +130,54 @@ object FileResolver {
     * Builds a [[ScanFileResolver]] scoped to `uid`.
     */
   def forUser(uid: Integer): ScanFileResolver = fileName => resolveForUser(fileName, uid)
+
+  /** Builds a [[VersionPathResolver]] scoped to `uid`: it finds the versions `uid` may read. */
+  def versionPathsFor(uid: Integer): VersionPathResolver =
+    (rid, vno) => versionPathOf(rid, vno, uid)
+
+  /**
+    * The path operators name version `vno` of the dataset or model `rid` by, for `reader`: the
+    * inverse of what [[resolveVersion]] reads. None where `rid` is no dataset or model, where it
+    * has no version `vno`, or where `reader` may not read it.
+    */
+  def versionPathOf(rid: Int, vno: Int, reader: Integer): Option[String] =
+    withTransaction(SqlServer.getInstance().createDSLContext()) { ctx =>
+      Option(
+        ctx
+          .select(RESOURCE.KIND, RESOURCE.NAME, USER.EMAIL)
+          .from(RESOURCE)
+          .join(USER)
+          .on(USER.UID.eq(RESOURCE.OWNER_UID))
+          .where(RESOURCE.RID.eq(rid))
+          .fetchOne()
+      ).flatMap { resource =>
+        val versionName = resource.get(RESOURCE.KIND) match {
+          case ResourceKindEnum.DATASET if Datasets.levelOf(ctx, rid, reader) >= AccessLevel.Read =>
+            Option(
+              ctx
+                .select(DATASET_VERSION.NAME)
+                .from(DATASET_VERSION)
+                .where(DATASET_VERSION.DID.eq(rid))
+                .and(DATASET_VERSION.VNO.eq(vno))
+                .fetchOne(DATASET_VERSION.NAME)
+            ).map(ResourceType.Dataset -> _)
+          case ResourceKindEnum.MODEL if Models.levelOf(ctx, rid, reader) >= AccessLevel.Read =>
+            Option(
+              ctx
+                .select(MODEL_VERSION.NAME)
+                .from(MODEL_VERSION)
+                .where(MODEL_VERSION.MID.eq(rid))
+                .and(MODEL_VERSION.VNO.eq(vno))
+                .fetchOne(MODEL_VERSION.NAME)
+            ).map(ResourceType.Model -> _)
+          case _ => None
+        }
+        versionName.map {
+          case (resourceType, name) =>
+            s"/$resourceType/${resource.get(USER.EMAIL)}/${resource.get(RESOURCE.NAME)}/$name"
+        }
+      }
+    }
 
   /**
     * Resolves a versioned-resource logical path on behalf of `uid`.
