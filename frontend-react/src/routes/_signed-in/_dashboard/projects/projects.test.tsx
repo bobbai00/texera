@@ -109,6 +109,10 @@ describe("projects", () => {
     await waitFor(() => expect(db.workflows).toHaveLength(1));
     const made = db.resources.find(each => each.type === "workflow");
     expect(made?.project).toBe(lab.rid);
+    // The new workflow opens in the editor: the test ends once it is open, not while the page is still changing.
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Untitled workflow" }, { timeout: 5000 })
+    ).toBeVisible();
   });
 
   it("hold the chats the user starts while working in one, and what those chats make", async () => {
@@ -125,6 +129,10 @@ describe("projects", () => {
     expect(db.resources.find(each => each.id === chat.cid)?.project).toBe(lab.rid);
     // What the chat made goes into the chat's project, as the catalog puts it there.
     expect(db.resources.find(each => each.id === chat.wid)?.project).toBe(lab.rid);
+    // The page moves on to the workflow the chat made: the test ends once it is there, not while it is moving.
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "High-risk new patients" }, { timeout: 5000 })
+    ).toBeVisible();
   });
 
   it("refuse what the user makes in a project they may only view, and make nothing", async () => {
