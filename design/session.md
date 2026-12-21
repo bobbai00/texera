@@ -142,7 +142,9 @@ implementation".
 | 5. Agents use session tools | The four tools in the room service and the contract, handed over by the catalog as the execution tools are today; the app's agent on them; approval moves from edits to `execute`; an outside agent joins a session over MCP; the diabetes demo told in a session | about 5,000 |
 
 The sizes are rough yardsticks from earlier commits. Later, not now: four views of the graph (access, storage,
-compute, freshness), offering someone else's result for reuse, saving a path as a workflow.
+compute, freshness), offering someone else's result for reuse, saving a path as a workflow, and what a public
+session would be (who could see it, and what of it: its graph, its chat, its results). Until that is decided a
+session is never public, as a project is never public.
 
 ### What Today's Code Does That The Plan Changes
 
@@ -183,7 +185,7 @@ Decided on December 20, 2026, before stage 2's code, within the one shortcut.
 
 | | Decision |
 |---|---|
-| The session | One row of `resource`, of the new kind SESSION: an owner, an access list, a name, a description and a project, as every resource has. No table of its own. |
+| The session | One row of `resource`, of the new kind SESSION: an owner, an access list, a name, a description and a project, as every resource has. No table of its own. It is shared with named people only and never made public, as a project is: the catalog refuses to make one public (`Resources`), so the hub, which lists what is public, never lists one. |
 | Its draft | The row of `workflow` with the session's own id: the workflow document that the room fills and saves. The catalog makes both rows at once. The Dashboard Service's workflow endpoints take a session's id as they take a workflow's (`Workflows.levelOf` gives a level on either), and its lists of workflows leave sessions out, as the catalog's lists do by kind. So the room, undo, presence, saving, versions and the engine work on a session unchanged. |
 | A resource put on it that no operation reads yet | A part of the draft of its own, `resources`, each by the address an operator names it with: a version's path for a dataset or a model, an external resource by its rid at a commit. The room keeps it one by one, as it keeps operators: everyone in the room sees it at once, and undo takes it back. The graph draws it once, with what operations read. |
 | What it points at | Resources, by those addresses; it owns none of them. Deleting a session deletes its draft (the document, its versions, its executions and what they keep in the lake) and nothing it points at. It is deleted as a workflow is, through the Dashboard Service, which drops what its executions keep; the catalog's generic delete refuses a session as it refuses a workflow. |

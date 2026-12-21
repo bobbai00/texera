@@ -552,4 +552,14 @@ class CatalogApiSpec
     // Service, as a workflow.
     as(bob, s"/v1/sessions/$sid").delete().getStatus shouldBe 405
   }
+
+  it should "never be made public, as a project is never public" in {
+    val sid =
+      ok(as(bob, "/v1/sessions").post(json("""{"name":"Who is at risk"}"""))).get("rid").asInt()
+
+    val refused = as(bob, s"/v1/sessions/$sid").method("PATCH", json("""{"isPublic":true}"""))
+    refused.getStatus shouldBe 400
+    refused.readEntity(classOf[String]) should include("A session is shared with named people only")
+    ok(as(bob, s"/v1/sessions/$sid/access").get()).get("isPublic").asBoolean() shouldBe false
+  }
 }

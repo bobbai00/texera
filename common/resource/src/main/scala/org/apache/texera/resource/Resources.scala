@@ -90,11 +90,7 @@ object Resources {
         creator,
         project.orElse(conversation.flatMap(c => Option(c.getProject)))
       )
-      _ <- Either.cond(
-        !(kind == ResourceKindEnum.PROJECT && isPublic),
-        (),
-        Refusal.BadRequest(ProjectNotPublic)
-      )
+      _ <- notPublic(kind, isPublic).toLeft(())
       trimmed <- named(name)
     } yield ctx
       .insertInto(RESOURCE)
@@ -162,8 +158,18 @@ object Resources {
         }
     }
 
-  private final val ProjectNotPublic =
-    "A project is shared with named people only, never made public."
+  /**
+    * The kinds that are never public, each with why: they are shared with named people only. What a
+    * public session would be is not decided (design/session.md).
+    */
+  private final val NeverPublic: Map[ResourceKindEnum, String] = Map(
+    ResourceKindEnum.PROJECT -> "A project is shared with named people only, never made public.",
+    ResourceKindEnum.SESSION -> "A session is shared with named people only, never made public."
+  )
+
+  /** The refusal of making a resource of `kind` public, when it would be made so. */
+  private def notPublic(kind: ResourceKindEnum, isPublic: Boolean): Option[Refusal] =
+    if (isPublic) NeverPublic.get(kind).map(Refusal.BadRequest(_)) else None
 
   /**
     * Puts `resource` into the project `project`, out of the one it was in, or, with None, takes
@@ -232,18 +238,22 @@ object Resources {
   ): Option[Refusal] =
     name.map(named) match {
       case Some(Left(refusal)) => Some(refusal)
-      case _
-          if isPublic
-            .contains(true) && find(ctx, rid).exists(_.getKind == ResourceKindEnum.PROJECT) =>
-        Some(Refusal.BadRequest(ProjectNotPublic))
       case valid =>
-        val changes = new java.util.HashMap[org.jooq.Field[_], Any]()
-        valid.foreach(_.foreach(value => changes.put(RESOURCE.NAME, value)))
-        description.foreach(value => changes.put(RESOURCE.DESCRIPTION, value.orNull))
-        isPublic.foreach(value => changes.put(RESOURCE.IS_PUBLIC, java.lang.Boolean.valueOf(value)))
-        if (!changes.isEmpty)
-          ctx.update(RESOURCE).set(changes).where(RESOURCE.RID.eq(rid)).execute()
-        None
+        val refused =
+          if (isPublic.contains(true))
+            find(ctx, rid).flatMap(found => notPublic(found.getKind, true))
+          else None
+        if (refused.isEmpty) {
+          val changes = new java.util.HashMap[org.jooq.Field[_], Any]()
+          valid.foreach(_.foreach(value => changes.put(RESOURCE.NAME, value)))
+          description.foreach(value => changes.put(RESOURCE.DESCRIPTION, value.orNull))
+          isPublic.foreach(value =>
+            changes.put(RESOURCE.IS_PUBLIC, java.lang.Boolean.valueOf(value))
+          )
+          if (!changes.isEmpty)
+            ctx.update(RESOURCE).set(changes).where(RESOURCE.RID.eq(rid)).execute()
+        }
+        refused
     }
 
   /** Deletes the shared row, and with it the kind's row and whatever references either. */

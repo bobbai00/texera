@@ -306,6 +306,21 @@ class ResourceAccessSpec
       make(ResourceKindEnum.PROJECT, "from a chat", bob, createdIn = Some(chat))
   }
 
+  "A session" should "never be public: it is shared with named people only, as a project is" in {
+    a[BadRequestException] should be thrownBy make(
+      ResourceKindEnum.SESSION,
+      "s",
+      bob,
+      isPublic = true
+    )
+    val session = make(ResourceKindEnum.SESSION, "who is at risk", bob)
+    a[BadRequestException] should be thrownBy
+      Resources.update(ctx, session, isPublic = Some(true))
+    Resources.find(ctx, session).map(_.getIsPublic) shouldBe Some(java.lang.Boolean.FALSE)
+    // Saying it stays private changes nothing, and is no refusal.
+    Resources.update(ctx, session, isPublic = Some(false))
+  }
+
   "Making something in a project" should "need write access to the project" in {
     val lab = make(ResourceKindEnum.PROJECT, "lab", bob)
     a[NotFoundException] should be thrownBy
