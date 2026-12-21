@@ -42,7 +42,7 @@ import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables._
-import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum}
+import org.apache.texera.dao.jooq.generated.enums.PrivilegeEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions, WorkflowVersion}
 import org.apache.texera.web.service.execution.{
@@ -211,26 +211,6 @@ class UserQuotaResourceSpec extends DatabaseFlatSpec(cleanupBeforeEach = false) 
       .where(RESOURCE.RID.eq(testWid))
       .fetchOne(RESOURCE.CREATION_TIME)
     assert(w.creationTime == storedCreationTime.getTime)
-  }
-
-  it should "leave out the drafts of the user's sessions, which are rows of the workflow table too" in {
-    resetFixtures()
-    insertOwnership()
-    // As the catalog makes a session: its resource row, and its draft with the same id.
-    val session =
-      ResourceFixtures.resource(
-        getDSLContext,
-        ResourceKindEnum.SESSION,
-        Integer.valueOf(testUid),
-        "a session"
-      )
-    getDSLContext
-      .insertInto(WORKFLOW)
-      .set(WORKFLOW.WID, session)
-      .set(WORKFLOW.CONTENT, "{}")
-      .execute()
-
-    assert(UserQuotaResource.getUserCreatedWorkflow(testUid).map(_.workflowId) == List(testWid))
   }
 
   // ─── getUserAccessedWorkflow ───────────────────────────────────────────────

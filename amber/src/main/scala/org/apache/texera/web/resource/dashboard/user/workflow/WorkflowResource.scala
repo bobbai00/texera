@@ -333,12 +333,12 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       @PathParam("wid") wid: Integer,
       @Auth user: SessionUser
   ): WorkflowWithPrivilege = {
-    val level = Workflows.documentLevelOf(wid, user.getUid)
+    val level = Workflows.levelOf(wid, user.getUid)
     if (level < AccessLevel.Read) {
       throw new ForbiddenException("No sufficient access privilege.")
     }
     val workflow = Workflows
-      .findDocument(wid)
+      .find(wid)
       .getOrElse(throw new ForbiddenException("No sufficient access privilege."))
     // A user who only reaches this workflow because it is public is served the pinned copy, not
     // the author's in-progress edits -- all of it, so the graph cannot arrive under a title the
@@ -379,7 +379,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       @HeaderParam(Resources.ProjectHeader) project: Integer = null
   ): WorkflowEntry = {
     val user = sessionUser.getUser
-    val level = Workflows.documentLevelOf(workflow.wid, user.getUid)
+    val level = Workflows.levelOf(workflow.wid, user.getUid)
 
     val wid =
       if (level >= AccessLevel.Write) {
@@ -392,7 +392,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
         // This is a new workflow being created (wid is null or doesn't exist in DB)
         insertWorkflow(workflow, user, conversation, project)
       }
-    Workflows.findDocument(wid).get
+    Workflows.find(wid).get
   }
 
   /**
@@ -607,10 +607,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
     try {
       // Check every workflow first, so a selection with one the user does not own deletes
       // nothing and drops no table
-      if (
-        !workflowIDs.wids
-          .forall(wid => Workflows.documentLevelOf(wid, user.getUid) == AccessLevel.Own)
-      ) {
+      if (!workflowIDs.wids.forall(wid => Workflows.levelOf(wid, user.getUid) == AccessLevel.Own)) {
         throw new ForbiddenException("Only the owner can delete a workflow.")
       }
 

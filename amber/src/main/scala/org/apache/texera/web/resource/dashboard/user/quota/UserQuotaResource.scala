@@ -74,7 +74,7 @@ object UserQuotaResource {
       storedBytes: Long
   )
 
-  /** The workflows `uid` owns: not the drafts of their sessions, which are rows of the workflow table too. */
+  /** The workflows `uid` owns. */
   def getUserCreatedWorkflow(uid: Integer): List[Workflow] =
     context
       .select(
@@ -84,7 +84,7 @@ object UserQuotaResource {
         WORKFLOW.LAST_MODIFIED_TIME
       )
       .from(Workflows.joined)
-      .where(RESOURCE.OWNER_UID.eq(uid).and(RESOURCE.KIND.eq(ResourceKindEnum.WORKFLOW)))
+      .where(RESOURCE.OWNER_UID.eq(uid))
       .fetch()
       .asScala
       .map(workflowRecord =>

@@ -51,52 +51,17 @@ case class WorkflowEntry(
 /**
   * The workflows: resources of the kind WORKFLOW. A workflow is a row of the workflow table
   * and the row of the resource table with the same id, made and deleted together.
-  *
-  * A session's draft is a row of the workflow table too, with the session's own id, until
-  * sessions keep their drafts themselves (design/session.md). Together they are the workflow
-  * documents. The endpoints a session uses (open, save, delete, execute, and read its executions
-  * and versions) ask [[documentLevelOf]] and [[findDocument]]; every other one asks [[levelOf]]
-  * and [[find]], or reads [[joined]], which know workflows only, and so refuses a session's id
-  * as it refuses any id that is not a workflow's.
   */
 object Workflows {
   private def context: DSLContext = SqlServer.getInstance().createDSLContext()
 
-  /** The kinds whose document is a row of the workflow table. */
-  private val Documents = Set(ResourceKindEnum.WORKFLOW, ResourceKindEnum.SESSION)
-
-  /** Each workflow's own row beside its resource row: workflows only, no session's draft. */
-  val joined: Table[Record] = WORKFLOW
-    .join(RESOURCE)
-    .on(RESOURCE.RID.eq(WORKFLOW.WID).and(RESOURCE.KIND.eq(ResourceKindEnum.WORKFLOW)))
-
-  /** As [[joined]], with each session's draft too. */
-  private val documents: Table[Record] = WORKFLOW
-    .join(RESOURCE)
-    .on(
-      RESOURCE.RID
-        .eq(WORKFLOW.WID)
-        .and(RESOURCE.KIND.in(ResourceKindEnum.WORKFLOW, ResourceKindEnum.SESSION))
-    )
+  /** Each workflow's own row beside its resource row. */
+  val joined: Table[Record] = WORKFLOW.join(RESOURCE).on(RESOURCE.RID.eq(WORKFLOW.WID))
 
   /** What `uid` may do with the workflow `wid`: NONE when `wid` is not a workflow's id. */
   def levelOf(wid: Integer, uid: Integer): AccessLevel =
     if (wid == null) AccessLevel.None
     else ResourceAccess.levelOf(context, wid, uid, ResourceKindEnum.WORKFLOW)
-
-  /**
-    * What `uid` may do with the workflow document `wid`: the workflow, or the session whose draft
-    * it is. NONE when `wid` is the id of neither.
-    */
-  def documentLevelOf(wid: Integer, uid: Integer): AccessLevel =
-    if (wid == null) AccessLevel.None
-    else
-      ResourceAccess
-        .find(context, wid, uid)
-        .collect {
-          case (resource, standing) if Documents.contains(resource.getKind) => standing.level
-        }
-        .getOrElse(AccessLevel.None)
 
   /**
     * Whether the workflow `wid` is the user's or shared with them. They see the author's
@@ -135,13 +100,6 @@ object Workflows {
 
   def find(wid: Integer): Option[WorkflowEntry] = find(context, wid)
 
-  /** The workflow document `wid`: a workflow, or a session's draft under the session's name. */
-  def findDocument(wid: Integer): Option[WorkflowEntry] =
-    if (wid == null) None
-    else
-      Option(context.select().from(documents).where(WORKFLOW.WID.eq(wid)).fetchOne()).map(entryIn)
-
-  /** Whether `wid` is the id of a workflow document, whoever's and whatever its kind. */
   def exists(wid: Integer): Boolean =
     wid != null && context.fetchExists(WORKFLOW, WORKFLOW.WID.eq(wid))
 

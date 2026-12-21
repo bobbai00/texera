@@ -938,7 +938,7 @@ class ExecutionCreator(
 
   private def requireAllowed(request: CheckedRequest, uid: Integer): Unit = {
     val (wid, cuid) = (request.wid, request.computingUnitId)
-    if (Workflows.documentLevelOf(Integer.valueOf(wid.toInt), uid) < AccessLevel.Read) {
+    if (Workflows.levelOf(Integer.valueOf(wid.toInt), uid) < AccessLevel.Read) {
       throw new ForbiddenException(s"You do not have access to workflow $wid.")
     }
     if (ComputingUnits.levelOf(Integer.valueOf(cuid), uid) < AccessLevel.Write) {

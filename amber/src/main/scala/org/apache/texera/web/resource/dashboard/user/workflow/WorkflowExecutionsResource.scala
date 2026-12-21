@@ -83,8 +83,7 @@ object WorkflowExecutionsResource {
       .where(WORKFLOW_EXECUTIONS.EID.eq(eid))
       .fetchOneInto(classOf[Integer])
     owningWid != null &&
-    Workflows.documentLevelOf(owningWid, uid) >=
-      (if (requireWrite) AccessLevel.Write else AccessLevel.Read)
+    Workflows.levelOf(owningWid, uid) >= (if (requireWrite) AccessLevel.Write else AccessLevel.Read)
   }
 
   def validateUserCanAccessExecutions(
@@ -466,7 +465,7 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
       @Auth sessionUser: SessionUser
   ): WorkflowExecutionEntry = {
 
-    validateUserCanAccessDocument(sessionUser.getUser.getUid, wid)
+    validateUserCanAccessWorkflow(sessionUser.getUser.getUid, wid)
 
     getLatestWorkflowExecution(wid, context, sessionUser.getUser.getUid, openStatuses).getOrElse {
       throw new ForbiddenException("Executions doesn't exist")
@@ -524,7 +523,7 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
       @QueryParam("status") status: String
   ): List[WorkflowExecutionEntry] = {
     val user = sessionUser.getUser
-    if (Workflows.documentLevelOf(wid, user.getUid) < AccessLevel.Read) {
+    if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Read) {
       List()
     } else {
       val statusCodes: Set[Byte] =
@@ -554,7 +553,7 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
       @PathParam("eid") eid: Integer,
       @Auth sessionUser: SessionUser
   ): List[WorkflowRuntimeStatistics] = {
-    validateUserCanAccessDocument(sessionUser.getUser.getUid, wid)
+    validateUserCanAccessWorkflow(sessionUser.getUser.getUid, wid)
 
     // Where an execution's statistics are follows from its own row, which says whose it is.
     val execution = ExecutionRecords
@@ -602,7 +601,7 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
       @Auth sessionUser: SessionUser
   ): List[OperatorEnvironment] = {
     val uid = sessionUser.getUser.getUid
-    validateUserCanAccessDocument(uid, wid)
+    validateUserCanAccessWorkflow(uid, wid)
     val execution = ExecutionRecords
       .findOf(wid.longValue(), eid.longValue())
       .getOrElse(throw new NotFoundException(s"Workflow $wid has no execution $eid."))
@@ -646,12 +645,6 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
   /** Determine if the user is authorized to access the workflow, if not raise 401 */
   private def validateUserCanAccessWorkflow(uid: Integer, wid: Integer): Unit = {
     if (Workflows.levelOf(wid, uid) < AccessLevel.Read)
-      throw new WebApplicationException(Response.Status.UNAUTHORIZED)
-  }
-
-  /** As [[validateUserCanAccessWorkflow]], for a session's draft too. */
-  private def validateUserCanAccessDocument(uid: Integer, wid: Integer): Unit = {
-    if (Workflows.documentLevelOf(wid, uid) < AccessLevel.Read)
       throw new WebApplicationException(Response.Status.UNAUTHORIZED)
   }
 

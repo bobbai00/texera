@@ -34,24 +34,14 @@ import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.resource.{AccessLevel, ResourceAccess, Resources}
 import org.apache.texera.web.resource.dashboard.DashboardResource.SearchQueryParams
-import org.apache.texera.web.model.http.request.result.ResultExportRequest
-import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.{
-  CoverImageRequest,
-  DefaultViewRequest,
-  WorkflowIDs
-}
+import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowResource.WorkflowIDs
 import org.apache.texera.web.resource.dashboard.{DashboardResource, FulltextSearchQueryUtils}
 import org.apache.texera.web.service.execution.{ExecutionExpiry, RecordingCatalogAccess}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
-import javax.ws.rs.{
-  BadRequestException,
-  ForbiddenException,
-  NotFoundException,
-  WebApplicationException
-}
+import javax.ws.rs.{BadRequestException, ForbiddenException, NotFoundException}
 import scala.jdk.CollectionConverters._
 
 /**
@@ -388,105 +378,6 @@ class WorkflowAsResourceSpec
     val saved = workflows.persistWorkflow(WorkflowEntry(dataset, "a workflow", "", "{}"), asBob)
     saved.wid should not be dataset
     Resources.find(ctx, saved.wid).map(_.getKind) shouldBe Some(ResourceKindEnum.WORKFLOW)
-  }
-
-  "A session's draft" should "be opened, saved and deleted as a workflow is, and never listed as one" in {
-    // As the catalog makes a session: its resource row, and its draft with the same id.
-    val sid = Resources.create(ctx, ResourceKindEnum.SESSION, "Who is at risk", bob.getUid)
-    ctx.insertInto(WORKFLOW).set(WORKFLOW.WID, sid).set(WORKFLOW.CONTENT, "{}").execute()
-
-    workflows.retrieveWorkflow(sid, asBob).name shouldBe "Who is at risk"
-    a[ForbiddenException] should be thrownBy workflows.retrieveWorkflow(sid, asAlice)
-    ResourceAccess.grant(ctx, sid, alice.getUid, PrivilegeEnum.READ)
-    workflows.retrieveWorkflow(sid, asAlice).readonly shouldBe true
-    a[ForbiddenException] should be thrownBy
-      workflows.persistWorkflow(WorkflowEntry(sid, "Who is at risk", null, "{}"), asAlice)
-
-    val saved = """{"operators":[]}"""
-    workflows
-      .persistWorkflow(WorkflowEntry(sid, "Who is at risk", null, saved), asBob)
-      .wid shouldBe sid
-    workflows.retrieveWorkflow(sid, asBob).content shouldBe saved
-    versionNumbersOf(sid) shouldBe Seq(1)
-    Resources.find(ctx, sid).map(_.getKind) shouldBe Some(ResourceKindEnum.SESSION)
-
-    listedFor(asBob).keySet should not contain sid
-    searchedBy(asBob) should not contain sid
-
-    a[ForbiddenException] should be thrownBy workflows.deleteWorkflow(
-      WorkflowIDs(List(sid)),
-      asAlice
-    )
-    workflows.deleteWorkflow(WorkflowIDs(List(sid)), asBob)
-    Resources.find(ctx, sid) shouldBe None
-    Workflows.exists(sid) shouldBe false
-  }
-
-  "An endpoint a session has no use for" should "refuse a session's id, even to its owner" in {
-    val sid = Resources.create(ctx, ResourceKindEnum.SESSION, "Who is at risk", bob.getUid)
-    ctx.insertInto(WORKFLOW).set(WORKFLOW.WID, sid).set(WORKFLOW.CONTENT, "{}").execute()
-    workflows.persistWorkflow(
-      WorkflowEntry(sid, "Who is at risk", null, """{"operators":[]}"""),
-      asBob
-    )
-    val vid = ctx
-      .select(WORKFLOW_VERSION.VID)
-      .from(WORKFLOW_VERSION)
-      .where(WORKFLOW_VERSION.WID.eq(sid))
-      .fetchOne(WORKFLOW_VERSION.VID)
-    val versions = new WorkflowVersionResource()
-    val executions = new WorkflowExecutionsResource()
-    val access = new WorkflowAccessResource()
-
-    // A copy would be a workflow made of it, and what a copy of a session is is not decided.
-    a[ForbiddenException] should be thrownBy
-      workflows.duplicateWorkflow(WorkflowIDs(List(sid)), asBob)
-    a[ForbiddenException] should be thrownBy workflows.cloneWorkflow(sid, asBob, null)
-    a[ForbiddenException] should be thrownBy
-      versions.cloneVersion(vid, asBob, Map("displayedVersionId" -> 1).asJava)
-
-    // The catalog renames and shares it, as it does every kind.
-    a[ForbiddenException] should be thrownBy
-      workflows.updateWorkflowName(WorkflowEntry(sid, "renamed"), asBob)
-    a[ForbiddenException] should be thrownBy
-      workflows.updateWorkflowDescription(WorkflowEntry(wid = sid, description = "about"), asBob)
-    a[ForbiddenException] should be thrownBy access.getAccessList(sid, asBob)
-    a[ForbiddenException] should be thrownBy
-      access.grantAccess(sid, alice.getEmail, "READ", asBob)
-
-    // It is never public, so nothing of publishing, nor what the hub shows.
-    a[ForbiddenException] should be thrownBy workflows.makePublic(sid, asBob)
-    a[ForbiddenException] should be thrownBy workflows.makePrivate(sid, asBob)
-    a[ForbiddenException] should be thrownBy workflows.pinLatest(sid, asBob)
-    a[ForbiddenException] should be thrownBy workflows.unpin(sid, asBob)
-    a[ForbiddenException] should be thrownBy workflows.getPublishStatus(sid, asBob)
-    a[ForbiddenException] should be thrownBy
-      workflows.setDefaultView(sid, DefaultViewRequest("FORM"), asBob)
-    a[ForbiddenException] should be thrownBy workflows.getCoverImage(sid, asBob)
-    a[ForbiddenException] should be thrownBy
-      workflows.setCoverImage(sid, CoverImageRequest("cover.png"), asBob)
-    a[ForbiddenException] should be thrownBy workflows.deleteCoverImage(sid, asBob)
-
-    // Read by id with no access check: a session's id is no workflow's there.
-    a[NotFoundException] should be thrownBy workflows.getWorkflowType(sid)
-    a[NotFoundException] should be thrownBy workflows.retrievePublicWorkflow(sid)
-    workflows.getOwnerName(sid) shouldBe null
-    workflows.getWorkflowName(sid) shouldBe null
-    workflows.getWorkflowDescription(sid) shouldBe null
-    workflows.getSize(List(sid).asJava).isEmpty shouldBe true
-
-    // Keeping or downloading a result is stage 3's.
-    val keeping = ResultExportRequest("csv", sid.intValue, "x", List(), List(), 0, 0, null, 1L)
-    executions.exportResultToDataset(keeping, null, asBob).getStatus shouldBe 401
-    a[WebApplicationException] should be thrownBy
-      executions.getWorkflowResultDownloadability(sid, asBob)
-
-    // What it uses: its versions and its executions are read as a workflow's are.
-    versions.retrieveVersionsOfWorkflow(sid, asBob).map(_.vId) shouldBe List(vid)
-    versions.retrieveVersionsOfWorkflow(sid, asAlice) shouldBe empty
-    executions.retrieveExecutionsOfWorkflow(sid, asBob, null) shouldBe empty
-    Resources.find(ctx, sid).map(r => (r.getName, r.getIsPublic)) shouldBe
-      Some(("Who is at risk", java.lang.Boolean.FALSE))
   }
 
   "A workflow in a request or an answer" should "have the fields the workflow table had as columns" in {
