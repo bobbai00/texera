@@ -21,10 +21,10 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDelayed } from "@/components/use-delayed";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { inputSchemas, noCompilation, type PortSchemas } from "@/lib/workflow/compilation";
-import { type History, WorkflowDocument } from "@/lib/workflow/document";
+import { type History, type RefusedChange, WorkflowDocument } from "@/lib/workflow/document";
 import type { WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata, OperatorSchema } from "@/lib/workflow/operator-schema";
-import { sentWorkflow } from "@/lib/workflow/plan";
+import { executablePart, sentWorkflow } from "@/lib/workflow/graph";
 import { type RoomState, WorkflowRoom } from "@/lib/workflow/room";
 import { columnProblems, operatorProblems } from "@/lib/workflow/validation";
 import { compile } from "./api";
@@ -37,6 +37,8 @@ export interface WorkflowEditing extends RoomState {
   room: WorkflowRoom;
   content: WorkflowContent;
   history: History;
+  /** The last change the room took back, and why, as one from the agent that would have closed a cycle. */
+  refused?: RefusedChange;
   /** Each operator type the backend offers, by its name. */
   schemas: Map<string, OperatorSchema>;
   /** The columns that arrive at each input port of each operator, as the compiling service last said. */
@@ -87,15 +89,14 @@ export function useWorkflowEditing(workflowId: number, metadata: OperatorMetadat
   const roomState = useSyncExternalStore(room.subscribe, room.state);
   const content = useSyncExternalStore(document.subscribe, document.content);
   const history = useSyncExternalStore(document.subscribe, document.history);
+  // The last change the room refused, as one from someone else that would have closed a cycle.
+  const refused = useSyncExternalStore(document.subscribe, document.refused);
   const schemas = useMemo(() => new Map(metadata.operators.map(schema => [schema.operatorType, schema])), [metadata]);
 
   const invalid = useMemo(() => operatorProblems(content, schemas), [content, schemas]);
-  // Only the operators that are complete are compiled: the service refuses a workflow with a value of the wrong type.
-  const workflow = useMemo(
-    () =>
-      sentWorkflow({ ...content, operators: content.operators.filter(operator => !(operator.operatorID in invalid)) }),
-    [content, invalid]
-  );
+  // Only the operations that are complete are compiled, and what they read is all they are given: the service refuses
+  // a workflow with a value of the wrong type. One that is not complete is left out as a disabled one is.
+  const workflow = useMemo(() => executablePart(sentWorkflow(content), invalid), [content, invalid]);
   const workflowKey = useDelayed(JSON.stringify(workflow), compileDelayMs);
   const { data: compilation = noCompilation } = useQuery({
     queryKey: ["compilation", workflowKey],
@@ -106,7 +107,7 @@ export function useWorkflowEditing(workflowId: number, metadata: OperatorMetadat
     staleTime: Infinity,
     retry: false,
   });
-  const arriving = useMemo(() => inputSchemas(content.links, compilation.outputSchemas), [content.links, compilation]);
+  const arriving = useMemo(() => inputSchemas(content, compilation.outputSchemas), [content, compilation]);
   const problems = useMemo(
     () => ({ ...compilation.errors, ...columnProblems(content, schemas, arriving), ...invalid }),
     [compilation, content, schemas, arriving, invalid]
@@ -118,6 +119,7 @@ export function useWorkflowEditing(workflowId: number, metadata: OperatorMetadat
     room,
     content,
     history,
+    refused,
     schemas,
     inputSchemas: arriving,
     outputSchemas: compilation.outputSchemas,

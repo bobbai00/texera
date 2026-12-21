@@ -28,7 +28,7 @@ import { useCallback, useMemo } from "react";
 import { useDelayed } from "@/components/use-delayed";
 import type { OperatorResult } from "@/lib/execution/client";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { executablePart, type SentWorkflow, sentWorkflow, upstreamFirst } from "@/lib/workflow/plan";
+import { executablePart, sentWorkflow, upstreamFirst } from "@/lib/workflow/graph";
 import { type KeptResult, keptResultQuery, type SavedResult, savedResults } from "./api";
 import type { Execution } from "./use-execution";
 
@@ -76,7 +76,7 @@ export function useEarlierResults(
   const workflow = useMemo(() => executablePart(sentWorkflow(content), problems), [content, problems]);
   // The workflow is asked about as it was a moment ago, and only if the execution shown lacks a result of it.
   const workflowKey = useDelayed(JSON.stringify(workflow), earlierResultsDelayMs);
-  const asked = useMemo(() => JSON.parse(workflowKey) as SentWorkflow, [workflowKey]);
+  const asked = useMemo(() => JSON.parse(workflowKey) as WorkflowContent, [workflowKey]);
   const lacking = upstreamFirst(asked).some(operatorId => !(operatorId in shown));
   const { data: saved = none } = useQuery({
     // What holds changes with the workflow, and with each execution that is created, which the one shown tells.

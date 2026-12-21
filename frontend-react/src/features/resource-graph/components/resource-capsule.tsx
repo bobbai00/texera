@@ -17,69 +17,102 @@
  * under the License.
  */
 
+import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
+import { type LucideIcon, PackageIcon } from "lucide-react";
 import { PageLink } from "@/components/layout/page-link";
 import { resourceKinds } from "@/components/resource/kinds";
 import { ResourcePopover } from "@/components/resource/resource-chip";
-import type { ExternalNode, VersionNode } from "@/lib/resource-graph/graph";
+import { versionNodeQuery } from "@/components/resource/version-node";
+import type { ExternalResource, VersionResource } from "@/lib/resource-graph/graph";
 import { resourcePath } from "@/lib/resource-path";
 import type { Reader } from "@/lib/sign-in";
 
 /** How a capsule looks, whatever it names: as wide and as tall as the layout counts one (`graphSizes.named`). */
 const capsuleLook =
-  "nodrag nopan flex h-11 w-60 items-center gap-2 rounded-full border bg-card pr-4 pl-1.5 text-left shadow-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring";
+  "nopan flex h-11 w-60 items-center gap-2 rounded-full border bg-card pr-4 pl-1.5 text-left shadow-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring";
 
 /** The disc each kind's picture is on, in a tint of the kind's color: written out in full, so the build finds each. */
-const discs: Record<(VersionNode | ExternalNode)["kind"], string> = {
+const discs = {
   dataset: "bg-kind-dataset/15",
   model: "bg-kind-model/15",
   "external-resource": "bg-kind-external-resource/15",
 };
 
 export interface ResourceCapsuleProps {
-  node: VersionNode | ExternalNode;
+  node: VersionResource | ExternalResource;
   /** Who opens a version, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
   reader?: Reader;
+  /** More classes for the capsule, as the canvas marks one that is selected, or how a version shown changed it. */
+  className?: string;
 }
 
 /**
  * A resource that has a name of its own, on a graph of resources: a version of a dataset or of a model, or an
  * external resource at a commit, as a capsule in its kind's color, with its kind's picture, its name, and under it
- * its kind and which version it is, which a long version's name may cut short. A version opens what the backend says of it, with a link to its page at that
+ * its kind and which version it is, which a long version's name may cut short. A version is named by its ids on the
+ * workflow, and the catalog says what they name; until it does, or where the reader may not read it, the capsule says
+ * which version of which resource it is. A version opens what the backend says of it, with a link to its page at that
  * version, as a chip of one does; an external resource opens its page.
  */
-export function ResourceCapsule({ node, reader = "user" }: ResourceCapsuleProps) {
-  if (node.kind === "external-resource") {
-    const { singular, icon, tone, page } = resourceKinds["external-resource"];
+export function ResourceCapsule({ node, reader = "user", className }: ResourceCapsuleProps) {
+  if (node.kind === "version") {
     return (
-      <PageLink
-        page={page(node.rid)}
-        title={`${node.name}, at commit ${node.revision}`}
-        className={cn(capsuleLook, tone.border)}>
-        <Said
-          icon={icon}
-          disc={cn(discs[node.kind], tone.text)}
-          name={node.name}
-          which={`${singular} · ${node.revision.slice(0, 7)}`}
-        />
-      </PageLink>
+      <VersionCapsule
+        node={node}
+        reader={reader}
+        className={className}
+      />
     );
   }
-  const { singular, icon, tone } = resourceKinds[node.kind];
+  const { singular, icon, tone, page } = resourceKinds["external-resource"];
+  const { rid, name, revision } = node.node;
+  return (
+    <PageLink
+      page={page(rid)}
+      title={`${name}, at commit ${revision}`}
+      className={cn(capsuleLook, tone.border, className)}>
+      <Said
+        icon={icon}
+        disc={cn(discs["external-resource"], tone.text)}
+        name={name}
+        which={`${singular} · ${revision.slice(0, 7)}`}
+      />
+    </PageLink>
+  );
+}
+
+function VersionCapsule({ node, reader, className }: ResourceCapsuleProps & { node: VersionResource; reader: Reader }) {
+  const { rid, vno } = node.node;
+  const { data: path, isError } = useQuery(versionNodeQuery({ rid, vno }, reader));
+  if (!path) {
+    return (
+      <span
+        title={`Version ${vno} of resource ${rid}`}
+        className={cn(capsuleLook, "border-dashed hover:bg-card", className)}>
+        <Said
+          icon={PackageIcon}
+          disc="bg-muted text-muted-foreground"
+          name={isError ? "A version you may not read" : `Version ${vno}`}
+          which={`Resource ${rid} · version ${vno}`}
+        />
+      </span>
+    );
+  }
+  const { singular, icon, tone } = resourceKinds[path.kind];
   return (
     <ResourcePopover
-      path={node.path}
+      path={path}
       reader={reader}>
       <button
         type="button"
-        title={resourcePath(node.path)}
-        className={cn(capsuleLook, tone?.border)}>
+        title={resourcePath(path)}
+        className={cn(capsuleLook, tone?.border, className)}>
         <Said
           icon={icon}
-          disc={cn(discs[node.kind], tone?.text)}
-          name={node.path.name}
-          which={`${singular} · ${node.path.version}`}
+          disc={cn(discs[path.kind], tone?.text)}
+          name={path.name}
+          which={`${singular} · ${path.version}`}
         />
       </button>
     </ResourcePopover>

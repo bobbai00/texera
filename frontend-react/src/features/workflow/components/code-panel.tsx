@@ -20,15 +20,15 @@
 import type { Awareness } from "y-protocols/awareness";
 import type { Text } from "yjs";
 import type { CodeLanguage } from "@/lib/workflow/code";
-import type { Operator } from "@/lib/workflow/model";
+import type { OperationNode } from "@/lib/workflow/model";
 import { useLanguageHelp } from "../language-help";
 import { CodeEditor } from "./code-editor";
 
 export interface CodePanelProps {
-  operator: Operator;
-  /** The name the operator goes by. */
+  operation: OperationNode;
+  /** The name the operation goes by. */
   name: string;
-  /** The operator's code, as text shared with whoever else has it open. */
+  /** The operation's code, as text shared with whoever else has it open. */
   text: Text;
   language: CodeLanguage;
   /** Where each person's cursor is in the code they have open. */
@@ -37,12 +37,12 @@ export interface CodePanelProps {
 }
 
 /**
- * The code of an operator, opened from this user's card or by the person they follow, to read or to write, together
+ * The code of an operation, opened from this user's card or by the person they follow, to read or to write, together
  * with whoever else has it open, and with the help of the language's server. It is loaded on its own, when someone
- * first opens an operator's code.
+ * first opens an operation's code.
  */
-export function CodePanel({ operator, name, text, language, awareness, readOnly }: CodePanelProps) {
-  const help = useLanguageHelp(language, operator.operatorID);
+export function CodePanel({ operation, name, text, language, awareness, readOnly }: CodePanelProps) {
+  const help = useLanguageHelp(language, operation.id);
   return (
     <CodeEditor
       label={`Code of ${name}`}

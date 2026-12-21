@@ -30,7 +30,6 @@ import { publicSettingsQuery } from "@/components/settings/api";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
 import { agentName, type OperatorReference } from "@/features/agent/protocol";
 import type { ReplayPoint } from "@/features/agent/replay";
-import { DatasetFilePicker, DatasetVersionPicker } from "@/features/dataset/components/dataset-path-picker";
 import { EnvironmentPicker } from "@/features/environment/components/environment-picker";
 import { useMissingEnvironments } from "@/features/environment/use-missing-environments";
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
@@ -44,6 +43,7 @@ import { ResourceGraphCanvas } from "@/features/resource-graph/components/resour
 import { ResourceGraphList } from "@/features/resource-graph/components/resource-graph-list";
 import { operatorMetadataQuery, type Workflow, workflowQuery } from "@/features/workflow/api";
 import { PublicWorkflowPage } from "@/features/workflow/components/public-workflow-page";
+import type { ResourcesShown } from "@/features/workflow/components/resources-shown";
 import { WorkflowEditor } from "@/features/workflow/components/workflow-editor";
 import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
 import type { SignedInUser } from "@/lib/sign-in";
@@ -89,13 +89,12 @@ export const Route = createFileRoute("/_anyone/workflows/$workflowId")({
   component: WorkflowRoute,
 });
 
-// An operator that reads a file is given one of a dataset's: the editor gets the way to pick it from datasets. One
-// that runs Python runs in an environment, which the editor gets the way to pick from the user's environments.
-const propertyControls = {
-  datasetFile: DatasetFilePicker,
-  datasetVersion: DatasetVersionPicker,
-  environment: EnvironmentPicker,
-};
+// An operation that runs Python runs in an environment, which the editor gets the way to pick from the user's
+// environments. A file or a version an operation reads is read from the canvas, never picked in its settings.
+const propertyControls = { environment: EnvironmentPicker };
+
+/** The workflow's canvas, which the editing feature and the public copy are given to draw the workflow with. */
+const graph = (shown: ResourcesShown) => <ResourceGraphCanvas {...shown} />;
 
 function WorkflowRoute() {
   const { workflowId } = Route.useParams();
@@ -136,6 +135,7 @@ function PublicCopy({ workflow, metadata }: { workflow: Workflow; metadata: Oper
         metadata={metadata}
         reader={useReader()}
         onCloned={id => void navigate({ to: "/workflows/$workflowId", params: { workflowId: id }, search: {} })}
+        graph={graph}
       />
     </Shell>
   );
@@ -195,9 +195,7 @@ function Editor({
   const [shownOperator, setShownOperator] = useState<{ operatorId: string }>();
   // Where a replay of the chat stands, while the chat is replayed: the canvas shows the workflow as it was there.
   const [replayed, setReplayed] = useState<ReplayPoint>();
-  const operatorNames = Object.fromEntries(
-    content.operators.map(each => [each.operatorID, operatorName(each, schemas)])
-  );
+  const operatorNames = Object.fromEntries(content.operations.map(each => [each.id, operatorName(each, schemas)]));
   // The chat the page was opened with stays in its address, for a reload to open it again.
   const showVersion = (id: number | undefined) =>
     void navigate({ search: { ...(id !== undefined && { version: id }), ...(chat !== undefined && { chat }) } });
@@ -214,12 +212,8 @@ function Editor({
         progress={shown.operators}
         results={shown.results}
         result={result}
-        // The same workflow as a graph of what it reads and makes, which the editor opens on, and the list of what is
-        // on it.
-        resources={{
-          graph: drawn => <ResourceGraphCanvas {...drawn} />,
-          list: drawn => <ResourceGraphList {...drawn} />,
-        }}
+        // The workflow's canvas, of what it reads and makes, and the list of what is on it.
+        resources={{ graph, list: shown => <ResourceGraphList {...shown} /> }}
         propertyControls={propertyControls}
         operatorUnavailable={missingEnvironments}
         executeUpTo={executeUpTo}

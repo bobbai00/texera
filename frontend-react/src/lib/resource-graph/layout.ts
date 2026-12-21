@@ -20,15 +20,15 @@
 // Where a resource graph is drawn: it lays itself out from left to right, as a workflow's canvas reads, each resource
 // and each operation in a column after everything it is made from. An operation with one result stands right before
 // it, its mark and the result one unit; one with several, or none, stands alone, and its lines leave its mark. Notes
-// go under the graph, each under the operation it was nearest to on the workflow's canvas. Nothing lies on anything
-// else, the name over each mark included. Each element has the room of a name over it, as a mark does, so that the
+// go under the graph, each under the operation it stood nearest to. Nothing lies on anything else, the name over each
+// mark included. Each element has the room of a name over it, as a mark does, so that the
 // middles of a row are on one line and a line between two of them runs straight. In a column, the results an operation
-// reads stand in the order their operators stand on the workflow's canvas from the top, or else of its ports, and the
-// results of one that makes several in the order of its ports. The places are the viewer's own: a workflow keeps none
-// of them.
+// reads stand in the order their operations stood from the top, or else of its ports, and the results of one that
+// makes several in the order of its ports. Each node keeps its place (rule 6): this is how the canvas arranges a whole
+// workflow, when someone asks it to.
 
 import dagre, { type Graph } from "@dagrejs/dagre";
-import type { Point } from "@/lib/workflow/model";
+import type { Note, Point } from "@/lib/workflow/model";
 import type { Operation, ResourceGraph } from "./graph";
 
 /**
@@ -53,8 +53,8 @@ export const graphSizes = {
 };
 
 /** The room between two columns, which the lines cross, and between two things in one column. */
-const columnGap = 64;
-const rowGap = 28;
+export const columnGap = 64;
+export const rowGap = 28;
 /** The room between the graph and the notes under it, and between two notes side by side. */
 const noteGap = 32;
 
@@ -76,8 +76,8 @@ export function joinedResult(operation: Operation): string | undefined {
 /**
  * Where each element of a resource graph is drawn, by its id on the graph: each resource, the mark of each operation
  * and each note, by its top left corner, from the top left corner of the graph, where the name over a mark of the top
- * row may start. `positions` are where the operators stand on the workflow's canvas, by their ids, whose order from
- * the top the results they make keep where they are read together.
+ * row may start. `positions` are where the nodes stand now, by their ids: the results of operations that stand higher
+ * stand higher where they are read together, and each note goes under the operation it stands nearest to.
  */
 export function resourceGraphLayout(
   graph: ResourceGraph,
@@ -133,7 +133,7 @@ export function resourceGraphLayout(
     }
     lefts[operation.id] = box.x;
   }
-  Object.assign(places, notePlaces(graph, lefts, bottomOf(layout)));
+  Object.assign(places, notePlaces(graph, positions, lefts, bottomOf(layout)));
   return places;
 }
 
@@ -186,13 +186,21 @@ function inReadingOrder(graph: ResourceGraph, boxOf: Map<string, string>, positi
 }
 
 /**
- * Where the notes go: in a row under the graph, each under the left edge of the operation it was nearest to, or at the
- * graph's left edge, and each after the one before it where the two would meet.
+ * Where the notes go: in a row under the graph, each under the left edge of the operation it stood nearest to, or at
+ * the graph's left edge, and each after the one before it where the two would meet.
  */
-function notePlaces(graph: ResourceGraph, lefts: Record<string, number>, bottom: number): Record<string, Point> {
+function notePlaces(
+  graph: ResourceGraph,
+  positions: Record<string, Point>,
+  lefts: Record<string, number>,
+  bottom: number
+): Record<string, Point> {
   const top = bottom === 0 ? 0 : bottom + noteGap;
   const wanted = graph.notes
-    .map(note => ({ id: note.id, x: note.near === undefined ? 0 : (lefts[note.near] ?? 0) }))
+    .map(note => {
+      const near = nearest(note, graph.operations, positions);
+      return { id: note.id, x: near === undefined ? 0 : (lefts[near] ?? 0) };
+    })
     .toSorted((a, b) => a.x - b.x);
   const places: Record<string, Point> = {};
   let free = -Infinity;
@@ -202,6 +210,17 @@ function notePlaces(graph: ResourceGraph, lefts: Record<string, number>, bottom:
     free = left + graphSizes.note.width + noteGap;
   }
   return places;
+}
+
+/** The operation that stands nearest to a note, by its id: the first of those as near, and none of no operations. */
+function nearest(note: Note, operations: { id: string }[], positions: Record<string, Point>): string | undefined {
+  let found: { id: string; distance: number } | undefined;
+  for (const { id } of operations) {
+    const place = positions[id] ?? { x: 0, y: 0 };
+    const distance = Math.hypot(place.x - note.position.x, place.y - note.position.y);
+    if (!found || distance < found.distance) found = { id, distance };
+  }
+  return found?.id;
 }
 
 /** How far down the graph's boxes reach, or 0 for a graph of none. */

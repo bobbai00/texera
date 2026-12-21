@@ -907,6 +907,23 @@ export function catalogHandlers(db: MockDb) {
       return new HttpResponse(null, { status: 204 });
     }),
 
+    // GET /v1/{kind}/{rid}/versions/{vno} -> one version of a dataset or a model, numbered in the order they were made.
+    http.get<{ kind: string; rid: string; vno: string }>("/api/v1/:kind/:rid/versions/:vno", ({ request, params }) => {
+      const found = required(request, params, "READ");
+      if (found instanceof Response) return found;
+      const rid = found.resource.id;
+      const versioned = db.datasets.find(each => each.did === rid) ?? db.models.find(each => each.mid === rid);
+      const vno = Number(params.vno);
+      const version = versioned?.versions[vno - 1];
+      if (!version) return refusal(404, `Resource ${rid} has no version ${params.vno}.`);
+      return HttpResponse.json({
+        rid,
+        vno,
+        name: version.name,
+        creationTime: new Date(version.creationTime).toISOString(),
+      });
+    }),
+
     // GET /v1/{kind}/{rid} -> one resource under its kind.
     http.get<{ kind: string; rid: string }>("/api/v1/:kind/:rid", ({ request, params }) => {
       const found = required(request, params, "READ");

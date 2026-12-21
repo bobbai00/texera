@@ -36,6 +36,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Attribute } from "@/lib/workflow/compilation";
 import { type DelimiterMode, delimiterPresets, delimiterProblem } from "@/lib/workflow/delimiter";
 import type { JsonSchema } from "@/lib/workflow/operator-schema";
+import { readSetting } from "@/lib/workflow/resources";
 import {
   columnChoices,
   columnTypeWarnings,
@@ -49,15 +50,6 @@ import {
 } from "@/lib/workflow/property-schema";
 
 type Values = Record<string, unknown>;
-
-/** A control that edits a property whose value is a text, and is found rather than typed. */
-export type TextControl = ComponentType<{
-  /** The id that the field's label points to. */
-  id: string;
-  value: string;
-  disabled?: boolean;
-  onChange: (value: string) => void;
-}>;
 
 /** A control that picks the environment an operator runs its Python in, by the environment's id. */
 export type EnvironmentControl = ComponentType<{
@@ -73,13 +65,9 @@ export type EnvironmentControl = ComponentType<{
 
 /**
  * The controls that come from another feature, by the kind of field each edits. A field whose control is not
- * given is edited as text, or as a number for an environment's id.
+ * given is edited as a number, for an environment's id.
  */
 export interface PropertyControls {
-  /** Picks a file of a dataset. */
-  datasetFile?: TextControl;
-  /** Picks a version of a dataset. */
-  datasetVersion?: TextControl;
   /** Picks the environment an operator runs its Python in. */
   environment?: EnvironmentControl;
 }
@@ -158,7 +146,8 @@ function ObjectFields({
   return (
     <FieldGroup>
       {visibleFields(schema, context.root, values)
-        .filter(field => !omit.includes(field.key))
+        // A setting that names a file or a version is read from the canvas, never typed in (resources.ts).
+        .filter(field => !omit.includes(field.key) && !readSetting(field))
         .map(field => (
           <PropertyControl
             key={field.key}
@@ -313,24 +302,6 @@ function PropertyControl({ field, value, warning, context, onChange }: ControlPr
               ))}
             </SelectContent>
           </Select>
-          {description}
-        </Field>
-      );
-    }
-    case "datasetFile":
-    case "datasetVersion": {
-      const Control = context.controls[kind];
-      // Without the control, the path is typed like any text.
-      if (!Control) break;
-      return (
-        <Field>
-          <FieldLabel htmlFor={id}>{label}</FieldLabel>
-          <Control
-            id={id}
-            value={text}
-            disabled={disabled}
-            onChange={setText}
-          />
           {description}
         </Field>
       );

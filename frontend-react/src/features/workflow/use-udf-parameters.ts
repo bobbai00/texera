@@ -34,7 +34,7 @@ const readDelayMs = 200;
  */
 export function useUdfParameters(
   document: WorkflowDocument,
-  /** The operator, if it is one whose code declares parameters and the user may change it. */
+  /** The operation, if it is one whose code declares parameters and the user may change it. */
   operatorId: string | undefined
 ): string | undefined {
   const [problem, setProblem] = useState<string>();
@@ -44,13 +44,13 @@ export function useUdfParameters(
     if (operatorId === undefined || !code) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = () => {
-      const operator = document.content().operators.find(each => each.operatorID === operatorId);
-      const current = (operator?.operatorProperties[udfParametersProperty] ?? []) as UdfParameter[];
+      const operation = document.content().operations.find(each => each.id === operatorId);
+      const current = (operation?.settings[udfParametersProperty] ?? []) as UdfParameter[];
       const declared = declaredParameters(code.toJSON(), current);
       if ("problem" in declared) return setProblem(declared.problem);
       setProblem(undefined);
       if (!sameValue(declared.parameters, current)) {
-        document.setOperatorProperty(operatorId, udfParametersProperty, declared.parameters);
+        document.setSetting(operatorId, udfParametersProperty, declared.parameters);
       }
     };
     const typed = (_: YTextEvent, transaction: Transaction) => {

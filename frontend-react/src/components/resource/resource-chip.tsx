@@ -34,7 +34,6 @@ import {
 import { UserAvatar } from "@/components/user-avatar";
 import { type ResourcePath, resourcePath } from "@/lib/resource-path";
 import type { Reader } from "@/lib/sign-in";
-import type { Derivation } from "@/lib/workflow/model";
 import { resourceLookupQuery, type VersionedResource, versionListQuery } from "./api";
 import { type ResourceKindInfo, resourceKinds, resourcePage } from "./kinds";
 
@@ -106,40 +105,6 @@ export function ResourcePopover({ path, reader = "user", children }: ResourcePop
         />
       </PopoverContent>
     </Popover>
-  );
-}
-
-export interface DerivationChipProps {
-  /** The file of an external resource that something was made from, and the function in it, where it names one. */
-  derivation: Derivation;
-  /** More classes for the chip, as the place it is drawn in needs. */
-  className?: string;
-}
-
-/**
- * The code of an external resource that something was made from, such as an operator of a workflow: in the kind's
- * color, the resource's name over the file's name and the function's, with the file's whole path and the commit it
- * was read at as its title. A click opens the resource's page on that file, at the function. It is drawn from what it is given alone,
- * so it shows for everyone, whatever they may read.
- */
-export function DerivationChip({ derivation, className }: DerivationChipProps) {
-  const { icon: Icon, tone, filePage } = resourceKinds["external-resource"];
-  const { rid, name, revision, path, symbol } = derivation;
-  const file = path.split("/").findLast(segment => segment !== "") ?? path;
-  return (
-    <PageLink
-      page={filePage(rid, path, symbol)}
-      title={`${path}${symbol ? `, ${symbol}` : ""}, at commit ${revision}`}
-      className={cn(chipLook, tone.border, className)}>
-      <Icon
-        aria-hidden
-        className={cn("size-3.5 shrink-0", tone.text)}
-      />
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate font-medium">{name}</span>{" "}
-        <span className="truncate text-muted-foreground">{symbol ? `${file} · ${symbol}` : file}</span>
-      </span>
-    </PageLink>
   );
 }
 

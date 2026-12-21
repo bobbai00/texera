@@ -29,8 +29,7 @@ import type { Reader } from "@/lib/sign-in";
 import { type CompilationAnswer, type Compilation, readCompilation } from "@/lib/workflow/compilation";
 import { emptyContent, parseContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
-import type { SentWorkflow } from "@/lib/workflow/plan";
-import { historyOf, type VersionRecord, type WorkflowHistory } from "@/lib/workflow/versions";
+import { historyOf, type VersionRecord } from "@/lib/workflow/versions";
 
 /**
  * A workflow as its page opens it, with what the catalog says of it: the chat that made it, if one did, the project it
@@ -128,27 +127,12 @@ export function cloneWorkflow(id: number, project?: number): Promise<number> {
   return api<number>(`/workflow/clone/${id}`, { method: "POST", json: {}, headers: inProject(project) });
 }
 
-/** Every version of a workflow, newest first, rebuilt from what is saved of it (WorkflowVersionResource.scala). */
+/** Every version of a workflow, newest first, each the workflow as it was saved (WorkflowVersionResource.scala). */
 export function workflowHistoryQuery(id: number) {
   return queryOptions({
     queryKey: [...resourceKey({ kind: "workflow", id }), "history"],
-    queryFn: () => readHistory(id),
+    queryFn: async () => historyOf(await api<VersionRecord[]>(`/version/${id}`)),
   });
-}
-
-/**
- * The versions are rebuilt from the saved workflow back, so the two must be read as of the same save. A save
- * between reading one and the other would set them apart, so both are read until the saved workflow is the same
- * before the versions are read and after.
- */
-async function readHistory(id: number): Promise<WorkflowHistory> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const before = await api<WorkflowAnswer>(`/workflow/${id}`);
-    const records = await api<VersionRecord[]>(`/version/${id}`);
-    const after = await api<WorkflowAnswer>(`/workflow/${id}`);
-    if (before.content === after.content) return historyOf(after.content ?? "{}", records);
-  }
-  throw new Error("The workflow kept changing while its versions were read. Try again in a moment.");
 }
 
 /**
@@ -170,13 +154,13 @@ export function operatorMetadataQuery() {
 }
 
 /** Compiles a workflow: the columns each operator puts out, and why an operator does not compile. */
-export async function compile(workflow: SentWorkflow): Promise<Compilation> {
+export async function compile(workflow: WorkflowContent): Promise<Compilation> {
   const answer = await api<CompilationAnswer>("/compile", { method: "POST", json: workflow });
   return readCompilation(answer, workflow);
 }
 
 /** The workflow as a Python script that does what it does, as far as the compiling service can translate it. */
-export async function workflowToPython(workflow: SentWorkflow): Promise<string> {
+export async function workflowToPython(workflow: WorkflowContent): Promise<string> {
   const answer = await api<{ type: "success"; pythonCode: string } | { type: "failure"; errorMessage: string }>(
     "/workflow-to-python",
     { method: "POST", json: workflow }

@@ -25,11 +25,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { UserAvatar } from "@/components/user-avatar";
 import { formatTime } from "@/lib/format";
 import type { CommentRef } from "@/lib/workflow/document";
-import type { Comment } from "@/lib/workflow/model";
+import type { NoteComment } from "@/lib/workflow/model";
 
 export interface CommentThreadProps {
   /** The comments of the box, first to last. A comment that is being started has none. */
-  comments: Comment[];
+  comments: NoteComment[];
   /** The signed-in user, who may change and remove their own comments. */
   userId: number;
   /** Whether the user may comment, which is whether they may change the workflow. */

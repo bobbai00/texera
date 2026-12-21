@@ -108,11 +108,6 @@ export function VersionList({ history, error, shown, onOpen }: VersionListProps)
           </li>
         );
       })}
-      {!history.complete && (
-        <li>
-          <ErrorAlert error="The versions before these could not be rebuilt from what the backend keeps." />
-        </li>
-      )}
     </ol>
   );
 }

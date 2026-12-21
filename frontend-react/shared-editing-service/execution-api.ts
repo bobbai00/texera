@@ -49,8 +49,8 @@ import type {
 } from "@/lib/contract/gen/types.gen";
 import { nameOf } from "@/lib/workflow/diff";
 import { readContent } from "@/lib/workflow/document";
+import { upstreamFirst } from "@/lib/workflow/graph";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { sentWorkflow, upstreamFirst } from "@/lib/workflow/plan";
 import { roomName } from "@/lib/workflow/shared-editing";
 import { type Backend, BackendError, type StatisticsSample } from "./backend";
 import { type ApiAnswer, type ApiRequest, jsonOf, Refusal, tokenOf, within } from "./http";
@@ -130,14 +130,13 @@ export async function answerExecutionRequest(
         await settled(underWay.eId, wait, token, backend, askAgainMs);
         return ok(await executionOf(workflowId, underWay.eId, content, token, backend));
       }
-      const workflow = sentWorkflow(content);
-      if (upstreamFirst(workflow).length === 0) throw new Refusal(400, "The workflow has no operator to execute.");
+      if (upstreamFirst(content).length === 0) throw new Refusal(400, "The workflow has no operation to execute.");
       const warehouseId = await usualWarehouse(token, backend);
       const created = await backend.execute(
         {
           wid: workflowId,
           executionName: "",
-          workflow,
+          workflow: content,
           emailNotificationEnabled: false,
           computingUnitId: computingUnit as number,
           // Where the deployment has no warehouses none is named: the backend refuses one there.
@@ -245,7 +244,7 @@ async function settled(
 /**
  * An execution of a workflow as it stands, as the Texera API tells it.
  *
- * @param content  the workflow as its room holds it now, for the names of the operators
+ * @param content  the workflow as its room holds it now, for the names of its operations
  * @param problems what is wrong with each operator of a workflow that does not compile, by the operator's id
  */
 async function executionOf(
@@ -259,8 +258,8 @@ async function executionOf(
   const entry = (await backend.executions(workflowId, token)).find(each => each.eId === executionId);
   if (!entry) throw new Refusal(404, `Workflow ${workflowId} has no execution ${executionId}.`);
   const state = stateOf(entry.status);
-  const names = new Map(content.operators.map(operator => [operator.operatorID, nameOf(operator)]));
-  // An operator that is no longer on the canvas goes by its id.
+  const names = new Map(content.operations.map(operation => [operation.id, nameOf(operation)]));
+  // An operation that is no longer on the workflow goes by its id.
   const named = (operatorId: string) => names.get(operatorId) ?? operatorId;
   // An execution that made no statistics has none to read, which the backend answers as an error.
   const samples = await backend.statistics(workflowId, executionId, token).catch(() => [] as StatisticsSample[]);
@@ -281,7 +280,7 @@ async function executionOf(
     operators.push({ operatorId, name: named(operatorId), state: "failed", inputRows: 0, outputRows: 0, error });
   }
   // The operators come as the rows go through them, and those that are no longer on the canvas after the others.
-  const flow = upstreamFirst(sentWorkflow(content));
+  const flow = upstreamFirst(content);
   const place = (operatorId: string) => (flow.includes(operatorId) ? flow.indexOf(operatorId) : flow.length);
   const ended = !isUnderWay(state);
   return {

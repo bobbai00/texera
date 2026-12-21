@@ -17,16 +17,12 @@
  * under the License.
  */
 
-// A workflow's versions. The backend keeps the workflow as it is saved now, and for each save that changed it, a
-// JSON patch (RFC 6902) that turns what that save saved back into what was saved before it
-// (WorkflowVersionResource.scala). Every version is rebuilt here, from the saved workflow back through the
-// patches. The backend's own rebuilding of a version (GET /version/{wid}/{vid}) applies one patch too many and
-// gives the version before the one asked for, so the app does not use it.
+// A workflow's versions. The backend keeps, for each save that changed what the workflow reads or makes, the whole
+// workflow as that save saved it (WorkflowVersionResource.scala): a save that only moved nodes makes no version.
 
-import { applyPatch, type Operation } from "fast-json-patch";
-import { contentOf, type WorkflowContent } from "./model";
+import { parseContent, type WorkflowContent } from "./model";
 
-/** A version as the backend lists it (VersionEntry). Its content is the patch, as JSON in a string. */
+/** A version as the backend lists it (VersionEntry). Its content is the workflow as it was saved, as JSON in a string. */
 export interface VersionRecord {
   vId: number;
   /** Its number in the workflow, whose versions are numbered from 1 in the order they were saved. */
@@ -47,10 +43,8 @@ export interface WorkflowVersion {
 }
 
 export interface WorkflowHistory {
-  /** Newest first: the first is the workflow as it is saved now. */
+  /** Newest first: the first is the workflow as it was saved last. */
   versions: WorkflowVersion[];
-  /** Whether every version could be rebuilt. A patch that does not fit, as after a migration, ends it there. */
-  complete: boolean;
 }
 
 /** Saves close together that are read as one stretch of work. */
@@ -61,22 +55,18 @@ export interface WorkStretch {
   before?: WorkflowVersion;
 }
 
-/** Every version of a workflow, from its saved content (as the backend sends it) and the backend's versions. */
-export function historyOf(savedContent: string, records: VersionRecord[]): WorkflowHistory {
-  const newestFirst = records.toSorted((a, b) => b.vId - a.vId);
-  const versions: WorkflowVersion[] = [];
-  let saved = JSON.parse(savedContent) as Partial<WorkflowContent>;
-  for (const [index, record] of newestFirst.entries()) {
-    versions.push({ id: record.vId, number: record.vNo, savedAt: record.creationTime, content: contentOf(saved) });
-    // The oldest patch leads to before the workflow was made, which is no version.
-    if (index === newestFirst.length - 1) break;
-    try {
-      saved = applyPatch(saved, JSON.parse(record.content) as Operation[], true, false).newDocument;
-    } catch {
-      return { versions, complete: false };
-    }
-  }
-  return { versions, complete: true };
+/** Every version of a workflow, newest first, from the backend's versions. */
+export function historyOf(records: VersionRecord[]): WorkflowHistory {
+  return {
+    versions: records
+      .toSorted((a, b) => b.vId - a.vId)
+      .map(record => ({
+        id: record.vId,
+        number: record.vNo,
+        savedAt: record.creationTime,
+        content: parseContent(record.content),
+      })),
+  };
 }
 
 /** Versions, newest first, in stretches: each saved within `gapMs` of the one before it is in the same stretch. */

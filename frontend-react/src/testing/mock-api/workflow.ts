@@ -21,17 +21,16 @@
 // SystemMetadataResource.scala) and the compiling service (WorkflowCompilationResource.scala), with the fields
 // the app reads, in the servers' shapes.
 
-import { compare } from "fast-json-patch";
 import { http, HttpResponse } from "msw/http";
-import type { SentWorkflow } from "@/lib/workflow/plan";
-import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
+import { sameButPlaces } from "@/lib/workflow/diff";
+import { emptyContent, parseContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { VersionRecord } from "@/lib/workflow/versions";
 import { admin } from "../fixtures";
 import { operatorMetadata } from "../workflow";
 import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf, projectOfRequest } from "./access";
 import { signedInUser } from "./auth";
 import { evaluate } from "./engine";
-import { planOf } from "./plan";
+import { type LogicalPlan, planOf, versionPathsOf, WorkflowRefused } from "./plan";
 import type { MockDb } from "./index";
 
 /** A workflow. Its owner, and who it is shared with, are in db.resources. */
@@ -127,17 +126,14 @@ export function dashboardWorkflow(
   };
 }
 
-/**
- * The versions a backend keeps of these saves, newest first: for each save, the patch that turns what it saved back
- * into what the save before it saved (WorkflowVersionResource.insertVersion), and for the first, back into nothing.
- */
+/** The versions a backend keeps of these saves, newest first: each the whole workflow as its save saved it. */
 export function recordsOf(saves: [time: number, content: WorkflowContent][]): VersionRecord[] {
   return saves
     .map(([time, content], index) => ({
       vId: index + 1,
       vNo: index + 1,
       creationTime: time,
-      content: JSON.stringify(compare(content, index === 0 ? {} : saves[index - 1][1])),
+      content: JSON.stringify(content),
     }))
     .reverse();
 }
@@ -187,7 +183,9 @@ export function workflowHandlers(db: MockDb) {
     }),
 
     // POST /workflow/persist {wid, name, description, content}: saves the three fields, and makes a version when
-    // the content differs. It answers with the saved row.
+    // the content differs in more than where its nodes stand; a save that only moves nodes is written into the newest
+    // version instead, so the newest version is always the workflow as it is saved (WorkflowVersionResource). It
+    // answers with the saved row.
     http.post("/api/workflow/persist", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
@@ -196,8 +194,10 @@ export function workflowHandlers(db: MockDb) {
       if (!workflow || privilegeOf(db, resourceOf(workflow.wid)!, user.uid) !== "WRITE") {
         return errorResponse(403, "No sufficient access privilege.");
       }
-      if (workflow.content !== saved.content)
-        workflow.saves.push([Date.now(), JSON.parse(saved.content) as WorkflowContent]);
+      const content = parseContent(saved.content);
+      const newest = workflow.saves.at(-1);
+      if (newest && sameButPlaces(newest[1], content)) newest[1] = content;
+      else workflow.saves.push([Date.now(), content]);
       Object.assign(workflow, { name: saved.name, description: saved.description, content: saved.content });
       return HttpResponse.json(workflow);
     }),
@@ -239,8 +239,14 @@ export function workflowHandlers(db: MockDb) {
     http.post("/api/compile", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
-      const workflow = (await request.json()) as SentWorkflow;
-      const plan = planOf(workflow);
+      const workflow = (await request.json()) as WorkflowContent;
+      let plan: LogicalPlan;
+      try {
+        plan = planOf(workflow, undefined, versionPathsOf(db, workflow));
+      } catch (error) {
+        if (!(error instanceof WorkflowRefused)) throw error;
+        return errorResponse(400, error.message);
+      }
       const { outputs, errors } = evaluate(plan, db.files);
       const operatorErrors = Object.fromEntries(
         Object.entries(errors).map(([operatorId, message]) => [

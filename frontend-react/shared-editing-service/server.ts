@@ -34,7 +34,7 @@
 // Keeping documents in step and passing presence on is Hocuspocus's work; what is Texera's own is in the hooks.
 
 import { type DirectConnection, type Document, type Hocuspocus, Server } from "@hocuspocus/server";
-import { lineageOf, progressOf, readContent, writeContent } from "@/lib/workflow/document";
+import { keepRules, lineageOf, progressOf, readContent, writeContent } from "@/lib/workflow/document";
 import { type Entry, roomRefilled, type SaveNotice, workflowIdOf } from "@/lib/workflow/shared-editing";
 import { answerHttpRequest } from "./api";
 import { type Backend, BackendError } from "./backend";
@@ -130,6 +130,9 @@ export function createSharedEditingServer(
     async onLoadDocument({ document, documentName, context }) {
       const { content } = await backend.open(workflowOf(documentName), context.token);
       writeContent(document, content);
+      // From here on, a change that breaks a rule of the workflow's shape is taken back, whoever made it. The
+      // listener goes with the document when the room is let go.
+      keepRules(document);
       savedUpTo.set(document, progressOf(document));
     },
 

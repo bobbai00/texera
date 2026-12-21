@@ -20,49 +20,44 @@
 // The workflow being edited, as a Yjs document, so that several people can edit it at once and each of them can
 // undo their own changes. Everything on the canvas is read and changed through this module; nothing else touches
 // the Yjs types. The shared editing service fills the document from the saved workflow and saves what it holds
-// (readContent, writeContent); the app changes it (WorkflowDocument).
+// (readContent, writeContent); the app changes it (WorkflowDocument). A change that would break a rule of the
+// workflow's shape (rules.ts) is refused, wherever it comes from: here, before it is made, and in the room, where
+// a change that breaks one all the same, as two made at once can, is taken back (keepRules).
 //
 // How much of a change is kept when two people change the same thing at once:
-//   operators, links, positions   one by one: adding, moving or removing one leaves the others
-//   an operator's properties      one by one: two people changing different properties both keep their change
-//   an operator's code            letter by letter: two people typing in one piece of code both keep their typing
-//   the comments in a box         one by one: two people commenting at once both keep their comment
-//   the resources put on it       one by one: two people putting a resource on the workflow both keep theirs
+//   nodes, reads, places          one by one: adding, moving or removing one leaves the others
+//   an operation's settings       one by one: two people changing different settings both keep their change
+//   an operation's code           letter by letter: two people typing in one piece of code both keep their typing
+//   the comments of a note        one by one: two people commenting at once both keep their comment
 
 import * as Y from "yjs";
 import { codeLanguage, codeProperty } from "./code";
 import { sameValue } from "./diff";
-import { linkProblem, nextPortId } from "./links";
-import type {
-  Comment,
-  CommentBox,
-  DraftResource,
-  Link,
-  Operator,
-  Point,
-  WorkflowContent,
-  WorkflowPiece,
-  WorkflowSettings,
+import {
+  emptyContent,
+  emptyPiece,
+  type ExternalResourceNode,
+  type Note,
+  type NoteComment,
+  type OperationNode,
+  type Point,
+  type Port,
+  placesOf,
+  type Read,
+  type ResultNode,
+  resultIdOf,
+  type VersionNode,
+  type WorkflowContent,
+  type WorkflowPiece,
+  type WorkflowSettings,
 } from "./model";
-import { draftResourceKey, emptyContent } from "./model";
+import { changeProblem } from "./rules";
 
-/** The parts of an operator that are changed as a whole. Its properties are changed with setOperatorProperties. */
-export type OperatorPatch = Partial<
-  Pick<
-    Operator,
-    "customDisplayName" | "isDisabled" | "viewResult" | "markedForReuse" | "showAdvanced" | "operatorVersion"
-  >
->;
+/** The parts of an operation that are changed as a whole. Its settings are changed with setSetting. */
+export type OperationPatch = Partial<Pick<OperationNode, "name" | "disabled" | "operatorVersion">>;
 
-/** What can be removed from the canvas together. */
-export interface ElementIds {
-  operators?: string[];
-  links?: string[];
-  commentBoxes?: string[];
-}
-
-/** Which comment of a box: the one its author made at that moment. */
-export type CommentRef = Pick<Comment, "creatorID" | "creationTime">;
+/** Which comment of a note: the one its author made at that moment. */
+export type CommentRef = Pick<NoteComment, "creatorID" | "creationTime">;
 
 /** Whether there is a change of this user's to undo or to redo. */
 export interface History {
@@ -70,100 +65,176 @@ export interface History {
   canRedo: boolean;
 }
 
-const contentKeys = new Set(["operators", "operatorPositions", "links", "commentBoxes", "resources"]);
+/** The last change the room refused, and why: every canvas in the room says so. */
+export interface RefusedChange {
+  message: string;
+  /** When, in epoch milliseconds, by the room's clock. */
+  at: number;
+}
+
+/** A node as the document keeps it: its place is kept apart, so that moving it and changing it never clash. */
+type Unplaced<T> = Omit<T, "position">;
 
 /** Where each part of a workflow is kept in a Yjs document. */
 function partsOf(doc: Y.Doc) {
   return {
-    operators: doc.getMap<Y.Map<unknown>>("operators"),
+    versions: doc.getMap<Unplaced<VersionNode>>("versions"),
+    externalResources: doc.getMap<Unplaced<ExternalResourceNode>>("externalResources"),
+    results: doc.getMap<Unplaced<ResultNode>>("results"),
+    /** Each operation as a map, its settings as a map in it, and its code as text in that. */
+    operations: doc.getMap<Y.Map<unknown>>("operations"),
+    reads: doc.getMap<Read>("reads"),
+    /** Each note as a map, its comments as an array in it. */
+    notes: doc.getMap<Y.Map<unknown>>("notes"),
+    /** The place of every node, by its id. */
     positions: doc.getMap<Point>("positions"),
-    links: doc.getMap<Link>("links"),
-    commentBoxes: doc.getMap<Y.Map<unknown>>("commentBoxes"),
-    /** The resources put on the workflow, by their keys (draftResourceKey). */
-    resources: doc.getMap<DraftResource>("resources"),
-    /** The settings, and every other part of the content that is not drawn, such as the Form View's formBinding. */
-    rest: doc.getMap<unknown>("rest"),
+    settings: doc.getMap<unknown>("settings"),
   };
 }
 
-/** The workflow a Yjs document holds, as it is saved. */
+const origin: Point = { x: 0, y: 0 };
+
+/** The workflow a Yjs document holds, as it is saved: each part in the order of its ids. */
 export function readContent(doc: Y.Doc): WorkflowContent {
-  const { operators, positions, links, commentBoxes, resources, rest } = partsOf(doc);
+  const parts = partsOf(doc);
+  const placed = <T>(node: T & { id: string }) => ({ ...node, position: parts.positions.get(node.id) ?? origin });
+  const values = <T>(map: Y.Map<T>) =>
+    [...map.keys()]
+      .sort()
+      .map(id => (map.get(id) instanceof Y.Map ? (map.get(id) as Y.Map<unknown>).toJSON() : map.get(id)) as T);
   return {
-    ...emptyContent,
-    ...(rest.toJSON() as Partial<WorkflowContent>),
-    // In the order of their ids, so that the saved content does not depend on who added what first.
-    operators: sortedValues(operators.toJSON() as Record<string, Operator>),
-    operatorPositions: positions.toJSON(),
-    links: sortedValues(links.toJSON() as Record<string, Link>),
-    commentBoxes: sortedValues(commentBoxes.toJSON() as Record<string, CommentBox>),
-    // A workflow with no resource put on it is saved without the part, as it was before resources could be.
-    ...(resources.size > 0 && { resources: sortedValues(resources.toJSON() as Record<string, DraftResource>) }),
+    versions: values(parts.versions).map(placed),
+    externalResources: values(parts.externalResources).map(placed),
+    results: values(parts.results).map(placed),
+    operations: values(parts.operations as Y.Map<unknown>).map(each => placed(each as Unplaced<OperationNode>)),
+    reads: values(parts.reads),
+    notes: values(parts.notes as Y.Map<unknown>).map(each => placed(each as Unplaced<Note>)),
+    settings: { ...emptyContent.settings, ...(parts.settings.toJSON() as Partial<WorkflowSettings>) },
   };
 }
+
+/** What a change that fills a document is made by: it starts what the room keeps to the rules from (keepRules). */
+const filling = Symbol("filling");
 
 /**
  * Puts a saved workflow into a Yjs document, in place of what it holds. It is nobody's change to undo.
  *
  * Each filling starts a lineage. Two documents filled from the same saved workflow hold the same workflow, but
- * Yjs cannot know that: bringing them together keeps one filling's operators or the other's by chance, and with
- * the loser goes whatever was changed in it. So a document is only ever brought together with documents of its
- * own lineage, which lineageOf() names.
+ * Yjs cannot know that: bringing them together keeps one filling's nodes or the other's by chance, and with the
+ * loser goes whatever was changed in it. So a document is only ever brought together with documents of its own
+ * lineage, which lineageOf() names.
  */
 export function writeContent(doc: Y.Doc, content: WorkflowContent): void {
-  const { operators, positions, links, commentBoxes, resources, rest } = partsOf(doc);
+  const parts = partsOf(doc);
   doc.transact(() => {
     doc.getMap<string>("room").set("lineage", crypto.randomUUID());
-    for (const map of [operators, positions, links, commentBoxes, resources, rest]) map.clear();
-    for (const operator of content.operators) operators.set(operator.operatorID, sharedOperator(operator));
-    for (const [id, position] of Object.entries(content.operatorPositions)) positions.set(id, position);
-    for (const link of content.links) links.set(link.linkID, link);
-    for (const box of content.commentBoxes) commentBoxes.set(box.commentBoxID, sharedCommentBox(box));
-    for (const resource of content.resources ?? []) resources.set(draftResourceKey(resource), resource);
-    for (const [key, value] of Object.entries(content)) if (!contentKeys.has(key)) rest.set(key, value);
-  });
+    for (const map of Object.values(parts)) map.clear();
+    fill(parts, content);
+    for (const [key, value] of Object.entries(content.settings)) parts.settings.set(key, value);
+  }, filling);
+}
+
+/** Puts a piece of a workflow into a document's parts, beside what they hold. */
+function fill(parts: ReturnType<typeof partsOf>, piece: Partial<WorkflowPiece>): void {
+  for (const node of piece.versions ?? []) parts.versions.set(node.id, withoutPlace(node));
+  for (const node of piece.externalResources ?? []) parts.externalResources.set(node.id, withoutPlace(node));
+  for (const node of piece.results ?? []) parts.results.set(node.id, withoutPlace(node));
+  for (const operation of piece.operations ?? []) parts.operations.set(operation.id, sharedOperation(operation));
+  for (const read of piece.reads ?? []) parts.reads.set(read.id, read);
+  for (const note of piece.notes ?? []) parts.notes.set(note.id, sharedNote(note));
+  for (const [id, position] of Object.entries(placesOf(emptyPieceOf(piece)))) parts.positions.set(id, position);
+}
+
+/** A piece with every part, those it leaves out empty. */
+function emptyPieceOf(piece: Partial<WorkflowPiece>): WorkflowPiece {
+  return { ...emptyPiece, ...piece };
 }
 
 /**
  * Makes in a document the changes that turn one workflow into another, and only those, as one change: what anyone
  * else changed in the document since `base` was read stays, unless they changed the very same thing. This is how
  * someone who is not in the room changes the workflow, as an agent does: it reads what the room holds, changes its
- * own copy, and gives back what it started from with what it made of it. Code is retyped where it differs, and an
- * operator someone else removed meanwhile stays removed.
+ * own copy, and gives back what it started from with what it made of it. Code is retyped where it differs, and a node
+ * someone else removed meanwhile stays removed. It checks no rule: changesProblem() says whether the room takes it.
  */
-export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent, origin?: unknown): void {
-  const { operators, positions, links, commentBoxes, resources, rest } = partsOf(doc);
-  const before = new Map(base.operators.map(operator => [operator.operatorID, operator]));
+export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent, by?: unknown): void {
+  const parts = partsOf(doc);
   doc.transact(() => {
-    for (const id of before.keys()) {
-      if (!next.operators.some(operator => operator.operatorID === id)) operators.delete(id);
+    changeEntries(parts.versions, unplaced(base.versions), unplaced(next.versions));
+    changeEntries(parts.externalResources, unplaced(base.externalResources), unplaced(next.externalResources));
+    changeEntries(parts.results, unplaced(base.results), unplaced(next.results));
+    changeEntries(parts.reads, byId(base.reads), byId(next.reads));
+    changeEntries(parts.positions, placesOf(base), placesOf(next));
+    const before = new Map(base.operations.map(operation => [operation.id, operation]));
+    for (const id of before.keys())
+      if (!next.operations.some(operation => operation.id === id)) parts.operations.delete(id);
+    for (const operation of next.operations) {
+      const was = before.get(operation.id);
+      const shared = parts.operations.get(operation.id);
+      if (!was) parts.operations.set(operation.id, sharedOperation(operation));
+      else if (shared) changeOperation(shared, was, operation);
     }
-    for (const operator of next.operators) {
-      const was = before.get(operator.operatorID);
-      const shared = operators.get(operator.operatorID);
-      if (!was) operators.set(operator.operatorID, sharedOperator(operator));
-      else if (shared) changeOperator(shared, was, operator);
+    const notesBefore = unplaced(base.notes);
+    const notesAfter = unplaced(next.notes);
+    for (const id of Object.keys(notesBefore)) if (!(id in notesAfter)) parts.notes.delete(id);
+    for (const [id, note] of Object.entries(notesAfter)) {
+      if (!sameValue(notesBefore[id], note)) parts.notes.set(id, sharedNote({ ...note, position: origin }));
     }
-    changeEntries(positions, base.operatorPositions, next.operatorPositions);
-    changeEntries(
-      links,
-      byId(base.links, link => link.linkID),
-      byId(next.links, link => link.linkID)
-    );
-    const boxesBefore = byId(base.commentBoxes, box => box.commentBoxID);
-    for (const id of Object.keys(boxesBefore)) {
-      if (!next.commentBoxes.some(box => box.commentBoxID === id)) commentBoxes.delete(id);
+    changeEntries(parts.settings, { ...base.settings }, { ...next.settings });
+  }, by);
+}
+
+/**
+ * Why the changes that turn `base` into `next` would be refused in a document as it is now: the first rule of the
+ * workflow's shape that they would break (rules.ts). None where they would not. The document is not changed.
+ */
+export function changesProblem(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent): string | undefined {
+  const trial = new Y.Doc();
+  Y.applyUpdate(trial, Y.encodeStateAsUpdate(doc));
+  applyChanges(trial, base, next);
+  const problem = changeProblem(readContent(doc), readContent(trial));
+  trial.destroy();
+  return problem;
+}
+
+/** What takes back a change that breaks a rule, so that it does not take back its own. */
+const keeper = Symbol("keeper");
+
+/**
+ * Keeps a document to the rules of the workflow's shape, as the room does for everyone in it: a change that breaks
+ * one, whoever made it, is taken back at once, and the room says why (refusedChangeOf). Each person's canvas offers no
+ * such change, but two changes made at once can break one together, as two reads that close a cycle between them.
+ * Returns what stops it.
+ */
+export function keepRules(doc: Y.Doc): () => void {
+  let kept = readContent(doc);
+  const guard = (transaction: Y.Transaction) => {
+    if (transaction.origin === keeper) return;
+    const now = readContent(doc);
+    const problem = transaction.origin === filling ? undefined : changeProblem(kept, now);
+    if (problem === undefined) {
+      kept = now;
+      return;
     }
-    for (const box of next.commentBoxes) {
-      if (!sameValue(boxesBefore[box.commentBoxID], box)) commentBoxes.set(box.commentBoxID, sharedCommentBox(box));
-    }
-    changeEntries(
-      resources,
-      byId(base.resources ?? [], draftResourceKey),
-      byId(next.resources ?? [], draftResourceKey)
-    );
-    changeEntries(rest, restOf(base), restOf(next));
-  }, origin);
+    const taken = kept;
+    doc.transact(() => {
+      applyChanges(doc, now, taken, keeper);
+      refuse(doc, problem);
+    }, keeper);
+  };
+  doc.on("afterTransaction", guard);
+  return () => doc.off("afterTransaction", guard);
+}
+
+/** Says in a document that a change was refused, and why, for every canvas in the room to show. */
+export function refuse(doc: Y.Doc, message: string): void {
+  const refused: RefusedChange = { message, at: Date.now() };
+  doc.transact(() => doc.getMap<unknown>("room").set("refused", refused), keeper);
+}
+
+/** The last change refused in a document, if any was. */
+export function refusedChangeOf(doc: Y.Doc): RefusedChange | undefined {
+  return doc.getMap<unknown>("room").get("refused") as RefusedChange | undefined;
 }
 
 /** The filling that a document's content came from. Undefined for a document that was never filled. */
@@ -187,12 +258,7 @@ export function isAt(doc: Y.Doc, progress: string): boolean {
 
 export class WorkflowDocument {
   readonly doc: Y.Doc;
-  private readonly operators: Y.Map<Y.Map<unknown>>;
-  private readonly positions: Y.Map<Point>;
-  private readonly links: Y.Map<Link>;
-  private readonly commentBoxes: Y.Map<Y.Map<unknown>>;
-  private readonly resources: Y.Map<DraftResource>;
-  private readonly rest: Y.Map<unknown>;
+  private readonly parts: ReturnType<typeof partsOf>;
   private readonly undoManager: Y.UndoManager;
   private readonly listeners = new Set<() => void>();
   private cachedContent: WorkflowContent | undefined;
@@ -200,19 +266,12 @@ export class WorkflowDocument {
 
   constructor(doc = new Y.Doc()) {
     this.doc = doc;
-    ({
-      operators: this.operators,
-      positions: this.positions,
-      links: this.links,
-      commentBoxes: this.commentBoxes,
-      resources: this.resources,
-      rest: this.rest,
-    } = partsOf(doc));
+    this.parts = partsOf(doc);
     // Only this user's own changes are undone: they are the ones made with this document as their origin.
-    this.undoManager = new Y.UndoManager(
-      [this.operators, this.positions, this.links, this.commentBoxes, this.resources, this.rest],
-      { trackedOrigins: new Set([this]), captureTimeout: 300 }
-    );
+    this.undoManager = new Y.UndoManager(Object.values(this.parts), {
+      trackedOrigins: new Set([this]),
+      captureTimeout: 300,
+    });
     doc.on("update", this.changed);
     this.undoManager.on("stack-item-added", this.changed);
     this.undoManager.on("stack-item-popped", this.changed);
@@ -230,88 +289,107 @@ export class WorkflowDocument {
 
   history = (): History => this.cachedHistory;
 
+  /** The last change the room refused: the canvas says why. */
+  refused = (): RefusedChange | undefined => refusedChangeOf(this.doc);
+
   /**
-   * The code of an operator that is written as code, as text that several people can type in at once. The code
+   * The code of an operation that is written as code, as text that several people can type in at once. The code
    * editor changes it directly; those changes are undone in the code editor, not on the canvas.
    */
-  code(operatorId: string): Y.Text | undefined {
-    const properties = this.operators.get(operatorId)?.get("operatorProperties") as Y.Map<unknown> | undefined;
-    const code = properties?.get(codeProperty);
+  code(operationId: string): Y.Text | undefined {
+    const code = this.settingsOf(operationId)?.get(codeProperty);
     return code instanceof Y.Text ? code : undefined;
   }
 
   /**
-   * Types into an operator's code at a place, as the code editor does, as when a parameter is declared in it from
-   * the operator's properties. Unlike what is typed in the code editor, it is undone with the canvas's changes.
+   * Types into an operation's code at a place, as when a parameter is declared in it from the operation's settings.
+   * Unlike what is typed in the code editor, it is undone with the canvas's changes.
    */
-  typeCode(operatorId: string, offset: number, text: string): void {
-    const code = this.code(operatorId);
+  typeCode(operationId: string, offset: number, text: string): void {
+    const code = this.code(operationId);
     if (code) this.change(() => code.insert(offset, text));
   }
 
   /**
-   * Puts a piece on the canvas: one operator from the menu, or what is pasted, with the links between its
-   * operators and its comment boxes. An operator without a place goes to the top left.
+   * Puts a piece on the workflow: an operation with its results and what it reads, a resource, what is pasted, a
+   * note. Returns why it is refused, if it would break a rule (rules.ts), and then adds nothing.
    */
-  add({ operators = [], operatorPositions = {}, links = [], commentBoxes = [] }: Partial<WorkflowPiece>): void {
-    this.change(() => {
-      for (const operator of operators) {
-        this.operators.set(operator.operatorID, sharedOperator(operator));
-        this.positions.set(operator.operatorID, operatorPositions[operator.operatorID] ?? { x: 0, y: 0 });
-      }
-      for (const link of links) this.links.set(link.linkID, link);
-      for (const box of commentBoxes) this.commentBoxes.set(box.commentBoxID, sharedCommentBox(box));
-    });
-  }
-
-  /** Removes operators, links and comment boxes. A link goes with either of its operators. */
-  remove({ operators = [], links = [], commentBoxes = [] }: ElementIds): void {
-    this.change(() => {
-      const gone = new Set(operators);
-      for (const id of operators) {
-        this.operators.delete(id);
-        this.positions.delete(id);
-      }
-      for (const [id, link] of this.links) {
-        if (links.includes(id) || gone.has(link.source.operatorID) || gone.has(link.target.operatorID)) {
-          this.links.delete(id);
-        }
-      }
-      for (const id of commentBoxes) this.commentBoxes.delete(id);
-    });
-  }
-
-  /** Moves operators and comment boxes to new places on the canvas, each by its id. */
-  move(positions: Record<string, Point>): void {
-    this.change(() => {
-      for (const [id, position] of Object.entries(positions)) {
-        if (this.operators.has(id)) this.positions.set(id, position);
-        this.commentBoxes.get(id)?.set("commentBoxPosition", position);
-      }
-    });
-  }
-
-  /** Starts a comment box at a place on the canvas, with its first comment, and returns the box's id. */
-  addCommentBox(position: Point, comment: Comment): string {
-    const commentBoxID = `commentBox-${crypto.randomUUID()}`;
-    this.change(() =>
-      this.commentBoxes.set(
-        commentBoxID,
-        sharedCommentBox({ commentBoxID, commentBoxPosition: position, comments: [comment] })
+  add(piece: Partial<WorkflowPiece>): string | undefined {
+    const before = this.content();
+    const whole = emptyPieceOf(piece);
+    const after = Object.fromEntries(
+      Object.entries(before).map(([key, value]) =>
+        key === "settings"
+          ? [key, value]
+          : [key, [...(value as unknown[]), ...(whole[key as keyof WorkflowPiece] as unknown[])]]
       )
-    );
-    return commentBoxID;
+    ) as unknown as WorkflowContent;
+    const problem = changeProblem(before, after);
+    if (problem === undefined) this.change(() => fill(this.parts, whole));
+    return problem;
   }
 
-  /** Adds a comment at the end of a box. */
-  addComment(boxId: string, comment: Comment): void {
-    const comments = this.commentsOf(boxId);
+  /** Draws a "reads" edge. Returns why it is refused, if it would break a rule, and then draws nothing. */
+  read(read: Read): string | undefined {
+    return this.add({ reads: [read] });
+  }
+
+  /**
+   * Removes nodes and edges by their ids, with everything that cannot be without them: an operation with its results,
+   * and a node with every read of it and into it. A result goes only with its operation.
+   */
+  remove(ids: readonly string[]): void {
+    const content = this.content();
+    const gone = new Set(ids.filter(id => !this.parts.results.has(id)));
+    for (const result of content.results) if (gone.has(result.operation)) gone.add(result.id);
+    const reads = content.reads.filter(
+      read => gone.has(read.id) || gone.has(read.resource) || gone.has(read.operation)
+    );
+    if (gone.size === 0) return;
+    this.change(() => {
+      for (const read of reads) this.parts.reads.delete(read.id);
+      for (const id of gone) {
+        for (const part of [
+          this.parts.versions,
+          this.parts.externalResources,
+          this.parts.results,
+          this.parts.operations,
+          this.parts.notes,
+        ] as Y.Map<unknown>[]) {
+          part.delete(id);
+        }
+        this.parts.positions.delete(id);
+      }
+    });
+  }
+
+  /** Moves nodes to new places, each by its id. */
+  move(places: Record<string, Point>): void {
+    const placed = Object.entries(places).filter(([id, place]) => !sameValue(this.parts.positions.get(id), place));
+    if (placed.length === 0) return;
+    this.change(() => {
+      for (const [id, place] of placed) if (this.parts.positions.has(id)) this.parts.positions.set(id, place);
+    });
+  }
+
+  /** Starts a note at a place, with its first comment, and returns its id. */
+  addNote(position: Point, comment: NoteComment, id: string): string {
+    this.change(() => {
+      this.parts.notes.set(id, sharedNote({ id, comments: [comment], position }));
+      this.parts.positions.set(id, position);
+    });
+    return id;
+  }
+
+  /** Adds a comment at the end of a note. */
+  addComment(noteId: string, comment: NoteComment): void {
+    const comments = this.commentsOf(noteId);
     if (comments) this.change(() => comments.push([comment]));
   }
 
   /** Changes what a comment says. Who made it, and when, stays. */
-  editComment(boxId: string, ref: CommentRef, content: string): void {
-    const comments = this.commentsOf(boxId);
+  editComment(noteId: string, ref: CommentRef, content: string): void {
+    const comments = this.commentsOf(noteId);
     const index = comments ? indexOf(comments, ref) : -1;
     if (!comments || index < 0) return;
     this.change(() => {
@@ -321,115 +399,133 @@ export class WorkflowDocument {
     });
   }
 
-  /** Removes a comment. A box whose last comment goes goes with it. */
-  removeComment(boxId: string, ref: CommentRef): void {
-    const comments = this.commentsOf(boxId);
+  /** Removes a comment. A note whose last comment goes goes with it. */
+  removeComment(noteId: string, ref: CommentRef): void {
+    const comments = this.commentsOf(noteId);
     const index = comments ? indexOf(comments, ref) : -1;
     if (!comments || index < 0) return;
     this.change(() => {
       comments.delete(index);
-      if (comments.length === 0) this.commentBoxes.delete(boxId);
-    });
-  }
-
-  /** Links two ports. It refuses a link that linkProblem() names a problem with. */
-  link(link: Link): void {
-    const problem = linkProblem(this.content(), link.source, link.target);
-    if (problem) throw new Error(problem);
-    this.change(() => this.links.set(link.linkID, link));
-  }
-
-  /**
-   * Sets one property of an operator, or clears it. Someone else's change to another property at the same moment
-   * stays. The code of an operator is not set here: it is typed into, through code().
-   */
-  setOperatorProperty(operatorId: string, key: string, value: unknown): void {
-    const properties = this.operators.get(operatorId)?.get("operatorProperties") as Y.Map<unknown> | undefined;
-    if (!properties || properties.get(key) instanceof Y.Text) return;
-    this.change(() => {
-      if (value === undefined) properties.delete(key);
-      else properties.set(key, value);
-    });
-  }
-
-  /** Changes an operator's name, or turns one of its switches on or off. */
-  patchOperator(operatorId: string, patch: OperatorPatch): void {
-    const operator = this.operators.get(operatorId);
-    if (!operator) return;
-    this.change(() => {
-      for (const [key, value] of Object.entries(patch)) operator.set(key, value);
-    });
-  }
-
-  /** Adds a port to a side of an operator that lets its user add ports. */
-  addPort(operatorId: string, side: "input" | "output"): void {
-    const operator = this.operators.get(operatorId);
-    if (!operator) return;
-    const key = side === "input" ? "inputPorts" : "outputPorts";
-    const ports = operator.get(key) as Operator["inputPorts"];
-    const port = { portID: nextPortId(ports, side), displayName: "", disallowMultiInputs: false, isDynamicPort: true };
-    this.change(() => operator.set(key, [...ports, port]));
-  }
-
-  /** Removes the last port of a side of an operator, with the links on it, if the user added that port. */
-  removePort(operatorId: string, side: "input" | "output"): void {
-    const operator = this.operators.get(operatorId);
-    if (!operator) return;
-    const key = side === "input" ? "inputPorts" : "outputPorts";
-    const ports = operator.get(key) as Operator["inputPorts"];
-    const last = ports.at(-1);
-    if (!last?.isDynamicPort) return;
-    this.change(() => {
-      operator.set(key, ports.slice(0, -1));
-      for (const [id, link] of this.links) {
-        const end = side === "input" ? link.target : link.source;
-        if (end.operatorID === operatorId && end.portID === last.portID) this.links.delete(id);
+      if (comments.length === 0) {
+        this.parts.notes.delete(noteId);
+        this.parts.positions.delete(noteId);
       }
     });
   }
 
   /**
-   * Puts a whole workflow in place of what is there, as when an earlier version is restored: one step to undo,
-   * and one change to everyone else. Only what differs is changed, so that someone changing a part that is the
-   * same keeps their change, and code that differs is retyped where it differs, so that whoever has it open
-   * keeps their place.
+   * Sets one setting of an operation, or clears it. Someone else's change to another setting at the same moment
+   * stays. The code of an operation is not set here: it is typed into, through code().
+   */
+  setSetting(operationId: string, key: string, value: unknown): void {
+    const settings = this.settingsOf(operationId);
+    if (!settings || settings.get(key) instanceof Y.Text) return;
+    this.change(() => {
+      if (value === undefined) settings.delete(key);
+      else settings.set(key, value);
+    });
+  }
+
+  /** Changes an operation's name, or turns it on or off. */
+  patchOperation(operationId: string, patch: OperationPatch): void {
+    const operation = this.parts.operations.get(operationId);
+    if (!operation) return;
+    this.change(() => {
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === undefined) operation.delete(key);
+        else operation.set(key, value);
+      }
+    });
+  }
+
+  /** Whether a result is kept when the workflow is executed. */
+  keep(resultId: string, kept: boolean): void {
+    const result = this.parts.results.get(resultId);
+    if (result && result.kept !== kept) this.change(() => this.parts.results.set(resultId, { ...result, kept }));
+  }
+
+  /**
+   * Adds a port to a side of an operation that lets its user add ports: an output port comes with its result, placed
+   * under the operation's last.
+   */
+  addPort(operationId: string, side: "input" | "output"): void {
+    const operation = this.content().operations.find(each => each.id === operationId);
+    const shared = this.parts.operations.get(operationId);
+    if (!operation || !shared) return;
+    const ports = side === "input" ? operation.inputPorts : operation.outputPorts;
+    const port: Port = {
+      portID: nextPortId(ports, side),
+      displayName: "",
+      disallowMultiInputs: false,
+      isDynamicPort: true,
+    };
+    this.change(() => {
+      shared.set(side === "input" ? "inputPorts" : "outputPorts", [...ports, port]);
+      if (side === "input") return;
+      const id = resultIdOf(operationId, port.portID);
+      const last = this.content()
+        .results.filter(result => result.operation === operationId)
+        .at(-1)?.position;
+      const place = last ? { x: last.x, y: last.y + 72 } : { x: operation.position.x + 96, y: operation.position.y };
+      this.parts.results.set(id, { id, operation: operationId, port: port.portID, kept: false });
+      this.parts.positions.set(id, place);
+    });
+  }
+
+  /** Removes the last port of a side of an operation, if its user added it, with its result and the reads on it. */
+  removePort(operationId: string, side: "input" | "output"): void {
+    const content = this.content();
+    const operation = content.operations.find(each => each.id === operationId);
+    const shared = this.parts.operations.get(operationId);
+    const ports = side === "input" ? operation?.inputPorts : operation?.outputPorts;
+    const last = ports?.at(-1);
+    if (!shared || !ports || !last?.isDynamicPort) return;
+    const result = content.results.find(each => each.operation === operationId && each.port === last.portID);
+    this.change(() => {
+      shared.set(side === "input" ? "inputPorts" : "outputPorts", ports.slice(0, -1));
+      for (const read of content.reads) {
+        const onIt =
+          side === "input" ? read.operation === operationId && read.port === last.portID : read.resource === result?.id;
+        if (onIt) this.parts.reads.delete(read.id);
+      }
+      if (result) {
+        this.parts.results.delete(result.id);
+        this.parts.positions.delete(result.id);
+      }
+    });
+  }
+
+  /**
+   * Puts a whole workflow in place of what is there, as when an earlier version is restored: one step to undo, and one
+   * change to everyone else. Only what differs is changed, so that someone changing a part that is the same keeps
+   * their change, and code that differs is retyped where it differs, so that whoever has it open keeps their place.
    */
   restore(content: WorkflowContent): void {
     this.change(() => {
-      const operators = new Map(content.operators.map(operator => [operator.operatorID, operator]));
-      for (const id of [...this.operators.keys()]) if (!operators.has(id)) this.operators.delete(id);
-      for (const operator of content.operators) {
-        const shared = this.operators.get(operator.operatorID);
-        if (shared) restoreOperator(shared, operator);
-        else this.operators.set(operator.operatorID, sharedOperator(operator));
+      const { operations, notes, positions, settings, ...plain } = this.parts;
+      restoreMap(plain.versions, unplaced(content.versions));
+      restoreMap(plain.externalResources, unplaced(content.externalResources));
+      restoreMap(plain.results, unplaced(content.results));
+      restoreMap(plain.reads, byId(content.reads));
+      restoreMap(positions, placesOf(content));
+      restoreMap(settings, { ...content.settings });
+      const wanted = new Map(content.operations.map(operation => [operation.id, operation]));
+      for (const id of [...operations.keys()]) if (!wanted.has(id)) operations.delete(id);
+      for (const operation of content.operations) {
+        const shared = operations.get(operation.id);
+        if (shared) restoreOperation(shared, operation);
+        else operations.set(operation.id, sharedOperation(operation));
       }
-      restoreMap(this.positions, content.operatorPositions);
-      restoreMap(this.links, Object.fromEntries(content.links.map(link => [link.linkID, link])));
-      const boxes = new Map(content.commentBoxes.map(box => [box.commentBoxID, box]));
-      for (const id of [...this.commentBoxes.keys()]) if (!boxes.has(id)) this.commentBoxes.delete(id);
-      for (const box of content.commentBoxes) {
-        if (!sameValue(this.commentBoxes.get(box.commentBoxID)?.toJSON(), box)) {
-          this.commentBoxes.set(box.commentBoxID, sharedCommentBox(box));
-        }
+      const wantedNotes = unplaced(content.notes);
+      for (const id of [...notes.keys()]) if (!(id in wantedNotes)) notes.delete(id);
+      for (const [id, note] of Object.entries(wantedNotes)) {
+        if (!sameValue(notes.get(id)?.toJSON(), note)) notes.set(id, sharedNote({ ...note, position: origin }));
       }
-      restoreMap(this.resources, byId(content.resources ?? [], draftResourceKey));
-      restoreMap(this.rest, restOf(content));
     });
   }
 
-  /** Puts a resource on the workflow. One that is on it already stays as it is. */
-  putResource(resource: DraftResource): void {
-    const key = draftResourceKey(resource);
-    if (!this.resources.has(key)) this.change(() => this.resources.set(key, resource));
-  }
-
-  /** Takes a resource off the workflow, by its key (draftResourceKey). */
-  removeResource(key: string): void {
-    if (this.resources.has(key)) this.change(() => this.resources.delete(key));
-  }
-
   setSettings(settings: WorkflowSettings): void {
-    this.change(() => this.rest.set("settings", settings));
+    this.change(() => restoreMap(this.parts.settings, { ...settings }));
   }
 
   undo(): void {
@@ -447,8 +543,12 @@ export class WorkflowDocument {
     this.listeners.clear();
   }
 
-  private commentsOf(boxId: string): Y.Array<Comment> | undefined {
-    return this.commentBoxes.get(boxId)?.get("comments") as Y.Array<Comment> | undefined;
+  private settingsOf(operationId: string): Y.Map<unknown> | undefined {
+    return this.parts.operations.get(operationId)?.get("settings") as Y.Map<unknown> | undefined;
+  }
+
+  private commentsOf(noteId: string): Y.Array<NoteComment> | undefined {
+    return this.parts.notes.get(noteId)?.get("comments") as Y.Array<NoteComment> | undefined;
   }
 
   /** Makes a change of this user's: one step to everyone else, and one step to undo. */
@@ -467,45 +567,51 @@ export class WorkflowDocument {
   };
 }
 
-/** An operator as it is kept in the document: its properties one by one, its code as text, the rest as it is. */
-function sharedOperator({ operatorProperties, ...operator }: Operator): Y.Map<unknown> {
-  const shared = new Y.Map<unknown>(Object.entries(operator));
-  const properties = new Y.Map<unknown>(Object.entries(operatorProperties));
-  const code = operatorProperties[codeProperty];
-  if (codeLanguage(operator.operatorType) && typeof code === "string") properties.set(codeProperty, new Y.Text(code));
-  shared.set("operatorProperties", properties);
+/** The id of the next port on a side of an operation: ports are numbered in order, from 0. */
+function nextPortId(ports: Port[], side: "input" | "output"): string {
+  const taken = ports.map(port => Number(port.portID.slice(side.length + 1)));
+  return `${side}-${Math.max(-1, ...taken) + 1}`;
+}
+
+/** An operation as it is kept in the document: its settings one by one, its code as text, its place apart. */
+function sharedOperation(node: OperationNode): Y.Map<unknown> {
+  const { settings, ...operation } = withoutPlace(node);
+  const shared = new Y.Map<unknown>(Object.entries(operation));
+  const kept = new Y.Map<unknown>(Object.entries(settings));
+  const code = settings[codeProperty];
+  if (codeLanguage(operation.operatorType) && typeof code === "string") kept.set(codeProperty, new Y.Text(code));
+  shared.set("settings", kept);
   return shared;
 }
 
-/** Makes a shared operator what an operator is, changing only what differs. */
-function restoreOperator(shared: Y.Map<unknown>, { operatorProperties, ...operator }: Operator): void {
-  const properties = shared.get("operatorProperties") as Y.Map<unknown>;
-  for (const key of [...shared.keys()]) if (key !== "operatorProperties" && !(key in operator)) shared.delete(key);
-  for (const [key, value] of Object.entries(operator)) if (!sameValue(shared.get(key), value)) shared.set(key, value);
-  for (const key of [...properties.keys()]) if (!(key in operatorProperties)) properties.delete(key);
-  for (const [key, value] of Object.entries(operatorProperties)) {
-    const current = properties.get(key);
+/** Makes a shared operation what an operation is, changing only what differs. */
+function restoreOperation(shared: Y.Map<unknown>, node: OperationNode): void {
+  const { settings, ...operation } = withoutPlace(node);
+  const kept = shared.get("settings") as Y.Map<unknown>;
+  for (const key of [...shared.keys()]) if (key !== "settings" && !(key in operation)) shared.delete(key);
+  for (const [key, value] of Object.entries(operation)) if (!sameValue(shared.get(key), value)) shared.set(key, value);
+  for (const key of [...kept.keys()]) if (!(key in settings)) kept.delete(key);
+  for (const [key, value] of Object.entries(settings)) {
+    const current = kept.get(key);
     if (current instanceof Y.Text && typeof value === "string") retype(current, value);
-    else if (!sameValue(current, value)) properties.set(key, value);
+    else if (!sameValue(current, value)) kept.set(key, value);
   }
 }
 
-/** Makes in a shared operator the changes that turn one operator into another, and only those (applyChanges). */
-function changeOperator(
-  shared: Y.Map<unknown>,
-  { operatorProperties: propertiesBefore, ...before }: Operator,
-  { operatorProperties: propertiesAfter, ...after }: Operator
-): void {
+/** Makes in a shared operation the changes that turn one operation into another, and only those (applyChanges). */
+function changeOperation(shared: Y.Map<unknown>, was: OperationNode, operation: OperationNode): void {
+  const { settings: settingsBefore, ...before } = withoutPlace(was);
+  const { settings: settingsAfter, ...after } = withoutPlace(operation);
   changeEntries(shared, before, after);
-  const properties = shared.get("operatorProperties") as Y.Map<unknown>;
-  for (const key of Object.keys(propertiesBefore)) if (!(key in propertiesAfter)) properties.delete(key);
-  for (const [key, value] of Object.entries(propertiesAfter)) {
-    const was = propertiesBefore[key];
+  const kept = shared.get("settings") as Y.Map<unknown>;
+  for (const key of Object.keys(settingsBefore)) if (!(key in settingsAfter)) kept.delete(key);
+  for (const [key, value] of Object.entries(settingsAfter)) {
+    const was = settingsBefore[key];
     if (sameValue(was, value)) continue;
-    const current = properties.get(key);
+    const current = kept.get(key);
     if (current instanceof Y.Text && typeof value === "string")
       retypeEdit(current, typeof was === "string" ? was : "", value);
-    else properties.set(key, value);
+    else kept.set(key, value);
   }
 }
 
@@ -545,28 +651,6 @@ function retypeEdit(text: Y.Text, base: string, next: string): void {
   text.insert(at + before.length, next.slice(start, next.length - end));
 }
 
-/** Makes in a map the changes that turn one set of entries into another, and only those (applyChanges). */
-function changeEntries<T>(map: Y.Map<T>, before: Record<string, T>, after: Record<string, T>): void {
-  for (const key of Object.keys(before)) if (!(key in after)) map.delete(key);
-  for (const [key, value] of Object.entries(after)) if (!sameValue(before[key], value)) map.set(key, value);
-}
-
-/** What is kept by id in content, as a record. */
-function byId<T>(items: T[], idOf: (item: T) => string): Record<string, T> {
-  return Object.fromEntries(items.map(item => [idOf(item), item]));
-}
-
-/** The parts of content that are not drawn, such as its settings. */
-function restOf(content: WorkflowContent): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(content).filter(([key]) => !contentKeys.has(key)));
-}
-
-/** Makes a map hold exactly these values, changing only those that differ. */
-function restoreMap<T>(map: Y.Map<T>, values: Record<string, T>): void {
-  for (const key of [...map.keys()]) if (!(key in values)) map.delete(key);
-  for (const [key, value] of Object.entries(values)) if (!sameValue(map.get(key), value)) map.set(key, value);
-}
-
 /** Changes text into other text where the two differ, keeping what they begin and end with alike. */
 function retype(text: Y.Text, wanted: string): void {
   const current = text.toJSON();
@@ -585,19 +669,43 @@ function retype(text: Y.Text, wanted: string): void {
   text.insert(start, wanted.slice(start, wanted.length - end));
 }
 
-/** A comment box as it is kept in the document: its comments one by one, the rest as it is. */
-function sharedCommentBox({ comments, ...box }: CommentBox): Y.Map<unknown> {
-  const shared = new Y.Map<unknown>(Object.entries(box));
+/** Makes in a map the changes that turn one set of entries into another, and only those (applyChanges). */
+function changeEntries<T>(map: Y.Map<T>, before: Record<string, T>, after: Record<string, T>): void {
+  for (const key of Object.keys(before)) if (!(key in after)) map.delete(key);
+  for (const [key, value] of Object.entries(after)) if (!sameValue(before[key], value)) map.set(key, value);
+}
+
+/** Makes a map hold exactly these values, changing only those that differ. */
+function restoreMap<T>(map: Y.Map<T>, values: Record<string, T>): void {
+  for (const key of [...map.keys()]) if (!(key in values)) map.delete(key);
+  for (const [key, value] of Object.entries(values)) if (!sameValue(map.get(key), value)) map.set(key, value);
+}
+
+/** Nodes or edges by their ids. */
+function byId<T extends { id: string }>(items: readonly T[]): Record<string, T> {
+  return Object.fromEntries(items.map(item => [item.id, item]));
+}
+
+/** Nodes by their ids, without their places, which the document keeps apart. */
+function unplaced<T extends { id: string; position: Point }>(nodes: readonly T[]): Record<string, Unplaced<T>> {
+  return Object.fromEntries(nodes.map(node => [node.id, withoutPlace(node)]));
+}
+
+/** A node without its place, which the document keeps apart. */
+function withoutPlace<T extends { position: Point }>(node: T): Unplaced<T> {
+  const copy: Partial<Pick<T, "position">> & Unplaced<T> = { ...node };
+  delete copy.position;
+  return copy;
+}
+
+/** A note as it is kept in the document: its comments one by one, its place apart. */
+function sharedNote(node: Note): Y.Map<unknown> {
+  const { comments, ...note } = withoutPlace(node);
+  const shared = new Y.Map<unknown>(Object.entries(note));
   shared.set("comments", Y.Array.from(comments));
   return shared;
 }
 
-function indexOf(comments: Y.Array<Comment>, { creatorID, creationTime }: CommentRef): number {
+function indexOf(comments: Y.Array<NoteComment>, { creatorID, creationTime }: CommentRef): number {
   return comments.toArray().findIndex(each => each.creatorID === creatorID && each.creationTime === creationTime);
-}
-
-function sortedValues<T>(byId: Record<string, T>): T[] {
-  return Object.keys(byId)
-    .sort()
-    .map(id => byId[id]);
 }

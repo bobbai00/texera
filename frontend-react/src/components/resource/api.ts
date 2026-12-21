@@ -505,11 +505,12 @@ export function versionedResourceQuery(resource: { kind: VersionedKind; id: numb
  * A version as the server sends it (DatasetVersion, ModelVersion), by the id of its kind's. Its name is "v1", or
  * "v2 - " and the description it was made with.
  */
-export type VersionAnswer = { name: string; creationTime: number } & ({ dvid: number } | { mvid: number });
+export type VersionAnswer = { vno: number; name: string; creationTime: number } & ({ dvid: number } | { mvid: number });
 
 /** The version of a server's answer, as a version of any kind. */
 export function fromVersionAnswer(answer: VersionAnswer): ResourceVersion {
-  return { id: "dvid" in answer ? answer.dvid : answer.mvid, name: answer.name, createdAt: answer.creationTime };
+  const { vno, name, creationTime } = answer;
+  return { id: "dvid" in answer ? answer.dvid : answer.mvid, vno, name, createdAt: creationTime };
 }
 
 /**

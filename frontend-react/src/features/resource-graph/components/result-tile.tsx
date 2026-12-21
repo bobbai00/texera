@@ -67,6 +67,8 @@ export interface ResultTileProps {
   /** Opens its card, or closes it: without it, the tile is only looked at, as a result that is not kept is. */
   onToggle?: () => void;
   onKeyDown?: KeyboardEventHandler;
+  /** More classes for its outline, as the canvas marks one that is selected, or how a version shown changed it. */
+  className?: string;
   ref?: Ref<HTMLButtonElement>;
 }
 
@@ -75,7 +77,17 @@ export interface ResultTileProps {
  * visualization, and whose outline says where it stands in the execution shown (`looks`). One of several outputs says
  * which over it. A kept result opens its rows in a card under it.
  */
-export function ResultTile({ status, name, port, earlier, open = false, onToggle, onKeyDown, ref }: ResultTileProps) {
+export function ResultTile({
+  status,
+  name,
+  port,
+  earlier,
+  open = false,
+  onToggle,
+  onKeyDown,
+  className,
+  ref,
+}: ResultTileProps) {
   const { headline, detail } = resultWords(status);
   const { icon: Icon, turns } = pictureOf(status);
   const look = looks[status.state];
@@ -107,7 +119,7 @@ export function ResultTile({ status, name, port, earlier, open = false, onToggle
       </span>
     </>
   );
-  const outline = cn(tileLook, look.outline, open && "bg-accent ring-3 ring-primary/25");
+  const outline = cn(tileLook, look.outline, open && "bg-accent ring-3 ring-primary/25", className);
   if (!onToggle) {
     return (
       <div
@@ -128,7 +140,7 @@ export function ResultTile({ status, name, port, earlier, open = false, onToggle
           : `Show the result of ${whose}: ${headline}${earlier ? `. ${earlier}` : ""}`
       }
       // A press on it is its own, not the canvas's to pan.
-      className={cn("nodrag nopan hover:bg-accent", outline)}
+      className={cn("nopan hover:bg-accent", outline)}
       onClick={onToggle}
       onKeyDown={onKeyDown}>
       {said}

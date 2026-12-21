@@ -33,12 +33,13 @@ import type {
   ExecutionState,
   ExecutionStateAnswer,
 } from "@/lib/execution/protocol";
-import { executablePart, type SentWorkflow } from "@/lib/workflow/plan";
+import { executablePart } from "@/lib/workflow/graph";
+import type { WorkflowContent } from "@/lib/workflow/model";
 import { admin } from "../fixtures";
 import { errorResponse, type MockResource, nextRid, privilegeOf, projectOfRequest, reaches } from "./access";
 import { signedInUser } from "./auth";
 import { evaluate, type MockTable } from "./engine";
-import { type LogicalPlan, planOf } from "./plan";
+import { type LogicalPlan, planOf, versionPathsOf, WorkflowRefused } from "./plan";
 import type { MockDb } from "./index";
 
 /** A computing unit. Its owner, and who it is shared with, are in db.resources. */
@@ -225,7 +226,7 @@ function requestProblem({
  * Why the compiling service refuses the workflow of a start, if it does (WorkflowToPlan.settingsOf, PlanToRun): its
  * settings, in the words of the editor's setting.
  */
-function settingsProblem({ settings }: SentWorkflow): string | undefined {
+function settingsProblem({ settings }: WorkflowContent): string | undefined {
   const batchSize = settings.dataTransferBatchSize;
   if (batchSize < 1) return `The workflow's Data Transfer Batch Size is ${batchSize}; set it to 1 or more.`;
   return undefined;
@@ -319,8 +320,8 @@ export function closeEndedExecutions(db: MockDb): void {
  * (CacheKeyUtil.scala): it tells the operator as it is, with everything it depends on, and nothing else. Two
  * workflows give an operator the same key exactly when executing them gives it the same result.
  */
-export function resultKeys(workflow: SentWorkflow): Record<string, string> {
-  return planKeys(planOf(workflow));
+export function resultKeys(workflow: WorkflowContent, paths: Record<string, string> = {}): Record<string, string> {
+  return planKeys(planOf(workflow, undefined, paths));
 }
 
 function planKeys(plan: LogicalPlan): Record<string, string> {
@@ -719,7 +720,19 @@ export function executionHandlers(db: MockDb) {
         });
         return errorResponse(400, refusedSettings);
       }
-      const plan = planOf(workflow, target);
+      let plan: LogicalPlan;
+      try {
+        plan = planOf(workflow, target, versionPathsOf(db, workflow));
+      } catch (error) {
+        if (!(error instanceof WorkflowRefused)) throw error;
+        Object.assign(record, {
+          status: statusCodes.Failed,
+          closed: true,
+          reason: error.message,
+          lastUpdateTime: Date.now(),
+        });
+        return errorResponse(400, error.message);
+      }
       const { outputs, errors } = evaluate(plan, db.files);
       if (Object.keys(errors).length > 0) {
         // Closed as failed with one operator's error, the first by id, as the same one is each time.
@@ -744,13 +757,23 @@ export function executionHandlers(db: MockDb) {
     http.post("/api/executions/saved-results", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
-      const asked = (await request.json()) as { wid?: number; workflow?: SentWorkflow } | null;
+      const asked = (await request.json()) as { wid?: number; workflow?: WorkflowContent } | null;
       if (!(Number(asked?.wid) >= 1)) return errorResponse(400, "The request names no workflow.");
-      const { wid, workflow } = asked as { wid: number; workflow?: SentWorkflow };
+      const { wid, workflow } = asked as { wid: number; workflow?: WorkflowContent };
       if (typeof workflow !== "object" || workflow === null || Array.isArray(workflow))
         return errorResponse(400, "The request has no workflow.");
       if (!mayRead(wid, user.uid)) return errorResponse(403, `You do not have access to workflow ${wid}.`);
-      const keys = resultKeys(executablePart(workflow, evaluate(planOf(workflow), db.files).errors));
+      const paths = versionPathsOf(db, workflow);
+      let keys: Record<string, string>;
+      try {
+        keys = resultKeys(
+          executablePart(workflow, evaluate(planOf(workflow, undefined, paths), db.files).errors),
+          paths
+        );
+      } catch (error) {
+        if (!(error instanceof WorkflowRefused)) throw error;
+        return errorResponse(400, error.message);
+      }
       const own = db.executionRecords
         .filter(each => each.wid === wid && each.uid === user.uid && each.closed)
         .sort((a, b) => b.eid - a.eid);

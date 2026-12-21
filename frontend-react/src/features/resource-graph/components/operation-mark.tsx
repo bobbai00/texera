@@ -40,6 +40,8 @@ export interface OperationMarkProps {
   /** Opens its card, or closes it: without it, the mark is only looked at. */
   onToggle?: () => void;
   onKeyDown?: KeyboardEventHandler;
+  /** More classes for the mark, as the canvas marks one that is selected, or how a version shown changed it. */
+  className?: string;
   ref?: Ref<HTMLButtonElement>;
 }
 
@@ -58,9 +60,10 @@ export function OperationMark({
   open = false,
   onToggle,
   onKeyDown,
+  className,
   ref,
 }: OperationMarkProps) {
-  const image = operatorImage(operation.operator.operatorType);
+  const image = operatorImage(operation.node.operatorType);
   const there = present.length > 0 ? `with ${names.format(present.map(each => each.name))}` : undefined;
   const title = [
     operation.name,
@@ -102,9 +105,10 @@ export function OperationMark({
         disabled={!onToggle}
         // A press on it is its own, not the canvas's to pan.
         className={cn(
-          "nodrag nopan flex size-8 items-center justify-center rounded-full border bg-card p-1.5 shadow-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:hover:bg-card",
+          "nopan flex size-8 items-center justify-center rounded-full border bg-card p-1.5 shadow-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:hover:bg-card",
           present[0] && cn("border-2", presenceClassNames(present[0]).border),
-          open && "border-primary ring-3 ring-primary/25"
+          open && "border-primary ring-3 ring-primary/25",
+          className
         )}
         onClick={onToggle}
         onKeyDown={onKeyDown}>

@@ -17,55 +17,201 @@
  * under the License.
  */
 
-// An operation added on a graph of resources, from what it reads (design/workflow-graph.md): a result on the graph, or a file
-// of a version. Nobody places it: the graph lays itself out, and the operator only needs a place on the workflow's own
-// canvas, where it stands one column to the right of the operator it reads from, or under every operator.
+// What is added to a workflow on its canvas (design/workflow-graph.md): an operation, from what it reads or on its own,
+// with the results it makes, a resource that nothing reads yet, and a read, into a port that takes what is read
+// (rule 4). Each node keeps its place, so a node that is added is placed beside what it reads, where nothing stands yet,
+// and nothing else moves (rule 6).
 
-import { operatorSpacing } from "@/lib/workflow/canvas-geometry";
-import type { Point, WorkflowContent, WorkflowPiece } from "@/lib/workflow/model";
-import { newLinkId, newOperator, type OperatorSchema } from "@/lib/workflow/operator-schema";
-import { fileSetting } from "@/lib/workflow/resources";
-import type { ResultNode, VersionNode } from "./graph";
+import {
+  emptyPiece,
+  newNodeId,
+  type OperationNode,
+  type Point,
+  readsInto,
+  resourceKind,
+  type ResultNode,
+  resultIdOf,
+  settingPort,
+  takesOne,
+  type WorkflowContent,
+  type WorkflowPiece,
+} from "@/lib/workflow/model";
+import { newOperation, type OperatorSchema } from "@/lib/workflow/operator-schema";
+import { fileSetting, resourcePortsOf } from "@/lib/workflow/resources";
+import { cycleProblem } from "@/lib/workflow/rules";
+import { columnGap, graphSizes, rowGap } from "./layout";
 
-/** What an operation is added from: a result on the graph, or a file of a version, by its whole path. */
-export type AddedFrom = { result: ResultNode } | { version: VersionNode; file: string };
+/** What an operation is added from: a result, or a file of a version, by their ids on the workflow. */
+export type AddedFrom = { result: string } | { version: string; file: string };
 
 /** Why an operator of a type cannot read what an operation is added from; none where it can. */
-export function whyNotFrom(schema: OperatorSchema, from: { kind: "result" | "dataset" | "model" }): string | undefined {
+export function whyNotFrom(schema: OperatorSchema, from: { kind: "result" | "version" }): string | undefined {
   if (from.kind === "result") return schema.additionalMetadata.inputPorts.length > 0 ? undefined : "It reads no input.";
   return fileSetting(schema) === undefined ? "It reads no file." : undefined;
 }
 
+/** How big a node is drawn, by its kind, as the layout counts it. */
+function sizeOf(content: WorkflowContent, id: string): { width: number; height: number } {
+  if (content.results.some(result => result.id === id)) return graphSizes.result;
+  if (content.operations.some(operation => operation.id === id)) return graphSizes.mark;
+  if (content.notes.some(note => note.id === id)) return graphSizes.note;
+  return graphSizes.named;
+}
+
+/** Every node's box on the canvas. */
+function boxesOf(content: WorkflowContent) {
+  return [content.versions, content.externalResources, content.results, content.operations, content.notes]
+    .flat()
+    .map(node => ({ ...node.position, ...sizeOf(content, node.id) }));
+}
+
 /**
- * A new operator of a type, as one piece to add to the workflow, that reads what it is added from: the result, by a
- * link from its port to the operator's first input, or the file, which the type's setting for a file names.
+ * The results an operation makes, one for each of its output ports, as they first stand: an operation's one result
+ * right after its mark, as one unit with it, and several in a column after it.
  */
-export function newOperation(content: WorkflowContent, schema: OperatorSchema, from: AddedFrom): WorkflowPiece {
-  const operator = newOperator(schema);
-  const links: WorkflowPiece["links"] = [];
+export function resultsMadeBy(operation: OperationNode): ResultNode[] {
+  const { mark, stem, result } = graphSizes;
+  const x = operation.position.x + mark.width + stem;
+  const top = operation.position.y - (result.height - mark.height) / 2;
+  return operation.outputPorts.map(({ portID }, index) => ({
+    id: resultIdOf(operation.id, portID),
+    operation: operation.id,
+    port: portID,
+    kept: false,
+    position: { x, y: top + index * (result.height + rowGap) },
+  }));
+}
+
+/**
+ * Where an operation goes on the canvas: its mark one column after what it reads, its middle as high as that one's,
+ * or under everything on the workflow where it reads nothing; and then lower, row by row, while it or its results would
+ * lie on something.
+ */
+function operationPlace(content: WorkflowContent, schema: OperatorSchema, after?: string): Point {
+  const before = [content.versions, content.externalResources, content.results].flat().find(node => node.id === after);
+  const { mark, result } = graphSizes;
   let place: Point;
-  if ("result" in from) {
-    const { operation, portID } = from.result;
-    const input = operator.inputPorts.at(0);
-    if (input) {
-      links.push({
-        linkID: newLinkId(),
-        source: { operatorID: operation, portID },
-        target: { operatorID: operator.operatorID, portID: input.portID },
+  if (before) {
+    const size = sizeOf(content, before.id);
+    place = { x: before.position.x + size.width + columnGap, y: before.position.y + (size.height - mark.height) / 2 };
+  } else {
+    place = { x: leftmost(content), y: bottom(content) + rowGap + (result.height - mark.height) / 2 };
+  }
+  const boxes = boxesOf(content);
+  const ports = Math.max(1, schema.additionalMetadata.outputPorts.length);
+  const footprint = (at: Point) => ({
+    x: at.x,
+    y: at.y - (result.height - mark.height) / 2,
+    width: mark.width + graphSizes.stem + result.width,
+    height: ports * (result.height + rowGap) - rowGap,
+  });
+  while (boxes.some(box => overlap(box, footprint(place)))) place = { ...place, y: place.y + result.height + rowGap };
+  return place;
+}
+
+/** Where a node goes that is put on the workflow reading nothing: at its left edge, under everything on it. */
+export function underEverything(content: WorkflowContent): Point {
+  return { x: leftmost(content), y: bottom(content) + rowGap };
+}
+
+function leftmost(content: WorkflowContent): number {
+  const lefts = boxesOf(content).map(box => box.x);
+  return lefts.length > 0 ? Math.min(...lefts) : 0;
+}
+
+function bottom(content: WorkflowContent): number {
+  const bottoms = boxesOf(content).map(box => box.y + box.height);
+  return bottoms.length > 0 ? Math.max(...bottoms) : -rowGap;
+}
+
+type Box = Point & { width: number; height: number };
+const overlap = (a: Box, b: Box) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * A new operation of a type, as one piece to add to the workflow, with the results it makes and, where it is added
+ * from something, a read of it: a result into its first input, or a file of a version into the setting that names the
+ * file it reads. It stands after what it reads.
+ */
+export function newOperationPiece(content: WorkflowContent, schema: OperatorSchema, from?: AddedFrom): WorkflowPiece {
+  const after = from && ("result" in from ? from.result : from.version);
+  const piece = operationPieceAt(schema, operationPlace(content, schema, after));
+  const [operation] = piece.operations;
+  const reads: WorkflowPiece["reads"] = [];
+  if (from && "result" in from) {
+    const input = operation.inputPorts.at(0);
+    if (input)
+      reads.push({ id: newNodeId("read"), resource: from.result, operation: operation.id, port: input.portID });
+  } else if (from) {
+    const setting = fileSetting(schema);
+    if (setting) {
+      reads.push({
+        id: newNodeId("read"),
+        resource: from.version,
+        operation: operation.id,
+        port: settingPort(setting),
+        file: from.file,
       });
     }
-    const before = content.operatorPositions[operation] ?? { x: 0, y: 0 };
-    place = { x: before.x + operatorSpacing.column, y: before.y };
-  } else {
-    const setting = fileSetting(schema);
-    if (setting) operator.operatorProperties[setting] = from.file;
-    const lowest = Math.max(...Object.values(content.operatorPositions).map(({ y }) => y));
-    place = { x: 0, y: Number.isFinite(lowest) ? lowest + operatorSpacing.row : 0 };
   }
-  return {
-    operators: [operator],
-    operatorPositions: { [operator.operatorID]: place },
-    links,
-    commentBoxes: [],
-  };
+  return { ...piece, reads };
+}
+
+/** A new operation of a type that reads nothing yet, as one piece to add, with its mark at a place and its results. */
+export function operationPieceAt(schema: OperatorSchema, at: Point): WorkflowPiece {
+  const operation = newOperation(schema, at);
+  return { ...emptyPiece, operations: [operation], results: resultsMadeBy(operation) };
+}
+
+/** A port of an operation that a resource can be read into. */
+export interface PortToRead {
+  /** The port, as a read names it. */
+  port: string;
+  /** What a person calls it: the input's name, or the setting's. */
+  label: string;
+  /** Whether it reads a file of a version, which is chosen with the read. */
+  file: boolean;
+}
+
+/**
+ * The ports of an operation that a resource on the workflow can be read into now (rule 4): a result into an input, a
+ * version into a setting or a parameter that takes one, and an external resource into the code. A port that takes one
+ * resource and reads one already is left out. None, for what the operation cannot read.
+ */
+export function portsToRead(
+  content: WorkflowContent,
+  schema: OperatorSchema | undefined,
+  resource: string,
+  operation: OperationNode
+): PortToRead[] {
+  const kind = resourceKind(content, resource);
+  const taken = new Set(
+    readsInto(content, operation.id)
+      .filter(read => takesOne(operation, read.port))
+      .map(read => read.port)
+  );
+  const ports =
+    kind === "result"
+      ? operation.inputPorts.map((port, index) => ({
+          port: port.portID,
+          label: port.displayName || `Input ${index + 1}`,
+          file: false,
+        }))
+      : kind === undefined || schema === undefined
+        ? []
+        : resourcePortsOf(operation, schema)
+            .filter(each => (each.reads === "external-resource") === (kind === "external-resource"))
+            .map(({ port, label, reads }) => ({ port, label, file: reads === "file" }));
+  return ports.filter(each => !taken.has(each.port));
+}
+
+/**
+ * Why a resource cannot be read into an operation whatever the port: a read of it would close a cycle (rule 5), as a
+ * result of the operation, or of one after it, would. None where it can be read.
+ */
+export function cycleThrough(content: WorkflowContent, resource: string, operation: string): string | undefined {
+  return cycleProblem({
+    ...content,
+    reads: [...content.reads, { id: newNodeId("read"), resource, operation, port: "" }],
+  });
 }

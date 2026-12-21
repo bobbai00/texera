@@ -22,34 +22,33 @@ import { type ReactNode, useMemo } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { Button } from "@/components/ui/button";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
-import { type ExternalNode, resourceGraphOf, type VersionNode } from "@/lib/resource-graph/graph";
-import { resourceGraphLayout } from "@/lib/resource-graph/layout";
+import { type ExternalResource, resourceGraphOf, type VersionResource } from "@/lib/resource-graph/graph";
 import { resultStatusesOf } from "@/lib/resource-graph/states";
 import type { Reader } from "@/lib/sign-in";
 import type { PortSchemas } from "@/lib/workflow/compilation";
-import type { WorkflowContent } from "@/lib/workflow/model";
+import { placesOf, type WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import { ResourceCapsule } from "./resource-capsule";
 import { ResultTile } from "./result-tile";
 
 export interface ResourceGraphListProps {
-  /** The workflow document the graph is read from, as it is now: the list follows it as anyone changes it. */
+  /** The workflow, as it is now: the list follows it as anyone changes it. */
   content: WorkflowContent;
-  /** Each operator type the backend offers, by its name: what an operator reads is read from its settings by it. */
+  /** Each operator type the backend offers, by its name: what an operation is called where it names none. */
   schemas: Map<string, OperatorSchema>;
-  /** The columns each operator puts out on each of its outputs, as the compiling service last said. */
+  /** The columns each operation puts out on each of its outputs, as the compiling service last said. */
   outputSchemas?: PortSchemas;
-  /** What each operator is doing in the execution being shown, by its id. */
+  /** What each operation is doing in the execution being shown, by its id. */
   progress?: Record<string, OperatorProgress>;
-  /** What the execution being shown kept of each operator's first output, by its id. */
+  /** What the execution being shown kept of each operation's first output, by its id. */
   results?: Record<string, OperatorResult>;
   /** Who opens a version, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
   reader?: Reader;
   /**
-   * Takes a resource put on the workflow off it, by the key it is kept by: offered for each that no operation reads.
-   * Without it, nothing is taken off here.
+   * Takes a version or an external resource off the workflow, by its id there: offered for each that no operation
+   * reads. Without it, nothing is taken off here.
    */
-  onRemoveResource?: (key: string) => void;
+  onRemoveResource?: (id: string) => void;
 }
 
 /**
@@ -68,11 +67,8 @@ export function ResourceGraphList({
   onRemoveResource,
 }: ResourceGraphListProps) {
   const graph = useMemo(() => resourceGraphOf(content, schemas), [content, schemas]);
-  // In the order the graph is read in: from left to right, and down each column, as the canvas places them.
-  const places = useMemo(
-    () => resourceGraphLayout(graph, content.operatorPositions),
-    [graph, content.operatorPositions]
-  );
+  // In the order the graph is read in: from left to right, and down each column, where the workflow keeps them.
+  const places = useMemo(() => placesOf(content), [content]);
   const statuses = useMemo(
     () => resultStatusesOf(graph, { progress, results, outputSchemas }),
     [graph, progress, results, outputSchemas]
@@ -81,7 +77,7 @@ export function ResourceGraphList({
     const [first, second] = [places[a.id], places[b.id]];
     return first && second ? first.x - second.x || first.y - second.y : 0;
   });
-  const named = inReadingOrder.filter((node): node is VersionNode | ExternalNode => node.kind !== "result");
+  const named = inReadingOrder.filter((node): node is VersionResource | ExternalResource => node.kind !== "result");
   const made = inReadingOrder.flatMap(node => (node.kind === "result" ? [node] : []));
   if (named.length === 0 && made.length === 0) {
     return (
@@ -100,8 +96,7 @@ export function ResourceGraphList({
       {named.length > 0 && (
         <Section title="Resources">
           {named.map(node => {
-            const key = graph.put.get(node.id);
-            const name = node.kind === "external-resource" ? node.name : `${node.path.name} ${node.path.version}`;
+            const name = node.kind === "external-resource" ? node.node.name : "this version";
             return (
               <li
                 key={node.id}
@@ -111,14 +106,14 @@ export function ResourceGraphList({
                   reader={reader}
                 />
                 {/* On the capsule's corner, as a chip's own button to take it away. */}
-                {onRemoveResource && key !== undefined && !read.has(node.id) && (
+                {onRemoveResource && !read.has(node.id) && (
                   <Button
                     variant="outline"
                     size="icon-xs"
                     aria-label={`Remove ${name}`}
                     title={`Remove ${name} from this workflow`}
                     className="absolute -top-2 -right-2 rounded-full bg-card shadow-xs"
-                    onClick={() => onRemoveResource(key)}>
+                    onClick={() => onRemoveResource(node.id)}>
                     <XIcon />
                   </Button>
                 )}
@@ -131,7 +126,7 @@ export function ResourceGraphList({
         <Section title="Results">
           {made.map(result => {
             const operation = operations.get(result.operation)!;
-            // Of several outputs, each says which it is: by the name its operator gives it, or by its place.
+            // Of several outputs, each says which it is: by the name its operation gives it, or by its place.
             const port = operation.makes.length > 1 ? result.portName || `Output ${result.port + 1}` : undefined;
             return (
               <li

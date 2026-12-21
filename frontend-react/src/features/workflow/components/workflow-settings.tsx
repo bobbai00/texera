@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { WorkflowSettings } from "@/lib/workflow/model";
+import type { ExecutionMode, WorkflowSettings } from "@/lib/workflow/model";
 
 export interface WorkflowSettingsFormProps {
   settings: WorkflowSettings;
@@ -33,7 +33,9 @@ export interface WorkflowSettingsFormProps {
 
 /** How the engine moves data between operators (WorkflowSettings.scala): each row on as soon as it is made, or
  * each operator's output whole before the next starts. */
-const executionModes = { PIPELINED: "Pipelined", MATERIALIZED: "Materialized" };
+const executionModes: Record<ExecutionMode, string> = { PIPELINED: "Pipelined", MATERIALIZED: "Materialized" };
+
+const isExecutionMode = (value: string): value is ExecutionMode => value in executionModes;
 
 /** How the workflow is executed: its execution mode and the size of the batches between its operators. */
 export function WorkflowSettingsForm({ settings, readonly, onSave }: WorkflowSettingsFormProps) {
@@ -60,7 +62,7 @@ export function WorkflowSettingsForm({ settings, readonly, onSave }: WorkflowSet
           <Select
             value={mode}
             disabled={readonly}
-            onValueChange={setMode}>
+            onValueChange={value => isExecutionMode(value) && setMode(value)}>
             <SelectTrigger id="execution-mode">
               <SelectValue />
             </SelectTrigger>

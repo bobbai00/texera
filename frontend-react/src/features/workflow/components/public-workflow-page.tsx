@@ -20,6 +20,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { CopyPlusIcon, HeartIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { PageHeader } from "@/components/layout/page";
 import { SignInLink } from "@/components/layout/sign-in-link";
@@ -32,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import type { Reader } from "@/lib/sign-in";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 import { cloneWorkflow, type Workflow } from "../api";
+import type { ResourcesShown } from "./resources-shown";
 import { WorkflowView } from "./workflow-view";
 
 export interface PublicWorkflowPageProps {
@@ -42,6 +44,8 @@ export interface PublicWorkflowPageProps {
   reader: Reader;
   /** The workflow was copied into a new one of the user's, which is theirs to open. */
   onCloned: (workflowId: number) => void;
+  /** The workflow's canvas, from the feature that draws it. */
+  graph: (shown: ResourcesShown) => ReactNode;
 }
 
 /**
@@ -49,7 +53,7 @@ export interface PublicWorkflowPageProps {
  * way to like it and to copy it, and its canvas to look at. Its owner and the people it is shared with have its
  * editor at the same address.
  */
-export function PublicWorkflowPage({ workflow, metadata, reader, onCloned }: PublicWorkflowPageProps) {
+export function PublicWorkflowPage({ workflow, metadata, reader, onCloned, graph }: PublicWorkflowPageProps) {
   const queryClient = useQueryClient();
   const kind = resourceKinds.workflow;
   const ref = { kind: "workflow" as const, id: workflow.id };
@@ -115,6 +119,7 @@ export function PublicWorkflowPage({ workflow, metadata, reader, onCloned }: Pub
           content={workflow.content}
           metadata={metadata}
           reader={reader}
+          graph={graph}
         />
       </div>
     </div>

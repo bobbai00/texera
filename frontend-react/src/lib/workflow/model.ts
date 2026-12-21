@@ -17,155 +17,147 @@
  * under the License.
  */
 
-// A workflow as it is saved and as the engine reads it. The backend keeps a workflow's content as JSON without
-// a class of its own; these are its shapes, with the names the engine's own classes use (LogicalOp.scala,
-// PortDescriptor.scala), so nothing is renamed on the way in or out. An operator or a workflow may carry keys this
-// file does not list, such as the Form View's formBinding: they are kept as they are and saved back.
+// A workflow as it is saved, edited and sent (design/workflow-graph.md): a graph of two kinds of nodes. Resources are
+// the versions of datasets and models it reads, the external resources its code was made from, and the results its
+// operations make; operations make results from what they read. A result names the operation and the output port that
+// make it, its "makes" edge, and a read names what an operation reads and the port it reads it into, its "reads" edge.
+// The shape is the contract's (api/workflow.tsp), so nothing is renamed on the way in or out.
 
-export interface Point {
-  x: number;
-  y: number;
-}
+import type {
+  ExternalResourceNode,
+  OperationNode,
+  Point,
+  Read,
+  ResultNode,
+  VersionNode,
+  WorkflowContent,
+  WorkflowSettings,
+} from "@/lib/contract/gen";
 
-/** One port of an operator on the canvas. portID is "input-0", "output-1": its side and its place on that side. */
-export interface PortDescription {
-  portID: string;
-  displayName?: string;
-  /** An input port that takes one link only. */
-  disallowMultiInputs?: boolean;
-  /** A port the user added, on an operator that allows it. */
-  isDynamicPort?: boolean;
-  [key: string]: unknown;
-}
+export type {
+  ExecutionMode,
+  ExternalResourceNode,
+  Note,
+  NoteComment,
+  OperationNode,
+  Point,
+  Port,
+  Read,
+  ResultNode,
+  VersionNode,
+  WorkflowContent,
+  WorkflowSettings,
+} from "@/lib/contract/gen";
 
-/**
- * What an operator was made from: a file of an external resource, a repository whose code the agent turned into the
- * operator, at the revision it read it at, and the function or class in it, where it names one. Only the app and the
- * agent read it: the engine is never sent it (plan.ts).
- */
-export interface Derivation {
-  /** The external resource's id. */
-  rid: number;
-  /** Its name when the operator was made. */
-  name: string;
-  /** The commit the file was read at. */
-  revision: string;
-  /** The file's path from the resource's root, such as "brainglobe_utils/brainmapper/analysis.py". */
-  path: string;
-  /** The function or class in the file, such as "count_points_per_brain_region". */
-  symbol?: string;
-}
+/** A node of a workflow that an operation reads: a version, an external resource or a result. */
+export type ResourceNode = VersionNode | ExternalResourceNode | ResultNode;
 
-/** An operator on the canvas: an operator type of the backend, with the values of its properties. */
-export interface Operator {
-  /** Unique in the workflow: "<operatorType>-operator-<uuid>". */
-  operatorID: string;
-  operatorType: string;
-  operatorVersion: string;
-  /** The values of the type's properties, described by its JSON schema. */
-  operatorProperties: Record<string, unknown>;
-  inputPorts: PortDescription[];
-  outputPorts: PortDescription[];
-  dynamicInputPorts?: boolean;
-  dynamicOutputPorts?: boolean;
-  showAdvanced: boolean;
-  /** A disabled operator stays on the canvas but is left out of what is compiled and executed. */
-  isDisabled?: boolean;
-  /** Whether an execution keeps this operator's output for viewing. */
-  viewResult?: boolean;
-  markedForReuse?: boolean;
-  /** The name shown on the canvas. It starts as the type's name. */
-  customDisplayName?: string;
-  /** What the operator was made from, as the agent says when it makes an operator of someone's code. */
-  derivedFrom?: Derivation[];
-  [key: string]: unknown;
-}
-
-/** One end of a link. */
-export interface PortRef {
-  operatorID: string;
-  portID: string;
-}
-
-/** A link from an output port to an input port. */
-export interface Link {
-  linkID: string;
-  source: PortRef;
-  target: PortRef;
-}
-
-export interface Comment {
-  content: string;
-  creationTime: string;
-  creatorName: string;
-  creatorID: number;
-}
-
-/** A note on the canvas with a thread of comments. */
-export interface CommentBox {
-  commentBoxID: string;
-  comments: Comment[];
-  commentBoxPosition: Point;
-}
-
-/** How a workflow is executed (WorkflowSettings.scala). */
-export interface WorkflowSettings {
-  dataTransferBatchSize: number;
-  executionMode?: string;
-  [key: string]: unknown;
-}
-
-/**
- * A resource put on a workflow (design/workflow-graph.md), which no operation needs to read, by the address an operator
- * names it with: a version of a dataset or of a model by its path, as `resourcePath` writes it, or an external
- * resource at a commit, as an operator names the one it was made from.
- */
-export type DraftResource = { path: string } | Pick<Derivation, "rid" | "name" | "revision">;
-
-/** The key a resource put on a workflow is kept by: its address, which is also its id on the resource graph. */
-export function draftResourceKey(resource: DraftResource): string {
-  return "path" in resource ? resource.path : `/external-resource/${resource.rid}/${resource.revision}`;
-}
-
-/** Everything on the canvas: what POST /workflow/persist saves as the workflow's content. */
-export interface WorkflowContent {
-  operators: Operator[];
-  /** Where each operator is on the canvas, by its id. */
-  operatorPositions: Record<string, Point>;
-  links: Link[];
-  commentBoxes: CommentBox[];
-  settings: WorkflowSettings;
-  /** The resources put on the workflow, in the order of their keys: none, until one is put on it. */
-  resources?: DraftResource[];
-  [key: string]: unknown;
-}
-
-/** Some of what is on a canvas, such as what is copied from it or pasted into it. */
-export type WorkflowPiece = Pick<WorkflowContent, "operators" | "operatorPositions" | "links" | "commentBoxes">;
+/** Some of a workflow, such as what is copied from it, pasted into it or added to it at once. */
+export type WorkflowPiece = Omit<WorkflowContent, "settings">;
 
 /** The settings of a new workflow, as the backend's own defaults have them (WorkflowSettings.scala). */
 export const defaultSettings: WorkflowSettings = { dataTransferBatchSize: 400 };
 
-export const emptyContent: WorkflowContent = {
-  operators: [],
-  operatorPositions: {},
-  links: [],
-  commentBoxes: [],
-  settings: defaultSettings,
+export const emptyPiece: WorkflowPiece = {
+  versions: [],
+  externalResources: [],
+  results: [],
+  operations: [],
+  reads: [],
+  notes: [],
 };
 
-/** Reads saved content, filling in the parts that an old or hand-made workflow may lack. */
+export const emptyContent: WorkflowContent = { ...emptyPiece, settings: defaultSettings };
+
+/** Reads saved content: a workflow that was never saved, or saved empty, is the empty workflow. */
 export function parseContent(json: string | null | undefined): WorkflowContent {
   return contentOf(json ? (JSON.parse(json) as Partial<WorkflowContent>) : {});
 }
 
-/** Saved content that was read already, with the parts that an old or hand-made workflow may lack filled in. */
+/** Saved content that was read already, with the parts that a hand-made workflow may leave out filled in. */
 export function contentOf(saved: Partial<WorkflowContent>): WorkflowContent {
   return { ...emptyContent, ...saved, settings: { ...defaultSettings, ...saved.settings } };
 }
 
-/** Which side of an operator a port is on, and its place there, from its id. */
+/** Which side of an operation a port is on, and its place there, from its id: "input-0", "output-1". */
 export function portIndex(portID: string): { side: "input" | "output"; index: number } {
   const [side, index] = portID.split("-");
   return { side: side === "output" ? "output" : "input", index: Number(index) };
+}
+
+/** The id of the result that an output port of an operation makes: the app and the agent make them so. */
+export function resultIdOf(operation: string, port: string): string {
+  return `${operation}:${port}`;
+}
+
+/** A new id of a node or an edge that is not an operation, which says what it is. Nothing reads it back. */
+export function newNodeId(kind: "version" | "external-resource" | "read" | "note"): string {
+  return `${kind}-${crypto.randomUUID()}`;
+}
+
+/** What a port that a read goes into is (WorkflowGraph.scala): what it takes, and how many. */
+export type PortKind = "data" | "setting" | "parameter" | "code";
+
+/** The ports that are not data ports, by how a read names them. */
+const settingPrefix = "setting:";
+const parameterPrefix = "parameter:";
+export const codePort = "code";
+
+/** The port of a setting that names a file or a version, as a scan's file: `setting:fileName`. */
+export const settingPort = (key: string) => `${settingPrefix}${key}`;
+
+/** The port of a UDF's parameter that takes a version: `parameter:<its name>`. */
+export const parameterPort = (name: string) => `${parameterPrefix}${name}`;
+
+/** The setting or the parameter a port stands for, by its key or its name: none for a data port or the code. */
+export function portSetting(port: string): string | undefined {
+  for (const prefix of [settingPrefix, parameterPrefix]) {
+    if (port.startsWith(prefix) && port.length > prefix.length) return port.slice(prefix.length);
+  }
+  return undefined;
+}
+
+/** What port `port` of an operation is, if the operation has it: any setting, parameter or code, and its own inputs. */
+export function kindOfPort(operation: Pick<OperationNode, "inputPorts">, port: string): PortKind | undefined {
+  if (port === codePort) return "code";
+  if (port.startsWith(settingPrefix) && port.length > settingPrefix.length) return "setting";
+  if (port.startsWith(parameterPrefix) && port.length > parameterPrefix.length) return "parameter";
+  return operation.inputPorts.some(each => each.portID === port) ? "data" : undefined;
+}
+
+/** Whether a port of a kind takes one read at most: a setting, a parameter, and a data port that says so. */
+export function takesOne(operation: Pick<OperationNode, "inputPorts">, port: string): boolean {
+  const kind = kindOfPort(operation, port);
+  if (kind === "setting" || kind === "parameter") return true;
+  return kind === "data" && operation.inputPorts.some(each => each.portID === port && each.disallowMultiInputs);
+}
+
+/** What kind of node a resource is, by where the workflow keeps it; none for an id it does not have. */
+export function resourceKind(
+  content: Pick<WorkflowContent, "versions" | "externalResources" | "results">,
+  id: string
+): "version" | "external-resource" | "result" | undefined {
+  if (content.results.some(each => each.id === id)) return "result";
+  if (content.versions.some(each => each.id === id)) return "version";
+  if (content.externalResources.some(each => each.id === id)) return "external-resource";
+  return undefined;
+}
+
+/** Every node of a workflow that has a place, by its id. */
+export function placesOf(content: WorkflowPiece): Record<string, Point> {
+  const places: Record<string, Point> = {};
+  for (const part of [content.versions, content.externalResources, content.results, content.operations, content.notes])
+    for (const node of part) places[node.id] = node.position;
+  return places;
+}
+
+/** The reads of a workflow into one operation, in the workflow's order. */
+export const readsInto = (content: Pick<WorkflowContent, "reads">, operation: string): Read[] =>
+  content.reads.filter(read => read.operation === operation);
+
+/** The results an operation makes, in the order of its output ports. */
+export function resultsOf(content: Pick<WorkflowContent, "results">, operation: OperationNode): ResultNode[] {
+  return operation.outputPorts.flatMap(
+    port => content.results.find(result => result.operation === operation.id && result.port === port.portID) ?? []
+  );
 }

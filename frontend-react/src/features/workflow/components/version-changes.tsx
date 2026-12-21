@@ -24,34 +24,39 @@ import { PagePending } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { codeLanguage, codeProperty } from "@/lib/workflow/code";
-import { isUnchanged, type OperatorChange, type ValueChange, type WorkflowDiff } from "@/lib/workflow/diff";
-import type { Link, Operator, PortDescription } from "@/lib/workflow/model";
+import {
+  isUnchanged,
+  type OperationChange,
+  type PutResource,
+  type ValueChange,
+  type WorkflowDiff,
+} from "@/lib/workflow/diff";
+import type { OperationNode, Port, Read, ResultNode } from "@/lib/workflow/model";
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import { fieldLabel, type PropertyField, resolve } from "@/lib/workflow/property-schema";
 import { changeTexts, valueText } from "@/lib/workflow/summary";
+import { VersionName } from "./operation-reads";
 
 export interface VersionChangesProps {
   diff: WorkflowDiff;
-  /** The operator types, whose schemas name the properties. */
+  /** The operator types, whose schemas name the settings. */
   schemas: Map<string, OperatorSchema>;
-  /** Brings an operator on the canvas into view, and selects it. */
-  onShow: (operatorId: string) => void;
+  /** Brings a node on the canvas into view, and selects it, by its id. */
+  onShow: (id: string) => void;
 }
 
 // The code editor is loaded when someone first asks to see how code changed.
 const CodeDiff = lazy(() => import("./code-editor").then(module => ({ default: module.CodeDiff })));
 
 const fieldNames: Record<string, string> = {
-  customDisplayName: "Name",
-  isDisabled: "Left out of executions",
-  viewResult: "Result kept",
-  markedForReuse: "Result reused",
+  name: "Name",
+  disabled: "Left out of executions",
   inputPorts: "Input ports",
   outputPorts: "Output ports",
 };
 
-/** The operator's own values that hold its ports. */
+/** The operation's own values that hold its ports. */
 const portSides = new Set(["inputPorts", "outputPorts"]);
 
 const settingNames: Record<string, string> = {
@@ -59,27 +64,47 @@ const settingNames: Record<string, string> = {
   executionMode: "Execution mode",
 };
 
-/** What changed between the version shown and what it is compared with, operator by operator. */
+/**
+ * What changed between the version shown and what it is compared with: the operations, the resources put on the
+ * workflow, the results kept, what reads what, the comments and the settings. Where a node stands is no change.
+ */
 export function VersionChanges({ diff, schemas, onShow }: VersionChangesProps) {
   if (isUnchanged(diff)) return <EmptyState title="Nothing changed" />;
-  const { added, removed, changed, moved, addedLinks, removedLinks, comments, settings } = diff;
-  const operatorNamed = (id: string) => {
-    const operator = [...diff.after.operators, ...diff.before.operators].find(each => each.operatorID === id);
-    return operator ? operatorName(operator, schemas) : id;
+  const { added, removed, changed, put, takenOff, kept, addedReads, removedReads, notes, settings } = diff;
+  const operations = [...diff.after.operations, ...diff.before.operations];
+  const operationNamed = (id: string) => {
+    const operation = operations.find(each => each.id === id);
+    return operation ? operatorName(operation, schemas) : "an operation";
   };
-  const linkName = ({ source, target }: Link) =>
-    `${operatorNamed(source.operatorID)} → ${operatorNamed(target.operatorID)}`;
+  const results = [...diff.after.results, ...diff.before.results];
+  const resultNamed = (result: Pick<ResultNode, "operation">) => `the result of ${operationNamed(result.operation)}`;
+  /** What a read reads, in words: a result, a version, or an external resource. */
+  const readNamed = (read: Read): ReactNode => {
+    const result = results.find(each => each.id === read.resource);
+    if (result) return resultNamed(result);
+    const resource = [diff.after, diff.before]
+      .flatMap(content => [...content.versions, ...content.externalResources])
+      .find(each => each.id === read.resource);
+    return resource ? (
+      <ResourceName
+        resource={resource}
+        file={read.file}
+      />
+    ) : (
+      "something that is gone"
+    );
+  };
 
   return (
     <div className="space-y-5">
       <Group
         title="Added"
         mark="added"
-        items={added.map(operator => (
-          <OperatorItem
-            key={operator.operatorID}
-            operator={operator}
-            name={operatorName(operator, schemas)}
+        items={added.map(operation => (
+          <OperationItem
+            key={operation.id}
+            operation={operation}
+            name={operatorName(operation, schemas)}
             onShow={onShow}
           />
         ))}
@@ -87,11 +112,11 @@ export function VersionChanges({ diff, schemas, onShow }: VersionChangesProps) {
       <Group
         title="Removed"
         mark="removed"
-        items={removed.map(operator => (
-          <OperatorItem
-            key={operator.operatorID}
-            operator={operator}
-            name={operatorName(operator, schemas)}
+        items={removed.map(operation => (
+          <OperationItem
+            key={operation.id}
+            operation={operation}
+            name={operatorName(operation, schemas)}
             onShow={onShow}
           />
         ))}
@@ -100,44 +125,69 @@ export function VersionChanges({ diff, schemas, onShow }: VersionChangesProps) {
         title="Changed"
         mark="changed"
         items={changed.map(change => (
-          <ChangedOperator
-            key={change.operator.operatorID}
+          <ChangedOperation
+            key={change.operation.id}
             change={change}
-            name={operatorName(change.operator, schemas)}
-            schema={schemas.get(change.operator.operatorType)}
+            name={operatorName(change.operation, schemas)}
+            schema={schemas.get(change.operation.operatorType)}
             onShow={onShow}
           />
         ))}
       />
       <Group
-        title="Links"
+        title="Resources"
         items={[
-          ...addedLinks.map(link => <li key={`+${link.linkID}`}>Linked {linkName(link)}</li>),
-          ...removedLinks.map(link => <li key={`-${link.linkID}`}>Unlinked {linkName(link)}</li>),
+          ...put.map(resource => (
+            <li key={`+${resource.id}`}>
+              Put on:{" "}
+              <ShowButton
+                id={resource.id}
+                onShow={onShow}>
+                <ResourceName resource={resource} />
+              </ShowButton>
+            </li>
+          )),
+          ...takenOff.map(resource => (
+            <li key={`-${resource.id}`}>
+              Taken off: <ResourceName resource={resource} />
+            </li>
+          )),
         ]}
       />
       <Group
-        title="Moved"
-        items={moved.map(id => (
-          <li key={id}>
+        title="Results"
+        items={kept.map(result => (
+          <li key={result.id}>
+            {result.kept ? "Kept" : "No longer kept"}:{" "}
             <ShowButton
-              id={id}
+              id={result.id}
               onShow={onShow}>
-              {operatorNamed(id)}
+              {resultNamed(result)}
             </ShowButton>
           </li>
         ))}
       />
       <Group
+        title="Reads"
+        items={[
+          ...addedReads.map(read => (
+            <li key={`+${read.id}`}>
+              {operationNamed(read.operation)} reads {readNamed(read)}
+            </li>
+          )),
+          ...removedReads.map(read => (
+            <li key={`-${read.id}`}>
+              {operationNamed(read.operation)} no longer reads {readNamed(read)}
+            </li>
+          )),
+        ]}
+      />
+      <Group
         title="Comments"
         items={[
-          ...comments.added.map(box => <li key={`+${box.commentBoxID}`}>Added: “{box.comments.at(0)?.content}”</li>),
-          ...comments.changed.map(box => (
-            <li key={`~${box.commentBoxID}`}>Replied to: “{box.comments.at(0)?.content}”</li>
-          )),
-          ...comments.removed.map(box => (
-            <li key={`-${box.commentBoxID}`}>Removed: “{box.comments.at(0)?.content}”</li>
-          )),
+          ...notes.added.map(note => <li key={`+${note.id}`}>Added: “{note.comments.at(0)?.content}”</li>),
+          ...notes.changed.map(note => <li key={`~${note.id}`}>Replied to: “{note.comments.at(0)?.content}”</li>),
+          ...notes.removed.map(note => <li key={`-${note.id}`}>Removed: “{note.comments.at(0)?.content}”</li>),
         ]}
       />
       <Group
@@ -151,6 +201,19 @@ export function VersionChanges({ diff, schemas, onShow }: VersionChangesProps) {
         ))}
       />
     </div>
+  );
+}
+
+/** A resource put on a workflow, by its name: a version by the catalog's, and an external resource at its commit. */
+function ResourceName({ resource, file }: { resource: PutResource; file?: string }) {
+  return "vno" in resource ? (
+    <VersionName
+      version={resource}
+      file={file}
+      reader="user"
+    />
+  ) : (
+    <>{`${resource.name} · ${resource.revision.slice(0, 7)}`}</>
   );
 }
 
@@ -182,11 +245,19 @@ function ShowButton({ id, onShow, children }: { id: string; onShow: (id: string)
   );
 }
 
-function OperatorItem({ operator, name, onShow }: { operator: Operator; name: string; onShow: (id: string) => void }) {
+function OperationItem({
+  operation,
+  name,
+  onShow,
+}: {
+  operation: OperationNode;
+  name: string;
+  onShow: (id: string) => void;
+}) {
   return (
     <li>
       <ShowButton
-        id={operator.operatorID}
+        id={operation.id}
         onShow={onShow}>
         {name}
       </ShowButton>
@@ -194,22 +265,22 @@ function OperatorItem({ operator, name, onShow }: { operator: Operator; name: st
   );
 }
 
-function ChangedOperator({
+function ChangedOperation({
   change,
   name,
   schema,
   onShow,
 }: {
-  change: OperatorChange;
-  /** The name the operator goes by. */
+  change: OperationChange;
+  /** The name the operation goes by. */
   name: string;
   schema: OperatorSchema | undefined;
   onShow: (id: string) => void;
 }) {
-  const { operator, properties, fields } = change;
-  const language = codeLanguage(operator.operatorType);
+  const { operation, settings, fields } = change;
+  const language = codeLanguage(operation.operatorType);
   const root = schema?.jsonSchema ?? {};
-  // A property is read and named as its field of the form, which the operator's schema describes.
+  // A setting is read and named as its field of the form, which the operator's schema describes.
   const fieldOf = (key: string): PropertyField => ({
     key,
     schema: resolve(root.properties?.[key] ?? {}, root),
@@ -218,7 +289,7 @@ function ChangedOperator({
   return (
     <li className="space-y-1">
       <ShowButton
-        id={operator.operatorID}
+        id={operation.id}
         onShow={onShow}>
         {name}
       </ShowButton>
@@ -230,23 +301,23 @@ function ChangedOperator({
             texts={portSides.has(field.key) ? portTexts(field) : changeTexts(field.before, field.after)}
           />
         ))}
-        {properties.map(property => {
-          if (property.key === codeProperty && language) {
+        {settings.map(setting => {
+          if (setting.key === codeProperty && language) {
             return (
               <CodeItem
-                key={property.key}
+                key={setting.key}
                 name={name}
-                change={property}
+                change={setting}
                 language={language}
               />
             );
           }
-          const field = fieldOf(property.key);
+          const field = fieldOf(setting.key);
           return (
             <ValueItem
-              key={property.key}
+              key={setting.key}
               label={fieldLabel(field)}
-              texts={changeTexts(property.before, property.after, field, root)}
+              texts={changeTexts(setting.before, setting.after, field, root)}
             />
           );
         })}
@@ -255,12 +326,12 @@ function ChangedOperator({
   );
 }
 
-/** A change of an operator's ports, which read by their names, or, where those stayed the same, as any change does. */
+/** A change of an operation's ports, which read by their names, or, where those stayed the same, as any change does. */
 function portTexts({ before, after }: ValueChange): [string, string] {
   const names = (ports: unknown) =>
     Array.isArray(ports)
       ? ports.map(port => {
-          const { displayName, portID } = (port ?? {}) as Partial<PortDescription>;
+          const { displayName, portID } = (port ?? {}) as Partial<Port>;
           return displayName || portID;
         })
       : ports;

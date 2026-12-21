@@ -110,7 +110,7 @@ export function modelHandlers(db: MockDb) {
     nextVersionId: nextMvid,
     newVersion: (mvid, name, files) => ({ mvid, name, creationTime: Date.now(), files }),
     answer: dashboardModel,
-    versionAnswer: ({ mvid, name, creationTime }) => ({ mvid, name, creationTime }),
+    versionAnswer: ({ mvid, name, creationTime }, vno) => ({ mvid, vno, name, creationTime }),
     nameParam: "modelName",
     versionKey: "modelVersion",
   });

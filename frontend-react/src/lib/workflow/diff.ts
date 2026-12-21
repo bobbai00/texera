@@ -17,89 +17,106 @@
  * under the License.
  */
 
-// What changed between two states of a workflow, in the terms a person reads it: the operators added, removed and
-// changed (property by property), the links, the places, the comments and the settings. Operators, links and
-// comment boxes are matched by their ids; what is in them is compared as JSON, whatever order its keys are in.
+// What changed between two states of a workflow, in the terms a person reads it: the operations added, removed and
+// changed (setting by setting), the resources put on it and taken off, the results kept, the reads, the comments and
+// the settings. Everything is matched by its id, and what is in it is compared as JSON, whatever order its keys are
+// in. Where a node stands is not a change: moving one changes nothing that is read or made.
 
-import type { CommentBox, Link, Operator, WorkflowContent } from "./model";
+import type {
+  ExternalResourceNode,
+  Note,
+  OperationNode,
+  Point,
+  Read,
+  ResultNode,
+  VersionNode,
+  WorkflowContent,
+} from "./model";
 
-/** One value that changed: a property of an operator, a setting of the workflow, or one of an operator's own. */
+/** One value that changed: a setting of an operation, a setting of the workflow, or one of an operation's own. */
 export interface ValueChange {
   key: string;
   before: unknown;
   after: unknown;
 }
 
-export interface OperatorChange {
-  /** The operator as it is after. */
-  operator: Operator;
-  /** Its properties that changed, as its JSON schema names them. */
-  properties: ValueChange[];
-  /** The operator's own values that changed, such as its name, whether it is disabled, and its ports. */
+export interface OperationChange {
+  /** The operation as it is after. */
+  operation: OperationNode;
+  /** Its settings that changed, as its JSON schema names them. */
+  settings: ValueChange[];
+  /** The operation's own values that changed, such as its name, whether it is disabled, and its ports. */
   fields: ValueChange[];
 }
+
+/** A resource that is put on a workflow: a version or an external resource. */
+export type PutResource = VersionNode | ExternalResourceNode;
 
 export interface WorkflowDiff {
   /** What was compared: the changes lead from before to after. */
   before: WorkflowContent;
   after: WorkflowContent;
-  added: Operator[];
-  removed: Operator[];
-  changed: OperatorChange[];
-  /** The ids of the operators that moved and did not change otherwise. */
-  moved: string[];
-  addedLinks: Link[];
-  removedLinks: Link[];
-  comments: { added: CommentBox[]; removed: CommentBox[]; changed: CommentBox[] };
+  added: OperationNode[];
+  removed: OperationNode[];
+  changed: OperationChange[];
+  /** The versions and external resources put on the workflow, and those taken off. */
+  put: PutResource[];
+  takenOff: PutResource[];
+  /** The results whose keeping changed, as they are after. */
+  kept: ResultNode[];
+  addedReads: Read[];
+  removedReads: Read[];
+  notes: { added: Note[]; removed: Note[]; changed: Note[] };
   settings: ValueChange[];
 }
 
 /** How something on the canvas differs from what it is compared with. */
 export type Mark = "added" | "removed" | "changed";
 
-export interface Marks {
-  operators: Record<string, Mark>;
-  links: Record<string, Mark>;
-}
+/** How each node and each read that is drawn differs, by its id. What did not change has no mark. */
+export type Marks = Record<string, Mark>;
 
-// Neither is the user's change: the backend sets an operator's version to its build, and the editor alone reads
-// whether the advanced properties are shown.
-const notChanges = new Set(["operatorID", "operatorType", "operatorProperties", "operatorVersion", "showAdvanced"]);
+// Neither is the user's change: the backend sets an operation's version to its build, and its place is not read.
+const notChanges = new Set(["id", "operatorType", "settings", "operatorVersion", "position"]);
 
 export function diffContent(before: WorkflowContent, after: WorkflowContent): WorkflowDiff {
-  const beforeOperators = byId(before.operators, operator => operator.operatorID);
-  const afterOperators = byId(after.operators, operator => operator.operatorID);
-  const changed: OperatorChange[] = [];
-  const moved: string[] = [];
-  for (const operator of after.operators) {
-    const old = beforeOperators.get(operator.operatorID);
+  const beforeOperations = byId(before.operations);
+  const afterOperations = byId(after.operations);
+  const changed: OperationChange[] = [];
+  for (const operation of after.operations) {
+    const old = beforeOperations.get(operation.id);
     if (!old) continue;
-    const properties = valueChanges(old.operatorProperties, operator.operatorProperties);
-    const fields = valueChanges(withoutIds(old), withoutIds(operator));
-    if (properties.length + fields.length > 0) changed.push({ operator, properties, fields });
-    else if (!sameValue(before.operatorPositions[old.operatorID], after.operatorPositions[operator.operatorID])) {
-      moved.push(operator.operatorID);
-    }
+    const settings = valueChanges(old.settings, operation.settings);
+    const fields = valueChanges(ownValues(old), ownValues(operation));
+    if (settings.length + fields.length > 0) changed.push({ operation, settings, fields });
   }
-  const beforeLinks = byId(before.links, link => link.linkID);
-  const afterLinks = byId(after.links, link => link.linkID);
-  const beforeBoxes = byId(before.commentBoxes, box => box.commentBoxID);
-  const afterBoxes = byId(after.commentBoxes, box => box.commentBoxID);
+  const beforePut: PutResource[] = [...before.versions, ...before.externalResources];
+  const afterPut: PutResource[] = [...after.versions, ...after.externalResources];
+  const beforeResults = byId(before.results);
+  const beforeReads = byId(before.reads);
+  const afterReads = byId(after.reads);
+  const beforeNotes = byId(before.notes);
+  const afterNotes = byId(after.notes);
   return {
     before,
     after,
-    added: after.operators.filter(operator => !beforeOperators.has(operator.operatorID)),
-    removed: before.operators.filter(operator => !afterOperators.has(operator.operatorID)),
+    added: after.operations.filter(operation => !beforeOperations.has(operation.id)),
+    removed: before.operations.filter(operation => !afterOperations.has(operation.id)),
     changed,
-    moved,
-    addedLinks: after.links.filter(link => !sameValue(link, beforeLinks.get(link.linkID))),
-    removedLinks: before.links.filter(link => !sameValue(link, afterLinks.get(link.linkID))),
-    comments: {
-      added: after.commentBoxes.filter(box => !beforeBoxes.has(box.commentBoxID)),
-      removed: before.commentBoxes.filter(box => !afterBoxes.has(box.commentBoxID)),
-      changed: after.commentBoxes.filter(box => {
-        const old = beforeBoxes.get(box.commentBoxID);
-        return old !== undefined && !sameValue(old.comments, box.comments);
+    put: afterPut.filter(node => !beforePut.some(other => other.id === node.id && sameResource(other, node))),
+    takenOff: beforePut.filter(node => !afterPut.some(other => other.id === node.id && sameResource(other, node))),
+    kept: after.results.filter(result => {
+      const old = beforeResults.get(result.id);
+      return old ? old.kept !== result.kept : result.kept;
+    }),
+    addedReads: after.reads.filter(read => !sameValue(read, beforeReads.get(read.id))),
+    removedReads: before.reads.filter(read => !sameValue(read, afterReads.get(read.id))),
+    notes: {
+      added: after.notes.filter(note => !beforeNotes.has(note.id)),
+      removed: before.notes.filter(note => !afterNotes.has(note.id)),
+      changed: after.notes.filter(note => {
+        const old = beforeNotes.get(note.id);
+        return old !== undefined && !sameValue(old.comments, note.comments);
       }),
     },
     settings: valueChanges(before.settings, after.settings),
@@ -114,60 +131,99 @@ const noChange = "No change";
 
 /** The changes in a few words each, most telling first, such as ["Added Sort", "Changed Filter"]. */
 export function summaryOf(diff: WorkflowDiff): string[] {
-  const { added, removed, changed, moved, addedLinks, removedLinks, comments, settings } = diff;
-  const names = (ids: string[]) => ids.map(id => nameOf(diff.after.operators.find(each => each.operatorID === id)!));
+  const { added, removed, changed, put, takenOff, kept, addedReads, removedReads, notes, settings } = diff;
   const phrases = [
     named("Added", added.map(nameOf)),
     named("Removed", removed.map(nameOf)),
     named(
       "Changed",
-      changed.map(change => nameOf(change.operator))
+      changed.map(change => nameOf(change.operation))
     ),
-    counted("Added", addedLinks.length, "link"),
-    counted("Removed", removedLinks.length, "link"),
-    named("Moved", names(moved)),
-    counted("Added", comments.added.length, "comment"),
-    counted("Removed", comments.removed.length, "comment"),
-    counted("Changed", comments.changed.length, "comment"),
+    counted("Put on", put.length, "resource"),
+    counted("Took off", takenOff.length, "resource"),
+    counted("Added", addedReads.length, "read"),
+    counted("Removed", removedReads.length, "read"),
+    counted("Changed the keeping of", kept.length, "result"),
+    counted("Added", notes.added.length, "comment"),
+    counted("Removed", notes.removed.length, "comment"),
+    counted("Changed", notes.changed.length, "comment"),
     settings.length > 0 ? "Changed the settings" : undefined,
   ].filter(phrase => phrase !== undefined);
   return phrases.length > 0 ? phrases : [noChange];
 }
 
 /**
- * What to draw to show the changes: the workflow after them, with what they removed put back where it was, so
- * that it can be drawn as removed.
+ * What to draw to show the changes: the workflow after them, with what they removed put back where it was, so that it
+ * can be drawn as removed: the operations with the results they made, the resources and the reads.
  */
 export function shownWith(diff: WorkflowDiff): WorkflowContent {
-  const { before, after, removed, removedLinks } = diff;
+  const { before, after, removed, takenOff, removedReads } = diff;
+  const gone = new Set(removed.map(operation => operation.id));
+  const off = new Set(takenOff.map(node => node.id));
+  const unread = new Set(removedReads.map(read => read.id));
   return {
     ...after,
-    operators: [...after.operators, ...removed],
-    operatorPositions: {
-      ...after.operatorPositions,
-      ...Object.fromEntries(
-        removed.map(operator => [operator.operatorID, before.operatorPositions[operator.operatorID]])
-      ),
-    },
-    links: [...after.links.filter(link => !removedLinks.some(other => other.linkID === link.linkID)), ...removedLinks],
+    versions: [
+      ...after.versions.filter(node => !off.has(node.id)),
+      ...before.versions.filter(node => off.has(node.id)),
+    ],
+    externalResources: [
+      ...after.externalResources.filter(node => !off.has(node.id)),
+      ...before.externalResources.filter(node => off.has(node.id)),
+    ],
+    results: [...after.results, ...before.results.filter(result => gone.has(result.operation))],
+    operations: [...after.operations, ...removed],
+    reads: [...after.reads.filter(read => !unread.has(read.id)), ...removedReads],
   };
 }
 
-/** How each operator and link that is drawn by shownWith() differs. What did not change has no mark. */
+/** How each node and read that shownWith() draws differs. */
 export function marksOf(diff: WorkflowDiff): Marks {
-  const marked = <T>(items: T[], id: (item: T) => string, mark: Mark) =>
-    items.map((item): [string, Mark] => [id(item), mark]);
-  return {
-    operators: Object.fromEntries([
-      ...marked(diff.added, operator => operator.operatorID, "added"),
-      ...marked(diff.removed, operator => operator.operatorID, "removed"),
-      ...marked(diff.changed, change => change.operator.operatorID, "changed"),
-    ]),
-    links: Object.fromEntries([
-      ...marked(diff.addedLinks, link => link.linkID, "added"),
-      ...marked(diff.removedLinks, link => link.linkID, "removed"),
-    ]),
-  };
+  const marks: Marks = {};
+  const mark = (ids: string[], how: Mark) => ids.forEach(id => (marks[id] = how));
+  const gone = new Set(diff.removed.map(operation => operation.id));
+  mark(
+    diff.addedReads.map(read => read.id),
+    "added"
+  );
+  mark(
+    diff.removedReads.map(read => read.id),
+    "removed"
+  );
+  mark(
+    diff.put.map(node => node.id),
+    "added"
+  );
+  mark(
+    diff.takenOff.map(node => node.id),
+    "removed"
+  );
+  mark(
+    diff.kept.map(result => result.id),
+    "changed"
+  );
+  mark(
+    diff.changed.map(change => change.operation.id),
+    "changed"
+  );
+  mark(
+    diff.added.map(operation => operation.id),
+    "added"
+  );
+  const made = new Set(diff.added.map(operation => operation.id));
+  mark(
+    diff.after.results.filter(result => made.has(result.operation)).map(result => result.id),
+    "added"
+  );
+  mark(
+    diff.removed.map(operation => operation.id),
+    "removed"
+  );
+  mark(
+    diff.before.results.filter(result => gone.has(result.operation)).map(result => result.id),
+    "removed"
+  );
+  return marks;
 }
 
 /** Whether two JSON values are the same, whatever order their keys are in. A key that is undefined is absent. */
@@ -186,12 +242,36 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return [...new Set([...Object.keys(left), ...Object.keys(right)])].every(key => sameValue(left[key], right[key]));
 }
 
+/** Whether two states of a workflow are the same but for where their nodes stand. */
+export function sameButPlaces(a: WorkflowContent, b: WorkflowContent): boolean {
+  return sameValue(unplaced(a), unplaced(b));
+}
+
+/** A workflow with every node at the same place, so that comparing it compares all but places. */
+function unplaced(content: WorkflowContent): WorkflowContent {
+  const origin: Point = { x: 0, y: 0 };
+  const at = <T extends { position: Point }>(nodes: T[]) => nodes.map(node => ({ ...node, position: origin }));
+  return {
+    ...content,
+    versions: at(content.versions),
+    externalResources: at(content.externalResources),
+    results: at(content.results),
+    operations: at(content.operations),
+    notes: at(content.notes),
+  };
+}
+
 /**
- * The name an operator goes by in the summary of what a version changed, which knows no operator type: the one it
+ * The name an operation goes by in the summary of what a version changed, which knows no operator type: the one it
  * was given, or else its type's id. The canvas and the list of changes name it by its type's name where it has none.
  */
-export function nameOf(operator: Operator): string {
-  return operator.customDisplayName || operator.operatorType;
+export function nameOf(operation: Pick<OperationNode, "name" | "operatorType">): string {
+  return operation.name || operation.operatorType;
+}
+
+/** Whether two resources put on a workflow are the same, wherever they stand. */
+function sameResource(a: PutResource, b: PutResource): boolean {
+  return sameValue({ ...a, position: undefined }, { ...b, position: undefined });
 }
 
 function valueChanges(before: object = {}, after: object = {}): ValueChange[] {
@@ -202,22 +282,23 @@ function valueChanges(before: object = {}, after: object = {}): ValueChange[] {
     .map(key => ({ key, before: left[key], after: right[key] }));
 }
 
-function withoutIds(operator: Operator): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(operator).filter(([key]) => !notChanges.has(key)));
+/** An operation's own values, which a person changes: not its id, its type, its settings, its build or its place. */
+function ownValues(operation: OperationNode): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(operation).filter(([key]) => !notChanges.has(key)));
 }
 
-function byId<T>(items: T[], id: (item: T) => string): Map<string, T> {
-  return new Map(items.map(item => [id(item), item]));
+function byId<T extends { id: string }>(items: T[]): Map<string, T> {
+  return new Map(items.map(item => [item.id, item]));
 }
 
-/** "Added Sort", "Added Sort and Filter", or "Added 3 operators". Nothing for no operators. */
+/** "Added Sort", "Added Sort and Filter", or "Added 3 operations". Nothing for no operations. */
 function named(verb: string, names: string[]): string | undefined {
   if (names.length === 0) return undefined;
   if (names.length <= 2) return `${verb} ${names.join(" and ")}`;
-  return `${verb} ${names.length} operators`;
+  return `${verb} ${names.length} operations`;
 }
 
-/** "Added a link", or "Added 3 links". Nothing for none. */
+/** "Added a read", or "Added 3 reads". Nothing for none. */
 function counted(verb: string, count: number, noun: string): string | undefined {
   if (count === 0) return undefined;
   return count === 1 ? `${verb} a ${noun}` : `${verb} ${count} ${noun}s`;

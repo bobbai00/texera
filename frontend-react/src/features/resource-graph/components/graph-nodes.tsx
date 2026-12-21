@@ -17,8 +17,9 @@
  * under the License.
  */
 
-// The nodes of a resource graph's canvas, as React Flow draws them: each what it is, between the invisible ends of
-// its lines, and the card it opens, which hangs under it in the layer in front of the canvas (`UnderNode`).
+// The nodes of a resource graph's canvas, as React Flow draws them: each what it is, between the ends of its lines, and
+// the card it opens, which hangs under it in the layer in front of the canvas (`UnderNode`). On a workflow the user may
+// change, a line is drawn from the right edge of what is read to the left edge of the operation that is to read it.
 
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { cn } from "cn";
@@ -27,8 +28,9 @@ import { type KeyboardEvent, type ReactNode, useContext, useRef } from "react";
 import { ResultCard } from "@/components/canvas/result-card";
 import { UnderNode } from "@/components/canvas/under-node";
 import { Button } from "@/components/ui/button";
-import type { ExternalNode, Operation, ResultNode, VersionNode } from "@/lib/resource-graph/graph";
+import type { ExternalResource, Operation, ResultResource, VersionResource } from "@/lib/resource-graph/graph";
 import type { ResultStatus } from "@/lib/resource-graph/states";
+import type { Mark } from "@/lib/workflow/diff";
 import { resultWords } from "../result-words";
 import { GraphCanvasContext } from "./graph-canvas";
 import { OperationCard } from "./operation-card";
@@ -36,12 +38,46 @@ import { OperationMark } from "./operation-mark";
 import { ResourceCapsule } from "./resource-capsule";
 import { ResultTile } from "./result-tile";
 
+/** How what is selected on the canvas looks, whatever it is. */
+const selectedLook = "border-ring ring-3 ring-ring/50";
+
+/** How each change of a version shown looks on what it changed, and what its badge says. */
+const markLooks: Record<Mark, string> = {
+  added: "border-success ring-3 ring-success/25",
+  changed: "border-warning ring-3 ring-warning/25",
+  removed: "border-dashed border-destructive opacity-60",
+};
+const markNames: Record<Mark, string> = { added: "Added", changed: "Changed", removed: "Removed" };
+const markBadges: Record<Mark, string> = { added: "bg-success", changed: "bg-warning", removed: "bg-destructive" };
+
+/** The classes of what a node draws: selected, or marked with how a version shown changed it. */
+const lookOf = (selected: boolean, mark: Mark | undefined) => cn(mark && markLooks[mark], selected && selectedLook);
+
 /**
- * What a node holds: what it draws, and the buttons that change the graph from it, which show while the pointer is
- * over the node or the keyboard is in it.
+ * What a node holds: what it draws, the badge of how a version shown changed it, and the buttons that change the graph
+ * from it, which show while the pointer is over the node or the keyboard is in it.
  */
-function Held({ children }: { children: ReactNode }) {
-  return <div className="group/node relative">{children}</div>;
+function Held({ mark, children }: { mark?: Mark; children: ReactNode }) {
+  return (
+    <div className="group/node relative">
+      {children}
+      {mark && <Badge mark={mark} />}
+    </div>
+  );
+}
+
+/** What a version shown did to a node, over it. */
+function Badge({ mark, className }: { mark: Mark; className?: string }) {
+  return (
+    <span
+      className={cn(
+        "pointer-events-none absolute -top-2.5 left-1/2 z-10 -translate-x-1/2 rounded-sm px-1.5 text-xs font-medium whitespace-nowrap text-primary-foreground",
+        markBadges[mark],
+        className
+      )}>
+      {markNames[mark]}
+    </span>
+  );
 }
 
 /** How a button that changes the graph from a node shows: only while the pointer is over the node or the keyboard in it. */
@@ -51,44 +87,56 @@ const seenOnDemand = cn(
   "group-focus-within/node:pointer-events-auto group-focus-within/node:opacity-100"
 );
 
-/**
- * The button on a node's right edge, where its lines leave, that adds an operation reading what the node is: on a
- * page that adds operations.
- */
-function AddFrom({ id, what }: { id: string; what: string }) {
-  const { onAddFrom } = useContext(GraphCanvasContext);
-  if (!onAddFrom) return null;
-  const label = `Add an operation that reads ${what}`;
-  return (
-    <Button
-      variant="outline"
-      size="icon-xs"
-      aria-label={label}
-      title={label}
-      className={cn(
-        "nodrag nopan absolute top-1/2 -right-3 z-10 -translate-y-1/2 rounded-full bg-card shadow-xs",
-        seenOnDemand
-      )}
-      onClick={() => onAddFrom(id)}>
-      <PlusIcon />
-    </Button>
-  );
-}
-
-/** Where a line ends on a node: on its left edge for what comes in, its right one for what goes out. No one draws one. */
-function End({ type }: { type: "source" | "target" }) {
+/** Where a line ends on a node: on its left edge for what comes in, its right one for what goes out. */
+function End({ type, connectable = false }: { type: "source" | "target"; connectable?: boolean }) {
   return (
     <Handle
       type={type}
       position={type === "target" ? Position.Left : Position.Right}
-      isConnectable={false}
+      isConnectable={connectable}
       className="opacity-0"
     />
   );
 }
 
+/**
+ * The right edge of what operations read, where its lines leave. On a workflow the user may change, a line is drawn
+ * from there to the operation that is to read it, and the button there adds an operation that reads it, where the page
+ * adds operations.
+ */
+function Out({ id, what, adds = true }: { id: string; what: string; adds?: boolean }) {
+  const { onAddFrom, editable } = useContext(GraphCanvasContext);
+  const add = adds ? onAddFrom : undefined;
+  if (!editable && !add) return <End type="source" />;
+  const label = `Add an operation that reads ${what}`;
+  return (
+    <Handle
+      type="source"
+      position={Position.Right}
+      isConnectable={editable}
+      title={editable ? `Drag a line from here to an operation, for it to read ${what}` : undefined}
+      className={cn("size-6! border-0! bg-transparent!", editable && "cursor-crosshair")}>
+      {add ? (
+        <Button
+          variant="outline"
+          size="icon-xs"
+          aria-label={label}
+          title={label}
+          className={cn("nopan size-6 rounded-full bg-card shadow-xs", seenOnDemand)}
+          onClick={() => add(id)}>
+          <PlusIcon />
+        </Button>
+      ) : (
+        <span className={cn("absolute inset-1.5 rounded-full border bg-card shadow-xs", seenOnDemand)} />
+      )}
+    </Handle>
+  );
+}
+
 export interface CapsuleNodeData extends Record<string, unknown> {
-  resource: VersionNode | ExternalNode;
+  resource: VersionResource | ExternalResource;
+  /** How a version shown changed it. */
+  mark?: Mark;
 }
 
 export type CapsuleNodeType = Node<CapsuleNodeData, "capsule">;
@@ -97,27 +145,26 @@ export type CapsuleNodeType = Node<CapsuleNodeData, "capsule">;
  * A version of a dataset or of a model, or an external resource, that operations read: lines leave its right edge.
  * An operation that reads a file of a version is added from there.
  */
-export function CapsuleNode({ data: { resource } }: NodeProps<CapsuleNodeType>) {
+export function CapsuleNode({ data: { resource, mark }, selected }: NodeProps<CapsuleNodeType>) {
   const { reader } = useContext(GraphCanvasContext);
   return (
-    <Held>
+    <Held mark={mark}>
       <ResourceCapsule
         node={resource}
         reader={reader}
+        className={lookOf(selected, mark)}
       />
-      <End type="source" />
-      {resource.kind !== "external-resource" && (
-        <AddFrom
-          id={resource.id}
-          what={`${resource.path.name} ${resource.path.version}`}
-        />
-      )}
+      <Out
+        id={resource.id}
+        what={resource.kind === "version" ? "this version" : resource.node.name}
+        adds={resource.kind === "version"}
+      />
     </Held>
   );
 }
 
 export interface TileNodeData extends Record<string, unknown> {
-  result: ResultNode;
+  result: ResultResource;
   status: ResultStatus;
   /** The name of the operation that makes it. */
   name: string;
@@ -125,8 +172,10 @@ export interface TileNodeData extends Record<string, unknown> {
   port?: string;
   /** What an earlier execution that kept it says of it, for a result kept by one. */
   earlier?: string;
-  /** Whether what is kept of it can be shown: the app reads what an operator kept of its first output alone. */
+  /** Whether what is kept of it can be shown: the app reads what an operation kept of its first output alone. */
   opens: boolean;
+  /** How a version shown changed it. */
+  mark?: Mark;
 }
 
 export type TileNodeType = Node<TileNodeData, "tile">;
@@ -139,7 +188,8 @@ export type TileNodeType = Node<TileNodeData, "tile">;
  */
 export function TileNode({
   id,
-  data: { result, status, name, port, earlier, opens },
+  data: { result, status, name, port, earlier, opens, mark },
+  selected,
   positionAbsoluteX,
   positionAbsoluteY,
   width = 0,
@@ -163,7 +213,7 @@ export function TileNode({
   const called = `${earlier ? "Earlier result" : "Result"} of ${name}${port ? `, ${port}` : ""}`;
   const execute = `Execute up to ${name}`;
   return (
-    <Held>
+    <Held mark={mark}>
       <End type="target" />
       <ResultTile
         ref={tile}
@@ -174,8 +224,8 @@ export function TileNode({
         open={open}
         onToggle={openable ? () => onOpen(open ? undefined : { kind: "result", id }) : undefined}
         onKeyDown={handleKeyDown}
+        className={lookOf(selected, mark)}
       />
-      <End type="source" />
       {upTo && (
         <Button
           variant="outline"
@@ -184,12 +234,12 @@ export function TileNode({
           title={upTo.problem ?? execute}
           // One that cannot be used now stays where the keyboard goes, and says why to whoever comes to it.
           aria-disabled={upTo.problem !== undefined}
-          className={cn("nodrag nopan absolute -top-3 right-2 z-10 bg-card shadow-xs", seenOnDemand)}
+          className={cn("nopan absolute -top-3 right-2 z-10 bg-card shadow-xs", seenOnDemand)}
           onClick={upTo.problem === undefined ? upTo.start : undefined}>
           <PlayIcon />
         </Button>
       )}
-      <AddFrom
+      <Out
         id={id}
         what={`the result of ${name}${port ? `, ${port}` : ""}`}
       />
@@ -220,29 +270,33 @@ export interface MarkNodeData extends Record<string, unknown> {
   typeName: string;
   /** Whether it stands right before its one result, as one unit with it. */
   joined: boolean;
+  /** How a version shown changed it. */
+  mark?: Mark;
 }
 
 export type MarkNodeType = Node<MarkNodeData, "mark">;
 
 /**
- * An operation, where the lines from what it reads end and the lines to what it makes leave. It opens its operator's
- * settings, to read, in a card under it (`OperationCard`); closing the card gives the keyboard back to the mark.
+ * An operation, where the lines from what it reads end and the lines to what it makes leave. It opens its settings in a
+ * card under it (`OperationCard`); closing the card gives the keyboard back to the mark. On a workflow the user may
+ * change, a line drawn to its left edge has it read what the line comes from.
  */
 export function MarkNode({
   id,
-  data: { operation, typeName, joined },
+  data: { operation, typeName, joined, mark },
+  selected,
   positionAbsoluteX,
   positionAbsoluteY,
   width = 0,
   height = 0,
 }: NodeProps<MarkNodeType>) {
-  const { front, opened, onOpen, settings, present, onRemove } = useContext(GraphCanvasContext);
-  const mark = useRef<HTMLButtonElement>(null);
+  const { front, opened, onOpen, settings, present, onRemove, editable } = useContext(GraphCanvasContext);
+  const button = useRef<HTMLButtonElement>(null);
   const open = settings !== undefined && opened?.kind === "operation" && opened.id === id;
 
   function close() {
     onOpen(undefined);
-    mark.current?.focus({ preventScroll: true });
+    button.current?.focus({ preventScroll: true });
   }
 
   function handleKeyDown(event: KeyboardEvent) {
@@ -251,9 +305,12 @@ export function MarkNode({
 
   return (
     <>
-      <End type="target" />
+      <End
+        type="target"
+        connectable={editable}
+      />
       <OperationMark
-        ref={mark}
+        ref={button}
         operation={operation}
         typeName={typeName}
         joined={joined}
@@ -261,7 +318,14 @@ export function MarkNode({
         open={open}
         onToggle={settings ? () => onOpen(open ? undefined : { kind: "operation", id }) : undefined}
         onKeyDown={handleKeyDown}
+        className={lookOf(selected, mark)}
       />
+      {mark && (
+        <Badge
+          mark={mark}
+          className="top-full mt-1"
+        />
+      )}
       <End type="source" />
       {open && front && (
         <UnderNode
@@ -271,11 +335,11 @@ export function MarkNode({
           y={positionAbsoluteY + height}>
           <OperationCard
             name={operation.name}
-            operatorType={operation.operator.operatorType}
+            operatorType={operation.node.operatorType}
             typeName={typeName}
             onClose={close}
             onRemove={onRemove && (() => onRemove(operation.id))}>
-            {settings?.(operation.operator)}
+            {settings?.(operation.node)}
           </OperationCard>
         </UnderNode>
       )}

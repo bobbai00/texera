@@ -22,7 +22,7 @@
 // keywords of Texera's own that the property form reads) and with what the canvas needs to draw it.
 
 import Ajv from "ajv";
-import type { Operator, PortDescription } from "./model";
+import type { OperationNode, Point, Port } from "./model";
 
 /** An input port as the type defines it (InputPort in workflow.proto). */
 export interface InputPortInfo {
@@ -102,36 +102,35 @@ export function defaultProperties(schema: OperatorSchema): Record<string, unknow
   return properties;
 }
 
-/** A new operator of the type, not yet on any canvas. */
-export function newOperator(schema: OperatorSchema, operatorID = newOperatorId(schema.operatorType)): Operator {
-  const { inputPorts, outputPorts, dynamicInputPorts, dynamicOutputPorts, userFriendlyName } =
-    schema.additionalMetadata;
-  const port = (side: "input" | "output", index: number, info: InputPortInfo | OutputPortInfo): PortDescription => ({
+/**
+ * A new operation of the type, not yet on any workflow, at a place: its settings start at their defaults, and its name
+ * is its type's. Each of its output ports makes a result, which comes with it (resultsMadeBy).
+ */
+export function newOperation(
+  schema: OperatorSchema,
+  position: Point = { x: 0, y: 0 },
+  id = newOperationId(schema.operatorType)
+): OperationNode {
+  const { inputPorts, outputPorts, userFriendlyName } = schema.additionalMetadata;
+  const port = (side: "input" | "output", index: number, info: InputPortInfo | OutputPortInfo): Port => ({
     portID: `${side}-${index}`,
     displayName: info.displayName ?? "",
     disallowMultiInputs: "disallowMultiLinks" in info ? Boolean(info.disallowMultiLinks) : false,
     isDynamicPort: false,
   });
   return {
-    operatorID,
+    id,
     operatorType: schema.operatorType,
     operatorVersion: schema.operatorVersion,
-    operatorProperties: defaultProperties(schema),
+    name: userFriendlyName,
+    settings: defaultProperties(schema),
     inputPorts: inputPorts.map((info, index) => port("input", index, info)),
     outputPorts: outputPorts.map((info, index) => port("output", index, info)),
-    dynamicInputPorts: Boolean(dynamicInputPorts),
-    dynamicOutputPorts: Boolean(dynamicOutputPorts),
-    showAdvanced: false,
-    isDisabled: false,
-    customDisplayName: userFriendlyName,
+    position,
   };
 }
 
-/** Ids as the current frontend makes them, which the engine's messages then name operators by. */
-export function newOperatorId(operatorType: string): string {
+/** Ids as the app makes them, which the engine's messages then name operators by: "<type>-operator-<uuid>". */
+export function newOperationId(operatorType: string): string {
   return `${operatorType}-operator-${crypto.randomUUID()}`;
-}
-
-export function newLinkId(): string {
-  return `link-${crypto.randomUUID()}`;
 }

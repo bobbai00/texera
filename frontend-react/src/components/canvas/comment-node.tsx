@@ -20,11 +20,11 @@
 import type { Node, NodeProps } from "@xyflow/react";
 import { cn } from "cn";
 import { MessageSquareTextIcon } from "lucide-react";
-import type { Comment } from "@/lib/workflow/model";
+import type { NoteComment } from "@/lib/workflow/model";
 
 export interface CommentNodeData extends Record<string, unknown> {
   /** The comments of the box, first to last. A comment that is being written has none yet. */
-  comments: Comment[];
+  comments: NoteComment[];
 }
 
 export type CommentNodeType = Node<CommentNodeData, "comment">;

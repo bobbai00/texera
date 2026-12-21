@@ -96,6 +96,7 @@ export function EnvironmentPage({ environmentId, version, onVersion, onDeleted }
             <VersionSelect
               versions={versions.map(each => ({
                 id: each.number,
+                vno: each.number,
                 name: `Version ${each.number}`,
                 createdAt: each.createdAt,
               }))}

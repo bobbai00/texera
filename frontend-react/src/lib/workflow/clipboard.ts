@@ -20,21 +20,35 @@
 // What is copied from a canvas and pasted into one: a piece of a workflow, as JSON text on the system clipboard,
 // so that it pastes into another workflow or another tab.
 
-import type { ElementIds } from "./document";
-import type { CommentBox, Link, Operator, Point, WorkflowContent, WorkflowPiece } from "./model";
-import { newLinkId, newOperatorId } from "./operator-schema";
+import {
+  newNodeId,
+  type Point,
+  placesOf,
+  type Read,
+  resultIdOf,
+  type WorkflowContent,
+  type WorkflowPiece,
+} from "./model";
+import { newOperationId } from "./operator-schema";
 
 /** How far a piece pasted without a place moves from where it was, each time it would land on something. */
 const pasteStep = 40;
 
-/** The selected operators with their places, the links between any two of them, and the selected comment boxes. */
-export function pieceOf(content: WorkflowContent, { operators = [], commentBoxes = [] }: ElementIds): WorkflowPiece {
-  const ids = new Set(operators);
+/**
+ * The selected nodes, each operation with the results it makes, and every read into a selected operation: of what is
+ * selected too, and of what is not, which a paste into the same workflow still reads (freshPiece).
+ */
+export function pieceOf(content: WorkflowContent, ids: readonly string[]): WorkflowPiece {
+  const chosen = new Set(ids);
+  const operations = content.operations.filter(operation => chosen.has(operation.id));
+  const taken = new Set(operations.map(operation => operation.id));
   return {
-    operators: content.operators.filter(operator => ids.has(operator.operatorID)),
-    operatorPositions: Object.fromEntries(Object.entries(content.operatorPositions).filter(([id]) => ids.has(id))),
-    links: content.links.filter(link => ids.has(link.source.operatorID) && ids.has(link.target.operatorID)),
-    commentBoxes: content.commentBoxes.filter(box => commentBoxes.includes(box.commentBoxID)),
+    versions: content.versions.filter(node => chosen.has(node.id)),
+    externalResources: content.externalResources.filter(node => chosen.has(node.id)),
+    results: content.results.filter(result => taken.has(result.operation)),
+    operations,
+    reads: content.reads.filter(read => taken.has(read.operation)),
+    notes: content.notes.filter(note => chosen.has(note.id)),
   };
 }
 
@@ -52,87 +66,82 @@ export function readPiece(text: string): WorkflowPiece | undefined {
     return undefined;
   }
   if (!isObject(read)) return undefined;
-  const { operators = [], operatorPositions = {}, links = [], commentBoxes = [] } = read;
-  const valid =
-    Array.isArray(operators) &&
-    operators.every(isOperator) &&
-    isObject(operatorPositions) &&
-    Array.isArray(links) &&
-    links.every(isLink) &&
-    Array.isArray(commentBoxes) &&
-    commentBoxes.every(isCommentBox);
-  if (!valid || operators.length + commentBoxes.length === 0) return undefined;
+  /** A part of the piece, where it is a list of what it should be: none where it is not; empty where it is left out. */
+  const part = (key: keyof WorkflowPiece, is: (value: unknown) => boolean): unknown[] | undefined => {
+    const value = read[key] ?? [];
+    return Array.isArray(value) && value.every(is) ? value : undefined;
+  };
+  const [versions, externalResources, results, operations, notes] = (
+    ["versions", "externalResources", "results", "operations", "notes"] as const
+  ).map(key => part(key, isNode));
+  const reads = part("reads", isRead);
+  if (!versions || !externalResources || !results || !operations || !notes || !reads) return undefined;
+  if (operations.length + versions.length + externalResources.length + notes.length === 0) return undefined;
+  // What each node is beyond its id and its place, adding it checks (rules.ts).
   return {
-    operators,
-    operatorPositions: operatorPositions as WorkflowPiece["operatorPositions"],
-    links,
-    commentBoxes,
+    versions: versions as WorkflowPiece["versions"],
+    externalResources: externalResources as WorkflowPiece["externalResources"],
+    results: results as WorkflowPiece["results"],
+    operations: operations as WorkflowPiece["operations"],
+    reads: reads as WorkflowPiece["reads"],
+    notes: notes as WorkflowPiece["notes"],
   };
 }
 
 /**
- * A piece made new, to be pasted into a workflow: each operator, link and comment box with an id of its own. It
- * is moved so that its top left corner is at `at`, or else down and to the right of where it was copied from,
- * far enough that none of its operators lands on one of the workflow's. A link one of whose ends is not in the
- * piece is left out.
+ * A piece made new, to be pasted into a workflow: each node and read with an id of its own, and each result with the
+ * id its new operation gives it. A read of something the piece does not hold stays where the workflow has that, as
+ * when a scan is pasted into the workflow it was copied from, and is left out where it does not. The piece is moved so
+ * that its top left corner is at `at`, or else down and to the right of where it was copied from, far enough that
+ * nothing of it lands where something of the workflow is.
  */
 export function freshPiece(piece: WorkflowPiece, content: WorkflowContent, at?: Point): WorkflowPiece {
-  const newIds = new Map(piece.operators.map(operator => [operator.operatorID, newOperatorId(operator.operatorType)]));
-  const places = [
-    ...piece.operators.map(operator => piece.operatorPositions[operator.operatorID] ?? { x: 0, y: 0 }),
-    ...piece.commentBoxes.map(box => box.commentBoxPosition),
-  ];
-  const offset = at ? offsetTo(places, at) : clearOffset(piece, content);
-  const moved = (place: Point): Point => ({ x: place.x + offset.x, y: place.y + offset.y });
-
-  const operators = piece.operators.map((operator): Operator => ({
-    ...operator,
-    operatorID: newIds.get(operator.operatorID)!,
-  }));
-  const links = piece.links.flatMap((link): Link[] => {
-    const source = newIds.get(link.source.operatorID);
-    const target = newIds.get(link.target.operatorID);
-    if (!source || !target) return [];
-    return [
-      {
-        linkID: newLinkId(),
-        source: { ...link.source, operatorID: source },
-        target: { ...link.target, operatorID: target },
-      },
-    ];
+  const ids = new Map<string, string>();
+  for (const operation of piece.operations) ids.set(operation.id, newOperationId(operation.operatorType));
+  for (const result of piece.results) {
+    const operation = ids.get(result.operation);
+    if (operation) ids.set(result.id, resultIdOf(operation, result.port));
+  }
+  for (const node of piece.versions) ids.set(node.id, newNodeId("version"));
+  for (const node of piece.externalResources) ids.set(node.id, newNodeId("external-resource"));
+  for (const note of piece.notes) ids.set(note.id, newNodeId("note"));
+  const there = new Set(Object.keys(placesOf(content)));
+  const places = Object.values(placesOf(piece));
+  const offset = at ? offsetTo(places, at) : clearOffset(places, content);
+  const moved = <T extends { id: string; position: Point }>(node: T): T => ({
+    ...node,
+    id: ids.get(node.id) ?? node.id,
+    position: { x: node.position.x + offset.x, y: node.position.y + offset.y },
+  });
+  const reads = piece.reads.flatMap((read): Read[] => {
+    const operation = ids.get(read.operation);
+    const resource = ids.get(read.resource) ?? (there.has(read.resource) ? read.resource : undefined);
+    return operation && resource ? [{ ...read, id: newNodeId("read"), operation, resource }] : [];
   });
   return {
-    operators,
-    operatorPositions: Object.fromEntries(
-      piece.operators.map(operator => [
-        newIds.get(operator.operatorID)!,
-        moved(piece.operatorPositions[operator.operatorID] ?? { x: 0, y: 0 }),
-      ])
+    versions: piece.versions.map(moved),
+    externalResources: piece.externalResources.map(moved),
+    results: piece.results.flatMap(result =>
+      ids.has(result.operation) ? [{ ...moved(result), operation: ids.get(result.operation)! }] : []
     ),
-    links,
-    commentBoxes: piece.commentBoxes.map((box): CommentBox => ({
-      ...box,
-      commentBoxID: `commentBox-${crypto.randomUUID()}`,
-      commentBoxPosition: moved(box.commentBoxPosition),
-    })),
+    operations: piece.operations.map(moved),
+    reads,
+    notes: piece.notes.map(moved),
   };
 }
 
 /** How far to move places so that the top left corner of all of them is at a point. */
 function offsetTo(places: Point[], at: Point): Point {
+  if (places.length === 0) return { x: 0, y: 0 };
   const left = Math.min(...places.map(place => place.x));
   const top = Math.min(...places.map(place => place.y));
   return { x: at.x - left, y: at.y - top };
 }
 
-/** The smallest step down and to the right that puts none of the piece's operators on one of the workflow's. */
-function clearOffset(piece: WorkflowPiece, content: WorkflowContent): Point {
-  const taken = new Set(Object.values(content.operatorPositions).map(({ x, y }) => `${x},${y}`));
-  const lands = (distance: number) =>
-    piece.operators.some(operator => {
-      const { x, y } = piece.operatorPositions[operator.operatorID] ?? { x: 0, y: 0 };
-      return taken.has(`${x + distance},${y + distance}`);
-    });
+/** The smallest step down and to the right that puts none of the piece's nodes where one of the workflow's is. */
+function clearOffset(places: Point[], content: WorkflowContent): Point {
+  const taken = new Set(Object.values(placesOf(content)).map(({ x, y }) => `${x},${y}`));
+  const lands = (distance: number) => places.some(({ x, y }) => taken.has(`${x + distance},${y + distance}`));
   let distance = pasteStep;
   while (lands(distance)) distance += pasteStep;
   return { x: distance, y: distance };
@@ -142,26 +151,23 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isOperator(value: unknown): value is Operator {
+/** Whether a value is a node of a workflow: it has an id and a place. Adding it checks the rest (rules.ts). */
+function isNode(value: unknown): boolean {
   return (
     isObject(value) &&
-    typeof value.operatorID === "string" &&
-    typeof value.operatorType === "string" &&
-    isObject(value.operatorProperties) &&
-    Array.isArray(value.inputPorts) &&
-    Array.isArray(value.outputPorts)
+    typeof value.id === "string" &&
+    isObject(value.position) &&
+    typeof value.position.x === "number" &&
+    typeof value.position.y === "number"
   );
 }
 
-function isLink(value: unknown): value is Link {
-  return isObject(value) && typeof value.linkID === "string" && isObject(value.source) && isObject(value.target);
-}
-
-function isCommentBox(value: unknown): value is CommentBox {
+function isRead(value: unknown): boolean {
   return (
     isObject(value) &&
-    typeof value.commentBoxID === "string" &&
-    Array.isArray(value.comments) &&
-    isObject(value.commentBoxPosition)
+    typeof value.id === "string" &&
+    typeof value.resource === "string" &&
+    typeof value.operation === "string" &&
+    typeof value.port === "string"
   );
 }

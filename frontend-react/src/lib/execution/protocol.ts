@@ -25,7 +25,7 @@
 // does not know, so a request holds exactly what is typed here. Only the events the app shows are typed.
 
 import type { Attribute } from "@/lib/workflow/compilation";
-import type { SentWorkflow } from "@/lib/workflow/plan";
+import type { WorkflowContent } from "@/lib/workflow/model";
 
 /**
  * What POST /api/executions is asked to create (CreateExecutionRequest.scala). The route also takes
@@ -36,7 +36,7 @@ export interface CreateExecutionRequest {
   /** Empty for the default name. */
   executionName: string;
   /** The workflow as it stands, with the settings it is executed under. */
-  workflow: SentWorkflow;
+  workflow: WorkflowContent;
   /**
    * The result the execution executes up to: the operation that makes it and those it reads from are executed, and
    * the results they keep are kept. Left out for the whole workflow.

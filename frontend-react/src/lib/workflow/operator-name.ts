@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import type { Operator } from "@/lib/workflow/model";
+import type { OperationNode } from "@/lib/workflow/model";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 
 /** The name of an operator type, as the backend offers it, or else its id, for a type the backend does not offer. */
@@ -26,9 +26,12 @@ export function typeName(operatorType: string, schemas: Map<string, OperatorSche
 }
 
 /**
- * The name an operator goes by wherever it is shown: the one it was given, or else its type's, as for one whose name
+ * The name an operation goes by wherever it is shown: the one it was given, or else its type's, as for one whose name
  * was cleared.
  */
-export function operatorName(operator: Operator, schemas: Map<string, OperatorSchema>): string {
-  return operator.customDisplayName || typeName(operator.operatorType, schemas);
+export function operatorName(
+  operation: Pick<OperationNode, "name" | "operatorType">,
+  schemas: Map<string, OperatorSchema>
+): string {
+  return operation.name || typeName(operation.operatorType, schemas);
 }

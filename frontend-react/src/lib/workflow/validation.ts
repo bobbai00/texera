@@ -17,47 +17,66 @@
  * under the License.
  */
 
-// Whether an operator can be executed as it is: its properties fit its type's schema, every input port has a
-// link, and every column it names arrives at it. The canvas marks the operators that cannot, and an execution is
-// not started while there is one.
+// Whether an operation can be executed as it is: its settings fit its type's schema, with what is read into them,
+// every input port reads a result, and every column it names arrives at it. The canvas marks the operations that
+// cannot, and an execution is not started while there is one.
 
 import Ajv, { type ValidateFunction } from "ajv";
 import type { PortSchemas } from "./compilation";
-import type { WorkflowContent } from "./model";
+import { kindOfPort, type OperationNode, portSetting, type WorkflowContent } from "./model";
 import type { JsonSchema, OperatorSchema } from "./operator-schema";
 import { missingColumn } from "./property-schema";
+import { keptParameters } from "./resources";
+import { udfParametersProperty } from "./udf-parameters";
 
 // The schemas carry keywords of Texera's own, which a strict validator would refuse.
 const ajv = new Ajv({ strict: false });
 const validators = new WeakMap<JsonSchema, ValidateFunction>();
 
-/** Why each operator that cannot be executed cannot, by its id. Disabled operators are not executed, so not checked. */
+/** Why each operation that cannot be executed cannot, by its id. Disabled ones are not executed, so not checked. */
 export function operatorProblems(
   content: WorkflowContent,
   schemas: Map<string, OperatorSchema>
 ): Record<string, string> {
   const problems: Record<string, string> = {};
-  for (const operator of content.operators) {
-    if (operator.isDisabled) continue;
-    const schema = schemas.get(operator.operatorType);
+  for (const operation of content.operations) {
+    if (operation.disabled) continue;
+    const schema = schemas.get(operation.operatorType);
     if (!schema) {
-      problems[operator.operatorID] = `This server has no operator type ${operator.operatorType}.`;
+      problems[operation.id] = `This server has no operator type ${operation.operatorType}.`;
       continue;
     }
-    const linked = new Set(
-      content.links.filter(link => link.target.operatorID === operator.operatorID).map(link => link.target.portID)
-    );
-    const problem = propertyProblem(schema.jsonSchema, operator.operatorProperties);
-    if (problem) problems[operator.operatorID] = problem;
-    else if (operator.inputPorts.some(port => !linked.has(port.portID))) {
-      problems[operator.operatorID] = "An input port has no link.";
+    const read = new Set(content.reads.filter(each => each.operation === operation.id).map(each => each.port));
+    const problem = propertyProblem(schema.jsonSchema, withReads(operation, read));
+    if (problem) problems[operation.id] = problem;
+    else if (operation.inputPorts.some(port => !read.has(port.portID))) {
+      problems[operation.id] = "An input reads nothing.";
     }
   }
   return problems;
 }
 
 /**
- * The operators that name a column their input does not have, such as one that was renamed in the operator
+ * An operation's settings as the compiler fills them from what is read into them: each setting and parameter a
+ * version is read into holds something, which is all a schema asks of it here.
+ */
+function withReads(operation: OperationNode, read: Set<string>): Record<string, unknown> {
+  const settings = { ...operation.settings };
+  for (const port of read) {
+    const key = portSetting(port);
+    if (key === undefined) continue;
+    if (kindOfPort(operation, port) === "setting") settings[key] = port;
+    else {
+      settings[udfParametersProperty] = keptParameters(settings[udfParametersProperty]).map(parameter =>
+        parameter.attribute.attributeName === key ? { ...parameter, value: port } : parameter
+      );
+    }
+  }
+  return settings;
+}
+
+/**
+ * The operations that name a column their input does not have, such as one that was renamed in the operation
  * before. The compiling service does not say so; the execution would fail on it.
  */
 export function columnProblems(
@@ -66,11 +85,11 @@ export function columnProblems(
   inputSchemas: PortSchemas
 ): Record<string, string> {
   const problems: Record<string, string> = {};
-  for (const operator of content.operators) {
-    const schema = schemas.get(operator.operatorType)?.jsonSchema;
-    if (!schema || operator.isDisabled) continue;
-    const column = missingColumn(schema, schema, operator.operatorProperties, inputSchemas[operator.operatorID] ?? []);
-    if (column !== undefined) problems[operator.operatorID] = `The input has no column "${column}".`;
+  for (const operation of content.operations) {
+    const schema = schemas.get(operation.operatorType)?.jsonSchema;
+    if (!schema || operation.disabled) continue;
+    const column = missingColumn(schema, schema, operation.settings, inputSchemas[operation.id] ?? []);
+    if (column !== undefined) problems[operation.id] = `The input has no column "${column}".`;
   }
   return problems;
 }

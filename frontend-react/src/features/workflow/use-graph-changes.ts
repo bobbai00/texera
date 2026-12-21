@@ -1,0 +1,214 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { useState } from "react";
+import {
+  cycleThrough,
+  newOperationPiece,
+  operationPieceAt,
+  type PortToRead,
+  portsToRead,
+  underEverything,
+} from "@/lib/resource-graph/edit";
+import { resourceGraphOf } from "@/lib/resource-graph/graph";
+import { resourceGraphLayout } from "@/lib/resource-graph/layout";
+import type { WorkflowDocument } from "@/lib/workflow/document";
+import { newNodeId, placesOf, type VersionNode, type WorkflowContent, type WorkflowPiece } from "@/lib/workflow/model";
+import { operatorName } from "@/lib/workflow/operator-name";
+import type { OperatorSchema } from "@/lib/workflow/operator-schema";
+import type { Collaborator } from "@/lib/workflow/room";
+import type { PutChoice } from "./components/put-resource";
+import type { GraphEditing } from "./components/resources-shown";
+
+interface GraphChangesOptions {
+  document: WorkflowDocument;
+  content: WorkflowContent;
+  schemas: Map<string, OperatorSchema>;
+  /** The operations someone else holds (holds.ts): a deletion leaves them as they are. */
+  held: ReadonlyMap<string, Collaborator>;
+  /** An operation was added, by its id: its card opens, to set it. */
+  onAdded: (operationId: string) => void;
+  /** A resource that is on the workflow, put there now or before, by its id: it is selected and brought into view. */
+  onPut: (id: string) => void;
+  /** Why a change was refused, as one that would close a cycle: the canvas says so. */
+  onRefused: (problem: string) => void;
+}
+
+/** What an operation is being added from, while its type is chosen: a version, or a result by its maker's name. */
+export type AddingFrom = { version: VersionNode } | { result: string };
+
+/** A line drawn from a resource to an operation, while the port it reads into, or the file of a version, is chosen. */
+export interface ReadingInto {
+  /** What is read, by its id, and as a person names it: a version names itself. */
+  resource: string;
+  what: string;
+  version?: VersionNode;
+  operation: string;
+  /** The name of the operation. */
+  operationName: string;
+  ports: PortToRead[];
+}
+
+export interface GraphChanges {
+  /** What changes the workflow on its canvas: moving, drawing reads, deleting, dropping an operator there. */
+  editing: GraphEditing;
+  /** Adds an operation of a type, under everything, as the menu of operators asks when one is chosen there. */
+  addOperator: (operatorType: string) => void;
+  /** Puts a resource on the workflow, under everything, or shows the one that is there already. */
+  put: (choice: PutChoice) => void;
+  /** Places every node anew, each after what it reads. */
+  arrange: () => void;
+  /** Starts adding an operation that reads a resource, by its id on the canvas. */
+  addFrom: (id: string) => void;
+  adding?: AddingFrom;
+  /** Adds an operation of the type chosen, which reads what it is added from: a file of it, for a version. */
+  add: (operatorType: string, file?: string) => void;
+  reading?: ReadingInto;
+  /** Draws the read waiting for its port, into the port chosen, of the file chosen, for one that reads a file. */
+  read: (port: string, file?: string) => void;
+  /** Leaves what is being added or read as it is. */
+  cancel: () => void;
+}
+
+/**
+ * What a person changes on a workflow's canvas, through its document, with what the canvas asks of them on the way:
+ * which operator an operation added from a resource is, and which input or setting a drawn line reads into. A change
+ * that would break a rule of the workflow's shape (rules.ts), as one that closes a cycle, is refused, and why is said.
+ */
+export function useGraphChanges({
+  document,
+  content,
+  schemas,
+  held,
+  onAdded,
+  onPut,
+  onRefused,
+}: GraphChangesOptions): GraphChanges {
+  const [addingFrom, setAddingFrom] = useState<string>();
+  const [reading, setReading] = useState<ReadingInto>();
+
+  /** Adds a piece made of one operation, with its card open, or says why it was refused. */
+  function addPiece(piece: WorkflowPiece) {
+    const problem = document.add(piece);
+    if (problem === undefined) onAdded(piece.operations[0].id);
+    else onRefused(problem);
+  }
+
+  /** What a resource on the workflow is called, by its id: a version names itself, from the catalog. */
+  function nameOf(id: string): { what: string; version?: VersionNode } {
+    const version = content.versions.find(each => each.id === id);
+    if (version) return { what: "this version", version };
+    const external = content.externalResources.find(each => each.id === id);
+    if (external) return { what: external.name };
+    const result = content.results.find(each => each.id === id);
+    const maker = content.operations.find(each => each.id === result?.operation);
+    return { what: maker ? `the result of ${operatorName(maker, schemas)}` : "a result" };
+  }
+
+  function drawRead(resource: string, operation: string, port: string, file?: string) {
+    const problem = document.read({
+      id: newNodeId("read"),
+      resource,
+      operation,
+      port,
+      ...(file !== undefined && { file }),
+    });
+    if (problem !== undefined) onRefused(problem);
+  }
+
+  const editing: GraphEditing = {
+    onMove: places => document.move(places),
+    onRead: (resource, operationId) => {
+      const operation = content.operations.find(each => each.id === operationId);
+      if (!operation) return;
+      const cycle = cycleThrough(content, resource, operationId);
+      if (cycle !== undefined) return onRefused(cycle);
+      const ports = portsToRead(content, schemas.get(operation.operatorType), resource, operation);
+      const named = nameOf(resource);
+      const operationName = operatorName(operation, schemas);
+      if (ports.length === 0) return onRefused(`${operationName} has no input or setting free to read ${named.what}.`);
+      if (ports.length === 1 && !ports[0].file) return drawRead(resource, operationId, ports[0].port);
+      setReading({ resource, ...named, operation: operationId, operationName, ports });
+    },
+    // What someone else holds stays: they change it until they are done. Where nodes stand and what reads what stay
+    // anyone's to change.
+    onDelete: ids => document.remove(ids.filter(id => !held.has(id))),
+    onAddOperation: (operatorType, at) => {
+      const schema = schemas.get(operatorType);
+      if (schema) addPiece(operationPieceAt(schema, at));
+    },
+  };
+
+  const from = addingFrom === undefined ? undefined : addedFrom(content, schemas, addingFrom);
+
+  return {
+    editing,
+    addOperator: operatorType => {
+      const schema = schemas.get(operatorType);
+      if (schema) addPiece(newOperationPiece(content, schema));
+    },
+    put: choice => {
+      const there =
+        "vno" in choice
+          ? content.versions.find(each => each.rid === choice.rid && each.vno === choice.vno)
+          : content.externalResources.find(each => each.rid === choice.rid && each.revision === choice.revision);
+      if (there) return onPut(there.id);
+      const at = underEverything(content);
+      const id = newNodeId("vno" in choice ? "version" : "external-resource");
+      const problem = document.add(
+        "vno" in choice
+          ? { versions: [{ id, ...choice, position: at }] }
+          : { externalResources: [{ id, ...choice, position: at }] }
+      );
+      if (problem === undefined) onPut(id);
+      else onRefused(problem);
+    },
+    arrange: () => document.move(resourceGraphLayout(resourceGraphOf(content, schemas), placesOf(content))),
+    addFrom: setAddingFrom,
+    adding: from,
+    add: (operatorType, file) => {
+      const schema = schemas.get(operatorType);
+      const id = addingFrom;
+      setAddingFrom(undefined);
+      if (!schema || id === undefined || !from) return;
+      if ("version" in from) {
+        if (file !== undefined) addPiece(newOperationPiece(content, schema, { version: id, file }));
+      } else addPiece(newOperationPiece(content, schema, { result: id }));
+    },
+    reading,
+    read: (port, file) => {
+      if (reading) drawRead(reading.resource, reading.operation, port, file);
+      setReading(undefined);
+    },
+    cancel: () => {
+      setAddingFrom(undefined);
+      setReading(undefined);
+    },
+  };
+}
+
+/** What an operation is added from, by its id on the canvas: a version, or a result, named by what made it. */
+function addedFrom(content: WorkflowContent, schemas: Map<string, OperatorSchema>, id: string): AddingFrom | undefined {
+  const version = content.versions.find(each => each.id === id);
+  if (version) return { version };
+  const result = content.results.find(each => each.id === id);
+  if (!result) return undefined;
+  const maker = content.operations.find(each => each.id === result.operation);
+  return { result: maker ? operatorName(maker, schemas) : "an operation" };
+}

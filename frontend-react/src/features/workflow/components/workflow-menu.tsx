@@ -41,47 +41,29 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { saveText } from "@/lib/download";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { sentWorkflow } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/graph";
 import { workflowToPython } from "../api";
-import type { CardDensity } from "./workflow-canvas";
 
 export interface WorkflowMenuProps {
   name: string;
   content: WorkflowContent;
-  /** Whether the user may change the workflow, and so its layout. */
+  /** Whether the user may change the workflow, and so where its nodes stand. */
   readonly: boolean;
-  /** Lays the operators out anew, each after the ones it depends on. */
+  /** Places every node anew, each after what it reads. */
   onArrange: () => void;
   /** Whether the canvas shows a small map of the whole workflow. */
   map: boolean;
   onMapChange: (map: boolean) => void;
-  /** How much each operator's card says. */
-  density: CardDensity;
-  onDensityChange: (density: CardDensity) => void;
-  /** Whether each card has its chips around it: the datasets and models it reads, and the results it kept. */
-  chips: boolean;
-  onChipsChange: (chips: boolean) => void;
 }
 
 // The code editor is loaded when someone first asks for the workflow as Python.
 const CodeView = lazy(() => import("@/components/code/code-view").then(module => ({ default: module.CodeView })));
 
 /**
- * What else can be done with the whole workflow: its layout, how its canvas shows it, a copy of it as a file, and it
- * as Python.
+ * What else can be done with the whole workflow: where its nodes stand, a map of it, a copy of it as a file, and it as
+ * Python.
  */
-export function WorkflowMenu({
-  name,
-  content,
-  readonly,
-  onArrange,
-  map,
-  onMapChange,
-  density,
-  onDensityChange,
-  chips,
-  onChipsChange,
-}: WorkflowMenuProps) {
+export function WorkflowMenu({ name, content, readonly, onArrange, map, onMapChange }: WorkflowMenuProps) {
   const [pythonOpen, setPythonOpen] = useState(false);
   return (
     <>
@@ -97,26 +79,16 @@ export function WorkflowMenu({
         <DropdownMenuContent align="end">
           {!readonly && (
             <DropdownMenuItem
-              disabled={content.operators.length === 0}
+              disabled={content.operations.length + content.versions.length + content.externalResources.length === 0}
               onSelect={onArrange}>
               <LayoutGridIcon />
-              Arrange the operators
+              Arrange the workflow
             </DropdownMenuItem>
           )}
           <DropdownMenuCheckboxItem
             checked={map}
             onCheckedChange={onMapChange}>
             Show a map of the workflow
-          </DropdownMenuCheckboxItem>
-          <DropdownMenuCheckboxItem
-            checked={density === "detailed"}
-            onCheckedChange={checked => onDensityChange(checked ? "detailed" : "compact")}>
-            Show every setting on its card
-          </DropdownMenuCheckboxItem>
-          <DropdownMenuCheckboxItem
-            checked={chips}
-            onCheckedChange={onChipsChange}>
-            Show datasets, models, repositories and results
           </DropdownMenuCheckboxItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => saveText(JSON.stringify(content, null, 2), `${name}.json`)}>

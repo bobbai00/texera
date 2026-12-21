@@ -17,5 +17,5 @@
  * under the License.
  */
 
-/** What a drag from the operator menu carries: the operator type to add where it is dropped on the canvas. */
+/** What a drag from the operator menu carries: the type of the operation to add where it is dropped on the canvas. */
 export const operatorDragType = "application/x-texera-operator-type";

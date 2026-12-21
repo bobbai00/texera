@@ -29,7 +29,8 @@ import { api, ApiError } from "@/lib/api-client";
 import { formatTime } from "@/lib/format";
 import { getSignedInUser } from "@/lib/sign-in";
 import type { Attribute } from "@/lib/workflow/compilation";
-import { type SentWorkflow, upstreamFirst } from "@/lib/workflow/plan";
+import { upstreamFirst } from "@/lib/workflow/graph";
+import type { WorkflowContent } from "@/lib/workflow/model";
 import type {
   CreateExecutionRequest,
   ExecutionEvent,
@@ -267,7 +268,7 @@ export class ExecutionClient {
    * @returns once the service has answered, whatever it answered: it never fails, and what became of the start is
    *          in the snapshot
    */
-  start(workflow: SentWorkflow, warehouseId?: number, target?: string): Promise<void> {
+  start(workflow: WorkflowContent, warehouseId?: number, target?: string): Promise<void> {
     const start = ++this.starts;
     this.pendingStart = start;
     this.killOnceCreated = false;
@@ -361,7 +362,7 @@ export class ExecutionClient {
   }
 
   /** The service's answer to the start counted `start`: it did not start an execution, for the reason `error` gives. */
-  private notCreated(start: number, error: unknown, workflow: SentWorkflow): void {
+  private notCreated(start: number, error: unknown, workflow: WorkflowContent): void {
     if (this.pendingStart !== start) return;
     this.pendingStart = undefined;
     this.killOnceCreated = false;
@@ -606,7 +607,7 @@ function serviceAnswerOf(error: unknown): { message: string; operatorErrors?: un
  * workflow's operations each after those it reads from, so that the cause of a chain of errors comes first, then any
  * other in the order of its id, as the service keys them in no order. Undefined for any other failure.
  */
-function operatorErrorsOf(error: unknown, workflow: SentWorkflow): ExecutionError[] | undefined {
+function operatorErrorsOf(error: unknown, workflow: WorkflowContent): ExecutionError[] | undefined {
   const operatorErrors = serviceAnswerOf(error)?.operatorErrors;
   if (typeof operatorErrors !== "object" || operatorErrors === null || Array.isArray(operatorErrors)) return undefined;
   const byOperator = operatorErrors as Record<string, Partial<FatalError> | null>;

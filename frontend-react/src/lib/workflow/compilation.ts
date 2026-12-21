@@ -21,8 +21,7 @@
 // columns of each result, and why an operator cannot be compiled. The editor offers the columns each operator puts
 // out where a property names a column, and marks the operators that do not compile.
 
-import { type Link, portIndex } from "./model";
-import type { SentWorkflow } from "./plan";
+import { kindOfPort, portIndex, type WorkflowContent } from "./model";
 
 /** A column of an operator's input or output (Attribute.java). */
 export interface Attribute {
@@ -52,7 +51,7 @@ export const noCompilation: Compilation = { outputSchemas: {}, errors: {} };
  * Reads the service's answer to `workflow`: what each operator puts out, on the port that makes each of its results,
  * and why one does not compile.
  */
-export function readCompilation(answer: CompilationAnswer, workflow: SentWorkflow): Compilation {
+export function readCompilation(answer: CompilationAnswer, workflow: WorkflowContent): Compilation {
   const outputSchemas: PortSchemas = {};
   for (const result of workflow.results) {
     if (!(result.id in (answer.resultSchemas ?? {}))) continue;
@@ -67,16 +66,21 @@ export function readCompilation(answer: CompilationAnswer, workflow: SentWorkflo
 }
 
 /**
- * The columns that arrive at each input port of each operator: what the operator before it puts out. An operator
- * need not compile itself to be told what arrives, so one that is not complete yet is still offered its columns.
+ * The columns that arrive at each input port of each operation: what the result read into it has. An operation need
+ * not compile itself to be told what arrives, so one that is not complete yet is still offered its columns.
  */
-export function inputSchemas(links: Link[], outputSchemas: PortSchemas): PortSchemas {
+export function inputSchemas(workflow: WorkflowContent, outputSchemas: PortSchemas): PortSchemas {
+  const results = new Map(workflow.results.map(result => [result.id, result]));
+  const operations = new Map(workflow.operations.map(operation => [operation.id, operation]));
   const arriving: PortSchemas = {};
-  for (const { source, target } of links) {
-    arriving[target.operatorID] ??= [];
-    // Several links into one port carry the same columns, so the first one says what arrives.
-    arriving[target.operatorID][portIndex(target.portID).index] ??=
-      outputSchemas[source.operatorID]?.[portIndex(source.portID).index];
+  for (const read of workflow.reads) {
+    const result = results.get(read.resource);
+    const into = operations.get(read.operation);
+    if (!result || !into || kindOfPort(into, read.port) !== "data") continue;
+    arriving[read.operation] ??= [];
+    // Several results read into one port carry the same columns, so the first one says what arrives.
+    arriving[read.operation][portIndex(read.port).index] ??=
+      outputSchemas[result.operation]?.[portIndex(result.port).index];
   }
   return arriving;
 }

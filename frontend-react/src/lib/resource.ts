@@ -102,6 +102,8 @@ export interface Resource extends ResourceRef {
 /** A saved state of a resource that can be opened again. */
 export interface ResourceVersion {
   id: number;
+  /** Its number among the resource's versions, counted from 1 in the order they were made: how a workflow names it. */
+  vno: number;
   name: string;
   /** In epoch milliseconds. */
   createdAt: number;

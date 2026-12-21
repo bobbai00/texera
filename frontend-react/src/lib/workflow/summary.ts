@@ -27,7 +27,7 @@ import { parseResourcePath } from "@/lib/resource-path";
 import { codeLanguage, codeLanguageNames, codeProperty } from "./code";
 import { delimiterPresets } from "./delimiter";
 import { sameValue } from "./diff";
-import type { Operator } from "./model";
+import type { OperationNode } from "./model";
 import type { JsonSchema, OperatorSchema } from "./operator-schema";
 import { delimiterMode, fieldKind, fieldLabel, type PropertyField, resolve, visibleFields } from "./property-schema";
 import { keptParameters } from "./resources";
@@ -51,14 +51,14 @@ type ValueField = Pick<PropertyField, "key" | "schema">;
 const anyValue: ValueField = { key: "", schema: {} };
 
 /** The settings of an operator that say something, in the order of the form. */
-export function settingLines(operator: Operator, schema: OperatorSchema): SettingLine[] {
+export function settingLines(operator: OperationNode, schema: OperatorSchema): SettingLine[] {
   const root = schema.jsonSchema;
-  return visibleFields(root, root, operator.operatorProperties).flatMap((field): SettingLine[] => {
+  return visibleFields(root, root, operator.settings).flatMap((field): SettingLine[] => {
     const said = settingWords(operator, field, root);
     if (!said) return [];
     const label = fieldLabel(field);
     const value = shortened(said);
-    const set = operator.operatorProperties[field.key];
+    const set = operator.settings[field.key];
     const short =
       typeof set === "number" ? `${label} ${value}` : typeof set === "boolean" ? (set ? label : `no ${label}`) : value;
     return [{ key: field.key, label, value, short }];
@@ -108,8 +108,8 @@ export function changeTexts(
 }
 
 /** What a setting of an operator says, in words; "" when it says nothing. */
-function settingWords(operator: Operator, field: PropertyField, root: JsonSchema): string {
-  const value = operator.operatorProperties[field.key];
+function settingWords(operator: OperationNode, field: PropertyField, root: JsonSchema): string {
+  const value = operator.settings[field.key];
   // A switch that is off and was never on by default says nothing, and neither does a value left at its default,
   // such as the code an operator came with.
   if (value === false && field.schema.default !== true) return "";

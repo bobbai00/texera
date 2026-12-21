@@ -23,7 +23,7 @@ import { useState } from "react";
 import { operatorImage } from "@/components/canvas/operator-images";
 import { Input } from "@/components/ui/input";
 import type { OperatorGroup, OperatorMetadata, OperatorSchema } from "@/lib/workflow/operator-schema";
-import { operatorDragType } from "../operator-drag";
+import { operatorDragType } from "@/components/canvas/operator-drag";
 
 export interface OperatorMenuProps {
   metadata: OperatorMetadata;

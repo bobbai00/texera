@@ -36,23 +36,20 @@ import {
   ContextMenuSeparator,
   ContextMenuShortcut,
 } from "@/components/ui/context-menu";
-import type { Operator } from "@/lib/workflow/model";
 import type { CanvasCommands } from "../use-canvas-commands";
-import type { CanvasTarget, ExecutionUpTo } from "./workflow-canvas";
+import type { CanvasTarget, ExecutionUpTo } from "./resources-shown";
 
 export interface CanvasMenuProps {
   target: CanvasTarget;
-  /** The selected operators. */
-  operators: Operator[];
   /** What can be done to what is selected, and whether it can be done now. */
   commands: CanvasCommands;
   readonly: boolean;
-  /** Starts a comment at the place the menu was opened. */
+  /** Starts a note at the place the menu was opened. */
   onComment: () => void;
   onArrange: () => void;
-  /** Executing the workflow up to the one operator that is selected, which another feature does. */
+  /** Executing the workflow up to the one operation that is selected, which another feature does. */
   upTo?: ExecutionUpTo;
-  /** Asks the agent about the one operator that is selected, in the chat beside the canvas, which another feature has. */
+  /** Asks the agent about the one operation that is selected, in the chat beside the canvas, which another feature has. */
   onAsk?: () => void;
 }
 
@@ -60,22 +57,13 @@ export interface CanvasMenuProps {
 const modifier = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl+";
 
 /**
- * The items of the canvas's menu: what can be done to what is selected, or at the place on the empty canvas. One
- * operator's result is kept with the eye on its card; the menu keeps the results of several at once. What would change
- * an operator someone else is editing leaves it as it is, and acts on the rest of what is selected; with nothing else
- * to act on, it cannot be chosen, and says who is editing. An item that cannot be chosen for a reason stays where the
- * keyboard goes, as the card's buttons do, and says why under its name; one with nothing to act on is passed over.
+ * The items of the canvas's menu: what can be done to what is selected, or at the place on the empty canvas. What
+ * would change an operation someone else is editing leaves it as it is, and acts on the rest of what is selected; with
+ * nothing else to act on, it cannot be chosen, and says who is editing. An item that cannot be chosen for a reason
+ * stays where the keyboard goes, as the card's buttons do, and says why under its name; one with nothing to act on is
+ * passed over.
  */
-export function CanvasMenu({
-  target,
-  operators,
-  commands,
-  readonly,
-  onComment,
-  onArrange,
-  upTo,
-  onAsk,
-}: CanvasMenuProps) {
+export function CanvasMenu({ target, commands, readonly, onComment, onArrange, upTo, onAsk }: CanvasMenuProps) {
   const ids = useId();
   /** The id of the line under an item's name that says why the item cannot be chosen now, which describes it. */
   const reasonId = (item: string) => `${ids}-${item}`;
@@ -109,23 +97,26 @@ export function CanvasMenu({
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={onArrange}>
           <LayoutGridIcon />
-          Arrange the operators
+          Arrange the workflow
         </ContextMenuItem>
       </>
     );
   }
 
-  const { canCopy, canCut, canRemove, changeable, leftAlone } = commands;
-  // A switch says how the operators it changes are set, or, when it can change none of them, how the selected are.
-  const switchable = operators.filter(operator => changeable.operators.includes(operator.operatorID));
+  const { canCopy, canCut, canRemove, changeable, leftAlone, operations, results } = commands;
+  // A switch says how the operations it changes are set, or, when it can change none of them, how the selected are.
+  const switchable = operations.filter(operation => changeable.includes(operation.id));
   const canSwitch = switchable.length > 0;
-  const switched = canSwitch ? switchable : operators;
-  const all = (key: "isDisabled" | "viewResult") => switched.length > 0 && switched.every(operator => operator[key]);
+  const switched = canSwitch ? switchable : operations;
+  const keepable = results.filter(result => changeable.includes(result.operation));
+  const canKeep = keepable.length > 0;
+  const kept = (canKeep ? keepable : results).every(result => result.kept);
   // Why an item that would change what is selected cannot be chosen: someone else is editing all of it. Cutting what
   // has nothing to copy has no reason.
   const cutReason = canCut || !canCopy ? undefined : leftAlone;
   const deleteReason = canRemove ? undefined : leftAlone;
   const switchReason = canSwitch ? undefined : leftAlone;
+  const keepReason = canKeep ? undefined : leftAlone;
   const executeReason = upTo?.problem;
   return (
     <>
@@ -170,35 +161,37 @@ export function CanvasMenu({
           </ContextMenuItem>
         </>
       )}
-      {!readonly && operators.length > 0 && (
+      {!readonly && results.length + operations.length > 0 && (
         <>
           <ContextMenuSeparator />
-          {operators.length > 1 && (
+          {results.length > 0 && (
             <ContextMenuCheckboxItem
-              checked={all("viewResult")}
-              // The menu calls this even for a switch that waits, which then has no operator to change.
-              onCheckedChange={checked => commands.patch({ viewResult: checked })}
-              {...(canSwitch ? {} : unavailable("keep", switchReason))}>
+              checked={kept}
+              // The menu calls this even for a switch that waits, which then has no result to change.
+              onCheckedChange={checked => commands.keep(checked)}
+              {...(canKeep ? {} : unavailable("keep", keepReason))}>
               <Named
                 reasonId={reasonId("keep")}
-                reason={switchReason}>
-                Keep their results
+                reason={keepReason}>
+                {results.length > 1 ? "Keep the results" : "Keep the result"}
               </Named>
             </ContextMenuCheckboxItem>
           )}
-          <ContextMenuCheckboxItem
-            checked={all("isDisabled")}
-            onCheckedChange={checked => commands.patch({ isDisabled: checked })}
-            {...(canSwitch ? {} : unavailable("leave-out", switchReason))}>
-            <Named
-              reasonId={reasonId("leave-out")}
-              reason={switchReason}>
-              Leave out of executions
-            </Named>
-          </ContextMenuCheckboxItem>
+          {operations.length > 0 && (
+            <ContextMenuCheckboxItem
+              checked={switched.every(operation => operation.disabled === true)}
+              onCheckedChange={checked => commands.patch({ disabled: checked })}
+              {...(canSwitch ? {} : unavailable("leave-out", switchReason))}>
+              <Named
+                reasonId={reasonId("leave-out")}
+                reason={switchReason}>
+                Leave out of executions
+              </Named>
+            </ContextMenuCheckboxItem>
+          )}
         </>
       )}
-      {operators.length === 1 && upTo && (
+      {operations.length === 1 && upTo && (
         <>
           <ContextMenuSeparator />
           <ContextMenuItem
@@ -213,7 +206,7 @@ export function CanvasMenu({
           </ContextMenuItem>
         </>
       )}
-      {operators.length === 1 && onAsk && (
+      {operations.length === 1 && onAsk && (
         <>
           <ContextMenuSeparator />
           <ContextMenuItem onSelect={onAsk}>

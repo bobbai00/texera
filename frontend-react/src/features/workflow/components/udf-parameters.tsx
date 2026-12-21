@@ -26,14 +26,11 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { type ParameterType, parameterTypes, type UdfParameter } from "@/lib/workflow/udf-parameters";
-import type { TextControl } from "./property-form";
 
 export interface UdfParametersProps {
   parameters: UdfParameter[];
   /** Why the parameters could not be read from the code, if they could not. */
   problem?: string;
-  /** The control that picks a version of a dataset, from the dataset feature. */
-  datasetVersion?: TextControl;
   disabled?: boolean;
   onChange: (parameters: UdfParameter[]) => void;
   /** Declares one more parameter in the code, and says what kept it from doing so, if anything did. */
@@ -50,16 +47,10 @@ const inputs: Partial<Record<ParameterType, { type: string; step?: string; place
 
 /**
  * The values of the parameters a UDF's code declares. Which parameters there are is the code's to say: one is
- * added by declaring it there, which this does too.
+ * added by declaring it there, which this does too. A parameter that takes a version is read from one on the canvas,
+ * never typed in.
  */
-export function UdfParameters({
-  parameters,
-  problem,
-  datasetVersion: DatasetVersion,
-  disabled,
-  onChange,
-  onAdd,
-}: UdfParametersProps) {
+export function UdfParameters({ parameters, problem, disabled, onChange, onAdd }: UdfParametersProps) {
   const setValue = (index: number, value: string) =>
     onChange(parameters.map((parameter, at) => (at === index ? { ...parameter, value } : parameter)));
 
@@ -78,7 +69,6 @@ export function UdfParameters({
         <ParameterField
           key={`${parameter.attribute.attributeName}:${parameter.inputType ?? ""}`}
           parameter={parameter}
-          datasetVersion={DatasetVersion}
           disabled={disabled}
           onChange={value => setValue(index, value)}
         />
@@ -90,12 +80,10 @@ export function UdfParameters({
 
 function ParameterField({
   parameter,
-  datasetVersion: DatasetVersion,
   disabled,
   onChange,
 }: {
   parameter: UdfParameter;
-  datasetVersion?: TextControl;
   disabled?: boolean;
   onChange: (value: string) => void;
 }) {
@@ -121,16 +109,13 @@ function ParameterField({
       </Field>
     );
   }
-  if (inputType === "dataset" && DatasetVersion) {
+  if (inputType) {
     return (
       <Field>
         {label}
-        <DatasetVersion
-          id={id}
-          value={value}
-          disabled={disabled}
-          onChange={onChange}
-        />
+        <FieldDescription id={id}>
+          Read from a version on the canvas: draw a line from it to this operation.
+        </FieldDescription>
       </Field>
     );
   }
@@ -144,10 +129,9 @@ function ParameterField({
         disabled={disabled}
         type={input?.type ?? "text"}
         step={input?.step}
-        placeholder={inputType === "model" ? "/model/owner/name/version" : input?.placeholder}
+        placeholder={input?.placeholder}
         onChange={event => onChange(event.target.value)}
       />
-      {inputType === "model" && <FieldDescription>The path of a version of a model.</FieldDescription>}
     </Field>
   );
 }

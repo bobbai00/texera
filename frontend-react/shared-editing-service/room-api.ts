@@ -23,14 +23,16 @@
 //
 //   GET  /rooms/<workflow id>            { content, readonly }: the workflow as the room holds it, saved or not
 //   POST /rooms/<workflow id>/changes    { base, content } -> { content }: makes the changes that turn base, what
-//                                        was read, into content, and only those (applyChanges in document.ts)
+//                                        was read, into content, and only those (applyChanges in document.ts);
+//                                        409 { error } where they would break a rule of the workflow's shape, as a
+//                                        cycle, which every canvas in the room then says (refuse in document.ts)
 //   PUT  /rooms/<workflow id>/presence   { name, selection?, pointer?, editing? }, or null once the work is done
 //
 // The token is the user's own, as on the room's socket: the backend says whether they may open the workflow, and
 // whether they may change it.
 
 import type { Hocuspocus } from "@hocuspocus/server";
-import { applyChanges, readContent } from "@/lib/workflow/document";
+import { applyChanges, changesProblem, readContent, refuse } from "@/lib/workflow/document";
 import { contentOf, type Point, type WorkflowContent } from "@/lib/workflow/model";
 import { roomName } from "@/lib/workflow/shared-editing";
 import { type Backend, BackendError } from "./backend";
@@ -74,10 +76,14 @@ export async function answerRoomRequest(
       const { base, content } = (jsonOf(request.body) ?? {}) as { base?: unknown; content?: unknown };
       if (!isContent(base) || !isContent(content)) throw new Refusal(400, "Both base and content are needed.");
       const changed = await within(instance, room, token, doc => {
-        applyChanges(doc, contentOf(base), contentOf(content));
-        return readContent(doc);
+        const [from, to] = [contentOf(base), contentOf(content)];
+        const problem = changesProblem(doc, from, to);
+        if (problem === undefined) applyChanges(doc, from, to);
+        else refuse(doc, problem);
+        return { problem, content: readContent(doc) };
       });
-      return { status: 200, body: { content: changed } };
+      if (changed.problem !== undefined) throw new Refusal(409, changed.problem);
+      return { status: 200, body: { content: changed.content } };
     }
     if (part === "/presence" && request.method === "PUT") {
       const presence = jsonOf(request.body);
@@ -115,6 +121,9 @@ function isPoint(value: unknown): value is Point {
   return typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y);
 }
 
+/** Whether a value is a workflow, as far as its parts go: what is in them, the rules of its shape check. */
 function isContent(value: unknown): value is Partial<WorkflowContent> {
-  return typeof value === "object" && value !== null && Array.isArray((value as WorkflowContent).operators);
+  if (typeof value !== "object" || value === null) return false;
+  const parts = ["versions", "externalResources", "results", "operations", "reads", "notes"] as const;
+  return parts.every(part => Array.isArray((value as Partial<WorkflowContent>)[part]));
 }

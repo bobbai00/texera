@@ -75,7 +75,8 @@ export interface VersionedKind<R extends MockVersionedRecord, V extends MockVers
   nextVersionId: (db: MockDb) => number;
   newVersion: (id: number, name: string, files: MockVersionFiles["files"]) => V;
   answer: (db: MockDb, record: R, uid: number, privilege: MockPrivilege | "NONE") => object;
-  versionAnswer: (version: V) => object;
+  /** A version as the server sends it, with its number among the resource's versions, counted from 1. */
+  versionAnswer: (version: V, vno: number) => object;
   /** The query parameter an upload names the resource by, and the key a new version comes in. */
   nameParam: string;
   versionKey: string;
@@ -117,6 +118,14 @@ export function versionedHandlers<R extends MockVersionedRecord, V extends MockV
 ) {
   const { kind, word } = of;
   const noAccess = `User has no access to this ${kind}`;
+
+  /** The versions of a record as the server lists them: newest first, each with its number. */
+  function answersOf(record: R): object[] {
+    return of
+      .versionsOf(record)
+      .map((version, index) => of.versionAnswer(version, index + 1))
+      .toReversed();
+  }
 
   function resourceOf(record: R): MockResource {
     return db.resources.find(resource => resource.type === kind && resource.id === of.idOf(record))!;
@@ -313,7 +322,7 @@ export function versionedHandlers<R extends MockVersionedRecord, V extends MockV
     http.get<{ id: string }>(`/api/${kind}/:id/version/list`, ({ request, params }) => {
       const found = authorize(request, Number(params.id), "READ");
       if (found instanceof Response) return found;
-      return HttpResponse.json(of.versionsOf(found.record).toReversed().map(of.versionAnswer));
+      return HttpResponse.json(answersOf(found.record));
     }),
 
     // GET /{kind}/{id}/publicVersion/list: the versions of a public one, to anyone, signed in or not. One that is not
@@ -321,7 +330,7 @@ export function versionedHandlers<R extends MockVersionedRecord, V extends MockV
     http.get<{ id: string }>(`/api/${kind}/:id/publicVersion/list`, ({ params }) => {
       const record = of.records(db).find(candidate => of.idOf(candidate) === Number(params.id));
       if (!record || !resourceOf(record).isPublic) return errorResponse(403, noAccess);
-      return HttpResponse.json(of.versionsOf(record).toReversed().map(of.versionAnswer));
+      return HttpResponse.json(answersOf(record));
     }),
 
     // GET /{kind}/{id}/version/{versionId}/rootFileNodes -> {fileNodes}: the files and folders at the top of the
@@ -365,7 +374,7 @@ export function versionedHandlers<R extends MockVersionedRecord, V extends MockV
       });
       versions.push(version);
       record.staged = {};
-      return HttpResponse.json({ [of.versionKey]: of.versionAnswer(version) });
+      return HttpResponse.json({ [of.versionKey]: of.versionAnswer(version, number) });
     }),
   ];
 }

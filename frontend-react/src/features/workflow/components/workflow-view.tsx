@@ -17,42 +17,49 @@
  * under the License.
  */
 
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
+import { FloatingArea } from "@/components/floating/floating-area";
 import type { Reader } from "@/lib/sign-in";
-import type { Operator, WorkflowContent } from "@/lib/workflow/model";
+import type { OperationNode, WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
-import { useCardDensity } from "../use-card-density";
-import { useChipsShown } from "../use-chips-shown";
+import { OperationReads } from "./operation-reads";
 import { OperatorProperties } from "./operator-properties";
-import { WorkflowCanvas } from "./workflow-canvas";
+import type { GraphOpening, ResourcesShown } from "./resources-shown";
 
 export interface WorkflowViewProps {
   content: WorkflowContent;
   metadata: OperatorMetadata;
-  /** Who looks at it, among whose datasets and models a chip looks up what it names: the user's, or the public ones. */
+  /** Who looks at it, among whose datasets and models a version is looked up: the user's, or the public ones. */
   reader: Reader;
+  /** The workflow's canvas, from the feature that draws it. */
+  graph: (shown: ResourcesShown) => ReactNode;
 }
 
 /**
- * A workflow to look at, as a public one is shown to whoever it is not shared with: its canvas, where each operator's
- * card opens to show its properties, and the chips above the cards name the datasets and models they read, which open
- * to what the viewer may read of them. Nothing in it can be changed.
+ * A workflow to look at, as a public one is shown to whoever it is not shared with: its canvas, where a version opens
+ * what the viewer may read of it, and an operation's card what it reads and its settings. Nothing in it can be changed.
  */
-export function WorkflowView({ content, metadata, reader }: WorkflowViewProps) {
+export function WorkflowView({ content, metadata, reader, graph }: WorkflowViewProps) {
   const schemas = useMemo(() => new Map(metadata.operators.map(schema => [schema.operatorType, schema])), [metadata]);
-  const [density] = useCardDensity();
-  const [chips] = useChipsShown();
-  /** The operator whose card is open. */
-  const [editing, setEditing] = useState<string>();
+  /** The card that is open. */
+  const [opened, setOpened] = useState<GraphOpening>();
 
-  function properties(operator: Operator) {
-    const schema = schemas.get(operator.operatorType);
+  function settings(operation: OperationNode) {
+    const schema = schemas.get(operation.operatorType);
     return (
       schema && (
         <OperatorProperties
-          operator={operator}
+          operation={operation}
           schema={schema}
           inputSchemas={[]}
+          reads={
+            <OperationReads
+              content={content}
+              operation={operation}
+              schemas={schemas}
+              reader={reader}
+            />
+          }
           disabled
           onProperty={() => {}}
         />
@@ -61,20 +68,10 @@ export function WorkflowView({ content, metadata, reader }: WorkflowViewProps) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 rounded-lg border">
-      <div className="min-w-0 flex-1">
-        <WorkflowCanvas
-          content={content}
-          schemas={schemas}
-          density={density}
-          chips={chips}
-          reader={reader}
-          readOnly
-          editing={editing}
-          onEdit={setEditing}
-          card={properties}
-        />
-      </div>
-    </div>
+    <FloatingArea
+      className="min-h-0 flex-1 rounded-lg border"
+      panels={null}>
+      {graph({ content, schemas, outputSchemas: {}, settings, reader, opened, onOpen: setOpened })}
+    </FloatingArea>
   );
 }

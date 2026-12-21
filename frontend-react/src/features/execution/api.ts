@@ -24,7 +24,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
 import type { ExecutionStateAnswer } from "@/lib/execution/protocol";
-import type { SentWorkflow } from "@/lib/workflow/plan";
+import type { WorkflowContent } from "@/lib/workflow/model";
 
 /** A warehouse: where an execution keeps its results, on a deployment that gives each user their own. */
 export interface Warehouse {
@@ -433,7 +433,7 @@ export interface SavedResult extends KeptResultEntry {
  */
 export async function savedResults(
   workflowId: number,
-  workflow: SentWorkflow,
+  workflow: WorkflowContent,
   warehouseId?: number
 ): Promise<SavedResult[]> {
   const answers = await api<SavedResultAnswer[]>("/executions/saved-results", {

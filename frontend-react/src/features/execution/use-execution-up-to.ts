@@ -19,7 +19,7 @@
 
 import { useCallback } from "react";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { type SentWorkflow, sentWorkflow, upstreamFirst } from "@/lib/workflow/plan";
+import { sentWorkflow, upstreamFirst } from "@/lib/workflow/graph";
 import { type Execution, unitProblem } from "./use-execution";
 
 /** Executing a workflow up to one of its operators: why it cannot be done now, or else how to start it. */
@@ -61,10 +61,10 @@ export function useExecutionUpTo(
 /** What keeps the workflow from being executed up to an operator now: the unit, or what the workflow holds. */
 function problemOf(
   execution: Pick<Execution, "client" | "snapshot" | "warehouseMissing">,
-  workflow: SentWorkflow,
+  workflow: WorkflowContent,
   operatorId: string,
   problems: Record<string, string>,
-  target: SentWorkflow["results"][number] | undefined
+  target: WorkflowContent["results"][number] | undefined
 ): string | undefined {
   const unit = unitProblem(execution);
   if (unit) return unit;

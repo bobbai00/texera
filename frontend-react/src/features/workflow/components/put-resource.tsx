@@ -38,8 +38,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDate } from "@/lib/format";
 import type { Resource } from "@/lib/resource";
-import { resourcePath } from "@/lib/resource-path";
-import type { DraftResource } from "@/lib/workflow/model";
+import type { ExternalResourceNode, VersionNode } from "@/lib/workflow/model";
+
+/** What is put on a workflow: a version of a dataset or of a model, by its ids, or an external resource at a commit. */
+export type PutChoice = Pick<VersionNode, "rid" | "vno"> | Pick<ExternalResourceNode, "rid" | "name" | "revision">;
 
 /** The kinds of resource that are put on a workflow: a version of a dataset or of a model, or an external resource. */
 const kinds = ["dataset", "model", "external-resource"] as const;
@@ -47,7 +49,7 @@ type PutKind = (typeof kinds)[number];
 
 export interface PutResourceProps {
   /** Puts the resource chosen on the workflow. */
-  onPut: (resource: DraftResource) => void;
+  onPut: (resource: PutChoice) => void;
 }
 
 /**
@@ -58,7 +60,7 @@ export interface PutResourceProps {
 export function PutResource({ onPut }: PutResourceProps) {
   const [open, setOpen] = useState(false);
 
-  function put(resource: DraftResource) {
+  function put(resource: PutChoice) {
     onPut(resource);
     setOpen(false);
   }
@@ -110,7 +112,7 @@ export function PutResource({ onPut }: PutResourceProps) {
 }
 
 /** The resources of one kind to choose from, found by their words, and the versions of the one opened. */
-function Chooser({ kind, onPut }: { kind: PutKind; onPut: (resource: DraftResource) => void }) {
+function Chooser({ kind, onPut }: { kind: PutKind; onPut: (resource: PutChoice) => void }) {
   const [keywords, setKeywords] = useState("");
   const [opened, setOpened] = useState<Resource>();
   const listed = useInfiniteQuery(resourceListQuery({ kind, keywords: keywords.trim() }));
@@ -192,7 +194,7 @@ function Versions({
   kind: "dataset" | "model";
   resource: Resource;
   onBack: () => void;
-  onPut: (resource: DraftResource) => void;
+  onPut: (resource: PutChoice) => void;
 }) {
   const versions = useQuery(versionListQuery({ kind, id: resource.id }));
   return (
@@ -225,11 +227,7 @@ function Versions({
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60"
-                onClick={() =>
-                  onPut({
-                    path: resourcePath({ kind, owner: resource.owner, name: resource.name, version: version.name }),
-                  })
-                }>
+                onClick={() => onPut({ rid: resource.id, vno: version.vno })}>
                 <span className="truncate">{version.name}</span>
                 <span className="ml-auto shrink-0 text-muted-foreground">{formatDate(version.createdAt)}</span>
               </button>

@@ -184,7 +184,7 @@ export function datasetHandlers(db: MockDb) {
       nextVersionId: nextDvid,
       newVersion: (dvid, name, files) => ({ dvid, name, creationTime: Date.now(), files }),
       answer: dashboardDataset,
-      versionAnswer: ({ dvid, name, creationTime }) => ({ dvid, name, creationTime }),
+      versionAnswer: ({ dvid, name, creationTime }, vno) => ({ dvid, vno, name, creationTime }),
       nameParam: "datasetName",
       versionKey: "datasetVersion",
     }),
