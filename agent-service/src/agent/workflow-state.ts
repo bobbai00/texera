@@ -17,384 +17,96 @@
  * under the License.
  */
 
-import { Subject, Observable, merge, Subscription } from "rxjs";
+import { Subject, type Observable, type Subscription } from "rxjs";
 import type {
-  DerivedFrom,
-  OperatorPredicate,
-  OperatorLink,
-  PortDescription,
-  WorkflowContent,
+  ExternalResourceNode,
+  OperationNode,
   Point,
-  CommentBox,
-  WorkflowSettings,
+  ResultNode,
+  VersionNode,
+  WorkflowContent,
 } from "../types/workflow";
-import type { WorkflowContent as SentWorkflow } from "../api/v1/gen";
-
-/** The id of the result that output port `portID` of operator `operatorID` makes, as the app names it too. */
-export function resultIdOf(operatorID: string, portID: string): string {
-  return `${operatorID}:${portID}`;
-}
-
-function sentPort({ portID, displayName, disallowMultiInputs, isDynamicPort }: PortDescription) {
-  return {
-    portID,
-    ...(displayName !== undefined && { displayName }),
-    ...(disallowMultiInputs !== undefined && { disallowMultiInputs }),
-    ...(isDynamicPort !== undefined && { isDynamicPort }),
-  };
-}
-
-const DEFAULT_WORKFLOW_SETTINGS: WorkflowSettings = {
-  dataTransferBatchSize: 400,
-};
+import { emptyWorkflow } from "../api/workflow-api";
+import { codePort } from "./util/operation-ports";
+import { isExecuted, upstreamOf } from "./util/workflow-graph";
 
 /**
- * In-memory workflow the agent edits across a conversation.
- *
- * Holds operators, links, positions, comment boxes, and workflow settings,
- * and emits change events via RxJS so subscribers (auto-persist, websocket
- * broadcast) can react. Converts to/from the backend `WorkflowContent` wire
- * format and to the workflow the services compile and execute (`toWorkflow`).
+ * The workflow the agent works on across a conversation, in the shape its room holds (design/workflow-graph.md): read
+ * from the room, changed by the agent's tools, and written back there. Whoever subscribes, as the save of a workflow
+ * that is not edited in a room, is told each time a tool changes it.
  */
 export class WorkflowState {
-  private operators: Map<string, OperatorPredicate> = new Map();
-  private links: Map<string, OperatorLink> = new Map();
-  private operatorPositions: Map<string, Point> = new Map();
-  private commentBoxes: CommentBox[] = [];
-  private settings: WorkflowSettings = { ...DEFAULT_WORKFLOW_SETTINGS };
-  // Opaque Form View definition carried through unchanged (the agent never touches it);
-  // see WorkflowContent.formBinding.
-  private formBinding: unknown = undefined;
-
-  private operatorIdCounter: number = 0;
-  private linkIdCounter: number = 0;
-
-  private readonly operatorAddSubject = new Subject<OperatorPredicate>();
-  private readonly operatorDeleteSubject = new Subject<{ deletedOperatorID: string }>();
-  private readonly operatorPropertyChangeSubject = new Subject<{ operator: OperatorPredicate }>();
-  private readonly linkAddSubject = new Subject<OperatorLink>();
-  private readonly linkDeleteSubject = new Subject<{ deletedLink: OperatorLink }>();
-  private readonly disabledOperatorChangedSubject = new Subject<{
-    newDisabled: string[];
-    newEnabled: string[];
-  }>();
-  private readonly viewResultOperatorChangedSubject = new Subject<{
-    newViewResultOps: string[];
-    newUnviewResultOps: string[];
-  }>();
-
+  private content: WorkflowContent = emptyWorkflow();
+  private readonly changed = new Subject<void>();
   private subscriptions: Subscription[] = [];
 
-  getWorkflowChangedStream(): Observable<unknown> {
-    return merge(
-      this.operatorAddSubject,
-      this.operatorDeleteSubject,
-      this.operatorPropertyChangeSubject,
-      this.linkAddSubject,
-      this.linkDeleteSubject,
-      this.disabledOperatorChangedSubject
-    );
+  /** Tells of each change a tool made. */
+  getWorkflowChangedStream(): Observable<void> {
+    return this.changed.asObservable();
   }
 
-  generateOperatorId(operatorType: string): string {
-    return `${operatorType}-operator-${++this.operatorIdCounter}`;
+  /** The workflow as it is now: a copy, which the state does not see changed. */
+  getWorkflowContent(): WorkflowContent {
+    return structuredClone(this.content);
   }
 
-  /** An id for a new link, which no link of the workflow has: one that was read may have ids made this way before. */
-  generateLinkId(): string {
-    let linkId: string;
-    do linkId = `link-${++this.linkIdCounter}`;
-    while (this.links.has(linkId));
-    return linkId;
+  /** Takes the workflow as it was read, from its room or where it is saved: nothing was changed here to tell of. */
+  setWorkflowContent(content: WorkflowContent): void {
+    this.content = structuredClone(content);
   }
 
-  addOperator(operator: OperatorPredicate, position?: Point): void {
-    this.operators.set(operator.operatorID, operator);
-    const defaultPosition: Point = position || {
-      x: 100 + (this.operators.size - 1) * 200,
-      y: 100 + (this.operators.size - 1) * 100,
-    };
-    this.operatorPositions.set(operator.operatorID, defaultPosition);
-    this.operatorAddSubject.next(operator);
+  /** Takes the workflow as a tool changed it, and tells of the change. */
+  changeWorkflowContent(content: WorkflowContent): void {
+    this.content = structuredClone(content);
+    this.changed.next();
   }
 
-  getOperator(operatorId: string): OperatorPredicate | undefined {
-    return this.operators.get(operatorId);
+  getOperations(): OperationNode[] {
+    return this.content.operations;
   }
 
-  getAllOperators(): OperatorPredicate[] {
-    return Array.from(this.operators.values());
+  getOperation(id: string): OperationNode | undefined {
+    return this.content.operations.find(operation => operation.id === id);
   }
 
-  getAllEnabledOperators(): OperatorPredicate[] {
-    return this.getAllOperators();
+  getResult(id: string): ResultNode | undefined {
+    return this.content.results.find(result => result.id === id);
   }
 
-  deleteOperator(operatorId: string): boolean {
-    const operator = this.operators.get(operatorId);
-    if (!operator) return false;
-
-    const linksToDelete = this.getLinksConnectedToOperator(operatorId);
-    for (const link of linksToDelete) {
-      this.links.delete(link.linkID);
-      this.linkDeleteSubject.next({ deletedLink: link });
-    }
-
-    // Detach its comment boxes, as the frontend does: a later operator reusing this ID must not claim them.
-    this.commentBoxes = this.commentBoxes.map(box => {
-      if (box.anchoredOperatorID !== operatorId) return box;
-      const { anchoredOperatorID: _detached, ...floating } = box;
-      return floating;
-    });
-
-    this.operatorPositions.delete(operatorId);
-    const deleted = this.operators.delete(operatorId);
-
-    if (deleted) {
-      this.operatorDeleteSubject.next({ deletedOperatorID: operatorId });
-    }
-
-    return deleted;
+  getVersion(id: string): VersionNode | undefined {
+    return this.content.versions.find(version => version.id === id);
   }
 
-  updateOperatorProperties(operatorId: string, properties: Record<string, any>): boolean {
-    const operator = this.operators.get(operatorId);
-    if (!operator) return false;
-
-    const updatedOperator: OperatorPredicate = {
-      ...operator,
-      operatorProperties: { ...operator.operatorProperties, ...properties },
-    };
-    this.operators.set(operatorId, updatedOperator);
-    this.operatorPropertyChangeSubject.next({ operator: updatedOperator });
-    return true;
+  getExternalResource(id: string): ExternalResourceNode | undefined {
+    return this.content.externalResources.find(resource => resource.id === id);
   }
 
-  updateOperatorDisplayName(operatorId: string, displayName: string): boolean {
-    const operator = this.operators.get(operatorId);
-    if (!operator) return false;
-
-    const updatedOperator: OperatorPredicate = {
-      ...operator,
-      customDisplayName: displayName,
-    };
-    this.operators.set(operatorId, updatedOperator);
-    this.operatorPropertyChangeSubject.next({ operator: updatedOperator });
-    return true;
+  /** Where a node of the workflow is: a resource, a result, an operation or a note. */
+  positionOf(id: string): Point | undefined {
+    const { versions, externalResources, results, operations, notes } = this.content;
+    return [...versions, ...externalResources, ...results, ...operations, ...notes].find(node => node.id === id)
+      ?.position;
   }
 
   /**
-   * Sets the places an operator was derived from, in place of those it had. With none, the operator has no
-   * `derivedFrom` at all, as one that was never derived from anything.
+   * What executing an operation depends on: it and every operation it reads from, with their types and settings,
+   * and what each of them reads, a version by its ids and the file read of it. A result stays current while this is
+   * unchanged. Where code was made from is not part of it: an execution does not read it.
    */
-  updateOperatorDerivedFrom(operatorId: string, derivedFrom: readonly DerivedFrom[]): boolean {
-    const operator = this.operators.get(operatorId);
-    if (!operator) return false;
-
-    const { derivedFrom: _replaced, ...rest } = operator;
-    const updatedOperator: OperatorPredicate =
-      derivedFrom.length > 0 ? { ...rest, derivedFrom: [...derivedFrom] } : rest;
-    this.operators.set(operatorId, updatedOperator);
-    this.operatorPropertyChangeSubject.next({ operator: updatedOperator });
-    return true;
-  }
-
-  updateOperatorPosition(operatorId: string, position: Point): boolean {
-    if (!this.operators.has(operatorId)) {
-      return false;
-    }
-    this.operatorPositions.set(operatorId, position);
-    return true;
-  }
-
-  getOperatorPosition(operatorId: string): Point | undefined {
-    return this.operatorPositions.get(operatorId);
-  }
-
-  getAllCommentBoxes(): CommentBox[] {
-    return [...this.commentBoxes];
-  }
-
-  updateCommentBoxPosition(commentBoxID: string, position: Point): boolean {
-    const index = this.commentBoxes.findIndex(box => box.commentBoxID === commentBoxID);
-    if (index === -1) {
-      return false;
-    }
-    this.commentBoxes[index] = { ...this.commentBoxes[index], commentBoxPosition: position };
-    return true;
-  }
-
-  addLink(link: OperatorLink): void {
-    this.links.set(link.linkID, link);
-    this.linkAddSubject.next(link);
-  }
-
-  getAllLinks(): OperatorLink[] {
-    return Array.from(this.links.values());
-  }
-
-  deleteLink(linkId: string): boolean {
-    const link = this.links.get(linkId);
-    if (!link) return false;
-
-    const deleted = this.links.delete(linkId);
-    if (deleted) {
-      this.linkDeleteSubject.next({ deletedLink: link });
-    }
-    return deleted;
-  }
-
-  getLinksConnectedToOperator(operatorId: string): OperatorLink[] {
-    return this.getAllLinks().filter(
-      link => link.source.operatorID === operatorId || link.target.operatorID === operatorId
-    );
-  }
-
-  getSubDAG(targetOperatorId: string): { operators: OperatorPredicate[]; links: OperatorLink[] } {
-    const visited = new Set<string>();
-    const subDagOperators: OperatorPredicate[] = [];
-    const subDagLinks: OperatorLink[] = [];
-
-    const dfs = (currentOperatorId: string) => {
-      if (visited.has(currentOperatorId)) {
-        return;
-      }
-
-      visited.add(currentOperatorId);
-
-      const currentOperator = this.getOperator(currentOperatorId);
-      if (currentOperator && !currentOperator.isDisabled) {
-        subDagOperators.push(currentOperator);
-
-        const connectedLinks = this.getAllLinks().filter(
-          link => link.target.operatorID === currentOperatorId && !this.getOperator(link.source.operatorID)?.isDisabled
-        );
-
-        connectedLinks.forEach(link => {
-          subDagLinks.push(link);
-          dfs(link.source.operatorID);
-        });
-      }
-    };
-
-    dfs(targetOperatorId);
-
-    return { operators: subDagOperators, links: subDagLinks };
-  }
-
-  /**
-   * What executing the operator depends on: the operator and every operator it reads from, with their
-   * types and properties, and the links between them. A result stays current while this is unchanged.
-   */
-  executionFingerprint(operatorId: string): string {
-    const { operators, links } = this.getSubDAG(operatorId);
+  executionFingerprint(operationId: string): string {
+    const { operations, reads, versions } = this.content;
+    const executed = upstreamOf(this.content, operationId, isExecuted);
+    const versionOf = new Map(versions.map(version => [version.id, `${version.rid}/${version.vno}`]));
     return stableStringify({
-      operators: operators
-        .map(op => [op.operatorID, op.operatorType, op.operatorVersion, op.operatorProperties])
+      operations: operations
+        .filter(operation => executed.has(operation.id))
+        .map(operation => [operation.id, operation.operatorType, operation.operatorVersion, operation.settings])
         .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-      links: links
-        .map(l => [l.source.operatorID, l.source.portID, l.target.operatorID, l.target.portID].join(" "))
+      reads: reads
+        .filter(read => executed.has(read.operation) && read.port !== codePort)
+        .map(read => [read.operation, read.port, versionOf.get(read.resource) ?? read.resource, read.file].join(" "))
         .sort(),
     });
-  }
-
-  getWorkflowContent(): WorkflowContent {
-    const positionsObj: { [key: string]: Point } = {};
-    for (const [id, pos] of this.operatorPositions) {
-      positionsObj[id] = pos;
-    }
-
-    return {
-      operators: this.getAllOperators(),
-      operatorPositions: positionsObj,
-      links: this.getAllLinks(),
-      commentBoxes: [...this.commentBoxes],
-      settings: { ...this.settings },
-      // Only re-emit the key when the loaded workflow carried one, so plain workflows
-      // stay byte-identical (JSON.stringify would otherwise add "formBinding":null).
-      ...(this.formBinding !== undefined ? { formBinding: this.formBinding } : {}),
-    };
-  }
-
-  setWorkflowContent(content: WorkflowContent): void {
-    this.operators.clear();
-    this.links.clear();
-    this.operatorPositions.clear();
-
-    for (const op of content.operators) {
-      this.operators.set(op.operatorID, op);
-    }
-    for (const link of content.links) {
-      this.links.set(link.linkID, link);
-    }
-
-    if (content.operatorPositions) {
-      for (const [id, pos] of Object.entries(content.operatorPositions)) {
-        this.operatorPositions.set(id, pos);
-      }
-    }
-
-    this.commentBoxes = content.commentBoxes ? [...content.commentBoxes] : [];
-
-    this.settings = content.settings ? { ...content.settings } : { ...DEFAULT_WORKFLOW_SETTINGS };
-
-    this.formBinding = content.formBinding;
-  }
-
-  /**
-   * The workflow as the services take it (api/workflow.tsp): each operator an operation, the result of each output
-   * port, kept where the operator keeps its result, and each link a read of that result. Until the state holds that
-   * shape (part b of step 2), the agent makes it here where it compiles or executes. It makes no version or external
-   * resource node: the state has none.
-   */
-  toWorkflow(): SentWorkflow {
-    const operators = this.getAllOperators();
-    const ports = new Map(
-      operators.map(op => [op.operatorID, new Set([...op.inputPorts, ...op.outputPorts].map(port => port.portID))])
-    );
-    const hasPort = (operatorID: string, portID: string) => ports.get(operatorID)?.has(portID) === true;
-    const positionOf = (operatorID: string) => this.operatorPositions.get(operatorID) ?? { x: 0, y: 0 };
-    return {
-      versions: [],
-      externalResources: [],
-      results: operators.flatMap(op =>
-        op.outputPorts.map(port => ({
-          id: resultIdOf(op.operatorID, port.portID),
-          operation: op.operatorID,
-          port: port.portID,
-          kept: op.viewResult === true,
-          position: positionOf(op.operatorID),
-        }))
-      ),
-      operations: operators.map(op => ({
-        id: op.operatorID,
-        operatorType: op.operatorType,
-        operatorVersion: op.operatorVersion,
-        ...(op.customDisplayName !== undefined && { name: op.customDisplayName }),
-        settings: op.operatorProperties,
-        inputPorts: op.inputPorts.map(sentPort),
-        outputPorts: op.outputPorts.map(sentPort),
-        ...(op.isDisabled === true && { disabled: true }),
-        position: positionOf(op.operatorID),
-      })),
-      // A link whose end is gone reads nothing: the services refuse a read of a result no port makes.
-      reads: this.getAllLinks()
-        .filter(
-          ({ source, target }) => hasPort(source.operatorID, source.portID) && hasPort(target.operatorID, target.portID)
-        )
-        .map(({ linkID, source, target }) => ({
-          id: linkID,
-          resource: resultIdOf(source.operatorID, source.portID),
-          operation: target.operatorID,
-          port: target.portID,
-        })),
-      notes: this.commentBoxes.map(box => ({
-        id: box.commentBoxID,
-        comments: [...box.comments],
-        position: box.commentBoxPosition,
-      })),
-      settings: { dataTransferBatchSize: this.settings.dataTransferBatchSize },
-    };
   }
 
   addSubscription(subscription: Subscription): void {
@@ -402,28 +114,13 @@ export class WorkflowState {
   }
 
   reset(): void {
-    this.operators.clear();
-    this.links.clear();
-    this.operatorPositions.clear();
-    this.commentBoxes = [];
-    this.settings = { ...DEFAULT_WORKFLOW_SETTINGS };
-    this.formBinding = undefined;
+    this.content = emptyWorkflow();
   }
 
   destroy(): void {
-    for (const sub of this.subscriptions) {
-      sub.unsubscribe();
-    }
+    for (const subscription of this.subscriptions) subscription.unsubscribe();
     this.subscriptions = [];
-
-    this.operatorAddSubject.complete();
-    this.operatorDeleteSubject.complete();
-    this.operatorPropertyChangeSubject.complete();
-    this.linkAddSubject.complete();
-    this.linkDeleteSubject.complete();
-    this.disabledOperatorChangedSubject.complete();
-    this.viewResultOperatorChangedSubject.complete();
-
+    this.changed.complete();
     this.reset();
   }
 }

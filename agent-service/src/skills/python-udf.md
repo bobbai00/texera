@@ -25,7 +25,7 @@ description: Write the code of a Python UDF operator - the tuple API and the tab
 
 A Python UDF operator executes Python code you write. Prefer an operator that does the task without code when there is one: `list_operator_types` names them. Use Python for what none of them does.
 
-`PythonUDFV2` reads one input. `DualInputPortsPythonUDFV2` reads two: its port 0 is read completely before port 1. Read their properties with `get_operator_schema` before you add one, and set only the properties the task needs.
+`PythonUDFV2` reads one input. `DualInputPortsPythonUDFV2` reads two: its port 0 is read completely before port 1. Read their settings with `get_operator_schema` before you add one, and set only the settings the task needs.
 
 There are two APIs.
 
@@ -91,13 +91,13 @@ class ProcessTableOperator(UDFTableOperator):
 - Give results with `yield`.
 - A value may be `None`: test for it before you compare or compute.
 - Do not cast types.
-- One UDF does one task. Split work that has several steps into several operators, so that each result can be looked at.
-- The columns the code adds are declared in the operator's properties, each with its name and type, as the schema of the operator type says. Whether the input's columns are kept is a property too.
+- One UDF does one task. Split work that has several steps into several operations, so that each result can be looked at.
+- The columns the code adds are declared in the operation's settings, each with its name and type, as the schema of the operator type says. Whether the input's columns are kept is a setting too.
 - When the code fails, the execution's error has the Python traceback. Read its last lines, then change the code with `edit_workflow`.
 
 ## The packages the code can import
 
-The code executes in the Python environment that the operator's `environment` property names by its id. Without one, it executes in Default, which holds pandas, numpy, pyarrow and the other packages Texera's own Python needs, and nothing more: code that imports any other package fails there with `ModuleNotFoundError`.
+The code executes in the Python environment that the operation's `environment` setting names by its id. Without one, it executes in Default, which holds pandas, numpy, pyarrow and the other packages Texera's own Python needs, and nothing more: code that imports any other package fails there with `ModuleNotFoundError`.
 
 `list_environments` gives the environments the person may use, each with what its newest version adds to the one it is based on and whether its build is ready. Every environment holds what the one under it holds, Default's packages included. Those that come with Texera are Plotting (plotly, wordcloud, pillow, scipy, networkx, scikit-image), Scikit-learn (scikit-learn, with joblib and scipy), Hugging Face (torch, transformers, scipy) and Reddit (praw); the others are the person's own and those shared with them.
 

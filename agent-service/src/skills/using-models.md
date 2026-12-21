@@ -36,8 +36,8 @@ A model is versions of files, like a dataset. Its `contract.json` says which col
 
 A model whose framework is sklearn is a file saved with joblib. Bring the file into the workflow and give it to a two-input Python UDF:
 
-1. Add a `FileScan` whose `fileName` is the path of the model's file, such as `.../model.joblib`, with `attributeType` `"binary"` and `attributeName` `"model"`. It gives one row that holds the file's bytes.
-2. Add a `DualInputPortsPythonUDFV2`. Its input port 0 takes the model and is read completely before port 1, which takes the data. Say what it reads with `inputs`: `{"0": ["<the FileScan>"], "1": ["<the data>"]}`.
+1. Add a `FileScan` that reads the model's file into its `setting:fileName` port, by the model's rid, the version's vno and the file's name: `{"setting:fileName": [{"rid": <the model's rid>, "vno": <its vno>, "file": "model.joblib"}]}`. Set its `attributeType` to `"binary"` and its `attributeName` to `"model"`. It gives one row that holds the file's bytes.
+2. Add a `DualInputPortsPythonUDFV2`. Its input port 0 takes the model and is read completely before port 1, which takes the data. Say what it reads with `reads`: `{"input-0": [{"result": "<the FileScan>"}], "input-1": [{"result": "<the data>"}]}`.
 3. Set its `environment` to the id of the Scikit-learn environment, which `list_environments` gives with `builtinKey` `scikit-learn`, or of one of the person's that is based on it. The code executes there, with joblib and scikit-learn. Without it, the code executes in Default, which has neither, and fails at `import joblib`.
 4. Its code loads the model on port 0 and scores the rows on port 1:
 
@@ -67,6 +67,6 @@ A missing value is passed to the model as it is, and many models refuse one: fil
 
 ## Checking what it says
 
-A model's output is an estimate. Summarize it in further operators, an `Aggregate`, a `Filter` or one more Python UDF, so that each step's result can be looked at on its own. Report it with a check from the same workflow: against a known outcome when the data has one, such as the observed rate in each band of risk, or else its distribution, its mean and its range. Say which model, and which version of it, made the numbers.
+A model's output is an estimate. Summarize it in further operations, an `Aggregate`, a `Filter` or one more Python UDF, so that each step's result can be looked at on its own. Report it with a check from the same workflow: against a known outcome when the data has one, such as the observed rate in each band of risk, or else its distribution, its mean and its range. Say which model, and which version of it, made the numbers.
 
 Load the `python-udf` skill for the rules of the code, and the `computing-units` skill when a tool says no computing unit is chosen.

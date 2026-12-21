@@ -36,7 +36,7 @@ describe("buildSystemPrompt", () => {
   test("sends the model to the two operator tools, and describes no operator type itself", () => {
     for (const prompt of [everything, plain]) {
       expect(prompt).toContain("`list_operator_types` names every type");
-      expect(prompt).toContain("`get_operator_schema` gives the properties of the types you choose");
+      expect(prompt).toContain("`get_operator_schema` gives the settings of the types you choose");
       // Neither a section per type nor a schema: both used to be written here.
       expect(prompt).not.toMatch(/^## (CSVFileScan|Filter|Aggregate|PythonUDFV2|RUDF)$/m);
       expect(prompt).not.toContain("Available Operators");
@@ -106,7 +106,7 @@ describe("buildSystemPrompt", () => {
   test("tells an agent in a chat the rules of a chat, and no other agent", () => {
     expect(everything).toContain("## In a Chat");
     expect(everything).toContain("Each message starts with the name of the person who wrote it, as `Name: message`");
-    expect(everything).toContain("call `start_workflow` once, with a short name, before your first operator");
+    expect(everything).toContain("call `start_workflow` once, with a short name, before your first operation");
     expect(everything).toContain("Ask with `ask_user` only when a choice is the person's to make");
     // A card is a recommendation: the agent asks for one by a resource's link, alone on a line.
     expect(everything).toContain(
@@ -136,7 +136,7 @@ describe("buildSystemPrompt", () => {
       buildSystemPrompt({ skills: shippedSkills(), conversational: true })
     );
     // Without it the prompt is the same for every chat, and names no conversation.
-    expect(everything).not.toContain("rid");
+    expect(everything).not.toContain("conversation with rid");
     expect(buildSystemPrompt({ conversation: 41 })).not.toContain("rid 41");
   });
 
@@ -149,9 +149,20 @@ describe("buildSystemPrompt", () => {
 
   test("tells the agent to change the workflow in batches, and to look things up together", () => {
     for (const prompt of [everything, plain]) {
-      expect(prompt).toContain("one `edit_workflow` call writes every operator that belongs together");
+      expect(prompt).toContain("one `edit_workflow` call writes every operation that belongs together");
       expect(prompt).toContain("what it wrote is executed once");
       expect(prompt).toContain("Write the calls that only look something up together in one step");
+    }
+  });
+
+  test("says a version is named by its rid and vno, and that no path is ever written", () => {
+    for (const prompt of [everything, plain]) {
+      expect(prompt).toContain(
+        "A version of a dataset or of a model is named by the resource's rid and the version's vno"
+      );
+      expect(prompt).toContain("Never write a path into a setting or a parameter.");
+      expect(prompt).toContain("Never guess a name, an id, a column or a value.");
+      expect(prompt).not.toContain("emulator");
     }
   });
 
@@ -163,8 +174,9 @@ describe("buildSystemPrompt", () => {
 
   test("stays within its budget, so that neither operator types nor how-to text grow back into it", () => {
     // For a chat's agent it was 13 KB before any operator type was written into it, and 33 KB and more with the
-    // schemas of the types the agent was allowed. Now it holds the rules, and one line for each skill.
-    expect(bytes(everything)).toBeLessThan(7_000);
-    expect(bytes(plain)).toBeLessThan(3_500);
+    // schemas of the types the agent was allowed. Now it holds the rules, with how a version is named, and one line
+    // for each skill.
+    expect(bytes(everything)).toBeLessThan(7_500);
+    expect(bytes(plain)).toBeLessThan(4_000);
   });
 });

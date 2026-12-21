@@ -18,192 +18,51 @@
  */
 
 import Ajv from "ajv";
-import type {
-  OperatorPredicate,
-  PortDescription,
-  OperatorLink,
-  PortSchema,
-  OperatorPortSchemaMap,
-} from "../../types/workflow";
+import type { OperationNode, Port } from "../../types/workflow";
 import type { WorkflowSystemMetadata } from "./workflow-system-metadata";
-import type { WorkflowState } from "../workflow-state";
 
-// Format "{id}_{internal}" must align with the backend port-identity serializer.
-function serializePortIdentity(id: number, internal: boolean = false): string {
-  return `${id}_${internal}`;
-}
-
-function parseLogicalOperatorPortID(portId: string): { portNumber: number; portType: "input" | "output" } | undefined {
-  const match = portId.match(/^(input|output)-(\d+)$/);
-  if (!match) {
-    return undefined;
-  }
-
-  const portType = match[1] as "input" | "output";
-  const portNumber = parseInt(match[2]);
-
-  return { portNumber, portType };
-}
-
-function getInputLinksByOperatorId(operatorId: string, links: OperatorLink[]): OperatorLink[] {
-  return links.filter(link => link.target.operatorID === operatorId);
-}
-
-export function extractOperatorInputPortSchemaMap(
-  operatorId: string,
-  operator: OperatorPredicate,
-  outputSchemas: Record<string, OperatorPortSchemaMap>,
-  links: OperatorLink[]
-): OperatorPortSchemaMap | undefined {
-  const inputLinks = getInputLinksByOperatorId(operatorId, links);
-  if (!inputLinks.length) return undefined;
-
-  const inputPortSchemaMap: Record<string, PortSchema | undefined> = {};
-
-  operator.inputPorts.forEach((_, portIndex) => {
-    const portId = serializePortIdentity(portIndex, false);
-    inputPortSchemaMap[portId] = undefined;
-
-    const linksToThisPort = inputLinks.filter(link => {
-      const parsedPort = parseLogicalOperatorPortID(link.target.portID);
-      if (!parsedPort) return false;
-      return parsedPort.portNumber === portIndex;
-    });
-
-    if (linksToThisPort.length > 0) {
-      const schemas: (PortSchema | undefined)[] = linksToThisPort.map(link => {
-        const sourcePortSchemaMap = outputSchemas[link.source.operatorID];
-        if (!sourcePortSchemaMap) {
-          return undefined;
-        }
-
-        const outputPort = parseLogicalOperatorPortID(link.source.portID);
-        if (!outputPort) {
-          return undefined;
-        }
-
-        return sourcePortSchemaMap[serializePortIdentity(outputPort.portNumber, false)];
-      });
-
-      // Unlike the frontend, we don't flag mismatched schemas as a compilation
-      // error; we just pick the first defined one.
-      if (schemas.length > 0) {
-        inputPortSchemaMap[portId] = schemas.find(s => s !== undefined);
-      }
-    }
-  });
-
-  const hasAnySchema = Object.values(inputPortSchemaMap).some(s => s !== undefined);
-  return hasAnySchema ? inputPortSchemaMap : undefined;
-}
-
-interface InputPortInfo {
-  displayName?: string;
-  disallowMultiLinks?: boolean;
-  dependencies?: { id: number; internal: boolean }[];
-}
-
-interface OutputPortInfo {
-  displayName?: string;
-}
-
-function inputPortToPortDescription(portID: string, inputPortInfo: InputPortInfo): PortDescription {
-  return {
-    portID,
-    displayName: inputPortInfo.displayName ?? "",
-    disallowMultiInputs: inputPortInfo.disallowMultiLinks ?? false,
-    isDynamicPort: false,
-    dependencies: inputPortInfo.dependencies ?? [],
-  };
-}
-
-function outputPortToPortDescription(portID: string, outputPortInfo: OutputPortInfo): PortDescription {
-  return {
-    portID,
-    displayName: outputPortInfo.displayName ?? "",
-    disallowMultiInputs: false,
-    isDynamicPort: false,
-  };
-}
+// Fills a type's defaults into the settings of a new operation, as the app's newOperator does.
+const ajv = new Ajv({ useDefaults: true, strict: false });
 
 /**
- * Builds new `OperatorPredicate` instances from operator metadata.
+ * A new operation of an operator type, as the app makes one (operator-schema.ts): the type's version, its settings
+ * at their defaults, and the ports the type has. A setting that a read fills in is left out, so that no path is
+ * written in the settings. It is placed where it is put on the workflow.
  *
- * Given an operator type, reads the JSON schema and additional metadata from
- * `WorkflowSystemMetadata`, materializes default properties via Ajv, and
- * synthesizes input/output port descriptions so the operator is ready to
- * drop into a `WorkflowState`.
+ * @throws when the operator type is not one the metadata has
  */
-export class WorkflowUtilService {
-  private metadataStore: WorkflowSystemMetadata;
-  private workflowState: WorkflowState;
-  private ajv: Ajv;
+export function newOperation(
+  metadataStore: WorkflowSystemMetadata,
+  operatorType: string,
+  id: string,
+  name?: string
+): OperationNode {
+  const schema = metadataStore.getSchema(operatorType);
+  const additionalMetadata = metadataStore.getAdditionalMetadata(operatorType);
+  if (!schema || !additionalMetadata) throw new Error(`There is no operator type ${operatorType}.`);
 
-  constructor(metadataStore: WorkflowSystemMetadata, workflowState: WorkflowState) {
-    this.metadataStore = metadataStore;
-    this.workflowState = workflowState;
-    this.ajv = new Ajv({ useDefaults: true, strict: false });
-  }
+  // Without its $id, so that one schema compiled twice is not taken for two schemas of one id.
+  const { $id: _id, ...unnamed } = schema;
+  const settings: Record<string, unknown> = {};
+  ajv.compile(unnamed)(settings);
+  for (const key of metadataStore.getReadSettings(operatorType)) delete settings[key];
 
-  public getNewOperatorPredicate(operatorType: string, customDisplayName?: string): OperatorPredicate {
-    const jsonSchema = this.metadataStore.getSchema(operatorType);
-    const additionalMetadata = this.metadataStore.getAdditionalMetadata(operatorType);
-
-    if (!jsonSchema || !additionalMetadata) {
-      throw new Error(`operatorType ${operatorType} doesn't exist in operator metadata`);
-    }
-
-    const operatorId = this.workflowState.generateOperatorId(operatorType);
-    const operatorProperties: Record<string, any> = {};
-
-    // Strip $id so Ajv doesn't warn about a duplicate schema registration.
-    const { $id, ...schemaWithoutId } = jsonSchema as any;
-
-    // Calling validate() here populates operatorProperties with a deep clone of
-    // the schema defaults via Ajv's useDefaults option.
-    const validate = this.ajv.compile(schemaWithoutId);
-    validate(operatorProperties);
-
-    const inputPorts: PortDescription[] = [];
-    const outputPorts: PortDescription[] = [];
-
-    const showAdvanced = false;
-
-    const isDisabled = false;
-
-    const displayName = customDisplayName ?? additionalMetadata.userFriendlyName;
-
-    const dynamicInputPorts = additionalMetadata.dynamicInputPorts ?? false;
-    const dynamicOutputPorts = additionalMetadata.dynamicOutputPorts ?? false;
-
-    const inputPortInfos = additionalMetadata.inputPorts || [];
-    for (let i = 0; i < inputPortInfos.length; i++) {
-      const portID = "input-" + i.toString();
-      const portInfo = inputPortInfos[i] as InputPortInfo;
-      inputPorts.push(inputPortToPortDescription(portID, portInfo));
-    }
-
-    const outputPortInfos = additionalMetadata.outputPorts || [];
-    for (let i = 0; i < outputPortInfos.length; i++) {
-      const portID = "output-" + i.toString();
-      const portInfo = outputPortInfos[i] as OutputPortInfo;
-      outputPorts.push(outputPortToPortDescription(portID, portInfo));
-    }
-
-    const operatorVersion = (additionalMetadata as any).operatorVersion ?? "N/A";
-
-    return {
-      operatorID: operatorId,
-      operatorType,
-      operatorVersion,
-      operatorProperties,
-      inputPorts,
-      outputPorts,
-      showAdvanced,
-      isDisabled,
-      customDisplayName: displayName,
-      dynamicInputPorts,
-      dynamicOutputPorts,
-    };
-  }
+  const port = (side: "input" | "output", index: number, displayName?: string, single = false): Port => ({
+    portID: `${side}-${index}`,
+    displayName: displayName ?? "",
+    disallowMultiInputs: single,
+    isDynamicPort: false,
+  });
+  return {
+    id,
+    operatorType,
+    operatorVersion: metadataStore.getOperatorVersion(operatorType) ?? "",
+    name: name ?? additionalMetadata.userFriendlyName,
+    settings,
+    inputPorts: additionalMetadata.inputPorts.map((info, index) =>
+      port("input", index, info.displayName, info.disallowMultiLinks === true)
+    ),
+    outputPorts: additionalMetadata.outputPorts.map((info, index) => port("output", index, info.displayName)),
+    position: { x: 0, y: 0 },
+  };
 }

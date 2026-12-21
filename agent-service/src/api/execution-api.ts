@@ -48,9 +48,11 @@ function makeWorkflowError(type: WorkflowFatalErrorType, message: string, operat
 export interface CreateExecutionRequest {
   wid: number;
   executionName: string;
-  // The workflow, with its settings. The agent disables each operation it does not execute, and
-  // keeps the result of each one it does, so the request names no target for the services to cut at.
+  // The workflow as it stands in its room, with its settings, as the app sends it.
   workflow: SentWorkflow;
+  // The id of the result to execute up to: the services execute the operation that makes it and
+  // every one it reads from. Left out to execute the whole workflow.
+  target?: string;
   computingUnitId: number;
   // The user's warehouse the run writes into: required while per-user warehouses are enabled,
   // refused while they are disabled.
@@ -303,6 +305,7 @@ function adaptOperatorInfo(
     errorMessages,
     resultSummary,
     consoleMessages,
+    outputTuples: operator.outputTuples,
   };
 }
 

@@ -18,7 +18,7 @@
 -->
 ---
 name: exploring-resources
-description: Find the person's datasets and models and read what is in them - listing and searching them, a resource's versions and files, a file's path and first rows, what the person picked, and how to answer what data or which models there are.
+description: Find the person's datasets and models and read what is in them - listing and searching them, a resource's rid and its versions' vno, a file's first rows, what the person picked, and how to answer what data or which models there are.
 requires: list_resources
 ---
 
@@ -28,21 +28,19 @@ The person keeps data in datasets and trained models in models. Each has version
 
 ## Finding and reading
 
-1. `list_resources` with `kind` `dataset` or `model` lists them, each with its description, the path of its newest version and its link. Add `query` with words from the question, such as `diabetes risk`, to narrow a long list. A search that finds nothing lists all there are.
-2. `describe_resource` describes one: its versions, the files of its newest version with their sizes, and what its `README.md` and, for a model, its `contract.json` say.
-3. `read_file` reads the start of a file, by its path. A file that is not text, such as a saved model, is only said to be so.
+1. `list_resources` with `kind` `dataset` or `model` lists them, each with its rid, its description, its newest version's vno and its link. Add `query` with words from the question, such as `diabetes risk`, to narrow a long list. A search that finds nothing lists all there are.
+2. `describe_resource` describes one: its versions, each with its vno, the files of its newest version with their sizes, and what its `README.md` and, for a model, its `contract.json` say.
+3. `read_file` reads the start of a file, by the resource's rid, the version's vno and the file's name in the version. A file that is not text, such as a saved model, is only said to be so.
 
-Never guess a name, a version or a path: take each from what these tools return. A version's name is often long and holds spaces and commas, such as `v1 - The cohort as the repository has it`: use it exactly as given.
+Never guess a rid, a vno or a file's name: take each from what these tools return.
 
-## Paths
+## Reading a version in a workflow
 
-A file's path is `/dataset/<owner email>/<dataset name>/<version name>/<file>`, or `/model/...` for a model's file. It is the path `read_file` takes, and the path an operator reads the file by.
-
-To read a dataset's CSV file in a workflow, add a `CSVFileScan` whose `fileName` is the file's path. Look at the file's first rows with `read_file` before you build on its columns: they settle the header, the delimiter, and how numbers and missing values are written.
+A workflow names a version by the resource's rid and the version's vno, and never by a path. To read a dataset's CSV file, add a `CSVFileScan` that reads the file into its `setting:fileName` port: `{"setting:fileName": [{"rid": 12, "vno": 3, "file": "sales.csv"}]}`. Look at the file's first rows with `read_file` before you build on its columns: they settle the header, the delimiter, and how numbers and missing values are written.
 
 ## What the person picked
 
-A message may come with datasets or models the person picked, listed under it with their paths. Those are the ones to work with, and what the person means by "this dataset" or "this model".
+A message may come with datasets or models the person picked, listed under it with their rid and their newest version's vno. Those are the ones to work with, and what the person means by "this dataset" or "this model".
 
 ## Answering what there is
 

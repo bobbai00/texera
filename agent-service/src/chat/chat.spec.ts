@@ -627,7 +627,8 @@ describe("an answer, as everyone who has the chat open follows it", () => {
       id: 26,
       name: "Onset-risk",
       ownerEmail: "alice@example.com",
-      path: "/model/a/Onset-risk/v1",
+      version: "v1",
+      vno: 1,
     };
 
     his.say({
@@ -973,7 +974,7 @@ describe("a chat, after the service restarts", () => {
     expect(promptsTo(model)[3]).toBe(promptsTo(model)[1]);
     const asked =
       "Alice: What data do I have?\n\nPicked to go with this message:\n" +
-      "- model Onset-risk (id 26, owner: alice@example.com)";
+      "- model Onset-risk (rid 26, owner: alice@example.com)";
     expect(requests[1]).toEqual([
       { user: asked },
       { assistant: [{ call: "list_resources", input: { kind: "dataset", query: "patients" } }] },
@@ -985,7 +986,7 @@ describe("a chat, after the service restarts", () => {
               type: "text",
               value:
                 '1 of the 1 datasets match "patients":\n' +
-                "- Cohort (id 5, owner: alice@example.com)\n  New patients\n  no version yet\n  link: /datasets/5",
+                "- Cohort (rid 5, owner: alice@example.com)\n  New patients\n  no version yet\n  link: /datasets/5",
             },
           },
         ],
@@ -1292,11 +1293,11 @@ describe("a chat whose agent starts a workflow", () => {
       { execute: (input: unknown, options: unknown) => unknown }
     >;
 
-    const writing = { operators: [{ operatorId: "op1", operatorType: "CSVFileScan" }] };
+    const writing = { operations: [{ id: "op1", operatorType: "CSVFileScan" }] };
     expect(await tools.edit_workflow.execute(writing, {})).toBe(
-      "[ERROR] This chat has no workflow yet. Call start_workflow with a short name for it first, then write its operators."
+      "[ERROR] This chat has no workflow yet. Call start_workflow with a short name for it first, then write its operations."
     );
-    expect(String(await tools.execute_workflow.execute({ operatorIds: ["x"] }, {}))).toContain("no workflow yet");
+    expect(String(await tools.execute_workflow.execute({ result: "x" }, {}))).toContain("no workflow yet");
 
     await agent.startWorkflow("Mine");
 
@@ -1336,7 +1337,7 @@ describe("what a chat read", () => {
       {
         user:
           "Bob: Apply this model to the cohort\n\nPicked to go with this message:\n" +
-          "- model Onset-risk (id 26, owner: alice@example.com)",
+          "- model Onset-risk (rid 26, owner: alice@example.com)",
       },
     ]);
     // And the chat keeps what he picked with his own words, to show it again.
@@ -1367,7 +1368,7 @@ describe("what a chat read", () => {
     expect(his.told.some(event => event.type === "error")).toBe(false);
     const described = stepsTold(his.told)[1];
     expect(described.toolResults).toMatchObject([
-      { isError: false, output: { text: expect.stringContaining("- Cohort (id 5, owner: alice@example.com)") } },
+      { isError: false, output: { text: expect.stringContaining("- Cohort (rid 5, owner: alice@example.com)") } },
     ]);
     expect(keptAt(id).at(-1)).toEqual(["assistant", undefined, "Done."]);
   });
@@ -1413,8 +1414,8 @@ describe("an operator a person picks to go with their message", () => {
       {
         user:
           `Bob: ${feedback}\n\n` +
-          'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.' +
-          "\n\nPicked to go with this message:\n- dataset Cohort (id 5, owner: alice@example.com)",
+          'This message is about the operation "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.' +
+          "\n\nPicked to go with this message:\n- dataset Cohort (rid 5, owner: alice@example.com)",
       },
     ]);
     // The catalog keeps it beside his words. What the chat read is the dataset alone.

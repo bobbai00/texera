@@ -18,423 +18,174 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { Subscription } from "rxjs";
 import { WorkflowState } from "./workflow-state";
-import type { OperatorPredicate, OperatorLink, WorkflowContent } from "../types/workflow";
+import { emptyWorkflow } from "../api/workflow-api";
+import type { WorkflowContent } from "../types/workflow";
+import {
+  externalResource,
+  operation,
+  pipeline,
+  read,
+  version,
+  workflowOf,
+} from "../testing/workflow.fixture";
 
-function makeOperator(id: string, overrides: Partial<OperatorPredicate> = {}): OperatorPredicate {
-  return {
-    operatorID: id,
-    operatorType: "TestOp",
-    operatorVersion: "1.0",
-    operatorProperties: {},
-    inputPorts: [{ portID: "input-0", displayName: "Input 0" }],
-    outputPorts: [{ portID: "output-0", displayName: "Output 0" }],
-    showAdvanced: false,
-    ...overrides,
-  };
+/** A state that holds a workflow, as one read from its room. */
+function holding(content: WorkflowContent): WorkflowState {
+  const state = new WorkflowState();
+  state.setWorkflowContent(content);
+  return state;
 }
 
-function makeLink(linkId: string, sourceId: string, targetId: string): OperatorLink {
-  return {
-    linkID: linkId,
-    source: { operatorID: sourceId, portID: "output-0" },
-    target: { operatorID: targetId, portID: "input-0" },
-  };
+/** A scan that reads version 3 of dataset 12, which op2 reads, which op3 reads. */
+function scanned(): WorkflowContent {
+  return workflowOf({
+    operations: [
+      operation("op1", "TestFileScan", { settings: { limit: 5, title: "x" } }),
+      operation("op2"),
+      operation("op3"),
+    ],
+    versions: [version("v1", 12, 3)],
+    reads: [
+      read("v1", "op1", "setting:fileName", { file: "sales.csv" }),
+      read("op1:output-0", "op2"),
+      read("op2:output-0", "op3"),
+    ],
+  });
 }
 
-describe("WorkflowState - operators", () => {
-  test("add and get operator round-trips", () => {
-    const state = new WorkflowState();
-    const op = makeOperator("op1");
-    state.addOperator(op);
-    expect(state.getOperator("op1")).toEqual(op);
-    expect(state.getAllOperators()).toHaveLength(1);
+describe("WorkflowState: the workflow it holds", () => {
+  test("starts as the empty workflow, with the settings a new workflow has, and goes back to it", () => {
+    const state = holding(pipeline());
+    expect(new WorkflowState().getWorkflowContent()).toEqual(emptyWorkflow());
+
+    state.reset();
+    expect(state.getWorkflowContent()).toEqual(emptyWorkflow());
   });
 
-  test("delete operator removes connected links", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1"));
-    state.addOperator(makeOperator("op2"));
-    state.addLink(makeLink("l1", "op1", "op2"));
+  test("holds a copy of what it is given, and gives a copy of what it holds", () => {
+    const content = pipeline();
+    const state = holding(content);
+    content.operations[0].name = "changed after it was given";
+    const given = state.getWorkflowContent();
+    given.reads = [];
 
-    expect(state.deleteOperator("op1")).toBe(true);
-    expect(state.getOperator("op1")).toBeUndefined();
-    expect(state.getAllLinks()).toHaveLength(0);
+    expect(state.getWorkflowContent()).toEqual(pipeline());
   });
 
-  test("delete on missing operator returns false", () => {
+  test("tells of a change a tool made, and not of a workflow it read", () => {
     const state = new WorkflowState();
-    expect(state.deleteOperator("missing")).toBe(false);
+    let told = 0;
+    state.getWorkflowChangedStream().subscribe(() => (told += 1));
+
+    state.setWorkflowContent(pipeline());
+    expect(told).toBe(0);
+
+    const changed = state.getWorkflowContent();
+    changed.operations[1].name = "Keep 2024";
+    state.changeWorkflowContent(changed);
+    expect(told).toBe(1);
+    expect(state.getOperation("op2")?.name).toBe("Keep 2024");
   });
 
-  test("updateOperatorProperties merges, does not replace", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1", { operatorProperties: { a: 1, b: 2 } }));
-    state.updateOperatorProperties("op1", { b: 99, c: 3 });
+  test("finds each node by its id: operations, results, versions and external resources", () => {
+    const content = scanned();
+    content.externalResources = [externalResource("e1", 40)];
+    const state = holding(content);
 
-    expect(state.getOperator("op1")?.operatorProperties).toEqual({ a: 1, b: 99, c: 3 });
+    expect(state.getOperations().map(each => each.id)).toEqual(["op1", "op2", "op3"]);
+    expect(state.getOperation("op2")?.operatorType).toBe("TestOp");
+    expect(state.getResult("op1:output-0")?.operation).toBe("op1");
+    expect(state.getVersion("v1")).toMatchObject({ rid: 12, vno: 3 });
+    expect(state.getExternalResource("e1")).toMatchObject({ rid: 40, name: "repo" });
+    expect(state.getOperation("op1:output-0")).toBeUndefined();
+    expect(state.getResult("op1")).toBeUndefined();
   });
 
-  test("updateOperatorDisplayName sets customDisplayName", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1"));
-    expect(state.updateOperatorDisplayName("op1", "Filter rows")).toBe(true);
-    expect(state.getOperator("op1")?.customDisplayName).toBe("Filter rows");
+  test("says where any node stands, and nothing of one it does not have", () => {
+    const content = scanned();
+    content.operations[1].position = { x: 300, y: 40 };
+    content.results[1].position = { x: 356, y: 34 };
+    content.versions[0].position = { x: -300, y: 34 };
+    content.notes = [{ id: "note-1", comments: [], position: { x: 10, y: 400 } }];
+    const state = holding(content);
+
+    expect(state.positionOf("op2")).toEqual({ x: 300, y: 40 });
+    expect(state.positionOf("op2:output-0")).toEqual({ x: 356, y: 34 });
+    expect(state.positionOf("v1")).toEqual({ x: -300, y: 34 });
+    expect(state.positionOf("note-1")).toEqual({ x: 10, y: 400 });
+    expect(state.positionOf("missing")).toBeUndefined();
   });
 
-  test("update on missing operator returns false", () => {
-    const state = new WorkflowState();
-    expect(state.updateOperatorProperties("missing", { a: 1 })).toBe(false);
-    expect(state.updateOperatorDisplayName("missing", "x")).toBe(false);
-    expect(state.updateOperatorDerivedFrom("missing", [])).toBe(false);
-  });
+  test("ends what was subscribed with it, and its stream of changes, when it is destroyed", () => {
+    const state = holding(pipeline());
+    const subscription = new Subscription();
+    state.addSubscription(subscription);
+    let ended = false;
+    state.getWorkflowChangedStream().subscribe({ complete: () => (ended = true) });
 
-  test("updateOperatorDerivedFrom sets the places beside the properties, and with none takes the key away", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1", { operatorProperties: { code: "x" }, customDisplayName: "Densities" }));
-    const changes: unknown[] = [];
-    const subscription = state.getWorkflowChangedStream().subscribe(change => changes.push(change));
-    const densities = {
-      rid: 21,
-      name: "brainglobe-utils",
-      revision: "4bd7d1c",
-      path: "brainglobe_utils/brainmapper/analysis.py",
-      symbol: "calculate_densities",
-    };
-    const fingerprint = state.executionFingerprint("op1");
+    state.destroy();
 
-    expect(state.updateOperatorDerivedFrom("op1", [densities])).toBe(true);
-    expect(state.getOperator("op1")).toMatchObject({
-      operatorProperties: { code: "x" },
-      customDisplayName: "Densities",
-      derivedFrom: [densities],
-    });
-    // Kept with the workflow as it is saved, and read back with it, as the display name is.
-    const saved = structuredClone(state.getWorkflowContent());
-    const again = new WorkflowState();
-    again.setWorkflowContent(saved);
-    expect(again.getOperator("op1")?.derivedFrom).toEqual([densities]);
-    // The engine is never given it, and what an execution depends on does not change with it.
-    expect(JSON.stringify(state.toWorkflow().operations[0])).not.toContain("derivedFrom");
-    expect(state.executionFingerprint("op1")).toBe(fingerprint);
-
-    expect(state.updateOperatorDerivedFrom("op1", [])).toBe(true);
-    expect(state.getOperator("op1")).not.toHaveProperty("derivedFrom");
-    expect(state.getOperator("op1")?.customDisplayName).toBe("Densities");
-    // Each is a change of the workflow, which is saved as other changes are.
-    expect(changes).toHaveLength(2);
-    subscription.unsubscribe();
+    expect(subscription.closed).toBe(true);
+    expect(ended).toBe(true);
+    expect(state.getWorkflowContent()).toEqual(emptyWorkflow());
   });
 });
 
-describe("WorkflowState - comment boxes", () => {
-  test("deleteOperator detaches the comment boxes anchored to it, so a reused ID does not claim them", () => {
-    const state = new WorkflowState();
-    state.setWorkflowContent({
-      operators: [makeOperator("op1"), makeOperator("op2")],
-      operatorPositions: { op1: { x: 0, y: 0 }, op2: { x: 300, y: 0 } },
-      links: [],
-      commentBoxes: [
-        { commentBoxID: "on-op1", comments: [], commentBoxPosition: { x: 70, y: -50 }, anchoredOperatorID: "op1" },
-        { commentBoxID: "on-op2", comments: [], commentBoxPosition: { x: 370, y: -50 }, anchoredOperatorID: "op2" },
-      ],
-      settings: { dataTransferBatchSize: 400 },
-    });
+describe("WorkflowState: what an execution of an operation depends on", () => {
+  /** The fingerprint of op2 once `change` was made to the scanned workflow. */
+  const after = (change: (content: WorkflowContent) => void, of = "op2"): string => {
+    const content = scanned();
+    change(content);
+    return holding(content).executionFingerprint(of);
+  };
+  const before = holding(scanned()).executionFingerprint("op2");
 
-    state.deleteOperator("op1");
-
-    const boxes = state.getAllCommentBoxes();
-    expect(boxes.find(box => box.commentBoxID === "on-op1")).toEqual({
-      commentBoxID: "on-op1",
-      comments: [],
-      commentBoxPosition: { x: 70, y: -50 },
-    });
-    expect(boxes.find(box => box.commentBoxID === "on-op2")!.anchoredOperatorID).toBe("op2");
-  });
-});
-
-describe("WorkflowState - links", () => {
-  test("add and delete link", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1"));
-    state.addOperator(makeOperator("op2"));
-    const link = makeLink("l1", "op1", "op2");
-    state.addLink(link);
-
-    expect(state.getAllLinks()).toEqual([link]);
-    expect(state.deleteLink("l1")).toBe(true);
-    expect(state.getAllLinks()).toEqual([]);
+  test("changes when the operation, or one it reads from, changes", () => {
+    expect(after(content => (content.operations[0].settings = { limit: 6, title: "x" }))).not.toBe(before);
+    expect(after(content => (content.operations[1].settings = { title: "kept" }))).not.toBe(before);
+    expect(after(content => (content.operations[0].operatorVersion = "2.0"))).not.toBe(before);
   });
 
-  test("getLinksConnectedToOperator returns both inbound and outbound", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1"));
-    state.addOperator(makeOperator("op2"));
-    state.addOperator(makeOperator("op3"));
-    state.addLink(makeLink("l1", "op1", "op2"));
-    state.addLink(makeLink("l2", "op2", "op3"));
-
-    const connected = state.getLinksConnectedToOperator("op2");
-    expect(connected.map(l => l.linkID).sort()).toEqual(["l1", "l2"]);
-  });
-});
-
-describe("WorkflowState - generated ids", () => {
-  test("generateLinkId is monotonically increasing", () => {
-    const state = new WorkflowState();
-    expect(state.generateLinkId()).toBe("link-1");
-    expect(state.generateLinkId()).toBe("link-2");
-    expect(state.generateLinkId()).toBe("link-3");
-  });
-
-  test("generateLinkId gives no id a link of the workflow has, as one that was read may have", () => {
-    const state = new WorkflowState();
-    state.setWorkflowContent({
-      operators: [],
-      operatorPositions: {},
-      links: [
-        {
-          linkID: "link-1",
-          source: { operatorID: "a", portID: "output-0" },
-          target: { operatorID: "b", portID: "input-0" },
-        },
-        {
-          linkID: "link-2",
-          source: { operatorID: "b", portID: "output-0" },
-          target: { operatorID: "c", portID: "input-0" },
-        },
-      ],
-      commentBoxes: [],
-      settings: { dataTransferBatchSize: 400 },
-    });
-
-    // A workflow made by an agent before this one holds the ids that one generated: a new link takes none of them.
-    expect(state.generateLinkId()).toBe("link-3");
-  });
-
-  test("generateOperatorId is namespaced by type", () => {
-    const state = new WorkflowState();
-    expect(state.generateOperatorId("Filter")).toBe("Filter-operator-1");
-    expect(state.generateOperatorId("Filter")).toBe("Filter-operator-2");
-    expect(state.generateOperatorId("Sort")).toBe("Sort-operator-3");
-  });
-});
-
-describe("WorkflowState - getSubDAG", () => {
-  test("walks ancestors of the target operator", () => {
-    // op1 -> op2 -> op4
-    //        op3 -> op4
-    // sub-DAG of op4 should include all four.
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1"));
-    state.addOperator(makeOperator("op2"));
-    state.addOperator(makeOperator("op3"));
-    state.addOperator(makeOperator("op4"));
-    state.addLink(makeLink("l1", "op1", "op2"));
-    state.addLink(makeLink("l2", "op2", "op4"));
-    state.addLink(makeLink("l3", "op3", "op4"));
-
-    const subDag = state.getSubDAG("op4");
-    expect(subDag.operators.map(o => o.operatorID).sort()).toEqual(["op1", "op2", "op3", "op4"]);
-    expect(subDag.links.map(l => l.linkID).sort()).toEqual(["l1", "l2", "l3"]);
-  });
-
-  test("excludes downstream operators", () => {
-    // op1 -> op2 -> op3
-    // sub-DAG of op2 should include op1 and op2 but not op3.
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1"));
-    state.addOperator(makeOperator("op2"));
-    state.addOperator(makeOperator("op3"));
-    state.addLink(makeLink("l1", "op1", "op2"));
-    state.addLink(makeLink("l2", "op2", "op3"));
-
-    const subDag = state.getSubDAG("op2");
-    expect(subDag.operators.map(o => o.operatorID).sort()).toEqual(["op1", "op2"]);
-  });
-
-  test("disabled upstream operators are skipped", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1", { isDisabled: true }));
-    state.addOperator(makeOperator("op2"));
-    state.addLink(makeLink("l1", "op1", "op2"));
-
-    const subDag = state.getSubDAG("op2");
-    expect(subDag.operators.map(o => o.operatorID)).toEqual(["op2"]);
-  });
-});
-
-describe("WorkflowState - toWorkflow", () => {
-  test("makes each operator an operation, the result of each output port, and each link a read of it", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1", { viewResult: true }));
-    state.addOperator(makeOperator("op2", { isDisabled: true }));
-    state.addLink(makeLink("l1", "op1", "op2"));
-
-    const workflow = state.toWorkflow();
-
-    expect(workflow.operations.map(operation => [operation.id, operation.operatorType, operation.disabled])).toEqual([
-      ["op1", "TestOp", undefined],
-      ["op2", "TestOp", true],
-    ]);
-    expect(workflow.results.map(result => [result.id, result.operation, result.port, result.kept])).toEqual([
-      ["op1:output-0", "op1", "output-0", true],
-      ["op2:output-0", "op2", "output-0", false],
-    ]);
-    expect(workflow.reads).toEqual([{ id: "l1", resource: "op1:output-0", operation: "op2", port: "input-0" }]);
-    expect(workflow.settings).toEqual({ dataTransferBatchSize: 400 });
-  });
-
-  test("reads the result of the port a link leaves into the port it enters", () => {
-    const state = new WorkflowState();
-    state.addOperator(
-      makeOperator("src", {
-        outputPorts: [
-          { portID: "output-0", displayName: "Output 0" },
-          { portID: "output-1", displayName: "Output 1" },
-        ],
-      })
+  test("changes when what they read changes: another version, another file, a result no longer read", () => {
+    expect(after(content => (content.versions[0].vno = 4))).not.toBe(before);
+    expect(after(content => (content.reads[0].file = "other.csv"))).not.toBe(before);
+    expect(after(content => (content.reads = content.reads.filter(each => each.operation !== "op2")))).not.toBe(
+      before
     );
-    state.addOperator(
-      makeOperator("dst", {
-        inputPorts: [
-          { portID: "input-0", displayName: "Input 0" },
-          { portID: "input-1", displayName: "Input 1" },
-        ],
+  });
+
+  test("does not change for an operation after it, a name, a place, the order of settings, or code it reads", () => {
+    expect(after(content => (content.operations[2].settings = { anything: 1 }))).toBe(before);
+    expect(after(content => (content.operations[1].name = "renamed"))).toBe(before);
+    expect(after(content => (content.operations[0].position = { x: 500, y: 500 }))).toBe(before);
+    expect(after(content => (content.operations[0].settings = { title: "x", limit: 5 }))).toBe(before);
+    expect(
+      after(content => {
+        content.externalResources = [externalResource("e1", 40)];
+        content.reads.push(read("e1", "op2", "code", { file: "src/fit.py", symbol: "fit" }));
       })
-    );
-    state.addLink({
-      linkID: "l1",
-      source: { operatorID: "src", portID: "output-1" },
-      target: { operatorID: "dst", portID: "input-1" },
+    ).toBe(before);
+  });
+
+  test("names a version by its ids, and not by the node that stands for it on the workflow", () => {
+    const renamed = after(content => {
+      content.versions[0].id = "v9";
+      content.reads[0].resource = "v9";
     });
-
-    expect(state.toWorkflow().reads).toEqual([
-      { id: "l1", resource: "src:output-1", operation: "dst", port: "input-1" },
-    ]);
-  });
-});
-
-describe("WorkflowState - traversal", () => {
-  // chain: op1 -> op2 -> op3
-  function seedChain(): WorkflowState {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1"));
-    state.addOperator(makeOperator("op2"));
-    state.addOperator(makeOperator("op3"));
-    state.addLink(makeLink("l1", "op1", "op2"));
-    state.addLink(makeLink("l2", "op2", "op3"));
-    return state;
-  }
-
-  test("getSubDAG collects the target and every upstream operator and link", () => {
-    const sub = seedChain().getSubDAG("op3");
-    expect(sub.operators.map(o => o.operatorID).sort()).toEqual(["op1", "op2", "op3"]);
-    expect(sub.links.map(l => l.linkID).sort()).toEqual(["l1", "l2"]);
-  });
-});
-
-describe("WorkflowState - workflow content round-trip", () => {
-  test("setWorkflowContent replaces the state and getWorkflowContent reflects it", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("stale")); // must be cleared by setWorkflowContent
-
-    const content: WorkflowContent = {
-      operators: [makeOperator("op1"), makeOperator("op2")],
-      operatorPositions: { op1: { x: 1, y: 2 } },
-      links: [makeLink("l1", "op1", "op2")],
-      commentBoxes: [],
-      settings: { dataTransferBatchSize: 123 },
-    };
-    state.setWorkflowContent(content);
-
-    const out = state.getWorkflowContent();
-    expect(out.operators.map(o => o.operatorID)).toEqual(["op1", "op2"]);
-    expect(out.links.map(l => l.linkID)).toEqual(["l1"]);
-    expect(out.operatorPositions).toEqual({ op1: { x: 1, y: 2 } });
-    expect(out.settings).toEqual({ dataTransferBatchSize: 123 });
-    expect(state.getOperator("stale")).toBeUndefined();
+    expect(renamed).toBe(before);
   });
 
-  test("setWorkflowContent falls back to defaults when settings/commentBoxes are absent", () => {
-    const state = new WorkflowState();
-    // The runtime guards against missing optional fields even though the type requires them.
-    state.setWorkflowContent({ operators: [], operatorPositions: {}, links: [] } as unknown as WorkflowContent);
-
-    const out = state.getWorkflowContent();
-    expect(out.settings).toEqual({ dataTransferBatchSize: 400 }); // DEFAULT_WORKFLOW_SETTINGS
-    expect(out.commentBoxes).toEqual([]);
-  });
-
-  test("carries the Form View definition through an agent save untouched", () => {
-    const state = new WorkflowState();
-    const formBinding = {
-      fields: [{ id: "f1", operatorID: "op1", propertyKey: "limit", displayName: "Limit" }],
-      resultOperatorIds: ["op2"],
-    };
-    state.setWorkflowContent({
-      operators: [makeOperator("op1"), makeOperator("op2")],
-      operatorPositions: {},
-      links: [],
-      commentBoxes: [],
-      settings: { dataTransferBatchSize: 400 },
-      formBinding,
-    });
-
-    // The agent edits the graph but never the form definition; it must come back intact.
-    state.addOperator(makeOperator("op3"));
-    expect(state.getWorkflowContent().formBinding).toEqual(formBinding);
-  });
-
-  test("adds no formBinding key when the workflow never had one", () => {
-    const state = new WorkflowState();
-    state.setWorkflowContent({
-      operators: [],
-      operatorPositions: {},
-      links: [],
-      commentBoxes: [],
-      settings: { dataTransferBatchSize: 400 },
-    });
-
-    expect("formBinding" in state.getWorkflowContent()).toBe(false);
-  });
-});
-
-describe("WorkflowState - executionFingerprint", () => {
-  function chain(): WorkflowState {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("a", { operatorProperties: { file: "x.csv", limit: 5 } }));
-    state.addOperator(makeOperator("b"));
-    state.addOperator(makeOperator("c"));
-    state.addLink(makeLink("l1", "a", "b"));
-    state.addLink(makeLink("l2", "b", "c"));
-    return state;
-  }
-
-  test("changes when the operator or one it reads from changes, or a link into them does", () => {
-    const state = chain();
-    const before = state.executionFingerprint("b");
-
-    state.updateOperatorProperties("a", { limit: 6 });
-    expect(state.executionFingerprint("b")).not.toBe(before);
-
-    const relinked = chain();
-    relinked.deleteLink("l1");
-    expect(relinked.executionFingerprint("b")).not.toBe(before);
-  });
-
-  test("does not change for an operator after it, a display name, or the order of property keys", () => {
-    const state = chain();
-    const before = state.executionFingerprint("b");
-
-    state.updateOperatorProperties("c", { anything: 1 });
-    state.updateOperatorDisplayName("b", "renamed");
-    expect(state.executionFingerprint("b")).toBe(before);
-
-    const reordered = new WorkflowState();
-    reordered.addOperator(makeOperator("a", { operatorProperties: { limit: 5, file: "x.csv" } }));
-    reordered.addOperator(makeOperator("b"));
-    reordered.addLink(makeLink("l1", "a", "b"));
-    expect(reordered.executionFingerprint("b")).toBe(before);
+  test("leaves out a disabled operation it reads from, as an execution does", () => {
+    const disabled = (content: WorkflowContent) => (content.operations[0].disabled = true);
+    const whileDisabled = after(disabled);
+    expect(whileDisabled).not.toBe(before);
+    expect(
+      after(content => {
+        disabled(content);
+        content.operations[0].settings = { limit: 99 };
+      })
+    ).toBe(whileDisabled);
   });
 });

@@ -18,7 +18,7 @@
  */
 
 import type { IndexedTuple, OperatorExecutionSummary, Tuple, WebOutputMode } from "../../types/execution";
-import type { DerivedFrom } from "../../types/workflow";
+import type { Read, WorkflowContent } from "../../types/workflow";
 
 // The single definition of "this operator failed": some fatal error carries
 // message text. Fatal errors can arrive with empty message text, which do
@@ -169,17 +169,23 @@ const mostColumnsNamed = 24;
  */
 export function formatOperatorShape(operatorId: string, opInfo: OperatorExecutionSummary): string {
   const resultSummary = opInfo.resultSummary;
-  if (!resultSummary) return `- ${operatorId}: no output table`;
+  const plural = (many: number, one: string) => `${many} ${one}${many === 1 ? "" : "s"}`;
+  const warnings = getOperatorWarnings(opInfo).map(warning => `  ${warning}`);
+  if (!resultSummary) {
+    // An operation whose result is not kept is only counted: its records are not at hand.
+    const counted =
+      opInfo.outputTuples === undefined ? "no output table" : `${plural(opInfo.outputTuples, "row")}, not kept`;
+    return [`- ${operatorId}: ${counted}`, ...warnings].join("\n");
+  }
   const columns = resultSummary.sampleTuples.length > 0 ? tupleColumns(resultSummary.sampleTuples[0][1]) : [];
   const named =
     columns.length > mostColumnsNamed
       ? [...columns.slice(0, mostColumnsNamed), `and ${columns.length - mostColumnsNamed} more`]
       : columns;
-  const plural = (many: number, one: string) => `${many} ${one}${many === 1 ? "" : "s"}`;
   return [
     `- ${operatorId}: ${plural(resultSummary.totalTuplesCount, "row")}` +
       (columns.length > 0 ? `, ${plural(columns.length, "column")} (${named.join(", ")})` : ""),
-    ...getOperatorWarnings(opInfo).map(warning => `  ${warning}`),
+    ...warnings,
   ].join("\n");
 }
 
@@ -258,14 +264,20 @@ export function wordsForModel({ output }: { output: unknown }): { type: "text"; 
 }
 
 /**
- * One place an operator was derived from, as the agent reads it: by what `derivedFrom` takes, the resource's rid, the
- * file's path and the symbol, with the resource's name and the revision the file is read at.
+ * What a read reads, as the agent reads it and writes it back: a result by its id; a version by its rid and vno, with
+ * the file read of it; or a file of an external resource's code, by the resource's rid, with its name and the
+ * revision the file is read at.
  */
-export function formatDerivedFrom({ rid, name, revision, path, symbol }: DerivedFrom): string {
-  return `resource ${rid} (${name}, revision ${revision}), path ${path}${symbol ? `, symbol ${symbol}` : ""}`;
-}
-
-/** What a change says of the places it recorded an operator as derived from: none, when it cleared them. */
-export function formatDerivedFromNote(derivedFrom: readonly DerivedFrom[]): string {
-  return `Derived from: ${derivedFrom.length > 0 ? derivedFrom.map(formatDerivedFrom).join("; ") : "nothing"}`;
+export function formatRead(content: WorkflowContent, read: Read): string {
+  const file = read.file === undefined ? "" : `, file ${read.file}`;
+  const version = content.versions.find(each => each.id === read.resource);
+  if (version) return `rid ${version.rid} vno ${version.vno}${file}`;
+  const external = content.externalResources.find(each => each.id === read.resource);
+  if (external) {
+    return (
+      `rid ${external.rid} (${external.name}, revision ${external.revision})${file}` +
+      (read.symbol ? `, symbol ${read.symbol}` : "")
+    );
+  }
+  return read.resource;
 }

@@ -23,11 +23,15 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { MockLanguageModelV4 } from "ai/test";
+import type { OperatorJsonSchema, OperatorSchema } from "../api/backend-api";
+import { emptyWorkflow } from "../api/workflow-api";
 import { env } from "../config/env";
 import { StubCatalog } from "../testing/stub-catalog";
-import type { WorkflowContent } from "../types/workflow";
+import { operation, read, result, testOperatorType, version, workflowOf } from "../testing/workflow.fixture";
+import type { OperationNode, WorkflowContent } from "../types/workflow";
 import { AgentState } from "../types/agent";
 import type { ChatMessage } from "../chat/chat-store";
+import type { RoomPresence } from "../api/room-api";
 import { ConversationMovedOn, CUT_OFF, cutOffStep, type Conversation } from "./conversation";
 import { TexeraAgent, type TurnOptions } from "./texera-agent";
 import { WorkflowSystemMetadata } from "./util/workflow-system-metadata";
@@ -47,73 +51,109 @@ const bob: TurnOptions = {
   author: { uid: 4, name: "Bob", email: "bob@example.com", role: "REGULAR" },
 };
 
-const scan = (id: string) => ({
-  operatorID: id,
-  operatorType: "CSVFileScan",
-  operatorVersion: "1.0",
-  operatorProperties: { fileName: "/dataset/alice@example.com/Cohort/v1/cohort.csv" },
-  inputPorts: [],
-  outputPorts: [{ portID: "output-0" }],
-  showAdvanced: false,
-});
+/** The cohort the scans load: version 1 of Alice's dataset 1, which a workflow names by these ids. */
+const cohort = version("version-cohort", 1, 1);
+/** A CSV scan, the `at`-th from the left. */
+const scan = (id: string, at = 0): OperationNode =>
+  operation(id, "CSVFileScan", { inputs: 0, position: { x: 80 + at * 320, y: 80 } });
+/** A workflow of these scans, each loading the cohort's file, which is read into its file setting. */
 const contentWith = (...ids: string[]): WorkflowContent =>
-  ({
-    operators: ids.map(scan),
-    operatorPositions: Object.fromEntries(ids.map((id, index) => [id, { x: 80 + index * 320, y: 80 }])),
-    links: [],
-    commentBoxes: [],
-    settings: { dataTransferBatchSize: 400 },
-  }) as unknown as WorkflowContent;
+  workflowOf({
+    operations: ids.map(scan),
+    versions: [cohort],
+    reads: ids.map(id => read(cohort.id, id, "setting:fileName", { file: "cohort.csv" })),
+  });
+const idsOf = (content: WorkflowContent) => content.operations.map(each => each.id);
 
-/** A model that calls the tools it is told to, one a step, and then says the last thing. */
-function scripted(...steps: ({ tool: string; input: unknown } | string)[]) {
+/** What a scripted model does in a step: call a tool with this input, or say its last words. */
+type Scripted = { tool: string; input: unknown } | string;
+/** What a model answers a request with. */
+type Generated = Awaited<ReturnType<MockLanguageModelV4["doGenerate"]>>;
+
+/**
+ * A model that calls the tools it is told to, one a step, and then says the last thing. A step written as a function
+ * is written when the model takes it, as one that names what an earlier step added by the id the workflow gave it.
+ */
+function scripted(...steps: (Scripted | (() => Scripted))[]): MockLanguageModelV4 {
   let step = 0;
-  const finish = (unified: "stop" | "tool-calls") => ({ unified, raw: undefined });
   const usage = {
     inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
     outputTokens: { total: 1, text: 1, reasoning: 0 },
   };
   return new MockLanguageModelV4({
-    doGenerate: async () => {
-      const next = steps[Math.min(step++, steps.length - 1)];
+    doGenerate: async (): Promise<Generated> => {
+      const written = steps[Math.min(step++, steps.length - 1)];
+      const next = typeof written === "function" ? written() : written;
       return typeof next === "string"
-        ? ({ content: [{ type: "text", text: next }], finishReason: finish("stop"), usage, warnings: [] } as any)
-        : ({
+        ? {
+            content: [{ type: "text", text: next }],
+            finishReason: { unified: "stop", raw: undefined },
+            usage,
+            warnings: [],
+          }
+        : {
             content: [
               { type: "tool-call", toolCallId: `call-${step}`, toolName: next.tool, input: JSON.stringify(next.input) },
             ],
-            finishReason: finish("tool-calls"),
+            finishReason: { unified: "tool-calls", raw: undefined },
             usage,
             warnings: [],
-          } as any);
+          };
     },
   });
+}
+
+/** A message of a request to the model, reduced to what these tests compare: one of these, by who says it. */
+interface Said {
+  system?: string;
+  user?: string;
+  assistant?: (string | { call: string; input: unknown })[];
+  /** Each tool's result, as the model reads it. */
+  tool?: { result: string; output: { type: string; value: unknown } }[];
 }
 
 /**
  * What the model was asked with, in each of its requests, reduced to what these tests compare: the system prompt,
  * each person's message, what the agent said and called, and each tool's result as the model reads it.
  */
-function requestsTo(model: MockLanguageModelV4): any[][] {
-  return (model as any).doGenerateCalls.map((call: any) =>
-    call.prompt.map((message: any) => {
+function requestsTo(model: MockLanguageModelV4): Said[][] {
+  return model.doGenerateCalls.map(call =>
+    call.prompt.map((message): Said => {
       switch (message.role) {
         case "system":
           return { system: message.content };
         case "user":
-          return { user: message.content.map((part: any) => part.text).join("") };
+          return { user: message.content.map(part => (part.type === "text" ? part.text : "")).join("") };
         case "assistant":
           return {
-            assistant: message.content.map((part: any) =>
-              part.type === "text" ? part.text : { call: part.toolName, input: part.input }
+            assistant: message.content.map(part =>
+              part.type === "tool-call"
+                ? { call: part.toolName, input: part.input }
+                : part.type === "text"
+                  ? part.text
+                  : part.type
             ),
           };
-        default:
-          return { tool: message.content.map((part: any) => ({ result: part.toolName, output: part.output })) };
+        case "tool":
+          return {
+            tool: message.content.flatMap(part =>
+              part.type === "tool-result"
+                ? [
+                    {
+                      result: part.toolName,
+                      output: { type: part.output.type, value: "value" in part.output ? part.output.value : undefined },
+                    },
+                  ]
+                : []
+            ),
+          };
       }
     })
   );
 }
+
+/** The words of the first tool result a message of a request holds, as the model reads them. */
+const wordsIn = (said: Said | undefined) => String(said?.tool?.[0]?.output.value);
 
 /**
  * A conversation kept outside the agent, as a chat's is in the chat store: what it was given, in order, each step's
@@ -147,15 +187,46 @@ function keptConversation(rid?: number): Conversation & {
   };
 }
 
-/** The services the agent asks, faked: the room, the computing units of each person, and the rest. */
-function services({ refuseChanges = false } = {}) {
+/** A request the agent made of a service, as these tests look at it. */
+interface Asked {
+  method: string;
+  path: string;
+  token: string;
+  /** Its body, read as JSON. */
+  body?: unknown;
+  /** The conversation it names, where it names one. */
+  conversation?: string;
+}
+
+/** What the agent asked the room to change: the workflow as it read it, and as it made it. */
+interface AskedChange {
+  base: WorkflowContent;
+  content: WorkflowContent;
+}
+
+/** What the agent asks a unit to wait for: the execution of these operations. */
+interface Waited {
+  targetOperatorIds: string[];
+}
+
+const changesIn = (asked: Asked[]) =>
+  asked.filter(each => each.path === `/rooms/${WORKFLOW}/changes`).map(each => each.body as AskedChange);
+const presencesIn = (asked: Asked[]) =>
+  asked.filter(each => each.path === `/rooms/${WORKFLOW}/presence`).map(each => each.body as RoomPresence | null);
+
+/**
+ * The services the agent asks, faked: the room, the computing units of each person, and the rest.
+ *
+ * @param refuse what the room answers each change with, where it refuses them: its status and its words
+ */
+function services({ refuse }: { refuse?: { status: number; error: string } } = {}) {
   const state = {
     room: contentWith("op1"),
-    asked: [] as { method: string; path: string; token: string; body?: any; conversation?: string }[],
+    asked: [] as Asked[],
     /** The units each person's token lists. */
     units: { [alice.token]: [4], [bob.token]: [9] } as Record<string, number[]>,
-    /** What a unit answers whoever waits for an execution. */
-    execution: { success: true, state: "Completed", operators: {} } as Record<string, unknown>,
+    /** What a unit answers whoever waits for an execution of these operations. */
+    execution: (() => ({ success: true, state: "Completed", operators: {} })) as (waited: Waited) => unknown,
     /** The models the File Service lists for anyone. */
     models: [] as unknown[],
     /** The workflow as the Dashboard Service was last asked to save it, which it then answers when it is read. */
@@ -164,7 +235,8 @@ function services({ refuseChanges = false } = {}) {
     versions: 0,
   };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-  spy = spyOn(globalThis, "fetch").mockImplementation((async (url: URL | string | Request, init: RequestInit = {}) => {
+  /** What each service answers, as the network would: fetch without what Bun's adds to it. */
+  const answer = async (url: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     // The generated client of the Texera API asks with a request of its own. The versions of the chat's workflow,
     // which the agent asks for after each change the room took, are answered here, newest first; the catalog a test
     // stands up answers the rest.
@@ -187,7 +259,7 @@ function services({ refuseChanges = false } = {}) {
     const { pathname } = new URL(String(url));
     const headers = (init.headers ?? {}) as Record<string, string>;
     const token = (headers.Authorization ?? "").replace("Bearer ", "");
-    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     const conversation = headers["Texera-Conversation"];
     state.asked.push({
       method: init.method ?? "GET",
@@ -198,9 +270,14 @@ function services({ refuseChanges = false } = {}) {
     });
     if (pathname === `/rooms/${WORKFLOW}`) return json({ content: state.room, readonly: false });
     if (pathname === `/rooms/${WORKFLOW}/changes`) {
-      if (refuseChanges) return json({ error: "This user may only look at the workflow." }, 403);
-      // Someone added an operator of their own meanwhile: the room gives back both.
-      state.room = { ...body.content, operators: [...body.content.operators, scan("theirs")] };
+      if (refuse) return json({ error: refuse.error }, refuse.status);
+      const { content } = body as AskedChange;
+      // Someone added an operation of their own meanwhile: the room gives back both.
+      state.room = {
+        ...content,
+        operations: [...content.operations, scan("theirs", content.operations.length)],
+        results: [...content.results, result("theirs")],
+      };
       state.versions++;
       return json({ content: state.room });
     }
@@ -219,24 +296,52 @@ function services({ refuseChanges = false } = {}) {
     if (/^\/api\/model\/\d+\/version\/list$/.test(pathname)) return json([]);
     // An execution: the Dashboard service makes and starts it, and its unit is then asked to wait for it.
     if (pathname === "/api/executions") return json({ eid: 21 }, 201);
-    if (pathname === "/api/execution/21/wait") return json(state.execution);
+    if (pathname === "/api/execution/21/wait") return json(state.execution(body as Waited));
     // A workflow the agent starts, which the room then holds.
     if (pathname === "/api/workflow/create") {
-      return json({ workflow: { wid: WORKFLOW, name: body.name, content: JSON.stringify(state.room) } });
+      const { name } = body as { name: string };
+      return json({ workflow: { wid: WORKFLOW, name, content: JSON.stringify(state.room) } });
     }
     // Where workflows are not edited in rooms, the agent saves the workflow and reads it from the Dashboard Service.
     if (pathname === "/api/workflow/persist") {
-      state.saved = JSON.parse(body.content);
-      return json({ wid: WORKFLOW, name: body.name, content: body.content });
+      const saved = body as { name: string; content: string };
+      state.saved = JSON.parse(saved.content) as WorkflowContent;
+      return json({ wid: WORKFLOW, name: saved.name, content: saved.content });
     }
     if (pathname === `/api/workflow/${WORKFLOW}` && state.saved) {
       return json({ wid: WORKFLOW, name: "Screening", content: JSON.stringify(state.saved) });
     }
     // Compiling, and anything else: the agent goes on without.
     return new Response("not here", { status: 404 });
-  }) as any);
+  };
+  spy = spyOn(globalThis, "fetch").mockImplementation(answer as typeof fetch);
   return state;
 }
+
+/** Where the operator types the agent knows are kept: each test of a describe that sets them has its own. */
+const metadataSlot = WorkflowSystemMetadata as unknown as { instance: WorkflowSystemMetadata | null };
+
+/** Has the agents of each test of the describe it is called in know these operator types, and these only. */
+function knowingTypes(...types: OperatorSchema[]): void {
+  let saved: WorkflowSystemMetadata | null = null;
+  beforeEach(() => {
+    saved = metadataSlot.instance;
+    metadataSlot.instance = new WorkflowSystemMetadata();
+    metadataSlot.instance.loadFromMetadata({ operators: types, groups: [] });
+  });
+  afterEach(() => {
+    metadataSlot.instance = saved;
+  });
+}
+
+/** The settings of an operator type: these, each of this JSON type, and the ones it requires. */
+const settingsOf = (properties: Record<string, string>, required: string[] = []): OperatorJsonSchema => ({
+  type: "object",
+  properties: Object.fromEntries(Object.entries(properties).map(([name, type]) => [name, { type }])),
+  required,
+});
+/** A CSV scan: it reads nothing, and loads the file of a version that is read into its file setting. */
+const csvScanType = testOperatorType("CSVFileScan", 0, settingsOf({ fileName: "string" }, ["fileName"]));
 
 let spy: ReturnType<typeof spyOn> | undefined;
 const settings = env as { SHARED_EDITING_ENDPOINT?: string; AGENT_EXTERNAL_RESOURCES: boolean };
@@ -283,6 +388,11 @@ afterEach(async () => {
 });
 
 describe("an agent that edits in the workflow's room", () => {
+  /** What deleting op1 changed: the scan, its result, and the version only it read. */
+  const deleted =
+    "Changed the workflow:\n- op1: deleted, with 1 result\n" +
+    "- version-cohort (version 1 of resource 1): taken off the workflow, as nothing reads it now";
+
   test("reads the room before each step, makes its change in the room, and never saves the workflow itself", async () => {
     const state = services();
     const { agent } = chatAgent(scripted({ tool: "edit_workflow", input: { delete: ["op1"] } }, "Removed it."));
@@ -291,19 +401,14 @@ describe("an agent that edits in the workflow's room", () => {
     await settled();
 
     expect(result.response).toBe("Removed it.");
-    const changes = state.asked.filter(each => each.path.endsWith("/changes"));
+    const changes = changesIn(state.asked);
     expect(changes).toHaveLength(1);
     // What it started from, and what it made of it: the room makes only the difference.
-    expect(changes[0].body.base.operators.map((each: any) => each.operatorID)).toEqual(["op1"]);
-    expect(changes[0].body.content.operators).toEqual([]);
-    expect(changes[0].token).toBe(alice.token);
+    expect(changes[0].base).toEqual(contentWith("op1"));
+    expect(changes[0].content).toEqual(emptyWorkflow());
+    expect(state.asked.find(each => each.path.endsWith("/changes"))!.token).toBe(alice.token);
     // What the room holds then is the agent's workflow, with what someone else added meanwhile.
-    expect(
-      agent
-        .getWorkflowState()
-        .getAllOperators()
-        .map(each => each.operatorID)
-    ).toEqual(["theirs"]);
+    expect(idsOf(agent.getWorkflowState().getWorkflowContent())).toEqual(["theirs"]);
     // The room was read at the start of the turn and before each of the two steps.
     expect(state.asked.filter(each => each.method === "GET" && each.path === `/rooms/${WORKFLOW}`)).toHaveLength(3);
     expect(state.asked.some(each => each.path.includes("/workflow/persist"))).toBe(false);
@@ -318,17 +423,18 @@ describe("an agent that edits in the workflow's room", () => {
 
     await agent.sendMessage("Remove the scan", "chat", alice);
 
-    // The chat is told the version with the call's result, to show the workflow as that step left it.
+    // The chat is told the version with the call's result, to show the workflow as that step left it, and the
+    // operations the batch wrote: none, as it only deleted.
     expect(agent.getAllSteps()[1].toolResults).toEqual([
       {
         toolCallId: "call-1",
-        output: { text: "Changed the workflow:\n- op1: deleted", workflow: { id: WORKFLOW, version: 3 } },
+        output: { text: deleted, operations: [], workflow: { id: WORKFLOW, version: 3 } },
         isError: false,
       },
     ]);
     // The model reads the words alone.
     expect(requestsTo(model)[1].at(-1)).toEqual({
-      tool: [{ result: "edit_workflow", output: { type: "text", value: "Changed the workflow:\n- op1: deleted" } }],
+      tool: [{ result: "edit_workflow", output: { type: "text", value: deleted } }],
     });
     // The versions are asked for after the room took the change, as the person the agent answers.
     const order = state.asked.map(each => each.path).filter(path => /\/(changes|versions)$/.test(path));
@@ -347,9 +453,9 @@ describe("an agent that edits in the workflow's room", () => {
     Object.defineProperty(state, "versions", counted);
 
     expect(agent.getAllSteps()[1].toolResults).toEqual([
-      { toolCallId: "call-1", output: "Changed the workflow:\n- op1: deleted", isError: false },
+      { toolCallId: "call-1", output: { text: deleted, operations: [] }, isError: false },
     ]);
-    expect(state.room.operators.map((each: any) => each.operatorID)).toEqual(["theirs"]);
+    expect(idsOf(state.room)).toEqual(["theirs"]);
   });
 
   test("shows itself among the people in the room while it works, on what it changed, and leaves when it is done", async () => {
@@ -361,47 +467,81 @@ describe("an agent that edits in the workflow's room", () => {
     await agent.sendMessage("Remove it", "chat", alice);
     await settled();
 
-    const shown = state.asked.filter(each => each.path.endsWith("/presence")).map(each => each.body);
+    const shown = presencesIn(state.asked);
     expect(shown.at(0)).toEqual({ name: "Texera Agent", selection: [] });
     expect(shown.at(-1)).toBeNull();
   });
 
+  test("shows the people in the room the operation it changed, with its pointer on it", async () => {
+    const state = services();
+    const { agent } = chatAgent(
+      scripted({ tool: "edit_workflow", input: { operations: [{ id: "op1", name: "Load cohort" }] } }, "Named it.")
+    );
+
+    await agent.sendMessage("Name the scan", "chat", alice);
+    await settled();
+
+    // On the operation's mark, where op1 is on the canvas.
+    expect(presencesIn(state.asked)).toContainEqual({
+      name: "Texera Agent",
+      selection: ["op1"],
+      pointer: { x: 96, y: 96 },
+    });
+  });
+
   test("undoes a change the room refuses, and tells the model so in place of the tool's word", async () => {
-    services({ refuseChanges: true });
+    services({ refuse: { status: 403, error: "This user may only look at the workflow." } });
     const model = scripted({ tool: "edit_workflow", input: { delete: ["op1"] } }, "I could not.");
     const { agent } = chatAgent(model);
 
     await agent.sendMessage("Remove the scan", "chat", alice);
 
     const [, tried] = agent.getAllSteps();
-    // The refusal is the call's result: the model reads it where it would have read that the operator was deleted.
+    // The refusal is the call's result: the model reads it where it would have read that the operation was deleted.
+    const refused =
+      "[ERROR] The workflow was not changed: The shared editing service answered 403: " +
+      "This user may only look at the workflow.";
     expect(requestsTo(model)[1].at(-1)).toEqual({
-      tool: [
-        {
-          result: "edit_workflow",
-          output: {
-            type: "text",
-            value:
-              "[ERROR] The workflow was not changed: The shared editing service answered 403: " +
-              "This user may only look at the workflow.",
-          },
-        },
-      ],
+      tool: [{ result: "edit_workflow", output: { type: "text", value: refused } }],
     });
-    expect(tried.toolResults).toEqual([
-      {
-        toolCallId: "call-1",
-        output: expect.stringContaining("[ERROR] The workflow was not changed:"),
-        isError: true,
-      },
-    ]);
-    expect(String(tried.toolResults![0].output)).toContain("may only look at the workflow");
-    expect(
-      agent
-        .getWorkflowState()
-        .getAllOperators()
-        .map(each => each.operatorID)
-    ).toEqual(["op1"]);
+    expect(tried.toolResults).toEqual([{ toolCallId: "call-1", output: refused, isError: true }]);
+    expect(idsOf(agent.getWorkflowState().getWorkflowContent())).toEqual(["op1"]);
+  });
+
+  test("tells the model the rule a change the room refused breaks, holds the room's workflow again, and the turn goes on", async () => {
+    // Someone else's change, which the agent had not read, and the agent's would close a cycle together.
+    const rule = "That would close a cycle: Load cohort → First row.";
+    const state = services({ refuse: { status: 409, error: rule } });
+    const model = scripted(
+      { tool: "edit_workflow", input: { operations: [{ id: "op1", name: "Load cohort" }] } },
+      "Someone changed the workflow meanwhile, and naming the scan would now close a cycle."
+    );
+    const { agent } = chatAgent(model);
+
+    const answered = await agent.sendMessage("Name the scan", "chat", alice);
+
+    // The room's words are the call's result: an error, which the model reads in place of the change.
+    const refused =
+      "[ERROR] The workflow was not changed: the change breaks a rule of the workflow. " +
+      `${rule} Fix the batch, send it again, and tell the person if what they asked cannot be built that way.`;
+    const [, tried, said] = agent.getAllSteps();
+    expect(tried.toolResults).toEqual([{ toolCallId: "call-1", output: refused, isError: true }]);
+    expect(requestsTo(model)[1].at(-1)).toEqual({
+      tool: [{ result: "edit_workflow", output: { type: "text", value: refused } }],
+    });
+    // The agent holds the workflow as the room held it when it read it, without the change the room refused.
+    expect(tried.afterWorkflowContent).toEqual(contentWith("op1"));
+    expect(agent.getWorkflowState().getWorkflowContent()).toEqual(contentWith("op1"));
+    // It does not try the change again by itself: the room was asked once.
+    expect(changesIn(state.asked)).toHaveLength(1);
+    // The turn went on: the model read the refusal, and answered.
+    expect(requestsTo(model)).toHaveLength(2);
+    expect(said.content).toBe("Someone changed the workflow meanwhile, and naming the scan would now close a cycle.");
+    expect(answered).toMatchObject({
+      response: "Someone changed the workflow meanwhile, and naming the scan would now close a cycle.",
+      stopped: false,
+    });
+    expect(answered.error).toBeUndefined();
   });
 });
 
@@ -436,7 +576,7 @@ describe("an agent in a chat that starts with no workflow", () => {
           output: {
             type: "text",
             value:
-              "[ERROR] This chat has no workflow yet. Call start_workflow with a short name for it first, then write its operators.",
+              "[ERROR] This chat has no workflow yet. Call start_workflow with a short name for it first, then write its operations.",
           },
         },
       ],
@@ -448,7 +588,7 @@ describe("an agent in a chat that starts with no workflow", () => {
           result: "start_workflow",
           output: {
             type: "text",
-            value: `Started the workflow Screening (id ${WORKFLOW}). It is empty: add its operators.`,
+            value: `Started the workflow Screening (id ${WORKFLOW}). It is empty: add its operations.`,
           },
         },
       ],
@@ -461,11 +601,13 @@ describe("an agent in a chat that starts with no workflow", () => {
     // The workflow is made in the name of the person the agent answers, and is the agent's from then on.
     const made = state.asked.filter(each => each.path === "/api/workflow/create");
     expect(made).toMatchObject([{ method: "POST", token: alice.token, body: { name: "Screening" } }]);
+    // It is made empty, in the shape a room holds a workflow in.
+    expect(JSON.parse((made[0].body as { content: string }).content)).toEqual(emptyWorkflow());
     expect(agent.getDelegateConfig()).toMatchObject({ workflowId: WORKFLOW, workflowName: "Screening" });
     // What it changes after starting the workflow is made in that workflow's room, and nothing before.
-    const changes = state.asked.filter(each => each.path.endsWith("/changes"));
+    const changes = changesIn(state.asked);
     expect(changes).toHaveLength(1);
-    expect(changes[0].body.content.operators).toEqual([]);
+    expect(changes[0].content.operations).toEqual([]);
   });
 });
 
@@ -481,7 +623,8 @@ describe("an agent that several people talk to", () => {
         id: 1,
         name: "Onset-risk",
         ownerEmail: "alice@example.com",
-        path: "/model/alice@example.com/Onset-risk/v1 - fitted",
+        version: "v1 - fitted",
+        vno: 1,
       },
       { kind: "dataset" as const, id: 2, name: "Cohort", ownerEmail: "bob@example.com" },
     ];
@@ -494,15 +637,16 @@ describe("an agent that several people talk to", () => {
       new Set([bob.token])
     );
     expect(agent.getAllSteps()[0]).toMatchObject({ role: "user", author: bob.author, references: picked });
-    // The model reads the message under its writer's name, with what he picked to go with it.
+    // The model reads the message under its writer's name, with what he picked to go with it: each by its rid, and
+    // the newest version of the model by its vno, which a workflow reads it by. No path names either.
     expect(requestsTo(model)[0]).toEqual([
       { system: "SYS" },
       {
         user:
           "Bob: Apply this model\n\n" +
           "Picked to go with this message:\n" +
-          "- model Onset-risk (id 1, owner: alice@example.com), newest version: /model/alice@example.com/Onset-risk/v1 - fitted\n" +
-          "- dataset Cohort (id 2, owner: bob@example.com)",
+          '- model Onset-risk (rid 1, owner: alice@example.com), newest version: vno 1 "v1 - fitted"\n' +
+          "- dataset Cohort (rid 2, owner: bob@example.com)",
       },
     ]);
     // What is kept is the message as he wrote it, which is what the chat shows, with who sent it and what he picked:
@@ -521,7 +665,7 @@ describe("an agent that several people talk to", () => {
     expect(conversation.kept[1].sender).toBeUndefined();
   });
 
-  test("reads a message about an operator as about that operator of the chat's workflow, and records no read of it", async () => {
+  test("reads a message about an operation as about that operation of the chat's workflow, and records no read of it", async () => {
     services();
     const model = scripted("I will change it.");
     const conversation = keptConversation();
@@ -538,14 +682,14 @@ describe("an agent that several people talk to", () => {
 
     await agent.sendMessage("Also give the density of both sides together.", "chat", { ...bob, references: picked });
 
-    // By its name and its id, as an operator of the workflow the chat builds, before what else he picked.
+    // By its name and its id, as an operation of the workflow the chat builds, before what else he picked.
     expect(requestsTo(model)[0]).toEqual([
       { system: "SYS" },
       {
         user:
           "Bob: Also give the density of both sides together.\n\n" +
-          'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.' +
-          "\n\nPicked to go with this message:\n- dataset Cohort (id 2, owner: bob@example.com)",
+          'This message is about the operation "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.' +
+          "\n\nPicked to go with this message:\n- dataset Cohort (rid 2, owner: bob@example.com)",
       },
     ]);
     // Kept with his words, as what he picked is, so that the chat shows it again.
@@ -554,7 +698,7 @@ describe("an agent that several people talk to", () => {
       message: { role: "user", content: "Also give the density of both sides together." },
       shown: { references: picked },
     });
-    // The dataset is what the conversation read. The operator is part of the chat's own workflow.
+    // The dataset is what the conversation read. The operation is part of the chat's own workflow.
     expect(conversation.reads).toEqual([2]);
   });
 
@@ -565,7 +709,7 @@ describe("an agent that several people talk to", () => {
       { tool: "edit_workflow", input: { delete: ["op1"] } },
       "Removed it.",
       { tool: "get_workflow", input: {} },
-      "It holds one operator now."
+      "It holds one operation now."
     );
     const conversation = keptConversation();
     const { agent } = chatAgent(model, { conversation });
@@ -581,23 +725,25 @@ describe("an agent that several people talk to", () => {
     for (let at = 1; at < requests.length; at++) {
       expect(requests[at].slice(0, requests[at - 1].length)).toEqual(requests[at - 1]);
     }
-    // The first holds the person's message alone, though the workflow has an operator: nothing describes the
+    // The first holds the person's message alone, though the workflow has an operation: nothing describes the
     // workflow, the chat or what holds now unless the model asks a tool.
     expect(requests[0]).toEqual([{ system: "SYS" }, { user: "Alice: Remove the scan" }]);
     // The model can tell who is speaking: each message is under its writer's name.
-    expect(requests[4].filter(each => "user" in each).map(each => each.user)).toEqual([
+    expect(requests[4].filter(each => each.user !== undefined).map(each => each.user)).toEqual([
       "Alice: Remove the scan",
       "Bob: What is in it now?",
     ]);
     // What the room holds reaches the model as the answer of the tool it asked, each time as the room is then.
     const listings = requests[4]
-      .flatMap(each => ("tool" in each ? each.tool : []))
-      .filter(each => each.result === "get_workflow");
-    expect(listings.map(each => each.output.value.split("\n").find((line: string) => line.startsWith("### ")))).toEqual(
-      ["### Operator `op1` (CSVFileScan)", "### Operator `op9` (CSVFileScan)"]
-    );
+      .flatMap(each => each.tool ?? [])
+      .filter(each => each.result === "get_workflow")
+      .map(each => String(each.output.value).split("\n"));
+    expect(listings.map(lines => lines.filter(line => line.startsWith("### Operation ")))).toEqual([
+      ["### Operation `op1` (CSVFileScan)"],
+      ["### Operation `op9` (CSVFileScan)"],
+    ]);
     // Each listing starts with which workflow it is, by the id it is shared by.
-    expect(listings.map(each => each.output.value.split("\n")[0])).toEqual([
+    expect(listings.map(lines => lines[0])).toEqual([
       `Workflow (id ${WORKFLOW}), which this chat builds.`,
       `Workflow (id ${WORKFLOW}), which this chat builds.`,
     ]);
@@ -678,7 +824,7 @@ describe("an agent that several people talk to", () => {
 
   test("executes nothing before a computing unit is chosen, and says what to do about it", async () => {
     const state = services();
-    const model = scripted({ tool: "execute_workflow", input: { operatorIds: ["op1"] } }, "I need a unit.");
+    const model = scripted({ tool: "execute_workflow", input: { result: "op1" } }, "I need a unit.");
     const { agent } = chatAgent(model);
 
     await agent.sendMessage("Run it", "chat", alice);
@@ -693,7 +839,7 @@ describe("an agent that several people talk to", () => {
     expect(requestsTo(model)[1]).toEqual([
       { system: "SYS" },
       { user: "Alice: Run it" },
-      { assistant: [{ call: "execute_workflow", input: { operatorIds: ["op1"] } }] },
+      { assistant: [{ call: "execute_workflow", input: { result: "op1" } }] },
       {
         tool: [
           {
@@ -771,63 +917,43 @@ describe("an agent that several people talk to", () => {
 });
 
 describe("an agent that executes what it changes, in the call that changes it", () => {
-  const operatorType = (type: string, inputs: number, required: string[] = []) => ({
-    operatorType: type,
-    operatorVersion: "1.0",
-    jsonSchema: {
-      type: "object",
-      properties: Object.fromEntries(required.map(name => [name, { type: "integer" }])),
-      required,
-    },
-    additionalMetadata: {
-      userFriendlyName: type,
-      operatorGroupName: "Test",
-      operatorDescription: type,
-      inputPorts: Array.from({ length: inputs }, () => ({})),
-      outputPorts: [{}],
-    },
-  });
-  /** What the unit answers whoever waits for the execution of op2: one row. */
-  const oneRow = {
-    success: true,
-    state: "Completed",
-    operators: {
-      op2: {
-        state: "Completed",
-        inputTuples: 1,
-        outputTuples: 1,
-        resultMode: "table",
-        totalRowCount: 1,
-        result: [{ z: 9 }],
-      },
-    },
-  };
+  knowingTypes(csvScanType, testOperatorType("Limit", 1, settingsOf({ limit: "integer" }, ["limit"])));
+
+  /** The batch that adds a Limit, op2 in the batch, which reads op1's result. */
   const addLimit = {
     tool: "edit_workflow",
     input: {
-      operators: [
+      operations: [
         {
-          operatorId: "op2",
+          id: "op2",
           operatorType: "Limit",
-          properties: { limit: 1 },
-          inputs: { "0": ["op1"] },
-          summary: "First row",
+          name: "First row",
+          settings: { limit: 1 },
+          reads: { "input-0": [{ result: "op1" }] },
         },
       ],
     },
   };
-  const added = "Changed the workflow:\n- op2 (Limit): added, 1 input port, 1 output port, reads op1";
-  let saved: unknown;
-
-  beforeEach(() => {
-    saved = (WorkflowSystemMetadata as any).instance;
-    (WorkflowSystemMetadata as any).instance = undefined;
-    WorkflowSystemMetadata.getInstance().loadFromMetadata({
-      operators: [operatorType("CSVFileScan", 0), operatorType("Limit", 1, ["limit"])],
-    } as any);
+  /** The id the workflow gave the Limit the batch added. */
+  const limitIn = (agent: TexeraAgent) => idsOf(agent.getWorkflowState().getWorkflowContent())[1];
+  const added = (limit: string) =>
+    `Changed the workflow:\n- op2 (Limit): added as ${limit}, makes ${limit}:output-0\n  input-0 reads op1:output-0`;
+  /** What a unit answers of an operation it executed that made these rows. */
+  const made = (rows: Record<string, unknown>[], read: number) => ({
+    state: "Completed",
+    inputTuples: read,
+    outputTuples: rows.length,
+    resultMode: "table",
+    totalRowCount: rows.length,
+    result: rows,
   });
-  afterEach(() => {
-    (WorkflowSystemMetadata as any).instance = saved;
+  /** What the unit answers whoever waits for an execution up to the Limit: the scan's three rows, and its first. */
+  const oneRow = ({ targetOperatorIds }: Waited) => ({
+    success: true,
+    state: "Completed",
+    operators: Object.fromEntries(
+      targetOperatorIds.map(id => [id, id === "op1" ? made([{ z: 9 }, { z: 8 }, { z: 7 }], 0) : made([{ z: 9 }], 3)])
+    ),
   });
 
   test("makes the change in the room first, then executes, and the call's result ends with the execution's", async () => {
@@ -839,26 +965,33 @@ describe("an agent that executes what it changes, in the call that changes it", 
     await agent.sendMessage("Take the first row", "chat", alice);
     await settled();
 
-    // The people in the room see the operator before its execution starts, and it is executed once, in the call.
+    const limit = limitIn(agent);
+    expect(limit).toMatch(/^Limit-operator-[0-9a-f-]{36}$/);
+    // The people in the room see the operation before its execution starts, and it is executed once, in the call:
+    // what the room holds, up to the Limit's result.
     const did = state.asked.filter(each => each.method === "POST").map(each => each.path);
     expect(did).toEqual([`/rooms/${WORKFLOW}/changes`, "/api/executions", "/api/execution/21/wait"]);
-    expect(state.asked.find(each => each.path.endsWith("/changes"))!.body.content.operators).toHaveLength(2);
+    expect(idsOf(changesIn(state.asked)[0].content)).toEqual(["op1", limit]);
+    const executed = state.asked.find(each => each.path === "/api/executions")!.body;
+    expect(executed).toMatchObject({ wid: WORKFLOW, target: `${limit}:output-0` });
     // The execution's result is in the call's result, so that it stays in the conversation. The chat is told the
-    // version the change was saved as and the execution beside the words, which are all the model reads.
-    const result = `${added}\n\nExecuted operator op2:\n- op2: 1 row, 1 column (z)\n\nRecords of op2:\n\tz\n0\t9`;
+    // operation the batch wrote, the version the change was saved as and the execution beside the words, which are
+    // all the model reads.
+    const result =
+      `${added(limit)}\n\nExecuted 2 operations, up to ${limit}:output-0:\n- op1: 3 rows, 1 column (z)\n` +
+      `- ${limit} (First row): 1 row, 1 column (z)\n\nRecords of ${limit}:\n\tz\n0\t9`;
     expect(agent.getAllSteps()[2].toolResults).toEqual([
       {
         toolCallId: "call-2",
-        output: { text: result, workflow: { id: WORKFLOW, version: 1 }, execution: { id: 21 } },
+        output: { text: result, operations: [limit], workflow: { id: WORKFLOW, version: 1 }, execution: { id: 21 } },
         isError: false,
       },
     ]);
     expect(requestsTo(model)[2].at(-1)).toEqual({
       tool: [{ result: "edit_workflow", output: { type: "text", value: result } }],
     });
-    // The agent shows the people in the room the operator it added.
-    const shown = state.asked.filter(each => each.path.endsWith("/presence")).map(each => each.body?.selection);
-    expect(shown).toContainEqual(["op2"]);
+    // The agent shows the people in the room the operation it added.
+    expect(presencesIn(state.asked).map(each => each?.selection)).toContainEqual([limit]);
   });
 
   test("makes the change and executes nothing while no computing unit is chosen, and the call's result says so", async () => {
@@ -868,16 +1001,18 @@ describe("an agent that executes what it changes, in the call that changes it", 
 
     await agent.sendMessage("Take the first row", "chat", alice);
 
-    expect(state.asked.filter(each => each.path.endsWith("/changes"))).toHaveLength(1);
+    const limit = limitIn(agent);
+    expect(changesIn(state.asked)).toHaveLength(1);
     expect(state.asked.some(each => each.path === "/api/executions")).toBe(false);
     expect(agent.getAllSteps()[1].toolResults).toEqual([
       {
         toolCallId: "call-1",
         output: {
           text:
-            `${added}\n\n` +
+            `${added(limit)}\n\n` +
             "Not executed. No computing unit is chosen for this chat's executions. Call list_computing_units, then " +
             "choose one with use_computing_unit, or make one with create_computing_unit.",
+          operations: [limit],
           workflow: { id: WORKFLOW, version: 1 },
         },
         isError: false,
@@ -886,7 +1021,7 @@ describe("an agent that executes what it changes, in the call that changes it", 
   });
 
   test("executes nothing when the room refuses the change, which is undone", async () => {
-    const state = services({ refuseChanges: true });
+    const state = services({ refuse: { status: 403, error: "This user may only look at the workflow." } });
     const model = scripted({ tool: "use_computing_unit", input: { computingUnitId: 4 } }, addLimit, "I could not.");
     const { agent } = chatAgent(model);
 
@@ -897,12 +1032,22 @@ describe("an agent that executes what it changes, in the call that changes it", 
       output: expect.stringContaining("[ERROR] The workflow was not changed:"),
       isError: true,
     });
-    expect(
-      agent
-        .getWorkflowState()
-        .getAllOperators()
-        .map(each => each.operatorID)
-    ).toEqual(["op1"]);
+    expect(agent.getWorkflowState().getWorkflowContent()).toEqual(contentWith("op1"));
+  });
+
+  test("executes nothing when the room refuses the change for a rule it breaks", async () => {
+    const state = services({ refuse: { status: 409, error: "That would close a cycle: First row → Load cohort." } });
+    const model = scripted({ tool: "use_computing_unit", input: { computingUnitId: 4 } }, addLimit, "I could not.");
+    const { agent } = chatAgent(model);
+
+    await agent.sendMessage("Take the first row", "chat", alice);
+
+    expect(state.asked.some(each => each.path === "/api/executions")).toBe(false);
+    expect(agent.getAllSteps()[2].toolResults?.[0]).toMatchObject({
+      output: expect.stringContaining("That would close a cycle: First row → Load cohort."),
+      isError: true,
+    });
+    expect(agent.getWorkflowState().getWorkflowContent()).toEqual(contentWith("op1"));
   });
 });
 
@@ -916,7 +1061,7 @@ describe("the tools of an agent in a chat", () => {
     await agent.startWorkflow("Screening");
     await agent.sendMessage("And now?", "chat", bob);
 
-    const given = (model as any).doGenerateCalls.map((call: any) => call.tools.map((tool: any) => tool.name));
+    const given = model.doGenerateCalls.map(call => (call.tools ?? []).map(tool => tool.name));
     expect(given[0]).toEqual([
       // The loop's own.
       "load_skill",
@@ -940,7 +1085,7 @@ describe("the tools of an agent in a chat", () => {
       // The loop's own, again: the question that ends an answer.
       "ask_user",
     ]);
-    expect(given[0].every((name: string) => /^[a-z]+(_[a-z]+)*$/.test(name))).toBe(true);
+    expect(given[0].every(name => /^[a-z]+(_[a-z]+)*$/.test(name))).toBe(true);
     // Whether or not the chat has a workflow, and whoever it answers: what the model is given does not change, so
     // that what a provider kept of one request serves the next.
     expect(given[1]).toEqual(given[0]);
@@ -983,7 +1128,7 @@ describe("what an agent in a chat reads of the tools it calls", () => {
     await agent.sendMessage("Which models are there?", "chat", alice);
 
     const words =
-      "1 model:\n- Onset-risk (id 26, owner: alice@example.com)\n  Who develops diabetes\n  no version yet\n" +
+      "1 model:\n- Onset-risk (rid 26, owner: alice@example.com)\n  Who develops diabetes\n  no version yet\n" +
       "  link: /models/26";
     const card = {
       kind: "model",
@@ -1319,7 +1464,7 @@ describe("an agent whose chat is a conversation of the catalog", () => {
     expect(conversation.workflows).toEqual([WORKFLOW]);
     expect(agent.getDelegateConfig()).toMatchObject({ workflowId: WORKFLOW, workflowName: "Screening" });
     // From then on the workflow's listing starts with which workflow it is, by the id it is shared by.
-    const listing = requestsTo(model)[2].at(-1).tool[0].output.value as string;
+    const listing = wordsIn(requestsTo(model)[2].at(-1));
     expect(listing.split("\n")[0]).toBe(`Workflow Screening (id ${WORKFLOW}), which this chat builds.`);
   });
 
@@ -1393,7 +1538,7 @@ describe("an agent whose chat is a conversation of the catalog", () => {
     expect(result.error).toBeUndefined();
     expect(agent.getAllSteps()[1].toolResults?.[0]).toMatchObject({
       isError: false,
-      output: { text: expect.stringContaining("- Onset-risk (id 26, owner: alice@example.com)") },
+      output: { text: expect.stringContaining("- Onset-risk (rid 26, owner: alice@example.com)") },
     });
   });
 });
@@ -1411,41 +1556,22 @@ describe("an agent where workflows are not edited in rooms", () => {
   });
 });
 
-// An operator derived from the code of an external resource, such as a repository on GitHub, says which file and
-// which function of it, as the person the agent answers may read the resource at the catalog. A stand-in for the
-// catalog answers over HTTP, by the catalog's rules; the other services are faked as above.
-describe("an agent that records what an operator was derived from", () => {
+// An operation that does the work of the code of an external resource, such as a repository on GitHub, reads that
+// file, and the function or class of it that is meant, into its code port: the resource is on the workflow at the
+// revision it is pinned at, as the person the agent answers may read it at the catalog. A stand-in for the catalog
+// answers over HTTP, by the catalog's rules; the other services are faked as above.
+describe("an agent that reads the code of an external resource into an operation", () => {
+  knowingTypes(csvScanType, testOperatorType("PythonUDFV2", 1, settingsOf({ code: "string" })));
+
   const commit = "4bd7d1c2e5a0b1f3c6d9e8a7b6c5d4e3f2a1b0c9";
   const analysis = "brainglobe_utils/brainmapper/analysis.py";
   const code = "from pytexera import *\n\nclass ProcessTableOperator(UDFTableOperator):\n    pass\n";
-  const operatorType = (type: string, inputs: number, required: string[]) => ({
-    operatorType: type,
-    operatorVersion: "1.0",
-    jsonSchema: {
-      type: "object",
-      properties: Object.fromEntries(required.map(name => [name, { type: "string" }])),
-      required,
-    },
-    additionalMetadata: {
-      userFriendlyName: type,
-      operatorGroupName: "Test",
-      operatorDescription: type,
-      inputPorts: Array.from({ length: inputs }, () => ({})),
-      outputPorts: [{}],
-    },
-  });
   const gateway = env.TEXERA_GATEWAY_ENDPOINT;
   let catalog: StubCatalog;
   /** brainglobe-utils, which Alice added. */
   let utils: number;
-  let saved: unknown;
 
   beforeEach(() => {
-    saved = (WorkflowSystemMetadata as any).instance;
-    (WorkflowSystemMetadata as any).instance = undefined;
-    WorkflowSystemMetadata.getInstance().loadFromMetadata({
-      operators: [operatorType("CSVFileScan", 0, ["fileName"]), operatorType("PythonUDFV2", 1, ["code"])],
-    } as any);
     catalog = new StubCatalog();
     env.TEXERA_GATEWAY_ENDPOINT = catalog.url;
     // These tests are of a deployment whose agent works with external resources.
@@ -1458,152 +1584,176 @@ describe("an agent that records what an operator was derived from", () => {
     });
   });
   afterEach(() => {
-    (WorkflowSystemMetadata as any).instance = saved;
     env.TEXERA_GATEWAY_ENDPOINT = gateway;
     settings.AGENT_EXTERNAL_RESOURCES = false;
     catalog.stop();
   });
 
-  /** Adding the operator that counts the spots by region, derived from the repository's function that does. */
-  const counting = (derivedFrom: unknown) => ({
-    tool: "edit_workflow",
-    input: {
-      operators: [
-        {
-          operatorId: "op2",
-          operatorType: "PythonUDFV2",
-          properties: { code },
-          inputs: { "0": ["op1"] },
-          summary: "Count points per region",
-          derivedFrom,
-        },
-      ],
+  /** The UDF that counts the spots by region, op2 in the batch, which does the work of the repository's function. */
+  const counter = (rid: number) => ({
+    id: "op2",
+    operatorType: "PythonUDFV2",
+    name: "Count points per region",
+    settings: { code },
+    reads: {
+      "input-0": [{ result: "op1" }],
+      code: [{ rid, file: analysis, symbol: "count_points_per_brain_region" }],
     },
   });
-  /** A batch that writes one thing of op2, which is there. */
-  const changing = (change: Record<string, unknown>) => ({
-    tool: "edit_workflow",
-    input: { operators: [{ operatorId: "op2", ...change }] },
+  const counting = (rid: number) => ({ tool: "edit_workflow", input: { operations: [counter(rid)] } });
+  /** The UDF the workflow holds, by the type the batch gave it. */
+  const udfIn = (content: WorkflowContent) => content.operations.find(each => each.operatorType === "PythonUDFV2");
+  /** The code reads of a workflow, each with the external resource it reads, as these tests compare them. */
+  const codeOf = (content: WorkflowContent) =>
+    content.reads
+      .filter(each => each.port === "code")
+      .map(({ operation, file, symbol, resource }) => ({
+        operation,
+        file,
+        symbol,
+        resource: content.externalResources.find(each => each.id === resource),
+      }));
+  /** The repository on the workflow, at the revision it is pinned at. */
+  const pinned = () => ({
+    id: expect.stringMatching(/^external-resource-/),
+    rid: utils,
+    name: "brainglobe-utils",
+    revision: commit,
+    position: expect.any(Object),
   });
-  const operatorIn = (content: WorkflowContent, id = "op2") =>
-    content.operators.find(each => each.operatorID === id) as Record<string, any> | undefined;
 
-  test("writes the places on the operator in its room, beside its properties, and reads them back from there", async () => {
+  test("puts the resource on the workflow in its room, reads its file into the code port, and reads it back from there", async () => {
     const state = services();
+    let agent!: TexeraAgent;
+    /** A batch that writes the UDF, which the workflow knows by the id it gave it. */
+    const changing = (change: Record<string, unknown>) => () => ({
+      tool: "edit_workflow",
+      input: { operations: [{ id: udfIn(agent.getWorkflowState().getWorkflowContent())!.id, ...change }] },
+    });
     const model = scripted(
-      counting([{ resource: utils, path: analysis, symbol: "count_points_per_brain_region" }]),
+      counting(utils),
       { tool: "get_workflow", input: {} },
-      changing({ summary: "Count cells per region" }),
-      changing({ summary: "Count cells", derivedFrom: [] }),
+      changing({ name: "Count cells per region" }),
+      changing({ name: "Count cells", reads: { code: [] } }),
       "Done."
     );
-    const { agent } = chatAgent(model);
+    agent = chatAgent(model).agent;
 
     await agent.sendMessage("Count the spots by region", "chat", alice);
 
-    const place = {
-      rid: utils,
-      name: "brainglobe-utils",
-      revision: commit,
-      path: analysis,
+    const udf = udfIn(agent.getWorkflowState().getWorkflowContent())!.id;
+    const read = {
+      operation: udf,
+      file: analysis,
       symbol: "count_points_per_brain_region",
+      resource: pinned(),
     };
     // The resource was read at the catalog once, in the name of the person the agent answered.
     expect(catalog.requests).toEqual([
       { method: "GET", path: `/external-resources/${utils}`, by: "Alice", body: undefined },
     ]);
-    const changes = state.asked.filter(each => each.path.endsWith("/changes")).map(each => each.body);
+    const changes = changesIn(state.asked);
     expect(changes).toHaveLength(3);
-    // Added: on the operator, beside its properties, in the shape the canvas reads.
-    expect(operatorIn(changes[0].base)).toBeUndefined();
-    expect(operatorIn(changes[0].content)).toMatchObject({ operatorProperties: { code }, derivedFrom: [place] });
-    expect(operatorIn(changes[0].content)!.operatorProperties).not.toHaveProperty("derivedFrom");
-    // Renamed: the places stay, in what the room gave back and in what it is given.
-    expect(operatorIn(changes[1].base)!.derivedFrom).toEqual([place]);
-    expect(operatorIn(changes[1].content)).toMatchObject({
-      customDisplayName: "Count cells per region",
-      derivedFrom: [place],
-    });
-    // Cleared with an empty list: the operator has none any more, in the room as in the agent's copy.
-    expect(operatorIn(changes[2].base)!.derivedFrom).toEqual([place]);
-    expect(operatorIn(changes[2].content)).not.toHaveProperty("derivedFrom");
-    expect(operatorIn(agent.getWorkflowState().getWorkflowContent())).not.toHaveProperty("derivedFrom");
-    // The model read what was recorded when it added the operator, and again in the workflow as the room held it.
+    // Added: the resource is on the workflow, and a read of its file goes into the UDF's code port, beside its own
+    // code, which the settings hold.
+    expect(changes[0].base.externalResources).toEqual([]);
+    expect(changes[0].content.externalResources).toEqual([pinned()]);
+    expect(codeOf(changes[0].content)).toEqual([read]);
+    expect(udfIn(changes[0].content)!.settings).toEqual({ code });
+    // Renamed: the read stays, in what the room gave back and in what it is given.
+    expect(codeOf(changes[1].base)).toEqual([read]);
+    expect(codeOf(changes[1].content)).toEqual([read]);
+    expect(udfIn(changes[1].content)!.name).toBe("Count cells per region");
+    // Cleared with an empty list: the UDF reads no code any more, and the resource nothing reads is off the workflow,
+    // in the room as in the agent's copy.
+    expect(codeOf(changes[2].content)).toEqual([]);
+    expect(changes[2].content.externalResources).toEqual([]);
+    expect(agent.getWorkflowState().getWorkflowContent().externalResources).toEqual([]);
+    // The model read what was written when it added the UDF, and again in the workflow as the room held it.
     const [, added, listed, , cleared] = agent.getAllSteps();
-    expect((added.toolResults?.[0]?.output as { text: string }).text).toStartWith(
-      "Changed the workflow:\n- op2 (PythonUDFV2): added, 1 input port, 1 output port, reads op1\n" +
-        `  Derived from: resource ${utils} (brainglobe-utils, revision ${commit}), path ${analysis}, ` +
-        "symbol count_points_per_brain_region\n"
+    const resourceId = changes[0].content.externalResources[0].id;
+    expect((added.toolResults?.[0]?.output as { text: string }).text).toBe(
+      `Changed the workflow:\n- op2 (PythonUDFV2): added as ${udf}, makes ${udf}:output-0\n` +
+        "  input-0 reads op1:output-0\n" +
+        `  code reads rid ${utils} (brainglobe-utils, revision ${commit}), file ${analysis}, ` +
+        "symbol count_points_per_brain_region\n\n" +
+        "Not executed. No computing unit is chosen for this chat's executions. Call list_computing_units, then " +
+        "choose one with use_computing_unit, or make one with create_computing_unit."
     );
-    expect((cleared.toolResults?.[0]?.output as { text: string }).text).toStartWith(
-      "Changed the workflow:\n- op2 (PythonUDFV2): changed\n  Derived from: nothing\n"
+    expect((cleared.toolResults?.[0]?.output as { text: string }).text).toBe(
+      `Changed the workflow:\n- ${udf} (PythonUDFV2): changed\n  code reads nothing\n` +
+        `- ${resourceId} (the code of brainglobe-utils): taken off the workflow, as nothing reads it now\n\n` +
+        "Not executed. No computing unit is chosen for this chat's executions. Call list_computing_units, then " +
+        "choose one with use_computing_unit, or make one with create_computing_unit."
     );
     expect(String(listed.toolResults?.[0]?.output)).toContain(
-      "### Operator `op2` (PythonUDFV2)\nSummary: Count points per region\nDerived from:\n" +
-        `  resource ${utils} (brainglobe-utils, revision ${commit}), path ${analysis}, ` +
+      `### Operation \`${udf}\` (PythonUDFV2)\nName: Count points per region\nReads:\n` +
+        "  input-0 ← op1:output-0\n" +
+        `  code ← rid ${utils} (brainglobe-utils, revision ${commit}), file ${analysis}, ` +
         "symbol count_points_per_brain_region\n"
     );
   });
 
-  test("refuses a place of a resource the person may not read, and the room is not changed", async () => {
+  test("refuses code of a resource the person may not read, and the room is not changed", async () => {
     const state = services();
     const bobs = catalog.addExternalResource(bob.token, {
       name: "private-tools",
       url: "https://github.com/bob/private-tools",
       revision: commit,
     });
-    const model = scripted(counting([{ resource: bobs, path: "tools.py" }]), "I could not.");
+    const model = scripted(counting(bobs), "I could not.");
     const { agent } = chatAgent(model);
 
     await agent.sendMessage("Count the spots with Bob's tools", "chat", alice);
 
-    expect(state.asked.some(each => each.path.endsWith("/changes"))).toBe(false);
-    expect(agent.getWorkflowState().getOperator("op2")).toBeUndefined();
-    expect(requestsTo(model)[1].at(-1).tool[0].output.value).toStartWith(
+    expect(changesIn(state.asked)).toEqual([]);
+    expect(agent.getWorkflowState().getWorkflowContent()).toEqual(contentWith("op1"));
+    expect(wordsIn(requestsTo(model)[1].at(-1))).toBe(
       "[ERROR] Nothing was changed: the batch has 1 mistake.\n" +
-        `- op2: derivedFrom names the resource ${bobs}, which could not be read as an external resource: ` +
-        `No resource ${bobs}.`
+        `- op2: reads the code of resource ${bobs}, which could not be read as an external resource: ` +
+        `No resource ${bobs}. The rid is an external resource's, as adding it gave back.\n` +
+        "Fix it and send the whole batch again."
     );
   });
 
-  test("keeps the places in its own copy where there are no rooms: saved with the workflow, and read back with it", async () => {
+  test("keeps the code it read in its own copy where there are no rooms: saved with the workflow, and read back with it", async () => {
     settings.SHARED_EDITING_ENDPOINT = undefined;
     const state = services();
-    const scan = {
+    const building = {
       tool: "edit_workflow",
       input: {
-        operators: [
-          { operatorId: "op1", operatorType: "CSVFileScan", properties: { fileName: "/spots.csv" }, summary: "Spots" },
+        operations: [
+          {
+            id: "op1",
+            operatorType: "CSVFileScan",
+            name: "Spots",
+            reads: { "setting:fileName": [{ rid: 3, vno: 2, file: "spots.csv" }] },
+          },
+          counter(utils),
         ],
       },
     };
-    const { agent } = chatAgent(
-      scripted(scan, counting([{ resource: utils, path: analysis, symbol: "count_points_per_brain_region" }]), "Added.")
-    );
+    const { agent } = chatAgent(scripted(building, "Added."));
 
     await agent.sendMessage("Count the spots by region", "chat", alice);
     // The agent saves what it changed once the changes stop coming.
     await new Promise(resolve => setTimeout(resolve, 700));
 
-    const place = {
-      rid: utils,
-      name: "brainglobe-utils",
-      revision: commit,
-      path: analysis,
-      symbol: "count_points_per_brain_region",
-    };
-    expect(operatorIn(agent.getWorkflowState().getWorkflowContent())!.derivedFrom).toEqual([place]);
-    expect(operatorIn(state.saved!)).toMatchObject({ operatorProperties: { code }, derivedFrom: [place] });
+    const kept = agent.getWorkflowState().getWorkflowContent();
+    const [scanning, counted] = idsOf(kept);
+    const read = { operation: counted, file: analysis, symbol: "count_points_per_brain_region", resource: pinned() };
+    expect(codeOf(kept)).toEqual([read]);
+    expect(state.saved).toEqual(kept);
     expect(state.asked.some(each => each.path.startsWith("/rooms/"))).toBe(false);
 
-    // Another agent for the workflow, as after a restart, reads it from where it was saved, places and all.
+    // Another agent for the workflow, as after a restart, reads it from where it was saved, code reads and all.
     const model = scripted({ tool: "get_workflow", input: {} }, "Read it.");
     const { agent: another } = chatAgent(model);
     await another.sendMessage("What is there?", "chat", bob);
 
     expect(String(another.getAllSteps()[1].toolResults?.[0]?.output)).toContain(
-      "Summary: Count points per region\nDerived from:\n" +
-        `  resource ${utils} (brainglobe-utils, revision ${commit}), path ${analysis}, ` +
+      `Name: Count points per region\nReads:\n  input-0 ← ${scanning}:output-0\n` +
+        `  code ← rid ${utils} (brainglobe-utils, revision ${commit}), file ${analysis}, ` +
         "symbol count_points_per_brain_region\n"
     );
   });

@@ -18,15 +18,21 @@
  */
 
 import Ajv from "ajv";
-import { fetchOperatorMetadata, type OperatorMetadata } from "../../api/backend-api";
+import {
+  fetchOperatorMetadata,
+  type OperatorAdditionalMetadata,
+  type OperatorJsonSchema,
+  type OperatorMetadata,
+} from "../../api/backend-api";
 import type { Validation } from "../../types/workflow";
+import { readSettingsOf } from "./operation-ports";
 import { createLogger } from "../../logger";
 
 const log = createLogger("WorkflowSystemMetadata");
 
 export type { ValidationError, Validation } from "../../types/workflow";
 
-interface CompactOperatorSchema {
+export interface CompactOperatorSchema {
   properties: Record<string, any>;
   required: string[];
 }
@@ -138,9 +144,10 @@ export class WorkflowSystemMetadata {
     return instance;
   }
 
-  private schemas: Map<string, any> = new Map();
+  private schemas: Map<string, OperatorJsonSchema> = new Map();
   private descriptions: Map<string, string> = new Map();
-  private additionalMetadata: Map<string, any> = new Map();
+  private additionalMetadata: Map<string, OperatorAdditionalMetadata> = new Map();
+  private operatorVersions: Map<string, string> = new Map();
   private initialized = false;
 
   async initializeFromBackend(): Promise<void> {
@@ -163,6 +170,7 @@ export class WorkflowSystemMetadata {
         op.additionalMetadata.operatorDescription || op.additionalMetadata.userFriendlyName
       );
       this.additionalMetadata.set(op.operatorType, op.additionalMetadata);
+      this.operatorVersions.set(op.operatorType, op.operatorVersion);
     }
   }
 
@@ -170,15 +178,25 @@ export class WorkflowSystemMetadata {
     return this.initialized;
   }
 
-  getSchema(operatorType: string): any | undefined {
+  getSchema(operatorType: string): OperatorJsonSchema | undefined {
     return this.schemas.get(operatorType);
+  }
+
+  /** The version of an operator type, which a new operation of the type is made with. */
+  getOperatorVersion(operatorType: string): string | undefined {
+    return this.operatorVersions.get(operatorType);
+  }
+
+  /** The settings of an operator type that a read fills in, such as a scan's file: never written in its settings. */
+  getReadSettings(operatorType: string): string[] {
+    return readSettingsOf(this.schemas.get(operatorType)?.properties);
   }
 
   getDescription(operatorType: string): string {
     return this.descriptions.get(operatorType) || "";
   }
 
-  getAdditionalMetadata(operatorType: string): any | undefined {
+  getAdditionalMetadata(operatorType: string): OperatorAdditionalMetadata | undefined {
     return this.additionalMetadata.get(operatorType);
   }
 
@@ -200,7 +218,7 @@ export class WorkflowSystemMetadata {
     return this.schemas.size;
   }
 
-  validateOperatorProperties(operatorType: string, properties: Record<string, any>): Validation {
+  validateOperatorProperties(operatorType: string, properties: Record<string, unknown>): Validation {
     const schema = this.schemas.get(operatorType);
     if (!schema) {
       return { isValid: false, messages: { error: `Unknown operator type: ${operatorType}` } };
@@ -218,7 +236,7 @@ export class WorkflowSystemMetadata {
         for (const error of ajv.errors) {
           const key = error.instancePath
             ? error.instancePath.replace(/^\//, "").replace(/\//g, ".")
-            : (error.params as any)?.missingProperty || error.keyword;
+            : (error.params as { missingProperty?: string }).missingProperty || error.keyword;
           messages[key] = error.message || "Validation failed";
         }
       }

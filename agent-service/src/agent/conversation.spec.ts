@@ -85,8 +85,19 @@ describe("asRead", () => {
 
     const withPicked = asRead({ ...message, shown: { references: [diabetes] } });
     expect(withPicked.content).toBe(
-      "Alice: how many rows?\n\nPicked to go with this message:\n- dataset Diabetes (id 7, owner: alice@texera.io)"
+      "Alice: how many rows?\n\nPicked to go with this message:\n- dataset Diabetes (rid 7, owner: alice@texera.io)"
     );
+  });
+
+  test("names the newest version of what a person picked by its vno, and by no path", () => {
+    const versioned = { ...diabetes, version: "v3", vno: 3 };
+    const read = asRead({ ...said("Alice", 3, "use this", "s1", "t1"), shown: { references: [versioned] } });
+
+    expect(read.content).toBe(
+      "Alice: use this\n\nPicked to go with this message:\n" +
+        '- dataset Diabetes (rid 7, owner: alice@texera.io), newest version: vno 3 "v3"'
+    );
+    expect(read.content).not.toContain("/dataset/");
   });
 
   test("keeps the parts of a message in parts, between its sender's name and what they picked", () => {
@@ -98,11 +109,11 @@ describe("asRead", () => {
     expect(asRead(inParts).content).toEqual([
       { type: "text", text: "Alice:" },
       { type: "text", text: "look at this" },
-      { type: "text", text: "Picked to go with this message:\n- dataset Diabetes (id 7, owner: alice@texera.io)" },
+      { type: "text", text: "Picked to go with this message:\n- dataset Diabetes (rid 7, owner: alice@texera.io)" },
     ]);
   });
 
-  test("has the model read a message about an operator as about that operator of the chat's workflow", () => {
+  test("has the model read a message about an operation as about that operation of the chat's workflow", () => {
     const densities = {
       kind: "operator" as const,
       workflowId: 8,
@@ -111,7 +122,7 @@ describe("asRead", () => {
       operatorType: "PythonUDFV2",
     };
     const about =
-      'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.';
+      'This message is about the operation "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.';
     const message = said("Bob", 4, "Also give the density of both sides together.", "s1", "t1");
 
     expect(asRead({ ...message, shown: { references: [densities] } }).content).toBe(

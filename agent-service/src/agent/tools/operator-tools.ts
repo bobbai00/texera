@@ -19,11 +19,13 @@
 
 // How the agent learns what it can build with. The system prompt holds no operator catalog:
 // `list_operator_types` names every operator type and what it does, and `get_operator_schema` gives
-// the properties of the types the agent picks, several in one call.
+// the settings of the types the agent picks, several in one call, with the ports that reads go into.
 
 import { tool } from "ai";
 import { z } from "zod";
 import type { WorkflowSystemMetadata } from "../util/workflow-system-metadata";
+import { fileSetting, settingPort } from "../util/operation-ports";
+import { writtenSettings } from "../util/operation-validation";
 import { createErrorResult } from "./tools-utility";
 
 export const TOOL_NAME_LIST_OPERATOR_TYPES = "list_operator_types";
@@ -82,10 +84,33 @@ export function createGetOperatorSchemaTool(metadataStore: WorkflowSystemMetadat
       const schemas = Object.fromEntries(
         operatorTypes.map(type => [
           type,
-          { description: metadataStore.getDescription(type), ...metadataStore.getCompactSchema(type) },
+          {
+            description: metadataStore.getDescription(type),
+            ...writtenSettings(metadataStore, type),
+            ports: portsOfType(metadataStore, type),
+          },
         ])
       );
       return JSON.stringify(schemas);
     },
   });
+}
+
+/** The ports of an operator type that reads go into, each with what it reads. */
+function portsOfType(metadataStore: WorkflowSystemMetadata, operatorType: string): Record<string, string> {
+  const inputs = metadataStore.getAdditionalMetadata(operatorType)?.inputPorts ?? [];
+  return Object.fromEntries([
+    ...inputs.map((port, index) => [
+      `input-${index}`,
+      `reads results${port.displayName ? ` (${port.displayName})` : ""}${port.disallowMultiLinks ? ", one" : ""}`,
+    ]),
+    ...metadataStore
+      .getReadSettings(operatorType)
+      .map(key => [
+        settingPort(key),
+        key === fileSetting
+          ? "reads the file it loads: a file of a dataset's or a model's version, by rid, vno and file"
+          : "reads a whole version of a dataset, by rid and vno",
+      ]),
+  ]);
 }

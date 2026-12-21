@@ -205,7 +205,7 @@ function referencesOf(sent: unknown, workflowId: number | undefined): Reference[
   const text = (value: unknown) => (typeof value === "string" && value.length <= 2000 ? value : undefined);
   return sent.slice(0, mostReferences).flatMap((each): Reference[] => {
     const fields = (each ?? {}) as Record<string, unknown>;
-    const { kind, id, name, ownerEmail, description, framework, format, version, path } = fields;
+    const { kind, id, name, ownerEmail, description, framework, format, version, vno } = fields;
     if (kind === "operator") {
       const { workflowId: of, operatorId, operatorType } = fields;
       if (workflowId === undefined || of !== workflowId || !text(operatorId) || !text(name) || !text(operatorType)) {
@@ -234,7 +234,7 @@ function referencesOf(sent: unknown, workflowId: number | undefined): Reference[
         ...(text(framework) && { framework: text(framework) }),
         ...(text(format) && { format: text(format) }),
         ...(text(version) && { version: text(version) }),
-        ...(text(path) && { path: text(path) }),
+        ...(Number.isInteger(vno) && { vno: vno as number }),
       },
     ];
   });

@@ -19,8 +19,7 @@
 
 import { getBackendConfig } from "./backend-api";
 import { createAuthHeaders } from "./auth-api";
-import type { OperatorPortSchemaMap } from "../types/workflow";
-import type { WorkflowContent as SentWorkflow } from "./v1/gen";
+import type { WorkflowContent } from "../types/workflow";
 import type { WorkflowFatalError } from "../types/execution";
 import { createLogger } from "../logger";
 
@@ -37,37 +36,31 @@ export interface SchemaAttribute {
 
 export type PortSchema = ReadonlyArray<SchemaAttribute>;
 
-/** What a compile says: the columns each operator puts out, by port ("0_false"), and the errors by operator. */
+/**
+ * What a compile says, as the compiling service answers: the columns of each result, by the result's id, null where
+ * they are not known, and the error of each operation that has one, by the operation's id.
+ */
 export interface WorkflowCompilationResponse {
-  operatorOutputSchemas: Record<string, OperatorPortSchemaMap>;
+  resultSchemas: Record<string, PortSchema | null>;
   operatorErrors: Record<string, WorkflowFatalError>;
 }
 
-/** The compiling service's answer: the columns of each result by its id, null where unknown. */
-interface CompilationAnswer {
-  resultSchemas?: Record<string, PortSchema | null>;
-  operatorErrors?: Record<string, WorkflowFatalError>;
+/** A workflow the compiling service refused to compile, as one that breaks a rule of its shape: its message says why. */
+export class CompileRefused extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CompileRefused";
+  }
 }
 
 /**
- * The columns each operator of `workflow` puts out, on the port that makes each of its results, as the agent's tools
- * read them.
+ * Compiles the workflow for the columns of its results and the errors of its operations.
+ *
+ * @returns null where the service gave no answer
+ * @throws CompileRefused where the service refused the workflow, as one that reads a version that does not exist
  */
-function outputSchemasOf(answer: CompilationAnswer, workflow: SentWorkflow): Record<string, OperatorPortSchemaMap> {
-  const schemas: Record<string, OperatorPortSchemaMap> = {};
-  for (const result of workflow.results) {
-    if (!(result.id in (answer.resultSchemas ?? {}))) continue;
-    const place = /^output-(\d+)$/.exec(result.port)?.[1] ?? "0";
-    schemas[result.operation] = {
-      ...schemas[result.operation],
-      [`${place}_false`]: answer.resultSchemas?.[result.id] ?? undefined,
-    };
-  }
-  return schemas;
-}
-
 export async function compileWorkflowAsync(
-  workflow: SentWorkflow,
+  workflow: WorkflowContent,
   token?: string,
   signal?: AbortSignal
 ): Promise<WorkflowCompilationResponse | null> {
@@ -82,18 +75,32 @@ export async function compileWorkflowAsync(
       signal,
     });
 
+    if (response.status === 400) throw new CompileRefused(await refusalOf(response));
     if (!response.ok) {
       const errorText = await response.text();
       log.warn({ status: response.status, statusText: response.statusText, body: errorText }, "compilation failed");
       return null;
     }
 
-    const answer = (await response.json()) as CompilationAnswer;
-    return { operatorOutputSchemas: outputSchemasOf(answer, workflow), operatorErrors: answer.operatorErrors ?? {} };
+    const answer = (await response.json()) as Partial<WorkflowCompilationResponse>;
+    return { resultSchemas: answer.resultSchemas ?? {}, operatorErrors: answer.operatorErrors ?? {} };
   } catch (error) {
+    if (error instanceof CompileRefused) throw error;
     // A run stopped or deleted mid-compile aborts the request; that is not a compile failure.
     if (signal?.aborted) return null;
     log.warn({ err: error }, "compile workflow API error");
     return null;
   }
+}
+
+/** What the service said when it refused a workflow: the message of its `{code, message}`, or else its body. */
+async function refusalOf(response: Response): Promise<string> {
+  const text = await response.text();
+  try {
+    const { message } = JSON.parse(text) as { message?: unknown };
+    if (typeof message === "string" && message) return message;
+  } catch {
+    // Not JSON: the body says it.
+  }
+  return text || "The workflow was refused.";
 }

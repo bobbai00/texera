@@ -18,82 +18,68 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { extractOperatorInputPortSchemaMap } from "./workflow-utils";
-import type { OperatorLink, OperatorPredicate, PortSchema } from "../../types/workflow";
+import { newOperation } from "./workflow-utils";
+import { WorkflowSystemMetadata } from "./workflow-system-metadata";
+import { testOperatorType } from "../../testing/workflow.fixture";
 
-const TARGET = "target";
+// A join whose left port takes one result, with settings that have defaults, and a scan whose file is read into it.
+const store = new WorkflowSystemMetadata();
+const join = testOperatorType("Join", 2, {
+  type: "object",
+  properties: {
+    joinType: { type: "string", default: "inner" },
+    limit: { type: "integer", default: 10 },
+    note: { type: "string" },
+  },
+  required: ["joinType"],
+});
+join.operatorVersion = "abc123";
+join.additionalMetadata.userFriendlyName = "Hash Join";
+join.additionalMetadata.inputPorts = [{ displayName: "left", disallowMultiLinks: true }, { displayName: "right" }];
+store.loadFromMetadata({
+  operators: [
+    join,
+    testOperatorType("Scan", 0, {
+      type: "object",
+      properties: { fileName: { type: "string", default: "" }, header: { type: "boolean", default: true } },
+      required: ["fileName"],
+    }),
+  ],
+  groups: [],
+});
 
-function operatorWithInputPorts(count: number): OperatorPredicate {
-  return {
-    operatorID: TARGET,
-    operatorType: "TestOp",
-    operatorVersion: "1.0",
-    operatorProperties: {},
-    inputPorts: Array.from({ length: count }, (_, i) => ({ portID: `input-${i}` })),
-    outputPorts: [],
-    showAdvanced: false,
-  };
-}
-
-function link(linkID: string, sourceOp: string, sourcePort: string, targetPort: string): OperatorLink {
-  return {
-    linkID,
-    source: { operatorID: sourceOp, portID: sourcePort },
-    target: { operatorID: TARGET, portID: targetPort },
-  };
-}
-
-const schemaA: PortSchema = [{ attributeName: "a", attributeType: "string" }];
-const schemaB: PortSchema = [{ attributeName: "b", attributeType: "integer" }];
-
-describe("extractOperatorInputPortSchemaMap", () => {
-  test("returns undefined when the operator has no input links", () => {
-    expect(extractOperatorInputPortSchemaMap(TARGET, operatorWithInputPorts(1), {}, [])).toBeUndefined();
-  });
-
-  test("maps a single input port to its resolved upstream schema", () => {
-    const links = [link("l0", "src", "output-0", "input-0")];
-    const outputSchemas = { src: { "0_false": schemaA } };
-    expect(extractOperatorInputPortSchemaMap(TARGET, operatorWithInputPorts(1), outputSchemas, links)).toEqual({
-      "0_false": schemaA,
+describe("newOperation", () => {
+  test("makes an operation as the app does: the type's version, its settings at their defaults, and its ports", () => {
+    expect(newOperation(store, "Join", "Join-operator-1", "Match patients")).toEqual({
+      id: "Join-operator-1",
+      operatorType: "Join",
+      operatorVersion: "abc123",
+      name: "Match patients",
+      settings: { joinType: "inner", limit: 10 },
+      inputPorts: [
+        { portID: "input-0", displayName: "left", disallowMultiInputs: true, isDynamicPort: false },
+        { portID: "input-1", displayName: "right", disallowMultiInputs: false, isDynamicPort: false },
+      ],
+      outputPorts: [{ portID: "output-0", displayName: "out-0", disallowMultiInputs: false, isDynamicPort: false }],
+      position: { x: 0, y: 0 },
     });
   });
 
-  test("returns undefined when the only source operator is absent from outputSchemas", () => {
-    const links = [link("l0", "missing", "output-0", "input-0")];
-    expect(extractOperatorInputPortSchemaMap(TARGET, operatorWithInputPorts(1), {}, links)).toBeUndefined();
+  test("is named after its type when it is given no name", () => {
+    expect(newOperation(store, "Join", "Join-operator-2").name).toBe("Hash Join");
   });
 
-  test("keys each input port separately and routes links by target port number", () => {
-    const links = [link("l0", "srcA", "output-0", "input-0"), link("l1", "srcB", "output-0", "input-1")];
-    const outputSchemas = {
-      srcA: { "0_false": schemaA },
-      srcB: { "0_false": schemaB },
-    };
-    expect(extractOperatorInputPortSchemaMap(TARGET, operatorWithInputPorts(2), outputSchemas, links)).toEqual({
-      "0_false": schemaA,
-      "1_false": schemaB,
-    });
+  test("writes no value into a setting that a version is read into, though its type gives one", () => {
+    expect(newOperation(store, "Scan", "Scan-operator-1").settings).toEqual({ header: true });
   });
 
-  test("leaves a port undefined when its source operator is absent from outputSchemas", () => {
-    const links = [link("l0", "srcA", "output-0", "input-0"), link("l1", "missing", "output-0", "input-1")];
-    const outputSchemas = { srcA: { "0_false": schemaA } };
-    expect(extractOperatorInputPortSchemaMap(TARGET, operatorWithInputPorts(2), outputSchemas, links)).toEqual({
-      "0_false": schemaA,
-      "1_false": undefined,
-    });
+  test("makes each operation's settings its own", () => {
+    const first = newOperation(store, "Join", "a");
+    first.settings.limit = 99;
+    expect(newOperation(store, "Join", "b").settings.limit).toBe(10);
   });
 
-  test("leaves a port undefined when the source portID is unparseable", () => {
-    const links = [link("l0", "srcA", "output-0", "input-0"), link("l1", "srcB", "not-a-port", "input-1")];
-    const outputSchemas = {
-      srcA: { "0_false": schemaA },
-      srcB: { "0_false": schemaB },
-    };
-    expect(extractOperatorInputPortSchemaMap(TARGET, operatorWithInputPorts(2), outputSchemas, links)).toEqual({
-      "0_false": schemaA,
-      "1_false": undefined,
-    });
+  test("refuses an operator type there is not", () => {
+    expect(() => newOperation(store, "Missing", "Missing-operator-1")).toThrow("There is no operator type Missing.");
   });
 });

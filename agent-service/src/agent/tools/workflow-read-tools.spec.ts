@@ -19,8 +19,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { WorkflowState } from "../workflow-state";
-import type { OperatorLink, OperatorPredicate } from "../../types/workflow";
-import type { WorkflowCompilationResponse, WorkflowFatalError } from "../../api/compile-api";
+import type { WorkflowContent } from "../../types/workflow";
+import { CompileRefused, type WorkflowCompilationResponse, type WorkflowFatalError } from "../../api/compile-api";
 import {
   OperatorState,
   WorkflowFatalErrorType,
@@ -35,27 +35,17 @@ import {
   type WorkflowReadContext,
 } from "./workflow-read-tools";
 import { formatOperatorOutput } from "./tools-utility";
+import {
+  externalResource,
+  operation,
+  pipeline,
+  read,
+  version,
+  workflowOf,
+} from "../../testing/workflow.fixture";
 
-function makeOperator(id: string, overrides: Partial<OperatorPredicate> = {}): OperatorPredicate {
-  return {
-    operatorID: id,
-    operatorType: "TestOp",
-    operatorVersion: "1.0",
-    operatorProperties: {},
-    inputPorts: [],
-    outputPorts: [],
-    showAdvanced: false,
-    ...overrides,
-  };
-}
-
-function makeLink(source: string, sourcePort: string, target: string, targetPort: string): OperatorLink {
-  return {
-    linkID: `${source}.${sourcePort}->${target}.${targetPort}`,
-    source: { operatorID: source, portID: sourcePort },
-    target: { operatorID: target, portID: targetPort },
-  };
-}
+/** A tool as the SDK calls it. */
+type Callable = { execute: (input: object, options: object) => Promise<unknown> };
 
 function fatalError(message: string, operatorId = "op1"): WorkflowFatalError {
   return {
@@ -91,6 +81,13 @@ function failed(message: string): OperatorExecutionSummary {
   return { state: OperatorState.FAILED, errorMessages: [fatalError(message)] };
 }
 
+/** An operation the unit only counted the rows of: its result was not kept. */
+const counted = (rows: number): OperatorExecutionSummary => ({
+  state: OperatorState.COMPLETED,
+  errorMessages: [],
+  outputTuples: rows,
+});
+
 /** A failure as the execute tool stores it: a fixed header, a section label, then the traceback. */
 const PYTHON_FAILURE = [
   "Execution failed due to the following error:",
@@ -101,9 +98,15 @@ const PYTHON_FAILURE = [
   "ZeroDivisionError: division by zero",
 ].join("\n");
 
-/** A read context over `workflowState`; compiling answers with `compilation` unless told otherwise. */
+const holding = (content: WorkflowContent): WorkflowState => {
+  const state = new WorkflowState();
+  state.setWorkflowContent(content);
+  return state;
+};
+
+/** A read context over a workflow; compiling answers with `compilation` unless told otherwise. */
 function contextOf(
-  workflowState: WorkflowState,
+  content: WorkflowContent,
   options: {
     compilation?: WorkflowCompilationResponse | null;
     compileError?: Error;
@@ -114,201 +117,182 @@ function contextOf(
 ): WorkflowReadContext & { compiles: () => number } {
   let compiles = 0;
   return {
-    workflowState,
+    workflowState: holding(content),
     compileWorkflow: async () => {
       compiles++;
       if (options.compileError) throw options.compileError;
-      return options.compilation === undefined
-        ? { operatorOutputSchemas: {}, operatorErrors: {} }
-        : options.compilation;
+      return options.compilation === undefined ? { resultSchemas: {}, operatorErrors: {} } : options.compilation;
     },
-    getResult: operatorId => {
-      const summary = options.results?.[operatorId];
-      return summary ? { summary, outdated: (options.outdated ?? []).includes(operatorId) } : undefined;
+    getResult: operationId => {
+      const summary = options.results?.[operationId];
+      return summary ? { summary, outdated: (options.outdated ?? []).includes(operationId) } : undefined;
     },
     getResultCharLimit: () => options.charLimit,
     compiles: () => compiles,
   };
 }
 
+/** A scan of version 3 of dataset 12 that a UDF reads, which does the work of a repository's function. */
+function scannedWithCode(): WorkflowContent {
+  return workflowOf({
+    operations: [
+      operation("op1", "TestFileScan", { name: "Load sales", settings: { title: "sales", count: 0, empty: "" } }),
+      operation("op2", "TestUDF", { name: "Fit", settings: { code: "def f(): pass", options: { a: 1 } } }),
+    ],
+    versions: [version("v1", 12, 3)],
+    externalResources: [externalResource("e1", 40, "fitting", "abc123")],
+    reads: [
+      read("v1", "op1", "setting:fileName", { file: "sales.csv" }),
+      read("op1:output-0", "op2"),
+      read("e1", "op2", "code", { file: "src/fit.py", symbol: "fit" }),
+    ],
+    kept: ["op2:output-0"],
+  });
+}
+
+/** The section of the listing for one operation. */
+const sectionOf = (listing: string, id: string): string => {
+  const start = listing.indexOf(`### Operation \`${id}\``);
+  const end = listing.indexOf("\n### ", start + 1);
+  return listing.slice(start, end === -1 ? undefined : end).trimEnd();
+};
+
 describe("get_workflow", () => {
   test("says the workflow is empty, without compiling it", async () => {
-    const context = contextOf(new WorkflowState());
+    const context = contextOf(workflowOf({ operations: [] }));
     expect(await describeWorkflow(context)).toBe("The workflow is empty.");
     expect(context.compiles()).toBe(0);
   });
 
-  test("lists every operator under its id and type, then the links", async () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("op1"));
-    const listing = await describeWorkflow(contextOf(workflowState));
-    expect(listing).toStartWith("## Operators\n\n### Operator `op1` (TestOp)\nSummary: op1\n");
+  test("lists the versions and external resources the workflow reads, each by its ids, before the operations", async () => {
+    const listing = await describeWorkflow(contextOf(scannedWithCode()));
+    expect(listing).toStartWith(
+      "## Resources\n\n" +
+        "- Version `v1`: rid 12 vno 3\n" +
+        "- External resource `e1`: rid 40 (fitting, revision abc123)\n\n" +
+        "## Operations\n\n### Operation `op1` (TestFileScan)\n"
+    );
   });
 
-  test("says what each operator was derived from, by what derivedFrom takes, under its summary", async () => {
-    const analysis = "brainglobe_utils/brainmapper/analysis.py";
-    const place = { rid: 21, name: "brainglobe-utils", revision: "4bd7d1c", path: analysis };
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("op1", { customDisplayName: "Spots" }));
-    workflowState.addOperator(
-      makeOperator("op2", {
-        customDisplayName: "Count points per region",
-        derivedFrom: [
-          { ...place, symbol: "count_points_per_brain_region" },
-          { ...place, symbol: "combine_df_hemispheres" },
-        ],
-      })
-    );
-    workflowState.addOperator(makeOperator("op3", { customDisplayName: "From the file", derivedFrom: [place] }));
-    // As a room may hold it, written by someone's app: no list is no place.
-    workflowState.addOperator(makeOperator("op4", { derivedFrom: "analysis.py" as unknown as [] }));
-
-    const listing = await describeWorkflow(contextOf(workflowState));
-
-    expect(listing).toContain(
-      "### Operator `op2` (TestOp)\nSummary: Count points per region\nDerived from:\n" +
-        `  resource 21 (brainglobe-utils, revision 4bd7d1c), path ${analysis}, symbol count_points_per_brain_region\n` +
-        `  resource 21 (brainglobe-utils, revision 4bd7d1c), path ${analysis}, symbol combine_df_hemispheres\n` +
-        "Result: none kept"
-    );
-    expect(listing).toContain(
-      "Summary: From the file\nDerived from:\n" +
-        `  resource 21 (brainglobe-utils, revision 4bd7d1c), path ${analysis}\nResult: none kept`
-    );
-    expect(listing).toContain("### Operator `op1` (TestOp)\nSummary: Spots\nResult: none kept");
-    expect(listing).toContain("### Operator `op4` (TestOp)\nSummary: op4\nResult: none kept");
-  });
-
-  test("orders operators and links topologically rather than by insertion order", async () => {
-    const workflowState = new WorkflowState();
-    // Inserted leaf-first, so insertion order is the reverse of the dataflow order.
-    workflowState.addOperator(makeOperator("c"));
-    workflowState.addOperator(makeOperator("b"));
-    workflowState.addOperator(makeOperator("a"));
-    workflowState.addLink(makeLink("b", "output-0", "c", "input-0"));
-    workflowState.addLink(makeLink("a", "output-0", "c", "input-1"));
-    workflowState.addLink(makeLink("a", "output-0", "b", "input-0"));
-
-    const listing = await describeWorkflow(contextOf(workflowState));
-
-    expect(listing.indexOf("### Operator `a`")).toBeLessThan(listing.indexOf("### Operator `b`"));
-    expect(listing.indexOf("### Operator `b`")).toBeLessThan(listing.indexOf("### Operator `c`"));
-    // Links are sorted by source rank, then by target rank — a → b precedes a → c.
-    const linkLines = listing.slice(listing.indexOf("## Links")).split("\n").slice(1);
-    expect(linkLines).toEqual(["- a → b", "- a → c", "- b → c"]);
-  });
-
-  test("renders input schemas by port ordinal and falls through to the first defined output schema", async () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("src", { outputPorts: [{ portID: "output-0" }] }));
-    workflowState.addOperator(makeOperator("dst", { inputPorts: [{ portID: "input-0" }] }));
-    workflowState.addLink(makeLink("src", "output-0", "dst", "input-0"));
-
+  test("gives each operation its name, what it reads into each port, its settings, and the results it makes", async () => {
     const compilation: WorkflowCompilationResponse = {
-      operatorOutputSchemas: {
-        src: {
-          "0_false": [
-            { attributeName: "a", attributeType: "string" },
-            { attributeName: "n", attributeType: "integer" },
-          ],
-        },
-        // Port 0 carries no schema, so the output line must come from port 1.
-        dst: { "0_false": undefined, "1_false": [{ attributeName: "flag", attributeType: "boolean" }] },
+      resultSchemas: {
+        "op1:output-0": [
+          { attributeName: "region", attributeType: "string" },
+          { attributeName: "sales", attributeType: "integer" },
+        ],
+        "op2:output-0": null,
       },
       operatorErrors: {},
     };
+    const listing = await describeWorkflow(contextOf(scannedWithCode(), { compilation }));
 
-    const listing = await describeWorkflow(contextOf(workflowState, { compilation }));
-
-    expect(listing).toContain("Input Schema (port 0): [a: string, n: integer]");
-    expect(listing).toContain("Output Schema: [a: string, n: integer]");
-    expect(listing).toContain("Output Schema: [flag: boolean]");
-    // The wire port id "0_false" is trimmed down to the bare ordinal.
-    expect(listing).not.toContain("port 0_false");
+    expect(sectionOf(listing, "op1")).toBe(
+      [
+        "### Operation `op1` (TestFileScan)",
+        "Name: Load sales",
+        "Reads:",
+        "  setting:fileName ← rid 12 vno 3, file sales.csv",
+        "Settings:",
+        "  title: sales",
+        "  count: 0",
+        "Makes:",
+        "  `op1:output-0`: [region: string, sales: integer]",
+        "Result: none at hand",
+      ].join("\n")
+    );
+    expect(sectionOf(listing, "op2")).toBe(
+      [
+        "### Operation `op2` (TestUDF)",
+        "Name: Fit",
+        "Reads:",
+        "  input-0 ← op1:output-0 [region: string, sales: integer]",
+        "  code ← rid 40 (fitting, revision abc123), file src/fit.py, symbol fit",
+        "Settings:",
+        "  code: def f(): pass",
+        '  options: {"a":1}',
+        "Makes:",
+        "  `op2:output-0` (kept): columns not known",
+        "Result: none at hand",
+      ].join("\n")
+    );
   });
 
-  test("renders non-empty properties and JSON-encodes non-string values", async () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(
-      makeOperator("op1", {
-        customDisplayName: "My Filter",
-        operatorProperties: { name: "alice", limit: 5, tags: ["x", "y"], blank: "", missing: null, absent: undefined },
+  test("lists each operation after those it reads, whatever their order on the workflow", async () => {
+    const content = pipeline();
+    content.operations.reverse();
+    const listing = await describeWorkflow(contextOf(content));
+    const at = (id: string) => listing.indexOf(`### Operation \`${id}\``);
+    expect(at("op1")).toBeLessThan(at("op2"));
+    expect(at("op2")).toBeLessThan(at("op3"));
+  });
+
+  test("says an operation is disabled, and gives its compilation error", async () => {
+    const content = pipeline();
+    content.operations[2].disabled = true;
+    const listing = await describeWorkflow(
+      contextOf(content, {
+        compilation: { resultSchemas: {}, operatorErrors: { op2: fatalError("column x does not exist", "op2") } },
       })
     );
-
-    const listing = await describeWorkflow(contextOf(workflowState));
-
-    expect(listing).toContain("Summary: My Filter");
-    expect(listing).toContain("  name: alice");
-    expect(listing).toContain("  limit: 5");
-    expect(listing).toContain('  tags: ["x","y"]');
-    expect(listing).not.toContain("blank");
-    expect(listing).not.toContain("missing");
-    expect(listing).not.toContain("absent");
+    expect(sectionOf(listing, "op3")).toContain("Disabled: no execution executes it.");
+    expect(sectionOf(listing, "op2")).toContain("Compilation Error: column x does not exist");
+    expect(sectionOf(listing, "op1")).not.toContain("Disabled");
   });
 
-  test("surfaces a per-operator compilation error", async () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("op1"));
-    const compilation: WorkflowCompilationResponse = {
-      operatorOutputSchemas: {},
-      operatorErrors: {
-        op1: { ...fatalError("attribute x not found"), type: { name: WorkflowFatalErrorType.COMPILATION_ERROR } },
-      },
-    };
+  test("says why no columns are listed: the service refused the workflow, failed, or gave no answer", async () => {
+    const refused = await describeWorkflow(
+      contextOf(pipeline(), {
+        compileError: new CompileRefused("Operation op1 holds a value for its setting fileName."),
+      })
+    );
+    expect(refused).toEndWith(
+      "\n\nNo columns: compiling the workflow failed (Operation op1 holds a value for its setting fileName.)."
+    );
+    expect(refused).toContain("`op1:output-0`: columns not known");
 
-    const listing = await describeWorkflow(contextOf(workflowState, { compilation }));
-
-    expect(listing).toContain("Compilation Error: attribute x not found");
+    expect(await describeWorkflow(contextOf(pipeline(), { compilation: null }))).toEndWith(
+      "No columns: compiling the workflow failed (the compiling service gave no answer)."
+    );
   });
 
-  test("says why schemas are missing when compiling fails or gets no answer", async () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("op1"));
-
-    const thrown = await describeWorkflow(contextOf(workflowState, { compileError: new Error("plan is broken") }));
-    expect(thrown).toContain("### Operator `op1` (TestOp)");
-    expect(thrown).toEndWith("No schemas: compiling the workflow failed (plan is broken).");
-
-    const unanswered = await describeWorkflow(contextOf(workflowState, { compilation: null }));
-    expect(unanswered).toEndWith("No schemas: compiling the workflow failed (the compile service gave no answer).");
-  });
-
-  test("tells for each operator whether it has a result, how big it is, or why it failed", async () => {
-    const workflowState = new WorkflowState();
-    for (const id of ["none", "table", "single", "zero", "bad", "empty", "stale"]) {
-      workflowState.addOperator(makeOperator(id));
-    }
-
+  test("tells for each operation whether it has a result, how big it is, or why it failed", async () => {
+    const content = workflowOf({
+      operations: ["none", "table", "single", "zero", "bad", "empty", "only-counted", "stale"].map(id =>
+        operation(id, "TestScan")
+      ),
+    });
     const listing = await describeWorkflow(
-      contextOf(workflowState, {
+      contextOf(content, {
         results: {
           table: completed([{ a: 1, b: 2 }], 150),
           single: completed([{ a: 1 }]),
           zero: completed([], 0),
           bad: failed(PYTHON_FAILURE),
           empty: { state: OperatorState.COMPLETED, errorMessages: [] },
+          "only-counted": counted(1200),
           stale: completed([{ a: 1 }]),
-          // A result for an operator no longer in the workflow is not listed.
+          // A result of an operation no longer on the workflow is not listed.
           deleted: completed([{ a: 1 }]),
         },
         outdated: ["stale"],
       })
     );
 
-    const resultOf = (id: string) => {
-      const section = listing.slice(listing.indexOf(`### Operator \`${id}\``));
-      return section.split("\n").find(line => line.startsWith("Result: "));
-    };
-    expect(resultOf("none")).toBe("Result: none kept");
+    const resultOf = (id: string) =>
+      sectionOf(listing, id)
+        .split("\n")
+        .find(line => line.startsWith("Result: "));
+    expect(resultOf("none")).toBe("Result: none at hand");
     expect(resultOf("table")).toBe("Result: 150 rows, 2 columns");
     expect(resultOf("single")).toBe("Result: 1 row, 1 column");
     expect(resultOf("zero")).toBe("Result: 0 rows");
     // The exception, not the failure text's fixed header.
     expect(resultOf("bad")).toBe("Result: failed: ZeroDivisionError: division by zero");
     expect(resultOf("empty")).toBe("Result: executed, no output table");
+    expect(resultOf("only-counted")).toBe("Result: 1200 rows, not kept");
     expect(resultOf("stale")).toBe(
-      "Result: outdated, it or an operator it reads from changed after its last execution"
+      "Result: outdated, it or an operation it reads from changed after its last execution"
     );
     expect(listing).not.toContain("deleted");
     // The records themselves are left to get_operator_result.
@@ -316,24 +300,24 @@ describe("get_workflow", () => {
   });
 
   test("is a tool that takes no input and returns the listing", async () => {
-    const workflowState = new WorkflowState();
-    workflowState.addOperator(makeOperator("op1"));
-    const tool = createGetWorkflowTool(contextOf(workflowState));
+    const tool = createGetWorkflowTool(contextOf(pipeline()));
     expect(tool.description).toContain("get_operator_result");
-    expect(await (tool as any).execute({}, {})).toStartWith("## Operators");
+    expect(await (tool as unknown as Callable).execute({}, {})).toStartWith("## Operations\n\n### Operation `op1`");
   });
 });
 
 describe("get_operator_result", () => {
-  const workflowState = new WorkflowState();
-  for (const id of ["op1", "op2", "op3", "op4", "op5"]) workflowState.addOperator(makeOperator(id));
   const rows = Array.from({ length: 30 }, (_, i) => ({ id: i, name: `row-${i}-${"x".repeat(40)}` }));
-  const context = contextOf(workflowState, {
+  const content = workflowOf({
+    operations: ["op1", "op2", "op3", "op4", "op5", "op6"].map(id => operation(id, "TestScan")),
+  });
+  const context = contextOf(content, {
     results: {
       op1: completed(rows),
       op2: failed(PYTHON_FAILURE),
       op4: { state: OperatorState.COMPLETED, errorMessages: [] },
       op5: completed(rows),
+      op6: counted(1),
       gone: completed(rows),
     },
     outdated: ["op5"],
@@ -342,36 +326,48 @@ describe("get_operator_result", () => {
 
   test("returns the latest result within the result size limit, without claiming an execution now", () => {
     const result = operatorResult(context, "op1");
-    expect(result).toBe(`Latest result of operator op1:\n${formatOperatorOutput(completed(rows), 300)}`);
-    expect(result).toStartWith("Latest result of operator op1:\nOutput table shape: (30, 2)");
+    expect(result).toBe(`Latest result of operation op1:\n${formatOperatorOutput(completed(rows), 300)}`);
+    expect(result).toStartWith("Latest result of operation op1:\nOutput table shape: (30, 2)");
   });
 
-  test("returns the whole error an operator failed with", () => {
-    expect(operatorResult(context, "op2")).toBe(`Operator op2 failed when it was last executed:\n${PYTHON_FAILURE}`);
+  test("returns the whole error an operation failed with", () => {
+    expect(operatorResult(context, "op2")).toBe(`Operation op2 failed when it was last executed:\n${PYTHON_FAILURE}`);
   });
 
-  test("says when no result of an operator is kept, or it has no output table", () => {
-    expect(operatorResult(context, "op3")).toBe("No result of operator op3 is kept: execute it for one.");
-    expect(operatorResult(context, "op4")).toBe("Operator op4 was executed and has no output table.");
+  test("says when no result of an operation is at hand, or it has no output table", () => {
+    expect(operatorResult(context, "op3")).toBe(
+      "No result of operation op3 is at hand: execute up to its result for one."
+    );
+    expect(operatorResult(context, "op4")).toBe("Operation op4 was executed and has no output table.");
+  });
+
+  test("says that an operation whose result was not kept gave rows, and how to see them", () => {
+    expect(operatorResult(context, "op6")).toBe(
+      "Operation op6 gave 1 row, and its result was not kept, so its records are not at hand. Execute up to " +
+        "op6:output-0 to see them."
+    );
   });
 
   test("withholds an outdated result and says to execute again", () => {
     expect(operatorResult(context, "op5")).toBe(
-      "Operator op5's latest result is outdated: it or an operator it reads from changed after that execution. " +
+      "Operation op5's latest result is outdated: it or an operation it reads from changed after that execution. " +
         "Execute it again for a current result."
     );
   });
 
-  test("fails for an operator that is not in the workflow, even with an old result", () => {
-    expect(operatorResult(context, "gone")).toBe("[ERROR] Operator gone not found");
-    expect(operatorResult(context, "nope")).toBe("[ERROR] Operator nope not found");
+  test("fails for an operation that is not on the workflow, and names the operation of a result it is given", () => {
+    expect(operatorResult(context, "gone")).toBe("[ERROR] Operation gone not found");
+    expect(operatorResult(context, "op1:output-0")).toBe(
+      "[ERROR] op1:output-0 is a result: give the id of the operation that makes it, op1."
+    );
   });
 
-  test("is a tool that takes the operator id", async () => {
+  test("is a tool that takes the operation's id, and says it executes nothing", async () => {
     const tool = createGetOperatorResultTool(context);
+    expect(tool.description).toContain("It takes the operation's id");
     expect(tool.description).toContain("does not execute anything");
-    expect(await (tool as any).execute({ operatorId: "op3" }, {})).toBe(
-      "No result of operator op3 is kept: execute it for one."
+    expect(await (tool as unknown as Callable).execute({ operatorId: "op3" }, {})).toBe(
+      "No result of operation op3 is at hand: execute up to its result for one."
     );
   });
 });

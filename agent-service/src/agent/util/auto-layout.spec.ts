@@ -18,299 +18,159 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { autoLayoutWorkflow, placeOperators } from "./auto-layout";
-import { WorkflowState } from "../workflow-state";
-import type { CommentBox, OperatorPredicate, OperatorLink } from "../../types/workflow";
+import { autoLayoutWorkflow, placeNodes } from "./auto-layout";
+import type { Point, WorkflowContent } from "../../types/workflow";
+import { emptyWorkflow } from "../../api/workflow-api";
+import { operation, pipeline, read, version, workflowOf } from "../../testing/workflow.fixture";
 
-function makeOperator(id: string): OperatorPredicate {
-  return {
-    operatorID: id,
-    operatorType: "TestOp",
-    operatorVersion: "1.0",
-    operatorProperties: {},
-    inputPorts: [{ portID: "input-0", displayName: "Input 0" }],
-    outputPorts: [{ portID: "output-0", displayName: "Output 0" }],
-    showAdvanced: false,
-  };
-}
+// The sizes the canvas draws nodes at (graphSizes in the app's layout.ts): an operation's mark is 32 wide and high,
+// a result 176 by 44, a version 240 by 44; a result stands 24 after its mark, and columns are 64 apart, rows 28.
+const mark = 32;
+const stem = 24;
+const resultWidth = 176;
+const named = 240;
+const columnGap = 64;
+const rowGap = 28;
+/** How much higher a result stands than its operation's mark: they are centred on one line. */
+const lift = (44 - 32) / 2;
 
-function makeCommentBox(id: string, x: number, y: number, anchoredOperatorID?: string): CommentBox {
-  return {
-    commentBoxID: id,
-    comments: [],
-    commentBoxPosition: { x, y },
-    ...(anchoredOperatorID !== undefined ? { anchoredOperatorID } : {}),
-  };
-}
-
-function makeLink(linkID: string, src: string, tgt: string): OperatorLink {
-  return {
-    linkID,
-    source: { operatorID: src, portID: "output-0" },
-    target: { operatorID: tgt, portID: "input-0" },
-  };
-}
-
-// Sentinel coordinate that the layout pass must overwrite. Using a single
-// shared value for every operator means a no-op layout would leave every
-// node piled on the same point, which the assertions below detect.
-const SENTINEL = -9999;
-const SENTINEL_POS = { x: SENTINEL, y: SENTINEL };
+const positionOf = (content: WorkflowContent, id: string): Point => {
+  const { versions, results, operations, notes } = content;
+  return [...versions, ...results, ...operations, ...notes].find(node => node.id === id)!.position;
+};
 
 describe("autoLayoutWorkflow", () => {
-  test("is a no-op when the workflow has no operators", () => {
-    const state = new WorkflowState();
-    expect(() => autoLayoutWorkflow(state)).not.toThrow();
-    expect(state.getAllOperators()).toHaveLength(0);
+  test("leaves a workflow without operations or resources as it is", () => {
+    const content = emptyWorkflow();
+    content.notes = [{ id: "note-1", comments: [], position: { x: 5, y: 7 } }];
+    autoLayoutWorkflow(content);
+    expect(content.notes[0].position).toEqual({ x: 5, y: 7 });
   });
 
-  test("assigns a finite numeric position to a single operator", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("op1"), SENTINEL_POS);
-
-    autoLayoutWorkflow(state);
-
-    const pos = state.getOperatorPosition("op1");
-    expect(pos).toBeDefined();
-    expect(Number.isFinite(pos!.x)).toBe(true);
-    expect(Number.isFinite(pos!.y)).toBe(true);
-    // A regression to a no-op would leave the sentinel in place.
-    expect(pos!.x).not.toBe(SENTINEL);
-    expect(pos!.y).not.toBe(SENTINEL);
+  test("puts an operation's one result right after its mark, level with it, as one unit", () => {
+    const content = workflowOf({ operations: [operation("op1", "TestScan")] });
+    autoLayoutWorkflow(content);
+    const op = positionOf(content, "op1");
+    expect(positionOf(content, "op1:output-0")).toEqual({ x: op.x + mark + stem, y: op.y - lift });
   });
 
-  test("places linked operators left-to-right along the chain (rankdir LR)", () => {
-    const state = new WorkflowState();
-    // Seed every node with the same sentinel so the chain ordering can
-    // only emerge from the layout pass, not from incidental insertion order.
-    state.addOperator(makeOperator("a"), SENTINEL_POS);
-    state.addOperator(makeOperator("b"), SENTINEL_POS);
-    state.addOperator(makeOperator("c"), SENTINEL_POS);
-    state.addLink(makeLink("l1", "a", "b"));
-    state.addLink(makeLink("l2", "b", "c"));
-
-    autoLayoutWorkflow(state);
-
-    const a = state.getOperatorPosition("a")!;
-    const b = state.getOperatorPosition("b")!;
-    const c = state.getOperatorPosition("c")!;
-
-    expect(a.x).toBeLessThan(b.x);
-    expect(b.x).toBeLessThan(c.x);
+  test("lays a chain out from left to right, a column apart, on one line", () => {
+    const content = pipeline();
+    autoLayoutWorkflow(content);
+    const [first, second, third] = ["op1", "op2", "op3"].map(id => positionOf(content, id));
+    const unit = mark + stem + resultWidth;
+    expect(second).toEqual({ x: first.x + unit + columnGap, y: first.y });
+    expect(third).toEqual({ x: second.x + unit + columnGap, y: first.y });
   });
 
-  test("matches the frontend rank separation for linked operators", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("a"), SENTINEL_POS);
-    state.addOperator(makeOperator("b"), SENTINEL_POS);
-    state.addLink(makeLink("l1", "a", "b"));
-
-    autoLayoutWorkflow(state);
-
-    const a = state.getOperatorPosition("a")!;
-    const b = state.getOperatorPosition("b")!;
-    // dagre stores node centers, so the gap is node width (200) + ranksep (80).
-    expect(b.x - a.x).toBe(280);
-  });
-
-  test("assigns positions to disconnected operators as well", () => {
-    const state = new WorkflowState();
-    // Seeding each disconnected node with the same sentinel forces the
-    // layout pass to actually touch them; otherwise they'd stay collapsed.
-    state.addOperator(makeOperator("solo-1"), SENTINEL_POS);
-    state.addOperator(makeOperator("solo-2"), SENTINEL_POS);
-    state.addOperator(makeOperator("solo-3"), SENTINEL_POS);
-
-    autoLayoutWorkflow(state);
-
-    for (const id of ["solo-1", "solo-2", "solo-3"]) {
-      const pos = state.getOperatorPosition(id);
-      expect(pos).toBeDefined();
-      expect(Number.isFinite(pos!.x)).toBe(true);
-      expect(Number.isFinite(pos!.y)).toBe(true);
-      expect(pos!.x).not.toBe(SENTINEL);
-      expect(pos!.y).not.toBe(SENTINEL);
-    }
-  });
-
-  test("overwrites pre-existing operator positions", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("a"), SENTINEL_POS);
-    state.addOperator(makeOperator("b"), SENTINEL_POS);
-    state.addLink(makeLink("l1", "a", "b"));
-
-    autoLayoutWorkflow(state);
-
-    const a = state.getOperatorPosition("a")!;
-    const b = state.getOperatorPosition("b")!;
-    // Both axes must be overwritten — a regression that left y stale
-    // while updating x would otherwise sneak past.
-    expect(a.x).not.toBe(SENTINEL);
-    expect(a.y).not.toBe(SENTINEL);
-    expect(b.x).not.toBe(SENTINEL);
-    expect(b.y).not.toBe(SENTINEL);
-    expect(a.x).toBeLessThan(b.x);
-  });
-
-  test("places parallel branches at distinct y positions on the same rank", () => {
-    const state = new WorkflowState();
-    state.addOperator(makeOperator("source"));
-    state.addOperator(makeOperator("branch-top"));
-    state.addOperator(makeOperator("branch-bottom"));
-    state.addLink(makeLink("l1", "source", "branch-top"));
-    state.addLink(makeLink("l2", "source", "branch-bottom"));
-
-    autoLayoutWorkflow(state);
-
-    const top = state.getOperatorPosition("branch-top")!;
-    const bottom = state.getOperatorPosition("branch-bottom")!;
-    // Both branches sit downstream of source so share an x rank...
-    expect(top.x).toBe(bottom.x);
-    // ...but dagre separates them vertically by nodesep.
-    expect(top.y).not.toBe(bottom.y);
-  });
-
-  describe("comment boxes", () => {
-    // Two linked operators far from where dagre puts them, each with a comment box beside it.
-    function stateWithComments(): WorkflowState {
-      const state = new WorkflowState();
-      state.setWorkflowContent({
-        operators: [makeOperator("a"), makeOperator("b")],
-        operatorPositions: { a: { x: 1000, y: 1000 }, b: { x: 1300, y: 1000 } },
-        links: [makeLink("l1", "a", "b")],
-        commentBoxes: [
-          makeCommentBox("anchored-to-a", 1000, 900, "a"),
-          makeCommentBox("anchored-to-b", 1320, 1100, "b"),
-          makeCommentBox("floating", 1000, 1200),
-          makeCommentBox("anchored-to-missing", 500, 500, "gone"),
-        ],
-        settings: { dataTransferBatchSize: 400 },
-      });
-      return state;
-    }
-
-    function commentBoxPosition(state: WorkflowState, id: string) {
-      return state.getWorkflowContent().commentBoxes.find(box => box.commentBoxID === id)!.commentBoxPosition;
-    }
-
-    test("moves an anchored comment box with its operator, keeping its offset", () => {
-      const state = stateWithComments();
-
-      autoLayoutWorkflow(state);
-
-      const a = state.getOperatorPosition("a")!;
-      const b = state.getOperatorPosition("b")!;
-      expect(commentBoxPosition(state, "anchored-to-a")).toEqual({ x: a.x, y: a.y - 100 });
-      expect(commentBoxPosition(state, "anchored-to-b")).toEqual({ x: b.x + 20, y: b.y + 100 });
+  test("puts a version a column before the operation that reads it", () => {
+    const content = workflowOf({
+      operations: [operation("op1", "TestFileScan")],
+      versions: [version("v1", 12, 3)],
+      reads: [read("v1", "op1", "setting:fileName", { file: "a.csv" })],
     });
+    autoLayoutWorkflow(content);
+    expect(positionOf(content, "op1").x).toBe(positionOf(content, "v1").x + named + columnGap);
+  });
 
-    test("keeps the anchor on each moved comment box", () => {
-      const state = stateWithComments();
-
-      autoLayoutWorkflow(state);
-
-      const anchors = Object.fromEntries(
-        state.getWorkflowContent().commentBoxes.map(box => [box.commentBoxID, box.anchoredOperatorID])
-      );
-      expect(anchors).toEqual({
-        "anchored-to-a": "a",
-        "anchored-to-b": "b",
-        floating: undefined,
-        "anchored-to-missing": "gone",
-      });
+  test("puts two operations that read one result in one column, one under the other", () => {
+    const content = workflowOf({
+      operations: [operation("op1", "TestScan"), operation("op2"), operation("op3")],
+      reads: [read("op1:output-0", "op2"), read("op1:output-0", "op3")],
     });
+    autoLayoutWorkflow(content);
+    const [second, third] = [positionOf(content, "op2"), positionOf(content, "op3")];
+    expect(second.x).toBe(third.x);
+    expect(Math.abs(second.y - third.y)).toBeGreaterThanOrEqual(44 + rowGap);
+  });
 
-    test("leaves floating comment boxes and ones anchored to a missing operator in place", () => {
-      const state = stateWithComments();
-
-      autoLayoutWorkflow(state);
-
-      expect(commentBoxPosition(state, "floating")).toEqual({ x: 1000, y: 1200 });
-      expect(commentBoxPosition(state, "anchored-to-missing")).toEqual({ x: 500, y: 500 });
+  test("puts the results of an operation that makes several in a column after it", () => {
+    const content = workflowOf({
+      operations: [operation("op1", "TestScan"), operation("op2", "TestSplit")],
+      reads: [read("op1:output-0", "op2")],
     });
+    autoLayoutWorkflow(content);
+    const [split, first, second] = ["op2", "op2:output-0", "op2:output-1"].map(id => positionOf(content, id));
+    expect(first.x).toBe(second.x);
+    expect(first.x).toBeGreaterThan(split.x + mark);
+    expect(Math.abs(first.y - second.y)).toBeGreaterThanOrEqual(44);
+  });
+
+  test("places what reads nothing as well, apart from the rest, and moves everything but the notes", () => {
+    const content = workflowOf({ operations: [operation("op1", "TestScan"), operation("op2", "TestScan")] });
+    for (const node of [...content.operations, ...content.results]) node.position = { x: 999, y: 999 };
+    content.notes = [{ id: "note-1", comments: [], position: { x: 5, y: 7 } }];
+    autoLayoutWorkflow(content);
+    const [first, second] = [positionOf(content, "op1"), positionOf(content, "op2")];
+    expect(first).not.toEqual({ x: 999, y: 999 });
+    expect(first).not.toEqual(second);
+    expect(content.notes[0].position).toEqual({ x: 5, y: 7 });
   });
 });
 
-describe("placeOperators", () => {
-  /** A workflow whose operators are where people put them. */
-  function arranged(places: Record<string, { x: number; y: number }>, links: [string, string][] = []) {
-    const state = new WorkflowState();
-    for (const [id, place] of Object.entries(places)) state.addOperator(makeOperator(id), place);
-    links.forEach(([from, to], index) => state.addLink(makeLink(`l${index}`, from, to)));
-    return state;
-  }
-  const placesOf = (state: WorkflowState) =>
-    Object.fromEntries(
-      state.getAllOperators().map(({ operatorID }) => [operatorID, state.getOperatorPosition(operatorID)])
-    );
+describe("placeNodes", () => {
+  /** The pipeline's first operation at the top left, the others nowhere yet. */
+  const started = (): WorkflowContent => {
+    const content = workflowOf({ operations: [operation("op1", "TestScan")] });
+    placeNodes(content, ["op1", "op1:output-0"]);
+    return content;
+  };
 
-  test("puts the first operator of a workflow at its top left", () => {
-    const state = arranged({});
-    state.addOperator(makeOperator("op1"));
-
-    placeOperators(state, ["op1"]);
-
-    expect(state.getOperatorPosition("op1")).toEqual({ x: 80, y: 80 });
+  test("puts the first operation of a workflow at its top left, with its result after it", () => {
+    const content = started();
+    expect(positionOf(content, "op1")).toEqual({ x: 0, y: lift });
+    expect(positionOf(content, "op1:output-0")).toEqual({ x: mark + stem, y: 0 });
   });
 
-  test("puts an operator a column to the right of the one it reads from, level with it, and moves no other", () => {
-    const state = arranged({ scan: { x: 100, y: 240 }, other: { x: 900, y: 900 } });
-    state.addOperator(makeOperator("filter"));
-    state.addLink(makeLink("l", "scan", "filter"));
+  test("puts an operation a column after the result it reads, level with it, and moves nothing else", () => {
+    const content = started();
+    content.operations.push(operation("op2"));
+    content.results.push({ id: "op2:output-0", operation: "op2", port: "output-0", kept: false, position: { x: 0, y: 0 } });
+    content.reads.push(read("op1:output-0", "op2"));
 
-    placeOperators(state, ["filter"]);
+    placeNodes(content, ["op2", "op2:output-0"]);
 
-    expect(placesOf(state)).toEqual({
-      scan: { x: 100, y: 240 },
-      other: { x: 900, y: 900 },
-      filter: { x: 420, y: 240 },
+    const x = mark + stem + resultWidth + columnGap;
+    expect(positionOf(content, "op2")).toEqual({ x, y: lift });
+    expect(positionOf(content, "op2:output-0")).toEqual({ x: x + mark + stem, y: 0 });
+    expect(positionOf(content, "op1")).toEqual({ x: 0, y: lift });
+  });
+
+  test("puts a second operation that reads the same result below the first, clear of it", () => {
+    const content = workflowOf({
+      operations: [operation("op1", "TestScan"), operation("op2"), operation("op3")],
+      reads: [read("op1:output-0", "op2"), read("op1:output-0", "op3")],
     });
+    placeNodes(content, ["op1", "op1:output-0", "op2", "op2:output-0", "op3", "op3:output-0"]);
+    expect(positionOf(content, "op3")).toEqual({ x: positionOf(content, "op2").x, y: lift + 44 + rowGap });
   });
 
-  test("puts an operator that reads from two between them, to the right of the one further right", () => {
-    const state = arranged({ model: { x: 80, y: 80 }, data: { x: 400, y: 432 } });
-    state.addOperator(makeOperator("apply"));
-    state.addLink(makeLink("l1", "model", "apply"));
-    state.addLink(makeLink("l2", "data", "apply"));
-
-    placeOperators(state, ["apply"]);
-
-    expect(state.getOperatorPosition("apply")).toEqual({ x: 720, y: 256 });
-  });
-
-  test("goes below what is in its place already, as a second operator reading from the same one", () => {
-    const state = arranged({ scan: { x: 80, y: 80 }, first: { x: 400, y: 80 } }, [["scan", "first"]]);
-    state.addOperator(makeOperator("second"));
-    state.addLink(makeLink("l", "scan", "second"));
-
-    placeOperators(state, ["second"]);
-
-    expect(state.getOperatorPosition("second")).toEqual({ x: 400, y: 256 });
-  });
-
-  test("puts a batch one after another, each to the right of the one it reads from, as if added one at a time", () => {
-    const state = arranged({ other: { x: 80, y: 80 } });
-    for (const id of ["scan", "filter", "chart"]) state.addOperator(makeOperator(id));
-    state.addLink(makeLink("l1", "scan", "filter"));
-    state.addLink(makeLink("l2", "filter", "chart"));
-
-    placeOperators(state, ["scan", "filter", "chart"]);
-
-    // Where an operator of the batch was put by default until its turn decides nothing for the ones before it.
-    expect(placesOf(state)).toEqual({
-      other: { x: 80, y: 80 },
-      scan: { x: 80, y: 256 },
-      filter: { x: 400, y: 256 },
-      chart: { x: 720, y: 256 },
+  test("puts a new version a column before the operation that reads it, where that one stands already", () => {
+    const content = workflowOf({
+      operations: [operation("op1", "TestFileScan", { position: { x: 400, y: 100 } })],
+      versions: [version("v1", 12, 3)],
+      reads: [read("v1", "op1", "setting:fileName", { file: "a.csv" })],
     });
+    placeNodes(content, ["v1"]);
+    expect(positionOf(content, "v1")).toEqual({ x: 400 - columnGap - named, y: 100 - lift });
   });
 
-  test("puts an operator that reads from none under the others that read from none", () => {
-    const state = arranged({ scan: { x: 80, y: 80 }, filter: { x: 400, y: 80 } }, [["scan", "filter"]]);
-    state.addOperator(makeOperator("model"));
+  test("puts a version that a new operation reads at the top left, and the operation a column after it", () => {
+    const content = workflowOf({
+      operations: [operation("op1", "TestFileScan")],
+      versions: [version("v1", 12, 3)],
+      reads: [read("v1", "op1", "setting:fileName", { file: "a.csv" })],
+    });
+    placeNodes(content, ["v1", "op1", "op1:output-0"]);
+    expect(positionOf(content, "v1")).toEqual({ x: 0, y: 0 });
+    expect(positionOf(content, "op1")).toEqual({ x: named + columnGap, y: lift });
+  });
 
-    placeOperators(state, ["model"]);
-
-    expect(state.getOperatorPosition("model")).toEqual({ x: 80, y: 256 });
+  test("puts an operation that reads nothing under everything on the workflow", () => {
+    const content = started();
+    content.operations.push(operation("op2", "TestScan"));
+    content.results.push({ id: "op2:output-0", operation: "op2", port: "output-0", kept: false, position: { x: 0, y: 0 } });
+    placeNodes(content, ["op2", "op2:output-0"]);
+    expect(positionOf(content, "op2")).toEqual({ x: 0, y: 44 + rowGap + lift });
   });
 });

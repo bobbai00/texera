@@ -26,18 +26,18 @@ requires: keep_as_dataset
 
 ## A file attached to the chat
 
-A file the person attaches is made a dataset of theirs and comes with their message, among what they picked, with its path. Its description starts with "Attached to a chat with the agent". It is what they mean by "this file" or "this data".
+A file the person attaches is made a dataset of theirs and comes with their message, among what they picked, with its rid and the vno of its version. Its description starts with "Attached to a chat with the agent". It is what they mean by "this file" or "this data".
 
 1. Read its start with `read_file` before you say what is in it: the header, the first rows, how many columns there are and what they hold.
 2. Say what to watch for, such as a 0 that stands for a measurement not taken, or a column of numbers written as text.
-3. Build on it as on any dataset: an operator reads the file by its path.
+3. Build on it as on any dataset: an operation reads the file of its version by the dataset's rid, the version's vno and the file's name.
 
 ## Keeping it as a dataset
 
 When the person asks to keep or save the file as a dataset, call `keep_as_dataset` with the dataset's name now, the name they give, and a description of what it holds and where it comes from, in a sentence or two.
 
 - A name has only letters, digits, `-` and `_`. Write `-` where they said a space: "Screening cohort" is `Screening-cohort`.
-- Every path into the dataset changes with its name. The operators of the workflow that read the dataset go on reading it, by its new name: the result says how many. Use the new path from then on.
+- The dataset keeps its rid, and its versions their vno: what the workflow reads of it stays as it is.
 
 ## What you cannot bring in
 

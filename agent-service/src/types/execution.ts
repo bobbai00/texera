@@ -121,6 +121,8 @@ export interface OperatorExecutionSummary {
   readonly resultSummary?: OperatorResultSummary;
   // Absent when the operator produced no console output.
   readonly consoleMessages?: ReadonlyArray<ConsoleMessageSummary>;
+  // How many tuples it output, as the unit counted them: the size of its result where none of it is kept.
+  readonly outputTuples?: number;
 }
 
 // The result of one workflow execution.

@@ -47,7 +47,7 @@ export interface OutputPortInfo {
   displayName?: string;
 }
 
-interface OperatorAdditionalMetadata {
+export interface OperatorAdditionalMetadata {
   userFriendlyName: string;
   operatorGroupName: string;
   operatorDescription?: string;
@@ -59,9 +59,18 @@ interface OperatorAdditionalMetadata {
   allowPortCustomization?: boolean;
 }
 
+/** An operator type's JSON schema of its settings: draft-07, with a few keywords of Texera's own. */
+export interface OperatorJsonSchema {
+  $id?: string;
+  properties?: Record<string, unknown>;
+  required?: string[];
+  definitions?: Record<string, unknown>;
+  [keyword: string]: unknown;
+}
+
 export interface OperatorSchema {
   operatorType: string;
-  jsonSchema: any;
+  jsonSchema: OperatorJsonSchema;
   additionalMetadata: OperatorAdditionalMetadata;
   operatorVersion: string;
 }

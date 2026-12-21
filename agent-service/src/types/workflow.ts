@@ -17,125 +17,33 @@
  * under the License.
  */
 
-interface LogicalPort {
-  readonly operatorID: string;
-  readonly portID: string;
-}
-
-type PartitionInfo =
-  | { readonly type: "hash"; readonly hashAttributeNames: string[] }
-  | {
-      readonly type: "range";
-      readonly rangeAttributeNames: string[];
-      readonly rangeMin: number;
-      readonly rangeMax: number;
-    }
-  | { readonly type: "single" }
-  | { readonly type: "broadcast" }
-  | { readonly type: "none" };
-
-export interface PortDescription {
-  readonly portID: string;
-  readonly displayName?: string;
-  readonly disallowMultiInputs?: boolean;
-  readonly isDynamicPort?: boolean;
-  readonly partitionRequirement?: PartitionInfo;
-  readonly dependencies?: { id: number; internal: boolean }[];
-}
-
-/**
- * One place in the code of an external resource, such as a repository on GitHub, that an operator was derived from:
- * a file at the resource's revision, and the function or class in it whose work the operator does.
- */
-export interface DerivedFrom {
-  /** The rid of the external resource. */
-  readonly rid: number;
-  /** The resource's name, as the catalog said it when the place was recorded. */
-  readonly name: string;
-  /** The revision the resource is pinned at, a commit for a repository: the file is read at it. */
-  readonly revision: string;
-  /** The file's path from the resource's root. */
-  readonly path: string;
-  /** The function or class in the file. */
-  readonly symbol?: string;
-}
-
-export interface OperatorPredicate {
-  readonly operatorID: string;
-  readonly operatorType: string;
-  readonly operatorVersion: string;
-  readonly operatorProperties: Record<string, any>;
-  readonly inputPorts: PortDescription[];
-  readonly outputPorts: PortDescription[];
-  readonly dynamicInputPorts?: boolean;
-  readonly dynamicOutputPorts?: boolean;
-  readonly showAdvanced: boolean;
-  readonly isDisabled?: boolean;
-  readonly viewResult?: boolean;
-  readonly markedForReuse?: boolean;
-  readonly customDisplayName?: string;
-  /**
-   * The places of external resources' code the operator was derived from, which the canvas shows as its lineage.
-   * Kept beside its properties, so that the engine never reads it. None on an operator derived from no such code.
-   */
-  readonly derivedFrom?: readonly DerivedFrom[];
-}
-
-export interface OperatorLink {
-  readonly linkID: string;
-  readonly source: LogicalPort;
-  readonly target: LogicalPort;
-}
-
-export interface Point {
-  readonly x: number;
-  readonly y: number;
-}
-
-export interface Comment {
-  readonly content: string;
-  readonly creationTime: string;
-  readonly creatorName: string;
-  readonly creatorID: number;
-}
-
-// Mirrors the frontend's CommentBox (workflow-common.interface.ts), the shape saved in workflow content.
-export interface CommentBox {
-  readonly commentBoxID: string;
-  readonly comments: Comment[];
-  readonly commentBoxPosition: Point;
-  // The operator this box is anchored to, if any: it keeps its offset from that operator when the
-  // operator moves. Without one, the box floats.
-  readonly anchoredOperatorID?: string;
-}
-
-export interface WorkflowSettings {
-  readonly dataTransferBatchSize: number;
-}
-
-export interface WorkflowContent {
-  readonly operators: OperatorPredicate[];
-  readonly operatorPositions: { [key: string]: Point };
-  readonly links: OperatorLink[];
-  readonly commentBoxes: CommentBox[];
-  readonly settings: WorkflowSettings;
-  // The Form View definition (which properties are exposed as form fields). The agent
-  // never reads or edits it, but it lives in workflow.content and must survive an agent
-  // save untouched -- rebuilding content without it would leave a workflow whose default_view
-  // is form with a form that has no fields. Carried through opaquely.
-  readonly formBinding?: unknown;
-}
+// A workflow as the agent reads and edits it: the resources it reads and makes, and the operations that make each
+// result (design/workflow-graph.md). The shape is the contract's (api/workflow.tsp), as its generated types have it:
+// what the workflow's room holds, what is saved, compiled and executed.
+export type {
+  ExternalResourceNode,
+  Note,
+  NoteComment,
+  OperationNode,
+  Point,
+  Port,
+  Read,
+  ResultNode,
+  VersionNode,
+  WorkflowContent,
+  WorkflowSettings,
+} from "../api/v1/gen";
 
 type AttributeType = "string" | "integer" | "double" | "boolean" | "long" | "timestamp" | "binary";
 
+/** A column of a result, as the compiling service names it. */
 export interface SchemaAttribute {
   readonly attributeName: string;
   readonly attributeType: AttributeType;
 }
 
+/** The columns of a result. */
 export type PortSchema = readonly SchemaAttribute[];
-
-export type OperatorPortSchemaMap = Record<string, PortSchema | undefined>;
 
 export type ValidationError = {
   isValid: false;

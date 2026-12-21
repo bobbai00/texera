@@ -18,12 +18,12 @@
 -->
 ---
 name: charts
-description: Draw a chart of a result - prepare the rows a chart is to show, fill in a chart operator's columns (a bar chart's bars and their heights), and check that the chart was drawn.
+description: Draw a chart of a result - prepare the rows a chart is to show, fill in a chart's columns (a bar chart's bars and their heights), and check that the chart was drawn.
 ---
 
 # Charts
 
-A chart is an operator: a visualization operator, such as `BarChart`, `PieChart` or `LineChart` in `list_operator_types`, takes a table on its input port, and its result is the chart, drawn from every row it gets. Add it after the operators that make the table to show. Read its properties with `get_operator_schema` before you fill them in: each names columns of its input by their attribute names, exactly as the input has them.
+A chart is an operation: one of a visualization type, such as `BarChart`, `PieChart` or `LineChart` in `list_operator_types`, reads a table into its input port, and its result is the chart, drawn from every row it gets. Make it read the result of the operations that make the table to show. Read its settings with `get_operator_schema` before you fill them in: each names columns of what it reads by their attribute names, exactly as they are.
 
 ## Prepare the rows first
 

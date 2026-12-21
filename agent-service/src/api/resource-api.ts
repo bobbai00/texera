@@ -44,6 +44,7 @@ interface ResourceAnswer {
 interface VersionAnswer {
   dvid?: number;
   mvid?: number;
+  vno: number;
   name: string;
   creationTime: number;
 }
@@ -57,7 +58,8 @@ interface FileNodeAnswer {
 
 export interface ResourceVersion {
   id: number;
-  /** The version's name, which is part of every path into it. */
+  /** The version's number among its resource's versions: a workflow reads the version by it, with the resource's id. */
+  vno: number;
   name: string;
   createdAt: number;
 }
@@ -106,42 +108,48 @@ async function ask<T>(token: string, path: string, init: { method?: string; json
 
 /**
  * Gives a dataset another name, which only letters, digits, - and _ make up, and says what it holds. Its owner or
- * someone who may change it may. Every path into the dataset changes with its name.
+ * someone who may change it may. A workflow reads the dataset by its id, which stays.
  */
 export async function keepDataset(token: string, id: number, name: string, description: string): Promise<void> {
   await ask<void>(token, "/dataset/update/name", { json: { did: id, name } });
   await ask<void>(token, "/dataset/update/description", { json: { did: id, description } });
 }
 
-/** The path of a version of a dataset or of a model, as a workflow names it (FileResolver.scala). */
-export function versionPath(kind: ResourceKind, ownerEmail: string, name: string, version: string): string {
+/**
+ * The path of a version of a dataset or of a model, by which the File Service gives its files (FileResolver.scala).
+ * Only the File Service is asked by it: a workflow names a version by its resource's id and its vno.
+ */
+function versionPath(kind: ResourceKind, ownerEmail: string, name: string, version: string): string {
   return `/${kind}/${ownerEmail}/${name}/${version}`;
+}
+
+/** A dataset or a model as the File Service answers with one, with its newest version. */
+async function referenceOf(token: string, kind: ResourceKind, answer: ListedAnswer): Promise<ResourceReference> {
+  const resource = (kind === "dataset" ? answer.dataset : answer.model)!;
+  const id = (kind === "dataset" ? resource.did : resource.mid)!;
+  // A dataset or a model nothing was put into yet has no version to name.
+  const newest = (await listVersions(token, kind, id).catch(() => [])).at(0);
+  return {
+    kind,
+    id,
+    name: resource.name,
+    ownerEmail: answer.ownerEmail,
+    ...(resource.description && { description: resource.description }),
+    ...(answer.model?.framework && { framework: answer.model.framework }),
+    ...(answer.model?.format && { format: answer.model.format }),
+    ...(newest && { version: newest.name, vno: newest.vno }),
+  };
 }
 
 /** The user's datasets or models, their own and those shared with them, each with its newest version. */
 export async function listResources(token: string, kind: ResourceKind): Promise<ResourceReference[]> {
   const listed = await ask<ListedAnswer[]>(token, `/${kind}/list`);
-  return Promise.all(
-    listed.map(async answer => {
-      const resource = (kind === "dataset" ? answer.dataset : answer.model)!;
-      const id = (kind === "dataset" ? resource.did : resource.mid)!;
-      // A dataset or a model nothing was put into yet has no version to name.
-      const newest = (await listVersions(token, kind, id).catch(() => [])).at(0);
-      return {
-        kind,
-        id,
-        name: resource.name,
-        ownerEmail: answer.ownerEmail,
-        ...(resource.description && { description: resource.description }),
-        ...(answer.model?.framework && { framework: answer.model.framework }),
-        ...(answer.model?.format && { format: answer.model.format }),
-        ...(newest && {
-          version: newest.name,
-          path: versionPath(kind, answer.ownerEmail, resource.name, newest.name),
-        }),
-      };
-    })
-  );
+  return Promise.all(listed.map(answer => referenceOf(token, kind, answer)));
+}
+
+/** One dataset or model by its id, as the user may read it, with its newest version. */
+export async function getResource(token: string, kind: ResourceKind, id: number): Promise<ResourceReference> {
+  return referenceOf(token, kind, await ask<ListedAnswer>(token, `/${kind}/${id}`));
 }
 
 /** The versions of a dataset or of a model, newest first. */
@@ -150,6 +158,7 @@ export async function listVersions(token: string, kind: ResourceKind, id: number
   return versions
     .map(version => ({
       id: (kind === "dataset" ? version.dvid : version.mvid)!,
+      vno: version.vno,
       name: version.name,
       createdAt: version.creationTime,
     }))
@@ -195,15 +204,19 @@ export interface FileStart {
  * file with the user's token, and gives one to whoever may read the dataset or the model. The link carries a token
  * of its own, which reads the bytes: it is relative to the service's origin, so it is followed at the gateway.
  *
- * @param path the file's path, as a workflow names it: /dataset/<owner email>/<name>/<version name>/<file>, or
- *   /model/… for a model's file
+ * @param resource the dataset or the model, as listResources or getResource gives it
+ * @param version the version's name
+ * @param file the file's path in the version, such as "islands/biscoe.csv"
  */
 export async function readFileStart(
   token: string,
-  kind: ResourceKind,
-  path: string,
+  resource: Pick<ResourceReference, "kind" | "ownerEmail" | "name">,
+  version: string,
+  file: string,
   maxBytes: number
 ): Promise<FileStart> {
+  const { kind } = resource;
+  const path = `${versionPath(kind, resource.ownerEmail, resource.name, version)}/${file}`;
   // The path is encoded twice: the service decodes it once more than a request's parameters are.
   const filePath = encodeURIComponent(encodeURIComponent(path));
   const linked = await fetch(

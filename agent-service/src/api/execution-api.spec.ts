@@ -450,6 +450,31 @@ describe("adaptLegacySyncExecutionResult", () => {
     expect(summary.operators.sink.consoleMessages).toBeUndefined();
   });
 
+  test("keeps the rows the unit counted of an operation whose result it did not store, and sends no rows of", () => {
+    const summary = adaptLegacySyncExecutionResult({
+      success: true,
+      state: "Completed",
+      operators: {
+        // Its result is not kept: the unit counted its rows.
+        scan: { state: "Completed", inputTuples: 0, outputTuples: 1200, resultMode: "table" },
+        // The result an execution is for is stored, and sampled.
+        keep: {
+          state: "Completed",
+          inputTuples: 1200,
+          outputTuples: 900,
+          resultMode: "table",
+          result: [{ __row_index__: 0, region: "N" }],
+          totalRowCount: 900,
+        },
+      },
+    });
+
+    expect(summary.operators.scan.resultSummary).toBeUndefined();
+    expect(summary.operators.scan.outputTuples).toBe(1200);
+    expect(summary.operators.keep.outputTuples).toBe(900);
+    expect(summary.operators.keep.resultSummary?.totalTuplesCount).toBe(900);
+  });
+
   test("drops console messages of an unrecognized type instead of rejecting the run", () => {
     const summary = adaptLegacySyncExecutionResult({
       success: true,

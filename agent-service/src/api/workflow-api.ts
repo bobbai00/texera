@@ -43,6 +43,29 @@ interface WorkflowPersistRequest {
 
 const WORKFLOW_BASE_URL = "workflow";
 
+/** A workflow with nothing on it, with the settings a new workflow has, as the app makes one. */
+export function emptyWorkflow(): WorkflowContent {
+  return {
+    versions: [],
+    externalResources: [],
+    results: [],
+    operations: [],
+    reads: [],
+    notes: [],
+    settings: { dataTransferBatchSize: 400 },
+  };
+}
+
+/**
+ * Saved content as the agent reads it, as the app's parseContent does: a workflow that was never saved, or saved
+ * empty, is the empty workflow, and the parts a hand-made workflow may leave out are filled in.
+ */
+export function parseContent(saved: unknown): WorkflowContent {
+  const parsed = (typeof saved === "string" ? (saved ? JSON.parse(saved) : {}) : (saved ?? {})) as Partial<WorkflowContent>;
+  const empty = emptyWorkflow();
+  return { ...empty, ...parsed, settings: { ...empty.settings, ...parsed.settings } };
+}
+
 export async function persistWorkflow(
   token: string,
   wid: number,
@@ -71,10 +94,7 @@ export async function persistWorkflow(
   }
 
   const data = (await response.json()) as Workflow;
-  if (typeof data.content === "string") {
-    data.content = JSON.parse(data.content as unknown as string);
-  }
-  return data;
+  return { ...data, content: parseContent(data.content) };
 }
 
 /**
@@ -108,10 +128,7 @@ export async function createWorkflow(
 
   // The answer is the workflow as a dashboard lists it, with the workflow itself inside.
   const { workflow } = (await response.json()) as { workflow: Workflow };
-  if (typeof workflow.content === "string") {
-    workflow.content = JSON.parse(workflow.content as unknown as string);
-  }
-  return workflow;
+  return { ...workflow, content: parseContent(workflow.content) };
 }
 
 export async function retrieveWorkflow(token: string, wid: number, signal?: AbortSignal): Promise<Workflow> {
@@ -130,10 +147,7 @@ export async function retrieveWorkflow(token: string, wid: number, signal?: Abor
   }
 
   const data = (await response.json()) as Workflow;
-  if (typeof data.content === "string") {
-    data.content = JSON.parse(data.content as unknown as string);
-  }
-  return data;
+  return { ...data, content: parseContent(data.content) };
 }
 
 /**

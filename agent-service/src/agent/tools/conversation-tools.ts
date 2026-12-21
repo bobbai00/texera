@@ -248,7 +248,7 @@ export function createConversationTools(context: ConversationToolContext, units 
           const started = await context.startWorkflow(name);
           return {
             text:
-              `Started the workflow ${started.name} (id ${started.id}). It is empty: add its operators.` +
+              `Started the workflow ${started.name} (id ${started.id}). It is empty: add its operations.` +
               (place ? ` ${place}` : ""),
             workflow: started,
           };

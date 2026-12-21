@@ -18,18 +18,18 @@
 -->
 ---
 name: operator-feedback
-description: Change an operator when a message is about it - doing what the person asked and nothing else, changing an operator that feeds it only when it must, keeping what it was derived from, executing it again, and saying in a sentence or two what changed.
+description: Change an operation when a message is about it - doing what the person asked and nothing else, changing an operation that feeds it only when it must, keeping the code it reads, executing it again, and saying in a sentence or two what changed.
 ---
 
-# Feedback on an operator
+# Feedback on an operation
 
-A person may pick an operator on the canvas and write about it, such as "Also give the density of both sides together". Their message then says which operator of the chat's workflow it is about, by its name and its id. The request is about that operator: change it.
+A person may pick an operation on the canvas and write about it, such as "Also give the density of both sides together". Their message then says which operation of the chat's workflow it is about, by its name and its id. The request is about that operation: change it.
 
-1. Read the workflow with `get_workflow`, and find the operator by its id: its properties, its code if it has some, its input and output schemas, and what it was derived from.
-2. Change it with `edit_workflow`, written by its id, to do what was asked, and nothing else: its other properties, columns, names and links stay as they are. In code, change the lines the request is about and keep the rest. Declare a column the code adds in the operator's properties, as the `python-udf` skill says.
-3. Keep the operator: never delete it or write another operator in its place, not even one of another type. When it needs a column that its input does not give, change what feeds it, as below.
-4. Keep what it was derived from: leave `derivedFrom` out of the call, and the operator keeps it. Give `derivedFrom` only when the change replaces the code the operator came from: the places of the code it does now, or an empty list when that is none.
-5. The batch executes the operator again, with the ones that read from it. Read its result, and check that the change is there, such as a new column with plausible values. When the execution fails, fix the same operator.
+1. Read the workflow with `get_workflow`, and find the operation by its id: its settings, its code if it has some, what it reads into each port and the columns of what it makes.
+2. Change it with `edit_workflow`, written by its id, to do what was asked, and nothing else: its other settings, columns, names and reads stay as they are. In code, change the lines the request is about and keep the rest. Declare a column the code adds in the operation's settings, as the `python-udf` skill says.
+3. Keep the operation: never delete it or write another operation in its place, not even one of another type. When it needs a column that what it reads does not give, change what feeds it, as below.
+4. Keep the code it reads: leave its `code` port out of the batch's `reads`, and it keeps what it reads there. Give `code` only when the change replaces the code the operation came from: the files of the code it does now, or an empty list when that is none.
+5. The batch executes the operation again, up to its result. Read its result, and check that the change is there, such as a new column with plausible values. When the execution fails, fix the same operation.
 6. Say in a sentence or two what changed, with a number from the result.
 
-When what was asked needs an operator that feeds this one to change as well, such as a column this operator does not get from its input, change that one in the same batch, and only in what this one needs from it; then say which other operator changed and why. Never change an operator that comes after this one, or one that does not lead to it.
+When what was asked needs an operation that feeds this one to change as well, such as a column this operation does not get from what it reads, change that one in the same batch, and only in what this one needs from it; then say which other operation changed and why. Never change an operation that comes after this one, or one that does not lead to it.

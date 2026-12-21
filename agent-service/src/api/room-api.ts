@@ -40,6 +40,17 @@ export function roomsInUse(): boolean {
   return env.SHARED_EDITING_ENDPOINT !== undefined;
 }
 
+/**
+ * A change the room refused because the workflow it would make breaks a rule of the workflow's graph, such as a cycle
+ * or two reads into a port that takes one: its message is the room's, which says which rule and where.
+ */
+export class ChangeRefused extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ChangeRefused";
+  }
+}
+
 async function call(token: string, path: string, method: string, body?: unknown): Promise<Response> {
   const response = await fetch(new URL(path, env.SHARED_EDITING_ENDPOINT), {
     method,
@@ -48,6 +59,7 @@ async function call(token: string, path: string, method: string, body?: unknown)
   });
   if (!response.ok) {
     const { error } = (await response.json().catch(() => ({}))) as { error?: string };
+    if (response.status === 409) throw new ChangeRefused(error ?? "The change breaks a rule of the workflow.");
     throw new Error(`The shared editing service answered ${response.status}${error ? `: ${error}` : ""}`);
   }
   return response;
@@ -69,6 +81,7 @@ export async function readRoom(
  * changed in the room meanwhile stays. The service saves them before it answers.
  *
  * @returns the workflow as the room holds it now, with the others' changes
+ * @throws ChangeRefused when the workflow the change would make breaks a rule of the workflow's graph
  */
 export async function changeRoom(
   token: string,

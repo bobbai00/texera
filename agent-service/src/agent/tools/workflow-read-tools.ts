@@ -17,40 +17,39 @@
  * under the License.
  */
 
-// The listing uses plain markdown rather than XML-like tags to reduce format mimicry, where the model
-// echoes the shape of what it read into its output instead of calling tools via the native protocol.
+// The tools with which the agent reads the workflow: `get_workflow`, which lists it as it is now, and
+// `get_operator_result`, which gives the result an operation's latest execution kept. The listing uses plain markdown
+// rather than XML-like tags to reduce format mimicry, where the model echoes the shape of what it read into its
+// output instead of calling tools via the native protocol.
 
 import { z } from "zod";
 import { tool } from "ai";
 import type { WorkflowState } from "../workflow-state";
-import type { OperatorPredicate, OperatorPortSchemaMap, PortSchema } from "../../types/workflow";
+import type { OperationNode, PortSchema, WorkflowContent } from "../../types/workflow";
 import type { OperatorExecutionSummary } from "../../types/execution";
-import type { WorkflowCompilationResponse, WorkflowFatalError } from "../../api/compile-api";
-import { extractOperatorInputPortSchemaMap } from "../util/workflow-utils";
-import {
-  createErrorResult,
-  formatDerivedFrom,
-  formatOperatorOutput,
-  getOperatorErrorText,
-  tupleColumns,
-} from "./tools-utility";
+import type { WorkflowCompilationResponse } from "../../api/compile-api";
+import { inReadingOrder, readsInto, resultsOf } from "../util/workflow-graph";
+import { createErrorResult, formatOperatorOutput, formatRead, getOperatorErrorText, tupleColumns } from "./tools-utility";
 
 export const TOOL_NAME_GET_WORKFLOW = "get_workflow";
 export const TOOL_NAME_GET_OPERATOR_RESULT = "get_operator_result";
 
-/** An operator's latest result, and whether the workflow has changed under it since. */
+/** An operation's latest result, and whether the workflow has changed under it since. */
 export interface OperatorResultRecord {
   summary: OperatorExecutionSummary;
-  /** True when the operator, or an operator it reads from, changed after the execution. */
+  /** True when the operation, or an operation it reads from, changed after the execution. */
   outdated: boolean;
 }
 
 export interface WorkflowReadContext {
   workflowState: WorkflowState;
-  /** Compiles the workflow for its schemas and errors; null when the compile service gave no answer. */
+  /**
+   * Compiles the workflow for the columns of its results and the errors of its operations; null when the compiling
+   * service gave no answer. It throws when the service refused the workflow, with why.
+   */
   compileWorkflow: () => Promise<WorkflowCompilationResponse | null>;
-  /** The operator's latest result on the conversation's current path, if it has one. */
-  getResult: (operatorId: string) => OperatorResultRecord | undefined;
+  /** The operation's latest result on the conversation's current path, if it has one. */
+  getResult: (operationId: string) => OperatorResultRecord | undefined;
   /** The result size limit, read each time a result is returned. */
   getResultCharLimit: () => number | undefined;
 }
@@ -58,9 +57,10 @@ export interface WorkflowReadContext {
 export function createGetWorkflowTool(context: WorkflowReadContext) {
   return tool({
     description:
-      "Get the workflow as it is now: each operator with its type, summary, the code it was derived from, " +
-      "properties, input and output schemas, compilation error and whether it has a result, then the links. The " +
-      `result's records are not listed; ${TOOL_NAME_GET_OPERATOR_RESULT} returns them.`,
+      "Get the workflow as it is now: the versions and external resources it reads, then each operation with its " +
+      "type, name, what it reads into each port, settings, the results it makes with their columns, compilation " +
+      `error and whether its latest execution has a result. The records are not listed; ${TOOL_NAME_GET_OPERATOR_RESULT} ` +
+      "returns them.",
     inputSchema: z.object({}),
     execute: async () => await describeWorkflow(context),
   });
@@ -69,184 +69,148 @@ export function createGetWorkflowTool(context: WorkflowReadContext) {
 export function createGetOperatorResultTool(context: WorkflowReadContext) {
   return tool({
     description:
-      "Get the result that is kept of an operator's latest execution: the output table's shape and records, or the " +
-      "error it failed with. It does not execute anything: it says when no result is kept, and when the result is " +
-      "outdated because the operator or one it reads from changed since.",
+      "Get the result of an operation's latest execution, as the execution reported it: the output table's shape " +
+      "and records, or the error it failed with. It takes the operation's id: an execution reports each operation " +
+      "by its id, and the records of the operation's first result. It does not execute anything: it says when no " +
+      "result is at hand, when the operation's result was not kept so that only its rows were counted, and when the " +
+      "result is outdated because the operation or one it reads from changed since.",
     inputSchema: z.object({
-      operatorId: z.string().describe("The ID of the operator whose result to get."),
+      operatorId: z.string().describe("The id of the operation whose latest result to get, as get_workflow lists it."),
     }),
     execute: async (args: { operatorId: string }) => operatorResult(context, args.operatorId),
   });
 }
 
-/** What get_workflow returns: the operators in dataflow order, then the links. */
+/** What get_workflow returns: the resources the workflow reads, then its operations, each after those it reads. */
 export async function describeWorkflow(context: WorkflowReadContext): Promise<string> {
-  const { workflowState } = context;
-  if (workflowState.getAllOperators().length === 0) return "The workflow is empty.";
+  const content = context.workflowState.getWorkflowContent();
+  if (content.operations.length === 0 && content.versions.length === 0 && content.externalResources.length === 0) {
+    return "The workflow is empty.";
+  }
 
   let compilation: WorkflowCompilationResponse | null = null;
   let compileFailure: string | undefined;
   try {
     compilation = await context.compileWorkflow();
-    if (!compilation) compileFailure = "the compile service gave no answer";
-  } catch (error: any) {
-    compileFailure = error?.message || String(error);
+    if (!compilation) compileFailure = "the compiling service gave no answer";
+  } catch (error) {
+    compileFailure = error instanceof Error ? error.message : String(error);
   }
 
-  const listing = serializeWorkflow(workflowState, context.getResult, compilation);
-  return compileFailure ? `${listing}\n\nNo schemas: compiling the workflow failed (${compileFailure}).` : listing;
+  const listing = [
+    ...resourceLines(content),
+    ...(content.operations.length > 0 ? ["## Operations", ""] : []),
+    ...inReadingOrder(content).flatMap(operation => [
+      operationLines(content, operation, context.getResult(operation.id), compilation),
+      "",
+    ]),
+  ]
+    .join("\n")
+    .trimEnd();
+  return compileFailure ? `${listing}\n\nNo columns: compiling the workflow failed (${compileFailure}).` : listing;
 }
 
-/** What get_operator_result returns for one operator. */
-export function operatorResult(context: WorkflowReadContext, operatorId: string): string {
-  if (!context.workflowState.getOperator(operatorId)) {
-    return createErrorResult(`Operator ${operatorId} not found`);
+/** The versions and the external resources the workflow reads, each by its id on the workflow. */
+function resourceLines(content: WorkflowContent): string[] {
+  const lines = [
+    ...content.versions.map(version => `- Version \`${version.id}\`: rid ${version.rid} vno ${version.vno}`),
+    ...content.externalResources.map(
+      resource =>
+        `- External resource \`${resource.id}\`: rid ${resource.rid} (${resource.name}, revision ${resource.revision})`
+    ),
+  ];
+  return lines.length > 0 ? ["## Resources", "", ...lines, ""] : [];
+}
+
+function operationLines(
+  content: WorkflowContent,
+  operation: OperationNode,
+  record: OperatorResultRecord | undefined,
+  compilation: WorkflowCompilationResponse | null
+): string {
+  const schemas = compilation?.resultSchemas ?? {};
+  const lines = [`### Operation \`${operation.id}\` (${operation.operatorType})`];
+  if (operation.name) lines.push(`Name: ${operation.name}`);
+  if (operation.disabled) lines.push("Disabled: no execution executes it.");
+
+  const reads = readsInto(content, operation.id);
+  if (reads.length > 0) {
+    lines.push("Reads:");
+    for (const read of reads) {
+      const columns = schemas[read.resource];
+      lines.push(`  ${read.port} ← ${formatRead(content, read)}${columns ? ` ${formatSchema(columns)}` : ""}`);
+    }
   }
-  const record = context.getResult(operatorId);
+
+  const settings = Object.entries(operation.settings).filter(
+    ([, value]) => value !== undefined && value !== null && value !== ""
+  );
+  if (settings.length > 0) {
+    lines.push("Settings:");
+    for (const [key, value] of settings) lines.push(`  ${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
+  }
+
+  const made = resultsOf(content, operation.id);
+  if (made.length > 0) {
+    lines.push("Makes:");
+    for (const result of made) {
+      const columns = schemas[result.id];
+      lines.push(`  \`${result.id}\`${result.kept ? " (kept)" : ""}: ${columns ? formatSchema(columns) : "columns not known"}`);
+    }
+  }
+
+  const error = compilation?.operatorErrors[operation.id];
+  if (error) lines.push(`Compilation Error: ${error.message}`);
+  lines.push(`Result: ${describeResult(record)}`);
+  return lines.join("\n");
+}
+
+/** What get_operator_result returns for one operation. */
+export function operatorResult(context: WorkflowReadContext, operationId: string): string {
+  const content = context.workflowState.getWorkflowContent();
+  if (!content.operations.some(operation => operation.id === operationId)) {
+    const result = content.results.find(each => each.id === operationId);
+    return createErrorResult(
+      result
+        ? `${operationId} is a result: give the id of the operation that makes it, ${result.operation}.`
+        : `Operation ${operationId} not found`
+    );
+  }
+  const record = context.getResult(operationId);
   // Results are kept while the service lives, and a conversation may be older than that: so not "never executed".
-  if (!record) return `No result of operator ${operatorId} is kept: execute it for one.`;
+  if (!record) return `No result of operation ${operationId} is at hand: execute up to its result for one.`;
   if (record.outdated) {
     return (
-      `Operator ${operatorId}'s latest result is outdated: it or an operator it reads from changed after that ` +
+      `Operation ${operationId}'s latest result is outdated: it or an operation it reads from changed after that ` +
       "execution. Execute it again for a current result."
     );
   }
   const error = getOperatorErrorText(record.summary);
-  if (error) return `Operator ${operatorId} failed when it was last executed:\n${error}`;
-  if (!record.summary.resultSummary) return `Operator ${operatorId} was executed and has no output table.`;
-  return `Latest result of operator ${operatorId}:\n${formatOperatorOutput(record.summary, context.getResultCharLimit())}`;
+  if (error) return `Operation ${operationId} failed when it was last executed:\n${error}`;
+  if (!record.summary.resultSummary) {
+    const { outputTuples } = record.summary;
+    const first = resultsOf(content, operationId).at(0);
+    return outputTuples === undefined
+      ? `Operation ${operationId} was executed and has no output table.`
+      : `Operation ${operationId} gave ${outputTuples} row${outputTuples === 1 ? "" : "s"}, and its result was not ` +
+          `kept, so its records are not at hand. Execute up to ${first?.id ?? "its result"} to see them.`;
+  }
+  return `Latest result of operation ${operationId}:\n${formatOperatorOutput(record.summary, context.getResultCharLimit())}`;
 }
 
-function serializeWorkflow(
-  workflowState: WorkflowState,
-  getResult: (operatorId: string) => OperatorResultRecord | undefined,
-  compilation: WorkflowCompilationResponse | null
-): string {
-  const allOperators = workflowState.getAllOperators();
-  const allLinks = workflowState.getAllLinks();
-
-  const opIds = new Set(allOperators.map(op => op.operatorID));
-  const inDegree = new Map<string, number>();
-  const children = new Map<string, string[]>();
-  for (const id of opIds) {
-    inDegree.set(id, 0);
-    children.set(id, []);
-  }
-  for (const link of allLinks) {
-    children.get(link.source.operatorID)?.push(link.target.operatorID);
-    inDegree.set(link.target.operatorID, (inDegree.get(link.target.operatorID) ?? 0) + 1);
-  }
-  const queue: string[] = [...opIds].filter(id => (inDegree.get(id) ?? 0) === 0);
-  const topoOrder = new Map<string, number>();
-  let rank = 0;
-  while (queue.length > 0) {
-    const node = queue.shift()!;
-    topoOrder.set(node, rank++);
-    for (const child of children.get(node) ?? []) {
-      const newDeg = (inDegree.get(child) ?? 1) - 1;
-      inDegree.set(child, newDeg);
-      if (newDeg === 0) queue.push(child);
-    }
-  }
-
-  const sortedOps = [...allOperators].sort(
-    (a, b) => (topoOrder.get(a.operatorID) ?? 0) - (topoOrder.get(b.operatorID) ?? 0)
-  );
-
-  const outputSchemas = compilation?.operatorOutputSchemas ?? {};
-  const compilationErrors = compilation?.operatorErrors ?? {};
-
-  const lines: string[] = ["## Operators", ""];
-  for (const op of sortedOps) {
-    lines.push(
-      serializeOperator(
-        op,
-        getResult(op.operatorID),
-        extractOperatorInputPortSchemaMap(op.operatorID, op, outputSchemas, allLinks),
-        outputSchemas[op.operatorID],
-        compilationErrors[op.operatorID]
-      )
-    );
-    lines.push("");
-  }
-
-  if (allLinks.length > 0) {
-    const sortedLinks = [...allLinks].sort((a, b) => {
-      const srcA = topoOrder.get(a.source.operatorID) ?? 0;
-      const srcB = topoOrder.get(b.source.operatorID) ?? 0;
-      if (srcA !== srcB) return srcA - srcB;
-      return (topoOrder.get(a.target.operatorID) ?? 0) - (topoOrder.get(b.target.operatorID) ?? 0);
-    });
-
-    lines.push("## Links");
-    for (const link of sortedLinks) {
-      lines.push(`- ${link.source.operatorID} → ${link.target.operatorID}`);
-    }
-  }
-
-  return lines.join("\n").trimEnd();
-}
-
-function serializeOperator(
-  op: OperatorPredicate,
-  result: OperatorResultRecord | undefined,
-  inputSchemaMap?: OperatorPortSchemaMap,
-  outputSchemaMap?: OperatorPortSchemaMap,
-  compilationError?: WorkflowFatalError
-): string {
-  const lines: string[] = [];
-  lines.push(`### Operator \`${op.operatorID}\` (${op.operatorType})`);
-  lines.push(`Summary: ${op.customDisplayName || op.operatorID}`);
-
-  // What a room holds of an operator is whatever the apps of the people in it wrote there.
-  const derivedFrom = Array.isArray(op.derivedFrom) ? op.derivedFrom : [];
-  if (derivedFrom.length > 0) {
-    lines.push("Derived from:");
-    for (const place of derivedFrom) lines.push(`  ${formatDerivedFrom(place)}`);
-  }
-
-  if (inputSchemaMap) {
-    for (const [portId, schema] of Object.entries(inputSchemaMap)) {
-      if (schema) {
-        lines.push(`Input Schema (port ${parsePortIndex(portId)}): ${formatSchema(schema)}`);
-      }
-    }
-  }
-
-  const props = op.operatorProperties;
-  if (props && Object.keys(props).length > 0) {
-    lines.push("Properties:");
-    for (const [key, value] of Object.entries(props)) {
-      if (value !== undefined && value !== null && value !== "") {
-        const valueStr = typeof value === "string" ? value : JSON.stringify(value);
-        lines.push(`  ${key}: ${valueStr}`);
-      }
-    }
-  }
-
-  if (outputSchemaMap) {
-    const firstSchema = Object.values(outputSchemaMap).find(s => s !== undefined);
-    if (firstSchema) {
-      lines.push(`Output Schema: ${formatSchema(firstSchema)}`);
-    }
-  }
-
-  if (compilationError) {
-    lines.push(`Compilation Error: ${compilationError.message}`);
-  }
-
-  lines.push(`Result: ${describeResult(result)}`);
-  return lines.join("\n");
-}
-
-/** One line on an operator's latest result: enough to know whether get_operator_result has anything. */
+/** One line on an operation's latest result: enough to know whether get_operator_result has anything. */
 function describeResult(record: OperatorResultRecord | undefined): string {
-  if (!record) return "none kept";
-  if (record.outdated) return "outdated, it or an operator it reads from changed after its last execution";
+  if (!record) return "none at hand";
+  if (record.outdated) return "outdated, it or an operation it reads from changed after its last execution";
   const error = getOperatorErrorText(record.summary);
   if (error) return `failed: ${lastLine(error)}`;
   const summary = record.summary.resultSummary;
-  if (!summary) return "executed, no output table";
+  if (!summary) {
+    const { outputTuples } = record.summary;
+    return outputTuples === undefined
+      ? "executed, no output table"
+      : `${outputTuples} ${outputTuples === 1 ? "row" : "rows"}, not kept`;
+  }
   const rows = `${summary.totalTuplesCount} ${summary.totalTuplesCount === 1 ? "row" : "rows"}`;
   if (summary.sampleTuples.length === 0) return rows;
   const columns = tupleColumns(summary.sampleTuples[0][1]).length;
@@ -269,10 +233,4 @@ function lastLine(error: string): string {
 function formatSchema(schema: PortSchema): string {
   const attrs = schema.map(a => `${a.attributeName}: ${a.attributeType}`);
   return `[${attrs.join(", ")}]`;
-}
-
-/** The bare port ordinal of a wire port id such as "0_false". */
-function parsePortIndex(portId: string): string {
-  const idx = portId.indexOf("_");
-  return idx >= 0 ? portId.substring(0, idx) : portId;
 }

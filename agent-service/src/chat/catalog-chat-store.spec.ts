@@ -271,7 +271,7 @@ describe("the catalog's message, as it is kept here", () => {
     // What the model reads of a person's message is made from it by name: the same to the letter in any order.
     expect(asRead(asked).content).toBe(asRead(turn[0]).content);
     expect(asRead(asked).content).toBe(
-      "Alice: What data is there?\n\nPicked to go with this message:\n- dataset Cohort (id 5, owner: alice@example.com)"
+      "Alice: What data is there?\n\nPicked to go with this message:\n- dataset Cohort (rid 5, owner: alice@example.com)"
     );
   });
 

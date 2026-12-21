@@ -128,7 +128,7 @@ describe("start_workflow", () => {
     const result = (await run(TOOL_NAME_START_WORKFLOW, { name: "High-risk new patients" })) as RichToolResult;
 
     expect(started).toEqual(["High-risk new patients"]);
-    expect(result.text).toBe("Started the workflow High-risk new patients (id 31). It is empty: add its operators.");
+    expect(result.text).toBe("Started the workflow High-risk new patients (id 31). It is empty: add its operations.");
     expect(result.workflow).toEqual({ id: 31, name: "High-risk new patients" });
   });
 
@@ -282,7 +282,7 @@ describe("where the person approves what the agent does", () => {
     expect(chosen).toBe(4);
     expect(started).toEqual(["Screening"]);
     expect(result.text).toBe(
-      "Started the workflow Screening (id 31). It is empty: add its operators. Executions now run on Local unit (id 4)."
+      "Started the workflow Screening (id 31). It is empty: add its operations. Executions now run on Local unit (id 4)."
     );
   });
 

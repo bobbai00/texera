@@ -125,7 +125,7 @@ const NO_COMPUTING_UNIT =
   `with ${TOOL_NAME_USE_COMPUTING_UNIT}, or make one with ${TOOL_NAME_CREATE_COMPUTING_UNIT}.`;
 
 /** What an agent in a chat is told when it changes or executes a workflow before the chat has one. */
-const NO_WORKFLOW = `This chat has no workflow yet. Call ${TOOL_NAME_START_WORKFLOW} with a short name for it first, then write its operators.`;
+const NO_WORKFLOW = `This chat has no workflow yet. Call ${TOOL_NAME_START_WORKFLOW} with a short name for it first, then write its operations.`;
 
 /** What it is told when it reads the workflow before the chat has one: reading fails nothing. */
 const NO_WORKFLOW_TO_READ =
@@ -503,7 +503,7 @@ export class TexeraAgent {
    * @returns the workflow and the number of the version it has since: the room saves a change before it answers,
    *          so the newest version is the one this change made. None where the catalog does not say.
    */
-  private async commitChange(operatorIds: string[] = []): Promise<SavedWorkflow | undefined> {
+  private async commitChange(operationIds: string[] = []): Promise<SavedWorkflow | undefined> {
     const room = this.room;
     if (!room) return undefined;
     try {
@@ -513,7 +513,7 @@ export class TexeraAgent {
       if (this.roomBase) this.workflowState.setWorkflowContent(this.roomBase);
       throw error;
     }
-    if (operatorIds.length > 0) void this.showInRoom(operatorIds);
+    if (operationIds.length > 0) void this.showInRoom(operationIds);
     try {
       const version = await newestVersion(room.token, room.workflowId);
       return version === undefined ? undefined : { id: room.workflowId, version };
@@ -524,17 +524,17 @@ export class TexeraAgent {
     }
   }
 
-  /** Shows the people in the room where the agent is at work: on the operators it just added or changed. */
-  private async showInRoom(operatorIds: string[] = []): Promise<void> {
+  /** Shows the people in the room where the agent is at work: on the operations it just added or changed. */
+  private async showInRoom(operationIds: string[] = []): Promise<void> {
     const room = this.room;
     if (!room) return;
-    const last = operatorIds.at(-1);
-    const position = last === undefined ? undefined : this.workflowState.getOperatorPosition(last);
+    const last = operationIds.at(-1);
+    const position = last === undefined ? undefined : this.workflowState.positionOf(last);
     await tellPresence(room.token, room.workflowId, {
       name: this.agentName,
-      selection: operatorIds,
-      // A little inside the operator's card, as a person's pointer would be on it.
-      ...(position && { pointer: { x: position.x + 40, y: position.y + 24 } }),
+      selection: operationIds,
+      // On the operation's mark, as a person's pointer would be on it.
+      ...(position && { pointer: { x: position.x + 16, y: position.y + 16 } }),
     });
   }
 
@@ -572,27 +572,26 @@ export class TexeraAgent {
       // A batch changes the workflow, so the results of executing what it wrote hold from the step that made the
       // call on, not from the head that step started at.
       executeWritten: getExecutionConfig
-        ? async (operatorIds, options) => {
+        ? async (operationIds, options) => {
             // The change stands, and its result says why no execution follows it, and what to do first.
             const why = noUnit();
             if (why !== undefined) return { text: `Not executed. ${why}` };
-            return await executeAndFormat(
-              this.workflowState,
-              getExecutionConfig(),
-              requestAfterEdit(this.workflowState, operatorIds),
-              {
-                ...options,
-                onResult: (opId, operatorInfo) => {
-                  this.recordResult(opId, this.stepInProgress ?? this.head, operatorInfo);
-                },
-              }
-            );
+            const request = requestAfterEdit(this.workflowState.getWorkflowContent(), operationIds);
+            if (!request) {
+              return { text: "Not executed: no operation the batch wrote is executed and makes a result." };
+            }
+            return await executeAndFormat(this.workflowState, getExecutionConfig(), request, {
+              ...options,
+              onResult: (operationId, operatorInfo) => {
+                this.recordResult(operationId, this.stepInProgress ?? this.head, operatorInfo);
+              },
+            });
           }
         : undefined,
-      commitChange: operatorIds => this.commitChange(operatorIds),
-      // An operator of a chat's workflow may be derived from the code of an external resource, such as a repository
-      // added in the chat: the resource is looked up in the name of whoever the agent works for then. In a chat the
-      // person may be asked before a batch is made.
+      commitChange: operationIds => this.commitChange(operationIds),
+      // An operation of a chat's workflow may read the code of an external resource it does the work of, such as a
+      // repository added in the chat: the resource is looked up in the name of whoever the agent works for then. In
+      // a chat the person may be asked before a batch is made.
       ...(this.conversational && {
         ...(env.AGENT_EXTERNAL_RESOURCES && {
           externalResource: (rid: number) =>
@@ -612,15 +611,16 @@ export class TexeraAgent {
       workflowState: this.workflowState,
       compileWorkflow: async () =>
         await compileWorkflowAsync(
-          this.workflowState.toWorkflow(),
+          this.workflowState.getWorkflowContent(),
           this.delegateConfig?.userToken ?? this.userToken,
           this.abortController?.signal
         ),
-      getResult: operatorId => {
-        const entry = this.workflowResultState.get(operatorId);
+      getResult: operationId => {
+        const entry = this.workflowResultState.get(operationId);
         if (!entry) return undefined;
         const outdated =
-          entry.fingerprint !== undefined && entry.fingerprint !== this.workflowState.executionFingerprint(operatorId);
+          entry.fingerprint !== undefined &&
+          entry.fingerprint !== this.workflowState.executionFingerprint(operationId);
         return { summary: entry.operatorInfo, outdated };
       },
       getResultCharLimit: () => this.settings.maxOperatorResultCharLimit,
@@ -705,8 +705,6 @@ export class TexeraAgent {
         tools,
         createResourceTools({
           token,
-          workflowState: this.workflowState,
-          commitChange: () => this.commitChange(),
           onRead: resourceId => this.noteRead(resourceId),
         }),
         createConversationTools(conversation, this.units),
@@ -801,9 +799,14 @@ export class TexeraAgent {
   }
 
   /** Files an execution's result with what it depended on, so a later change marks it outdated. */
-  private recordResult(operatorId: string, stepId: string, operatorInfo: OperatorExecutionSummary): void {
+  private recordResult(operationId: string, stepId: string, operatorInfo: OperatorExecutionSummary): void {
     if (this.destroyed) return;
-    this.workflowResultState.set(operatorId, stepId, operatorInfo, this.workflowState.executionFingerprint(operatorId));
+    this.workflowResultState.set(
+      operationId,
+      stepId,
+      operatorInfo,
+      this.workflowState.executionFingerprint(operationId)
+    );
   }
 
   /** Whether the model may call a tool: every tool except those in `settings.disabledTools`. */
@@ -1586,16 +1589,15 @@ export class TexeraAgent {
     this.stepsById.set(INITIAL_STEP_ID, initialStep);
   }
 
-  /** The operators a step wrote: those of its batches that changed the workflow. */
+  /** The operations a step wrote: those of its batches that changed the workflow, as each batch's result names them. */
   private operatorsWrittenIn(step: ReActStep): string[] {
     const written: string[] = [];
     for (const call of step.toolCalls ?? []) {
       if (call.toolName !== TOOL_NAME_EDIT_WORKFLOW) continue;
       const result = step.toolResults?.find(each => each.toolCallId === call.toolCallId);
       if (!result || result.isError) continue;
-      for (const operator of (call.input as { operators?: { operatorId?: unknown }[] })?.operators ?? []) {
-        if (typeof operator?.operatorId === "string") written.push(operator.operatorId);
-      }
+      const operations = (result.output as { operations?: unknown } | undefined)?.operations;
+      if (Array.isArray(operations)) written.push(...operations.filter(each => typeof each === "string"));
     }
     return written;
   }

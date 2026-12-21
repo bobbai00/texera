@@ -18,12 +18,12 @@
 -->
 ---
 name: r-udf
-description: Write the code of an R UDF operator - the table API and the tuple API with their templates, how missing values are handled, and how the output's columns are kept in line with the operator's properties.
+description: Write the code of an R UDF operator - the table API and the tuple API with their templates, how missing values are handled, and how the output's columns are kept in line with the operation's settings.
 ---
 
 # R UDF operators
 
-An R UDF operator (`RUDF`) executes R code you write. Prefer an operator that does the task without code when there is one: `list_operator_types` names them. Read the operator's properties with `get_operator_schema` before you add one.
+An R UDF operator (`RUDF`) executes R code you write. Prefer an operator that does the task without code when there is one: `list_operator_types` names them. Read the type's settings with `get_operator_schema` before you add one.
 
 There are two APIs.
 
@@ -79,6 +79,6 @@ coro::generator(function(tuple, port) {
 - Load every library the code uses with `library()`.
 - Test for `NA` with `is.na()` before you compare.
 - In a generator, give each tuple with `yield()`.
-- Keep the output's columns in line with the operator's properties: whether the input's columns are kept, and the columns the code adds.
+- Keep the output's columns in line with the operation's settings: whether the input's columns are kept, and the columns the code adds.
 - One script does one task.
-- Change the code, and leave the operator's other properties as they are unless the task needs them changed.
+- Change the code, and leave the operation's other settings as they are unless the task needs them changed.

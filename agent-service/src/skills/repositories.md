@@ -24,7 +24,7 @@ requires: add_external_resource
 
 # Repositories
 
-A person may give you a repository on GitHub, such as https://github.com/<owner>/<name>, and ask for what its code does as a workflow on their data. Texera keeps such a repository as an external resource, pinned at one commit: every file of it is read at that commit, and every operator derived from its code says which file and function it came from.
+A person may give you a repository on GitHub, such as https://github.com/<owner>/<name>, and ask for what its code does as a workflow on their data. Texera keeps such a repository as an external resource, pinned at one commit: every file of it is read at that commit, and every operation that does the work of its code reads it into its `code` port, with the file and the function it came from.
 
 ## Reading the repository
 
@@ -41,9 +41,9 @@ Before you build, plan the steps and say them in a few lines: for each step, the
 - Use the person's data: the datasets they named or picked, found and loaded as the `exploring-resources` skill says. Do not load the repository's example data unless they ask for it.
 - For each step, use a Texera operator when one does the same thing, such as an `Aggregate` to count by group, a `HashJoin` to join two tables on a key, or a `Sort`: `list_operator_types` names them all. Otherwise use a Python UDF whose code is the repository's, adapted to the table it gets: it reads columns, not files, paths or objects such as an atlas, and gives a table. Copy the code in, and do not import the repository's own package: the computing unit does not have it. Load the `python-udf` skill for the rules of the code.
 - When the person's data already holds what the repository computes from other inputs, such as each cell's brain region where the repository looks regions up in an atlas, use that column, and say so at the end.
-- Keep the repository's names where they still fit: what the function does, in its words, as the operator's summary, and the names of the columns it makes.
-- Give `derivedFrom` on every operator that does a step of the repository's code, a Texera operator as well as a UDF: `[{"resource": <its rid>, "path": "<the file's path>", "symbol": "<the function>"}]`. An operator that does the work of two functions names both. One that only loads the person's data has none.
-- Write the operators in batches, as the `texera-workflows` skill says: a batch up to where you can check what the code gives, then the next. A batch is executed once it is written: read the line of each operator and the records of the last, and check them before you write on, such as that the counts add up to the rows that went in.
+- Keep the repository's names where they still fit: what the function does, in its words, as the operation's name, and the names of the columns it makes.
+- Read the code into the `code` port of every operation that does a step of the repository's code, a Texera operator as well as a UDF: `{"code": [{"rid": <its rid>, "file": "<the file's path>", "symbol": "<the function>"}]}`. An operation that does the work of two functions reads both. One that only loads the person's data reads none.
+- Write the operations in batches, as the `texera-workflows` skill says: a batch up to where you can check what the code gives, then the next. A batch is executed once it is written: read the line of each operation and the records of the last, and check them before you write on, such as that the counts add up to the rows that went in.
 
 ## Answering
 

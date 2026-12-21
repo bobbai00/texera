@@ -74,7 +74,7 @@ export function messageFrom(name: string, content: string, references: Reference
 }
 
 /**
- * What a person picked to go with a message, as the model reads it: the operators of the chat's workflow that the
+ * What a person picked to go with a message, as the model reads it: the operations of the chat's workflow that the
  * message is about, each by its name and id, then the datasets and models. Nothing when they picked nothing.
  */
 export function picked(references: Reference[] = []): string | undefined {
@@ -84,11 +84,11 @@ export function picked(references: Reference[] = []): string | undefined {
     `"${oneLine(name)}" (id ${operatorId}, type ${operatorType})`;
   const parts: string[] = [];
   if (operators.length === 1) {
-    parts.push(`This message is about the operator ${operator(operators[0])} of this chat's workflow.`);
+    parts.push(`This message is about the operation ${operator(operators[0])} of this chat's workflow.`);
   } else if (operators.length > 1) {
     parts.push(
       [
-        "This message is about these operators of this chat's workflow:",
+        "This message is about these operations of this chat's workflow:",
         ...operators.map(each => `- ${operator(each)}`),
       ].join("\n")
     );
@@ -99,8 +99,10 @@ export function picked(references: Reference[] = []): string | undefined {
         "Picked to go with this message:",
         ...resources.map(
           reference =>
-            `- ${reference.kind} ${reference.name} (id ${reference.id}, owner: ${reference.ownerEmail})` +
-            (reference.path ? `, newest version: ${reference.path}` : "")
+            `- ${reference.kind} ${reference.name} (rid ${reference.id}, owner: ${reference.ownerEmail})` +
+            (reference.vno !== undefined
+              ? `, newest version: vno ${reference.vno}${reference.version ? ` "${reference.version}"` : ""}`
+              : "")
         ),
       ].join("\n")
     );

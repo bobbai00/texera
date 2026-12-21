@@ -19,22 +19,22 @@
 
 // The tools with which the agent finds the user's datasets and models and reads what is in them, before it builds a
 // workflow on them: which there are, what versions and files one has, and the start of a file, such as a CSV file's
-// header, a model's README or its contract. Each is asked with the user's own token, so the agent finds what the
-// user may read and nothing else.
+// header, a model's README or its contract. A dataset or a model is named by its id, its rid, and a version by its
+// number, its vno: a workflow reads a version by the two. Each is asked with the user's own token, so the agent finds
+// what the user may read and nothing else.
 
 import { z } from "zod";
 import { tool } from "ai";
 import {
+  getResource,
   keepDataset,
   listFiles,
   listResources,
   listVersions,
   readFileStart,
-  versionPath,
   type ResourceKind,
 } from "../../api/resource-api";
 import { resourceLink, type ResourceReference } from "../../types/chat";
-import type { WorkflowState } from "../workflow-state";
 import { createErrorResult, wordsForModel, type RichToolResult } from "./tools-utility";
 
 export const TOOL_NAME_LIST_RESOURCES = "list_resources";
@@ -45,13 +45,6 @@ export const TOOL_NAME_KEEP_DATASET = "keep_as_dataset";
 export interface ResourceToolContext {
   /** The token of the user the agent works for now. */
   token: () => string | undefined;
-  /** The workflow the agent works on, whose operators go on reading a dataset that is given another name. */
-  workflowState?: WorkflowState;
-  /**
-   * Makes a change to the workflow where it is kept besides the agent's own copy of it, such as its room. It throws
-   * when the change is refused there, having undone it in the copy.
-   */
-  commitChange?: () => Promise<unknown>;
   /**
    * Told when the agent opens a dataset or a model, by its id, for whoever keeps what a chat read. It is to fail
    * nothing: what it cannot record, it leaves unrecorded.
@@ -69,15 +62,15 @@ const describedFiles = 60;
 const kindSchema = z.enum(["dataset", "model"]).describe("Which kind of resource: a dataset or a model");
 
 /**
- * A resource as a tool's words give it to the agent: its name, what it is, the path of its newest version, which a
- * workflow reads it by, and its link, which an answer recommends it by.
+ * A resource as a tool's words give it to the agent: its name, what it is, its rid and its newest version's vno, which
+ * a workflow reads it by, and its link, which an answer recommends it by.
  */
 function line(resource: ResourceReference): string {
   const made = [resource.framework, resource.format].filter(Boolean).join(", ");
   return (
-    `- ${resource.name}${made ? ` [${made}]` : ""} (id ${resource.id}, owner: ${resource.ownerEmail})` +
+    `- ${resource.name}${made ? ` [${made}]` : ""} (rid ${resource.id}, owner: ${resource.ownerEmail})` +
     (resource.description ? `\n  ${resource.description}` : "") +
-    (resource.path ? `\n  newest version: ${resource.path}` : "\n  no version yet") +
+    (resource.vno !== undefined ? `\n  newest version: vno ${resource.vno} "${resource.version}"` : "\n  no version yet") +
     `\n  link: ${resourceLink(resource.kind, resource.id)}`
   );
 }
@@ -89,19 +82,21 @@ function sizeText(bytes: number | undefined): string {
   return ` (${(bytes / 1024 / 1024).toFixed(1)} MB)`;
 }
 
-/** The dataset or the model a name is of: the user's own first, when several owners have one of that name. */
-async function find(
-  token: string,
-  kind: ResourceKind,
-  name: string,
-  ownerEmail?: string
-): Promise<ResourceReference | string> {
+/**
+ * The dataset or the model a name is of: the user's own first, when several owners have one of that name.
+ *
+ * @throws when there is none, saying which there are
+ */
+async function find(token: string, kind: ResourceKind, name: string, ownerEmail?: string): Promise<ResourceReference> {
   const all = await listResources(token, kind);
   const named = all.filter(
     each => each.name.toLowerCase() === name.toLowerCase() && (!ownerEmail || each.ownerEmail === ownerEmail)
   );
   if (named.length === 0) {
-    return `There is no ${kind} named "${name}"${ownerEmail ? ` owned by ${ownerEmail}` : ""}. The ${kind}s are: ${all.map(each => each.name).join(", ") || "none"}.`;
+    throw new Error(
+      `There is no ${kind} named "${name}"${ownerEmail ? ` owned by ${ownerEmail}` : ""}. The ${kind}s are: ` +
+        `${all.map(each => each.name).join(", ") || "none"}.`
+    );
   }
   return named[0];
 }
@@ -117,7 +112,7 @@ export function createResourceTools(context: ResourceToolContext) {
     [TOOL_NAME_LIST_RESOURCES]: tool({
       description:
         "List the datasets or the models the user may read: their own and those shared with them. Each comes with " +
-        "its description and the path of its newest version. Use it to find what there is before building on it, " +
+        "its rid, its description and its newest version's vno. Use it to find what there is before building on it, " +
         "and to answer what data or which models the user has. With `query`, only those whose name or description " +
         "has one of its words are listed.",
       inputSchema: z.object({
@@ -154,9 +149,9 @@ export function createResourceTools(context: ResourceToolContext) {
 
     [TOOL_NAME_DESCRIBE_RESOURCE]: tool({
       description:
-        "Describe one dataset or model: its versions, the files of its newest version with their sizes, and what " +
-        "its README.md and, for a model, its contract.json say. A model's contract names the columns it reads and " +
-        "the columns it adds. Use it before reading a dataset's file or applying a model.",
+        "Describe one dataset or model: its rid, its versions each with its vno, the files of its newest version " +
+        "with their sizes, and what its README.md and, for a model, its contract.json say. A model's contract names " +
+        "the columns it reads and the columns it adds. Use it before reading a dataset's file or applying a model.",
       inputSchema: z.object({
         kind: kindSchema,
         name: z.string().describe(`The name of the dataset or the model, as ${TOOL_NAME_LIST_RESOURCES} gives it`),
@@ -175,21 +170,19 @@ export function createResourceTools(context: ResourceToolContext) {
         try {
           const token = tokenOr();
           const resource = await find(token, kind, name, ownerEmail);
-          if (typeof resource === "string") return createErrorResult(resource);
           await context.onRead?.(resource.id);
           const versions = await listVersions(token, kind, resource.id);
           const newest = versions.at(0);
           const lines = [line(resource)];
           if (!newest) return { text: lines.join("\n"), resources: [resource] };
-          lines.push(`Versions, newest first: ${versions.map(version => `"${version.name}"`).join(", ")}`);
+          lines.push(`Versions, newest first: ${versions.map(version => `vno ${version.vno} "${version.name}"`).join(", ")}`);
           const files = await listFiles(token, kind, resource.id, newest.id);
-          const newestPath = versionPath(kind, resource.ownerEmail, resource.name, newest.name);
-          lines.push(`Files of "${newest.name}" (each at ${newestPath}/<file>):`);
+          lines.push(`Files of vno ${newest.vno} "${newest.name}":`);
           lines.push(...files.slice(0, describedFiles).map(file => `- ${file.path}${sizeText(file.size)}`));
           if (files.length > describedFiles) lines.push(`- … and ${files.length - describedFiles} more`);
           for (const said of ["README.md", "contract.json"]) {
             if (!files.some(file => file.path === said)) continue;
-            const start = await readFileStart(token, kind, `${newestPath}/${said}`, describedBytes);
+            const start = await readFileStart(token, resource, newest.name, said, describedBytes);
             lines.push("", `${said}:`, start.text.trimEnd() + (start.truncated ? "\n…" : ""));
           }
           return { text: lines.join("\n"), resources: [resource] };
@@ -201,12 +194,15 @@ export function createResourceTools(context: ResourceToolContext) {
 
     [TOOL_NAME_READ_FILE]: tool({
       description:
-        "Read the start of a file of a dataset's or a model's version, by its path: " +
-        "/dataset/<owner email>/<dataset name>/<version name>/<file>, or /model/… for a model's file. Use it to see " +
-        "a CSV file's columns and first rows before reading it in a workflow. A file that is not text, such as a " +
-        "saved model, is only said to be so.",
+        "Read the start of a file of a dataset's or a model's version: the resource by its rid, the version by its " +
+        `vno, and the file by its name in the version, as ${TOOL_NAME_DESCRIBE_RESOURCE} lists it. Use it to see a ` +
+        "CSV file's columns and first rows before reading it in a workflow. A file that is not text, such as a saved " +
+        "model, is only said to be so.",
       inputSchema: z.object({
-        path: z.string().describe(`The file's path, as ${TOOL_NAME_DESCRIBE_RESOURCE} lists it`),
+        kind: kindSchema,
+        rid: z.number().int().describe("The dataset's or the model's rid"),
+        vno: z.number().int().describe("The version's vno"),
+        file: z.string().describe(`The file's name in the version, as ${TOOL_NAME_DESCRIBE_RESOURCE} lists it`),
         maxBytes: z
           .number()
           .int()
@@ -214,35 +210,35 @@ export function createResourceTools(context: ResourceToolContext) {
           .optional()
           .describe(`How much to read, ${defaultBytes} bytes unless said otherwise, ${mostBytes} at most`),
       }),
-      execute: async ({ path, maxBytes }: { path: string; maxBytes?: number }): Promise<string> => {
+      execute: async ({
+        kind,
+        rid,
+        vno,
+        file,
+        maxBytes,
+      }: {
+        kind: ResourceKind;
+        rid: number;
+        vno: number;
+        file: string;
+        maxBytes?: number;
+      }): Promise<string> => {
         try {
           const token = tokenOr();
-          const [prefix, ownerEmail, name, version, ...file] = path.split("/").filter(Boolean);
-          if ((prefix !== "dataset" && prefix !== "model") || file.length === 0) {
-            return createErrorResult(
-              `"${path}" is not a file's path: one is /dataset/<owner email>/<name>/<version name>/<file>, or /model/…`
-            );
-          }
-          const resource = await find(token, prefix, name, ownerEmail);
-          if (typeof resource === "string") return createErrorResult(resource);
+          const resource = await getResource(token, kind, rid);
           await context.onRead?.(resource.id);
-          const versions = await listVersions(token, prefix, resource.id);
-          const named = versions.find(each => each.name === version);
-          if (!named) {
+          const versions = await listVersions(token, kind, rid);
+          const version = versions.find(each => each.vno === vno);
+          if (!version) {
             return createErrorResult(
-              `${resource.name} has no version named "${version}". Its versions are: ${versions.map(each => `"${each.name}"`).join(", ") || "none"}.`
+              `${resource.name} has no version ${vno}. Its versions are: ${versions.map(each => `vno ${each.vno} "${each.name}"`).join(", ") || "none"}.`
             );
           }
-          // By the names the resource and its version have, whatever case the path gave them in.
-          const start = await readFileStart(
-            token,
-            prefix,
-            `${versionPath(prefix, resource.ownerEmail, resource.name, named.name)}/${file.join("/")}`,
-            Math.min(maxBytes ?? defaultBytes, mostBytes)
-          );
-          if (start.binary) return `${file.join("/")}${sizeText(start.size)} is not text.`;
+          const named = file.replace(/^\/+/, "");
+          const start = await readFileStart(token, resource, version.name, named, Math.min(maxBytes ?? defaultBytes, mostBytes));
+          if (start.binary) return `${named}${sizeText(start.size)} is not text.`;
           return (
-            `${file.join("/")}${sizeText(start.size)}${start.truncated ? ", its start" : ""}:\n` +
+            `${named}${sizeText(start.size)}${start.truncated ? ", its start" : ""}:\n` +
             start.text +
             (start.truncated ? "\n…" : "")
           );
@@ -257,7 +253,7 @@ export function createResourceTools(context: ResourceToolContext) {
         "Keep a file the person attached to the chat as a dataset with a name of its own: gives the dataset the " +
         "name they said, and a description of what it holds and where it comes from. Use it when they ask to keep " +
         "or save the file as a dataset. A name has only letters, digits, - and _: write - where they said a space. " +
-        "The operators of the workflow that read the dataset go on reading it, by its new name.",
+        "The dataset keeps its rid, so what a workflow reads of it stays as it is.",
       inputSchema: z.object({
         name: z
           .string()
@@ -283,38 +279,12 @@ export function createResourceTools(context: ResourceToolContext) {
             );
           }
           const dataset = await find(token, "dataset", name);
-          if (typeof dataset === "string") return createErrorResult(dataset);
           await keepDataset(token, dataset.id, newName, description);
-          // Every path into the dataset changed with its name: what the workflow reads of it is read by the new one.
-          const was = `/dataset/${dataset.ownerEmail}/${dataset.name}/`;
-          const now = `/dataset/${dataset.ownerEmail}/${newName}/`;
-          const reading = context.workflowState ? repath(context.workflowState, was, now) : 0;
-          // The dataset has its new name whatever becomes of the workflow: a change to the workflow that is refused
-          // leaves its operators reading the old paths, and the result says so.
-          let unchanged: string | undefined;
-          if (reading > 0 && context.commitChange) {
-            try {
-              await context.commitChange();
-            } catch (error) {
-              unchanged = error instanceof Error ? error.message : String(error);
-            }
-          }
-          const kept: ResourceReference = {
-            ...dataset,
-            name: newName,
-            description,
-            ...(dataset.path && { path: dataset.path.replace(was, now) }),
-          };
-          const operators = `${reading} operator${reading === 1 ? "" : "s"}`;
+          const kept: ResourceReference = { ...dataset, name: newName, description };
           return {
             text:
-              `Kept as the dataset ${newName}` +
-              (kept.path ? `, newest version: ${kept.path}` : "") +
-              (reading === 0
-                ? "."
-                : unchanged === undefined
-                  ? `. ${operators} read${reading === 1 ? "s" : ""} it by its new name.`
-                  : `. The workflow was not changed: ${unchanged} ${operators} of it still read${reading === 1 ? "s" : ""} the dataset by its old name.`),
+              `Kept as the dataset ${newName} (rid ${kept.id})` +
+              (kept.vno !== undefined ? `, newest version: vno ${kept.vno} "${kept.version}".` : "."),
             resources: [kept],
           };
         } catch (error) {
@@ -323,29 +293,4 @@ export function createResourceTools(context: ResourceToolContext) {
       },
     }),
   };
-}
-
-/**
- * Makes every operator that reads something under one path read it under another, wherever in its properties the
- * path is: as a file to scan, or as the value of a parameter.
- *
- * @returns how many operators were changed
- */
-function repath(workflowState: WorkflowState, was: string, now: string): number {
-  const moved = (value: unknown): unknown => {
-    if (typeof value === "string") return value.startsWith(was) ? now + value.slice(was.length) : value;
-    if (Array.isArray(value)) return value.map(moved);
-    if (value && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, moved(each)]));
-    }
-    return value;
-  };
-  let changed = 0;
-  for (const operator of workflowState.getAllOperators()) {
-    const properties = moved(operator.operatorProperties) as Record<string, any>;
-    if (JSON.stringify(properties) === JSON.stringify(operator.operatorProperties)) continue;
-    workflowState.updateOperatorProperties(operator.operatorID, properties);
-    changed++;
-  }
-  return changed;
 }
