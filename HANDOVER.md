@@ -1487,8 +1487,8 @@ day.
    Limit. Also from part B: the chats "TEST chat on session 57" (60) and "TEST: add one Limit operator…" (62), made in
    the session, and the external resource "TEST brainglobe-space" (61), made through chat 60. Workflow 59, "Undiagnosed
    diabetes risk in NHANES", in project 6, is the user's own workflow put back after the database was made new. The
-   end-to-end tests registered their people there (`e2e-reader`, `e2e-project-owner`, `e2e-project-member`). Before,
-   it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
+   end-to-end tests registered their people there (`e2e-reader`, `e2e-project-owner`, `e2e-project-member`) and keep
+   two computing units named "End-to-end tests" (63 and 89). Before, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
    the app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
 
    ```bash
