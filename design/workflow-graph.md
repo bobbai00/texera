@@ -33,7 +33,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 | Step | What it ends in | Status |
 |---|---|---|
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
-| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) built, December 20, 2026; part (b) being built, its corrections first |
+| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) built, December 20, 2026; part (b): piece 1 built, piece 2 stopped part-way on December 21, 2026, its tests and the agent's specs not yet passing (`HANDOVER.md`, "Where Step 2 Stopped") |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | not started |
 | 4 | An operation is a record: what each run read and made, how, and who asked | not started |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
@@ -91,8 +91,10 @@ it. Each id is unique in the content.
 | `settings` | `dataTransferBatchSize`, `executionMode` |
 
 A read names its port as the operation has it: a data port by its id (`input-0`), a setting by `setting:<key>`
-(`setting:fileName`), a UDF parameter by `parameter:<name>`, and the code by `code`. A setting that is read needs no
-value in the operation's settings: the compiler fills it in from the read.
+(`setting:fileName`), a UDF parameter by `parameter:<name>`, and the code by `code`. Every file an operation reads
+comes through a read of a version: a setting that names a file or a version (`fileName`, `datasetVersionPath`), and a
+UDF parameter that takes a version, hold no value of their own. The compiler fills each in from the read into it, and
+refuses an operation where one holds a value.
 
 ### An Example
 
@@ -233,6 +235,8 @@ holds no resource nodes and goes with the old document.
 | An execution asked for with the workflow itself, which the compiling service compiles | the Dashboard's `POST /api/executions`, the compiling service's `/compile/run` |
 | The side panels run from the area's top to its bottom, and an open card stays behind them, clear of the chat; the graph first shows between them, whole where it can be read so and otherwise from its left end at the size it is read at | `frontend-react/src/components/floating/`, `src/lib/resource-graph/view.ts` |
 | `bin/single-node` serves the React app at `/alpha/`, as the chart does, and runs the shared editing service | `bin/single-node/docker-compose.yml`, `envoy.yaml` and `.env` |
+| Saved workflows on the new shape: a version is the whole workflow, a copy has new ids, lineage comes from the reads; the compiler refuses a path held in a setting | `WorkflowContents` and `WorkflowLineage` in `common/resource/`, `WorkflowVersionResource`, `WorkflowToPlan.heldValueProblem` |
+| Piece 2, its tests not yet passing: the new canvas as the only editor; a change that breaks a rule refused in the room, and shown; the agent's tools on the new shape; the examples and their loaders | `frontend-react/src/features/workflow/`, `src/lib/workflow/rules.ts`, `frontend-react/shared-editing-service/`, `agent-service/src/agent/tools/`, `bin/texera-2-0/examples/` |
 
 ## What Is Removed
 

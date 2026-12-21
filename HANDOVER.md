@@ -90,49 +90,51 @@ main at `93d2f1e27` was merged on December 3, 2026 (`9de171877`), and main at `7
 
 ## The Canvas
 
-What Part 4 of the design asks of the canvas, built in `frontend-react/`:
+Since step 2 of [`design/workflow-graph.md`](design/workflow-graph.md) (December 21, 2026), a workflow's canvas is
+its graph of resources and operations, and the only editor; the operator canvas, its cards and chips, and the
+"Operators | Resources" switch are gone. Built in `frontend-react/`:
 
-1. Card: An operator is a card in the prototype's look: its picture, its name, its settings side by side under them
-   (or every setting on a line of its own, as the viewer chooses), a status row such as "Completed 5,265 → 3 rows",
-   and three buttons on its top edge: the eye keeps its result, play executes the workflow up to it, the pencil opens
-   it. The name and the settings take two lines each
-   ([Results At Their Chips And Two-Line Cards](#results-at-their-chips-and-two-line-cards)).
-2. Editing in the card: The settings are edited inside the card, which grows wider and makes room below it while it
-   is open. The floating Properties panel is gone, on a public workflow's page too.
-3. Holds: A card someone else has open says "Grace is editing". Until she is done, it opens here only to read, and the
-   menu and the keys leave it as it is. Its code stays shared text that everyone can type in.
-4. Lineage chips: Above an operator are chips of the dataset and model versions it reads, each with a popover of what
-   the backend says of it and a link to its page. Below it are chips of the results the execution on screen kept,
-   each of which opens in a card under its chip.
+1. Nodes: each version of a dataset or a model the workflow reads, named from the catalog by its ids (a dashed
+   capsule, "A version you may not read", for whoever may not), each external resource at its commit, each operation
+   as a mark with its name, the result each of its output ports makes as a tile after it, and the notes. Each node
+   stands where the workflow keeps it, which is where everyone sees it; a node that is added is placed beside what it
+   reads, and nothing else moves. "Arrange the workflow", in the workflow's menu and the canvas's, places everything
+   anew.
+2. Lines: "reads" from a resource into an operation, "makes" from an operation to its result. A line drawn from a
+   resource to an operation asks into which input or setting it goes, where several can take it, and which file of a
+   version; a setting that names a file or a version is filled only so, never typed in its card. The "+" on a version
+   or a result adds an operation that reads it.
+3. Refusals: a change that would break a rule of the shape, as a read that closes a cycle or goes into a port that
+   cannot take it, is refused, from this canvas or from anyone in the room, the agent too (the shared editing service
+   takes it back), and the canvas says why over it until it is closed.
+4. Cards: an operation's mark opens its card: what it reads, its settings and its code. Holds are as before: whoever
+   opened a card first holds it, the others open it only to read and see who is editing, and code stays anyone's to
+   type in.
+5. Results: a result's outline says where it stands in the execution shown, and its tile opens its rows. The canvas's
+   menu keeps results, leaves operations out of executions, copies, cuts, pastes, duplicates and deletes.
 
 Where the code is:
 
 | Concern | Files |
 | --- | --- |
-| The card and its buttons | `src/features/workflow/components/operator-node.tsx`, `card-canvas.ts`, `operator-name.ts`, `use-card-density.ts` |
-| Editing in the card | `operator-node.tsx` (`OpenCard`), `operator-properties.tsx`, `workflow-editor.tsx` (`openCard`, `edit()`), `src/features/workflow/keys.ts` |
-| Executing up to an operator | `src/features/execution/use-execution-up-to.ts` |
-| Holds | `src/lib/workflow/holds.ts`, `src/lib/workflow/room.ts` (`Collaborator.editing`, `WorkflowRoom.edit`, `RoomState.me`) |
-| Paths and what an operator reads | `src/lib/resource-path.ts` (mirrors `FileResolver.scala`), `src/lib/workflow/resources.ts` |
-| Places of cards and chips | `src/lib/workflow/layout.ts`, `src/lib/workflow/canvas-geometry.ts` |
-| Chips | `src/components/resource/resource-chip.tsx`, its lookup in `src/components/resource/api.ts`, `resource-chip-node.tsx`, `result-chip-node.tsx`, `use-chips-shown.ts` |
-| Words | `src/lib/workflow/summary.ts` (settings in a line, `valueText`), `src/lib/format.ts` (`formatRows`) |
-| Tests and stories | `workflow-canvas.test.tsx`, `src/routes/_signed-in/workflows/$workflowId.test.tsx`, `workflow-canvas.stories.tsx`, `workflow-editor.stories.tsx`, `src/testing/canvas.ts`, `editing.ts`, `stories.ts` |
+| The canvas, its nodes and lines | `src/features/resource-graph/components/resource-graph-canvas.tsx`, `graph-nodes.tsx`, `resource-capsule.tsx`, `result-tile.tsx`, `operation-mark.tsx`, `src/features/resource-graph/graph-elements.ts` |
+| What changes the workflow from it | `src/features/workflow/use-graph-changes.ts`, `use-canvas-commands.ts`, `components/read-into.tsx`, `add-operation.tsx`, `version-files.tsx`, `canvas-menu.tsx`, `put-resource.tsx` |
+| The editor around it | `src/features/workflow/components/workflow-editor.tsx`, `editor-toolbar.tsx`, `editor-notice.tsx`, `resources-shown.ts` (what the editor gives the canvas) |
+| A card's reads and settings | `src/features/workflow/components/operation-reads.tsx`, `operator-properties.tsx`, `property-form.tsx`, `udf-parameters.tsx` |
+| The shape, its rules and the room | `src/lib/workflow/model.ts`, `rules.ts`, `graph.ts`, `document.ts`; `src/lib/resource-graph/edit.ts` (where a node goes, which ports can read what), `layout.ts` (Arrange) |
+| A version named by its ids | `src/components/resource/version-node.ts` |
+| Holds | `src/lib/workflow/holds.ts`, `src/lib/workflow/room.ts` |
+| The public copy | `src/features/workflow/components/workflow-view.tsx`, `public-workflow-page.tsx` |
 
 Choices made while building, which the design leaves open and nobody has confirmed yet:
 
-1. Size: A card is 248 pixels wide (296 open), and arranging puts columns 320 apart and rows 128 apart. A workflow laid
-   out for the Angular app's 60-pixel tiles may need "Arrange the operators".
-2. Opening: Enter on an operator selects it and opens its card; a double click and the pencil open it; Done, Escape
-   and a click on the empty canvas close it. Opening a card, or adding an operator, stops following someone.
-3. Panels: The floating details panel keeps "What changed", Comments and Code.
-4. Holds: A hold stops changing, never reading. Holds coordinate people in the app only: undo, redo, restoring a
-   version, arranging and pasting are not guarded, and the shared editing service does not check them.
-5. Viewer choices: "Show every setting on its card" and "Show datasets, models and results" are kept in the browser.
-6. Lookup: A chip's popover finds its dataset or model through the dashboard search, by owner and exact name, or the
-   public search when signed out.
-7. Two existing bugs were fixed on the way: the dataset picker dropped every path segment named "dataset", and a
-   second execution could show the first one's result rows.
+1. First view: the graph first shows between the side panels, whole where its names can still be read (at 12/14 of
+   their size), and otherwise at that size from its left end; the fit button shows it whole down to a fifth.
+2. An operation and the one result it makes move together.
+3. Delete and Backspace remove what is selected, but for operations someone else holds; a result goes only with its
+   operation.
+4. A version put on a workflow that has it already is shown, not put on twice.
+5. A refusal the room recorded before the page opened is not shown.
 
 ## The Agent In The Workflow Editor
 
@@ -443,7 +445,9 @@ Changes".
    `WorkflowLineage` in `common/resource` writes them in `WorkflowVersionResource.insertVersion`, in the version's
    transaction. When the Dashboard Service starts, `WorkflowLineage.backfill` records the newest version of each
    workflow saved before the table, from `workflow.content`. `sql/updates/57.sql` brings an existing database there;
-   on the local cluster it was applied by hand with `psql` in `texera-postgresql-0`.
+   on the local cluster it was applied by hand with `psql` in `texera-postgresql-0`. Since step 2 of
+   [`design/workflow-graph.md`](design/workflow-graph.md) (December 21, 2026), the rows come from a version's
+   "reads" edges, with no property names, and there is no backfill.
 2. The catalog builds a resource's lineage, `GET /api/v1/resources/{rid}/lineage` (`Lineages.scala`): versions,
    executions (the newest three of each version) with their unit, kept results, and arrows from each source into the
    version that names it. An arrow is executed when a shown execution of that version kept a result, computed or
@@ -1528,6 +1532,102 @@ of nodes, resources and operations, and no backward compatibility.
    ```bash
    python3 bin/texera-2-0/examples/diabetes/load.py --gw http://127.0.0.1:18080 && python3 bin/texera-2-0/examples/brain-imaging/load.py --gw http://127.0.0.1:18080
    ```
+
+### Where Step 2 Stopped
+
+On December 21, 2026, piece 2 of part (b) of step 2 stopped part-way, when the session building it ran out of usage.
+Its work was committed as it stood and pushed to the fork (`origin`, branch `claude/session-prototype-87ef29`) at the
+user's word. The commits after `88a3fc8e1`, oldest first:
+
+| Commit | What | State |
+|---|---|---|
+| `b8d40ade8` | The server: saved workflows, versions, copies and lineage on the new shape; the compiler refuses a path held in a setting | Its specs pass (see below). By a staging slip it also deletes the app's operator canvas and what served it |
+| `a05fb57e4` | The app: the new canvas is the only editor, on the room's new shape | Type-checks, lint and prettier clean; its tests are not all rewritten |
+| `31f59f287` | The app's tests, partly rewritten | Unit project: 1,342 of 1,431 pass, 89 fail in 14 files; 306 type errors in 15 test and story files |
+| `81c73df34` | The agent service's tools and prompts on the new shape, partly done | Its code type-checks; 20 type errors in 4 specs; `bun test`: 798 of 826 pass |
+| `809d58017` | The 18 example workflows, single-node's Iris example and their loaders on the new shape | Not yet loaded on a stack |
+| this one | This section, and the design note's Status | |
+
+What piece 2 asks, from the moderator's brief:
+
+1. Every file an operation reads comes through a read of a version node. No setting or UDF parameter that names a file
+   or a version holds a path. The compiler refuses one that does, with a test; the examples and the agent never write
+   one.
+2. The agent names a version by `rid` and `vno`, found with its tools (the version list), never from a path; its
+   prompt and its tools' descriptions say so.
+3. Rule 5 (no cycle) and rule 4 (a port takes what is read into it) hold in the room: an edit from the agent or another
+   person that would break one is refused in the room with a message, and the canvas shows that message.
+4. Delete as it goes: the operator canvas, the Operators/Resources switch, `plan.ts`, the agent's `toWorkflow`, the old
+   model. Nothing converts the old shape: the database is new.
+5. At the end, rebuild the stack with a new database, reload the demos, and take pictures at 1600 and 1920 wide of
+   alice's diabetes workflow as it first opens, a join (one operation, two reads in, one result out), an edit refused
+   because it would close a cycle, and the public copy of a workflow on the new canvas. Then report: commits, what ran,
+   pictures, choices (with each new name and the codebase word it follows), what is not done, questions.
+
+Built:
+
+1. Points 1 and 4 in the server and the app: `WorkflowToPlan` refuses a held path (`heldValueProblem`, with cases in
+   `WorkflowToPlanSpec`); versions hold whole documents (`WorkflowVersionResource`), copies get new ids
+   (`WorkflowContents.withNewIds`), lineage comes from reads (`WorkflowLineage`, the catalog's `Lineages.scala`). The
+   operator canvas, the switch, `plan.ts` and the old model are gone from the app. Server specs on `b8d40ade8`:
+   `WorkflowCompiler` 295, `Resource` 79, `ResourceCatalogService` 80 and `FileResolverSpec` 62 pass; in
+   `WorkflowCompilingService` the three resource specs (26, 18, 11) pass, and so does `WorkflowCompilingServiceRunSpec`
+   (12), which needs a Postgres on localhost:5432; the six translator verify specs need `python3.12`, which this host
+   lacks; amber's `org.apache.texera.web.*` ran 2,044 tests with one failure for want of Python. The full amber suite
+   was not run to the end: it hung in `PlanTextIntegrationSpec`, on a Python UDF.
+2. Point 3: `WorkflowDocument.add` and `read` return the problem and change nothing; the room API answers 409; the shared
+   editing service takes back a rule-breaking change from any other origin (`keepRules`) and records the refusal; the
+   editor shows it over the canvas (`use-workflow-editing.ts`, `resource-graph-canvas.tsx`).
+3. Point 2 in the agent's prompt (`prompts.ts`) and its `edit_workflow` reads (`workflow-edit-reads.ts`).
+4. The examples: no setting holds a path, and the loaders fill each version node's `rid` and `vno` from the version list.
+
+Left, in this order:
+
+1. Finish the tests. App: `document.test.ts`, `diff.test.ts`, `clipboard.test.ts`, the workflow route's
+   `$workflowId.test.tsx` (with the room-refusal cases), the validation, compilation, resources, operator-schema and
+   summary tests, the failing `read-into.test.tsx`, `chat-list.test.tsx`, `api.test.ts` and `server.test.ts`, and the
+   editor, canvas, cards, put-resource, add-operation and versioned-resource-page stories. Agent: the specs that fail
+   (`read_file`, `readFileStart`, the shipped skills, `persistWorkflow`, `keep_as_dataset`, `compileWorkflowAsync` and
+   others). A test that shows a product bug is fixed in the product, not bent to it.
+2. Small product fixes: a refusal the room recorded before a page opened shows when it opens (`use-workflow-editing.ts`
+   should count only refusals after entry); the agent panel's `src/features/agent/turns.ts` still reads `edit_workflow`'s
+   old `input.operators`; a comment in `src/lib/workflow/operator-schema.ts` names `resultsMadeBy`; `formBinding` may
+   hold operation ids that `WorkflowContents.withNewIds` does not move.
+3. Two libraries nothing uses now: `fast-json-patch` 3.1.1 (`frontend-react/package.json`, with `yarn.lock`) and
+   `zjsonpatch` 0.4.16 (`amber/build.sbt`, `amber/LICENSE-binary-java`, after a dist build and the license check).
+4. Every check: from `frontend-react/`, `npx tsc --noEmit -p tsconfig.app.json`, `npx tsc --noEmit -p
+   tsconfig.service.json`, eslint and prettier on the changed files, `npx vitest run --project unit` and `--project
+   storybook`; from `agent-service/`, `bun run typecheck` and `bun test`; from `api/`, `bun run check-drift` and
+   `bun test`; the sbt specs above, with the build database's settings (on this host,
+   `.claude/drafts/workflow-graph/step-2/sbt-env.sh` in this worktree, not in git, which points sbt at the container
+   `session-prototype-build-pg` on 127.0.0.1:15441).
+5. The stack: build the images (`bin/texera-2-0/build-images.sh --only <list> t20/session2`: the Dashboard, the
+   compiling service, the unit, the catalog, the shared editing service, the agent and the front) and `corepack yarn
+   build` the app; then, from `frontend-react/` with `ANTHROPIC_API_KEY` set, `corepack yarn stack:down && IMAGE_REGISTRY=t20
+   IMAGE_TAG=session2 corepack yarn stack:up` makes its database new (`stack:down` removes the volumes). Reload both
+   demos with the two `load.py` commands of item 6 above, and list what the checks name TEST there. The new database
+   drops the user's own workflow 57, "Undiagnosed diabetes risk in NHANES", which step 1 put back with
+   `.claude/drafts/workflow-graph/step-1/before-reset/restore.py`: its saved content is in the old shape, which nothing
+   reads now, so it comes back only if someone redraws it in the new shape. Ask the user before making the database
+   new.
+6. The four pictures, into `.claude/drafts/workflow-graph/step-2/`: `piece2-shots.cjs` there (not in git) takes the out
+   folder, alice's diabetes workflow id, the join's name, the name of an operation after the join, and a public
+   workflow's id that bob may not edit.
+7. The design note's "What Step 2 Has Built" and Status, this section, and the report. Then part (c): the end-to-end
+   specs (with `frontend-react/e2e/support/backend.ts`) and the two-person diabetes script on the new canvas.
+
+Choices made in piece 2 that nobody has confirmed yet:
+
+1. A read's port and file are asked for in a dialog; where one port can take it and no file is needed, it is drawn at
+   once. A read that would close a cycle is refused before anything is asked.
+2. Delete skips operations someone else holds; reads stay anyone's to change.
+3. A version put on a workflow that has it already is shown, not put on twice.
+4. A save that only moves nodes is written into the newest version (the server and the mock API alike), so the newest
+   version is always the workflow as saved.
+5. A setting read from the canvas is hidden in the card and listed under "Reads"; a UDF parameter that takes a version
+   says to read one from the canvas.
+6. The two look questions stay with the user: whether a plain load is drawn folded into its resource, and whether an
+   operation is a round mark or a labelled pill.
 
 ## How To Run And Check
 
