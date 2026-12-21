@@ -24,6 +24,7 @@ import {
   MarkerType,
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useNodesState,
   useReactFlow,
   useStoreApi,
@@ -33,7 +34,9 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -45,6 +48,7 @@ import { earlierWords, type OperatorProgress, type OperatorResult } from "@/lib/
 import { type Operation, type ResourceGraph, type ResultNode, resourceGraphOf } from "@/lib/resource-graph/graph";
 import { joinedResult, resourceGraphLayout } from "@/lib/resource-graph/layout";
 import { type ResultStatus, resultStatusesOf } from "@/lib/resource-graph/states";
+import { firstViewport } from "@/lib/resource-graph/view";
 import type { Reader } from "@/lib/sign-in";
 import { currentTheme, subscribeToTheme } from "@/lib/theme";
 import type { PortSchemas } from "@/lib/workflow/compilation";
@@ -90,6 +94,11 @@ const noOperators = "The workflow has no operators yet: what they read and make 
 
 /** The room around the graph when it is fitted into view, past any panel docked over the canvas. In pixels. */
 const fitGap = 64;
+/**
+ * The smallest the graph is drawn when the canvas first shows it: a card's name, set at 14 pixels (`text-sm`), is then
+ * drawn at about 12, which can still be read. A graph that does not fit at this size opens at its left end.
+ */
+const readableZoom = 12 / 14;
 /** The room between the canvas's own controls and its edge, or a panel docked there. */
 const controlGap = 12;
 /** The room kept between an open card and a panel, when the canvas slides it out from under one. */
@@ -217,12 +226,26 @@ function Canvas({
     const px = (inset: number): `${number}px` => `${inset + fitGap}px`;
     return { top: px(insets.top), right: px(insets.right), bottom: px(insets.bottom), left: px(insets.left) };
   }, [insets]);
-  // The graph is fitted in once, when the canvas is first drawn: the options stay one object, as React Flow fits the
-  // whole graph again whenever it is given new ones.
-  const [firstFit] = useState(() => ({ maxZoom: 1, padding }));
-
   const store = useStoreApi<GraphNode>();
-  const { getViewport, setViewport } = useReactFlow<GraphNode>();
+  const { getViewport, setViewport, getNodes, getNodesBounds } = useReactFlow<GraphNode>();
+  // The graph is shown once, as soon as its nodes are measured, before it is painted: whole where its cards can still
+  // be read so, and otherwise from its left end, where it is read from, at the size they can. The fit button shows it
+  // whole at any size.
+  const measured = useNodesInitialized();
+  const shown = useRef(false);
+  useLayoutEffect(() => {
+    const placed = getNodes();
+    if (shown.current || !measured || placed.length === 0) return;
+    shown.current = true;
+    const { width, height } = store.getState();
+    const room = {
+      x: insets.left + fitGap,
+      y: insets.top + fitGap,
+      width: width - insets.left - insets.right - 2 * fitGap,
+      height: height - insets.top - insets.bottom - 2 * fitGap,
+    };
+    void setViewport(firstViewport(getNodesBounds(placed), room, readableZoom));
+  }, [measured, getNodes, getNodesBounds, store, insets, setViewport]);
   /**
    * Slides the canvas just as far as it must, at the same zoom, for what it draws in a part of the screen, told from
    * the canvas's top left corner, to be where no docked panel covers it, the slide's gap clear of its edges, or, where
@@ -286,9 +309,7 @@ function Canvas({
           // A double click opens nothing more, and zooms nothing.
           zoomOnDoubleClick={false}
           onPaneClick={() => setOpened(undefined)}
-          fitView
-          fitViewOptions={firstFit}
-          // A large graph fits a phone's screen too.
+          // The fit button shows a large graph whole, on a phone's screen too.
           minZoom={0.2}
           // React Flow's own note in the corner would lie over the canvas.
           proOptions={{ hideAttribution: true }}>
