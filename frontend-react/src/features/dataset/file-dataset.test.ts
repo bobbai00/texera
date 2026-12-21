@@ -23,7 +23,7 @@ import { admin } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { errorResponse } from "@/testing/mock-api/access";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { createDatasetOfFile, datasetNameOf } from "./file-dataset";
 
 describe("datasetNameOf", () => {

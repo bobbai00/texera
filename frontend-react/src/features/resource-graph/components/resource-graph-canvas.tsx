@@ -45,7 +45,7 @@ import { earlierWords, type OperatorProgress, type OperatorResult } from "@/lib/
 import { type Operation, type ResourceGraph, type ResultNode, resourceGraphOf } from "@/lib/resource-graph/graph";
 import { joinedResult, resourceGraphLayout } from "@/lib/resource-graph/layout";
 import { type ResultStatus, resultStatusesOf } from "@/lib/resource-graph/states";
-import type { Reader } from "@/lib/session";
+import type { Reader } from "@/lib/sign-in";
 import { currentTheme, subscribeToTheme } from "@/lib/theme";
 import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { Operator, Point, WorkflowContent } from "@/lib/workflow/model";

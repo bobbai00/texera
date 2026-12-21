@@ -23,23 +23,23 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { createQueryClient } from "@/app/query-client";
 import { createAppRouter } from "@/app/router";
-import type { Session } from "@/lib/session";
+import type { SignedInUser } from "@/lib/sign-in";
 
 /**
  * Opens the whole app at a URL, such as "/datasets", as a user would: the real routes, guards and
- * pages, with the fake backend behind them. Given a session, the user is signed in.
+ * pages, with the fake backend behind them. Given a sign-in, the user is signed in.
  */
-export function renderApp(url: string, { session }: { session?: Session } = {}) {
-  const { queryClient, router } = createTestApp(url, session);
+export function renderApp(url: string, { signedIn }: { signedIn?: SignedInUser } = {}) {
+  const { queryClient, router } = createTestApp(url, signedIn);
   return { user: userEvent.setup(), queryClient, router, ...render(<RouterProvider router={router} />) };
 }
 
 /**
  * Renders one component with what every page has around it: the query cache, and the router for links.
- * Given a session, the user is signed in.
+ * Given a sign-in, the user is signed in.
  */
-export function renderWithProviders(ui: ReactElement, { session }: { session?: Session } = {}) {
-  const { queryClient, router } = createTestApp("/", session);
+export function renderWithProviders(ui: ReactElement, { signedIn }: { signedIn?: SignedInUser } = {}) {
+  const { queryClient, router } = createTestApp("/", signedIn);
   return {
     user: userEvent.setup(),
     queryClient,
@@ -48,8 +48,8 @@ export function renderWithProviders(ui: ReactElement, { session }: { session?: S
   };
 }
 
-function createTestApp(url: string, session?: Session) {
-  if (session) localStorage.setItem("access_token", session.token);
+function createTestApp(url: string, signedIn?: SignedInUser) {
+  if (signedIn) localStorage.setItem("access_token", signedIn.token);
   const queryClient = createQueryClient();
   // The app's retry rule, with no wait between tries, so a test of a failing call stays fast.
   queryClient.setDefaultOptions({ queries: { ...queryClient.getDefaultOptions().queries, retryDelay: 0 } });

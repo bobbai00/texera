@@ -26,11 +26,11 @@ import { errorResponse } from "@/testing/mock-api/access";
 import { addComputingUnit } from "@/testing/mock-api/execution";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { spokenText } from "@/testing/text";
 
-const openPage = async (session = sessionFor(admin)) => {
-  const rendered = renderApp("/computing-units", { session });
+const openPage = async (signedIn = signedInUserFor(admin)) => {
+  const rendered = renderApp("/computing-units", { signedIn });
   await screen.findByRole("heading", { level: 1, name: "Computing units" });
   return rendered;
 };
@@ -160,7 +160,7 @@ describe("the computing units page", () => {
     db.resources.find(each => each.type === "computing-unit" && each.id === shared.cuid)!.grants = [
       { uid: reader.uid, privilege: "WRITE" },
     ];
-    const { user } = await openPage(sessionFor(reader));
+    const { user } = await openPage(signedInUserFor(reader));
 
     // Someone a unit is shared with may share it on, but only its owner may end it.
     await user.click(screen.getByRole("button", { name: "More actions for Theirs" }));

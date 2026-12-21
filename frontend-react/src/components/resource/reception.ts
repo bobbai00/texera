@@ -23,7 +23,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import type { ResourceKind, ResourceRef } from "@/lib/resource";
-import { publicKey } from "@/lib/session";
+import { publicKey } from "@/lib/sign-in";
 import { resourceKey } from "./api";
 
 /** How many people like a resource, and how many copied it. */

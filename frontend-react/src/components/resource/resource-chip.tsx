@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/popover";
 import { UserAvatar } from "@/components/user-avatar";
 import { type ResourcePath, resourcePath } from "@/lib/resource-path";
-import type { Reader } from "@/lib/session";
+import type { Reader } from "@/lib/sign-in";
 import type { Derivation } from "@/lib/workflow/model";
 import { resourceLookupQuery, type VersionedResource, versionListQuery } from "./api";
 import { type ResourceKindInfo, resourceKinds, resourcePage } from "./kinds";

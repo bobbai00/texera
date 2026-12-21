@@ -21,7 +21,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { resourceListQuery, type SearchableKind } from "@/components/resource/api";
 import { workingProjectQuery } from "@/components/resource/working-project";
 import { publicSettingsQuery } from "@/components/settings/api";
-import { getSession, readerOf } from "@/lib/session";
+import { getSignedInUser, readerOf } from "@/lib/sign-in";
 import { listsPublic } from "./navigation";
 import { requireUser } from "./require-user";
 
@@ -31,7 +31,7 @@ import { requireUser } from "./require-user";
  * its users' alone, and a guest is sent to sign in.
  */
 export async function loadResourceList(queryClient: QueryClient, location: { href: string }, kind: SearchableKind) {
-  if (readerOf(getSession()) === "user") {
+  if (readerOf(getSignedInUser()) === "user") {
     const project = await queryClient.ensureQueryData(workingProjectQuery());
     return queryClient.fetchInfiniteQuery(resourceListQuery({ kind, project: project?.id }));
   }

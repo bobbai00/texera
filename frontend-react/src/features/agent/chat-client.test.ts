@@ -19,11 +19,11 @@
 
 import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startSession } from "@/lib/session";
+import { signInWith } from "@/lib/sign-in";
 import { admin, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addChat, cutOff, readOnly } from "@/testing/mock-api/agent";
-import { sessionFor, signInAs } from "@/testing/session";
+import { signedInUserFor, signInAs } from "@/testing/sign-in";
 import { ChatClient } from "./chat-client";
 
 // A chat's socket against the fake Agent Service, which asks the catalog who may read the chat and who may write in
@@ -164,19 +164,19 @@ describe("ChatClient", () => {
     sockets.mockRestore();
   });
 
-  it("opens a refused chat again once the session has another token, and not for the same one", async () => {
+  it("opens a refused chat again once the sign-in has another token, and not for the same one", async () => {
     const chat = addChat(db, { by: admin, title: "Private" });
     const stranger = await openAs(reader, chat.id);
     await waitFor(() => expect(stranger.snapshot().refused).toBe(true));
 
-    // The owner shares the chat, and the session is told its own token again: nothing is asked for that.
+    // The owner shares the chat, and the sign-in is told its own token again: nothing is asked for that.
     grantsOf(chat.id).grants = [{ uid: reader.uid, privilege: "READ" }];
-    startSession(localStorage.getItem("access_token")!);
+    signInWith(localStorage.getItem("access_token")!);
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(stranger.snapshot().refused).toBe(true);
 
-    // They sign in anew, which gives the session another token.
-    startSession(sessionFor(reader, { expiresAt: Date.now() + 3_600_000 }).token);
+    // They sign in anew, which gives the sign-in another token.
+    signInWith(signedInUserFor(reader, { expiresAt: Date.now() + 3_600_000 }).token);
 
     await waitFor(() => expect(stranger.snapshot().chat).toMatchObject({ title: "Private", accessLevel: "READ" }));
     expect(stranger.snapshot()).toMatchObject({ connected: true, refused: false });

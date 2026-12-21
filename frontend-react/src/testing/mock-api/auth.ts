@@ -20,7 +20,7 @@
 import { http, HttpResponse } from "msw/http";
 import type { TestUser } from "../fixtures";
 import { errorResponse } from "./access";
-import { sessionFor } from "../session";
+import { signedInUserFor } from "../sign-in";
 import type { MockDb } from "./index";
 
 /** Sign-in, as AuthResource.scala answers it. */
@@ -34,7 +34,7 @@ export function authHandlers(db: MockDb) {
         // The real body is Dropwizard's generic one, not the server's "Login credentials are incorrect."
         return HttpResponse.json({ code: 401, message: "HTTP 401 Unauthorized" }, { status: 401 });
       }
-      return HttpResponse.json({ accessToken: sessionFor(user).token });
+      return HttpResponse.json({ accessToken: signedInUserFor(user).token });
     }),
 
     // POST /auth/register {username, email, password} -> {accessToken}, for an account made inactive, or
@@ -44,7 +44,7 @@ export function authHandlers(db: MockDb) {
       const refused = refusal(db, registration);
       if (refused) return refused;
       if (db.signUp.emailCode) return HttpResponse.json({ accessToken: null });
-      return HttpResponse.json({ accessToken: sessionFor(makeAccount(db, registration)).token });
+      return HttpResponse.json({ accessToken: signedInUserFor(makeAccount(db, registration)).token });
     }),
 
     // POST /auth/register/verify {username, email, password, code} -> {accessToken}. The code is the one emailed.
@@ -58,7 +58,7 @@ export function authHandlers(db: MockDb) {
       const refused = refusal(db, registration);
       if (refused) return refused;
       if (registration.code !== emailedCode) return errorResponse(406, "The code is wrong, or it has expired.");
-      return HttpResponse.json({ accessToken: sessionFor(makeAccount(db, registration)).token });
+      return HttpResponse.json({ accessToken: signedInUserFor(makeAccount(db, registration)).token });
     }),
   ];
 }

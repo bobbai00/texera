@@ -18,7 +18,7 @@
  */
 
 import { useMemo, useState } from "react";
-import type { Reader } from "@/lib/session";
+import type { Reader } from "@/lib/sign-in";
 import type { Operator, WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 import { useCardDensity } from "../use-card-density";

@@ -23,14 +23,14 @@ import { admin } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 // What the list does for every kind of resource is tested in components/resource/resource-list-page.test.tsx.
 describe("the datasets page", () => {
   it("lists the user's datasets, with the button that creates one", async () => {
     addDataset(db, { name: "iris", description: "Iris flowers" });
 
-    renderApp("/datasets", { session: sessionFor(admin) });
+    renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     const list = await screen.findByRole("list", { name: "Datasets" });
     expect(within(list).getByRole("listitem")).toHaveTextContent("iris");
@@ -39,7 +39,7 @@ describe("the datasets page", () => {
 
   it("opens a dataset's page from its name", async () => {
     const { did } = addDataset(db, { name: "iris" });
-    const { user, router } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user, router } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("link", { name: "iris" }));
 
@@ -49,7 +49,7 @@ describe("the datasets page", () => {
 
   it("deletes a dataset from its row, with its versions and files", async () => {
     addDataset(db, { name: "iris", versions: [{ name: "v1", files: { "iris.csv": "5.1" } }] });
-    const { user } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "More actions for iris" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));

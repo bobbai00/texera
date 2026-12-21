@@ -26,7 +26,7 @@ import { addDataset } from "@/testing/mock-api/dataset";
 import { addModel } from "@/testing/mock-api/model";
 import type { MockVersionedRecord } from "@/testing/mock-api/versioned";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { type VersionedKind, versionedResourceQuery, versionListQuery } from "./api";
 import {
   createVersion,

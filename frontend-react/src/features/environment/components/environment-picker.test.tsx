@@ -26,7 +26,7 @@ import { db } from "@/testing/mock-api";
 import { addBuiltinEnvironments, addEnvironment } from "@/testing/mock-api/environment";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { EnvironmentPicker, type EnvironmentPickerProps } from "./environment-picker";
 
 /**
@@ -66,7 +66,7 @@ function renderPicker({ value, required }: Partial<Pick<EnvironmentPickerProps, 
       </>
     );
   }
-  return { onChange, ...renderWithProviders(<Field />, { session: sessionFor(admin) }) };
+  return { onChange, ...renderWithProviders(<Field />, { signedIn: signedInUserFor(admin) }) };
 }
 
 const options = () => screen.getAllByRole("option").map(option => option.textContent);

@@ -22,7 +22,7 @@
 
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
-import { publicKey } from "@/lib/session";
+import { publicKey } from "@/lib/sign-in";
 
 export type Settings = Record<string, string>;
 

@@ -25,7 +25,7 @@ import { addProject } from "@/testing/mock-api/catalog";
 import { addDataset } from "@/testing/mock-api/dataset";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 /** Has the user work in a project, as choosing it in the navigation keeps it. */
 function workIn(uid: number, project: number) {
@@ -45,7 +45,7 @@ describe("projects", () => {
     const lab = addProject(db, { name: "Lab" });
     addWorkflow(db, { name: "Screening", project: lab.rid });
     addWorkflow(db, { name: "Elsewhere" });
-    const { user } = renderApp("/workflows", { session: sessionFor(admin) });
+    const { user } = renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     // Working in no project, the user has all of their workflows.
     expect(await namesIn("Workflows")).toEqual(expect.arrayContaining(["Screening", "Elsewhere"]));
@@ -69,20 +69,20 @@ describe("projects", () => {
     addWorkflow(db, { name: "Screening", project: lab.rid });
     addWorkflow(db, { name: "Elsewhere" });
     workIn(admin.uid, lab.rid);
-    const first = renderApp("/workflows", { session: sessionFor(admin) });
+    const first = renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("button", { name: "Project: Lab" })).toBeInTheDocument();
     expect(await namesIn("Workflows")).toEqual(["Screening"]);
     first.unmount();
 
     workIn(admin.uid, 987);
-    renderApp("/workflows", { session: sessionFor(admin) });
+    renderApp("/workflows", { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("button", { name: "Project: All" })).toBeInTheDocument();
     expect(await namesIn("Workflows")).toHaveLength(2);
   });
 
   it("are made from the navigation: a new one is the one the user works in, and its page opens", async () => {
-    const { user, router } = renderApp("/workflows", { session: sessionFor(admin) });
+    const { user, router } = renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Project: All" }));
     await user.click(await screen.findByRole("menuitem", { name: "New project" }));
@@ -102,7 +102,7 @@ describe("projects", () => {
   it("hold what the user makes on a page while they work in one", async () => {
     const lab = addProject(db, { name: "Lab" });
     workIn(admin.uid, lab.rid);
-    const { user } = renderApp("/workflows", { session: sessionFor(admin) });
+    const { user } = renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "New workflow" }));
 
@@ -116,7 +116,7 @@ describe("projects", () => {
     workIn(admin.uid, lab.rid);
     db.agent.startsWorkflow = "High-risk new patients";
     db.agent.answer = () => [{ content: "Started the workflow." }];
-    const { user } = renderApp("/", { session: sessionFor(admin) });
+    const { user } = renderApp("/", { signedIn: signedInUserFor(admin) });
 
     await user.type(await screen.findByRole("textbox", { name: "Message the agent" }), "Find the patients{Enter}");
 
@@ -130,7 +130,7 @@ describe("projects", () => {
   it("refuse what the user makes in a project they may only view, and make nothing", async () => {
     const lab = addProject(db, { name: "Lab", ownerUid: reader.uid, grants: [{ uid: admin.uid, privilege: "READ" }] });
     workIn(admin.uid, lab.rid);
-    const { user } = renderApp("/workflows", { session: sessionFor(admin) });
+    const { user } = renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "New workflow" }));
 
@@ -142,7 +142,7 @@ describe("projects", () => {
     const lab = addProject(db, { name: "Lab", grants: [{ uid: reader.uid, privilege: "READ" }] });
     addWorkflow(db, { name: "Screening", project: lab.rid });
     addWorkflow(db, { name: "Not in it" });
-    renderApp("/workflows", { session: sessionFor(reader) });
+    renderApp("/workflows", { signedIn: signedInUserFor(reader) });
 
     expect(await namesIn("Workflows")).toEqual(["Screening"]);
     expect(screen.getByRole("list", { name: "Workflows" })).toHaveTextContent(
@@ -159,7 +159,7 @@ describe("projects", () => {
     addWorkflow(db, { name: "Screening", project: lab.rid });
     addDataset(db, { name: "glucose", project: lab.rid });
     addWorkflow(db, { name: "Not in it" });
-    renderApp(`/projects/${lab.rid}`, { session: sessionFor(admin) });
+    renderApp(`/projects/${lab.rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Lab" })).toBeInTheDocument();
     expect(screen.getByText("Blood sugar screening")).toBeInTheDocument();
@@ -176,7 +176,7 @@ describe("projects", () => {
   it("show what is in them as cards too, in the view the browser keeps for every list of resources", async () => {
     const lab = addProject(db, { name: "Lab" });
     addWorkflow(db, { name: "Screening", project: lab.rid });
-    const { user, unmount } = renderApp(`/projects/${lab.rid}`, { session: sessionFor(admin) });
+    const { user, unmount } = renderApp(`/projects/${lab.rid}`, { signedIn: signedInUserFor(admin) });
     expect(await namesIn("In this project")).toEqual(["Screening"]);
     expect(screen.getByRole("radio", { name: "List" })).toBeChecked();
 
@@ -186,13 +186,13 @@ describe("projects", () => {
     expect(await namesIn("In this project")).toEqual(["Screening"]);
     unmount();
     // The page of a kind opens in the view that was chosen here.
-    renderApp("/workflows", { session: sessionFor(admin) });
+    renderApp("/workflows", { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("radio", { name: "Cards" })).toBeChecked();
   });
 
   it("are changed in place on their page: the name and the description", async () => {
     const lab = addProject(db, { name: "Lab" });
-    const { user } = renderApp(`/projects/${lab.rid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/projects/${lab.rid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "More actions for Lab" }));
     await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
@@ -209,7 +209,7 @@ describe("projects", () => {
   it("take what their owner moves in from its page, and let it go again", async () => {
     const lab = addProject(db, { name: "Lab" });
     const { did } = addDataset(db, { name: "glucose", versions: [{ name: "v1", files: { "a.csv": "x\n1" } }] });
-    const { user } = renderApp(`/datasets/${did}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/datasets/${did}`, { signedIn: signedInUserFor(admin) });
 
     const header = await screen.findByText(/^Owner: texera/);
     await waitFor(() => expect(header).toHaveTextContent("Project: None"));
@@ -226,7 +226,7 @@ describe("projects", () => {
 
   it("are not mentioned on the page of what a user owns while they have none", async () => {
     const { did } = addDataset(db, { name: "glucose", versions: [{ name: "v1", files: { "a.csv": "x\n1" } }] });
-    renderApp(`/datasets/${did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${did}`, { signedIn: signedInUserFor(admin) });
 
     const header = await screen.findByText(/^Owner: texera/);
     expect(header).toHaveTextContent(/^Owner: texera · Created/);

@@ -32,7 +32,7 @@ import { dragOnCanvas } from "@/testing/canvas";
 import { admin } from "@/testing/fixtures";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
 import { WorkflowCanvas, type WorkflowCanvasProps } from "./workflow-canvas";
 

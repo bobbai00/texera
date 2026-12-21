@@ -23,10 +23,10 @@ import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addBuiltinEnvironments, addEnvironment, newestOf } from "@/testing/mock-api/environment";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 const openPage = async () => {
-  const rendered = renderApp("/environments", { session: sessionFor(admin) });
+  const rendered = renderApp("/environments", { signedIn: signedInUserFor(admin) });
   await screen.findByRole("heading", { level: 1, name: "Environments" });
   return rendered;
 };

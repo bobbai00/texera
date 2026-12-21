@@ -31,7 +31,7 @@ import { db } from "@/testing/mock-api";
 import { addExecutionRecord, resultKeys } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { link, operator, workflowContent } from "@/testing/workflow";
 import type { SavedResult } from "./api";
 import { earlierResults, useEarlierResults } from "./earlier-results";

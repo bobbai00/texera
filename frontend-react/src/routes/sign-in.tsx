@@ -19,7 +19,7 @@
 
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { SignInPage } from "@/features/auth/components/sign-in-page";
-import { getSession } from "@/lib/session";
+import { getSignedInUser } from "@/lib/sign-in";
 
 interface SignInSearch {
   /** The page to open after signing in, such as "/datasets/12". */
@@ -32,7 +32,7 @@ export const Route = createFileRoute("/sign-in")({
   }),
   // A signed-in user goes on at once. This runs again right after signing in (see __root.tsx).
   beforeLoad: ({ search }) => {
-    if (getSession()) throw redirect({ href: search.redirect ?? "/" });
+    if (getSignedInUser()) throw redirect({ href: search.redirect ?? "/" });
   },
   component: SignInPage,
 });

@@ -26,7 +26,7 @@ import { addChat } from "@/testing/mock-api/agent";
 import { addExternalResource, type ExternalResourceSeed } from "@/testing/mock-api/external-resource";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 const commit = "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c";
 const analysis = "def calculate_densities(counts, volumes):\n    return counts / volumes\n";
@@ -56,7 +56,7 @@ describe("ExternalResourcePage", () => {
     const chat = addChat(db, { by: admin, title: "Turn a repository into a workflow" });
     const { rid } = addUtils({ createdIn: chat.id });
 
-    renderApp(`/external-resources/${rid}`, { session: sessionFor(admin) });
+    renderApp(`/external-resources/${rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "brainglobe-utils" })).toBeInTheDocument();
     expect(screen.getByText("Shared general purpose tools for the BrainGlobe project")).toBeInTheDocument();
@@ -73,7 +73,7 @@ describe("ExternalResourcePage", () => {
   it("says where it is kept: on GitHub, at its address, at the commit Texera refers to, which the address opens at", async () => {
     const { rid } = addUtils();
 
-    renderApp(`/external-resources/${rid}`, { session: sessionFor(admin) });
+    renderApp(`/external-resources/${rid}`, { signedIn: signedInUserFor(admin) });
 
     const origin = await screen.findByRole("region", { name: "Where it is from" });
     expect(origin).toHaveTextContent("Kept onGitHub");
@@ -88,7 +88,7 @@ describe("ExternalResourcePage", () => {
   it("lists its files in their folders, and shows its README formatted, under them", async () => {
     const { rid } = addUtils();
 
-    renderApp(`/external-resources/${rid}`, { session: sessionFor(admin) });
+    renderApp(`/external-resources/${rid}`, { signedIn: signedInUserFor(admin) });
 
     const files = await screen.findByRole("list", { name: "Files" });
     expect(
@@ -108,7 +108,7 @@ describe("ExternalResourcePage", () => {
     const { rid } = addUtils();
 
     renderApp(`/external-resources/${rid}?file=brainglobe_utils%2Fbrainmapper%2Fanalysis.py`, {
-      session: sessionFor(admin),
+      signedIn: signedInUserFor(admin),
     });
 
     const shown = await preview("analysis.py");
@@ -122,7 +122,7 @@ describe("ExternalResourcePage", () => {
 
   it("shows the file that is chosen, and puts it in the address", async () => {
     const { rid } = addUtils();
-    const { user, router } = renderApp(`/external-resources/${rid}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/external-resources/${rid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "system.py" }));
 
@@ -134,7 +134,7 @@ describe("ExternalResourcePage", () => {
 
   it("shows a Markdown file formatted, and says why a file that is not text is not shown", async () => {
     const { rid } = addUtils();
-    const { router } = renderApp(`/external-resources/${rid}?file=README.md`, { session: sessionFor(admin) });
+    const { router } = renderApp(`/external-resources/${rid}?file=README.md`, { signedIn: signedInUserFor(admin) });
 
     const readme = await preview("README.md");
     expect(await within(readme).findByRole("article", { name: "Text of README.md" })).toHaveTextContent(
@@ -155,7 +155,7 @@ describe("ExternalResourcePage", () => {
   it("says so when the address names a file it does not have", async () => {
     const { rid } = addUtils();
 
-    renderApp(`/external-resources/${rid}?file=setup.py`, { session: sessionFor(admin) });
+    renderApp(`/external-resources/${rid}?file=setup.py`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("It has no file setup.py")).toBeVisible();
   });
@@ -169,7 +169,7 @@ describe("ExternalResourcePage", () => {
     );
 
     renderApp(`/external-resources/${rid}?file=brainglobe_utils%2Fgeneral%2Fsystem.py`, {
-      session: sessionFor(admin),
+      signedIn: signedInUserFor(admin),
     });
 
     expect(await within(await preview("system.py")).findByRole("alert")).toHaveTextContent(
@@ -180,7 +180,7 @@ describe("ExternalResourcePage", () => {
   it("says that some files are not listed, when GitHub listed fewer than the repository has", async () => {
     const { rid } = addUtils({ truncated: true });
 
-    renderApp(`/external-resources/${rid}`, { session: sessionFor(admin) });
+    renderApp(`/external-resources/${rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText(/It has more files than GitHub lists at once/)).toBeVisible();
   });
@@ -188,14 +188,14 @@ describe("ExternalResourcePage", () => {
   it("says so when it has no files at its revision", async () => {
     const { rid } = addUtils({ files: {} });
 
-    renderApp(`/external-resources/${rid}`, { session: sessionFor(admin) });
+    renderApp(`/external-resources/${rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("It has no files at this revision")).toBeVisible();
   });
 
   it("lets its owner share it, and delete it after asking, then opens the list, which no longer has it", async () => {
     const { rid } = addUtils();
-    const { user, router } = renderApp(`/external-resources/${rid}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/external-resources/${rid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Share" }));
     expect(screen.getByRole("dialog", { name: "Share brainglobe-utils" })).toBeInTheDocument();
@@ -217,7 +217,7 @@ describe("ExternalResourcePage", () => {
   it("lets someone it is shared with to view read its files, and change nothing of it", async () => {
     const { rid } = addUtils({ grants: [{ uid: reader.uid, privilege: "READ" }] });
 
-    renderApp(`/external-resources/${rid}`, { session: sessionFor(reader) });
+    renderApp(`/external-resources/${rid}`, { signedIn: signedInUserFor(reader) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "brainglobe-utils" })).toBeInTheDocument();
     expect(screen.getByText("Can view")).toBeInTheDocument();
@@ -229,13 +229,13 @@ describe("ExternalResourcePage", () => {
   it("shows the catalog's message when the resource is not there for the user", async () => {
     const { rid } = addUtils({ ownerUid: reader.uid });
 
-    renderApp(`/external-resources/${rid}`, { session: sessionFor(admin) });
+    renderApp(`/external-resources/${rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(`No resource ${rid}.`);
   });
 
   it("finds no page for an address whose id is not a number", async () => {
-    renderApp("/external-resources/brainglobe-utils", { session: sessionFor(admin) });
+    renderApp("/external-resources/brainglobe-utils", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("This page does not exist.")).toBeInTheDocument();
   });
@@ -250,7 +250,7 @@ describe("the external resources page", () => {
       grants: [{ uid: admin.uid, privilege: "READ" }],
     });
 
-    renderApp("/external-resources", { session: sessionFor(admin) });
+    renderApp("/external-resources", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "External resources" })).toBeInTheDocument();
     const list = await screen.findByRole("list", { name: "External resources" });
@@ -261,7 +261,7 @@ describe("the external resources page", () => {
   });
 
   it("says how they are added when there are none", async () => {
-    renderApp("/external-resources", { session: sessionFor(admin) });
+    renderApp("/external-resources", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("No external resources yet")).toBeInTheDocument();
     expect(screen.getByText(/Ask the agent to use a repository on GitHub/)).toBeInTheDocument();
@@ -270,7 +270,7 @@ describe("the external resources page", () => {
   it("finds them by the words of their names and descriptions", async () => {
     addUtils();
     addExternalResource(db, { name: "cellfinder", description: "Finds cells in whole brains" });
-    const { user } = renderApp("/external-resources", { session: sessionFor(admin) });
+    const { user } = renderApp("/external-resources", { signedIn: signedInUserFor(admin) });
     await screen.findByRole("link", { name: "cellfinder" });
 
     await user.type(screen.getByRole("searchbox", { name: "Search external resources" }), "cells");

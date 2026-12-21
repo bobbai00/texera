@@ -25,7 +25,7 @@ import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 const nameRule = "Use only letters, numbers, hyphens, and underscores, up to 128 characters.";
 
@@ -34,7 +34,7 @@ const nameRule = "Use only letters, numbers, hyphens, and underscores, up to 128
  * user-event cannot type an empty text, so empty fields are left as they are.
  */
 async function createDataset({ name = "", description = "", isPublic = false }) {
-  const rendered = renderApp("/datasets", { session: sessionFor(admin) });
+  const rendered = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
   const { user } = rendered;
   await user.click(await screen.findByRole("button", { name: "Create dataset" }));
   const dialog = screen.getByRole("dialog", { name: "Create dataset" });
@@ -126,7 +126,7 @@ describe("CreateDatasetDialog", () => {
   });
 
   it("creates nothing when it is cancelled", async () => {
-    const { user } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
     await user.click(await screen.findByRole("button", { name: "Create dataset" }));
     await user.type(screen.getByLabelText("Name"), "iris");
 

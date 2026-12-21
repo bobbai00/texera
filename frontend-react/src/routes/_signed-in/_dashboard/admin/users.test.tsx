@@ -22,10 +22,10 @@ import { describe, expect, it } from "vitest";
 import { admin, newcomer, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 const openPage = async () => {
-  const rendered = renderApp("/admin/users", { session: sessionFor(admin) });
+  const rendered = renderApp("/admin/users", { signedIn: signedInUserFor(admin) });
   await screen.findByRole("heading", { level: 1, name: "Users" });
   return rendered;
 };
@@ -65,7 +65,7 @@ describe("the users page", () => {
   });
 
   it("is no page at all for someone who is not an administrator", async () => {
-    renderApp("/admin/users", { session: sessionFor(reader) });
+    renderApp("/admin/users", { signedIn: signedInUserFor(reader) });
 
     expect(await screen.findByText("This page does not exist.")).toBeInTheDocument();
   });

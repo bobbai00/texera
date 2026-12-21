@@ -28,7 +28,7 @@ import { addModel } from "@/testing/mock-api/model";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { spokenText } from "@/testing/text";
 import { ResourceListPage } from "./resource-list-page";
 
@@ -53,7 +53,7 @@ function renderDatasets() {
       deletion={deletion}
       emptyDescription="Create a dataset to upload files."
     />,
-    { session: sessionFor(admin) }
+    { signedIn: signedInUserFor(admin) }
   );
 }
 
@@ -144,7 +144,7 @@ describe("ResourceListPage", () => {
         kind="workflow"
         emptyDescription="None yet."
       />,
-      { session: sessionFor(admin) }
+      { signedIn: signedInUserFor(admin) }
     );
 
     await waitFor(async () =>
@@ -169,7 +169,7 @@ describe("ResourceListPage", () => {
         kind={kind}
         emptyDescription="None yet."
       />,
-      { session: sessionFor(admin) }
+      { signedIn: signedInUserFor(admin) }
     );
 
     const list = await screen.findByRole("list", { name: label });
@@ -189,7 +189,7 @@ describe("ResourceListPage", () => {
         kind="workflow"
         emptyDescription="None yet."
       />,
-      { session: sessionFor(admin) }
+      { signedIn: signedInUserFor(admin) }
     );
 
     expect(await rows("Workflows")).toEqual([
@@ -350,7 +350,7 @@ describe("ResourceListPage", () => {
         deletion={failing}
         emptyDescription="None yet."
       />,
-      { session: sessionFor(admin) }
+      { signedIn: signedInUserFor(admin) }
     );
 
     await user.click(within(await openMenu(user, "iris")).getByRole("menuitem", { name: "Delete" }));

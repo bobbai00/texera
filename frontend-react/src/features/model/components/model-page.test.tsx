@@ -27,7 +27,7 @@ import { addChat } from "@/testing/mock-api/agent";
 import { addModel, type ModelSeed } from "@/testing/mock-api/model";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 // The page is a dataset's page too (components/resource/versioned-resource-page.tsx): what both do alike is tested in
 // features/dataset/components/dataset-page.test.tsx, and here what a model's page does of its own, and that each part
@@ -64,7 +64,7 @@ describe("ModelPage", () => {
   it("shows the model's name, description, owner and date, and what it was made with and how it is saved", async () => {
     const { mid } = addFinder();
 
-    renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "neuron-finder" })).toBeInTheDocument();
     expect(screen.getByText("Finds the neurons among the bright spots")).toBeInTheDocument();
@@ -78,7 +78,7 @@ describe("ModelPage", () => {
   it("says only what its owner said of how a model was made", async () => {
     const { mid } = addFinder({ framework: undefined, format: "torchscript" });
 
-    renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText(/^Owner:/)).toHaveTextContent(
       /^Owner: texera · Created Nov 12, 2026 · Format: torchscript$/
@@ -90,7 +90,7 @@ describe("ModelPage", () => {
     const { mid } = addFinder();
     db.resources.find(each => each.id === mid)!.createdIn = chat.id;
 
-    renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText(/Made in the chat/)).toHaveTextContent("Made in the chat Train a finder");
     expect(screen.getByRole("link", { name: "Train a finder" })).toHaveAttribute("href", `/?chat=${chat.id}`);
@@ -99,7 +99,7 @@ describe("ModelPage", () => {
   it("shows the newest version's files, and opens on its README", async () => {
     const { mid } = addFinder();
 
-    renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("combobox", { name: "Version" })).toHaveTextContent(/^v2 - weights/);
     expect(fileNames()).toEqual(["model.joblib", "predict.py", "README.md"]);
@@ -110,7 +110,7 @@ describe("ModelPage", () => {
   it("shows the version and the file the address names, and puts the version chosen in the address", async () => {
     const { mid, versions } = addFinder();
     const { user, router } = renderApp(`/models/${mid}?version=${versions[0].mvid}&file=predict.py`, {
-      session: sessionFor(admin),
+      signedIn: signedInUserFor(admin),
     });
 
     expect(await screen.findByRole("combobox", { name: "Version" })).toHaveTextContent(/^v1/);
@@ -131,7 +131,7 @@ describe("ModelPage", () => {
   it("downloads a file of the model through the model's own link", async () => {
     const saved = recordDownloads();
     const { mid } = addFinder();
-    const { user } = renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Download predict.py" }));
 
@@ -141,7 +141,7 @@ describe("ModelPage", () => {
 
   it("makes a version of uploaded files, then shows it", async () => {
     const finder = addFinder();
-    const { user, router } = renderApp(`/models/${finder.mid}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/models/${finder.mid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "New version" }));
     const dialog = await screen.findByRole("dialog", { name: "New version of neuron-finder" });
@@ -158,7 +158,7 @@ describe("ModelPage", () => {
 
   it("opens the share dialog", async () => {
     const { mid } = addFinder();
-    const { user } = renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Share" }));
 
@@ -167,7 +167,7 @@ describe("ModelPage", () => {
 
   it("deletes the model after asking, then opens the models, which no longer list it", async () => {
     const { mid } = addFinder();
-    const { user, router } = renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "More actions for neuron-finder" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -183,7 +183,7 @@ describe("ModelPage", () => {
   it("lets someone the model is shared with to view read its files, and change nothing of it", async () => {
     const { mid } = addFinder({ grants: [{ uid: reader.uid, privilege: "READ" }] });
 
-    renderApp(`/models/${mid}`, { session: sessionFor(reader) });
+    renderApp(`/models/${mid}`, { signedIn: signedInUserFor(reader) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "neuron-finder" })).toBeInTheDocument();
     expect(fileNames()).toEqual(["model.joblib", "predict.py", "README.md"]);
@@ -196,7 +196,7 @@ describe("ModelPage", () => {
   it("says so when the model has no versions yet", async () => {
     const { mid } = addModel(db, { name: "untrained" });
 
-    renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("No versions yet")).toBeInTheDocument();
     expect(screen.getByText("Add files to make the first version.")).toBeInTheDocument();
@@ -205,11 +205,11 @@ describe("ModelPage", () => {
   it("shows the server's message when the model does not exist, or the user may not see it", async () => {
     const { mid } = addFinder({ ownerUid: reader.uid });
 
-    const missing = renderApp("/models/99", { session: sessionFor(admin) });
+    const missing = renderApp("/models/99", { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("alert")).toHaveTextContent("Model 99 not found");
     missing.unmount();
 
-    renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("alert")).toHaveTextContent("User has no access to this model");
   });
 
@@ -221,7 +221,7 @@ describe("ModelPage", () => {
       )
     );
 
-    renderApp(`/models/${mid}`, { session: sessionFor(admin) });
+    renderApp(`/models/${mid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await within(await preview("README.md")).findByRole("alert")).toHaveTextContent(
       "README.md could not be read."
@@ -229,7 +229,7 @@ describe("ModelPage", () => {
   });
 
   it("finds no page for an address whose model id is not a number", async () => {
-    renderApp("/models/neuron-finder", { session: sessionFor(admin) });
+    renderApp("/models/neuron-finder", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("This page does not exist.")).toBeInTheDocument();
   });

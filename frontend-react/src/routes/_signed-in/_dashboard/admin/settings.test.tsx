@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 const navigationLinks = () =>
   within(screen.getByRole("navigation", { name: "Main" }))
@@ -34,7 +34,7 @@ describe("the settings of the deployment", () => {
     db.settings.models_enabled = "false";
     db.settings.quota_enabled = "false";
 
-    renderApp("/datasets", { session: sessionFor(reader) });
+    renderApp("/datasets", { signedIn: signedInUserFor(reader) });
 
     await screen.findByRole("heading", { name: "Datasets" });
     expect(navigationLinks()).toEqual([
@@ -51,7 +51,7 @@ describe("the settings of the deployment", () => {
     db.settings.your_work_enabled = "false";
     db.settings.model_enabled = "false";
 
-    renderApp("/datasets", { session: sessionFor(reader) });
+    renderApp("/datasets", { signedIn: signedInUserFor(reader) });
 
     await screen.findByRole("heading", { name: "Datasets" });
     expect(screen.queryByRole("list", { name: "Your work" })).not.toBeInTheDocument();
@@ -62,7 +62,7 @@ describe("the settings of the deployment", () => {
   });
 
   it("switches an area off for everyone, and the navigation follows", async () => {
-    const { user } = renderApp("/admin/settings", { session: sessionFor(admin) });
+    const { user } = renderApp("/admin/settings", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("checkbox", { name: "Models" }));
 
@@ -74,7 +74,7 @@ describe("the settings of the deployment", () => {
   });
 
   it("saves the limits of uploads that are whole numbers, and puts them back to what a new install has", async () => {
-    const { user } = renderApp("/admin/settings", { session: sessionFor(admin) });
+    const { user } = renderApp("/admin/settings", { signedIn: signedInUserFor(admin) });
     const datasets = await screen.findByRole("region", { name: "Datasets" });
     const largest = within(datasets).getByRole("textbox", { name: "Largest file (MiB)" });
 

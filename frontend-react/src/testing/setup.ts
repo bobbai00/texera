@@ -73,7 +73,7 @@ afterEach(async () => {
   // What a test left unsaved in a workflow's room is saved before the fake backend forgets the test.
   await restartSharedEditing();
   server.resetHandlers();
-  // jsdom keeps storage and the <html> element across the tests of a file: the session and the theme.
+  // jsdom keeps storage and the <html> element across the tests of a file: the sign-in and the theme.
   localStorage.clear();
   document.documentElement.removeAttribute("class");
   const unhandled = unhandledRequests;

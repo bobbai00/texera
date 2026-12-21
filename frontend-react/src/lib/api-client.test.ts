@@ -21,9 +21,9 @@ import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vitest";
 import { admin } from "@/testing/fixtures";
 import { server } from "@/testing/server";
-import { listenToSession, signInAs } from "@/testing/session";
+import { listenToSignIn, signInAs } from "@/testing/sign-in";
 import { api, ApiError } from "./api-client";
-import { getSession } from "./session";
+import { getSignedInUser } from "./sign-in";
 
 /** Answers calls to one endpoint with a response, and keeps the requests for the test to check. */
 function answer(method: "get" | "post" | "delete", path: string, response: () => Response): Request[] {
@@ -97,17 +97,17 @@ describe("api", () => {
     });
   });
 
-  describe("the session", () => {
-    it("sends the session's token", async () => {
-      const session = signInAs(admin);
+  describe("the sign-in", () => {
+    it("sends the sign-in's token", async () => {
+      const signedIn = signInAs(admin);
       const received = answer("get", "/dataset/list", () => HttpResponse.json([]));
 
       await api("/dataset/list");
 
-      expect(received[0].headers.get("Authorization")).toBe(`Bearer ${session.token}`);
+      expect(received[0].headers.get("Authorization")).toBe(`Bearer ${signedIn.token}`);
     });
 
-    it("sends no token without a session", async () => {
+    it("sends no token without a sign-in", async () => {
       const received = answer("get", "/dataset/list", () => HttpResponse.json([]));
 
       await api("/dataset/list");
@@ -124,19 +124,19 @@ describe("api", () => {
       expect(received[0].headers.has("Authorization")).toBe(false);
     });
 
-    it("ends the session when the server rejects its token", async () => {
+    it("ends the sign-in when the server rejects its token", async () => {
       signInAs(admin);
-      const listener = listenToSession();
+      const listener = listenToSignIn();
       answer("get", "/dataset/list", () => new HttpResponse(null, { status: 401 }));
 
       await expect(api("/dataset/list")).rejects.toMatchObject({ status: 401 });
 
-      expect(getSession()).toBeNull();
+      expect(getSignedInUser()).toBeNull();
       expect(listener).toHaveBeenCalled();
     });
 
-    it("leaves the session alone on a 401 to a call that carried no token", async () => {
-      const listener = listenToSession();
+    it("leaves the sign-in alone on a 401 to a call that carried no token", async () => {
+      const listener = listenToSignIn();
       answer("get", "/dataset/list", () => new HttpResponse(null, { status: 401 }));
 
       await expect(api("/dataset/list")).rejects.toMatchObject({ status: 401 });
@@ -144,13 +144,13 @@ describe("api", () => {
       expect(listener).not.toHaveBeenCalled();
     });
 
-    it("keeps the session on a 403", async () => {
+    it("keeps the sign-in on a 403", async () => {
       signInAs(admin);
       answer("get", "/dataset/1", () => HttpResponse.json({ code: 403, message: "Forbidden" }, { status: 403 }));
 
       await expect(api("/dataset/1")).rejects.toMatchObject({ status: 403 });
 
-      expect(getSession()).not.toBeNull();
+      expect(getSignedInUser()).not.toBeNull();
     });
   });
 

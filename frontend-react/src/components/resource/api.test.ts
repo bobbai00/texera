@@ -24,7 +24,7 @@ import { http, HttpResponse } from "msw/http";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import type { ResourcePath } from "@/lib/resource-path";
-import { getSession, publicKey, type Reader } from "@/lib/session";
+import { getSignedInUser, publicKey, type Reader } from "@/lib/sign-in";
 import { admin, newcomer, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addChat } from "@/testing/mock-api/agent";
@@ -34,7 +34,7 @@ import { addExternalResource } from "@/testing/mock-api/external-resource";
 import { addModel } from "@/testing/mock-api/model";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import {
   accessQuery,
   provenanceOf,
@@ -388,7 +388,7 @@ describe("resourceLookupQuery", () => {
     expect(await lookUp(penguinsPath, "guest")).toMatchObject({ id: did, access: "view" });
     expect(Object.fromEntries(queries[0])).toMatchObject({ resourceType: "dataset", owner: reader.email });
     expect(resourceLookupQuery(penguinsPath, "guest").queryKey.slice(0, 1)).toEqual(publicKey);
-    // What the signed-in user may read goes with their session, with the lists of its kind.
+    // What the signed-in user may read goes with their sign-in, with the lists of its kind.
     expect(resourceLookupQuery(penguinsPath, "user").queryKey.slice(0, 3)).toEqual(resourceListKey("dataset"));
   });
 
@@ -667,15 +667,15 @@ describe("who a resource is shared with", () => {
     expect(failed).toMatchObject({ status });
   });
 
-  it("ends the session when the catalog no longer accepts its token", async () => {
+  it("ends the sign-in when the catalog no longer accepts its token", async () => {
     server.use(http.get("/api/v1/datasets/12/access", () => new HttpResponse(null, { status: 401 })));
 
     await expect(accessOf({ kind: "dataset", id: 12 })).rejects.toMatchObject({ status: 401 });
 
-    expect(getSession()).toBeNull();
+    expect(getSignedInUser()).toBeNull();
   });
 
-  it("sends the session's token with every call", async () => {
+  it("sends the sign-in's token with every call", async () => {
     const { wid } = addWorkflow(db, { name: "w" });
     let sent: string | null = null;
     server.events.on("request:start", ({ request }) => {
@@ -684,7 +684,7 @@ describe("who a resource is shared with", () => {
 
     await accessOf({ kind: "workflow", id: wid });
 
-    expect(sent).toBe(`Bearer ${getSession()!.token}`);
+    expect(sent).toBe(`Bearer ${getSignedInUser()!.token}`);
     server.events.removeAllListeners();
   });
 });

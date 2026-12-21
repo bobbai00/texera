@@ -19,7 +19,7 @@
 
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 import { requireUser } from "@/app/require-user";
-import { useSession } from "@/app/use-session";
+import { useSignedInUser } from "@/app/use-signed-in-user";
 import { workingProjectQuery } from "@/components/resource/working-project";
 
 // Every page under this route needs an active account. Each follows the project the user works in, which is loaded
@@ -31,9 +31,9 @@ export const Route = createFileRoute("/_signed-in")({
 });
 
 function SignedIn() {
-  const session = useSession();
-  // The session has just ended, and the guard is on its way to the sign-in page (see __root.tsx).
-  if (!session) return null;
+  const signedIn = useSignedInUser();
+  // The sign-in has just ended, and the guard is on its way to the sign-in page (see __root.tsx).
+  if (!signedIn) return null;
   // When another tab signs in as someone else, the page starts afresh, without the last user's work.
-  return <Outlet key={session.userId} />;
+  return <Outlet key={signedIn.userId} />;
 }

@@ -29,7 +29,7 @@
 
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import type { Awareness } from "y-protocols/awareness";
-import { getSession } from "../session";
+import { getSignedInUser } from "../sign-in";
 import { isAt, lineageOf, type WorkflowDocument } from "./document";
 import type { Point } from "./model";
 import { type Entry, roomName, roomRefilled, type SaveNotice, sharedEditingPath } from "./shared-editing";
@@ -131,7 +131,10 @@ export class WorkflowRoom {
       // The service opens the workflow as this user: that is how it knows what they may do. It is also told
       // which filling of the room the document is of, so that it is not brought together with another.
       token: () =>
-        JSON.stringify({ token: getSession()?.token ?? "", lineage: lineageOf(this.document.doc) } satisfies Entry),
+        JSON.stringify({
+          token: getSignedInUser()?.token ?? "",
+          lineage: lineageOf(this.document.doc),
+        } satisfies Entry),
       onConnect: hear(() => {
         this.forgetTheAbsent();
         return { offline: false };

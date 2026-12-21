@@ -24,7 +24,7 @@ import { resourceKinds } from "@/components/resource/kinds";
 import { ResourcePopover } from "@/components/resource/resource-chip";
 import type { ExternalNode, VersionNode } from "@/lib/resource-graph/graph";
 import { resourcePath } from "@/lib/resource-path";
-import type { Reader } from "@/lib/session";
+import type { Reader } from "@/lib/sign-in";
 
 /** How a capsule looks, whatever it names: as wide and as tall as the layout counts one (`graphSizes.named`). */
 const capsuleLook =

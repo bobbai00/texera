@@ -27,7 +27,7 @@ import type { Settings } from "@/components/settings/api";
 import { api } from "@/lib/api-client";
 import { ExecutionClient } from "@/lib/execution/client";
 import type { ExecutionState } from "@/lib/execution/protocol";
-import type { Role } from "@/lib/session";
+import type { Role } from "@/lib/sign-in";
 
 /** A person with an account, as an administrator sees them. */
 export interface Member {

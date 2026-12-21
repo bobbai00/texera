@@ -20,7 +20,7 @@
 import { Outlet, useMatches } from "@tanstack/react-router";
 import { Shell } from "@/components/layout/shell";
 import { useMainNavigation } from "./use-main-navigation";
-import { useSession } from "./use-session";
+import { useSignedInUser } from "./use-signed-in-user";
 
 /**
  * A page of the dashboard: shown in the shell, beside the main navigation, for whoever reads it. The route loads the
@@ -28,12 +28,12 @@ import { useSession } from "./use-session";
  * takes the whole window and scrolls inside itself, as the chat on the start page does.
  */
 export function DashboardShell() {
-  const session = useSession();
+  const signedIn = useSignedInUser();
   const navigation = useMainNavigation();
   const fullPage = useMatches({ select: matches => matches.some(match => match.staticData.fullPage === true) });
   return (
     <Shell
-      user={session ?? undefined}
+      user={signedIn ?? undefined}
       fullPage={fullPage}
       {...navigation}>
       <Outlet />

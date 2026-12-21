@@ -31,7 +31,7 @@ import { addDataset } from "@/testing/mock-api/dataset";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { ShareDialog } from "./share-dialog";
 
 // The dialog against the fake catalog, which keeps who every kind of resource is shared with, by the one access rule.
@@ -43,7 +43,7 @@ async function openShareDialog(grants: MockResource["grants"] = []) {
     <ShareDialog resource={{ kind: "dataset", id: 12, name: "iris", access: "owner" }}>
       <Button>Share</Button>
     </ShareDialog>,
-    { session: sessionFor(admin) }
+    { signedIn: signedInUserFor(admin) }
   );
   await rendered.user.click(screen.getByRole("button", { name: "Share" }));
   return rendered;
@@ -56,7 +56,7 @@ function showShareDialog(resource: { kind: ResourceKind; id: number; name: strin
       resource={{ access: "owner", ...resource }}
       open
     />,
-    { session: sessionFor(as) }
+    { signedIn: signedInUserFor(as) }
   );
 }
 

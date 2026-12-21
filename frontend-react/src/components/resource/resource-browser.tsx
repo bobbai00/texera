@@ -28,7 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDelayed } from "@/components/use-delayed";
 import type { ResourceDeletion } from "@/lib/resource";
-import type { Reader } from "@/lib/session";
+import type { Reader } from "@/lib/sign-in";
 import {
   type ListedKind,
   type ResourceOf,

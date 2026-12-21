@@ -23,14 +23,14 @@ import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addModel } from "@/testing/mock-api/model";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 // What the list does for every kind of resource is tested in components/resource/resource-list-page.test.tsx.
 describe("the models page", () => {
   it("lists the user's models, each opening on its page", async () => {
     const { mid } = addModel(db, { name: "iris-tree", description: "A decision tree", isPublic: true });
 
-    renderApp("/models", { session: sessionFor(admin) });
+    renderApp("/models", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Models" })).toBeInTheDocument();
     const row = within(await screen.findByRole("list", { name: "Models" })).getByRole("listitem");
@@ -41,7 +41,7 @@ describe("the models page", () => {
 
   it("deletes a model from its row, with its versions and files", async () => {
     addModel(db, { name: "iris-tree" });
-    const { user } = renderApp("/models", { session: sessionFor(admin) });
+    const { user } = renderApp("/models", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "More actions for iris-tree" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -56,7 +56,7 @@ describe("the models page", () => {
   it("offers nothing to do with a model that is shared with the user to view", async () => {
     addModel(db, { name: "shared", ownerUid: reader.uid, grants: [{ uid: admin.uid, privilege: "READ" }] });
 
-    renderApp("/models", { session: sessionFor(admin) });
+    renderApp("/models", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("link", { name: "shared" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "More actions for shared" })).not.toBeInTheDocument();

@@ -25,7 +25,7 @@ import { admin } from "@/testing/fixtures";
 import { lineageIds, repositoryLineage } from "@/testing/lineage";
 import { renderApp, renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 
 const { spots } = lineageIds;
 
@@ -36,7 +36,7 @@ describe("the lineage page of a dataset", () => {
         HttpResponse.json(repositoryLineage(Number(params.rid)))
       )
     );
-    renderApp(`/datasets/${spots}/lineage`, { session: signInAs(admin) });
+    renderApp(`/datasets/${spots}/lineage`, { signedIn: signInAs(admin) });
 
     expect(await screen.findByRole("heading", { name: "Lineage" })).toBeVisible();
     const trail = screen.getByRole("navigation", { name: "breadcrumb" });
@@ -63,7 +63,7 @@ describe("the lineage page of a dataset", () => {
         })
       )
     );
-    renderApp(`/datasets/${spots}/lineage`, { session: signInAs(admin) });
+    renderApp(`/datasets/${spots}/lineage`, { signedIn: signInAs(admin) });
 
     expect(await screen.findByText("No lineage yet")).toBeVisible();
     expect(screen.getByText("No workflow reads it yet.")).toBeVisible();

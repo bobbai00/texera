@@ -28,7 +28,7 @@ import { addChat } from "@/testing/mock-api/agent";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { workflowContent } from "@/testing/workflow";
 
 // The navigation's list of chats, in the whole app, against the fake catalog, which keeps the chats and who each is
@@ -78,7 +78,7 @@ describe("the navigation's list of chats", () => {
     // The oldest chat was written in last.
     db.conversations.find(each => each.cid === mine.id)!.lastMessageTime = nov(30);
 
-    renderApp("/datasets", { session: sessionFor(admin) });
+    renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     await waitFor(async () =>
       expect(await chatLinks()).toEqual([
@@ -99,7 +99,7 @@ describe("the navigation's list of chats", () => {
       steps: [said(admin, "Who is at risk?")],
     });
     addChat(db, { by: admin, title: "Another" });
-    const { user, router } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user, router } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     await user.click(await within(await chatList()).findByRole("link", { name: "Which patients are at risk?" }));
 
@@ -126,7 +126,7 @@ describe("the navigation's list of chats", () => {
       workflowId: wid,
       steps: [said(admin, "How many neurons are there?")],
     });
-    const { user, router } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user, router } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     await user.click(await within(await chatList()).findByRole("link", { name: "Count the neurons" }));
 
@@ -145,7 +145,7 @@ describe("the navigation's list of chats", () => {
       steps: [said(admin, "From before")],
       startedAt: nov(20),
     });
-    const { user, router } = renderApp(`/?chat=${earlier.id}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/?chat=${earlier.id}`, { signedIn: signedInUserFor(admin) });
     await screen.findByText("From before");
 
     await user.click(within(await chatList()).getByRole("link", { name: "New chat" }));
@@ -167,7 +167,7 @@ describe("the navigation's list of chats", () => {
     addChat(db, { by: admin, title: "Mine" });
     addChat(db, { by: reader, title: "To edit", grants: [{ uid: admin.uid, privilege: "WRITE" }] });
     addChat(db, { by: reader, title: "To read", grants: [{ uid: admin.uid, privilege: "READ" }] });
-    const { user } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     const itemsOf = async (name: string) => {
       await user.click(await menuOf(name));
@@ -187,7 +187,7 @@ describe("the navigation's list of chats", () => {
 
   it("renames a chat in its row, and the chat that is open says its new name", async () => {
     const mine = addChat(db, { by: admin, title: "Which patients are at risk?", steps: [said(admin, "Who?")] });
-    const { user } = renderApp(`/?chat=${mine.id}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/?chat=${mine.id}`, { signedIn: signedInUserFor(admin) });
     const open = await screen.findByRole("region", { name: "Agent" });
     expect(await within(open).findByRole("heading", { name: "Which patients are at risk?" })).toBeVisible();
 
@@ -209,7 +209,7 @@ describe("the navigation's list of chats", () => {
     const mine = addChat(db, { by: admin, title: "Which patients are at risk?", steps: [said(admin, "Who?")] });
     db.agent.stepMs = 300;
     db.agent.answer = () => [{ content: "Thinking" }, { content: "These three." }];
-    const { user, queryClient } = renderApp(`/?chat=${mine.id}`, { session: sessionFor(admin) });
+    const { user, queryClient } = renderApp(`/?chat=${mine.id}`, { signedIn: signedInUserFor(admin) });
     const open = await screen.findByRole("region", { name: "Agent" });
     await within(open).findByText("Who?");
 
@@ -250,7 +250,7 @@ describe("the navigation's list of chats", () => {
 
   it("gives a chat the name that was typed when the box is left, and leaves it as it was on Escape", async () => {
     addChat(db, { by: admin, title: "First" });
-    const { user } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     await user.click(await menuOf("First"));
     await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
@@ -281,7 +281,7 @@ describe("the navigation's list of chats", () => {
         )
       )
     );
-    const { user } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     await user.click(await menuOf("First"));
     await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
@@ -301,7 +301,7 @@ describe("the navigation's list of chats", () => {
     addChat(db, { by: admin, title: "Another", startedAt: nov(20) });
     const made = addWorkflow(db, { name: "Neuron count", createdIn: mine.id });
     // The workflow is no chat's own here, so the chat stays where it was started.
-    const { user, router } = renderApp(`/?chat=${mine.id}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/?chat=${mine.id}`, { signedIn: signedInUserFor(admin) });
     await screen.findByText("How many?");
 
     await user.click(await menuOf("Count the neurons"));
@@ -323,7 +323,7 @@ describe("the navigation's list of chats", () => {
   it("stays on the page when a chat that is not the open one is deleted", async () => {
     const open = addChat(db, { by: admin, title: "Open", steps: [said(admin, "Still here")] });
     addChat(db, { by: admin, title: "Other", startedAt: nov(20) });
-    const { user, router } = renderApp(`/?chat=${open.id}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/?chat=${open.id}`, { signedIn: signedInUserFor(admin) });
     await screen.findByText("Still here");
 
     await user.click(await menuOf("Other"));
@@ -338,7 +338,7 @@ describe("the navigation's list of chats", () => {
   it("shares a chat from its row, by the dialog every resource is shared with", async () => {
     const mine = addChat(db, { by: admin, title: "Count the neurons" });
     addWorkflow(db, { name: "Neuron count", createdIn: mine.id });
-    const { user } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     await user.click(await menuOf("Count the neurons"));
     await user.click(await screen.findByRole("menuitem", { name: "Share" }));
@@ -355,7 +355,7 @@ describe("the navigation's list of chats", () => {
   it("lists a chat that someone shares with the user while the page is open, a while later", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const hers = addChat(db, { by: reader, title: "Screening" });
-    renderApp("/datasets", { session: sessionFor(admin) });
+    renderApp("/datasets", { signedIn: signedInUserFor(admin) });
     await waitFor(async () => expect(await chatLinks()).toEqual([["New chat", "/"]]));
 
     db.resources.find(each => each.id === hers.id)!.grants = [{ uid: admin.uid, privilege: "WRITE" }];
@@ -368,7 +368,7 @@ describe("the navigation's list of chats", () => {
     for (let number = 1; number <= 23; number++) {
       addChat(db, { by: admin, title: `Chat ${String(number).padStart(2, "0")}`, startedAt: nov(1) + number });
     }
-    const { user } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     await waitFor(async () => expect(await chatLinks()).toHaveLength(21));
     expect((await chatLinks()).at(1)?.[0]).toBe("Chat 23");
@@ -385,7 +385,7 @@ describe("the navigation's list of chats", () => {
         HttpResponse.json({ code: "failed", message: "The request could not be answered." }, { status: 500 })
       )
     );
-    renderApp("/datasets", { session: sessionFor(admin) });
+    renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     const list = await chatList();
     expect(await within(list).findByRole("alert")).toHaveTextContent("The request could not be answered.");
@@ -403,13 +403,13 @@ describe("the navigation's list of chats", () => {
     signedOut.unmount();
 
     db.settings.your_work_enabled = "false";
-    renderApp("/workflows", { session: sessionFor(admin) });
+    renderApp("/workflows", { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("list", { name: "Public" })).toBeVisible();
     expect(screen.queryByRole("list", { name: "Chats" })).not.toBeInTheDocument();
   });
 
   it("has no chats for an account that is not active yet, which the catalog lists nothing for", async () => {
-    renderApp("/workflows", { session: sessionFor(newcomer) });
+    renderApp("/workflows", { signedIn: signedInUserFor(newcomer) });
 
     // It reads as a guest does, and has no work of its own.
     expect(await screen.findByRole("list", { name: "Public" })).toBeVisible();
@@ -421,7 +421,7 @@ describe("the navigation's list of chats", () => {
   it("lists the user's chats beside a page that anyone may open too, once they are signed in", async () => {
     const mine = addChat(db, { by: admin, title: "Mine" });
 
-    renderApp("/workflows", { session: sessionFor(admin) });
+    renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     await waitFor(async () => expect(await chatLinks()).toContainEqual(["Mine", `/?chat=${mine.id}`]));
   });

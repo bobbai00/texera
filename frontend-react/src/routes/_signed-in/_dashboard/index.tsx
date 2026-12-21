@@ -20,7 +20,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
-import { useSession } from "@/app/use-session";
+import { useSignedInUser } from "@/app/use-signed-in-user";
 import { useWorkingProject } from "@/components/resource/working-project";
 import { StartChat } from "@/features/agent/components/start-chat";
 
@@ -40,7 +40,7 @@ export const Route = createFileRoute("/_signed-in/_dashboard/")({
 function StartPage() {
   const { chat } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const session = useSession();
+  const signedIn = useSignedInUser();
   const working = useWorkingProject();
   const started = useCallback((chatId: number) => void navigate({ search: { chat: chatId } }), [navigate]);
   // Once the agent starts the workflow the chat builds, the page becomes that workflow's editor, and the chat moves
@@ -56,12 +56,12 @@ function StartPage() {
       }),
     [navigate]
   );
-  if (!session) return null;
+  if (!signedIn) return null;
   return (
     <StartChat
       chatId={chat}
-      userId={session.userId}
-      userName={session.name}
+      userId={signedIn.userId}
+      userName={signedIn.name}
       onStarted={started}
       onWorkflow={moved}
       attach={file => attachToChat(file, working?.id)}

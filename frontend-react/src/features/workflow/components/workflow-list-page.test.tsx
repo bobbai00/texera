@@ -25,14 +25,14 @@ import { db } from "@/testing/mock-api";
 import { addChat } from "@/testing/mock-api/agent";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 // What the list does for every kind of resource is tested in components/resource/resource-list-page.test.tsx.
 describe("the workflows page", () => {
   it("lists the user's workflows, each opening in the editor", async () => {
     const { wid } = addWorkflow(db, { name: "Iris classification", description: "A decision tree" });
 
-    renderApp("/workflows", { session: sessionFor(admin) });
+    renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Workflows" })).toBeInTheDocument();
     const list = await screen.findByRole("list", { name: "Workflows" });
@@ -44,7 +44,7 @@ describe("the workflows page", () => {
 
   it("deletes a workflow that the user owns from its row", async () => {
     addWorkflow(db, { name: "Iris classification" });
-    const { user } = renderApp("/workflows", { session: sessionFor(admin) });
+    const { user } = renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "More actions for Iris classification" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -58,7 +58,7 @@ describe("the workflows page", () => {
 
   it("offers no delete for a workflow that is only shared with the user, which the server would not delete", async () => {
     addWorkflow(db, { name: "Shared", ownerUid: reader.uid, grants: [{ uid: admin.uid, privilege: "WRITE" }] });
-    const { user } = renderApp("/workflows", { session: sessionFor(admin) });
+    const { user } = renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "More actions for Shared" }));
 
@@ -68,7 +68,7 @@ describe("the workflows page", () => {
 
   it("shares a workflow by itself, from its row, and the person it is shared with finds it in their list", async () => {
     const { wid } = addWorkflow(db, { name: "Iris classification" });
-    const mine = renderApp("/workflows", { session: sessionFor(admin) });
+    const mine = renderApp("/workflows", { signedIn: signedInUserFor(admin) });
 
     await mine.user.click(await screen.findByRole("button", { name: "More actions for Iris classification" }));
     await mine.user.click(await screen.findByRole("menuitem", { name: "Share" }));
@@ -84,7 +84,7 @@ describe("the workflows page", () => {
     mine.unmount();
 
     // In the other person's browser the workflow is among theirs, with no chat to it.
-    renderApp("/workflows", { session: sessionFor(reader) });
+    renderApp("/workflows", { signedIn: signedInUserFor(reader) });
     const list = await screen.findByRole("list", { name: "Workflows" });
     expect(within(list).getByRole("link", { name: "Iris classification" })).toHaveAttribute(
       "href",
@@ -104,7 +104,7 @@ describe("the workflows page", () => {
     addWorkflow(db, { name: "Not shared" });
     expect(db.resources.find(each => each.id === wid)?.grants).toEqual([]);
 
-    const { user, queryClient } = renderApp("/workflows", { session: sessionFor(reader) });
+    const { user, queryClient } = renderApp("/workflows", { signedIn: signedInUserFor(reader) });
 
     const list = await screen.findByRole("list", { name: "Workflows" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
@@ -138,7 +138,7 @@ describe("the workflows page", () => {
     });
     const { wid } = addWorkflow(db, { name: "Neuron count", createdIn: chat.id });
     db.conversations[0].wid = wid;
-    const { user, router } = renderApp("/workflows", { session: sessionFor(reader) });
+    const { user, router } = renderApp("/workflows", { signedIn: signedInUserFor(reader) });
 
     await user.click(await screen.findByRole("link", { name: "Neuron count" }));
 

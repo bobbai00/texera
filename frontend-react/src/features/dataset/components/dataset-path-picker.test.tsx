@@ -24,7 +24,7 @@ import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
 import { renderWithProviders } from "@/testing/render";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { DatasetFilePicker, DatasetVersionPicker } from "./dataset-path-picker";
 
 /** The admin's datasets: penguins with two versions, and iris with none. Flowers is someone else's. */

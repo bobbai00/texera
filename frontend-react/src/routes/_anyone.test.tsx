@@ -26,7 +26,7 @@ import { addDataset } from "@/testing/mock-api/dataset";
 import { addModel } from "@/testing/mock-api/model";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { spokenText } from "@/testing/text";
 
 /** A day before the day the fake backend makes things on. */
@@ -144,7 +144,7 @@ describe("the pages anyone may open", () => {
   it("show the user who signs out what a guest has of the page they were on, and none of what was theirs", async () => {
     addDataset(db, { name: "Patients" });
     addDataset(db, { name: "Census", isPublic: true });
-    const { user } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
     expect(await rows("Datasets")).toHaveLength(2);
 
     await user.click(screen.getByRole("button", { name: "Account" }));
@@ -160,7 +160,7 @@ describe("the pages anyone may open", () => {
     addDataset(db, { name: "Census", ownerUid: reader.uid, isPublic: true });
     addDataset(db, { name: "Patients", ownerUid: reader.uid });
 
-    renderApp("/datasets", { session: sessionFor(newcomer) });
+    renderApp("/datasets", { signedIn: signedInUserFor(newcomer) });
 
     expect(await rows("Datasets")).toEqual(["Census Shared by reader@example.com Made Nov 12, 2026"]);
     expect(screen.getByRole("button", { name: "Account" })).toHaveTextContent(newcomer.name);
@@ -195,7 +195,7 @@ describe("the pages anyone may open", () => {
     addDataset(db, { name: "Patients" });
     addDataset(db, { name: "Census", ownerUid: reader.uid, isPublic: true, creationTime: nov11 });
 
-    renderApp("/datasets", { session: sessionFor(admin) });
+    renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     expect(await rows("Datasets")).toEqual([
       "Patients Private Yours Made Nov 12, 2026",

@@ -24,7 +24,7 @@ import { db } from "@/testing/mock-api";
 import { addExecutionRecord } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderWithProviders } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { ExecutionHistory } from "./execution-history";
 
 /** An operator's totals as the engine last sampled them, with the time its workers spent on data. */
@@ -55,7 +55,7 @@ describe("ExecutionHistory", () => {
         state="Completed"
         onOpenVersion={() => {}}
       />,
-      { session: sessionFor(admin) }
+      { signedIn: signedInUserFor(admin) }
     );
 
     await user.click(await screen.findByRole("button", { name: "Statistics" }));
@@ -100,7 +100,7 @@ describe("ExecutionHistory", () => {
         state="Completed"
         onOpenVersion={() => {}}
       />,
-      { session: sessionFor(admin) }
+      { signedIn: signedInUserFor(admin) }
     );
 
     await user.click(await screen.findByRole("button", { name: "Statistics" }));

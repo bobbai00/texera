@@ -22,7 +22,7 @@ import { type LucideIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-r
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useStoredState } from "@/components/use-stored-state";
-import type { Session } from "@/lib/session";
+import type { SignedInUser } from "@/lib/sign-in";
 // Texera's own mark, the peacock of its logo, from the Angular app's assets. Beside it the name is text, so it reads
 // in both themes, which the logo's black lettering would not.
 import texeraMark from "../../../../frontend/src/assets/logos/android-chrome-192x192.png";
@@ -51,7 +51,7 @@ export interface NavigationItem {
 
 export interface SidebarProps {
   /** Who is signed in: nobody, on a page anyone may open, such as a kind's, which lists a guest its public ones. */
-  user?: Pick<Session, "name" | "email" | "avatar">;
+  user?: Pick<SignedInUser, "name" | "email" | "avatar">;
   navigation: NavigationGroup[];
   /**
    * The project the user works in, at the top of the navigation under the way home, from the feature that has it:

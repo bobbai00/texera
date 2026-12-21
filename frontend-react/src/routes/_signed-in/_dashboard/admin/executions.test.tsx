@@ -26,7 +26,7 @@ import { db } from "@/testing/mock-api";
 import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
-import { sessionFor, signInAs } from "@/testing/session";
+import { signedInUserFor, signInAs } from "@/testing/sign-in";
 import { operator, workflowContent } from "@/testing/workflow";
 
 const at = (minute: number) => Date.UTC(2026, 10, 18, 10, minute);
@@ -45,7 +45,7 @@ describe("the executions page of the administration", () => {
       startingTime: at(2),
       lastUpdateTime: at(9),
     });
-    const { user } = renderApp("/admin/executions", { session: sessionFor(admin) });
+    const { user } = renderApp("/admin/executions", { signedIn: signedInUserFor(admin) });
 
     const table = await screen.findByRole("table", { name: "Executions" });
     const rows = within(table).getAllByRole("row").slice(1);
@@ -70,7 +70,7 @@ describe("the executions page of the administration", () => {
   it("lists an execution that no computing unit has started yet as created, with no end and nothing to stop", async () => {
     const iris = addWorkflow(db, { name: "Iris" });
     addExecutionRecord(db, { wid: iris.wid, name: "Waiting", status: 6, startingTime: at(0), lastUpdateTime: at(1) });
-    renderApp("/admin/executions", { session: sessionFor(admin) });
+    renderApp("/admin/executions", { signedIn: signedInUserFor(admin) });
 
     const [row] = within(await screen.findByRole("table", { name: "Executions" }))
       .getAllByRole("row")
@@ -91,7 +91,7 @@ describe("the executions page of the administration", () => {
       startingTime: at(0),
       lastUpdateTime: at(1),
     });
-    renderApp("/admin/executions", { session: sessionFor(admin) });
+    renderApp("/admin/executions", { signedIn: signedInUserFor(admin) });
 
     const [row] = within(await screen.findByRole("table", { name: "Executions" }))
       .getAllByRole("row")
@@ -120,7 +120,7 @@ describe("the executions page of the administration", () => {
 
   it("stops an execution that is under way, on the unit it is executed on", async () => {
     const { workflow } = await executeSlowly("Slow");
-    const { user } = renderApp("/admin/executions", { session: sessionFor(admin) });
+    const { user } = renderApp("/admin/executions", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Stop the execution of Slow" }));
 
@@ -129,7 +129,7 @@ describe("the executions page of the administration", () => {
 
   it("stops nothing when the workflow was executed again since the list was read", async () => {
     const { workflow, execute } = await executeSlowly("Slow");
-    const { user } = renderApp("/admin/executions", { session: sessionFor(admin) });
+    const { user } = renderApp("/admin/executions", { signedIn: signedInUserFor(admin) });
     const stop = await screen.findByRole("button", { name: "Stop the execution of Slow" });
     const shown = db.executions[workflow.wid].eid;
 
@@ -156,7 +156,7 @@ describe("the executions page of the administration", () => {
     await waitFor(() => expect(theirs.snapshot().connected).toBe(true));
     await theirs.start(logicalPlan(content), { dataTransferBatchSize: 400 });
     await waitFor(() => expect(db.executions[workflow.wid]?.state).toBe("Running"));
-    const { user } = renderApp("/admin/executions", { session: sessionFor(admin) });
+    const { user } = renderApp("/admin/executions", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Stop the execution of Theirs" }));
 
@@ -167,7 +167,7 @@ describe("the executions page of the administration", () => {
   it("offers no stop for an execution of a workflow that the administrator may not open", async () => {
     const theirs = addWorkflow(db, { name: "Theirs", ownerUid: reader.uid });
     addExecutionRecord(db, { wid: theirs.wid, uid: reader.uid, status: 1, startingTime: at(0), lastUpdateTime: at(1) });
-    renderApp("/admin/executions", { session: sessionFor(admin) });
+    renderApp("/admin/executions", { signedIn: signedInUserFor(admin) });
 
     const [row] = within(await screen.findByRole("table", { name: "Executions" }))
       .getAllByRole("row")

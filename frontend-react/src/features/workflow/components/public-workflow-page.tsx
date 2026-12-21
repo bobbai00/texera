@@ -29,7 +29,7 @@ import { likedQuery, receptionKey, receptionQuery, setLiked } from "@/components
 import { VisibilityBadge } from "@/components/resource/resource-badges";
 import { workingProjectQuery } from "@/components/resource/working-project";
 import { Button } from "@/components/ui/button";
-import type { Reader } from "@/lib/session";
+import type { Reader } from "@/lib/sign-in";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 import { cloneWorkflow, type Workflow } from "../api";
 import { WorkflowView } from "./workflow-view";

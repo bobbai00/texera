@@ -21,12 +21,12 @@
 // who each is shared with, the chats with the agent, the external resources with their files, and the Python
 // environments with their versions and builds. Its client is generated from the contract into gen/, which is never
 // edited; this file sets that client up, once, and hands on the calls the app makes. Whatever calls the API imports
-// from here, never from gen/, so that no call is made before the client is set up. A call sends the session's token,
+// from here, never from gen/, so that no call is made before the client is set up. A call sends the sign-in's token,
 // and one that fails throws an ApiError, as api() does for every other service.
 
 import { ApiError } from "@/lib/api-client";
 import type { ResourceKind } from "@/lib/resource";
-import { getSession, signOut } from "@/lib/session";
+import { getSignedInUser, signOut } from "@/lib/sign-in";
 import { client } from "./gen/client.gen";
 import { kindOf } from "./gen/kinds.gen";
 import type { KindPlural } from "./gen/types.gen";
@@ -35,7 +35,7 @@ client.setConfig({
   // The address in full: the client makes a Request of it before it sends it, which a bare path is not enough for
   // everywhere the app's code runs.
   baseUrl: `${window.location.origin}/api`,
-  auth: () => getSession()?.token,
+  auth: () => getSignedInUser()?.token,
   // Every answer of the API is JSON, whatever the server or a gateway before it calls it: one that is not fails.
   parseAs: "json",
   throwOnError: true,
@@ -48,7 +48,7 @@ client.interceptors.error.use((error, response, request) => {
   if (request?.signal.aborted) return error;
   if (!response) return new ApiError(0, "Could not reach the server. Check your connection and try again.");
   if (response.ok) return new ApiError(response.status, "The server sent a response that could not be read.");
-  // A 401 to a call that carried a token means the server no longer accepts it, so the session ends.
+  // A 401 to a call that carried a token means the server no longer accepts it, so the sign-in ends.
   if (response.status === 401 && request?.headers.has("Authorization")) signOut();
   const message = (error as { message?: unknown } | null)?.message;
   return new ApiError(

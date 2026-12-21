@@ -25,7 +25,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { provenanceOf, resourceKey } from "@/components/resource/api";
 import { api } from "@/lib/api-client";
 import { inProject, type Resource, type ResourceDeletion } from "@/lib/resource";
-import type { Reader } from "@/lib/session";
+import type { Reader } from "@/lib/sign-in";
 import { type CompilationAnswer, type Compilation, readCompilation } from "@/lib/workflow/compilation";
 import { emptyContent, parseContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";

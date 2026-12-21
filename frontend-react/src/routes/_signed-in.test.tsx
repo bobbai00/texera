@@ -23,12 +23,12 @@ import { describe, expect, it } from "vitest";
 import { admin, newcomer, reader } from "@/testing/fixtures";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 // The pages that only a user has, such as the computing units. The page of a kind that can be public is open to a
 // guest too (_anyone.test.tsx).
 describe("the pages for signed-in users", () => {
-  it("send a visitor without a session to sign in, and remember where they were going", async () => {
+  it("send a visitor without a sign-in to sign in, and remember where they were going", async () => {
     const { router } = renderApp("/computing-units");
 
     expect(await screen.findByRole("heading", { name: "Sign in to Texera" })).toBeInTheDocument();
@@ -37,7 +37,7 @@ describe("the pages for signed-in users", () => {
   });
 
   it("send an account that is not active yet to the inactive page, where it can sign out", async () => {
-    const { user } = renderApp("/computing-units", { session: sessionFor(newcomer) });
+    const { user } = renderApp("/computing-units", { signedIn: signedInUserFor(newcomer) });
 
     expect(await screen.findByRole("heading", { name: "Your account is not active yet" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sign out" }));
@@ -46,14 +46,14 @@ describe("the pages for signed-in users", () => {
   });
 
   it("drop an expired token and ask to sign in again", async () => {
-    renderApp("/computing-units", { session: sessionFor(admin, { expiresAt: Date.now() - 60_000 }) });
+    renderApp("/computing-units", { signedIn: signedInUserFor(admin, { expiresAt: Date.now() - 60_000 }) });
 
     expect(await screen.findByRole("heading", { name: "Sign in to Texera" })).toBeInTheDocument();
     expect(localStorage.getItem("access_token")).toBeNull();
   });
 
   it("show the shell: the navigation, which leaves for the Angular app where React has no page yet, and the user", async () => {
-    renderApp("/datasets", { session: sessionFor(reader) });
+    renderApp("/datasets", { signedIn: signedInUserFor(reader) });
 
     expect(await screen.findByRole("heading", { name: "Datasets" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Account" })).toHaveTextContent(reader.name);
@@ -76,7 +76,7 @@ describe("the pages for signed-in users", () => {
   });
 
   it("show an administrator the administration pages too, those still in the Angular app by its paths", async () => {
-    renderApp("/datasets", { session: sessionFor(admin) });
+    renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     const administration = await screen.findByRole("list", { name: "Admin" });
     const links = within(administration)
@@ -93,15 +93,15 @@ describe("the pages for signed-in users", () => {
   });
 
   it("open a chat with the agent at the home page", async () => {
-    const { router } = renderApp("/", { session: sessionFor(admin) });
+    const { router } = renderApp("/", { signedIn: signedInUserFor(admin) });
 
     const chat = await screen.findByRole("region", { name: "Agent" });
     expect(within(chat).getByRole("textbox", { name: "Message the agent" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
   });
 
-  it("go to sign in when the session ends in another tab or in the Angular app", async () => {
-    renderApp("/computing-units", { session: sessionFor(admin) });
+  it("go to sign in when the sign-in ends in another tab or in the Angular app", async () => {
+    renderApp("/computing-units", { signedIn: signedInUserFor(admin) });
     await screen.findByRole("heading", { name: "Computing units" });
 
     localStorage.removeItem("access_token");
@@ -113,7 +113,7 @@ describe("the pages for signed-in users", () => {
   it("go to sign in when the server rejects the token as the first page loads", async () => {
     server.use(http.get("/api/computing-unit", () => new HttpResponse(null, { status: 401 })));
 
-    const { router } = renderApp("/computing-units", { session: sessionFor(admin) });
+    const { router } = renderApp("/computing-units", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { name: "Sign in to Texera" })).toBeInTheDocument();
     expect(router.state.location.search).toEqual({ redirect: "/computing-units" });

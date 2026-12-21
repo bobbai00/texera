@@ -19,15 +19,15 @@
 
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { InactivePage } from "@/features/auth/components/inactive-page";
-import { getSession, isActive } from "@/lib/session";
+import { getSignedInUser, isActive } from "@/lib/sign-in";
 
 // New accounts start inactive, and every dataset call answers them 403 until an administrator
 // activates the account and the user signs in again (the role is in the token).
 export const Route = createFileRoute("/inactive")({
   beforeLoad: () => {
-    const session = getSession();
-    if (!session) throw redirect({ to: "/sign-in" });
-    if (isActive(session)) throw redirect({ to: "/" });
+    const signedIn = getSignedInUser();
+    if (!signedIn) throw redirect({ to: "/sign-in" });
+    if (isActive(signedIn)) throw redirect({ to: "/" });
   },
   component: InactivePage,
 });

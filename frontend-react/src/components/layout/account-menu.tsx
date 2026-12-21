@@ -30,13 +30,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { UserAvatar } from "@/components/user-avatar";
-import { type Session, signOut } from "@/lib/session";
+import { type SignedInUser, signOut } from "@/lib/sign-in";
 import { currentTheme, setTheme, subscribeToTheme } from "@/lib/theme";
 import { SignInLink } from "./sign-in-link";
 
 export interface AccountMenuProps {
   /** Who is signed in: nobody, on a page anyone may open, such as a kind's, which lists a guest its public ones. */
-  user?: Pick<Session, "name" | "email" | "avatar">;
+  user?: Pick<SignedInUser, "name" | "email" | "avatar">;
   /** Whether it is the user's picture alone, as in the folded sidebar, rather than their picture, name and email. */
   compact?: boolean;
 }

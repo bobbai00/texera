@@ -28,7 +28,7 @@
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
 import type { ResourcePath } from "@/lib/resource-path";
-import { publicKey, type Reader } from "@/lib/session";
+import { publicKey, type Reader } from "@/lib/sign-in";
 import {
   type AccessLevel,
   accessLevelOf,
@@ -66,7 +66,7 @@ import {
 
 // Query keys. Everything the cache holds about one resource nests under resourceKey, and every list of a kind
 // under resourceListKey, so a change to a resource can refresh or forget all of it without knowing the queries. What
-// a guest reads is what anyone may, so it is kept apart, under `publicKey`, and stays when the session changes.
+// a guest reads is what anyone may, so it is kept apart, under `publicKey`, and stays when the sign-in changes.
 
 /** The key that every query of one reader starts with. */
 function readerKey(reader: Reader) {

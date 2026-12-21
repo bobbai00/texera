@@ -29,7 +29,7 @@ import {
   newestOf,
 } from "@/testing/mock-api/environment";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 /** Default and Plotting, as Texera comes with them, and the admin's nlp, based on Plotting, which adds nltk. */
 function addNlp(seed: Partial<EnvironmentSeed> = {}) {
@@ -53,7 +53,7 @@ describe("EnvironmentPage", () => {
   it("shows its newest version: what it is based on, its Python, what it adds and what it is built for", async () => {
     const { plotting, nlp } = addNlp({ gpu: true });
 
-    renderApp(`/environments/${nlp.rid}`, { session: sessionFor(admin) });
+    renderApp(`/environments/${nlp.rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "nlp" })).toBeInTheDocument();
     expect(screen.getByText("Tokenizers and corpora")).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe("EnvironmentPage", () => {
     const { nlp } = addNlp({ gpu: true });
     const gpu = newestOf(nlp).builds[1];
     Object.assign(gpu, { status: "FAILED", error: "torch==2.13.0 has no wheel on the CUDA 12.8 index" });
-    const { user } = renderApp(`/environments/${nlp.rid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/environments/${nlp.rid}`, { signedIn: signedInUserFor(admin) });
 
     const ready = await screen.findByRole("listitem", { name: "CPU · x86_64" });
     expect(ready).toHaveTextContent("Ready");
@@ -96,7 +96,7 @@ describe("EnvironmentPage", () => {
       requirements: ["nltk==3.9.1", "regex==2024.11.6"],
       gpu: false,
     });
-    const { user, router } = renderApp(`/environments/${nlp.rid}?version=1`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/environments/${nlp.rid}?version=1`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { name: "Version 1" })).toBeInTheDocument();
     expect(screen.queryByText("regex==2024.11.6")).not.toBeInTheDocument();
@@ -114,7 +114,7 @@ describe("EnvironmentPage", () => {
 
   it("adds a version, which starts from the newest, and shows it with its builds waiting", async () => {
     const { plotting, nlp } = addNlp();
-    const { user } = renderApp(`/environments/${nlp.rid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/environments/${nlp.rid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "New version" }));
     const dialog = screen.getByRole("dialog", { name: "New version of nlp" });
@@ -142,7 +142,7 @@ describe("EnvironmentPage", () => {
 
   it("says why the catalog refuses a version: one that would change nothing, or a bound pip reads otherwise", async () => {
     const { nlp } = addNlp();
-    const { user } = renderApp(`/environments/${nlp.rid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/environments/${nlp.rid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "New version" }));
     const dialog = screen.getByRole("dialog", { name: "New version of nlp" });
@@ -168,7 +168,7 @@ describe("EnvironmentPage", () => {
       requirements: ["plotly==6.0.0", "wordcloud==1.9.4"],
       gpu: false,
     });
-    const { user } = renderApp(`/environments/${nlp.rid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/environments/${nlp.rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("Plotting has a newer version, version 2")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Move to version 2" }));
@@ -182,7 +182,7 @@ describe("EnvironmentPage", () => {
   it("lets whoever may use one that comes with Texera change nothing of it", async () => {
     const { plotting } = addBuiltinEnvironments(db);
 
-    renderApp(`/environments/${plotting.rid}`, { session: sessionFor(reader) });
+    renderApp(`/environments/${plotting.rid}`, { signedIn: signedInUserFor(reader) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Plotting" })).toBeInTheDocument();
     expect(screen.getByText("Can view")).toBeInTheDocument();
@@ -194,7 +194,7 @@ describe("EnvironmentPage", () => {
 
   it("lets an administrator add a version to one that comes with Texera and delete it, but not share it", async () => {
     const { plotting } = addBuiltinEnvironments(db);
-    const { user } = renderApp(`/environments/${plotting.rid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/environments/${plotting.rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("button", { name: "New version" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
@@ -205,7 +205,7 @@ describe("EnvironmentPage", () => {
 
   it("names the Python a new version of Default brings, which nothing else names", async () => {
     const { defaultEnvironment } = addBuiltinEnvironments(db);
-    const { user } = renderApp(`/environments/${defaultEnvironment.rid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/environments/${defaultEnvironment.rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("Nothing: it brings Python itself")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "New version" }));
@@ -225,7 +225,7 @@ describe("EnvironmentPage", () => {
   it("deletes an environment after asking, and says why the catalog keeps one that another is based on", async () => {
     const { nlp } = addNlp();
     const extra = addEnvironment(db, { name: "nlp-extra", base: nlp.rid, requirements: ["regex==2024.11.6"] });
-    const { user, router } = renderApp(`/environments/${nlp.rid}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/environments/${nlp.rid}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "More actions for nlp" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -248,7 +248,7 @@ describe("EnvironmentPage", () => {
   it("shows the catalog's message when the environment is not there for the user", async () => {
     const { nlp } = addNlp({ ownerUid: reader.uid });
 
-    renderApp(`/environments/${nlp.rid}`, { session: sessionFor(admin) });
+    renderApp(`/environments/${nlp.rid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(`No resource ${nlp.rid}.`);
   });

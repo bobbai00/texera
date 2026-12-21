@@ -23,14 +23,14 @@ import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addComputingUnit } from "@/testing/mock-api/execution";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { spokenText } from "@/testing/text";
 
 describe("the computing units page of the administration", () => {
   it("lists every unit, whoever owns it, and ends someone else's", async () => {
     addComputingUnit(db, { name: "Mine" });
     addComputingUnit(db, { name: "Theirs", ownerUid: reader.uid, status: "Pending" });
-    const { user } = renderApp("/admin/computing-units", { session: sessionFor(admin) });
+    const { user } = renderApp("/admin/computing-units", { signedIn: signedInUserFor(admin) });
 
     const list = await screen.findByRole("list", { name: "Computing units" });
     const [mine, theirs] = within(list).getAllByRole("listitem");
@@ -43,7 +43,7 @@ describe("the computing units page of the administration", () => {
 
   it("lists the units as cards too, each with the button that ends it", async () => {
     addComputingUnit(db, { name: "Theirs", ownerUid: reader.uid });
-    const { user } = renderApp("/admin/computing-units", { session: sessionFor(admin) });
+    const { user } = renderApp("/admin/computing-units", { signedIn: signedInUserFor(admin) });
     await screen.findByRole("list", { name: "Computing units" });
 
     await user.click(screen.getByRole("radio", { name: "Cards" }));

@@ -18,7 +18,7 @@
  */
 
 import { createFileRoute } from "@tanstack/react-router";
-import { useSession } from "@/app/use-session";
+import { useSignedInUser } from "@/app/use-signed-in-user";
 import { memberListQuery } from "@/features/admin/api";
 import { MemberListPage } from "@/features/admin/components/member-list-page";
 
@@ -28,6 +28,6 @@ export const Route = createFileRoute("/_signed-in/_dashboard/admin/users")({
 });
 
 function UsersRoute() {
-  const session = useSession();
-  return session && <MemberListPage userId={session.userId} />;
+  const signedIn = useSignedInUser();
+  return signedIn && <MemberListPage userId={signedIn.userId} />;
 }

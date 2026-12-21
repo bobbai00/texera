@@ -22,7 +22,7 @@
 // catalog, which says who may open it. The service tells a new socket the whole chat first, so a socket that comes
 // back after the connection was away starts again from what the chat holds.
 
-import { getSession, subscribe } from "@/lib/session";
+import { getSignedInUser, subscribe } from "@/lib/sign-in";
 import { agentMode, subscribeAgentMode } from "./mode";
 import type { ChatCommand, ChatEvent, ChatInfo, ChatStep, Reference } from "./protocol";
 
@@ -32,7 +32,7 @@ export interface ChatSnapshot {
   connected: boolean;
   /**
    * Whether the service refused the socket: there is no such chat for this person, as for one who may not read it,
-   * or it no longer takes their token. It is not asked again until the session has another token.
+   * or it no longer takes their token. It is not asked again until the sign-in has another token.
    */
   refused: boolean;
   /** The chat as the service last told it. None until the socket was told the chat. */
@@ -84,14 +84,14 @@ export class ChatClient {
 
   /**
    * Opens the socket, and opens it again whenever it closes, until close() is called. A socket the service refuses
-   * is opened again only once the session has another token than the one that was refused.
+   * is opened again only once the sign-in has another token than the one that was refused.
    */
   connect(): void {
     this.closed = false;
     this.stopWaiting?.();
     this.stopWaiting = undefined;
     this.stopHearingMode ??= subscribeAgentMode(() => this.tellMode());
-    const token = getSession()?.token ?? "";
+    const token = getSignedInUser()?.token ?? "";
     const url = new URL(`/api/agents/chats/${this.chatId}/socket`, window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     // A browser opens a socket without headers: the token goes in the address, as for a computing unit's socket.
@@ -166,14 +166,14 @@ export class ChatClient {
    */
   private tellMode(): void {
     const chat = this.current.chat;
-    if (!this.told || chat?.state !== "GENERATING" || chat.turnOf?.uid !== getSession()?.userId) return;
+    if (!this.told || chat?.state !== "GENERATING" || chat.turnOf?.uid !== getSignedInUser()?.userId) return;
     this.send({ type: "mode", mode: agentMode() });
   }
 
-  /** Opens the socket again once the session's token is another than the one the service refused. */
+  /** Opens the socket again once the sign-in's token is another than the one the service refused. */
   private waitForAnotherToken(refusedToken: string): void {
     this.stopWaiting = subscribe(() => {
-      const token = getSession()?.token;
+      const token = getSignedInUser()?.token;
       if (token === undefined || token === refusedToken || this.closed) return;
       this.connect();
     });

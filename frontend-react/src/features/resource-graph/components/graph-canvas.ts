@@ -18,7 +18,7 @@
  */
 
 import { createContext, type ReactNode } from "react";
-import type { Reader } from "@/lib/session";
+import type { Reader } from "@/lib/sign-in";
 import type { Operator } from "@/lib/workflow/model";
 import type { Collaborator } from "@/lib/workflow/room";
 

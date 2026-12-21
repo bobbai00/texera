@@ -28,7 +28,7 @@ import { addComputingUnit } from "@/testing/mock-api/execution";
 import { askExecutions, startSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
-import { sessionFor, signInAs } from "@/testing/session";
+import { signedInUserFor, signInAs } from "@/testing/sign-in";
 import { link, operator, workflowContent } from "@/testing/workflow";
 import type { Execution, ExecutionResult } from "./gen/types.gen";
 
@@ -53,7 +53,7 @@ const limit = operator("Limit", "limit", { limit: 5 });
 /** scan -> filter (mass > 3600) -> limit: two of the three penguins come out. The canvas holds them in another order. */
 const heavy = workflowContent([limit, scan, filter], [link("scan", "filter"), link("filter", "limit")]);
 
-const bearer = (user: TestUser) => `Bearer ${sessionFor(user).token}`;
+const bearer = (user: TestUser) => `Bearer ${signedInUserFor(user).token}`;
 const executions = (wid: number) => `/rooms/${wid}/executions`;
 
 /** Asks for an execution of a workflow, as a user. */

@@ -33,7 +33,7 @@ import type { NavigationGroup } from "@/components/layout/sidebar";
 import type { SearchableKind } from "@/components/resource/api";
 import { resourceKinds, unlistedKinds } from "@/components/resource/kinds";
 import { isOn, type Settings } from "@/components/settings/api";
-import { readerOf, type Session } from "@/lib/session";
+import { readerOf, type SignedInUser } from "@/lib/sign-in";
 
 /**
  * The switch of the settings for each kind that can be public: whether guests are shown the kind's public ones. The
@@ -50,9 +50,9 @@ export function listsPublic(settings: Settings, kind: SearchableKind): boolean {
   return isOn(settings, "hub_enabled") && isOn(settings, publicSwitches[kind]);
 }
 
-/** Whether the session has work of its own here: an account that may use Texera, where the deployment has that area. */
-export function worksHere(session: Pick<Session, "role"> | null, settings: Settings): boolean {
-  return readerOf(session) === "user" && isOn(settings, "your_work_enabled");
+/** Whether the signed-in user has work of their own here: an account that may use Texera, where the deployment has that area. */
+export function worksHere(signedIn: Pick<SignedInUser, "role"> | null, settings: Settings): boolean {
+  return readerOf(signedIn) === "user" && isOn(settings, "your_work_enabled");
 }
 
 /**
@@ -66,7 +66,7 @@ export function worksHere(session: Pick<Session, "role"> | null, settings: Setti
  *   "New chat"
  */
 export function navigationFor(
-  session: Pick<Session, "role"> | null,
+  signedIn: Pick<SignedInUser, "role"> | null,
   settings: Settings,
   recentChats?: ReactNode
 ): NavigationGroup[] {
@@ -140,6 +140,6 @@ export function navigationFor(
       .filter(kind => listsPublic(settings, kind))
       .map(kind => ({ label: kinds[kind].plural, icon: kinds[kind].icon, page: kinds[kind].listPage })),
   };
-  const groups = worksHere(session, settings) ? [yourWork, chats] : publicPages.items.length > 0 ? [publicPages] : [];
-  return session?.role === "ADMIN" ? [...groups, admin] : groups;
+  const groups = worksHere(signedIn, settings) ? [yourWork, chats] : publicPages.items.length > 0 ? [publicPages] : [];
+  return signedIn?.role === "ADMIN" ? [...groups, admin] : groups;
 }

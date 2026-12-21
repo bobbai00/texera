@@ -27,7 +27,7 @@
 
 import { api, ApiError } from "@/lib/api-client";
 import { formatTime } from "@/lib/format";
-import { getSession } from "@/lib/session";
+import { getSignedInUser } from "@/lib/sign-in";
 import type { Attribute } from "@/lib/workflow/compilation";
 import type { WorkflowSettings } from "@/lib/workflow/model";
 import { type LogicalPlan, upstreamFirst } from "@/lib/workflow/plan";
@@ -214,14 +214,14 @@ export class ExecutionClient {
     this.closed = false;
     // The unit tells a socket that opens what it holds anew, from the start: its last word is not that any longer.
     if (this.current.settled) this.update({ settled: false });
-    const session = getSession();
+    const signedIn = getSignedInUser();
     const url = new URL("/wsapi/workflow-websocket", window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.search = new URLSearchParams({
       wid: String(this.workflowId),
-      uid: String(session?.userId ?? ""),
+      uid: String(signedIn?.userId ?? ""),
       cuid: String(this.computingUnitId),
-      "access-token": session?.token ?? "",
+      "access-token": signedIn?.token ?? "",
     }).toString();
     const socket = new WebSocket(url);
     this.socket = socket;

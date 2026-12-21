@@ -27,7 +27,7 @@ import { addDataset } from "@/testing/mock-api/dataset";
 import { addModel } from "@/testing/mock-api/model";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 // The start page against the fake services: the catalog keeps the chats, and the agent's answers are scripted, as in
 // the Agent panel's tests.
@@ -63,7 +63,7 @@ describe("the start page", () => {
     addWorkflow(db, { name: "Screening" });
     const asked = addChat(db, { by: admin, title: "Which patients are at risk?" });
 
-    renderApp("/", { session: sessionFor(admin) });
+    renderApp("/", { signedIn: signedInUserFor(admin) });
 
     const chat = await chatOf();
     for (const [card, name] of [
@@ -93,7 +93,7 @@ describe("the start page", () => {
     // What nobody shared with the user is on no card of theirs.
     addChat(db, { by: reader, title: "Hers alone" });
 
-    renderApp("/", { session: sessionFor(admin) });
+    renderApp("/", { signedIn: signedInUserFor(admin) });
 
     const card = await within(await chatOf()).findByRole("region", { name: "Recent chats" });
     const shown = await within(card).findByRole("link", { name: /How many neurons are there\?/ });
@@ -112,7 +112,7 @@ describe("the start page", () => {
       },
       { content: `You have one dataset of patients:\n\n[New-patients](/datasets/${String(newPatients.id)})` },
     ];
-    const { user, router } = renderApp("/", { session: sessionFor(admin) });
+    const { user, router } = renderApp("/", { signedIn: signedInUserFor(admin) });
     await chatOf();
 
     await user.type(box(), "What data do we have?{Enter}");
@@ -132,7 +132,7 @@ describe("the start page", () => {
   it("moves to the workflow the agent starts, with the chat beside its canvas, and the workflow is made in the chat", async () => {
     db.agent.startsWorkflow = "High-risk new patients";
     db.agent.answer = () => [{ content: "Started the workflow." }];
-    const { user, router } = renderApp("/", { session: sessionFor(admin) });
+    const { user, router } = renderApp("/", { signedIn: signedInUserFor(admin) });
     await chatOf();
 
     await user.type(box(), "Use this model on these patients{Enter}");
@@ -160,7 +160,7 @@ describe("the start page", () => {
   it("opens a chat by its address when it is the user's own or shared with them, and nobody else's", async () => {
     const hers = addChat(db, { by: reader, title: "Hers", steps: [said(reader, "Only for me")] });
 
-    renderApp(`/?chat=${hers.id}`, { session: sessionFor(admin) });
+    renderApp(`/?chat=${hers.id}`, { signedIn: signedInUserFor(admin) });
 
     // The service says there is no such chat, and closes the socket for good: the page says so, and takes no words.
     expect(await screen.findByRole("alert")).toHaveTextContent("There is no such chat.");
@@ -178,7 +178,7 @@ describe("the start page", () => {
       steps: [said(reader, "Which patients are at risk?")],
       grants: [{ uid: admin.uid, privilege: "WRITE" }],
     });
-    const { user } = renderApp(`/?chat=${hers.id}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/?chat=${hers.id}`, { signedIn: signedInUserFor(admin) });
 
     const chat = await chatOf();
     expect(await within(chat).findByRole("region", { name: "reader said" })).toHaveTextContent(
@@ -200,7 +200,7 @@ describe("the start page", () => {
       steps: [said(reader, "Which patients are at risk?")],
       grants: [{ uid: admin.uid, privilege: "READ" }],
     });
-    renderApp(`/?chat=${hers.id}`, { session: sessionFor(admin) });
+    renderApp(`/?chat=${hers.id}`, { signedIn: signedInUserFor(admin) });
 
     const chat = await chatOf();
     expect(await within(chat).findByRole("region", { name: "reader said" })).toBeVisible();
@@ -212,7 +212,7 @@ describe("the start page", () => {
   it("shares the chat from its header, and tells what the chat made, which goes with it", async () => {
     const mine = addChat(db, { by: admin, title: "How many neurons are there?", steps: [said(admin, "How many?")] });
     addWorkflow(db, { name: "Neuron count", createdIn: mine.id });
-    const { user } = renderApp(`/?chat=${mine.id}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/?chat=${mine.id}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await within(await chatOf()).findByRole("button", { name: "Share this chat" }));
     const dialog = await screen.findByRole("dialog", { name: "Share How many neurons are there?" });
@@ -233,7 +233,7 @@ describe("the start page", () => {
     const { wid } = addWorkflow(db, { name: "Neuron count" });
     const mine = addChat(db, { by: admin, title: "Counting", workflowId: wid, steps: [said(admin, "How many?")] });
 
-    const { router } = renderApp(`/?chat=${mine.id}`, { session: sessionFor(admin) });
+    const { router } = renderApp(`/?chat=${mine.id}`, { signedIn: signedInUserFor(admin) });
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`/workflows/${wid}`));
     expect(router.state.location.search).toEqual({ chat: mine.id });
@@ -241,7 +241,7 @@ describe("the start page", () => {
   });
 
   it("reads an address that names no chat as the page a new chat starts on", async () => {
-    renderApp("/?chat=chat-3-1f2e", { session: sessionFor(admin) });
+    renderApp("/?chat=chat-3-1f2e", { signedIn: signedInUserFor(admin) });
 
     const chat = await chatOf();
     expect(within(chat).getByRole("heading", { name: /^Good (morning|afternoon|evening), texera$/ })).toBeVisible();

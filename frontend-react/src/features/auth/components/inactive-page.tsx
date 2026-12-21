@@ -18,7 +18,7 @@
  */
 
 import { Button } from "@/components/ui/button";
-import { signOut } from "@/lib/session";
+import { signOut } from "@/lib/sign-in";
 
 /** What an account that is not active yet sees, and its way out. */
 export function InactivePage() {

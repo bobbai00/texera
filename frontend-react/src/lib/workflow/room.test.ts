@@ -25,7 +25,7 @@ import type { MockPrivilege } from "@/testing/mock-api/access";
 import { cutSharedEditing, startSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { operator, piece, workflowContent } from "@/testing/workflow";
 import { WorkflowDocument } from "./document";
 import { holderOf } from "./holds";

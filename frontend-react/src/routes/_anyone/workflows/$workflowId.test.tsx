@@ -31,7 +31,7 @@ import { layout } from "@/lib/workflow/layout";
 import type { CommentBox, WorkflowContent } from "@/lib/workflow/model";
 import { WorkflowRoom } from "@/lib/workflow/room";
 import { dragOnCanvas } from "@/testing/canvas";
-import { signOut } from "@/lib/session";
+import { signOut } from "@/lib/sign-in";
 import { admin, newcomer, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
@@ -47,7 +47,7 @@ import { cutSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor, signInAs } from "@/testing/session";
+import { signedInUserFor, signInAs } from "@/testing/sign-in";
 import type { Reference } from "@/features/agent/protocol";
 import { link, operator, workflowContent } from "@/testing/workflow";
 
@@ -122,8 +122,8 @@ async function select(user: UserEvent, name: string) {
   return screen.findByRole("region", { name: `Properties of ${name}` });
 }
 
-async function openEditor(wid: number, session = sessionFor(admin)) {
-  const rendered = renderApp(`/workflows/${wid}`, { session });
+async function openEditor(wid: number, signedIn = signedInUserFor(admin)) {
+  const rendered = renderApp(`/workflows/${wid}`, { signedIn });
   // The editor is loaded on demand and enters the workflow's room first, which takes the first test a moment. Its
   // canvas is drawn once the panels over it are measured.
   await screen.findByRole("heading", { level: 1, name: "Heavy penguins" }, { timeout: 5000 });
@@ -466,7 +466,7 @@ describe("the workflow editor", () => {
 
   it("lets someone who may only view the workflow look at it, but change nothing", async () => {
     const { wid } = addPenguinWorkflow({ grants: [{ uid: reader.uid, privilege: "READ" }] });
-    const { user } = await openEditor(wid, sessionFor(reader));
+    const { user } = await openEditor(wid, signedInUserFor(reader));
 
     expect(screen.getByRole("toolbar", { name: "Workflow" })).toHaveTextContent("View only");
     expect(screen.queryByRole("searchbox", { name: "Search operators" })).not.toBeInTheDocument();
@@ -624,7 +624,7 @@ describe("the workflow editor", () => {
   it("shows the server's message for a workflow the user may not see, and finds no page for an id that is not a number", async () => {
     const { wid } = addWorkflow(db, { name: "Private", ownerUid: reader.uid });
 
-    renderApp(`/workflows/${wid}`, { session: sessionFor(admin) });
+    renderApp(`/workflows/${wid}`, { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("alert")).toHaveTextContent("No sufficient access privilege.");
   });
 });
@@ -709,7 +709,7 @@ describe("a public workflow, for whoever it is not shared with", () => {
   it("opens for a user it is not shared with as its public copy too, to like and to copy into a workflow of their own, which opens in its editor", async () => {
     const { wid } = addPublicWorkflow();
     addComputingUnit(db, { name: "Small unit" });
-    const { user, router } = renderApp(`/workflows/${wid}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/workflows/${wid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("The public copy, as its owner shows it to everyone.")).toBeInTheDocument();
     expect(screen.queryByRole("toolbar", { name: "Workflow" })).not.toBeInTheDocument();
@@ -731,12 +731,12 @@ describe("a public workflow, for whoever it is not shared with", () => {
     const { wid } = addPublicWorkflow({ grants: [{ uid: admin.uid, privilege: "READ" }] });
     addComputingUnit(db, { name: "Small unit" });
 
-    const asOwner = renderApp(`/workflows/${wid}`, { session: sessionFor(reader) });
+    const asOwner = renderApp(`/workflows/${wid}`, { signedIn: signedInUserFor(reader) });
     expect(await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Search operators" })).toBeInTheDocument();
     asOwner.unmount();
 
-    renderApp(`/workflows/${wid}`, { session: sessionFor(admin) });
+    renderApp(`/workflows/${wid}`, { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 })).toHaveTextContent("View only");
     expect(screen.queryByRole("button", { name: "Make a copy" })).not.toBeInTheDocument();
   });
@@ -759,7 +759,7 @@ describe("a public workflow, for whoever it is not shared with", () => {
     const { dataset, workflow, searched } = addWorkflowThatReadsADataset({
       grants: [{ uid: admin.uid, privilege: "READ" }],
     });
-    const { user } = renderApp(`/workflows/${workflow.wid}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/workflows/${workflow.wid}`, { signedIn: signedInUserFor(admin) });
 
     const details = await openDatasetChip(user);
 
@@ -780,19 +780,19 @@ describe("a public workflow, for whoever it is not shared with", () => {
     expect(router.state.location.search).toEqual({ redirect: `/workflows/${wid}` });
   });
 
-  it("leaves the editor when its user's session ends: for the public copy, or to sign in where there is none", async () => {
+  it("leaves the editor when its user's sign-in ends: for the public copy, or to sign in where there is none", async () => {
     const { wid: publicId } = addPublicWorkflow();
     const { wid: privateId } = addWorkflow(db, { name: "Private one", ownerUid: reader.uid });
     addComputingUnit(db, { name: "Small unit" });
 
-    const onPublic = renderApp(`/workflows/${publicId}`, { session: sessionFor(reader) });
+    const onPublic = renderApp(`/workflows/${publicId}`, { signedIn: signedInUserFor(reader) });
     await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 });
     signOut();
     expect(await screen.findByText("The public copy, as its owner shows it to everyone.")).toBeInTheDocument();
     expect(screen.queryByRole("toolbar", { name: "Workflow" })).not.toBeInTheDocument();
     onPublic.unmount();
 
-    const onPrivate = renderApp(`/workflows/${privateId}`, { session: sessionFor(reader) });
+    const onPrivate = renderApp(`/workflows/${privateId}`, { signedIn: signedInUserFor(reader) });
     await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 });
     signOut();
     expect(await screen.findByRole("heading", { name: "Sign in to Texera" })).toBeInTheDocument();
@@ -853,7 +853,7 @@ describe("the editor's panels", () => {
 
   it("keeps the place of a view that someone does not see when they move the others", async () => {
     const { wid } = addPenguinWorkflow({ grants: [{ uid: reader.uid, privilege: "READ" }] });
-    const { user, unmount } = await openEditor(wid, sessionFor(reader));
+    const { user, unmount } = await openEditor(wid, signedInUserFor(reader));
     expect(railOrder()).toEqual(["Versions", "Executions", "Settings"]);
 
     screen.getByRole("tab", { name: "Settings" }).focus();
@@ -1380,7 +1380,7 @@ describe("an operator someone else is editing", () => {
     const grace = await coEditor(wid, "Grace");
     const edit = vi.spyOn(WorkflowRoom.prototype, "edit");
     onTestFinished(() => edit.mockRestore());
-    const { user } = await openEditor(wid, sessionFor(reader));
+    const { user } = await openEditor(wid, signedInUserFor(reader));
 
     grace.room.edit("limit");
     await waitFor(() => expect(cardOf("Limit")).toHaveTextContent("Grace is editing"));
@@ -1682,7 +1682,7 @@ describe("the workflow's history", () => {
   it("opens the version that the address names, and lets someone who may only view look but not restore", async () => {
     const { wid } = addHistoryWorkflow([{ uid: reader.uid, privilege: "READ" }]);
 
-    renderApp(`/workflows/${wid}?version=1`, { session: sessionFor(reader) });
+    renderApp(`/workflows/${wid}?version=1`, { signedIn: signedInUserFor(reader) });
 
     const bar = await screen.findByRole("toolbar", { name: "Version" }, { timeout: 5000 });
     expect(bar).toHaveTextContent("The version of Nov 18, 2026, 9:00 AM");
@@ -1811,7 +1811,7 @@ describe("the workflow's executions", () => {
   it("lets someone who may only view the workflow see its executions, and change none of them", async () => {
     const { wid } = addPenguinWorkflow({ grants: [{ uid: reader.uid, privilege: "READ" }] });
     addExecutionRecord(db, { wid, name: "First try" });
-    const { user } = await openEditor(wid, sessionFor(reader));
+    const { user } = await openEditor(wid, signedInUserFor(reader));
 
     const executions = await openExecutions(user);
 
@@ -1823,7 +1823,7 @@ describe("the workflow's executions", () => {
   it("says so when the address names a version that the workflow does not have", async () => {
     const { wid } = addPenguinWorkflow();
 
-    renderApp(`/workflows/${wid}?version=99`, { session: sessionFor(admin) });
+    renderApp(`/workflows/${wid}?version=99`, { signedIn: signedInUserFor(admin) });
 
     expect(
       await screen.findByText("This workflow has no version 99 to show.", {}, { timeout: 5000 })
@@ -2244,7 +2244,7 @@ class ProcessTupleOperator(UDFOperatorV2):
       { attribute: { attributeName: "count", attributeType: "integer" }, value: "3" },
     ];
     workflow.content = JSON.stringify(content);
-    const { user } = await openEditor(workflow.wid, sessionFor(reader));
+    const { user } = await openEditor(workflow.wid, signedInUserFor(reader));
 
     const properties = await select(user, "Python UDF");
 

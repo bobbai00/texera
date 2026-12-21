@@ -18,14 +18,14 @@
  */
 
 import { useSyncExternalStore } from "react";
-import { getSession, type Reader, readerOf, type Session, subscribe } from "@/lib/session";
+import { getSignedInUser, type Reader, readerOf, type SignedInUser, subscribe } from "@/lib/sign-in";
 
-/** The current session, or null; a component re-renders when it changes, in this tab or another. */
-export function useSession(): Session | null {
-  return useSyncExternalStore(subscribe, getSession);
+/** The current sign-in, or null; a component re-renders when it changes, in this tab or another. */
+export function useSignedInUser(): SignedInUser | null {
+  return useSyncExternalStore(subscribe, getSignedInUser);
 }
 
-/** Who reads the page: the signed-in user, or a guest; a component re-renders when the session changes. */
+/** Who reads the page: the signed-in user, or a guest; a component re-renders when the sign-in changes. */
 export function useReader(): Reader {
-  return readerOf(useSession());
+  return readerOf(useSignedInUser());
 }

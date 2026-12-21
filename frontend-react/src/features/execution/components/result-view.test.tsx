@@ -30,7 +30,7 @@ import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/executi
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { link, operator, workflowContent } from "@/testing/workflow";
 import { ResultView } from "./result-view";
 

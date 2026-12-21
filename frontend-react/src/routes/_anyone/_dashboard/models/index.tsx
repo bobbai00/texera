@@ -19,7 +19,7 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { loadResourceList } from "@/app/load-resource-list";
-import { useReader } from "@/app/use-session";
+import { useReader } from "@/app/use-signed-in-user";
 import { PublicResourceListPage } from "@/components/resource/public-resource-list-page";
 import { ModelListPage } from "@/features/model/components/model-list-page";
 

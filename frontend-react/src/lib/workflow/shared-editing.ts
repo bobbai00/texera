@@ -40,7 +40,7 @@ export type SaveNotice = { saved: true; upTo: string } | { saved: false; reason:
 
 /** What a person presents to enter a room. */
 export interface Entry {
-  /** The token of their session: the service opens the workflow with it, as them. */
+  /** The token of their sign-in: the service opens the workflow with it, as them. */
   token: string;
   /** Which filling of the room their document came from, when it has been in the room before (document.ts). */
   lineage?: string;

@@ -23,7 +23,7 @@ import { useCallback, useMemo, useState } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
 import { requireUser } from "@/app/require-user";
 import { useMainNavigation } from "@/app/use-main-navigation";
-import { useReader, useSession } from "@/app/use-session";
+import { useReader, useSignedInUser } from "@/app/use-signed-in-user";
 import { FullPageShell, Shell } from "@/components/layout/shell";
 import { useWorkingProject } from "@/components/resource/working-project";
 import { publicSettingsQuery } from "@/components/settings/api";
@@ -45,8 +45,8 @@ import { operatorMetadataQuery, type Workflow, workflowQuery } from "@/features/
 import { PublicWorkflowPage } from "@/features/workflow/components/public-workflow-page";
 import { WorkflowEditor } from "@/features/workflow/components/workflow-editor";
 import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
-import type { Session } from "@/lib/session";
-import { getSession, readerOf } from "@/lib/session";
+import type { SignedInUser } from "@/lib/sign-in";
+import { getSignedInUser, readerOf } from "@/lib/sign-in";
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 
@@ -70,7 +70,7 @@ export const Route = createFileRoute("/_anyone/workflows/$workflowId")({
     };
   },
   loader: async ({ context: { queryClient }, params: { workflowId }, location }) => {
-    const reader = readerOf(getSession());
+    const reader = readerOf(getSignedInUser());
     await Promise.all([
       queryClient.ensureQueryData(workflowQuery(workflowId, reader)).catch((error: unknown) => {
         // A workflow that is not public may be one a guest has once they sign in.
@@ -97,13 +97,13 @@ const propertyControls = {
 
 function WorkflowRoute() {
   const { workflowId } = Route.useParams();
-  const session = useSession();
+  const signedIn = useSignedInUser();
   const reader = useReader();
   const { data: workflow } = useSuspenseQuery(workflowQuery(workflowId, reader));
   const { data: metadata } = useSuspenseQuery(operatorMetadataQuery());
   // Whoever is given the workflow's public copy looks at it, and whoever is given its working copy edits it: the
   // server says which, and only a user it answers is given the working copy.
-  if (workflow.publicCopy || !session) {
+  if (workflow.publicCopy || !signedIn) {
     return (
       <PublicCopy
         workflow={workflow}
@@ -115,7 +115,7 @@ function WorkflowRoute() {
     <Editor
       workflow={workflow}
       metadata={metadata}
-      session={session}
+      signedIn={signedIn}
     />
   );
 }
@@ -123,11 +123,11 @@ function WorkflowRoute() {
 /** The public copy of a public workflow, in the shell, beside the navigation, with the way to a copy of one's own. */
 function PublicCopy({ workflow, metadata }: { workflow: Workflow; metadata: OperatorMetadata }) {
   const navigate = Route.useNavigate();
-  const session = useSession();
+  const signedIn = useSignedInUser();
   const navigation = useMainNavigation();
   return (
     <Shell
-      user={session ?? undefined}
+      user={signedIn ?? undefined}
       {...navigation}>
       <PublicWorkflowPage
         workflow={workflow}
@@ -140,7 +140,15 @@ function PublicCopy({ workflow, metadata }: { workflow: Workflow; metadata: Oper
 }
 
 /** The workflow's editor, for its owner and the people it is shared with: the whole window beside the navigation. */
-function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata: OperatorMetadata; session: Session }) {
+function Editor({
+  workflow,
+  metadata,
+  signedIn,
+}: {
+  workflow: Workflow;
+  metadata: OperatorMetadata;
+  signedIn: SignedInUser;
+}) {
   const workflowId = workflow.id;
   const { version, chat } = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -148,7 +156,7 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
   const working = useWorkingProject();
   // The page is three features side by side: editing the workflow, executing it, and the chat with the agent, which
   // does both. Each is given what it needs of the others here, so that none knows another.
-  const editing = useWorkflowEditing(workflowId, metadata, session.name);
+  const editing = useWorkflowEditing(workflowId, metadata, signedIn.name);
   // A type of operator that needs an environment this Texera does not have cannot be added.
   const missingEnvironments = useMissingEnvironments();
   const execution = useExecution(workflowId);
@@ -189,13 +197,13 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
 
   return (
     <FullPageShell
-      user={session}
+      user={signedIn}
       {...navigation}>
       <WorkflowEditor
         workflow={workflow}
         metadata={metadata}
         editing={editing}
-        user={{ id: session.userId, name: session.name }}
+        user={{ id: signedIn.userId, name: signedIn.name }}
         progress={shown.operators}
         results={shown.results}
         result={result}
@@ -232,7 +240,7 @@ function Editor({ workflow, metadata, session }: { workflow: Workflow; metadata:
         agent={
           <AgentPanel
             workflowId={workflowId}
-            userId={session.userId}
+            userId={signedIn.userId}
             chatId={chat}
             warehouseId={execution.warehouse?.id}
             // The agent executes on a unit of whoever it answers: the page follows it onto a unit of this user's own.

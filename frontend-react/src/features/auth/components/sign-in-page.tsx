@@ -120,8 +120,8 @@ function SignUpForm({ emailCode }: { emailCode: boolean }) {
   const [mismatch, setMismatch] = useState(false);
   const ask = useMutation({
     mutationFn: register,
-    onSuccess: (session, registration) => {
-      if (!session) setPending(registration);
+    onSuccess: (signedIn, registration) => {
+      if (!signedIn) setPending(registration);
     },
   });
   const verify = useMutation({

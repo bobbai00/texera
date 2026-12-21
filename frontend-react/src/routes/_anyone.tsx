@@ -18,16 +18,16 @@
  */
 
 import { createFileRoute, Outlet } from "@tanstack/react-router";
-import { useSession } from "@/app/use-session";
+import { useSignedInUser } from "@/app/use-signed-in-user";
 import { workingProjectQuery } from "@/components/resource/working-project";
-import { getSession, readerOf } from "@/lib/session";
+import { getSignedInUser, readerOf } from "@/lib/sign-in";
 
 // Every page under this route is open to anyone, signed in or not, and shows whoever reads it what they may open: a
 // user, or a guest. It is loaded for the one or the other. A user's pages follow the project they work in, which is
 // loaded first: what a page lists, and where what it makes goes, depend on it.
 export const Route = createFileRoute("/_anyone")({
   loader: async ({ context: { queryClient } }) => {
-    const reader = readerOf(getSession());
+    const reader = readerOf(getSignedInUser());
     if (reader === "user") await queryClient.ensureQueryData(workingProjectQuery());
     return { reader };
   },
@@ -36,9 +36,9 @@ export const Route = createFileRoute("/_anyone")({
 
 function Anyone() {
   const { reader } = Route.useLoaderData();
-  const session = useSession();
-  // The session has just changed, and the page is being loaded again for whoever reads it now (see __root.tsx).
-  if (readerOf(session) !== reader) return null;
+  const signedIn = useSignedInUser();
+  // The sign-in has just changed, and the page is being loaded again for whoever reads it now (see __root.tsx).
+  if (readerOf(signedIn) !== reader) return null;
   // When someone else signs in, in this tab or another, the page starts afresh, without the last reader's work.
-  return <Outlet key={session?.userId ?? "guest"} />;
+  return <Outlet key={signedIn?.userId ?? "guest"} />;
 }

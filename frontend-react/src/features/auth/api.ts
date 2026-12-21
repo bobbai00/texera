@@ -22,10 +22,10 @@
 
 import { queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
-import { publicKey, type Session, startSession } from "@/lib/session";
+import { publicKey, type SignedInUser, signInWith } from "@/lib/sign-in";
 
-/** Signs in with a local account's login name (not its email) and starts the session. */
-export async function signIn(username: string, password: string): Promise<Session> {
+/** Signs in with a local account's login name (not its email) and starts the sign-in. */
+export async function signIn(username: string, password: string): Promise<SignedInUser> {
   const { accessToken } = await api<{ accessToken: string }>("/auth/login", {
     method: "POST",
     json: { username, password },
@@ -35,7 +35,7 @@ export async function signIn(username: string, password: string): Promise<Sessio
       ? new ApiError(401, "Incorrect username or password.")
       : error;
   });
-  return startSession(accessToken);
+  return signInWith(accessToken);
 }
 
 /** How people get into this deployment, before they have signed in. */
@@ -70,19 +70,19 @@ export interface Registration {
  * the user is signed in to it. Where one is, the code is emailed and nothing is made yet: this gives back
  * undefined, and verifyRegistration() finishes it.
  */
-export async function register(registration: Registration): Promise<Session | undefined> {
+export async function register(registration: Registration): Promise<SignedInUser | undefined> {
   const { accessToken } = await api<{ accessToken: string | null }>("/auth/register", {
     method: "POST",
     json: registration,
   });
-  return accessToken ? startSession(accessToken) : undefined;
+  return accessToken ? signInWith(accessToken) : undefined;
 }
 
 /** Makes the account that register() emailed a code for, with the same fields and the code. */
-export async function verifyRegistration(registration: Registration, code: string): Promise<Session> {
+export async function verifyRegistration(registration: Registration, code: string): Promise<SignedInUser> {
   const { accessToken } = await api<{ accessToken: string }>("/auth/register/verify", {
     method: "POST",
     json: { ...registration, code },
   });
-  return startSession(accessToken);
+  return signInWith(accessToken);
 }

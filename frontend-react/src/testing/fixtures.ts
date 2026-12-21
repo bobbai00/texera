@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import type { Role } from "@/lib/session";
+import type { Role } from "@/lib/sign-in";
 
 /** An account of the fake backend. As on the real one, the login name is also the display name. */
 export interface TestUser {

@@ -26,7 +26,7 @@ import { db } from "@/testing/mock-api";
 import { addComputingUnit } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { link, operator, workflowContent } from "@/testing/workflow";
 import { dashboardFollowMs, ExecutionClient, type ExecutionSnapshot } from "./client";
 import type { ExecutionRequest, ExecutionState } from "./protocol";

@@ -28,7 +28,7 @@ import { addChat, type AnswerStep, cutOff, readOnly } from "@/testing/mock-api/a
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { workflowContent } from "@/testing/workflow";
 import { chatListsKey } from "../api";
 import {
@@ -106,7 +106,7 @@ async function open(
       }>
       <div />
     </FloatingArea>,
-    { session: sessionFor(user) }
+    { signedIn: signedInUserFor(user) }
   );
   await screen.findByRole("region", { name: "Agent" });
   return { ...view, wid, panel: () => screen.getByRole("region", { name: "Agent" }) };
@@ -151,7 +151,7 @@ async function openAsking(onShowOperator = vi.fn(), before?: (workflowId: number
       panels={<Page />}>
       <div />
     </FloatingArea>,
-    { session: sessionFor(admin) }
+    { signedIn: signedInUserFor(admin) }
   );
   await screen.findByRole("region", { name: "Agent" });
   const densities = (workflowId = wid) => densitiesIn(workflowId);
@@ -171,7 +171,7 @@ async function openPanel(workflowId: number, user: TestUser) {
       }>
       <div />
     </FloatingArea>,
-    { session: sessionFor(user) }
+    { signedIn: signedInUserFor(user) }
   );
   await screen.findByRole("region", { name: "Agent" });
   return view;
@@ -181,7 +181,7 @@ async function openPanel(workflowId: number, user: TestUser) {
 async function sayAs(user: TestUser, chatId: number, content: string): Promise<WebSocket> {
   const url = new URL(`/api/agents/chats/${chatId}/socket`, window.location.href);
   url.protocol = "ws:";
-  url.searchParams.set("access-token", sessionFor(user).token);
+  url.searchParams.set("access-token", signedInUserFor(user).token);
   const socket = new WebSocket(url);
   // The service hears a socket once it has told it the chat.
   await new Promise(resolve => socket.addEventListener("message", resolve, { once: true }));

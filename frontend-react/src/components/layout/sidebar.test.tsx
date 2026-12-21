@@ -22,7 +22,7 @@ import { DatabaseIcon, MessageSquarePlusIcon, WorkflowIcon } from "lucide-react"
 import { describe, expect, it } from "vitest";
 import { admin } from "@/testing/fixtures";
 import { renderApp, renderWithProviders } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { type NavigationGroup, Sidebar } from "./sidebar";
 
 const navigation: NavigationGroup[] = [
@@ -134,7 +134,7 @@ describe("Sidebar", () => {
   });
 
   it("signs the user out from their menu, which opens the sign-in page from a page that only users have", async () => {
-    const { user } = renderApp("/computing-units", { session: sessionFor(admin) });
+    const { user } = renderApp("/computing-units", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Account" }));
     await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));

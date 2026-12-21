@@ -23,7 +23,7 @@ import { publicSettingsQuery } from "@/components/settings/api";
 import { ChatList } from "@/features/agent/components/chat-list";
 import { ProjectPicker } from "@/features/project/components/project-picker";
 import { navigationFor, worksHere } from "./navigation";
-import { useSession } from "./use-session";
+import { useSignedInUser } from "./use-signed-in-user";
 
 /**
  * The main navigation of the page being shown, for whoever is signed in, with their chats under "New chat", and the
@@ -31,10 +31,10 @@ import { useSession } from "./use-session";
  * which say what areas the navigation has, and, for a signed-in user, the project they work in.
  */
 export function useMainNavigation(): Pick<SidebarProps, "navigation" | "projectPicker"> {
-  const session = useSession();
+  const signedIn = useSignedInUser();
   const { data: settings } = useSuspenseQuery(publicSettingsQuery());
   return {
-    navigation: navigationFor(session, settings, <ChatList />),
-    ...(worksHere(session, settings) && { projectPicker: (compact: boolean) => <ProjectPicker compact={compact} /> }),
+    navigation: navigationFor(signedIn, settings, <ChatList />),
+    ...(worksHere(signedIn, settings) && { projectPicker: (compact: boolean) => <ProjectPicker compact={compact} /> }),
   };
 }

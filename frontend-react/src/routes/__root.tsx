@@ -21,7 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, Link, Outlet, useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 import type { RouterContext } from "@/app/router";
-import { getSession, publicKey, subscribe } from "@/lib/session";
+import { getSignedInUser, publicKey, subscribe } from "@/lib/sign-in";
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: Root,
@@ -32,17 +32,17 @@ function Root() {
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  // The session changes on sign-in and sign-out, when the server rejects the token, and when another
+  // The sign-in changes when someone signs in or out, when the server rejects the token, and when another
   // tab or the Angular app signs in or out. Forget the data of the last user, and run the route
-  // guards again: they send the user to the page that fits the new session.
+  // guards again: they send the user to the page that fits the new sign-in.
   useEffect(() => {
-    function onSessionChange() {
+    function onSignInChange() {
       queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== publicKey[0] });
       void router.invalidate();
     }
-    const unsubscribe = subscribe(onSessionChange);
+    const unsubscribe = subscribe(onSignInChange);
     // The server may have rejected the token while the first page loaded, before this listened.
-    if (!getSession()) onSessionChange();
+    if (!getSignedInUser()) onSignInChange();
     return unsubscribe;
   }, [router, queryClient]);
 

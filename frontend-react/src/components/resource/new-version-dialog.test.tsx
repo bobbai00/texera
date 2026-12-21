@@ -27,7 +27,7 @@ import { addDataset } from "@/testing/mock-api/dataset";
 import { addModel } from "@/testing/mock-api/model";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { versionedResourceQuery } from "./api";
 import { NewVersionDialog } from "./new-version-dialog";
 

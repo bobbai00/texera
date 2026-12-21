@@ -28,8 +28,8 @@ import { addDataset } from "@/testing/mock-api/dataset";
 import { addModel } from "@/testing/mock-api/model";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import type { Reader } from "@/lib/session";
-import { sessionFor } from "@/testing/session";
+import type { Reader } from "@/lib/sign-in";
+import { signedInUserFor } from "@/testing/sign-in";
 import { spokenText } from "@/testing/text";
 import { ResourceChip } from "./resource-chip";
 
@@ -65,7 +65,7 @@ function renderChip(path: ResourcePath, reader: Reader = "user") {
       path={path}
       reader={reader}
     />,
-    { session: reader === "user" ? sessionFor(admin) : undefined }
+    { signedIn: reader === "user" ? signedInUserFor(admin) : undefined }
   );
 }
 

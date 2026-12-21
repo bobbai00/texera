@@ -22,7 +22,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { recordDownloads, type SavedFile } from "@/testing/download";
 import { admin } from "@/testing/fixtures";
 import { server } from "@/testing/server";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { downloadFile } from "./download";
 
 // A link as the File Service gives one: to itself, by a path, with the grant in its query.

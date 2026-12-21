@@ -30,7 +30,7 @@ import { errorResponse } from "@/testing/mock-api/access";
 import { askRoom, openRooms, startSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
-import { sessionFor, signInAs } from "@/testing/session";
+import { signedInUserFor, signInAs } from "@/testing/sign-in";
 import { link, operator, piece, workflowContent } from "@/testing/workflow";
 
 // The service is tested as it is used: people enter a workflow's room with the app's own WorkflowRoom, and the
@@ -273,7 +273,7 @@ describe("the shared editing service", () => {
 });
 
 describe("the rooms' API, for someone outside the room", () => {
-  const bearer = (user: TestUser) => `Bearer ${sessionFor(user).token}`;
+  const bearer = (user: TestUser) => `Bearer ${signedInUserFor(user).token}`;
   const read = (user: TestUser, wid: number) =>
     askRoom({ method: "GET", path: `/rooms/${wid}`, authorization: bearer(user) });
   const change = (user: TestUser, wid: number, base: WorkflowContent, content: WorkflowContent) =>

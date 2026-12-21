@@ -21,13 +21,13 @@ import { screen, waitFor, within } from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vitest";
-import { getSession } from "@/lib/session";
+import { getSignedInUser } from "@/lib/sign-in";
 import { admin, newcomer, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { emailedCode } from "@/testing/mock-api/auth";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 async function signIn(user: UserEvent, { name, password }: Pick<TestUser, "name" | "password">) {
   await user.type(await screen.findByLabelText("Username"), name);
@@ -43,7 +43,7 @@ describe("the sign-in page", () => {
 
     expect(await screen.findByRole("region", { name: "Agent" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
-    expect(getSession()?.name).toBe(reader.name);
+    expect(getSignedInUser()?.name).toBe(reader.name);
   });
 
   it("shows an error for a wrong password", async () => {
@@ -52,7 +52,7 @@ describe("the sign-in page", () => {
     await signIn(user, { name: admin.name, password: "wrong-password" });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Incorrect username or password.");
-    expect(getSession()).toBeNull();
+    expect(getSignedInUser()).toBeNull();
   });
 
   it("shows the server's message when the server fails", async () => {
@@ -98,7 +98,7 @@ describe("the sign-in page", () => {
   });
 
   it("sends a user who is already signed in on", async () => {
-    renderApp("/sign-in", { session: sessionFor(admin) });
+    renderApp("/sign-in", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("region", { name: "Agent" })).toBeInTheDocument();
   });

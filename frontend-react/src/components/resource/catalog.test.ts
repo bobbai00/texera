@@ -22,7 +22,7 @@ import { ApiError } from "@/lib/api-client";
 import { admin as bob, reader as alice } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addWorkflow } from "@/testing/mock-api/workflow";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import {
   createConversation,
   deleteConversation,

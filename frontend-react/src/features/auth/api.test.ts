@@ -19,23 +19,23 @@
 
 import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vitest";
-import { getSession } from "@/lib/session";
+import { getSignedInUser } from "@/lib/sign-in";
 import { admin, reader } from "@/testing/fixtures";
 import { server } from "@/testing/server";
 import { signIn } from "./api";
 
 describe("signIn", () => {
-  it("signs in with the login name and starts the session", async () => {
-    const session = await signIn(reader.name, reader.password);
+  it("signs in with the login name and starts the sign-in", async () => {
+    const signedIn = await signIn(reader.name, reader.password);
 
-    expect(session).toMatchObject({ userId: reader.uid, name: reader.name, email: reader.email, role: "REGULAR" });
-    expect(getSession()).toEqual(session);
+    expect(signedIn).toMatchObject({ userId: reader.uid, name: reader.name, email: reader.email, role: "REGULAR" });
+    expect(getSignedInUser()).toEqual(signedIn);
   });
 
-  it("rejects a wrong password in plain words and starts no session", async () => {
+  it("rejects a wrong password in plain words and starts no sign-in", async () => {
     await expect(signIn(admin.name, "wrong")).rejects.toThrow("Incorrect username or password.");
 
-    expect(getSession()).toBeNull();
+    expect(getSignedInUser()).toBeNull();
   });
 
   it("passes on the server's message when the server fails", async () => {
@@ -48,12 +48,12 @@ describe("signIn", () => {
     await expect(signIn(admin.name, admin.password)).rejects.toThrow("There was an error processing your request.");
   });
 
-  it("rejects a token it cannot read and starts no session", async () => {
+  it("rejects a token it cannot read and starts no sign-in", async () => {
     server.use(http.post("/api/auth/login", () => HttpResponse.json({ accessToken: "not-a-token" })));
 
     await expect(signIn(admin.name, admin.password)).rejects.toThrow(
       "The server sent a sign-in token that could not be read."
     );
-    expect(getSession()).toBeNull();
+    expect(getSignedInUser()).toBeNull();
   });
 });

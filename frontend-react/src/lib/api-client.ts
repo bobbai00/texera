@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { getSession, signOut } from "./session";
+import { getSignedInUser, signOut } from "./sign-in";
 
 /** A call that failed: the HTTP status (0 when no response came) and a message to show people. */
 export class ApiError extends Error {
@@ -49,13 +49,13 @@ export interface ApiOptions {
 }
 
 /**
- * Calls the Texera API at /api + path, the same origin as the app. Sends the session's token, reads
+ * Calls the Texera API at /api + path, the same origin as the app. Sends the sign-in's token, reads
  * the response as asked, and turns every failure into an ApiError. A 401 to a call that carried a
- * token means the server no longer accepts it, so the session ends.
+ * token means the server no longer accepts it, so the sign-in ends.
  */
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const { method = "GET", query = {}, json, body, responseType = "json", signal } = options;
-  const token = getSession()?.token;
+  const token = getSignedInUser()?.token;
   const headers = new Headers(options.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (json !== undefined) headers.set("Content-Type", "application/json");

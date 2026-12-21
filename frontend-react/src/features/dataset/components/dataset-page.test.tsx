@@ -28,7 +28,7 @@ import { addChat } from "@/testing/mock-api/agent";
 import { addDataset, type DatasetSeed, type MockDataset } from "@/testing/mock-api/dataset";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
-import { sessionFor, signInAs } from "@/testing/session";
+import { signedInUserFor, signInAs } from "@/testing/sign-in";
 
 const irisCsv = "sepal_length,species\n5.1,setosa\n";
 const readme = "# Iris\n";
@@ -83,7 +83,7 @@ describe("DatasetPage", () => {
     const chat = addChat(db, { by: admin, title: "Keep this file" });
     const { did } = addIris();
     db.resources.find(each => each.id === did)!.createdIn = chat.id;
-    const made = renderApp(`/datasets/${did}`, { session: sessionFor(admin) });
+    const made = renderApp(`/datasets/${did}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText(/Made in the chat/)).toHaveTextContent(
       "Owner: texera · Created Nov 12, 2026 · Made in the chat Keep this file"
@@ -92,7 +92,7 @@ describe("DatasetPage", () => {
     made.unmount();
 
     const byHand = addDataset(db, { name: "by-hand" });
-    renderApp(`/datasets/${byHand.did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${byHand.did}`, { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("heading", { level: 1, name: "by-hand" })).toBeInTheDocument();
     expect(screen.queryByText(/chat Keep this file/)).not.toBeInTheDocument();
   });
@@ -102,7 +102,7 @@ describe("DatasetPage", () => {
     const { did } = addIris();
     db.resources.find(each => each.id === did)!.createdIn = chat.id;
 
-    renderApp(`/datasets/${did}`, { session: sessionFor(reader) });
+    renderApp(`/datasets/${did}`, { signedIn: signedInUserFor(reader) });
 
     expect(await screen.findByText(/Shared with you through the chat/)).toHaveTextContent(
       "Shared with you through the chat Keep this file"
@@ -116,7 +116,7 @@ describe("DatasetPage", () => {
     const { did } = addIris();
     server.use(http.get("/api/v1/datasets/:rid", () => HttpResponse.error()));
 
-    renderApp(`/datasets/${did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${did}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "iris" })).toBeInTheDocument();
     expect(screen.getByText(/^Owner: texera · Created Nov 12, 2026$/)).toBeVisible();
@@ -125,7 +125,7 @@ describe("DatasetPage", () => {
   it("shows the dataset's name, description, visibility, owner and date, and what the user may do with it", async () => {
     const iris = addIris();
 
-    renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "iris" })).toBeInTheDocument();
     expect(screen.getByText("Measurements of 150 iris flowers")).toBeInTheDocument();
@@ -139,7 +139,7 @@ describe("DatasetPage", () => {
   it("shows the newest version, with its files in their folders: folders first, then by name", async () => {
     const iris = addIris();
 
-    renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     expect(await versionPicker()).toHaveTextContent(/^v2 - add notes/);
     expect(fileNames()).toEqual(["README.md", "abstract.txt", "iris.csv"]);
@@ -151,7 +151,7 @@ describe("DatasetPage", () => {
   it("shows the version that the address names", async () => {
     const iris = addIris();
 
-    renderApp(`/datasets/${iris.did}?version=${iris.versions[0].dvid}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${iris.did}?version=${iris.versions[0].dvid}`, { signedIn: signedInUserFor(admin) });
 
     expect(await versionPicker()).toHaveTextContent(/^v1/);
     expect(fileNames()).toEqual(["iris.csv"]);
@@ -164,7 +164,7 @@ describe("DatasetPage", () => {
     const iris = addIris();
     const penguins = addDataset(db, { name: "penguins", versions: [{ name: "v1", files: { "penguins.csv": "" } }] });
 
-    renderApp(`/datasets/${iris.did}?version=${version(penguins)}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${iris.did}?version=${version(penguins)}`, { signedIn: signedInUserFor(admin) });
 
     expect(await versionPicker()).toHaveTextContent(/^v2 - add notes/);
     expect(fileNames()).toEqual(["README.md", "abstract.txt", "iris.csv"]);
@@ -172,7 +172,7 @@ describe("DatasetPage", () => {
 
   it("shows the version that is chosen, and puts it in the address", async () => {
     const iris = addIris();
-    const { user, router } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await versionPicker());
     await user.click(await screen.findByRole("option", { name: /^v1 / }));
@@ -185,7 +185,7 @@ describe("DatasetPage", () => {
   it("says so when the dataset has no versions yet", async () => {
     const iris = addDataset(db, { name: "iris" });
 
-    renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("No versions yet")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Version" })).not.toBeInTheDocument();
@@ -194,7 +194,7 @@ describe("DatasetPage", () => {
   it("says so when a version has no files", async () => {
     const iris = addDataset(db, { name: "iris", versions: [{ name: "v1 - remove every file", files: {} }] });
 
-    renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("This version has no files")).toBeInTheDocument();
   });
@@ -205,7 +205,7 @@ describe("DatasetPage", () => {
       name: "iris",
       versions: [{ name: "v1 - 50% sample", files: { "sepal+petal.csv": irisCsv } }],
     });
-    const { user } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Download sepal+petal.csv" }));
 
@@ -222,7 +222,7 @@ describe("DatasetPage", () => {
       })
     );
     const iris = addIris();
-    const { user } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Download iris.csv" }));
 
@@ -231,7 +231,7 @@ describe("DatasetPage", () => {
 
   it("makes a version of uploaded files, then shows it", async () => {
     const iris = addIris();
-    const { user, router } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     await openNewVersion(user);
     await user.upload(screen.getByLabelText("Add files"), new File(["species,island\n"], "penguins.csv"));
@@ -248,7 +248,7 @@ describe("DatasetPage", () => {
   it("keeps the files picked for one dataset off the page of another", async () => {
     const iris = addIris();
     const penguins = addDataset(db, { name: "penguins" });
-    const { user, router } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
     await openNewVersion(user);
     await user.upload(screen.getByLabelText("Add files"), new File(["5.1"], "iris.csv"));
     await screen.findByRole("list", { name: "Uploads" });
@@ -261,7 +261,7 @@ describe("DatasetPage", () => {
 
   it("keeps the files one user picked off the page of the next, when another tab signs in as someone else", async () => {
     const iris = addIris({ grants: [{ uid: reader.uid, privilege: "WRITE" }] });
-    const { user } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
     await openNewVersion(user);
     await user.upload(screen.getByLabelText("Add files"), new File(["5.1"], "iris.csv"));
     await screen.findByRole("list", { name: "Uploads" });
@@ -277,7 +277,7 @@ describe("DatasetPage", () => {
 
   it("opens the share dialog", async () => {
     const iris = addIris();
-    const { user } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "Share" }));
 
@@ -286,7 +286,7 @@ describe("DatasetPage", () => {
 
   it("deletes the dataset after asking, then opens the datasets, which no longer list it", async () => {
     addIris();
-    const { user, router } = renderApp("/datasets", { session: sessionFor(admin) });
+    const { user, router } = renderApp("/datasets", { signedIn: signedInUserFor(admin) });
     await user.click(await screen.findByRole("link", { name: "iris" }));
     // The list has its own "More actions for iris": wait for the dataset's page before opening its menu.
     await screen.findByRole("heading", { level: 1, name: "iris" });
@@ -302,7 +302,7 @@ describe("DatasetPage", () => {
 
   it("keeps the dataset when the deletion is cancelled", async () => {
     const iris = addIris();
-    const { user } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     const dialog = await chooseDelete(user);
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -319,7 +319,7 @@ describe("DatasetPage", () => {
       )
     );
     const iris = addIris();
-    const { user } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     const dialog = await chooseDelete(user);
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -336,7 +336,7 @@ describe("DatasetPage", () => {
   ])("lets someone view but not change the dataset when %s", async (_, seed) => {
     const iris = addIris(seed);
 
-    renderApp(`/datasets/${iris.did}`, { session: sessionFor(reader) });
+    renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(reader) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "iris" })).toBeInTheDocument();
     expect(fileNames()).toEqual(["README.md", "abstract.txt", "iris.csv"]);
@@ -349,7 +349,7 @@ describe("DatasetPage", () => {
   it("lets someone who may edit the dataset share it and add versions, but not delete it", async () => {
     const iris = addIris({ grants: [{ uid: reader.uid, privilege: "WRITE" }] });
 
-    renderApp(`/datasets/${iris.did}`, { session: sessionFor(reader) });
+    renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(reader) });
 
     expect(await screen.findByRole("button", { name: "Share" })).toBeInTheDocument();
     expect(screen.getByText("Can edit")).toBeInTheDocument();
@@ -358,7 +358,7 @@ describe("DatasetPage", () => {
   });
 
   it("shows the server's message when the dataset does not exist", async () => {
-    renderApp("/datasets/99", { session: sessionFor(admin) });
+    renderApp("/datasets/99", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Dataset 99 not found");
   });
@@ -366,13 +366,13 @@ describe("DatasetPage", () => {
   it("shows the server's message when the user may not see the dataset", async () => {
     const iris = addIris({ ownerUid: reader.uid });
 
-    renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("User has no access to this dataset");
   });
 
   it("finds no page for an address whose dataset id is not a number", async () => {
-    renderApp("/datasets/iris", { session: sessionFor(admin) });
+    renderApp("/datasets/iris", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("This page does not exist.")).toBeInTheDocument();
   });
@@ -383,7 +383,7 @@ describe("what is in a file of a dataset", () => {
 
   it("shows the file the user chooses as its kind reads best: a CSV file as a table of its rows", async () => {
     const iris = addIris();
-    const { user, router } = renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    const { user, router } = renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: "iris.csv" }));
 
@@ -405,7 +405,7 @@ describe("what is in a file of a dataset", () => {
       ],
     });
 
-    renderApp(`/datasets/${dataset.did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${dataset.did}`, { signedIn: signedInUserFor(admin) });
 
     const text = await within(await preview("README.md")).findByRole("article", { name: "Text of README.md" });
     expect(within(text).getByRole("heading", { level: 1 })).toHaveTextContent("Penguins");
@@ -415,7 +415,7 @@ describe("what is in a file of a dataset", () => {
   it("opens on the first file where the version has no README at its top", async () => {
     const iris = addIris();
 
-    renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     // Folders come first, so the first file is the README in notes/.
     expect(await preview("README.md")).toBeVisible();
@@ -427,7 +427,7 @@ describe("what is in a file of a dataset", () => {
       versions: [{ name: "v1", files: { "server.log": "a line of a log\n".repeat(140_000) } }],
     });
 
-    renderApp(`/datasets/${dataset.did}?file=server.log`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${dataset.did}?file=server.log`, { signedIn: signedInUserFor(admin) });
 
     const shown = await preview("server.log");
     expect(await within(shown).findByRole("textbox", { name: "Text of server.log" })).toHaveTextContent(
@@ -442,7 +442,7 @@ describe("what is in a file of a dataset", () => {
       versions: [{ name: "v1", files: { "weights.parquet": "PAR1" } }],
     });
     const downloads = recordDownloads();
-    const { user } = renderApp(`/datasets/${dataset.did}`, { session: sessionFor(admin) });
+    const { user } = renderApp(`/datasets/${dataset.did}`, { signedIn: signedInUserFor(admin) });
 
     const shown = await preview("weights.parquet");
     expect(await within(shown).findByText("No preview of this kind of file")).toBeVisible();
@@ -453,7 +453,7 @@ describe("what is in a file of a dataset", () => {
 
   it("keeps showing the chosen file in another version that has it, and the first in one that does not", async () => {
     const iris = addIris();
-    const { router } = renderApp(`/datasets/${iris.did}?file=abstract.txt`, { session: sessionFor(admin) });
+    const { router } = renderApp(`/datasets/${iris.did}?file=abstract.txt`, { signedIn: signedInUserFor(admin) });
     expect(await preview("abstract.txt")).toBeVisible();
 
     await router.navigate({
@@ -473,7 +473,7 @@ describe("what is in a file of a dataset", () => {
       )
     );
 
-    renderApp(`/datasets/${iris.did}`, { session: sessionFor(admin) });
+    renderApp(`/datasets/${iris.did}`, { signedIn: signedInUserFor(admin) });
 
     expect(await within(await preview("README.md")).findByRole("alert")).toHaveTextContent(
       "README.md could not be read."

@@ -18,14 +18,14 @@
  */
 
 import { redirect } from "@tanstack/react-router";
-import { getSession, isActive } from "@/lib/session";
+import { getSignedInUser, isActive } from "@/lib/sign-in";
 
 /**
  * Sends a guest away from what only a user has: someone who is not signed in to sign in, and back to the address
  * they asked for afterwards, and someone whose account may not use Texera to the page that says so.
  */
 export function requireUser(location: { href: string }): void {
-  const session = getSession();
-  if (!session) throw redirect({ to: "/sign-in", search: { redirect: location.href } });
-  if (!isActive(session)) throw redirect({ to: "/inactive" });
+  const signedIn = getSignedInUser();
+  if (!signedIn) throw redirect({ to: "/sign-in", search: { redirect: location.href } });
+  if (!isActive(signedIn)) throw redirect({ to: "/inactive" });
 }

@@ -18,12 +18,12 @@
  */
 
 import { createFileRoute, notFound, Outlet } from "@tanstack/react-router";
-import { getSession } from "@/lib/session";
+import { getSignedInUser } from "@/lib/sign-in";
 
 // The administration pages: for anyone but an administrator, there are none.
 export const Route = createFileRoute("/_signed-in/_dashboard/admin")({
   beforeLoad: () => {
-    if (getSession()?.role !== "ADMIN") throw notFound();
+    if (getSignedInUser()?.role !== "ADMIN") throw notFound();
   },
   component: Outlet,
 });

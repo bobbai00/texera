@@ -23,7 +23,7 @@ import type { ComputingUnit } from "@/components/resource/api";
 import { ExecutionClient, type ExecutionSnapshot } from "@/lib/execution/client";
 import { admin } from "@/testing/fixtures";
 import { renderWithProviders } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 import { operator, workflowContent } from "@/testing/workflow";
 import type { Execution } from "../use-execution";
 import { ExecutionControls } from "./execution-controls";
@@ -67,7 +67,7 @@ function renderControls(snapshot: Partial<ExecutionSnapshot>, { warehouseMissing
       content={content}
       executable
     />,
-    { session: sessionFor(admin) }
+    { signedIn: signedInUserFor(admin) }
   );
   return { ...rendered, calls };
 }

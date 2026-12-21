@@ -24,7 +24,7 @@ import { db } from "@/testing/mock-api";
 import { addExecutionRecord } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 describe("the quota page", () => {
   it("counts what the user made, and lists what their executions keep, the most first", async () => {
@@ -33,7 +33,7 @@ describe("the quota page", () => {
     addExecutionRecord(db, { wid: iris.wid, kept: { resultBytes: 1024, runTimeStatsBytes: 512, logBytes: 0 } });
     addExecutionRecord(db, { wid: iris.wid, kept: { resultBytes: 4 * 1024 ** 2, runTimeStatsBytes: 0, logBytes: 0 } });
 
-    renderApp("/quota", { session: sessionFor(admin) });
+    renderApp("/quota", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("Workflows you made")).toBeInTheDocument();
     expect(screen.getByText("Workflows you can open").nextElementSibling).toHaveTextContent("2");
@@ -51,7 +51,7 @@ describe("the quota page", () => {
       wid: iris.wid,
       kept: { resultBytes: 2048, runTimeStatsBytes: 0, logBytes: 0 },
     });
-    const { user } = renderApp("/quota", { session: sessionFor(admin) });
+    const { user } = renderApp("/quota", { signedIn: signedInUserFor(admin) });
 
     await user.click(await screen.findByRole("button", { name: `Delete what execution ${eid} keeps` }));
 

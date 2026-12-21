@@ -26,7 +26,7 @@ import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
-import { signInAs } from "@/testing/session";
+import { signInAs } from "@/testing/sign-in";
 import { operator, workflowContent } from "@/testing/workflow";
 import { stopExecution } from "./api";
 
@@ -36,7 +36,7 @@ describe("stopExecution", () => {
     const theirs = addWorkflow(db, { name: "Theirs", ownerUid: reader.uid });
     const { eid } = addExecutionRecord(db, { wid: theirs.wid, uid: reader.uid, status: 1 });
 
-    // A 401, which ends the session: the list offers no stop for such a workflow.
+    // A 401, which ends the sign-in: the list offers no stop for such a workflow.
     await expect(stopExecution({ workflowId: theirs.wid, executionId: eid })).rejects.toEqual(
       new ApiError(401, "HTTP 401 Unauthorized", { code: 401, message: "HTTP 401 Unauthorized" })
     );

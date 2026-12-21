@@ -19,14 +19,14 @@
 
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { signOut } from "@/lib/session";
+import { signOut } from "@/lib/sign-in";
 import { admin } from "@/testing/fixtures";
 import { renderApp } from "@/testing/render";
-import { sessionFor } from "@/testing/session";
+import { signedInUserFor } from "@/testing/sign-in";
 
 describe("every page", () => {
-  it("forgets the last user's data when the session ends", async () => {
-    const { queryClient } = renderApp("/computing-units", { session: sessionFor(admin) });
+  it("forgets the last user's data when the sign-in ends", async () => {
+    const { queryClient } = renderApp("/computing-units", { signedIn: signedInUserFor(admin) });
     await screen.findByRole("heading", { name: "Computing units" });
     queryClient.setQueryData(["datasets"], [{ name: "patients" }]);
 
@@ -37,7 +37,7 @@ describe("every page", () => {
   });
 
   it("shows the way back from an address that is no page", async () => {
-    renderApp("/user/dataset", { session: sessionFor(admin) });
+    renderApp("/user/dataset", { signedIn: signedInUserFor(admin) });
 
     expect(await screen.findByText("This page does not exist.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "datasets" })).toHaveAttribute("href", "/datasets");

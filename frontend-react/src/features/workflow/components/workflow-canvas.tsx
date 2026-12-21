@@ -62,7 +62,7 @@ import type { Insets } from "@/components/floating/geometry";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { ResourcePath } from "@/lib/resource-path";
-import type { Reader } from "@/lib/session";
+import type { Reader } from "@/lib/sign-in";
 import { currentTheme, subscribeToTheme } from "@/lib/theme";
 import {
   type CardChips,

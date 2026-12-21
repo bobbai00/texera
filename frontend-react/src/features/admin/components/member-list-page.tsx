@@ -29,7 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDate } from "@/lib/format";
-import type { Role } from "@/lib/session";
+import type { Role } from "@/lib/sign-in";
 import { memberListQuery, membersKey, updateMember } from "../api";
 
 export interface MemberListPageProps {
