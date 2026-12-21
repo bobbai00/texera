@@ -20,28 +20,42 @@
 import { describe, expect, it } from "vitest";
 import { link, operator, workflowContent } from "@/testing/workflow";
 import { inputSchemas, readableError, readCompilation } from "./compilation";
+import { sentWorkflow } from "./plan";
 
 const text = (attributeName: string) => ({ attributeName, attributeType: "string" });
 
 describe("readCompilation", () => {
-  it("reads what each operator puts out, port by port", () => {
-    const compilation = readCompilation({
-      operatorOutputSchemas: { scan: { "0_false": [text("species")] }, join: { "0_false": null } },
-    });
+  const workflow = sentWorkflow(
+    workflowContent(
+      [operator("CSVFileScan", "scan"), operator("Filter", "filter"), operator("HashJoin", "join")],
+      [link("scan", "filter"), link("scan", "join", 0), link("filter", "join", 1)]
+    )
+  );
 
+  it("reads what each operator puts out on the port that makes each of its results", () => {
+    const compilation = readCompilation(
+      { resultSchemas: { "scan:output-0": [text("species")], "join:output-0": null } },
+      workflow
+    );
+
+    // The filter was not compiled: the service names none of its results.
     expect(compilation.outputSchemas).toEqual({ scan: [[text("species")]], join: [undefined] });
     expect(compilation.errors).toEqual({});
   });
 
   it("says in plain words why an operator does not compile", () => {
-    const compilation = readCompilation({
-      operatorErrors: {
-        filter: {
-          message: "java.lang.RuntimeException: Operator is not configured properly: requirement failed: no predicate",
+    const compilation = readCompilation(
+      {
+        operatorErrors: {
+          filter: {
+            message:
+              "java.lang.RuntimeException: Operator is not configured properly: requirement failed: no predicate",
+          },
+          join: { message: "", details: "scala.MatchError: null" },
         },
-        join: { message: "", details: "scala.MatchError: null" },
       },
-    });
+      workflow
+    );
 
     expect(compilation.errors).toEqual({ filter: "No predicate", join: "Some settings are missing or not valid." });
   });

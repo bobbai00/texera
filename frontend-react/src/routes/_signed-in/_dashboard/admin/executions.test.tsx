@@ -20,7 +20,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ExecutionClient } from "@/lib/execution/client";
-import { logicalPlan } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/plan";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
@@ -109,10 +109,7 @@ describe("the executions page of the administration", () => {
     onTestFinished(() => someone.close());
     someone.connect();
     await waitFor(() => expect(someone.snapshot().connected).toBe(true));
-    const execute = () =>
-      someone.start(logicalPlan(workflowContent([operator("Limit", "limit", { limit: 1 })])), {
-        dataTransferBatchSize: 400,
-      });
+    const execute = () => someone.start(sentWorkflow(workflowContent([operator("Limit", "limit", { limit: 1 })])));
     await execute();
     await waitFor(() => expect(db.executions[workflow.wid]?.state).toBe("Running"));
     return { workflow, execute };
@@ -154,7 +151,7 @@ describe("the executions page of the administration", () => {
     onTestFinished(() => theirs.close());
     theirs.connect();
     await waitFor(() => expect(theirs.snapshot().connected).toBe(true));
-    await theirs.start(logicalPlan(content), { dataTransferBatchSize: 400 });
+    await theirs.start(sentWorkflow(content));
     await waitFor(() => expect(db.executions[workflow.wid]?.state).toBe("Running"));
     const { user } = renderApp("/admin/executions", { signedIn: signedInUserFor(admin) });
 

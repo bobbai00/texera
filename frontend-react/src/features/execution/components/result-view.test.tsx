@@ -22,8 +22,7 @@ import { ws } from "msw";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { earlierWords, ExecutionClient, type OperatorResult } from "@/lib/execution/client";
-import { defaultSettings } from "@/lib/workflow/model";
-import { logicalPlan } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/plan";
 import { admin } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
@@ -48,7 +47,7 @@ const penguins = {
 
 /** scan -> filter (heavier than the mass) -> limit: the limit's rows are kept as the result. */
 const heavierThan = (mass: string) =>
-  logicalPlan(
+  sentWorkflow(
     workflowContent(
       [
         operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
@@ -60,7 +59,7 @@ const heavierThan = (mass: string) =>
   );
 
 /** scan -> filter (heavier than 3600), whose result is kept -> limit to the first: two results, of 2 rows and of 1. */
-const bothKept = logicalPlan(
+const bothKept = sentWorkflow(
   workflowContent(
     [
       operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
@@ -143,7 +142,7 @@ describe("ResultView", () => {
     const client = await connected();
     renderWithProviders(<Watched client={client} />);
 
-    await client.start(heavierThan("4000"), defaultSettings);
+    await client.start(heavierThan("4000"));
 
     const result = screen.getByRole("region", { name: "Result of limit" });
     expect(await within(result).findByText("1 row · page 1 of 1")).toBeVisible();
@@ -160,12 +159,12 @@ describe("ResultView", () => {
   it("shows the rows of each execution, though the one before it kept a result of the same operator", async () => {
     const client = await connected();
     renderWithProviders(<Watched client={client} />);
-    await client.start(heavierThan("3600"), defaultSettings);
+    await client.start(heavierThan("3600"));
     const result = screen.getByRole("region", { name: "Result of limit" });
     await within(result).findByText("2 rows · page 1 of 1");
     expect(rowsIn(result)).toEqual(["species stringmass integer", "Adelie3750", "Gentoo5000"]);
 
-    await client.start(heavierThan("4000"), defaultSettings);
+    await client.start(heavierThan("4000"));
 
     await within(result).findByText("1 row · page 1 of 1");
     expect(rowsIn(result)).toEqual(["species stringmass integer", "Gentoo5000"]);
@@ -180,7 +179,7 @@ describe("ResultView", () => {
       />
     );
 
-    await client.start(bothKept, defaultSettings);
+    await client.start(bothKept);
 
     const filter = screen.getByRole("region", { name: "Result of filter" });
     expect(await within(filter).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
@@ -194,7 +193,7 @@ describe("ResultView", () => {
     const say = speakForTheEngine();
     const client = await connected();
     renderWithProviders(<Watched client={client} />);
-    await client.start(heavierThan("3600"), defaultSettings);
+    await client.start(heavierThan("3600"));
     const result = screen.getByRole("region", { name: "Result of limit" });
     await within(result).findByText("2 rows · page 1 of 1");
 
@@ -204,7 +203,7 @@ describe("ResultView", () => {
     await vi.waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Uninitialized"));
     expect(rowsIn(result)).toEqual(["species stringmass integer", "Adelie3750", "Gentoo5000"]);
 
-    await client.start(heavierThan("4000"), defaultSettings);
+    await client.start(heavierThan("4000"));
     await within(result).findByText("1 row · page 1 of 1");
     say({ type: "WorkflowStateEvent", state: "Uninitialized" });
 
@@ -229,7 +228,7 @@ describe("ResultView", () => {
     expect(words).toMatch(/^From an earlier execution · ended /);
 
     // The execution shown keeps the limit's row alone.
-    await client.start(heavierThan("4000"), defaultSettings);
+    await client.start(heavierThan("4000"));
 
     // The filter's rows are the earlier execution's, read from the result service, and its view says whose they are.
     const filter = screen.getByRole("region", { name: "Result of filter" });

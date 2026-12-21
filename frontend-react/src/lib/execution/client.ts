@@ -29,8 +29,7 @@ import { api, ApiError } from "@/lib/api-client";
 import { formatTime } from "@/lib/format";
 import { getSignedInUser } from "@/lib/sign-in";
 import type { Attribute } from "@/lib/workflow/compilation";
-import type { WorkflowSettings } from "@/lib/workflow/model";
-import { type LogicalPlan, upstreamFirst } from "@/lib/workflow/plan";
+import { type SentWorkflow, upstreamFirst } from "@/lib/workflow/plan";
 import type {
   CreateExecutionRequest,
   ExecutionEvent,
@@ -260,15 +259,15 @@ export class ExecutionClient {
   }
 
   /**
-   * Starts an execution of the plan: the Dashboard service creates it, and has this unit start it. It replaces the
-   * workflow's execution on this unit, whoever started that one. Where the deployment has warehouses, the
-   * execution keeps its results in the one that is named. An execution up to an operator is given the part of the
-   * workflow that it needs, as `logicalPlan(content, operatorId)` makes it.
+   * Starts an execution of the workflow, under its settings: the Dashboard service creates it, and has this unit
+   * start it. It replaces the workflow's execution on this unit, whoever started that one. Where the deployment has
+   * warehouses, the execution keeps its results in the one that is named. With a target, the execution executes up
+   * to that result.
    *
    * @returns once the service has answered, whatever it answered: it never fails, and what became of the start is
    *          in the snapshot
    */
-  start(plan: LogicalPlan, settings: WorkflowSettings, warehouseId?: number): Promise<void> {
+  start(workflow: SentWorkflow, warehouseId?: number, target?: string): Promise<void> {
     const start = ++this.starts;
     this.pendingStart = start;
     this.killOnceCreated = false;
@@ -286,8 +285,8 @@ export class ExecutionClient {
     const request: CreateExecutionRequest = {
       wid: this.workflowId,
       executionName: "",
-      logicalPlan: plan,
-      workflowSettings: settings,
+      workflow,
+      ...(target === undefined ? {} : { target }),
       emailNotificationEnabled: false,
       computingUnitId: this.computingUnitId,
       // What is not asked for is left out: the service refuses a warehouse where there are none.
@@ -299,7 +298,7 @@ export class ExecutionClient {
         // A success whose body could not be read created the execution all the same.
         error instanceof ApiError && error.status >= 200 && error.status < 300
           ? this.created(start, undefined)
-          : this.notCreated(start, error, plan)
+          : this.notCreated(start, error, workflow)
     );
   }
 
@@ -362,7 +361,7 @@ export class ExecutionClient {
   }
 
   /** The service's answer to the start counted `start`: it did not start an execution, for the reason `error` gives. */
-  private notCreated(start: number, error: unknown, plan: LogicalPlan): void {
+  private notCreated(start: number, error: unknown, workflow: SentWorkflow): void {
     if (this.pendingStart !== start) return;
     this.pendingStart = undefined;
     this.killOnceCreated = false;
@@ -372,7 +371,10 @@ export class ExecutionClient {
       this.update({ notice: failureMessage(error) });
       return;
     }
-    this.update({ state: "Failed", errors: operatorErrorsOf(error, plan) ?? [{ message: failureMessage(error) }] });
+    this.update({
+      state: "Failed",
+      errors: operatorErrorsOf(error, workflow) ?? [{ message: failureMessage(error) }],
+    });
   }
 
   /** Asks something of an execution: what was not done before is not told any more. */
@@ -601,16 +603,16 @@ function serviceAnswerOf(error: unknown): { message: string; operatorErrors?: un
 
 /**
  * The operators' errors of a start that failed because the workflow does not compile, each on its operator: the
- * plan's operators each after those it reads from, so that the cause of a chain of errors comes first, then any
+ * workflow's operations each after those it reads from, so that the cause of a chain of errors comes first, then any
  * other in the order of its id, as the service keys them in no order. Undefined for any other failure.
  */
-function operatorErrorsOf(error: unknown, plan: LogicalPlan): ExecutionError[] | undefined {
+function operatorErrorsOf(error: unknown, workflow: SentWorkflow): ExecutionError[] | undefined {
   const operatorErrors = serviceAnswerOf(error)?.operatorErrors;
   if (typeof operatorErrors !== "object" || operatorErrors === null || Array.isArray(operatorErrors)) return undefined;
   const byOperator = operatorErrors as Record<string, Partial<FatalError> | null>;
   const ids = Object.keys(byOperator).filter(id => typeof byOperator[id]?.message === "string");
   if (ids.length === 0) return undefined;
-  const inPlan = upstreamFirst(plan).filter(id => ids.includes(id));
+  const inPlan = upstreamFirst(workflow).filter(id => ids.includes(id));
   const others = ids.filter(id => !inPlan.includes(id)).sort();
   return [...inPlan, ...others].map(operatorId => {
     const { message, details } = byOperator[operatorId] as FatalError;

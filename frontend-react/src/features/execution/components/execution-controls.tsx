@@ -23,7 +23,7 @@ import { resourceKinds } from "@/components/resource/kinds";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { logicalPlan } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/plan";
 import { type Execution, underWayOnUnit, unitProblem } from "../use-execution";
 
 export interface ExecutionControlsProps {
@@ -139,7 +139,7 @@ export function ExecutionControls({ execution, content, executable }: ExecutionC
         <Button
           disabled={problem !== undefined || !executable || content.operators.length === 0}
           title={problem}
-          onClick={() => void client?.start(logicalPlan(content), content.settings, warehouse?.id)}>
+          onClick={() => void client?.start(sentWorkflow(content), warehouse?.id)}>
           <PlayIcon />
           Execute
         </Button>

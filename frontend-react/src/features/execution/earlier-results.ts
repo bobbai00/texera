@@ -28,7 +28,7 @@ import { useCallback, useMemo } from "react";
 import { useDelayed } from "@/components/use-delayed";
 import type { OperatorResult } from "@/lib/execution/client";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { executablePart, type LogicalPlan, logicalPlan } from "@/lib/workflow/plan";
+import { executablePart, type SentWorkflow, sentWorkflow, upstreamFirst } from "@/lib/workflow/plan";
 import { type KeptResult, keptResultQuery, type SavedResult, savedResults } from "./api";
 import type { Execution } from "./use-execution";
 
@@ -73,11 +73,11 @@ export function useEarlierResults(
   { snapshot, recorded, warehouse }: Pick<Execution, "snapshot" | "recorded" | "warehouse">
 ): Record<string, OperatorResult> {
   const shown = snapshot.results;
-  const plan = useMemo(() => executablePart(logicalPlan(content), problems), [content, problems]);
+  const workflow = useMemo(() => executablePart(sentWorkflow(content), problems), [content, problems]);
   // The workflow is asked about as it was a moment ago, and only if the execution shown lacks a result of it.
-  const planKey = useDelayed(JSON.stringify(plan), earlierResultsDelayMs);
-  const asked = useMemo(() => JSON.parse(planKey) as LogicalPlan, [planKey]);
-  const lacking = asked.operators.some(operator => !((operator.operatorID as string) in shown));
+  const workflowKey = useDelayed(JSON.stringify(workflow), earlierResultsDelayMs);
+  const asked = useMemo(() => JSON.parse(workflowKey) as SentWorkflow, [workflowKey]);
+  const lacking = upstreamFirst(asked).some(operatorId => !(operatorId in shown));
   const { data: saved = none } = useQuery({
     // What holds changes with the workflow, and with each execution that is created, which the one shown tells.
     queryKey: [
@@ -85,7 +85,7 @@ export function useEarlierResults(
       workflowId,
       warehouse?.id ?? null,
       recorded?.id ?? snapshot.executionId ?? null,
-      planKey,
+      workflowKey,
     ],
     queryFn: () => savedResults(workflowId, asked, warehouse?.id),
     enabled: lacking,

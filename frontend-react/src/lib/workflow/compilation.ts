@@ -18,10 +18,11 @@
  */
 
 // What the compiling service says about a workflow (POST /compile, WorkflowCompilationResource.scala): the
-// columns each operator puts out, and why an operator cannot be compiled. The editor offers those columns where
-// a property names a column, and marks the operators that do not compile.
+// columns of each result, and why an operator cannot be compiled. The editor offers the columns each operator puts
+// out where a property names a column, and marks the operators that do not compile.
 
 import { type Link, portIndex } from "./model";
+import type { SentWorkflow } from "./plan";
 
 /** A column of an operator's input or output (Attribute.java). */
 export interface Attribute {
@@ -29,9 +30,9 @@ export interface Attribute {
   attributeType: string;
 }
 
-/** The service's answer. A port's key is its place and whether it is internal, such as "0_false". */
+/** The service's answer: the columns of each result by its id, null where unknown, and the errors by operator. */
 export interface CompilationAnswer {
-  operatorOutputSchemas?: Record<string, Record<string, Attribute[] | null>>;
+  resultSchemas?: Record<string, Attribute[] | null>;
   operatorErrors?: Record<string, { message?: string; details?: string }>;
 }
 
@@ -47,13 +48,16 @@ export interface Compilation {
 
 export const noCompilation: Compilation = { outputSchemas: {}, errors: {} };
 
-/** Reads the service's answer: what each operator puts out, and why one does not compile. */
-export function readCompilation(answer: CompilationAnswer): Compilation {
+/**
+ * Reads the service's answer to `workflow`: what each operator puts out, on the port that makes each of its results,
+ * and why one does not compile.
+ */
+export function readCompilation(answer: CompilationAnswer, workflow: SentWorkflow): Compilation {
   const outputSchemas: PortSchemas = {};
-  for (const [operatorId, ports] of Object.entries(answer.operatorOutputSchemas ?? {})) {
-    outputSchemas[operatorId] = [];
-    for (const [key, schema] of Object.entries(ports))
-      outputSchemas[operatorId][Number(key.split("_")[0])] = schema ?? undefined;
+  for (const result of workflow.results) {
+    if (!(result.id in (answer.resultSchemas ?? {}))) continue;
+    outputSchemas[result.operation] ??= [];
+    outputSchemas[result.operation][portIndex(result.port).index] = answer.resultSchemas?.[result.id] ?? undefined;
   }
   const errors: Compilation["errors"] = {};
   for (const [operatorId, error] of Object.entries(answer.operatorErrors ?? {})) {

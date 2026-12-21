@@ -22,7 +22,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ComputingUnit } from "@/components/resource/api";
 import { ExecutionClient, type ExecutionSnapshot } from "@/lib/execution/client";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { logicalPlan } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/plan";
 import { link, operator, workflowContent } from "@/testing/workflow";
 import type { Execution } from "./use-execution";
 import { useExecutionUpTo } from "./use-execution-up-to";
@@ -78,18 +78,14 @@ function executionUpTo({ snapshot = {}, client: withClient, warehouseMissing = f
 }
 
 describe("useExecutionUpTo", () => {
-  it("executes the operator and what it needs, never naming a target, so that each kept result is kept", () => {
+  it("sends the whole workflow with the operator's result as the target", () => {
     const { upTo, start } = executionUpTo();
 
     const filter = upTo("filter");
     expect(filter.problem).toBeUndefined();
     filter.start();
 
-    expect(start).toHaveBeenCalledExactlyOnceWith(logicalPlan(content, "filter"), content.settings, 4);
-    const [plan] = start.mock.calls[0];
-    expect(plan.operators.map(each => each.operatorID)).toEqual(["scan", "filter"]);
-    expect(plan.opsToViewResult).toEqual(["scan"]);
-    expect(plan).not.toHaveProperty("targetOperatorId");
+    expect(start).toHaveBeenCalledExactlyOnceWith(sentWorkflow(content), 4, "filter:output-0");
   });
 
   it.each<[string, Setup, string]>([

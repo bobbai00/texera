@@ -25,7 +25,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createQueryClient } from "@/app/query-client";
 import type { ExecutionSnapshot, OperatorResult } from "@/lib/execution/client";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { logicalPlan } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/plan";
 import { admin } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addExecutionRecord, resultKeys } from "@/testing/mock-api/execution";
@@ -102,7 +102,7 @@ describe("useEarlierResults", () => {
   /** A workflow of the admin's, with an execution of theirs that kept the limit's rows and the chart. */
   function executedOnce(content: WorkflowContent) {
     const { wid } = addWorkflow(db, { name: "Penguins" });
-    const { limit, chart } = resultKeys(logicalPlan(content));
+    const { limit, chart } = resultKeys(sentWorkflow(content));
     const { eid } = addExecutionRecord(db, {
       wid,
       results: { limit: penguins, chart: bars },

@@ -24,7 +24,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
 import type { ExecutionStateAnswer } from "@/lib/execution/protocol";
-import type { LogicalPlan } from "@/lib/workflow/plan";
+import type { SentWorkflow } from "@/lib/workflow/plan";
 
 /** A warehouse: where an execution keeps its results, on a deployment that gives each user their own. */
 export interface Warehouse {
@@ -426,19 +426,19 @@ export interface SavedResult extends KeptResultEntry {
 }
 
 /**
- * The results of the user's own executions that still hold for a workflow as it is: for each operator of the plan,
+ * The results of the user's own executions that still hold for a workflow as it is: for each operator it executes,
  * the newest one that their next execution would read in place of computing it again. The Dashboard service decides
  * which, by the rule an execution reuses results by, so an operator that changed, or that depends on one that did or
  * on a file that did, has none. An operator that does not compile has none either.
  */
 export async function savedResults(
   workflowId: number,
-  plan: LogicalPlan,
+  workflow: SentWorkflow,
   warehouseId?: number
 ): Promise<SavedResult[]> {
   const answers = await api<SavedResultAnswer[]>("/executions/saved-results", {
     method: "POST",
-    json: { wid: workflowId, logicalPlan: plan, ...(warehouseId !== undefined && { warehouseId }) },
+    json: { wid: workflowId, workflow, ...(warehouseId !== undefined && { warehouseId }) },
   });
   return answers
     .filter(({ portIndex }) => portIndex === 0)

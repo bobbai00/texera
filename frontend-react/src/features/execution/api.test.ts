@@ -25,7 +25,7 @@ import { addComputingUnit, addExecutionRecord, resultKeys } from "@/testing/mock
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { signInAs } from "@/testing/sign-in";
 import { link, operator, workflowContent } from "@/testing/workflow";
-import { logicalPlan } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/plan";
 import {
   executionHistoryQuery,
   executionStatisticsQuery,
@@ -223,7 +223,7 @@ describe("the results that still hold for a workflow", () => {
   };
   /** A scan that a limit and a chart read from, the limit taking so many rows. */
   const planTaking = (limit: number) =>
-    logicalPlan(
+    sentWorkflow(
       workflowContent(
         [
           operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),

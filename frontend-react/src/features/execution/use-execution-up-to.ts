@@ -19,7 +19,7 @@
 
 import { useCallback } from "react";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { type LogicalPlan, logicalPlan } from "@/lib/workflow/plan";
+import { type SentWorkflow, sentWorkflow, upstreamFirst } from "@/lib/workflow/plan";
 import { type Execution, unitProblem } from "./use-execution";
 
 /** Executing a workflow up to one of its operators: why it cannot be done now, or else how to start it. */
@@ -31,9 +31,9 @@ export interface ExecutionUpTo {
 }
 
 /**
- * Executing the workflow up to an operator, as its card and the canvas's menu offer: the operator and what it needs
- * is all that is sent, never a target, so that each of them that is marked to keep its result keeps it. Gives, for
- * an operator, whether it can be done now and how.
+ * Executing the workflow up to an operator, as its card and the canvas's menu offer: the whole workflow is sent, with
+ * the operator's result as the target, and the services execute the operator and what it needs, each of them that is
+ * marked to keep its result keeping it. Gives, for an operator, whether it can be done now and how.
  */
 export function useExecutionUpTo(
   execution: Execution,
@@ -44,12 +44,13 @@ export function useExecutionUpTo(
   const { client, snapshot, warehouse, warehouseMissing } = execution;
   return useCallback(
     (operatorId: string) => {
-      const plan = logicalPlan(content, operatorId);
-      const problem = problemOf({ client, snapshot, warehouseMissing }, plan, operatorId, problems);
+      const workflow = sentWorkflow(content);
+      const target = workflow.results.find(result => result.operation === operatorId);
+      const problem = problemOf({ client, snapshot, warehouseMissing }, workflow, operatorId, problems, target);
       return {
         problem,
         start: () => {
-          if (problem === undefined) void client?.start(plan, content.settings, warehouse?.id);
+          if (problem === undefined) void client?.start(workflow, warehouse?.id, target?.id);
         },
       };
     },
@@ -57,20 +58,21 @@ export function useExecutionUpTo(
   );
 }
 
-/** What keeps the plan of the workflow up to an operator from being executed now: the unit, or what the plan holds. */
+/** What keeps the workflow from being executed up to an operator now: the unit, or what the workflow holds. */
 function problemOf(
   execution: Pick<Execution, "client" | "snapshot" | "warehouseMissing">,
-  plan: LogicalPlan,
+  workflow: SentWorkflow,
   operatorId: string,
-  problems: Record<string, string>
+  problems: Record<string, string>,
+  target: SentWorkflow["results"][number] | undefined
 ): string | undefined {
   const unit = unitProblem(execution);
   if (unit) return unit;
-  // An operator left out of executions is in the plan of nothing.
-  if (!plan.operators.some(operator => operator.operatorID === operatorId)) return "It is left out of executions.";
+  // An operator left out of executions is executed by nothing.
+  const needed = upstreamFirst(workflow, operatorId);
+  if (!needed.includes(operatorId)) return "It is left out of executions.";
+  if (target === undefined) return "It makes no result to execute up to.";
   if (operatorId in problems) return problems[operatorId];
-  if (plan.operators.some(operator => (operator.operatorID as string) in problems)) {
-    return "An operator it needs cannot be executed as it is.";
-  }
+  if (needed.some(id => id in problems)) return "An operator it needs cannot be executed as it is.";
   return undefined;
 }

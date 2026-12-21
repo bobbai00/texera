@@ -25,21 +25,23 @@
 // does not know, so a request holds exactly what is typed here. Only the events the app shows are typed.
 
 import type { Attribute } from "@/lib/workflow/compilation";
-import type { WorkflowSettings } from "@/lib/workflow/model";
-import type { LogicalPlan } from "@/lib/workflow/plan";
+import type { SentWorkflow } from "@/lib/workflow/plan";
 
 /**
  * What POST /api/executions is asked to create (CreateExecutionRequest.scala). The route also takes
- * `targetOperatorId` and `replayFromExecution`, which the app leaves out: an execution up to an operator is sent
- * only the part of the workflow it needs (`logicalPlan(content, operatorId)`), so that every operator in it that is
- * marked to keep its result keeps it, where the service's own cut keeps only the target's.
+ * `replayFromExecution`, which the app leaves out.
  */
 export interface CreateExecutionRequest {
   wid: number;
   /** Empty for the default name. */
   executionName: string;
-  logicalPlan: LogicalPlan;
-  workflowSettings: WorkflowSettings;
+  /** The workflow as it stands, with the settings it is executed under. */
+  workflow: SentWorkflow;
+  /**
+   * The result the execution executes up to: the operation that makes it and those it reads from are executed, and
+   * the results they keep are kept. Left out for the whole workflow.
+   */
+  target?: string;
   emailNotificationEnabled: boolean;
   computingUnitId: number;
   /** Where the execution keeps its results: required on a deployment with warehouses, refused on one without. */

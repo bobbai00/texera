@@ -24,7 +24,7 @@ import { inputSchemas, noCompilation, type PortSchemas } from "@/lib/workflow/co
 import { type History, WorkflowDocument } from "@/lib/workflow/document";
 import type { WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata, OperatorSchema } from "@/lib/workflow/operator-schema";
-import { logicalPlan } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/plan";
 import { type RoomState, WorkflowRoom } from "@/lib/workflow/room";
 import { columnProblems, operatorProblems } from "@/lib/workflow/validation";
 import { compile } from "./api";
@@ -90,17 +90,17 @@ export function useWorkflowEditing(workflowId: number, metadata: OperatorMetadat
   const schemas = useMemo(() => new Map(metadata.operators.map(schema => [schema.operatorType, schema])), [metadata]);
 
   const invalid = useMemo(() => operatorProblems(content, schemas), [content, schemas]);
-  // Only the operators that are complete are compiled: the service refuses a plan with a value of the wrong type.
-  const plan = useMemo(
+  // Only the operators that are complete are compiled: the service refuses a workflow with a value of the wrong type.
+  const workflow = useMemo(
     () =>
-      logicalPlan({ ...content, operators: content.operators.filter(operator => !(operator.operatorID in invalid)) }),
+      sentWorkflow({ ...content, operators: content.operators.filter(operator => !(operator.operatorID in invalid)) }),
     [content, invalid]
   );
-  const planKey = useDelayed(JSON.stringify(plan), compileDelayMs);
+  const workflowKey = useDelayed(JSON.stringify(workflow), compileDelayMs);
   const { data: compilation = noCompilation } = useQuery({
-    queryKey: ["compilation", planKey],
-    queryFn: () => compile(JSON.parse(planKey) as typeof plan),
-    enabled: plan.operators.length > 0,
+    queryKey: ["compilation", workflowKey],
+    queryFn: () => compile(JSON.parse(workflowKey) as typeof workflow),
+    enabled: workflow.operations.length > 0,
     // The last answer stands until the next one is there, so the column choices do not come and go.
     placeholderData: keepPreviousData,
     staleTime: Infinity,

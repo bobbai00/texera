@@ -41,7 +41,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { saveText } from "@/lib/download";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { logicalPlan } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/plan";
 import { workflowToPython } from "../api";
 import type { CardDensity } from "./workflow-canvas";
 
@@ -146,10 +146,10 @@ export function WorkflowMenu({
 }
 
 function PythonCode({ name, content }: { name: string; content: WorkflowContent }) {
-  const plan = logicalPlan(content);
+  const workflow = sentWorkflow(content);
   const { data: code, error } = useQuery({
-    queryKey: ["workflowToPython", JSON.stringify(plan)],
-    queryFn: () => workflowToPython(plan),
+    queryKey: ["workflowToPython", JSON.stringify(workflow)],
+    queryFn: () => workflowToPython(workflow),
     retry: false,
   });
   const [copied, setCopied] = useState(false);

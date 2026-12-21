@@ -29,7 +29,7 @@ import type { Reader } from "@/lib/sign-in";
 import { type CompilationAnswer, type Compilation, readCompilation } from "@/lib/workflow/compilation";
 import { emptyContent, parseContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
-import type { LogicalPlan } from "@/lib/workflow/plan";
+import type { SentWorkflow } from "@/lib/workflow/plan";
 import { historyOf, type VersionRecord, type WorkflowHistory } from "@/lib/workflow/versions";
 
 /**
@@ -169,22 +169,17 @@ export function operatorMetadataQuery() {
   });
 }
 
-/** Compiles a plan: the columns each operator puts out, and why an operator does not compile. */
-export async function compile(plan: LogicalPlan): Promise<Compilation> {
-  const { operators, links } = plan;
-  const answer = await api<CompilationAnswer>("/compile", {
-    method: "POST",
-    json: { operators, links, opsToReuseResult: [], opsToViewResult: [] },
-  });
-  return readCompilation(answer);
+/** Compiles a workflow: the columns each operator puts out, and why an operator does not compile. */
+export async function compile(workflow: SentWorkflow): Promise<Compilation> {
+  const answer = await api<CompilationAnswer>("/compile", { method: "POST", json: workflow });
+  return readCompilation(answer, workflow);
 }
 
 /** The workflow as a Python script that does what it does, as far as the compiling service can translate it. */
-export async function workflowToPython(plan: LogicalPlan): Promise<string> {
-  const { operators, links } = plan;
+export async function workflowToPython(workflow: SentWorkflow): Promise<string> {
   const answer = await api<{ type: "success"; pythonCode: string } | { type: "failure"; errorMessage: string }>(
     "/workflow-to-python",
-    { method: "POST", json: { operators, links, opsToReuseResult: [], opsToViewResult: [] } }
+    { method: "POST", json: workflow }
   );
   if (answer.type === "failure") throw new Error(answer.errorMessage);
   return answer.pythonCode;

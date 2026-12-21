@@ -23,7 +23,7 @@
 
 import { compare } from "fast-json-patch";
 import { http, HttpResponse } from "msw/http";
-import type { LogicalPlan } from "@/lib/workflow/plan";
+import type { SentWorkflow } from "@/lib/workflow/plan";
 import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
 import type { VersionRecord } from "@/lib/workflow/versions";
 import { admin } from "../fixtures";
@@ -31,6 +31,7 @@ import { operatorMetadata } from "../workflow";
 import { errorResponse, type MockPrivilege, type MockResource, nextRid, privilegeOf, projectOfRequest } from "./access";
 import { signedInUser } from "./auth";
 import { evaluate } from "./engine";
+import { planOf } from "./plan";
 import type { MockDb } from "./index";
 
 /** A workflow. Its owner, and who it is shared with, are in db.resources. */
@@ -232,12 +233,14 @@ export function workflowHandlers(db: MockDb) {
       return new HttpResponse(null, { status: 204 });
     }),
 
-    // POST /compile {operators, links, ...} -> the columns each operator puts out, by port, and the operators
-    // that do not compile. A port whose columns are not known is null.
+    // POST /compile {operations, results, reads, ...} -> the columns of each result of an operation that is
+    // compiled, by the result's id, and the operations that do not compile. A result whose columns are not known is
+    // null. The mock's operators have one output each.
     http.post("/api/compile", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
-      const plan = (await request.json()) as LogicalPlan;
+      const workflow = (await request.json()) as SentWorkflow;
+      const plan = planOf(workflow);
       const { outputs, errors } = evaluate(plan, db.files);
       const operatorErrors = Object.fromEntries(
         Object.entries(errors).map(([operatorId, message]) => [
@@ -245,13 +248,12 @@ export function workflowHandlers(db: MockDb) {
           { type: { name: "COMPILATION_ERROR" }, message, details: "", operatorId, workerId: "" },
         ])
       );
+      const compiled = new Set(plan.operators.map(({ operatorID }) => operatorID as string));
       return HttpResponse.json({
-        type: Object.keys(errors).length === 0 ? "success" : "failure",
-        operatorOutputSchemas: Object.fromEntries(
-          plan.operators.map(({ operatorID }) => [
-            operatorID as string,
-            { "0_false": outputs[operatorID as string]?.columns ?? null },
-          ])
+        resultSchemas: Object.fromEntries(
+          workflow.results
+            .filter(result => compiled.has(result.operation))
+            .map(result => [result.id, outputs[result.operation]?.columns ?? null])
         ),
         operatorErrors,
       });

@@ -17,117 +17,142 @@
  * under the License.
  */
 
-// The logical plan: a workflow as the compiling service and the engine take it (LogicalPlanPojo.scala). Each
-// operator's properties are spread beside its id and type, and a link names its ports by their place on the
-// operator. Both services refuse a field they do not know, so nothing else goes in.
+// A workflow as the services take it (api/workflow.tsp, design/workflow-graph.md): its operations, the result each
+// output port makes, and the reads of those results. Until the room holds that shape (part b of step 2), the app
+// holds the document it has held since stage 1, and makes this from it where it sends a workflow: each operator an
+// operation, each output port's result a result, and each link a read of that result. It makes no version or
+// external resource node: the app's document has none.
 
-import { type Link, type Operator, portIndex, type WorkflowContent } from "./model";
+import type { PortDescription, WorkflowContent } from "./model";
+import type { WorkflowContent as SentWorkflow } from "@/lib/contract/gen";
 
-/** A port by its place on its side of the operator (PortIdentity in workflow.proto). */
-export interface PortIdentity {
-  id: number;
-  internal: boolean;
+export type { SentWorkflow };
+
+const origin = { x: 0, y: 0 };
+
+/** The id of the result that output port `portID` of operator `operatorID` makes. */
+export function resultIdOf(operatorID: string, portID: string): string {
+  return `${operatorID}:${portID}`;
 }
 
-export interface LogicalLink {
-  fromOpId: string;
-  fromPortId: PortIdentity;
-  toOpId: string;
-  toPortId: PortIdentity;
-}
-
-export interface LogicalPlan {
-  operators: Record<string, unknown>[];
-  links: LogicalLink[];
-  /** The operators whose output an execution keeps for viewing. */
-  opsToViewResult: string[];
-  opsToReuseResult: string[];
-}
-
-/**
- * The plan of a workflow: its enabled operators and the links between them. With a target, only the target and
- * what it depends on, which is how the workflow is executed up to one operator.
- */
-export function logicalPlan(content: WorkflowContent, targetOperatorId?: string): LogicalPlan {
-  let operators = content.operators.filter(operator => !operator.isDisabled);
-  let links = withBothEnds(content.links, operators);
-  if (targetOperatorId !== undefined) {
-    const needed = upstreamOf(targetOperatorId, links);
-    operators = operators.filter(operator => needed.has(operator.operatorID));
-    links = withBothEnds(links, operators);
-  }
+/** The workflow of `content`, as a run, a compile and an export send it. */
+export function sentWorkflow(content: WorkflowContent): SentWorkflow {
+  const ports = new Map(
+    content.operators.map(operator => [
+      operator.operatorID,
+      new Set([...operator.inputPorts, ...operator.outputPorts].map(port => port.portID)),
+    ])
+  );
+  const hasPort = (operatorID: string, portID: string) => ports.get(operatorID)?.has(portID) === true;
   return {
-    operators: operators.map(operator => ({
-      ...operator.operatorProperties,
-      operatorID: operator.operatorID,
+    versions: [],
+    externalResources: [],
+    results: content.operators.flatMap(operator =>
+      operator.outputPorts.map(port => ({
+        id: resultIdOf(operator.operatorID, port.portID),
+        operation: operator.operatorID,
+        port: port.portID,
+        kept: operator.viewResult === true,
+        position: content.operatorPositions[operator.operatorID] ?? origin,
+      }))
+    ),
+    operations: content.operators.map(operator => ({
+      id: operator.operatorID,
       operatorType: operator.operatorType,
-      inputPorts: operator.inputPorts,
-      outputPorts: operator.outputPorts,
+      operatorVersion: operator.operatorVersion,
+      ...(operator.customDisplayName !== undefined && { name: operator.customDisplayName }),
+      settings: operator.operatorProperties,
+      inputPorts: operator.inputPorts.map(sentPort),
+      outputPorts: operator.outputPorts.map(sentPort),
+      ...(operator.isDisabled === true && { disabled: true }),
+      position: content.operatorPositions[operator.operatorID] ?? origin,
     })),
-    links: links.map(link => ({
-      fromOpId: link.source.operatorID,
-      fromPortId: { id: portIndex(link.source.portID).index, internal: false },
-      toOpId: link.target.operatorID,
-      toPortId: { id: portIndex(link.target.portID).index, internal: false },
+    // A link whose end is gone reads nothing: the services refuse a read of a result no port makes.
+    reads: content.links
+      .filter(
+        ({ source, target }) => hasPort(source.operatorID, source.portID) && hasPort(target.operatorID, target.portID)
+      )
+      .map(({ linkID, source, target }) => ({
+        id: linkID,
+        resource: resultIdOf(source.operatorID, source.portID),
+        operation: target.operatorID,
+        port: target.portID,
+      })),
+    notes: content.commentBoxes.map(box => ({
+      id: box.commentBoxID,
+      comments: box.comments,
+      position: box.commentBoxPosition,
     })),
-    opsToViewResult: operators.filter(operator => operator.viewResult).map(operator => operator.operatorID),
-    opsToReuseResult: operators.filter(operator => operator.markedForReuse).map(operator => operator.operatorID),
+    settings: {
+      dataTransferBatchSize: content.settings.dataTransferBatchSize,
+      ...(isExecutionMode(content.settings.executionMode) && { executionMode: content.settings.executionMode }),
+    },
   };
 }
 
 /**
- * The part of a plan that can be executed as it is: without each operator that cannot be, which `problems` names,
- * and without every operator that depends on one, which cannot be either.
+ * The workflow with each operation that cannot be executed disabled, as `problems` names them by id, and every
+ * operation that reads a result of one, which cannot be executed either. The services leave a disabled operation out.
  */
-export function executablePart(plan: LogicalPlan, problems: Record<string, unknown>): LogicalPlan {
-  const out = new Set(plan.operators.map(operator => operator.operatorID as string).filter(id => id in problems));
+export function executablePart(workflow: SentWorkflow, problems: Record<string, unknown>): SentWorkflow {
+  const out = new Set(workflow.operations.map(operation => operation.id).filter(id => id in problems));
+  const makers = new Map(workflow.results.map(result => [result.id, result.operation]));
   let grew = out.size > 0;
   while (grew) {
     grew = false;
-    for (const { fromOpId, toOpId } of plan.links) {
-      if (out.has(fromOpId) && !out.has(toOpId)) {
-        out.add(toOpId);
+    for (const read of workflow.reads) {
+      const maker = makers.get(read.resource);
+      if (maker !== undefined && out.has(maker) && !out.has(read.operation)) {
+        out.add(read.operation);
         grew = true;
       }
     }
   }
-  if (out.size === 0) return plan;
+  if (out.size === 0) return workflow;
   return {
-    operators: plan.operators.filter(operator => !out.has(operator.operatorID as string)),
-    links: plan.links.filter(link => !out.has(link.fromOpId) && !out.has(link.toOpId)),
-    opsToViewResult: plan.opsToViewResult.filter(id => !out.has(id)),
-    opsToReuseResult: plan.opsToReuseResult.filter(id => !out.has(id)),
+    ...workflow,
+    operations: workflow.operations.map(operation =>
+      out.has(operation.id) ? { ...operation, disabled: true } : operation
+    ),
   };
 }
 
-/** The ids of a plan's operators, each after the operators it reads from, and otherwise in the plan's order. */
-export function upstreamFirst(plan: LogicalPlan): string[] {
+/**
+ * The ids of a workflow's operations that are executed, each after those whose results it reads, and otherwise in
+ * the workflow's order. Up to an operation, only it and those it needs, the operation last.
+ */
+export function upstreamFirst(workflow: SentWorkflow, upTo?: string): string[] {
+  const executed = workflow.operations.filter(operation => operation.disabled !== true).map(operation => operation.id);
+  // The makers of results an executed operation reads: a disabled one is left out, and what it reads with it.
+  const makers = new Map(
+    workflow.results.filter(result => executed.includes(result.operation)).map(result => [result.id, result.operation])
+  );
   const ordered: string[] = [];
   const visiting = new Set<string>();
   const place = (id: string) => {
     if (ordered.includes(id) || visiting.has(id)) return;
     visiting.add(id);
-    for (const link of plan.links) if (link.toOpId === id) place(link.fromOpId);
+    for (const read of workflow.reads) {
+      const maker = makers.get(read.resource);
+      if (read.operation === id && maker !== undefined) place(maker);
+    }
     visiting.delete(id);
     ordered.push(id);
   };
-  for (const operator of plan.operators) place(operator.operatorID as string);
+  if (upTo === undefined) executed.forEach(place);
+  else if (executed.includes(upTo)) place(upTo);
   return ordered;
 }
 
-function withBothEnds(links: Link[], operators: Operator[]): Link[] {
-  const ids = new Set(operators.map(operator => operator.operatorID));
-  return links.filter(link => ids.has(link.source.operatorID) && ids.has(link.target.operatorID));
+function sentPort({ portID, displayName, disallowMultiInputs, isDynamicPort }: PortDescription) {
+  return {
+    portID,
+    ...(displayName !== undefined && { displayName }),
+    ...(disallowMultiInputs !== undefined && { disallowMultiInputs }),
+    ...(isDynamicPort !== undefined && { isDynamicPort }),
+  };
 }
 
-/** The operator and every operator that it depends on, directly or not. */
-function upstreamOf(operatorId: string, links: Link[]): Set<string> {
-  const found = new Set<string>();
-  const visit = (id: string) => {
-    if (found.has(id)) return;
-    found.add(id);
-    for (const link of links) if (link.target.operatorID === id) visit(link.source.operatorID);
-  };
-  visit(operatorId);
-  return found;
+function isExecutionMode(mode: string | undefined): mode is "PIPELINED" | "MATERIALIZED" {
+  return mode === "PIPELINED" || mode === "MATERIALIZED";
 }

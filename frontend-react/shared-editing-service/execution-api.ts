@@ -50,7 +50,7 @@ import type {
 import { nameOf } from "@/lib/workflow/diff";
 import { readContent } from "@/lib/workflow/document";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { logicalPlan, upstreamFirst } from "@/lib/workflow/plan";
+import { sentWorkflow, upstreamFirst } from "@/lib/workflow/plan";
 import { roomName } from "@/lib/workflow/shared-editing";
 import { type Backend, BackendError, type StatisticsSample } from "./backend";
 import { type ApiAnswer, type ApiRequest, jsonOf, Refusal, tokenOf, within } from "./http";
@@ -130,15 +130,14 @@ export async function answerExecutionRequest(
         await settled(underWay.eId, wait, token, backend, askAgainMs);
         return ok(await executionOf(workflowId, underWay.eId, content, token, backend));
       }
-      const plan = logicalPlan(content);
-      if (plan.operators.length === 0) throw new Refusal(400, "The workflow has no operator to execute.");
+      const workflow = sentWorkflow(content);
+      if (upstreamFirst(workflow).length === 0) throw new Refusal(400, "The workflow has no operator to execute.");
       const warehouseId = await usualWarehouse(token, backend);
       const created = await backend.execute(
         {
           wid: workflowId,
           executionName: "",
-          logicalPlan: plan,
-          workflowSettings: content.settings,
+          workflow,
           emailNotificationEnabled: false,
           computingUnitId: computingUnit as number,
           // Where the deployment has no warehouses none is named: the backend refuses one there.
@@ -282,7 +281,7 @@ async function executionOf(
     operators.push({ operatorId, name: named(operatorId), state: "failed", inputRows: 0, outputRows: 0, error });
   }
   // The operators come as the rows go through them, and those that are no longer on the canvas after the others.
-  const flow = upstreamFirst(logicalPlan(content));
+  const flow = upstreamFirst(sentWorkflow(content));
   const place = (operatorId: string) => (flow.includes(operatorId) ? flow.indexOf(operatorId) : flow.length);
   const ended = !isUnderWay(state);
   return {

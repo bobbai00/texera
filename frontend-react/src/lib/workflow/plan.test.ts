@@ -18,8 +18,9 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { defaultSettings } from "./model";
 import { link, operator, workflowContent } from "@/testing/workflow";
-import { executablePart, logicalPlan } from "./plan";
+import { executablePart, sentWorkflow, upstreamFirst } from "./plan";
 
 const content = workflowContent(
   [
@@ -38,96 +39,128 @@ const content = workflowContent(
   ]
 );
 
-describe("logicalPlan", () => {
-  it("spreads each operator's properties beside its id, its type and its ports, and nothing else", () => {
-    const [, limit] = logicalPlan(
-      workflowContent([operator("CSVFileScan", "scan"), operator("Limit", "limit", { limit: 10 })])
-    ).operators;
+const disabled = (ids: string[]) =>
+  executablePart(sentWorkflow(content), Object.fromEntries(ids.map(id => [id, "It cannot be executed."])));
+const disabledIds = (workflow: ReturnType<typeof sentWorkflow>) =>
+  workflow.operations.filter(operation => operation.disabled === true).map(operation => operation.id);
 
-    expect(limit).toEqual({
-      limit: 10,
-      operatorID: "limit",
+describe("sentWorkflow", () => {
+  it("makes each operator an operation, with its settings, its ports and its place, and nothing else", () => {
+    const limit = { ...operator("Limit", "limit", { limit: 10 }), customDisplayName: "First ten" };
+
+    const [, sent] = sentWorkflow(workflowContent([operator("CSVFileScan", "scan"), limit])).operations;
+
+    expect(sent).toEqual({
+      id: "limit",
       operatorType: "Limit",
+      operatorVersion: limit.operatorVersion,
+      name: "First ten",
+      settings: limit.operatorProperties,
       inputPorts: [{ portID: "input-0", displayName: "", disallowMultiInputs: false, isDynamicPort: false }],
       outputPorts: [{ portID: "output-0", displayName: "", disallowMultiInputs: false, isDynamicPort: false }],
+      position: { x: 300, y: 0 },
     });
   });
 
-  it("sends the engine nothing of what an operator was made from, which only the app and the agent read", () => {
+  it("sends the services nothing of what an operator was made from, which only the app and the agent read", () => {
     const madeFrom = {
       ...operator("Limit", "limit", { limit: 10 }),
       derivedFrom: [{ rid: 21, name: "brainglobe-utils", revision: "9f3b2c1", path: "analysis.py" }],
     };
 
-    const [limit] = logicalPlan(workflowContent([madeFrom])).operators;
+    const [limit] = sentWorkflow(workflowContent([madeFrom])).operations;
 
-    expect(limit).not.toHaveProperty("derivedFrom");
-    expect(Object.keys(limit).sort()).toEqual(["inputPorts", "limit", "operatorID", "operatorType", "outputPorts"]);
+    expect(JSON.stringify(limit)).not.toContain("brainglobe-utils");
   });
 
-  it("names the ports of a link by their place on the operator", () => {
-    expect(logicalPlan(content).links).toContainEqual({
-      fromOpId: "filter",
-      fromPortId: { id: 0, internal: false },
-      toOpId: "join",
-      toPortId: { id: 1, internal: false },
+  it("makes the result of each output port, kept where its operator keeps its result", () => {
+    const { results } = sentWorkflow(content);
+
+    expect(results.map(result => result.id)).toEqual([
+      "scan:output-0",
+      "filter:output-0",
+      "limit:output-0",
+      "join:output-0",
+      "sort:output-0",
+    ]);
+    expect(results.find(result => result.operation === "limit")).toEqual({
+      id: "limit:output-0",
+      operation: "limit",
+      port: "output-0",
+      kept: true,
+      position: { x: 600, y: 0 },
+    });
+    expect(results.filter(result => result.kept).map(result => result.operation)).toEqual(["limit"]);
+  });
+
+  it("makes each link a read of the result its source port makes, into its target port", () => {
+    expect(sentWorkflow(content).reads).toContainEqual({
+      id: "filter->join:1",
+      resource: "filter:output-0",
+      operation: "join",
+      port: "input-1",
     });
   });
 
-  it("lists the operators whose output is kept for viewing", () => {
-    expect(logicalPlan(content).opsToViewResult).toEqual(["limit"]);
-    expect(logicalPlan(content).opsToReuseResult).toEqual([]);
+  it("makes a link whose port is gone no read: the services refuse a read of a result no port makes", () => {
+    const dangling = { ...content, links: [...content.links, link("scan", "sort", 0, 3)] };
+
+    expect(sentWorkflow(dangling).reads.map(read => read.id)).not.toContain("scan->sort:0");
   });
 
-  it("leaves out a disabled operator and the links on it", () => {
-    const disabled = {
+  it("marks an operator left out of executions disabled, and still sends it", () => {
+    const left = {
       ...content,
       operators: content.operators.map(each => (each.operatorID === "filter" ? { ...each, isDisabled: true } : each)),
     };
 
-    const plan = logicalPlan(disabled);
+    const workflow = sentWorkflow(left);
 
-    expect(plan.operators.map(each => each.operatorID)).toEqual(["scan", "limit", "join", "sort"]);
-    expect(plan.links.map(each => `${each.fromOpId}->${each.toOpId}`)).toEqual(["scan->join", "join->sort"]);
+    expect(disabledIds(workflow)).toEqual(["filter"]);
+    expect(workflow.reads).toHaveLength(content.links.length);
   });
 
-  it("keeps only a target operator and what it depends on", () => {
-    const plan = logicalPlan(content, "limit");
-
-    expect(plan.operators.map(each => each.operatorID)).toEqual(["scan", "filter", "limit"]);
-    expect(plan.links.map(each => `${each.fromOpId}->${each.toOpId}`)).toEqual(["scan->filter", "filter->limit"]);
+  it("sends the batch size, and a mode only where it names one the engine has", () => {
+    expect(sentWorkflow(content).settings).toEqual({ dataTransferBatchSize: defaultSettings.dataTransferBatchSize });
+    const materialized = { ...content, settings: { ...content.settings, executionMode: "MATERIALIZED" } };
+    expect(sentWorkflow(materialized).settings).toEqual({
+      dataTransferBatchSize: defaultSettings.dataTransferBatchSize,
+      executionMode: "MATERIALIZED",
+    });
   });
 });
 
 describe("executablePart", () => {
-  const ids = (plan: { operators: Record<string, unknown>[] }) => plan.operators.map(each => each.operatorID);
-
-  it("leaves out an operator that cannot be executed and every operator that depends on it, with their links", () => {
-    const part = executablePart(logicalPlan(content), { filter: "It has no predicate." });
-
+  it("disables an operation that cannot be executed and every operation that reads from it", () => {
     // The limit and the join read from the filter, and the sort from the join.
-    expect(ids(part)).toEqual(["scan"]);
-    expect(part.links).toEqual([]);
-    expect(part.opsToViewResult).toEqual([]);
+    expect(disabledIds(disabled(["filter"]))).toEqual(["filter", "limit", "join", "sort"]);
   });
 
-  it("keeps what does not depend on the operator, as a branch beside it", () => {
-    const part = executablePart(logicalPlan(content), { limit: "It has no limit." });
-
-    expect(ids(part)).toEqual(["scan", "filter", "join", "sort"]);
-    expect(part.links.map(each => `${each.fromOpId}>${each.toOpId}`)).toEqual([
-      "scan>filter",
-      "scan>join",
-      "filter>join",
-      "join>sort",
-    ]);
-    expect(part.opsToViewResult).toEqual([]);
+  it("keeps what does not read from the operation, as a branch beside it", () => {
+    expect(disabledIds(disabled(["limit"]))).toEqual(["limit"]);
   });
 
-  it("is the plan itself when each of its operators can be executed", () => {
-    const plan = logicalPlan(content);
+  it("is the workflow itself when each of its operations can be executed", () => {
+    const workflow = sentWorkflow(content);
 
-    // A problem of an operator the plan does not have, as one left out of executions, takes nothing away.
-    expect(executablePart(plan, { elsewhere: "It is not in the plan." })).toBe(plan);
+    // A problem of an operation the workflow does not have, as one that is gone, takes nothing away.
+    expect(executablePart(workflow, { elsewhere: "It is not in the workflow." })).toBe(workflow);
+  });
+});
+
+describe("upstreamFirst", () => {
+  it("lists the operations that are executed, each after those whose results it reads", () => {
+    const backwards = workflowContent([...content.operators].reverse(), content.links);
+
+    expect(upstreamFirst(sentWorkflow(backwards))).toEqual(["scan", "filter", "join", "sort", "limit"]);
+  });
+
+  it("up to an operation, lists only it and those it needs, the operation last", () => {
+    expect(upstreamFirst(sentWorkflow(content), "join")).toEqual(["scan", "filter", "join"]);
+  });
+
+  it("leaves out an operation that is disabled, and lists nothing up to one", () => {
+    expect(upstreamFirst(disabled(["limit"]))).toEqual(["scan", "filter", "join", "sort"]);
+    expect(upstreamFirst(disabled(["limit"]), "limit")).toEqual([]);
   });
 });

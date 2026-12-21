@@ -20,8 +20,7 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import { ExecutionClient } from "@/lib/execution/client";
-import { defaultSettings } from "@/lib/workflow/model";
-import { logicalPlan } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/plan";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
@@ -73,7 +72,7 @@ describe("stopExecution", () => {
     onTestFinished(() => client.close());
     client.connect();
     await vi.waitFor(() => expect(client.snapshot().connected).toBe(true));
-    await client.start(logicalPlan(workflowContent([operator("Limit", "limit", { limit: 1 })])), defaultSettings);
+    await client.start(sentWorkflow(workflowContent([operator("Limit", "limit", { limit: 1 })])));
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
     const { eid } = db.executionRecords.at(-1)!;
 

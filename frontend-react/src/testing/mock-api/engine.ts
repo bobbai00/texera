@@ -23,7 +23,7 @@
 // works, only of what the editor is told.
 
 import type { Attribute } from "@/lib/workflow/compilation";
-import type { LogicalPlan } from "@/lib/workflow/plan";
+import type { LogicalPlan } from "./plan";
 
 /** A table: the content of a file that a scan reads, or what an operator puts out. */
 export interface MockTable {

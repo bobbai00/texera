@@ -33,11 +33,12 @@ import type {
   ExecutionState,
   ExecutionStateAnswer,
 } from "@/lib/execution/protocol";
-import { executablePart, type LogicalPlan } from "@/lib/workflow/plan";
+import { executablePart, type SentWorkflow } from "@/lib/workflow/plan";
 import { admin } from "../fixtures";
 import { errorResponse, type MockResource, nextRid, privilegeOf, projectOfRequest, reaches } from "./access";
 import { signedInUser } from "./auth";
 import { evaluate, type MockTable } from "./engine";
+import { type LogicalPlan, planOf } from "./plan";
 import type { MockDb } from "./index";
 
 /** A computing unit. Its owner, and who it is shared with, are in db.resources. */
@@ -210,15 +211,22 @@ function requestProblem({
   wid,
   computingUnitId,
   executionName,
-  logicalPlan,
-  workflowSettings,
+  workflow,
 }: Partial<CreateExecutionRequest>): string | undefined {
   if (!(Number(wid) >= 1)) return "The request names no workflow.";
   if (!(Number(computingUnitId) >= 1)) return "The request names no computing unit to run the workflow on.";
   if ((executionName ?? "").length > 128) return "The execution's name is longer than 128 characters.";
-  if (typeof logicalPlan !== "object" || logicalPlan === null || Array.isArray(logicalPlan))
-    return "The request has no logical plan.";
-  const batchSize = workflowSettings?.dataTransferBatchSize ?? 400;
+  if (typeof workflow !== "object" || workflow === null || Array.isArray(workflow))
+    return "The request has no workflow.";
+  return undefined;
+}
+
+/**
+ * Why the compiling service refuses the workflow of a start, if it does (WorkflowToPlan.settingsOf, PlanToRun): its
+ * settings, in the words of the editor's setting.
+ */
+function settingsProblem({ settings }: SentWorkflow): string | undefined {
+  const batchSize = settings.dataTransferBatchSize;
   if (batchSize < 1) return `The workflow's Data Transfer Batch Size is ${batchSize}; set it to 1 or more.`;
   return undefined;
 }
@@ -307,11 +315,15 @@ export function closeEndedExecutions(db: MockDb): void {
 }
 
 /**
- * The key of each operator's result in a plan, as the backend keys a saved result (CacheKeyUtil.scala): it tells the
- * operator as it is, with everything it depends on, and nothing else. Two plans give an operator the same key
- * exactly when executing them gives it the same result.
+ * The key of each operator's result in the plan of a workflow, as the backend keys a saved result
+ * (CacheKeyUtil.scala): it tells the operator as it is, with everything it depends on, and nothing else. Two
+ * workflows give an operator the same key exactly when executing them gives it the same result.
  */
-export function resultKeys(plan: LogicalPlan): Record<string, string> {
+export function resultKeys(workflow: SentWorkflow): Record<string, string> {
+  return planKeys(planOf(workflow));
+}
+
+function planKeys(plan: LogicalPlan): Record<string, string> {
   const operators = new Map(plan.operators.map(operator => [operator.operatorID as string, operator]));
   const keyOf = (id: string, below: string[]): string => {
     const inputs = plan.links
@@ -467,7 +479,7 @@ export function executionHandlers(db: MockDb) {
     const kept = ids.filter(id => plan.opsToViewResult.includes(id) || !plan.links.some(link => link.fromOpId === id));
     record.results = {};
     record.keys = {};
-    const keys = resultKeys(plan);
+    const keys = planKeys(plan);
     for (const id of kept) {
       const table = outputs[id];
       if (table) {
@@ -660,19 +672,19 @@ export function executionHandlers(db: MockDb) {
       return HttpResponse.json({ enabled: db.warehouses !== undefined, warehouses: db.warehouses ?? [] });
     }),
 
-    // POST /executions {wid, logicalPlan, computingUnitId, warehouseId?, ...} -> 201 {eid}: the service records the
-    // execution, compiles its plan, and hands it to the unit, which starts it before the answer
-    // (ExecutionCreator.create). Before any record, in this order: a request missing a part, or with settings no
-    // plan can be made under, is a 400; a workflow the user may not read, or a unit they may not run workflows on,
-    // a 403, and a unit that is terminated a 409; a warehouse they may not name, a 400. A workflow that does not
-    // compile is a 400 too, and its execution is recorded as failed.
+    // POST /executions {wid, workflow, target?, computingUnitId, warehouseId?, ...} -> 201 {eid}: the service records
+    // the execution, has its workflow compiled up to the target, and hands the plan to the unit, which starts it
+    // before the answer (ExecutionCreator.create). Before any record, in this order: a request missing a part is a
+    // 400; a workflow the user may not read, or a unit they may not run workflows on, a 403, and a unit that is
+    // terminated a 409; a warehouse they may not name, a 400. A workflow with settings no plan can be made under, or
+    // that does not compile, is a 400 too, and its execution is recorded as failed.
     http.post("/api/executions", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const asked = (await request.json()) as Partial<CreateExecutionRequest> | null;
       const problem = requestProblem(asked ?? {});
       if (problem) return errorResponse(400, problem);
-      const { wid, logicalPlan, computingUnitId, warehouseId } = asked as CreateExecutionRequest;
+      const { wid, workflow, target, computingUnitId, warehouseId } = asked as CreateExecutionRequest;
       if (!mayRead(wid, user.uid)) return errorResponse(403, `You do not have access to workflow ${wid}.`);
       // A unit that does not exist is one the user may not run workflows on. A terminated one is still theirs.
       const unit = unitResource(computingUnitId);
@@ -697,7 +709,18 @@ export function executionHandlers(db: MockDb) {
         startingTime: Date.now(),
         lastUpdateTime: null,
       });
-      const { outputs, errors } = evaluate(logicalPlan, db.files);
+      const refusedSettings = settingsProblem(workflow);
+      if (refusedSettings) {
+        Object.assign(record, {
+          status: statusCodes.Failed,
+          closed: true,
+          reason: refusedSettings,
+          lastUpdateTime: Date.now(),
+        });
+        return errorResponse(400, refusedSettings);
+      }
+      const plan = planOf(workflow, target);
+      const { outputs, errors } = evaluate(plan, db.files);
       if (Object.keys(errors).length > 0) {
         // Closed as failed with one operator's error, the first by id, as the same one is each time.
         const first = Object.keys(errors).sort()[0];
@@ -709,25 +732,25 @@ export function executionHandlers(db: MockDb) {
         });
         return HttpResponse.json(notCompiled(record.eid, errors), { status: 400 });
       }
-      void execute(wid, logicalPlan, outputs, record);
+      void execute(wid, plan, outputs, record);
       return HttpResponse.json({ eid: record.eid }, { status: 201 });
     }),
 
-    // POST /executions/saved-results {wid, logicalPlan, warehouseId?} -> the results of the user's own executions of
-    // the workflow that still hold for it as the plan has it: for each operator, the newest result a closed
+    // POST /executions/saved-results {wid, workflow, warehouseId?} -> the results of the user's own executions of
+    // the workflow that still hold for it as it is: for each operator, the newest result a closed
     // execution keeps under the operator's key, with the execution that keeps it and when that one ended
     // (SavedResultLookup.find). An operator that does not compile, and each one that depends on it, has none, and
     // neither has anyone but the user who executed. It reads, and changes nothing.
     http.post("/api/executions/saved-results", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
-      const asked = (await request.json()) as { wid?: number; logicalPlan?: LogicalPlan } | null;
+      const asked = (await request.json()) as { wid?: number; workflow?: SentWorkflow } | null;
       if (!(Number(asked?.wid) >= 1)) return errorResponse(400, "The request names no workflow.");
-      const { wid, logicalPlan } = asked as { wid: number; logicalPlan?: LogicalPlan };
-      if (typeof logicalPlan !== "object" || logicalPlan === null || Array.isArray(logicalPlan))
-        return errorResponse(400, "The request has no logical plan.");
+      const { wid, workflow } = asked as { wid: number; workflow?: SentWorkflow };
+      if (typeof workflow !== "object" || workflow === null || Array.isArray(workflow))
+        return errorResponse(400, "The request has no workflow.");
       if (!mayRead(wid, user.uid)) return errorResponse(403, `You do not have access to workflow ${wid}.`);
-      const keys = resultKeys(executablePart(logicalPlan, evaluate(logicalPlan, db.files).errors));
+      const keys = resultKeys(executablePart(workflow, evaluate(planOf(workflow), db.files).errors));
       const own = db.executionRecords
         .filter(each => each.wid === wid && each.uid === user.uid && each.closed)
         .sort((a, b) => b.eid - a.eid);
