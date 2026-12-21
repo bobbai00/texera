@@ -176,6 +176,20 @@ What it showed:
 3. Executed again, a workflow reuses its kept results and skips what led to them: those operators report 0 rows, in
    both views. In the design, reuse is an offer while planning (stage 3).
 
+### How A Session Is Stored And Served
+
+Decided on December 20, 2026, before stage 2's code, within the one shortcut.
+
+| | Decision |
+|---|---|
+| The session | One row of `resource`, of the new kind SESSION: an owner, an access list, a name, a description and a project, as every resource has. No table of its own. |
+| Its draft | The row of `workflow` with the session's own id: the workflow document that the room fills and saves. The catalog makes both rows at once. The Dashboard Service's workflow endpoints take a session's id as they take a workflow's (`Workflows.levelOf` gives a level on either), and its lists of workflows leave sessions out, as the catalog's lists do by kind. So the room, undo, presence, saving, versions and the engine work on a session unchanged. |
+| A resource put on it that no operation reads yet | A part of the draft of its own, `resources`, each by the address an operator names it with: a version's path for a dataset or a model, an external resource by its rid at a commit. The room keeps it one by one, as it keeps operators: everyone in the room sees it at once, and undo takes it back. The graph draws it once, with what operations read. |
+| What it points at | Resources, by those addresses; it owns none of them. Deleting a session deletes its draft (the document, its versions, its executions and what they keep in the lake) and nothing it points at. It is deleted as a workflow is, through the Dashboard Service, which drops what its executions keep; the catalog's generic delete refuses a session as it refuses a workflow. |
+| Something made in a session | `created_in` names the session, as it names a conversation for what a chat made: whoever the session is shared with has the same level on it, up to WRITE, one step and no further, and it goes into the session's project unless its request names another. `ResourceAccess.standings` takes a session's row there as it takes a conversation's. In stage 2 that is the session's chat (part B); a result made in it is stage 3's. |
+| The contract (`api/`) | Kind `session`, plural `sessions`, not versioned: its draft's versions are the room's saves, read through the Dashboard Service as a workflow's are. Its own routes, as a project's: `createSession` and `listSessions`. It is read, renamed, shared and moved through the generic routes (`getResourceOfKind`, `updateResource`, `listAccess`, `grantAccess`, `revokeAccess`, `moveToProject`). |
+| The canvas while it is edited | It keeps its automatic layout, and nobody places a node: a person or an agent changes what is on the graph, and everyone sees the same picture of it. |
+
 ### A Word Already Taken
 
 In the code, "session" already means the signed-in user (`SessionUser`; `Session` and `getSession` in
