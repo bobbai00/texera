@@ -61,6 +61,11 @@ export const Route = createFileRoute("/_signed-in/sessions/$sessionId")({
     parse: ({ sessionId }) => (/^\d+$/.test(sessionId) ? { sessionId: Number(sessionId) } : false),
     stringify: ({ sessionId }) => ({ sessionId: String(sessionId) }),
   },
+  // The chat with the agent to open first, by its id, as one opened from the list of chats: ?chat=60.
+  validateSearch: (search: Record<string, unknown>): { chat?: number } => {
+    const chat = Number(search.chat);
+    return { chat: Number.isInteger(chat) && chat > 0 ? chat : undefined };
+  },
   loader: async ({ context: { queryClient }, params: { sessionId } }) => {
     await Promise.all([
       queryClient.ensureQueryData(sessionQuery(sessionId)),
@@ -101,6 +106,7 @@ function SessionRoute() {
  */
 function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: OperatorMetadata }) {
   const { sessionId } = Route.useParams();
+  const { chat } = Route.useSearch();
   const navigate = Route.useNavigate();
   const navigation = useMainNavigation();
   const working = useWorkingProject();
@@ -227,6 +233,7 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
           <AgentPanel
             workflowId={sessionId}
             userId={signedIn.userId}
+            chatId={chat}
             warehouseId={execution.warehouse?.id}
             // The agent executes on a unit of whoever it answers: the page follows it onto a unit of this user's own.
             onUnit={unitId => {

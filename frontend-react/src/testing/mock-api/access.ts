@@ -49,7 +49,7 @@ export interface MockResource {
   isPublic: boolean;
   /** The people it is shared with and what each may do, like the rows of resource_access. Never the owner. */
   grants: { uid: number; privilege: MockPrivilege }[];
-  /** The conversation that made it, by its rid, for a resource made in one. */
+  /** The conversation or the session it was made in, by its rid, for a resource made in one. */
   createdIn?: number;
   /** The project it is in, by its rid, for a resource in one. */
   project?: number;
@@ -73,10 +73,12 @@ function directLevel(db: MockDb, resource: MockResource, uid: number): MockLevel
   return resource.grants.find(grant => grant.uid === uid)?.privilege ?? (resource.isPublic ? "READ" : "NONE");
 }
 
-/** The conversation a resource was made in, while that conversation is there. */
+/** The conversation or the session a resource was made in, while it is there (ResourceAccess.Containers). */
 function madeIn(db: MockDb, resource: MockResource): MockResource | undefined {
   if (resource.createdIn === undefined) return undefined;
-  return db.resources.find(each => each.type === "conversation" && each.id === resource.createdIn);
+  return db.resources.find(
+    each => (each.type === "conversation" || each.type === "session") && each.id === resource.createdIn
+  );
 }
 
 /** The project a resource is in, while that project is there. */
@@ -90,12 +92,13 @@ const upToWrite = (level: MockLevel): MockLevel => (atLeast(level, "WRITE") ? "W
 
 /**
  * A user's level on a resource: the highest of what the resource itself gives them, what they have on the conversation
- * it was made in, and what they have on the project it is in, each of the last two up to WRITE. `through` is that
- * conversation's or project's rid, when the level comes through one; the conversation, where both give as much
- * (ResourceAccess.standingIn).
+ * or the session it was made in, and what they have on the project it is in, each of the last two up to WRITE.
+ * `through` is that conversation's, session's or project's rid, when the level comes through one; the conversation or
+ * the session, where both give as much (ResourceAccess.standingIn).
  */
 export function standingOf(db: MockDb, resource: MockResource, uid: number): { level: MockLevel; through?: number } {
   const direct = directLevel(db, resource, uid);
+  // One step: what the conversation or the session was made in gives nothing here.
   const chat = madeIn(db, resource);
   const onChat = chat ? upToWrite(directLevel(db, chat, uid)) : "NONE";
   const project = inProject(db, resource);

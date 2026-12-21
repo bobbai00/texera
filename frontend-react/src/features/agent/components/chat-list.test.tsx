@@ -25,7 +25,7 @@ import type { ChatStep } from "@/features/agent/protocol";
 import { admin, newcomer, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addChat } from "@/testing/mock-api/agent";
-import { addWorkflow } from "@/testing/mock-api/workflow";
+import { addSession, addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
 import { signedInUserFor } from "@/testing/sign-in";
@@ -89,6 +89,17 @@ describe("the navigation's list of chats", () => {
         // A chat that has a workflow opens in that workflow's editor.
         ["Count the neurons", `/workflows/${wid}?chat=${building.id}`],
       ])
+    );
+  });
+
+  it("opens a chat started in a session on the session's page, not in the editor of its draft", async () => {
+    const { wid } = addSession(db, { name: "Who is at risk" });
+    const started = addChat(db, { by: admin, title: "Who is at risk, and why", workflowId: wid });
+
+    renderApp("/datasets", { signedIn: signedInUserFor(admin) });
+
+    await waitFor(async () =>
+      expect(await chatLinks()).toContainEqual(["Who is at risk, and why", `/sessions/${wid}?chat=${started.id}`])
     );
   });
 

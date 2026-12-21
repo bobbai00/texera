@@ -22,10 +22,14 @@ import type { PageTarget } from "@/components/layout/page-link";
 import type { Chat } from "./api";
 
 /**
- * Where a chat opens: in the editor of its workflow, beside the canvas, once it has one, and on the page the app opens
- * on until then. Only the chat itself is its page, so no other chat's link shows as the one that is open.
+ * Where a chat opens: on the page of the session it was started in, in the editor of its workflow, beside the canvas,
+ * once it has one, and on the page the app opens on until then. Only the chat itself is its page, so no other chat's
+ * link shows as the one that is open.
  */
-export function chatPage({ id, workflowId }: Pick<Chat, "id" | "workflowId">): PageTarget {
+export function chatPage({ id, workflowId, sessionId }: Pick<Chat, "id" | "workflowId" | "sessionId">): PageTarget {
+  if (sessionId !== undefined) {
+    return linkOptions({ to: "/sessions/$sessionId", params: { sessionId }, search: { chat: id } });
+  }
   return workflowId === undefined
     ? linkOptions({ to: "/", search: { chat: id }, activeOptions: { exact: true } })
     : linkOptions({ to: "/workflows/$workflowId", params: { workflowId }, search: { chat: id } });
