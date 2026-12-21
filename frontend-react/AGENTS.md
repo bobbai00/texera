@@ -173,9 +173,9 @@ for the layout and the commands.
   props, as `routes/_signed-in/workflows/$workflowId.tsx` does for editing and executing.
 - **`lib/`** never imports React. Every backend call goes through `api()` in `lib/api-client.ts`, or, for the Texera
   API under `/api/v1`, through `components/resource/catalog.ts`.
-- **Who may read what**: whoever reads a page is a `Reader` (`lib/session.ts`), the user or a guest. A query of what
+- **Who may read what**: whoever reads a page is a `Reader` (`lib/sign-in.ts`), the user or a guest. A query of what
   anyone may read, signed in or not (a guest's lists and public copies, how people sign in, the public settings), has
-  a key that starts with `publicKey`; everything else is the signed-in user's, and goes when the session changes. An area of the navigation that the settings switch off is left out of
+  a key that starts with `publicKey`; everything else is the signed-in user's, and goes when the sign-in changes. An area of the navigation that the settings switch off is left out of
   it (`app/navigation.ts`), and the administration's pages are not found for anyone but an administrator.
 - **Code depends downward only**: `routes/` -> `features/` -> `components/` -> `lib/`. A feature never imports
   another feature, and a shared component never imports a feature or `app/`. The linter fails an import that goes
@@ -194,9 +194,9 @@ for the layout and the commands.
 Write the failing test, see it fail, then write the code. Each test covers valid input, invalid input and edge
 cases, including bad server answers (4xx, 5xx, malformed bodies).
 
-- A test sits beside its code. In `src/testing/render.tsx`, `renderApp(url, { session })` opens the whole app and
-  `renderWithProviders(ui, { session })` renders one component, signed in when given a session (`sessionFor(user)`).
-  A test that renders nothing signs in with `signInAs(user)` from `src/testing/session.ts`.
+- A test sits beside its code. In `src/testing/render.tsx`, `renderApp(url, { signedIn })` opens the whole app and
+  `renderWithProviders(ui, { signedIn })` renders one component, signed in when given a signed-in user
+  (`signedInUserFor(user)`). A test that renders nothing signs in with `signInAs(user)` from `src/testing/sign-in.ts`.
 - The fake backend in `src/testing/mock-api/` follows the real API and resets before each test. Who may do what with
   a resource of any kind is one rule there too (`access.ts`), which every fake endpoint asks, and one sequence numbers
   the resources of every kind (`nextRid`). A test changes an

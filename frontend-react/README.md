@@ -73,7 +73,7 @@ frontend-react/
 │   └── support/        # fixtures, the API helper, and one page object per app
 ├── shared-editing-service/  # the service in whose rooms workflows are edited together; it runs on Node
 └── src/
-    ├── app/            # app-wide setup: router, query cache, session, navigation
+    ├── app/            # app-wide setup: router, query cache, sign-in, navigation
     ├── routes/         # one file per URL
     ├── components/     # components that several features share
     │   ├── ui/         #   base components from shadcn/ui, kept as generated
@@ -91,7 +91,7 @@ frontend-react/
     │   ├── computing-unit/  # the user's computing units, and making one
     │   ├── admin/      #   users, executions, computing units and settings of the deployment
     │   └── auth/ dataset/ environment/ external-resource/ model/ quota/
-    ├── lib/            # shared code without React: the API client, the session, the theme, the resource model
+    ├── lib/            # shared code without React: the API client, the sign-in, the theme, the resource model
     │   ├── workflow/   #   a workflow as it is saved, its document and room for editing together, what compiles
     │   │               #   and what its cards say, and where the canvas draws them
     │   └── execution/  #   starting an execution and the engine's socket: their messages, and the client
@@ -260,7 +260,7 @@ time it tells them the chat. The app goes by the catalog's own word, which its l
 told to the lists when it changes (`use-live-chat.ts`), and stands in for them only while no list has the chat.
 
 A socket that the service refuses, as of someone who may not read the chat or whose token it no longer takes (close
-code 1008), is not opened again until the session has another token: the page says why, and its box takes no words.
+code 1008), is not opened again until the sign-in has another token: the page says why, and its box takes no words.
 One that closes for a reason that may pass, as while the service cannot reach the catalog (1011), is opened again a
 little later. The service may tell the whole chat again on an open socket, as after an answer that stopped without an
 end: it takes the place of what the page held, and ends that answer with a step that says it was cut off.
@@ -435,7 +435,7 @@ To test the backend of a branch, build its images and point `IMAGE_REGISTRY` and
   their picture, or their initials.
 - **What the Texera API answers** (`api/`, the Resource Catalog Service, under `/api/v1`) is called through
   `src/components/resource/catalog.ts`, which sets up the client generated from the contract
-  (`src/components/resource/gen/`) and hands on its calls: it sends the session's token, and a call that fails throws
+  (`src/components/resource/gen/`) and hands on its calls: it sends the sign-in's token, and a call that fails throws
   an `ApiError`, as `api()` does. Nothing imports from `gen/` but that file, and nothing in `gen/` is edited: it is
   written by `bun run generate` in `api/`. A kind is named in a path by `kindPath(kind)`, and an answer is turned into
   the app's shape where it is read (`fromCatalogResource`).
