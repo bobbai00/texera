@@ -19,11 +19,15 @@
 
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useMemo, useState } from "react";
+import { FileCodeIcon } from "lucide-react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
 import { useMainNavigation } from "@/app/use-main-navigation";
 import { useSignedInUser } from "@/app/use-signed-in-user";
+import { FloatingPanel } from "@/components/floating/floating-panel";
+import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { FullPageShell } from "@/components/layout/shell";
+import { PagePending } from "@/components/layout/page";
 import { useWorkingProject } from "@/components/resource/working-project";
 import { publicSettingsQuery } from "@/components/settings/api";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
@@ -45,13 +49,22 @@ import { SessionPage } from "@/features/session/components/session-page";
 import { operatorMetadataQuery } from "@/features/workflow/api";
 import { OperatorMenu } from "@/features/workflow/components/operator-menu";
 import { OperatorProperties } from "@/features/workflow/components/operator-properties";
+import { useUdfParameters } from "@/features/workflow/use-udf-parameters";
 import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
 import { can } from "@/lib/resource";
 import { newOperation } from "@/lib/resource-graph/edit";
 import { resourceGraphOf } from "@/lib/resource-graph/graph";
 import type { SignedInUser } from "@/lib/sign-in";
+import { codeLanguage, codeLanguageNames } from "@/lib/workflow/code";
 import type { Operator } from "@/lib/workflow/model";
+import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
+import { type ParameterType, parameterDeclaration, udfParametersProperty } from "@/lib/workflow/udf-parameters";
+
+// The code of an operation is read and written in the editor's own, which is loaded when someone first opens one.
+const CodePanel = lazy(() =>
+  import("@/features/workflow/components/code-panel").then(module => ({ default: module.CodePanel }))
+);
 
 // A session's page, for whoever it is shared with: its graph, which everyone in its room sees change together. Its
 // draft is a workflow document (design/session.md), so the room is the one a workflow's editor enters.
@@ -112,7 +125,8 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
   const working = useWorkingProject();
   const { data: session } = useSuspenseQuery(sessionQuery(sessionId));
   const editing = useWorkflowEditing(sessionId, metadata, signedIn.name);
-  const { content, schemas, outputSchemas, inputSchemas, problems, collaborators, me, document, history } = editing;
+  const { content, schemas, outputSchemas, inputSchemas, problems, collaborators, me, document, history, room } =
+    editing;
   const { save, offline, saveProblem } = editing;
   const changes = can(session, "edit");
   // A type of operator that needs an environment this Texera does not have cannot be added.
@@ -161,6 +175,27 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
     setOpening({ kind: "operation", id: piece.operators[0].operatorID });
   }
 
+  // The operation whose code is open, in the editor's panel for code: to write in, for whoever may change the session.
+  // The parameters its code declares are kept in step with what this user types, as in the editor.
+  const codeWindow = useFloatingPanel({ id: "workflow-code", dock: "right", size: { width: 560, height: 720 } });
+  const [codeOf, setCodeOf] = useState<string>();
+  const coded = codeOf === undefined ? undefined : content.operators.find(each => each.operatorID === codeOf);
+  const language = coded && codeLanguage(coded.operatorType);
+  const code = coded && language ? document.code(coded.operatorID) : undefined;
+  const codedSchema = coded && schemas.get(coded.operatorType);
+  const declaresParameters = udfParametersProperty in (codedSchema?.jsonSchema.properties ?? {});
+  const parametersProblem = useUdfParameters(document, changes && declaresParameters ? codeOf : undefined);
+
+  /** Declares one more parameter in an operation's code, and says why it could not, if it could not. */
+  function addParameter(operatorId: string, name: string, type: ParameterType): string | undefined {
+    const text = document.code(operatorId);
+    if (!text) return "The code cannot be changed here.";
+    const declaration = parameterDeclaration(text.toJSON(), name, type);
+    if ("problem" in declaration) return declaration.problem;
+    document.typeCode(operatorId, declaration.offset, declaration.text);
+    return undefined;
+  }
+
   /** An operation's settings, as the editor's card shows them: to change, for whoever may change the session. */
   function settings(operator: Operator) {
     const schema = schemas.get(operator.operatorType);
@@ -173,12 +208,18 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
           problem={problems[operator.operatorID]}
           controls={propertyControls}
           disabled={!changes}
-          codeReadOnly
           onProperty={(key, value) => document.setOperatorProperty(operator.operatorID, key, value)}
+          onOpenCode={() => setCodeOf(operator.operatorID)}
+          {...(operator.operatorID === codeOf && { parametersProblem })}
+          {...(changes && {
+            onAddParameter: (name: string, type: ParameterType) => addParameter(operator.operatorID, name, type),
+          })}
         />
       )
     );
   }
+
+  const codeName = coded ? operatorName(coded, schemas) : "";
 
   return (
     <FullPageShell
@@ -232,6 +273,7 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
         chat={
           <AgentPanel
             workflowId={sessionId}
+            kind="session"
             userId={signedIn.userId}
             chatId={chat}
             warehouseId={execution.warehouse?.id}
@@ -242,6 +284,33 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
             attach={file => attachToChat(file, working?.id)}
             onShowOperator={operatorId => setOpening({ kind: "operation", id: operatorId })}
           />
+        }
+        panels={
+          coded &&
+          language &&
+          code && (
+            <FloatingPanel
+              panel={codeWindow}
+              title={codeName}
+              label={`Code of ${codeName}`}
+              icon={FileCodeIcon}
+              status={`${codeLanguageNames[language]}${changes ? "" : ", view only"}`}
+              onClose={() => setCodeOf(undefined)}
+              closeLabel="Close the code">
+              <Suspense fallback={<PagePending />}>
+                <CodePanel
+                  // Another operation's code is another editor.
+                  key={coded.operatorID}
+                  operator={coded}
+                  name={codeName}
+                  text={code}
+                  language={language}
+                  awareness={room.awareness}
+                  readOnly={!changes}
+                />
+              </Suspense>
+            </FloatingPanel>
+          )
         }
         onDeleted={() => navigate({ to: "/sessions" })}
       />
@@ -262,4 +331,3 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
     </FullPageShell>
   );
 }
-            kind="session"

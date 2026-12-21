@@ -69,6 +69,8 @@ export interface SessionPageProps {
    * a panel there says where it comes.
    */
   chat?: ReactNode;
+  /** More `FloatingPanel`s over its graph, from other features, as an operation's code open to read or write. */
+  panels?: ReactNode;
   /** Called once the session is deleted, for the page to leave. */
   onDeleted: () => void | Promise<void>;
 }
@@ -90,6 +92,7 @@ export function SessionPage({
   undo,
   graph,
   chat,
+  panels,
   onDeleted,
 }: SessionPageProps) {
   const [renaming, setRenaming] = useState(false);
@@ -198,6 +201,7 @@ export function SessionPage({
                 />
               </FloatingPanel>
             )}
+            {panels}
           </>
         }>
         {graph}

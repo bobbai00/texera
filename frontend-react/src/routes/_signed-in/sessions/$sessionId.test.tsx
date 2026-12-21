@@ -18,7 +18,9 @@
  */
 
 import { screen, waitFor, within } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { codeProperty } from "@/lib/workflow/code";
 import { WorkflowDocument } from "@/lib/workflow/document";
 import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
 import { WorkflowRoom } from "@/lib/workflow/room";
@@ -59,6 +61,20 @@ const penguinRows = {
     { species: "Chinstrap", mass: 3500 },
   ],
 };
+
+/** The penguins with one more operation, whose code weighs the heavier ones. */
+const weighed = workflowContent(
+  [
+    ...penguins.operators,
+    { ...operator("PythonUDFV2", "udf", { [codeProperty]: "yield tuple_\n" }), customDisplayName: "Weigh them" },
+  ],
+  [...penguins.links, link("filter", "udf")]
+);
+
+/** Types at the start of an operation's code. jsdom has no way to type into the editor, so CodeMirror is told directly. */
+function typeAtStart(editor: HTMLElement, text: string) {
+  EditorView.findFromDOM(editor.closest<HTMLElement>(".cm-editor")!)!.dispatch({ changes: { from: 0, insert: text } });
+}
 
 /** What is saved of a session's draft on the fake backend. */
 const savedContent = (wid: number) =>
@@ -265,6 +281,29 @@ describe("a session's page", () => {
     expect(await within(preview).findByText("Gentoo")).toBeVisible();
   });
 
+  it("opens an operation's code in the editor's own panel, and saves what is typed there", async () => {
+    const { wid } = addSession(db, { name: "Heavy penguins", content: weighed });
+    const { user } = await openSession(wid);
+    const canvas = screen.getByLabelText("Resource graph");
+
+    await user.click(await within(canvas).findByRole("button", { name: "Weigh them" }));
+    const card = await screen.findByRole("region", { name: "Weigh them" });
+    await user.click(within(card).getByRole("button", { name: "Edit the Python code" }));
+    const panel = await screen.findByRole("region", { name: "Code of Weigh them" });
+    expect(panel).toHaveTextContent("Python");
+    const editor = await within(panel).findByRole("textbox", { name: "Code of Weigh them" });
+    expect(editor).toHaveTextContent("yield tuple_");
+
+    typeAtStart(editor, "# heavier\n");
+    await waitFor(() =>
+      expect(
+        savedContent(wid).operators.find(each => each.operatorID === "udf")?.operatorProperties[codeProperty]
+      ).toBe("# heavier\nyield tuple_\n")
+    );
+    await user.click(within(panel).getByRole("button", { name: "Close the code" }));
+    expect(screen.queryByRole("region", { name: "Code of Weigh them" })).not.toBeInTheDocument();
+  });
+
   it("is renamed in place by whoever may edit it", async () => {
     const { wid } = addSession(db, { name: "Heavy penguins", content: penguins });
     const { user } = await openSession(wid);
@@ -293,6 +332,25 @@ describe("a session's page", () => {
     expect(screen.queryByRole("button", { name: "Put a resource on this session" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Add an operation/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("opens an operation's code only to read for someone it is shared with to view", async () => {
+    const { wid } = addSession(db, {
+      name: "Heavy penguins",
+      content: weighed,
+      grants: [{ uid: reader.uid, privilege: "READ" }],
+    });
+    const { user } = await openSession(wid, signedInUserFor(reader));
+
+    await user.click(
+      await within(screen.getByLabelText("Resource graph")).findByRole("button", { name: "Weigh them" })
+    );
+    await user.click(screen.getByRole("button", { name: "View the Python code" }));
+    const panel = await screen.findByRole("region", { name: "Code of Weigh them" });
+    expect(panel).toHaveTextContent("Python, view only");
+    const editor = await within(panel).findByRole("textbox", { name: "Code of Weigh them" });
+    // The editor takes no typing: CodeMirror's state is read only.
+    expect(EditorView.findFromDOM(editor.closest<HTMLElement>(".cm-editor")!)!.state.readOnly).toBe(true);
   });
 
   it("is not found by someone it is not shared with", async () => {
