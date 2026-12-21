@@ -149,6 +149,8 @@ for the layout and the commands.
   - The canvas (`resource-graph-canvas.tsx`) draws, follows the room and opens; it changes nothing. A kept result
     opens the editor's own card of rows (`result`), and an operation its operator's settings, to read (`settings`).
     The route gives it to the editor (`resources`), whose switch shows it in place of the operators.
+  - The list beside a graph (`resource-graph-list.tsx`) reads the same content: what the graph reads, each once, and
+    the results its operations make, in the order the graph is read from left to right.
 - **The files of a resource** (`components/files/`), a dataset's or a model's version or an external resource's
   repository, are a tree (`files.ts`, `FileTree`). What kind a file is, and so how it is shown, is the table in
   `file-kinds.ts`, by its extension, since the File Service types nearly every file the same. `preview.ts` reads what is

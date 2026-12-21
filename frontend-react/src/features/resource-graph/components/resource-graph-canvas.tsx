@@ -81,7 +81,12 @@ export interface ResourceGraphCanvasProps {
   collaborators?: Collaborator[];
   /** Who opens a version, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
   reader?: Reader;
+  /** What the canvas says while nothing is on the graph: by default, that the workflow has no operators yet. */
+  empty?: string;
 }
+
+/** What the canvas says while nothing is on a workflow's graph. */
+const noOperators = "The workflow has no operators yet: what they read and make shows here.";
 
 /** The room around the graph when it is fitted into view, past any panel docked over the canvas. In pixels. */
 const fitGap = 64;
@@ -161,6 +166,7 @@ function Canvas({
   settings,
   collaborators = nobody,
   reader = "user",
+  empty = noOperators,
   insets,
 }: ResourceGraphCanvasProps & { insets: Insets }) {
   const theme = useSyncExternalStore(subscribeToTheme, currentTheme);
@@ -298,7 +304,7 @@ function Canvas({
         </ReactFlow>
         {graph.operations.length === 0 && graph.notes.length === 0 && (
           <p className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted-foreground">
-            The workflow has no operators yet: what they read and make shows here.
+            {empty}
           </p>
         )}
         <FloatingFront ref={setFront} />

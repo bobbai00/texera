@@ -1,0 +1,142 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { LayersIcon } from "lucide-react";
+import { type ReactNode, useMemo } from "react";
+import { EmptyState } from "@/components/feedback/empty-state";
+import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import { type ExternalNode, resourceGraphOf, type VersionNode } from "@/lib/resource-graph/graph";
+import { resourceGraphLayout } from "@/lib/resource-graph/layout";
+import { resultStatusesOf } from "@/lib/resource-graph/states";
+import type { Reader } from "@/lib/sign-in";
+import type { PortSchemas } from "@/lib/workflow/compilation";
+import type { WorkflowContent } from "@/lib/workflow/model";
+import type { OperatorSchema } from "@/lib/workflow/operator-schema";
+import { ResourceCapsule } from "./resource-capsule";
+import { ResultTile } from "./result-tile";
+
+export interface ResourceGraphListProps {
+  /** The workflow document the graph is read from, as it is now: the list follows it as anyone changes it. */
+  content: WorkflowContent;
+  /** Each operator type the backend offers, by its name: what an operator reads is read from its settings by it. */
+  schemas: Map<string, OperatorSchema>;
+  /** The columns each operator puts out on each of its outputs, as the compiling service last said. */
+  outputSchemas?: PortSchemas;
+  /** What each operator is doing in the execution being shown, by its id. */
+  progress?: Record<string, OperatorProgress>;
+  /** What the execution being shown kept of each operator's first output, by its id. */
+  results?: Record<string, OperatorResult>;
+  /** Who opens a version, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
+  reader?: Reader;
+}
+
+/**
+ * What is on a graph of resources, as a list beside it: the resources it reads, each once, drawn as on the graph, and
+ * the results its operations make, each under the name of the operation that makes it, with where it stands, each in
+ * the order the graph reads from left to right. It is read from the same document as the graph, so the two agree.
+ */
+export function ResourceGraphList({
+  content,
+  schemas,
+  outputSchemas,
+  progress,
+  results,
+  reader = "user",
+}: ResourceGraphListProps) {
+  const graph = useMemo(() => resourceGraphOf(content, schemas), [content, schemas]);
+  // In the order the graph is read in: from left to right, and down each column, as the canvas places them.
+  const places = useMemo(
+    () => resourceGraphLayout(graph, content.operatorPositions),
+    [graph, content.operatorPositions]
+  );
+  const statuses = useMemo(
+    () => resultStatusesOf(graph, { progress, results, outputSchemas }),
+    [graph, progress, results, outputSchemas]
+  );
+  const inReadingOrder = graph.resources.toSorted((a, b) => {
+    const [first, second] = [places[a.id], places[b.id]];
+    return first && second ? first.x - second.x || first.y - second.y : 0;
+  });
+  const named = inReadingOrder.filter((node): node is VersionNode | ExternalNode => node.kind !== "result");
+  const made = inReadingOrder.flatMap(node => (node.kind === "result" ? [node] : []));
+  if (named.length === 0 && made.length === 0) {
+    return (
+      <EmptyState
+        icon={LayersIcon}
+        title="Nothing here yet"
+        description="What the graph reads, and what is made of it, is listed here."
+      />
+    );
+  }
+  const operations = new Map(graph.operations.map(operation => [operation.id, operation]));
+  return (
+    <div className="flex flex-col gap-5 p-3">
+      {named.length > 0 && (
+        <Section title="Resources">
+          {named.map(node => (
+            <li key={node.id}>
+              <ResourceCapsule
+                node={node}
+                reader={reader}
+              />
+            </li>
+          ))}
+        </Section>
+      )}
+      {made.length > 0 && (
+        <Section title="Results">
+          {made.map(result => {
+            const operation = operations.get(result.operation)!;
+            // Of several outputs, each says which it is: by the name its operator gives it, or by its place.
+            const port = operation.makes.length > 1 ? result.portName || `Output ${result.port + 1}` : undefined;
+            return (
+              <li
+                key={result.id}
+                className="flex flex-col gap-1">
+                <span className="truncate text-xs font-medium text-muted-foreground">
+                  {port ? `${operation.name} · ${port}` : operation.name}
+                </span>
+                {/* Which output it is is said above it already, where the tile would say it over itself. */}
+                <ResultTile
+                  status={statuses[result.id]}
+                  name={operation.name}
+                />
+              </li>
+            );
+          })}
+        </Section>
+      )}
+    </div>
+  );
+}
+
+/** One part of the list, with how many it holds. */
+function Section({ title, children }: { title: string; children: ReactNode[] }) {
+  return (
+    <section
+      aria-label={title}
+      className="flex flex-col gap-2">
+      <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground uppercase">
+        {title}
+        <span className="tabular-nums">{children.length}</span>
+      </h2>
+      <ul className="flex flex-col gap-2">{children}</ul>
+    </section>
+  );
+}
