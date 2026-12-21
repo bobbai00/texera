@@ -82,7 +82,12 @@ services:
   dashboard-service: { container_name: texera-react-dashboard-service }
   result-service: { container_name: texera-react-result-service }
   # The unified resource API, /api/v1, which single-node's gateway routes to it.
-  resource-catalog-service: { container_name: texera-react-resource-catalog-service }
+  # The catalog hands an execution of a workflow as it stands (POST /api/v1/workflows/{rid}/executions, the MCP tool
+  # execute_workflow) to the shared editing service, which holds the workflow's room.
+  resource-catalog-service:
+    container_name: texera-react-resource-catalog-service
+    environment:
+      SHARED_EDITING_ENDPOINT: "http://shared-editing-service:1235"
   gateway:
     container_name: texera-react-gateway
     # Reached through `front`, never from the host.
