@@ -1454,16 +1454,18 @@ Kubernetes too, and one deployment is up on AWS.
    lets units read the bucket of builds; that change was not applied, and not validated, as this machine
    has no Terraform.
 
-## Sessions And The Resource Graph
+## A Workflow Of Resources And Operations
 
 On branch `claude/session-prototype-87ef29`, cut from `t20/catalog` at `9cff195ee`, December 19, 2026. From the
 user's position for Texera 2.0, "Resource-Centric Collaboration between Scientists and AI Agents": people and agents
 work on one graph of resources instead of in a chat. They accepted its design and a prototype in five stages that
-day.
+day. On December 20, 2026 they replaced stages 3 to 5 and the session kind with a new plan: a workflow with two kinds
+of nodes, resources and operations, and no backward compatibility.
 
-1. Design: [`design/session.md`](design/session.md). A resource is a node, an operation is an edge, and a session is a
-   new kind of resource that holds a shared piece of the graph. Its Status table says where each stage stands, and
-   each stage ends by updating it.
+1. Design: [`design/workflow-graph.md`](design/workflow-graph.md), which replaced `design/session.md`. A workflow's
+   nodes are resources and operations, joined by "reads" and "makes" edges; one compiler turns it into the engine's
+   plan. Its Status table says where each of its five steps stands, and each step ends by updating it. The items
+   below tell what was built before it.
 2. The one shortcut of the prototype, which is storage and not the design: a session's drafts are kept as a workflow
    document, so the room, undo, presence, saving, versions and the engine stay as they are through stage 2. What
    anyone sees speaks of resources and operations.

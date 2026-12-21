@@ -1,0 +1,175 @@
+<!--
+  ~ Licensed to the Apache Software Foundation (ASF) under one
+  ~ or more contributor license agreements.  See the NOTICE file
+  ~ distributed with this work for additional information
+  ~ regarding copyright ownership.  The ASF licenses this file
+  ~ to you under the Apache License, Version 2.0 (the
+  ~ "License"); you may not use this file except in compliance
+  ~ with the License.  You may obtain a copy of the License at
+  ~
+  ~   http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing,
+  ~ software distributed under the License is distributed on an
+  ~ "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+  ~ KIND, either express or implied.  See the License for the
+  ~ specific language governing permissions and limitations
+  ~ under the License.
+-->
+
+# A Workflow Is A Graph Of Resources And Operations
+
+Design note for Texera 2.0, approved by the user on December 20, 2026: "Let's still keep workflow, but change our
+workflow to be with 2 kinds of nodes, and then build everything on top of that. We don't need a new kinds of resource
+called a session. Just need workflows." People and agents work on one graph: what a workflow reads and makes are
+nodes of it, and so is every operation. Built on branch `claude/session-prototype-87ef29`, cut from `t20/catalog` at
+`9cff195ee`.
+
+There is no backward compatibility ("we all in towards a new direction and clean up the old"): nothing converts the
+old shape, the old code goes in the step that replaces it, the examples are rewritten, and the database is made new.
+
+## Status
+
+| Step | What it ends in | Status |
+|---|---|---|
+| 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | in progress |
+| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | not started |
+| 3 | A result is a resource: kept, versioned, read by other workflows, reused | not started |
+| 4 | An operation is a record: what each run read and made, how, and who asked | not started |
+| 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
+
+Each step ends with the app working, the tests passing and the old code gone, and by updating this table.
+
+## The Shape
+
+### Nodes
+
+| Node | What it is | Holds |
+|---|---|---|
+| Resource | a version of a dataset or a model, an external resource at a revision, or a result | the resource's address: a version's path, an external resource's id and revision; a result holds whether it is kept |
+| Operation | an operator | its type, its settings and code, its input ports and output ports, its name |
+
+A resource can be on a workflow with nothing reading it yet: it is simply a node.
+
+### Edges
+
+| Edge | From | To | Holds |
+|---|---|---|---|
+| reads | a resource | one input port of an operation | the file of a version it reads, if it reads one file |
+| makes | one output port of an operation | a result | nothing more |
+
+### Rules
+
+1. Every result is made by exactly one operation. Each output port of an operation makes one result, which comes with
+   the operation and goes with it.
+2. A resource may be read by many operations. An operation that reads the same resource twice, as a self-join does,
+   has two edges, each into its own port.
+3. A join is one operation with two "reads" in and one "makes" out. No edge has more than two ends.
+4. An input port is of one of two sorts. A data port reads rows: it takes results, one or many as the operator allows
+   (today's input ports). A setting port stands for a setting that names a version, a file of one or the source of
+   the code: a scan's file, a UDF parameter that names a version, the repository an operator's code came from. It
+   takes one resource, and the setting is no longer shown in the settings form.
+5. The graph has no cycle: an edit that would make an operation read anything made from its own results is refused.
+6. Each node keeps its place, so that everyone sees the same picture and a change moves nothing else. A node that is
+   added is placed beside what it reads.
+7. The notes (today's comment boxes) and the workflow's settings stay as they are.
+
+### An Example
+
+```
+( NHANES 2017-18 v1 ) ──reads exam.csv──▶ [ CSV File Scan ] ──makes──▶ ▭ 5,265 rows ──reads──▶ [ Python UDF ] ──makes──▶ ▭ 5,265 rows
+( CKD-EPI eGFR v1 ) ──reads───────────────────────────────────────────────────────────────▶ [ Python UDF ]   (its model parameter)
+```
+
+### What Becomes What
+
+| Today's workflow | The new workflow |
+|---|---|
+| An operator | An operation node |
+| One output port of an operator | A result node, and the "makes" edge to it |
+| A link from operator A to operator B | A "makes" from A to a result, and a "reads" from the result into B's port |
+| A dataset path in a scan's settings | A dataset version node, and a "reads" into the scan's file port that names the file |
+| A UDF parameter that names a version | The version node, and a "reads" into that parameter's port |
+| What an operator says its code came from (`derivedFrom`) | The external resource node, and a "reads" into the operator's code port, naming the path and symbol |
+| Whether an operator's result is viewed or reused (`viewResult`, `markedForReuse`) | Whether its result node is kept, or reused (step 3) |
+| A resource put on a session's draft (part B's `resources`) | A resource node that nothing reads yet |
+| `operatorPositions`, comment boxes, settings | Each node's place, notes, settings |
+
+### Loops
+
+Loop Start and Loop End stay operations, and the body between them is drawn as any other part of the graph. The loop's
+way back from Loop End to Loop Start is the engine's own and is not an edge, so the graph stays acyclic. A result
+inside the body is drawn as a result, but each iteration replaces the last, and it is never kept: it does not become a
+resource in step 3. Loop End's result, which gathers every iteration, is the loop's result, and it can be kept.
+
+## The Compiler
+
+The engine's plan (`LogicalPlanPojo`, operators and links) stays as it is, inside the server. One compiler, in
+`common/workflow-compiler`, turns a workflow into that plan, and only it knows both shapes:
+
+| In the workflow | In the plan |
+|---|---|
+| An operation | A logical operator with the same id, its settings, and the settings its setting ports' reads fill: a version's path and file into a scan's file, a version into a UDF parameter |
+| A result that an operation reads through a data port | A link from the maker's output port to the reader's input port |
+| A kept result | Its maker's output is viewed (`opsToViewResult`) |
+| A run up to one result | The plan up to the result's maker (`upstreamOf`) |
+| A read of an external resource | Nothing: it says where code came from, and step 4 records it |
+| From step 3, a read of a kept result | A read of the stored result |
+
+The compiler refuses a workflow that breaks the rules, naming the node or edge. The compiling service takes a workflow
+and answers for each result node: its columns, or why it cannot be made. The engine, its scheduler and their tests do
+not move. The React app and the agent service stop building plans: `frontend-react/src/lib/workflow/plan.ts` and the
+agent service's plan building go in step 2.
+
+## How A Run Is Asked For
+
+The app and the agent ask the same way: they send the workflow as it stands in the room, and the target, which is the
+whole workflow or one result node. The person asking must be able to execute the workflow. The request goes where it
+goes today, to the computing unit's execution socket, with the workflow in place of a plan, and the unit compiles it
+with the one compiler. What comes back is what comes back today, by operation; the app finds each result through the
+"makes" edges.
+
+The document travels with the request because what runs is then what the person sees, edits not yet saved included,
+and no service has to read the room.
+
+## Step 1: Back To Workflows
+
+1. The session kind goes everywhere: the DDL value, the catalog's sessions and their routes in the contract, the
+   generated clients, the app's sessions list, page and sidebar entry, the Dashboard Service's documents that took a
+   session's id, part A's corrections for the quota, the hub and public sharing, a session on a lineage, what was made
+   in a session, and the chat links to a session.
+2. The workflow page becomes what the session page was: what is on it listed on the left (resources and results), the
+   graph in the middle, the chat on the right, the people on top, and settings and code in the editor's own panels.
+   Putting a resource on it, adding an operation from the graph, executing up to a result, the code panel, the failed
+   states, the readable first view and the panels that fold come over from the session page. It still edits today's
+   document; step 2 replaces that.
+3. The Angular app (`frontend/`) goes, with everything that builds, starts or documents it: its stage in
+   `bin/dockerfiles/texera-web-application.dockerfile` (the image still builds), `.github/workflows/build.yml`'s jobs
+   for it, `bin/local-dev/` and its tests, and `docs/contribution-guidelines`.
+4. The test stack is rebuilt from this branch with a new database, and the demos are loaded again.
+
+## Step 2: The New Workflow
+
+The shape is defined once in the API contract (`api/`), and its generated types are used by the React app, the
+shared-editing service, the agent service and the MCP service. The room's document has the same shape. On it: saving,
+versions (whose diff ignores places), copying (new ids for nodes and edges), export and import, `WorkflowLineage`
+(reads come from the edges), the hub and the lineage pages; the compiler and running through it; the new canvas as the
+only editor, where two people at once add and remove resources, add an operation (what it reads, the operator, its
+settings), draw a "reads" from a resource or a result into an operation's port, remove anything, undo and redo; the
+agent's tools and prompts on the new shape, with today's names; and the 18 example workflows and their loaders.
+
+## What Is Removed
+
+| Step | What goes |
+|---|---|
+| 1 | The SESSION kind and all that serves it; the Angular app and what builds, starts and documents it; the stack's old database |
+| 2 | The old document (operators, links, `operatorPositions`, part B's `resources`); `lib/workflow/plan.ts` and the agent service's plan building; the operator canvas and the Operators/Resources switch; the old examples |
+| 3 | A result's expiry after a day; "0 rows" on a reused result |
+
+## Where This Comes From
+
+Stage 1 drew any workflow as a graph of resources behind an Operators/Resources switch; that canvas is the base of the
+new editor. Stage 2 built a session kind, a page for it and its chat (design note `design/session.md`, now this note);
+step 1 removes the kind and keeps the page's pieces on the workflow page. Two questions of how things look are the
+user's and stay as they are: whether a plain load is drawn folded into its resource, and whether an operation is a
+round mark or a labelled pill.
