@@ -30,26 +30,7 @@ import {
   type WorkflowExecutionSummary,
   type WorkflowFatalError,
 } from "../types/execution";
-
-export interface LogicalLink {
-  fromOpId: string;
-  fromPortId: { id: number; internal: boolean };
-  toOpId: string;
-  toPortId: { id: number; internal: boolean };
-}
-
-interface LogicalOperator {
-  operatorID: string;
-  operatorType: string;
-  [key: string]: any;
-}
-
-export interface LogicalPlan {
-  operators: LogicalOperator[];
-  links: LogicalLink[];
-  opsToViewResult?: string[];
-  opsToReuseResult?: string[];
-}
+import type { WorkflowContent as SentWorkflow } from "./v1/gen";
 
 function makeWorkflowError(type: WorkflowFatalErrorType, message: string, operatorId: string): WorkflowFatalError {
   const now = Date.now();
@@ -67,9 +48,9 @@ function makeWorkflowError(type: WorkflowFatalErrorType, message: string, operat
 export interface CreateExecutionRequest {
   wid: number;
   executionName: string;
-  // The part of the workflow to run: the target operator and what is upstream of it. The agent
-  // cuts it from its own graph, so the request names no target for the Dashboard to cut at.
-  logicalPlan: LogicalPlan;
+  // The workflow, with its settings. The agent disables each operation it does not execute, and
+  // keeps the result of each one it does, so the request names no target for the services to cut at.
+  workflow: SentWorkflow;
   computingUnitId: number;
   // The user's warehouse the run writes into: required while per-user warehouses are enabled,
   // refused while they are disabled.
@@ -132,8 +113,13 @@ function parseJsonOrUndefined(text: string): unknown {
   }
 }
 
-/** The ids of `plan`'s operators, each after the operators upstream of it, otherwise in the plan's order. */
-function upstreamFirst(plan: Pick<LogicalPlan, "operators" | "links">): string[] {
+/**
+ * The ids of the operations `workflow` executes, each after those whose results it reads, otherwise
+ * in the workflow's order.
+ */
+function upstreamFirst(workflow: SentWorkflow): string[] {
+  const executed = workflow.operations.filter(operation => operation.disabled !== true).map(operation => operation.id);
+  const makers = new Map(workflow.results.map(result => [result.id, result.operation]));
   const ordered: string[] = [];
   const visiting = new Set<string>();
   const place = (operatorId: string): void => {
@@ -141,22 +127,25 @@ function upstreamFirst(plan: Pick<LogicalPlan, "operators" | "links">): string[]
       return;
     }
     visiting.add(operatorId);
-    plan.links.filter(link => link.toOpId === operatorId).forEach(link => place(link.fromOpId));
+    for (const read of workflow.reads) {
+      const maker = makers.get(read.resource);
+      if (read.operation === operatorId && maker !== undefined && executed.includes(maker)) place(maker);
+    }
     visiting.delete(operatorId);
     ordered.push(operatorId);
   };
-  plan.operators.forEach(operator => place(operator.operatorID));
+  executed.forEach(place);
   return ordered;
 }
 
 /**
- * The summary of a create of `plan` that the Dashboard did not answer with an execution: any
+ * The summary of a create of `workflow` that the Dashboard did not answer with an execution: any
  * status but 2xx.
  *
  * A workflow that does not compile is a compilation failure (amber's `CreateExecutionFailure`):
  * the answer holds the first error of each operator that has one, keyed by the operator's id, in
  * no order, and the Dashboard has recorded the execution as failed. The errors are listed in the
- * plan's order, an operator before those downstream of it, so that the cause of a chain of errors
+ * workflow's order, an operator before those downstream of it, so that the cause of a chain of errors
  * comes first. Any other answer is an error that names the status and what the Dashboard said:
  * the message of its `{code, message}`, or else the body as it is, such as a proxy's. A create
  * also hands the execution to its computing unit, so such an answer may be about the start: the
@@ -166,14 +155,14 @@ export function adaptCreateExecutionFailure(
   status: number,
   statusText: string,
   body: string,
-  plan: Pick<LogicalPlan, "operators" | "links">
+  workflow: SentWorkflow
 ): WorkflowExecutionSummary {
   const failure = createFailureSchema.safeParse(parseJsonOrUndefined(body));
   const operatorErrors = failure.success ? (failure.data.operatorErrors ?? {}) : {};
   const withErrors = Object.keys(operatorErrors);
-  const inPlan = upstreamFirst(plan).filter(operatorId => withErrors.includes(operatorId));
-  const others = withErrors.filter(operatorId => !inPlan.includes(operatorId)).sort();
-  const compilationErrors = [...inPlan, ...others].map(operatorId =>
+  const executed = upstreamFirst(workflow).filter(operatorId => withErrors.includes(operatorId));
+  const others = withErrors.filter(operatorId => !executed.includes(operatorId)).sort();
+  const compilationErrors = [...executed, ...others].map(operatorId =>
     makeWorkflowError(WorkflowFatalErrorType.COMPILATION_ERROR, operatorErrors[operatorId].message, operatorId)
   );
   if (compilationErrors.length > 0) {

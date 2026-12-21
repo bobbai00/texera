@@ -42,10 +42,9 @@ import {
   adaptLegacySyncExecutionResult,
   parseCreateExecutionResponse,
   type CreateExecutionRequest,
-  type LogicalPlan,
-  type LogicalLink,
   type SyncWaitRequest,
 } from "../../api/execution-api";
+import type { WorkflowContent as SentWorkflow } from "../../api/v1/gen";
 import {
   OperatorState,
   WorkflowFatalErrorType,
@@ -221,48 +220,37 @@ function validateWorkflow(workflowState: WorkflowState): WorkflowValidationResul
 }
 
 /**
- * The plan of an execution for some operators: those and everything they read from, or every operator of the
- * workflow when none are named. The result of every operator in it is kept.
+ * The workflow to execute for some operators: those and everything they read from, or every operator of the
+ * workflow when none are named. Every other operation is disabled, and the result of every one executed is kept, so
+ * that each can be looked at afterwards.
  */
-function buildLogicalPlan(workflowState: WorkflowState, operatorIds?: string[]): LogicalPlan {
-  const operators = new Map<string, OperatorPredicate>();
-  const links = new Map<string, OperatorLink>();
-  if (operatorIds) {
-    for (const operatorId of operatorIds) {
-      const upTo = workflowState.getSubDAG(operatorId);
-      for (const operator of upTo.operators) operators.set(operator.operatorID, operator);
-      for (const link of upTo.links) links.set(link.linkID, link);
-    }
-  } else {
-    for (const operator of workflowState.getAllEnabledOperators()) operators.set(operator.operatorID, operator);
-    for (const link of workflowState.getAllLinks()) links.set(link.linkID, link);
-  }
-
-  const ordinalOf = (ports: readonly PortDescription[] | undefined, portID: string): number =>
-    Math.max(ports?.findIndex(port => port.portID === portID) ?? 0, 0);
-
+function workflowToExecute(workflowState: WorkflowState, operatorIds?: string[]): SentWorkflow {
+  const workflow = workflowState.toWorkflow();
+  // What the operators named read from, none of it disabled.
+  const needed =
+    operatorIds &&
+    new Set(operatorIds.flatMap(operatorId => workflowState.getSubDAG(operatorId).operators.map(op => op.operatorID)));
+  const operations = workflow.operations.map(operation =>
+    needed === undefined || needed.has(operation.id) ? operation : { ...operation, disabled: true }
+  );
+  const executed = new Set(executedIds({ ...workflow, operations }));
   return {
-    operators: [...operators.values()].map(op => ({
-      ...op.operatorProperties,
-      operatorID: op.operatorID,
-      operatorType: op.operatorType,
-      inputPorts: op.inputPorts,
-      outputPorts: op.outputPorts,
-    })),
-    links: [...links.values()].map(link => ({
-      fromOpId: link.source.operatorID,
-      fromPortId: {
-        id: ordinalOf(workflowState.getOperator(link.source.operatorID)?.outputPorts, link.source.portID),
-        internal: false,
-      },
-      toOpId: link.target.operatorID,
-      toPortId: {
-        id: ordinalOf(workflowState.getOperator(link.target.operatorID)?.inputPorts, link.target.portID),
-        internal: false,
-      },
-    })),
-    opsToViewResult: [...operators.keys()],
+    ...workflow,
+    operations,
+    results: workflow.results.map(result => (executed.has(result.operation) ? { ...result, kept: true } : result)),
   };
+}
+
+/** The ids of the operations `workflow` executes, in its order. */
+function executedIds(workflow: SentWorkflow): string[] {
+  return workflow.operations.filter(operation => operation.disabled !== true).map(operation => operation.id);
+}
+
+/** Whether an operation that `workflow` executes reads a result of operation `operatorId`. */
+function isReadFrom(workflow: SentWorkflow, operatorId: string): boolean {
+  const executed = new Set(executedIds(workflow));
+  const made = new Set(workflow.results.filter(result => result.operation === operatorId).map(result => result.id));
+  return workflow.reads.some(read => made.has(read.resource) && executed.has(read.operation));
 }
 
 /**
@@ -277,13 +265,13 @@ function buildLogicalPlan(workflowState: WorkflowState, operatorIds?: string[]):
  */
 async function executeWorkflowHttp(
   config: ExecutionConfig,
-  logicalPlan: LogicalPlan,
+  workflow: SentWorkflow,
   options: { abortSignal?: AbortSignal } = {}
 ): Promise<{ summary: WorkflowExecutionSummary; executionId?: number }> {
   const backendConfig = getBackendConfig();
 
   const computingUnitId = config.computingUnitId ?? 0;
-  const targetOperatorIds = logicalPlan.opsToViewResult ?? [];
+  const targetOperatorIds = executedIds(workflow);
 
   // In k8s each computing unit is a separate pod, so the endpoint varies per cuid.
   const executionEndpoint = env.EXECUTION_ENDPOINT_TEMPLATE
@@ -309,16 +297,10 @@ async function executeWorkflowHttp(
   let created: number | undefined;
   try {
     const createUrl = `${backendConfig.apiEndpoint}/api/executions`;
-    // No workflowSettings: the Dashboard creates the execution with the default ones.
     const createRequest: CreateExecutionRequest = {
       wid: config.workflowId,
       executionName: "agent-execution",
-      logicalPlan: {
-        operators: logicalPlan.operators,
-        links: logicalPlan.links,
-        opsToViewResult: targetOperatorIds,
-        opsToReuseResult: [],
-      },
+      workflow,
       computingUnitId,
       warehouseId: config.warehouseId,
       emailNotificationEnabled: false,
@@ -332,7 +314,7 @@ async function executeWorkflowHttp(
         createResponse.status,
         createResponse.statusText,
         await createResponse.text(),
-        createRequest.logicalPlan
+        workflow
       );
       log.info({ status: createResponse.status, state: failure.state }, "execution not created or not started");
       return { summary: failure };
@@ -517,16 +499,13 @@ export async function executeAndFormat(
       return { text: createErrorResult(`Not executed: there is no operator ${missing.join(", ")}.`) };
     }
 
-    const logicalPlan = buildLogicalPlan(workflowState, request.operatorIds);
-    if (logicalPlan.operators.length === 0) {
+    const workflow = workflowToExecute(workflowState, request.operatorIds);
+    if (executedIds(workflow).length === 0) {
       return { text: createErrorResult("Cannot execute: workflow has no operators.") };
     }
     // The operators the execution is for, and the ones whose records its answer gives.
-    const asked = request.operatorIds ?? logicalPlan.operators.map(operator => operator.operatorID);
-    const shown =
-      request.show ??
-      request.operatorIds ??
-      asked.filter(operatorId => !logicalPlan.links.some(link => link.fromOpId === operatorId));
+    const asked = request.operatorIds ?? executedIds(workflow);
+    const shown = request.show ?? request.operatorIds ?? asked.filter(operatorId => !isReadFrom(workflow, operatorId));
 
     // Only what the execution is for stops it here: a problem of an operator before those surfaces as a
     // compilation or an execution error, which names the operator that has it.
@@ -540,7 +519,7 @@ export async function executeAndFormat(
       return { text: createErrorResult(lines.join("\n")) };
     }
 
-    const { summary: result, executionId } = await executeWorkflowHttp(config, logicalPlan, {
+    const { summary: result, executionId } = await executeWorkflowHttp(config, workflow, {
       abortSignal: options.abortSignal,
     });
     const leftOut = [...(request.leftOut ?? [])].map(

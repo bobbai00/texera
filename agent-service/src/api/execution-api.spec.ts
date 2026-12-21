@@ -24,6 +24,7 @@ import {
   parseCreateExecutionResponse,
 } from "./execution-api";
 import { ConsoleMessageType, OperatorState, WorkflowExecutionState, WorkflowFatalErrorType } from "../types/execution";
+import type { WorkflowContent as SentWorkflow } from "./v1/gen";
 
 // A WorkflowFatalError as the Dashboard service writes one for a workflow that does not compile.
 function compilationError(operatorId: string, message: string) {
@@ -58,21 +59,46 @@ describe("parseCreateExecutionResponse", () => {
 });
 
 describe("adaptCreateExecutionFailure", () => {
-  // A scan, a filter on what it reads, and a sort of what the filter keeps, listed downstream first.
-  const link = (fromOpId: string, toOpId: string) => ({
-    fromOpId,
-    fromPortId: { id: 0, internal: false },
-    toOpId,
-    toPortId: { id: 0, internal: false },
+  const origin = { x: 0, y: 0 };
+  /** A workflow of these operations, each making one result, and reads of one's result by another. */
+  const workflowOf = (operations: [string, string][], reads: [string, string][]): SentWorkflow => ({
+    versions: [],
+    externalResources: [],
+    results: operations.map(([id]) => ({
+      id: `${id}:output-0`,
+      operation: id,
+      port: "output-0",
+      kept: false,
+      position: origin,
+    })),
+    operations: operations.map(([id, operatorType]) => ({
+      id,
+      operatorType,
+      operatorVersion: "1",
+      settings: {},
+      inputPorts: [{ portID: "input-0" }],
+      outputPorts: [{ portID: "output-0" }],
+      position: origin,
+    })),
+    reads: reads.map(([from, to]) => ({
+      id: `${from}->${to}`,
+      resource: `${from}:output-0`,
+      operation: to,
+      port: "input-0",
+    })),
+    notes: [],
+    settings: { dataTransferBatchSize: 400 },
   });
-  const pipeline = {
-    operators: [
-      { operatorID: "sort-3", operatorType: "Sort" },
-      { operatorID: "filter-1", operatorType: "Filter" },
-      { operatorID: "scan-2", operatorType: "CSVFileScan" },
-    ],
-    links: [link("filter-1", "sort-3"), link("scan-2", "filter-1")],
-  };
+  // A scan, a filter on what it reads, and a sort of what the filter keeps, listed downstream first.
+  const pipelineOperations: [string, string][] = [
+    ["sort-3", "Sort"],
+    ["filter-1", "Filter"],
+    ["scan-2", "CSVFileScan"],
+  ];
+  const pipeline = workflowOf(pipelineOperations, [
+    ["filter-1", "sort-3"],
+    ["scan-2", "filter-1"],
+  ]);
   const notCompiled = (operatorErrors: unknown) =>
     JSON.stringify({ code: 400, message: "The workflow does not compile.", eid: 345, operatorErrors });
 
@@ -98,15 +124,18 @@ describe("adaptCreateExecutionFailure", () => {
     ]);
   });
 
-  test("lists operators that do not depend on one another in the plan's order, and drops no error", () => {
-    const twoScans = {
-      operators: [
-        { operatorID: "scan-z", operatorType: "CSVFileScan" },
-        { operatorID: "scan-a", operatorType: "CSVFileScan" },
+  test("lists operators that do not depend on one another in the workflow's order, and drops no error", () => {
+    const twoScans = workflowOf(
+      [
+        ["scan-z", "CSVFileScan"],
+        ["scan-a", "CSVFileScan"],
       ],
-      // A link that closes a cycle does not stop the listing.
-      links: [link("scan-z", "scan-a"), link("scan-a", "scan-z")],
-    };
+      // A read that closes a cycle does not stop the listing.
+      [
+        ["scan-z", "scan-a"],
+        ["scan-a", "scan-z"],
+      ]
+    );
 
     const summary = adaptCreateExecutionFailure(
       400,
@@ -119,19 +148,19 @@ describe("adaptCreateExecutionFailure", () => {
       twoScans
     );
 
-    // The error of an operator the plan does not have comes last.
+    // The error of an operator the workflow does not have comes last.
     expect(summary.errors.map(error => error.operatorId)).toEqual(["scan-a", "scan-z", "ghost"]);
   });
 
   test("reports no error for an operator that has none, whatever it is called", () => {
     // An id that every object answers to, as a member it inherits.
-    const plan = { operators: [{ operatorID: "toString", operatorType: "Sort" }, ...pipeline.operators], links: [] };
+    const workflow = workflowOf([["toString", "Sort"], ...pipelineOperations], []);
 
     const summary = adaptCreateExecutionFailure(
       400,
       "Bad Request",
       notCompiled({ "scan-2": compilationError("scan-2", "java.lang.RuntimeException: No file selected.") }),
-      plan
+      workflow
     );
 
     expect(summary.errors.map(error => error.operatorId)).toEqual(["scan-2"]);

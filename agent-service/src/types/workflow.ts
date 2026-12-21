@@ -22,11 +22,6 @@ interface LogicalPort {
   readonly portID: string;
 }
 
-interface PortIdentity {
-  readonly id: number;
-  readonly internal: boolean;
-}
-
 type PartitionInfo =
   | { readonly type: "hash"; readonly hashAttributeNames: string[] }
   | {
@@ -86,30 +81,10 @@ export interface OperatorPredicate {
   readonly derivedFrom?: readonly DerivedFrom[];
 }
 
-export interface LogicalOperator {
-  readonly operatorID: string;
-  readonly operatorType: string;
-  readonly [key: string]: any;
-}
-
 export interface OperatorLink {
   readonly linkID: string;
   readonly source: LogicalPort;
   readonly target: LogicalPort;
-}
-
-export interface LogicalLink {
-  readonly fromOpId: string;
-  readonly fromPortId: PortIdentity;
-  readonly toOpId: string;
-  readonly toPortId: PortIdentity;
-}
-
-export interface LogicalPlan {
-  readonly operators: LogicalOperator[];
-  readonly links: LogicalLink[];
-  readonly opsToViewResult?: string[];
-  readonly opsToReuseResult?: string[];
 }
 
 export interface Point {

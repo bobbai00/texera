@@ -1703,7 +1703,7 @@ describe("sendMessage", () => {
       return {
         ok: true,
         json: async () => ({
-          operatorOutputSchemas: { "op-1": { "0_0": [{ attributeName: "a", attributeType: "integer" }] } },
+          resultSchemas: { "op-1:output-0": [{ attributeName: "a", attributeType: "integer" }] },
           operatorErrors: {},
         }),
       } as any;

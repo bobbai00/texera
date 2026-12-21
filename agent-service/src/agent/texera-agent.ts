@@ -612,7 +612,7 @@ export class TexeraAgent {
       workflowState: this.workflowState,
       compileWorkflow: async () =>
         await compileWorkflowAsync(
-          this.workflowState.toLogicalPlan(),
+          this.workflowState.toWorkflow(),
           this.delegateConfig?.userToken ?? this.userToken,
           this.abortController?.signal
         ),

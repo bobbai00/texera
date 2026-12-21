@@ -40,6 +40,7 @@ import {
   type WorkflowFatalError,
 } from "../../types/execution";
 import type { OperatorLink, OperatorPredicate } from "../../types/workflow";
+import type { WorkflowContent as SentWorkflow } from "../../api/v1/gen";
 
 // --- fixtures -------------------------------------------------------------
 
@@ -772,46 +773,48 @@ describe("executeAndFormat - execution failures", () => {
   });
 });
 
+/** The ids of the operations a create's workflow executes, and of the results it keeps. */
+function executedOf(body: any): { executed: string[]; kept: string[] } {
+  const workflow = body.workflow as SentWorkflow;
+  return {
+    executed: workflow.operations.filter(operation => operation.disabled !== true).map(operation => operation.id),
+    kept: workflow.results.filter(result => result.kept).map(result => result.id),
+  };
+}
+
 describe("executeAndFormat - request construction", () => {
-  test("sends the upstream sub-DAG with port ordinals resolved from each operator's port list", async () => {
+  test("sends the workflow, executing the operator named and what it reads from, and keeping each of their results", async () => {
     const src = makeOperator("src", {
       operatorProperties: { limit: 3 },
       outputPorts: [{ portID: "output-0" }, { portID: "output-1" }],
     });
     const dst = makeOperator("dst", { inputPorts: [{ portID: "input-0" }, { portID: "input-1" }] });
-    const state = makeState(src, dst);
+    const other = makeOperator("other");
+    const state = makeState(src, dst, other);
     state.addLink(makeLink("src", "output-1", "dst", "input-0"));
-    // An unknown source port falls back to ordinal 0 rather than -1.
+    // A link from a port the operator does not have reads nothing.
     state.addLink(makeLink("src", "output-9", "dst", "input-1"));
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
 
     await executeUpTo(state, makeConfig({ workflowId: 7, computingUnitId: 3 }), "dst");
 
-    // The plan goes to the Dashboard, which compiles it: the create's body carries it.
+    // The workflow goes to the Dashboard, which has it compiled: the create's body carries it.
     const body = requestBody();
-    // The plan is already cut to the target: the request names none for the Dashboard to cut at.
-    expect(body).not.toHaveProperty("targetOperatorId");
-    // The result of every operator of the plan is kept, so that each can be looked at and reused afterwards.
-    expect(body.logicalPlan.opsToViewResult).toEqual(["dst", "src"]);
+    // What is not executed is disabled: the request names no target for the services to cut at.
+    expect(body).not.toHaveProperty("target");
+    expect(executedOf(body)).toEqual({
+      executed: ["src", "dst"],
+      // The result of every operation executed is kept, so that each can be looked at and reused afterwards.
+      kept: ["src:output-0", "src:output-1", "dst:out-0"],
+    });
     // The unit answers for each of them.
-    expect(requestBody(1).targetOperatorIds).toEqual(["dst", "src"]);
-    expect(body.logicalPlan.links).toEqual([
-      {
-        fromOpId: "src",
-        fromPortId: { id: 1, internal: false },
-        toOpId: "dst",
-        toPortId: { id: 0, internal: false },
-      },
-      {
-        fromOpId: "src",
-        fromPortId: { id: 0, internal: false },
-        toOpId: "dst",
-        toPortId: { id: 1, internal: false },
-      },
+    expect(requestBody(1).targetOperatorIds).toEqual(["src", "dst"]);
+    expect(body.workflow.reads).toEqual([
+      { id: "src.output-1->dst.input-0", resource: "src:output-1", operation: "dst", port: "input-0" },
     ]);
-    // Operator properties are flattened into the wire operator alongside its ports.
-    expect(body.logicalPlan.operators).toContainEqual(
-      expect.objectContaining({ operatorID: "src", operatorType: "TestOp", limit: 3 })
+    // Operator properties are the operation's settings.
+    expect(body.workflow.operations).toContainEqual(
+      expect.objectContaining({ id: "src", operatorType: "TestOp", settings: { limit: 3 } })
     );
   });
 
@@ -834,7 +837,7 @@ describe("executeAndFormat - request construction", () => {
     expect("warehouseId" in requestBody(0)).toBe(false);
   });
 
-  test("sends the whole workflow, not an upstream slice, when no operator is named", async () => {
+  test("executes the whole workflow, not an upstream slice, when no operator is named", async () => {
     // `sink` and `orphan` are the tell: neither is upstream of `mid`, so a sub-DAG walk would have dropped them.
     const src = makeOperator("src", {
       operatorProperties: { limit: 3 },
@@ -853,35 +856,34 @@ describe("executeAndFormat - request construction", () => {
     await executeAndFormat(state, makeConfig());
 
     const body = requestBody();
-    const everyOperator = ["mid", "off", "orphan", "sink", "src"];
-    expect(body.logicalPlan.operators.map((op: { operatorID: string }) => op.operatorID).sort()).toEqual(
-      // getAllEnabledOperators() does not filter on isDisabled, so `off` is sent too.
-      everyOperator
-    );
-    expect(body.logicalPlan.operators).toContainEqual(
-      expect.objectContaining({ operatorID: "src", operatorType: "TestOp", limit: 3, outputPorts: src.outputPorts })
-    );
-    expect(body.logicalPlan.links).toEqual([
-      { fromOpId: "src", fromPortId: { id: 1, internal: false }, toOpId: "mid", toPortId: { id: 0, internal: false } },
-      { fromOpId: "src", fromPortId: { id: 0, internal: false }, toOpId: "sink", toPortId: { id: 0, internal: false } },
-      { fromOpId: "mid", fromPortId: { id: 0, internal: false }, toOpId: "sink", toPortId: { id: 1, internal: false } },
+    const everyOperator = ["src", "mid", "sink", "orphan"];
+    // An operator left out of executions is sent disabled, and is not executed.
+    expect(body.workflow.operations.map((operation: { id: string }) => operation.id)).toEqual([
+      ...everyOperator,
+      "off",
     ]);
+    expect(executedOf(body).executed).toEqual(everyOperator);
+    expect(
+      body.workflow.reads.map((read: { resource: string; operation: string }) => `${read.resource}>${read.operation}`)
+    ).toEqual(["src:output-1>mid", "src:output-0>sink", "mid:output-0>sink"]);
     // Every operator's result is kept and answered for.
-    expect([...body.logicalPlan.opsToViewResult].sort()).toEqual(everyOperator);
-    expect([...requestBody(1).targetOperatorIds].sort()).toEqual(everyOperator);
+    expect(executedOf(body).kept).toEqual([
+      "src:output-0",
+      "src:output-1",
+      "mid:output-0",
+      "sink:out-0",
+      "orphan:out-0",
+    ]);
+    expect(requestBody(1).targetOperatorIds).toEqual(everyOperator);
 
-    // Contrast: a named operator takes the sub-DAG path and keeps only what feeds it.
+    // Contrast: a named operator executes only what feeds it.
     fetchSpy.mockClear();
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
     await executeUpTo(state, makeConfig(), "mid");
-    expect(
-      requestBody()
-        .logicalPlan.operators.map((op: { operatorID: string }) => op.operatorID)
-        .sort()
-    ).toEqual(["mid", "src"]);
+    expect(executedOf(requestBody()).executed).toEqual(["src", "mid"]);
   });
 
-  test("sends the operators named and everything they read from, each once, for several operators", async () => {
+  test("executes the operators named and everything they read from, each once, for several operators", async () => {
     // src feeds left and right, which join feeds from; alone is not read by any of them.
     const one = { inputPorts: [{ portID: "in-0" }] };
     const state = makeState(
@@ -896,12 +898,10 @@ describe("executeAndFormat - request construction", () => {
 
     await executeAndFormat(state, makeConfig(), { operatorIds: ["left", "right"] });
 
-    const { logicalPlan } = requestBody();
-    expect(logicalPlan.operators.map((op: { operatorID: string }) => op.operatorID)).toEqual(["left", "src", "right"]);
-    expect(
-      logicalPlan.links.map((link: { fromOpId: string; toOpId: string }) => `${link.fromOpId}>${link.toOpId}`)
-    ).toEqual(["src>left", "src>right"]);
-    expect(logicalPlan.opsToViewResult).toEqual(["left", "src", "right"]);
+    expect(executedOf(requestBody())).toEqual({
+      executed: ["src", "left", "right"],
+      kept: ["src:out-0", "left:out-0", "right:out-0"],
+    });
   });
 });
 
@@ -938,15 +938,29 @@ describe("executeAndFormat - create, then wait", () => {
     // it is handed none, and told the id of the user the token names.
     expect(requestHeaders(0)).toEqual({ "Content-Type": "application/json", Authorization: `Bearer ${USER_TOKEN}` });
     expect(requestHeaders(1)).toEqual({ "Content-Type": "application/json", "x-user-id": String(USER_ID) });
-    // Exactly these fields: no settings, which the Dashboard defaults, and no warehouse, as none is picked.
+    // Exactly these fields: the workflow with its settings, and no warehouse, as none is picked.
+    const position = { x: 100, y: 100 };
     expect(requestBody(0)).toEqual({
       wid: 7,
       executionName: "agent-execution",
-      logicalPlan: {
-        operators: [{ operatorID: "dst", operatorType: "TestOp", inputPorts: [], outputPorts: [{ portID: "out-0" }] }],
-        links: [],
-        opsToViewResult: ["dst"],
-        opsToReuseResult: [],
+      workflow: {
+        versions: [],
+        externalResources: [],
+        results: [{ id: "dst:out-0", operation: "dst", port: "out-0", kept: true, position }],
+        operations: [
+          {
+            id: "dst",
+            operatorType: "TestOp",
+            operatorVersion: "1",
+            settings: {},
+            inputPorts: [],
+            outputPorts: [{ portID: "out-0" }],
+            position,
+          },
+        ],
+        reads: [],
+        notes: [],
+        settings: { dataTransferBatchSize: 400 },
       },
       computingUnitId: 3,
       emailNotificationEnabled: false,
@@ -1193,7 +1207,7 @@ describe("createExecuteWorkflowTool", () => {
     // Each invocation creates its own execution, then waits for it.
     expect(requestUrls()).toEqual([CREATE_URL, WAIT_URL, CREATE_URL, WAIT_URL]);
     expect(requestBody(0)).toMatchObject({ wid: 42, computingUnitId: 2 });
-    expect(requestBody(0).logicalPlan.opsToViewResult).toEqual([target, "src"]);
+    expect(executedOf(requestBody(0)).executed).toEqual(["src", target]);
     expect(requestBody(2)).toMatchObject({ wid: 43, computingUnitId: 2 });
     expect(onResult).toHaveBeenCalledTimes(2);
     expect(onResult).toHaveBeenCalledWith(target, expect.anything());
@@ -1293,7 +1307,7 @@ describe("executeAndFormat - an execution for several operators", () => {
     });
     // The result of scan, which they read from, is kept too: the unit answered for it.
     expect(kept.sort()).toEqual(["count", "keep", "scan"]);
-    expect(requestBody(0).logicalPlan.opsToViewResult.sort()).toEqual(["count", "keep", "scan"]);
+    expect(executedOf(requestBody(0)).executed.sort()).toEqual(["count", "keep", "scan"]);
   });
 
   test("gives the records of every operator it was for when none are named to show", async () => {

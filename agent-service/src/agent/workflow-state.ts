@@ -22,14 +22,27 @@ import type {
   DerivedFrom,
   OperatorPredicate,
   OperatorLink,
+  PortDescription,
   WorkflowContent,
-  LogicalPlan,
-  LogicalOperator,
-  LogicalLink,
   Point,
   CommentBox,
   WorkflowSettings,
 } from "../types/workflow";
+import type { WorkflowContent as SentWorkflow } from "../api/v1/gen";
+
+/** The id of the result that output port `portID` of operator `operatorID` makes, as the app names it too. */
+export function resultIdOf(operatorID: string, portID: string): string {
+  return `${operatorID}:${portID}`;
+}
+
+function sentPort({ portID, displayName, disallowMultiInputs, isDynamicPort }: PortDescription) {
+  return {
+    portID,
+    ...(displayName !== undefined && { displayName }),
+    ...(disallowMultiInputs !== undefined && { disallowMultiInputs }),
+    ...(isDynamicPort !== undefined && { isDynamicPort }),
+  };
+}
 
 const DEFAULT_WORKFLOW_SETTINGS: WorkflowSettings = {
   dataTransferBatchSize: 400,
@@ -41,7 +54,7 @@ const DEFAULT_WORKFLOW_SETTINGS: WorkflowSettings = {
  * Holds operators, links, positions, comment boxes, and workflow settings,
  * and emits change events via RxJS so subscribers (auto-persist, websocket
  * broadcast) can react. Converts to/from the backend `WorkflowContent` wire
- * format and to the `LogicalPlan` shape used for compilation and execution.
+ * format and to the workflow the services compile and execute (`toWorkflow`).
  */
 export class WorkflowState {
   private operators: Map<string, OperatorPredicate> = new Map();
@@ -52,7 +65,6 @@ export class WorkflowState {
   // Opaque Form View definition carried through unchanged (the agent never touches it);
   // see WorkflowContent.formBinding.
   private formBinding: unknown = undefined;
-  private operatorsToViewResult: Set<string> = new Set();
 
   private operatorIdCounter: number = 0;
   private linkIdCounter: number = 0;
@@ -135,7 +147,6 @@ export class WorkflowState {
       return floating;
     });
 
-    this.operatorsToViewResult.delete(operatorId);
     this.operatorPositions.delete(operatorId);
     const deleted = this.operators.delete(operatorId);
 
@@ -330,41 +341,59 @@ export class WorkflowState {
     this.formBinding = content.formBinding;
   }
 
-  toLogicalPlan(): LogicalPlan {
-    const enabledOperators = this.getAllEnabledOperators();
-
-    const operators: LogicalOperator[] = enabledOperators.map(op => ({
-      operatorID: op.operatorID,
-      operatorType: op.operatorType,
-      ...op.operatorProperties,
-      inputPorts: op.inputPorts,
-      outputPorts: op.outputPorts,
-    }));
-
-    const operatorIds = new Set(operators.map(op => op.operatorID));
-
-    const links: LogicalLink[] = this.getAllLinks()
-      .filter(link => operatorIds.has(link.source.operatorID) && operatorIds.has(link.target.operatorID))
-      .map(link => {
-        const sourceOp = this.getOperator(link.source.operatorID)!;
-        const targetOp = this.getOperator(link.target.operatorID)!;
-
-        const fromPortIdx = sourceOp.outputPorts.findIndex(p => p.portID === link.source.portID);
-        const toPortIdx = targetOp.inputPorts.findIndex(p => p.portID === link.target.portID);
-
-        return {
-          fromOpId: link.source.operatorID,
-          fromPortId: { id: fromPortIdx >= 0 ? fromPortIdx : 0, internal: false },
-          toOpId: link.target.operatorID,
-          toPortId: { id: toPortIdx >= 0 ? toPortIdx : 0, internal: false },
-        };
-      });
-
+  /**
+   * The workflow as the services take it (api/workflow.tsp): each operator an operation, the result of each output
+   * port, kept where the operator keeps its result, and each link a read of that result. Until the state holds that
+   * shape (part b of step 2), the agent makes it here where it compiles or executes. It makes no version or external
+   * resource node: the state has none.
+   */
+  toWorkflow(): SentWorkflow {
+    const operators = this.getAllOperators();
+    const ports = new Map(
+      operators.map(op => [op.operatorID, new Set([...op.inputPorts, ...op.outputPorts].map(port => port.portID))])
+    );
+    const hasPort = (operatorID: string, portID: string) => ports.get(operatorID)?.has(portID) === true;
+    const positionOf = (operatorID: string) => this.operatorPositions.get(operatorID) ?? { x: 0, y: 0 };
     return {
-      operators,
-      links,
-      opsToViewResult: Array.from(this.operatorsToViewResult).filter(id => operatorIds.has(id)),
-      opsToReuseResult: [],
+      versions: [],
+      externalResources: [],
+      results: operators.flatMap(op =>
+        op.outputPorts.map(port => ({
+          id: resultIdOf(op.operatorID, port.portID),
+          operation: op.operatorID,
+          port: port.portID,
+          kept: op.viewResult === true,
+          position: positionOf(op.operatorID),
+        }))
+      ),
+      operations: operators.map(op => ({
+        id: op.operatorID,
+        operatorType: op.operatorType,
+        operatorVersion: op.operatorVersion,
+        ...(op.customDisplayName !== undefined && { name: op.customDisplayName }),
+        settings: op.operatorProperties,
+        inputPorts: op.inputPorts.map(sentPort),
+        outputPorts: op.outputPorts.map(sentPort),
+        ...(op.isDisabled === true && { disabled: true }),
+        position: positionOf(op.operatorID),
+      })),
+      // A link whose end is gone reads nothing: the services refuse a read of a result no port makes.
+      reads: this.getAllLinks()
+        .filter(
+          ({ source, target }) => hasPort(source.operatorID, source.portID) && hasPort(target.operatorID, target.portID)
+        )
+        .map(({ linkID, source, target }) => ({
+          id: linkID,
+          resource: resultIdOf(source.operatorID, source.portID),
+          operation: target.operatorID,
+          port: target.portID,
+        })),
+      notes: this.commentBoxes.map(box => ({
+        id: box.commentBoxID,
+        comments: [...box.comments],
+        position: box.commentBoxPosition,
+      })),
+      settings: { dataTransferBatchSize: this.settings.dataTransferBatchSize },
     };
   }
 
@@ -379,7 +408,6 @@ export class WorkflowState {
     this.commentBoxes = [];
     this.settings = { ...DEFAULT_WORKFLOW_SETTINGS };
     this.formBinding = undefined;
-    this.operatorsToViewResult.clear();
   }
 
   destroy(): void {

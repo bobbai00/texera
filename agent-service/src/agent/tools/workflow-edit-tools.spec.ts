@@ -780,7 +780,7 @@ describe("edit_workflow: what an operator is derived from", () => {
     // In the shape the canvas reads, key for key, and not among the properties the engine is given.
     expect(Object.keys(operator.derivedFrom![0])).toEqual(["rid", "name", "revision", "path", "symbol"]);
     expect(operator.operatorProperties).toEqual({ title: "counts" });
-    expect(state.toLogicalPlan().operators[0]).not.toHaveProperty("derivedFrom");
+    expect(JSON.stringify(state.toWorkflow().operations[0])).not.toContain("derivedFrom");
     expect(state.getOperator("op3")).not.toHaveProperty("derivedFrom");
     // The resource was asked for once, however many operators name it, before the batch was made where the workflow
     // is kept, with its places.

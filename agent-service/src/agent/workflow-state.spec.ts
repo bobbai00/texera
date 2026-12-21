@@ -115,7 +115,7 @@ describe("WorkflowState - operators", () => {
     again.setWorkflowContent(saved);
     expect(again.getOperator("op1")?.derivedFrom).toEqual([densities]);
     // The engine is never given it, and what an execution depends on does not change with it.
-    expect(state.toLogicalPlan().operators[0]).not.toHaveProperty("derivedFrom");
+    expect(JSON.stringify(state.toWorkflow().operations[0])).not.toContain("derivedFrom");
     expect(state.executionFingerprint("op1")).toBe(fingerprint);
 
     expect(state.updateOperatorDerivedFrom("op1", [])).toBe(true);
@@ -264,25 +264,28 @@ describe("WorkflowState - getSubDAG", () => {
   });
 });
 
-describe("WorkflowState - toLogicalPlan", () => {
-  test("produces operators, port-indexed links, and an empty reuse list", () => {
+describe("WorkflowState - toWorkflow", () => {
+  test("makes each operator an operation, the result of each output port, and each link a read of it", () => {
     const state = new WorkflowState();
-    state.addOperator(makeOperator("op1"));
-    state.addOperator(makeOperator("op2"));
+    state.addOperator(makeOperator("op1", { viewResult: true }));
+    state.addOperator(makeOperator("op2", { isDisabled: true }));
     state.addLink(makeLink("l1", "op1", "op2"));
 
-    const plan = state.toLogicalPlan();
+    const workflow = state.toWorkflow();
 
-    expect(plan.operators.map(o => o.operatorID)).toEqual(["op1", "op2"]);
-    // operatorProperties are spread onto each logical operator; type + ports carry through
-    expect(plan.operators[0].operatorType).toBe("TestOp");
-    expect(plan.links).toEqual([
-      { fromOpId: "op1", fromPortId: { id: 0, internal: false }, toOpId: "op2", toPortId: { id: 0, internal: false } },
+    expect(workflow.operations.map(operation => [operation.id, operation.operatorType, operation.disabled])).toEqual([
+      ["op1", "TestOp", undefined],
+      ["op2", "TestOp", true],
     ]);
-    expect(plan.opsToReuseResult).toEqual([]);
+    expect(workflow.results.map(result => [result.id, result.operation, result.port, result.kept])).toEqual([
+      ["op1:output-0", "op1", "output-0", true],
+      ["op2:output-0", "op2", "output-0", false],
+    ]);
+    expect(workflow.reads).toEqual([{ id: "l1", resource: "op1:output-0", operation: "op2", port: "input-0" }]);
+    expect(workflow.settings).toEqual({ dataTransferBatchSize: 400 });
   });
 
-  test("resolves the link port indices from the operators' port lists", () => {
+  test("reads the result of the port a link leaves into the port it enters", () => {
     const state = new WorkflowState();
     state.addOperator(
       makeOperator("src", {
@@ -306,12 +309,9 @@ describe("WorkflowState - toLogicalPlan", () => {
       target: { operatorID: "dst", portID: "input-1" },
     });
 
-    expect(state.toLogicalPlan().links[0]).toEqual({
-      fromOpId: "src",
-      fromPortId: { id: 1, internal: false },
-      toOpId: "dst",
-      toPortId: { id: 1, internal: false },
-    });
+    expect(state.toWorkflow().reads).toEqual([
+      { id: "l1", resource: "src:output-1", operation: "dst", port: "input-1" },
+    ]);
   });
 });
 
