@@ -292,7 +292,12 @@ export function WorkflowEditor({
   /** The card the graph is to open next: an operation's, once it is added or the page asks to show it. */
   const [opening, setOpening] = useState<GraphOpening>();
 
-  const workspace = useFloatingPanel({ id: "workflow-workspace", dock: "left", size: { width: 280, height: 480 } });
+  const workspace = useFloatingPanel({
+    id: "workflow-workspace",
+    dock: "left",
+    size: { width: 280 },
+    fullHeight: true,
+  });
   const details = useFloatingPanel({ id: "workflow-details", dock: "right", size: { width: 320 } });
   const codeWindow = useFloatingPanel({ id: "workflow-code", dock: "right", size: { width: 560, height: 720 } });
   // Each visit opens on the graph of resources, where there is one.

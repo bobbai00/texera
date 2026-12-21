@@ -101,6 +101,24 @@ function TwoPanels({ children = <p>The canvas</p> }: { children?: ReactNode }) {
   );
 }
 
+/** A panel docked to the left that runs from its area's top to its bottom, as the editor's list of what is on it. */
+function FullHeight() {
+  const panel = useFloatingPanel({ id: "workspace", dock: "left", size: { width: 280 }, fullHeight: true });
+  return (
+    <FloatingArea
+      panels={
+        <FloatingPanel
+          panel={panel}
+          title="On this workflow"
+          icon={ShapesIcon}>
+          <p>Resources</p>
+        </FloatingPanel>
+      }>
+      <p>The canvas</p>
+    </FloatingArea>
+  );
+}
+
 /** A panel whose header has opened something elsewhere on the page, as a dialog opened from it is. */
 function OpenedFromHeader() {
   const panel = useFloatingPanel({ id: "agent", dock: "right", size: { width: 320, height: 400 } });
@@ -237,6 +255,17 @@ describe("a floating panel", () => {
     expect(screen.getByRole("status", { name: "Covered" })).toHaveTextContent("left 0, right 0, bottom 0");
   });
 
+  it("is as tall as its area where it says so, until the user gives it a height", () => {
+    // Every element is measured 1,200 by 800 here (src/testing/setup.ts).
+    const { unmount } = render(<FullHeight />);
+    expect(screen.getByRole("region", { name: "On this workflow" }).style.height).toBe("800px");
+    unmount();
+
+    localStorage.setItem("texera.panel.workspace", JSON.stringify({ minimized: false, size: { height: 300 } }));
+    render(<FullHeight />);
+    expect(screen.getByRole("region", { name: "On this workflow" }).style.height).toBe("300px");
+  });
+
   it("comes in front of the others when it is used", async () => {
     const user = userEvent.setup();
     render(<TwoPanels />);
@@ -247,7 +276,7 @@ describe("a floating panel", () => {
     expect(zIndexOf("Versions")).toBeGreaterThan(zIndexOf("Properties"));
   });
 
-  it("stays behind what is opened in the layer in front of the panels, whichever of them was used last", async () => {
+  it("stays in front of what is opened in the layer over what they float on, whichever was used last", async () => {
     const user = userEvent.setup();
     const front = createRef<HTMLDivElement>();
     render(
@@ -257,12 +286,12 @@ describe("a floating panel", () => {
       </TwoPanels>
     );
     const frontAt = () => Number(front.current?.style.zIndex);
-    const panelsAt = () => Math.max(zIndexOf("Versions"), zIndexOf("Properties"));
-    expect(frontAt()).toBeGreaterThan(panelsAt());
+    const panelsAt = () => Math.min(zIndexOf("Versions"), zIndexOf("Properties"));
+    expect(frontAt()).toBeLessThan(panelsAt());
 
     await user.click(screen.getByRole("button", { name: "A version" }));
 
-    expect(frontAt()).toBeGreaterThan(panelsAt());
+    expect(frontAt()).toBeLessThan(panelsAt());
     // The pointer goes through the layer to what is under it.
     expect(front.current).toHaveClass("pointer-events-none");
   });

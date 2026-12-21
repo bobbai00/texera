@@ -29,6 +29,11 @@ export interface FloatingPanelOptions {
   /** Its size until the user resizes it. Without a height, it is as tall as what it holds, up to its area's height. */
   size: { width: number; height?: number };
   /**
+   * Whether, without a height, it is as tall as its area instead, as a side panel that lists what is on a page or
+   * holds a chat runs from the area's top to its bottom, until the user gives it a height.
+   */
+  fullHeight?: boolean;
+  /**
    * Whether the user can also make the panel cover its whole area, in front of everything else in it, until they
    * restore it, as a chat that is read at length. No panel can unless it says so.
    */

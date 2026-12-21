@@ -368,7 +368,8 @@ function BesideTheCanvas(args: { steps: (sentAt: number) => ChatStep[]; size: Ch
   const panel = useFloatingPanel({
     id: "story-agent",
     dock: "right",
-    size: { width: 400, height: 640 },
+    size: { width: 400 },
+    fullHeight: true,
     maximizable: true,
   });
   return (

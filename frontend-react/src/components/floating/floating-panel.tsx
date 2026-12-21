@@ -143,7 +143,8 @@ export function FloatingPanel({
   const frameSize = useSize(maximized ? null : frame);
   /** Where the panel is, and how big, while the user drags it or one of its edges. */
   const [live, setLive] = useState<Rect>();
-  const { width, height } = sizeOf(panel);
+  const { width, height: heightGiven } = sizeOf(panel);
+  const height = heightGiven ?? (panel.fullHeight ? area.size?.height : undefined);
   const docked = placement.at === undefined;
 
   // A docked panel says how much of its edge it covers, so that what is under it can make room. A maximized one

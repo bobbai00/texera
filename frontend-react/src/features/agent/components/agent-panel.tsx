@@ -89,7 +89,8 @@ export function AgentPanel({
   const panel = useFloatingPanel({
     id: "workflow-agent",
     dock: "right",
-    size: { width: 400, height: 640 },
+    size: { width: 400 },
+    fullHeight: true,
     maximizable: true,
   });
   const chat = useAgentChat(workflowId, warehouseId, onUnit, chatId);

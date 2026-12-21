@@ -17,8 +17,8 @@
  * under the License.
  */
 
-import { type Ref, useContext } from "react";
-import { AreaContext, backPanel } from "./area-context";
+import type { Ref } from "react";
+import { backPanel } from "./area-context";
 
 export interface FloatingFrontProps {
   /** Gives the layer to whoever draws in it. */
@@ -26,19 +26,19 @@ export interface FloatingFrontProps {
 }
 
 /**
- * A layer in front of the panels of the area it is in, for what they float over to open what none of them may cover:
- * something the user asked to see there, such as the card of a result on a canvas. It fills what it stands in, which
- * is positioned and as large as what the panels float over. The pointer goes through it to what is under it; what is
- * drawn in it takes the pointer back, and is cut off at the layer's edges. A maximized panel hides it with the rest
- * of what it floats over. Outside a `FloatingArea` it is in front of what it stands with.
+ * A layer at the front of what the panels of the area it is in float over, and behind every panel, for what is opened
+ * there to be drawn at the size it is read at, whatever the zoom of what it opened on: the card of a result or of an
+ * operation on a canvas. It covers no panel, so a chat beside the canvas is never hidden by a card; what opens it
+ * slides it clear of the docked panels. It fills what it stands in, which is positioned and as large as what the
+ * panels float over. The pointer goes through it to what is under it; what is drawn in it takes the pointer back, and
+ * is cut off at the layer's edges. Outside a `FloatingArea` it is in front of what it stands with.
  */
 export function FloatingFront({ ref }: FloatingFrontProps) {
-  const panels = useContext(AreaContext)?.order.length ?? 0;
   return (
     <div
       ref={ref}
       className="pointer-events-none absolute inset-0 overflow-hidden"
-      style={{ zIndex: backPanel + panels }}
+      style={{ zIndex: backPanel - 1 }}
     />
   );
 }
