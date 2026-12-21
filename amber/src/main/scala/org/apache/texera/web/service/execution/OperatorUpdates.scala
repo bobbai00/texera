@@ -257,7 +257,10 @@ class OperatorUpdates(
       )
     }
     if (
-      Workflows.levelOf(Integer.valueOf(Math.toIntExact(execution.wid)), uid) < AccessLevel.Read
+      Workflows.documentLevelOf(
+        Integer.valueOf(Math.toIntExact(execution.wid)),
+        uid
+      ) < AccessLevel.Read
     ) {
       throw new ForbiddenException(s"You do not have access to workflow ${execution.wid}.")
     }

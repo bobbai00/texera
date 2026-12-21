@@ -121,7 +121,7 @@ class SavedResultLookup(
     val logicalPlan = Option(request.logicalPlan)
       .filter(_.isObject)
       .getOrElse(refuse("The request has no logical plan."))
-    if (Workflows.levelOf(Integer.valueOf(request.wid.toInt), uid) < AccessLevel.Read) {
+    if (Workflows.documentLevelOf(Integer.valueOf(request.wid.toInt), uid) < AccessLevel.Read) {
       throw new ForbiddenException(s"You do not have access to workflow ${request.wid}.")
     }
     val warehouse =

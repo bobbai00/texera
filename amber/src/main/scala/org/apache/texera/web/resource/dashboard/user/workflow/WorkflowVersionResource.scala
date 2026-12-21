@@ -62,8 +62,9 @@ object WorkflowVersionResource {
     * public viewer would hand them the edits the pin is holding back.
     */
   private def canReadHistory(wid: Integer, uid: Integer): Boolean =
-    Workflows.levelOf(wid, uid) >= AccessLevel.Read &&
-      (Workflows.reaches(wid, uid) || Workflows.find(wid).forall(_.publishedContent == null))
+    Workflows.documentLevelOf(wid, uid) >= AccessLevel.Read &&
+      (Workflows.reaches(wid, uid) ||
+        Workflows.findDocument(wid).forall(_.publishedContent == null))
   // constant to indicate versions should be aggregated if they are within the specified time limit
   private final val AGGREGATE_TIME_LIMIT_MILLSEC =
     UserSystemConfig.workflowVersionCollapseIntervalInMinutes * 60000
@@ -432,6 +433,11 @@ class WorkflowVersionResource {
       throw new NotFoundException(s"Version ID $vid not found.")
     }
     val wid = versionRecord.get(WORKFLOW_VERSION.WID)
+    // A version of a session's draft is not made into a workflow: what a copy of a session is
+    // is not decided (design/session.md).
+    if (Workflows.find(wid).isEmpty) {
+      throw new ForbiddenException("No sufficient access privilege.")
+    }
     // Use retrieveWorkflowVersion to get the specified version of the workflow
     val workflowVersion = retrieveWorkflowVersion(wid, vid, sessionUser)
     // Generate a new name for the cloned workflow
