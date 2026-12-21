@@ -23,7 +23,7 @@ import { lineageIds, repositoryLineage } from "@/testing/lineage";
 import { renderWithProviders } from "@/testing/render";
 import { LineageGraph } from "./lineage-graph";
 
-const { spots, repository } = lineageIds;
+const { spots, repository, workflow } = lineageIds;
 
 describe("the lineage graph", () => {
   it("draws each resource with its versions, each execution with its unit, and what each kept", () => {
@@ -65,6 +65,27 @@ describe("the lineage graph", () => {
     const arrows = graph.querySelectorAll("[data-lineage-arrow]");
     expect(arrows).toHaveLength(11);
     expect(graph.querySelectorAll("[data-lineage-dashed]")).toHaveLength(1);
+  });
+
+  it("draws a session that read a dataset as a session, with its draft's versions, which opens its page", () => {
+    const read = repositoryLineage(spots);
+    const lineage = {
+      ...read,
+      resources: read.resources.map(each => (each.rid === workflow ? { ...each, kind: "session" as const } : each)),
+    };
+    renderWithProviders(<LineageGraph lineage={lineage} />);
+    const graph = screen.getByRole("figure", { name: "Lineage graph" });
+
+    // Drawn where a workflow is, as what read the dataset and executed, not as a source.
+    const session = within(graph).getByLabelText("Session Cells by brain region");
+    expect(session).toHaveAttribute("data-lineage-role", "workflow");
+    expect(session).toHaveTextContent("Session");
+    expect(within(session).getByRole("link", { name: "Cells by brain region" })).toHaveAttribute(
+      "href",
+      expect.stringContaining(`/sessions/${workflow}`)
+    );
+    expect(within(session).getByRole("link", { name: "Version 2" })).toBeInTheDocument();
+    expect(within(graph).queryByLabelText(/^Workflow /)).not.toBeInTheDocument();
   });
 
   it("shows the resources alone, zoomed out, and their versions again, zoomed in", async () => {

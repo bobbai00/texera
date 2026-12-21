@@ -33,7 +33,6 @@ import {
   LockIcon,
   type LucideIcon,
   Rows3Icon,
-  WorkflowIcon,
   XCircleIcon,
 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
@@ -340,7 +339,10 @@ const OUTCOME: Record<LineageExecution["outcome"], { word: string; Icon: LucideI
   killed: { word: "Stopped", Icon: XCircleIcon, tone: "text-muted-foreground" },
 };
 
-/** A workflow: zoomed out its name, newest version and how its newest execution stands; zoomed in a row for each version. */
+/**
+ * A workflow, or a session, whose draft is one: zoomed out its name, newest version and how its newest execution
+ * stands; zoomed in a row for each version. It opens its own page.
+ */
 export function WorkflowCard({
   view,
   box,
@@ -358,9 +360,10 @@ export function WorkflowCard({
   onFold?: (box: string) => void;
 }) {
   const { resource } = box;
+  const kind = resource.kind === "session" ? resourceKinds.session : resourceKinds.workflow;
   const readable = resource.readable;
   const name = readable ? (resource.name ?? "") : "Not shared with you";
-  const page = readable ? resourceKinds.workflow.page(resource.rid) : undefined;
+  const page = readable ? kind.page(resource.rid) : undefined;
   const rows = box.rows.map(id => view.rows.get(id) as RowItem);
   const runs = (view.runsOf.get(box.id) ?? []).map(id => view.runs.get(id) as RunItem);
   const newest = runs[0]?.execution;
@@ -371,7 +374,7 @@ export function WorkflowCard({
       data-lineage-box={box.id}
       data-lineage-role="workflow"
       data-lineage-focus={view.focus === box.id ? "true" : undefined}
-      aria-label={`Workflow ${name}`}
+      aria-label={`${kind.singular} ${name}`}
       {...hovering(box.id, light.onHover)}
       style={placed(place)}
       className={cn(
@@ -384,7 +387,7 @@ export function WorkflowCard({
         className={cn("flex shrink-0 gap-2 px-3", zoomedIn ? "items-center" : "items-start pt-3")}
         style={zoomedIn ? { height: px(SIZES.versions.workflow.head) } : undefined}>
         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
-          <WorkflowIcon className="size-4" />
+          <kind.icon className="size-4" />
         </span>
         <div className="grid min-w-0">
           <NameLink
@@ -393,7 +396,7 @@ export function WorkflowCard({
             className={cn(!zoomedIn && "line-clamp-2 whitespace-normal")}
           />
           <span className="truncate text-xs text-muted-foreground">
-            {zoomedIn ? "Workflow" : `Workflow${rows[0] ? ` · v${rows[0].version.vno}` : ""}`}
+            {zoomedIn ? kind.singular : `${kind.singular}${rows[0] ? ` · v${rows[0].version.vno}` : ""}`}
           </span>
           {!zoomedIn && outcome && (
             // How its newest execution stands, and how many it had.

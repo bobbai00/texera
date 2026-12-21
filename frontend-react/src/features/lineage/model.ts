@@ -150,7 +150,8 @@ const runId = (eid: number) => `x${eid}`;
 const resultId = ({ eid, operatorId, port }: LineageResult) => `x${eid}/${operatorId}/${port}`;
 
 function roleOf(kind: string): Role {
-  if (kind === "workflow") return "workflow";
+  // A session's draft is a workflow document: what it read and executed is drawn as a workflow's is.
+  if (kind === "workflow" || kind === "session") return "workflow";
   if (kind === "model") return "model";
   if (kind === "external-resource") return "code";
   return "data";
