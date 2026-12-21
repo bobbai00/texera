@@ -1494,18 +1494,26 @@ of nodes, resources and operations, and no backward compatibility.
    5. signing in with Google, Apple or ORCID: the React app has a username and password, and signing up;
    6. in the editor: importing a Jupyter notebook and the notebook panel (the notebook migration service has no
       client now), exporting a result to a dataset or a file, the Hugging Face model picker and the audio and image
-      uploads of the Hugging Face operators, and the agents of the Angular agent panel (the React app has its chat).
-6. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch since December 20,
-   2026: the images `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh` (last at step 1,
-   `79d78035c`), the four services Compose builds from it, and the React app from this worktree's
-   `frontend-react/dist`, which the front serves through a bind mount, so a new `corepack yarn build` there changes what
-   it serves. At step 1 its database was made new from this branch's DDL, and the diabetes and brain-imaging demos were
-   loaded again: alice's project "Diabetes research" (6) with its 15 workflows (34 to 48), bob's three (52 to 54), and
-   each one's "Local unit" (55 and 56). Workflow 57, "Undiagnosed diabetes risk in NHANES", in project 6, is the user's
-   own, put back after the database was made new by
+      uploads of the Hugging Face operators, and the agents of the Angular agent panel (the React app has its chat);
+   7. changing a paused operator's settings during an execution (`POST /api/executions/{eid}/updates` on the
+      Dashboard, `POST /compile/update` on the compiling service): it still takes a plan, as no app sends it.
+6. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch since December 20, 2026:
+   the images `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh` (the Dashboard, the unit and
+   the compiling service last at part (a) of step 2, `ec59aeefb`; the others at step 1, `79d78035c`), the four services
+   Compose builds from it, and the React app from this worktree's `frontend-react/dist`, which the front serves through
+   a bind mount, so a new `corepack yarn build` there changes what it serves. At step 1 its database was made new from
+   this branch's DDL, and the diabetes and brain-imaging demos were loaded again: alice's project "Diabetes research"
+   (6) with its 15 workflows (34 to 48), bob's three (52 to 54), and each one's "Local unit" (55 and 56). Workflow 57,
+   "Undiagnosed diabetes risk in NHANES", in project 6, is the user's own, put back after the database was made new by
    `.claude/drafts/workflow-graph/step-1/before-reset/restore.py` in this worktree, beside its saved content. The
-   end-to-end tests registered their people there (`e2e-reader`, `e2e-project-owner`, `e2e-project-member`) and keep
-   one computing unit named "End-to-end tests" (58); the units they ended stay listed as ended (59, 79 and 117).
+   end-to-end tests registered their people there (`e2e-reader`, `e2e-project-owner`, `e2e-project-member`) and keep one
+   computing unit named "End-to-end tests" (58); the units they ended stay listed as ended (59, 79 and 117). The checks
+   of part (a) of step 2 made, as alice, the workflow "TEST step 2a pictures" (167, a copy of 41) and, on workflow 41,
+   the executions "TEST run up to one result" (76, 92 and 95) and "TEST refused batch size" (93 and 96), with two left
+   untitled by the routes they went through: 94, through the contract, and 97, of the pictures, on 167. Part (a) changed
+   no table, so the database was kept. The stack's catalog is told where the shared editing service is
+   (`frontend-react/e2e/stack/compose.yml`); before, it looked on its own container, and executing a workflow through
+   the contract (`POST /api/v1/workflows/{rid}/executions`) answered 502.
    Before, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with the
    app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
 

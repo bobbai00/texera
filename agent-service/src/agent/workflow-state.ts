@@ -49,7 +49,7 @@ const DEFAULT_WORKFLOW_SETTINGS: WorkflowSettings = {
 };
 
 /**
- * In-memory logical plan the agent edits across a conversation.
+ * In-memory workflow the agent edits across a conversation.
  *
  * Holds operators, links, positions, comment boxes, and workflow settings,
  * and emits change events via RxJS so subscribers (auto-persist, websocket

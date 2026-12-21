@@ -33,7 +33,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 | Step | What it ends in | Status |
 |---|---|---|
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
-| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) |
+| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) built, December 20, 2026; part (b) next |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | not started |
 | 4 | An operation is a record: what each run read and made, how, and who asked | not started |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
@@ -132,25 +132,30 @@ The engine's plan (`LogicalPlanPojo`, operators and links) stays as it is, insid
 | An operation | A logical operator with the same id, its settings, and the settings its setting ports' reads fill: a version's path and file into a scan's file, a version into a UDF parameter |
 | A result that an operation reads through a data port | A link from the maker's output port to the reader's input port |
 | A kept result | Its maker's output is viewed (`opsToViewResult`) |
-| A run up to one result | The plan up to the result's maker (`upstreamOf`) |
+| A run up to one result | The plan up to the result's maker (`upstreamOf`), which views the target's result and those kept upstream of it |
 | A read of an external resource | Nothing: it says where code came from, and step 4 records it |
 | From step 3, a read of a kept result | A read of the stored result |
 
-The compiler is `WorkflowToPlan` in `common/workflow-compiler`. It refuses a workflow that breaks the rules, naming
-the node or edge. The compiling service takes a workflow wherever it took a plan, and its compile for the editor
-(`POST /compile`) answers the columns of each result, and why each operation that does not compile does not. The
-engine, its scheduler and their tests do not move. The React app and the agent service stop building plans:
+The compiler is `WorkflowToPlan` in `common/workflow-compiler`; `WorkflowShape` beside it checks the rules and refuses
+a workflow that breaks one, naming the node or edge, and a cycle of reads anywhere in the workflow, whatever the
+target. An operation's settings are read as the compiling service read an operator before: a setting the operator
+does not have is left out. The compiling service takes a workflow wherever it took a plan, and its compile for the
+editor (`POST /compile`) answers the columns of each result (`resultSchemas`), and why each operation that does not
+compile does not (`operatorErrors`). The engine, its scheduler and their tests do not move. The React app and the agent service stop building plans:
 `frontend-react/src/lib/workflow/plan.ts` and the agent service's plan building go in step 2.
 
 ## How A Run Is Asked For
 
-The app and the agent ask the same way: they send the workflow as it stands in the room, and the target, which is one
-result node, or none for the whole workflow. The request goes where a plan went: to the Dashboard Service, which
-creates the execution (`POST /api/executions`). The person asking must be able to execute the workflow. The Dashboard
-has the compiling service compile the workflow with the one compiler for that person (`POST /compile/run`), has the
+The app and the agent ask the same way: they send the workflow as it stands in the room, with its settings, and the
+target, which is the id of one result node, or none for the whole workflow (`CreateExecutionRequest`: `workflow`,
+`target`). The request goes where a plan went: to the Dashboard Service, which creates the execution
+(`POST /api/executions`). The person asking must be able to execute the workflow. The Dashboard reads nothing of the
+workflow: it has the compiling service compile it with the one compiler for that person (`POST /compile/run`), has the
 file service attach the files it reads, and hands the plan to the computing unit, which runs it as it ran a plan
-before. What comes back over the unit's socket is what comes back today, by operation; the app finds each result
-through the result nodes.
+before. A workflow the compiling service refuses, for its shape, its settings (a batch size below 1) or an
+operation's errors, closes the execution as failed. What comes back over the unit's socket is what comes back today,
+by operation; the app finds each result through the result nodes. Until part (b), the agent executes some operators
+by disabling every operation they do not read from, and keeping the result of each one it executes.
 
 The document travels with the request because what runs is then what the person sees, edits not yet saved included,
 and no service has to read the room.
