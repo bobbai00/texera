@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { Derivation, Link, Operator, WorkflowContent } from "@/lib/workflow/model";
+import type { Derivation, DraftResource, Link, Operator, WorkflowContent } from "@/lib/workflow/model";
 import { emptyContent } from "@/lib/workflow/model";
 import { link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
 import { type ResourceGraph, resourceGraphOf } from "./graph";
@@ -221,6 +221,33 @@ describe("resourceGraphOf", () => {
     ]);
   });
 
+  it("draws what is put on a session's draft once, with what operations read, and what no operator names after", () => {
+    const repository: DraftResource = { rid: 9, name: "brainglobe", revision: "abc123" };
+    const content = {
+      ...workflowContent([scan("scan", `${penguins}/a.csv`)]),
+      resources: [{ path: penguins }, repository, { path: resnet }],
+    };
+    const graph = resourceGraphOf(content, schemas);
+    expect(shape(graph).resources).toEqual([
+      `dataset ${penguins}`,
+      "result scan:output-0",
+      "external-resource /external-resource/9/abc123",
+      `model ${resnet}`,
+    ]);
+    expect([...graph.put]).toEqual([
+      [penguins, penguins],
+      ["/external-resource/9/abc123", "/external-resource/9/abc123"],
+      [resnet, resnet],
+    ]);
+  });
+
+  it("draws a version put on a draft by a path written otherwise, kept by that path, and leaves out what is none", () => {
+    const content = { ...emptyContent, resources: [{ path: "texera/penguins/v1/a.csv" }, { path: "penguins" }] };
+    const graph = resourceGraphOf(content, schemas);
+    expect(shape(graph).resources).toEqual([`dataset ${penguins}`]);
+    expect([...graph.put]).toEqual([[penguins, "texera/penguins/v1/a.csv"]]);
+  });
+
   it("names each result's operation and port, and the port where the operator names it", () => {
     const split = operator("Split", "split");
     const named = {
@@ -259,6 +286,7 @@ describe("resourceGraphOf", () => {
       resources: [],
       operations: [],
       notes: [{ id: "box", comments }],
+      put: new Map(),
     });
   });
 

@@ -27,6 +27,7 @@
 //   an operator's properties      one by one: two people changing different properties both keep their change
 //   an operator's code            letter by letter: two people typing in one piece of code both keep their typing
 //   the comments in a box         one by one: two people commenting at once both keep their comment
+//   the resources on a draft      one by one: two people putting a resource on a session both keep theirs
 
 import * as Y from "yjs";
 import { codeLanguage, codeProperty } from "./code";
@@ -35,6 +36,7 @@ import { linkProblem, nextPortId } from "./links";
 import type {
   Comment,
   CommentBox,
+  DraftResource,
   Link,
   Operator,
   Point,
@@ -42,7 +44,7 @@ import type {
   WorkflowPiece,
   WorkflowSettings,
 } from "./model";
-import { emptyContent } from "./model";
+import { draftResourceKey, emptyContent } from "./model";
 
 /** The parts of an operator that are changed as a whole. Its properties are changed with setOperatorProperties. */
 export type OperatorPatch = Partial<
@@ -68,7 +70,7 @@ export interface History {
   canRedo: boolean;
 }
 
-const contentKeys = new Set(["operators", "operatorPositions", "links", "commentBoxes"]);
+const contentKeys = new Set(["operators", "operatorPositions", "links", "commentBoxes", "resources"]);
 
 /** Where each part of a workflow is kept in a Yjs document. */
 function partsOf(doc: Y.Doc) {
@@ -77,6 +79,8 @@ function partsOf(doc: Y.Doc) {
     positions: doc.getMap<Point>("positions"),
     links: doc.getMap<Link>("links"),
     commentBoxes: doc.getMap<Y.Map<unknown>>("commentBoxes"),
+    /** The resources put on a session's draft, by their keys (draftResourceKey). */
+    resources: doc.getMap<DraftResource>("resources"),
     /** The settings, and every other part of the content that is not drawn, such as the Form View's formBinding. */
     rest: doc.getMap<unknown>("rest"),
   };
@@ -84,7 +88,7 @@ function partsOf(doc: Y.Doc) {
 
 /** The workflow a Yjs document holds, as it is saved. */
 export function readContent(doc: Y.Doc): WorkflowContent {
-  const { operators, positions, links, commentBoxes, rest } = partsOf(doc);
+  const { operators, positions, links, commentBoxes, resources, rest } = partsOf(doc);
   return {
     ...emptyContent,
     ...(rest.toJSON() as Partial<WorkflowContent>),
@@ -93,6 +97,8 @@ export function readContent(doc: Y.Doc): WorkflowContent {
     operatorPositions: positions.toJSON(),
     links: sortedValues(links.toJSON() as Record<string, Link>),
     commentBoxes: sortedValues(commentBoxes.toJSON() as Record<string, CommentBox>),
+    // Only a session's draft has resources put on it: a workflow's content stays as it was.
+    ...(resources.size > 0 && { resources: sortedValues(resources.toJSON() as Record<string, DraftResource>) }),
   };
 }
 
@@ -105,14 +111,15 @@ export function readContent(doc: Y.Doc): WorkflowContent {
  * own lineage, which lineageOf() names.
  */
 export function writeContent(doc: Y.Doc, content: WorkflowContent): void {
-  const { operators, positions, links, commentBoxes, rest } = partsOf(doc);
+  const { operators, positions, links, commentBoxes, resources, rest } = partsOf(doc);
   doc.transact(() => {
     doc.getMap<string>("room").set("lineage", crypto.randomUUID());
-    for (const map of [operators, positions, links, commentBoxes, rest]) map.clear();
+    for (const map of [operators, positions, links, commentBoxes, resources, rest]) map.clear();
     for (const operator of content.operators) operators.set(operator.operatorID, sharedOperator(operator));
     for (const [id, position] of Object.entries(content.operatorPositions)) positions.set(id, position);
     for (const link of content.links) links.set(link.linkID, link);
     for (const box of content.commentBoxes) commentBoxes.set(box.commentBoxID, sharedCommentBox(box));
+    for (const resource of content.resources ?? []) resources.set(draftResourceKey(resource), resource);
     for (const [key, value] of Object.entries(content)) if (!contentKeys.has(key)) rest.set(key, value);
   });
 }
@@ -125,7 +132,7 @@ export function writeContent(doc: Y.Doc, content: WorkflowContent): void {
  * operator someone else removed meanwhile stays removed.
  */
 export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent, origin?: unknown): void {
-  const { operators, positions, links, commentBoxes, rest } = partsOf(doc);
+  const { operators, positions, links, commentBoxes, resources, rest } = partsOf(doc);
   const before = new Map(base.operators.map(operator => [operator.operatorID, operator]));
   doc.transact(() => {
     for (const id of before.keys()) {
@@ -150,6 +157,11 @@ export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowCo
     for (const box of next.commentBoxes) {
       if (!sameValue(boxesBefore[box.commentBoxID], box)) commentBoxes.set(box.commentBoxID, sharedCommentBox(box));
     }
+    changeEntries(
+      resources,
+      byId(base.resources ?? [], draftResourceKey),
+      byId(next.resources ?? [], draftResourceKey)
+    );
     changeEntries(rest, restOf(base), restOf(next));
   }, origin);
 }
@@ -179,6 +191,7 @@ export class WorkflowDocument {
   private readonly positions: Y.Map<Point>;
   private readonly links: Y.Map<Link>;
   private readonly commentBoxes: Y.Map<Y.Map<unknown>>;
+  private readonly resources: Y.Map<DraftResource>;
   private readonly rest: Y.Map<unknown>;
   private readonly undoManager: Y.UndoManager;
   private readonly listeners = new Set<() => void>();
@@ -192,13 +205,14 @@ export class WorkflowDocument {
       positions: this.positions,
       links: this.links,
       commentBoxes: this.commentBoxes,
+      resources: this.resources,
       rest: this.rest,
     } = partsOf(doc));
     // Only this user's own changes are undone: they are the ones made with this document as their origin.
-    this.undoManager = new Y.UndoManager([this.operators, this.positions, this.links, this.commentBoxes, this.rest], {
-      trackedOrigins: new Set([this]),
-      captureTimeout: 300,
-    });
+    this.undoManager = new Y.UndoManager(
+      [this.operators, this.positions, this.links, this.commentBoxes, this.resources, this.rest],
+      { trackedOrigins: new Set([this]), captureTimeout: 300 }
+    );
     doc.on("update", this.changed);
     this.undoManager.on("stack-item-added", this.changed);
     this.undoManager.on("stack-item-popped", this.changed);
@@ -398,8 +412,20 @@ export class WorkflowDocument {
           this.commentBoxes.set(box.commentBoxID, sharedCommentBox(box));
         }
       }
+      restoreMap(this.resources, byId(content.resources ?? [], draftResourceKey));
       restoreMap(this.rest, restOf(content));
     });
+  }
+
+  /** Puts a resource on a session's draft. One that is on it already stays as it is. */
+  putResource(resource: DraftResource): void {
+    const key = draftResourceKey(resource);
+    if (!this.resources.has(key)) this.change(() => this.resources.set(key, resource));
+  }
+
+  /** Takes a resource off a session's draft, by its key (draftResourceKey). */
+  removeResource(key: string): void {
+    if (this.resources.has(key)) this.change(() => this.resources.delete(key));
   }
 
   setSettings(settings: WorkflowSettings): void {

@@ -22,7 +22,15 @@ import * as Y from "yjs";
 import { link, operator, piece, workflowContent } from "@/testing/workflow";
 import { codeProperty } from "./code";
 import { applyChanges, isAt, lineageOf, progressOf, readContent, WorkflowDocument, writeContent } from "./document";
-import type { Comment, CommentBox, Derivation, Operator, WorkflowContent } from "./model";
+import {
+  type Comment,
+  type CommentBox,
+  type Derivation,
+  type DraftResource,
+  draftResourceKey,
+  type Operator,
+  type WorkflowContent,
+} from "./model";
 
 /** A document holding scan -> filter -> limit. */
 function pipeline() {
@@ -54,6 +62,10 @@ const counting: Derivation = {
   path: "brainglobe_utils/brainmapper/analysis.py",
   symbol: "count_points_per_brain_region",
 };
+
+/** A version of a dataset, and an external resource at a commit, as a session's draft holds them. */
+const nhanes: DraftResource = { path: "/dataset/alice@texera.org/NHANES/v2" };
+const repository: DraftResource = { rid: counting.rid, name: counting.name, revision: counting.revision };
 
 /** A Python UDF that the agent made of a function of brainglobe-utils, with its code. */
 const derived = (operatorID: string, code = "def count():\n    pass\n"): Operator => ({
@@ -461,6 +473,44 @@ describe("WorkflowDocument", () => {
     expect(JSON.stringify(theirs.content())).toBe(JSON.stringify(mine.content()));
   });
 
+  it("puts resources on a session's draft one by one, takes one off, and undoes it", async () => {
+    const mine = new WorkflowDocument();
+    const theirs = coEditorOf(mine);
+    expect(mine.content()).not.toHaveProperty("resources");
+
+    mine.putResource(nhanes);
+    theirs.putResource(repository);
+    // A resource on the draft already stays as it is.
+    mine.putResource(nhanes);
+
+    // Both people's resources are kept, and saved in the order of their keys.
+    expect(mine.content().resources).toEqual([nhanes, repository]);
+    expect(JSON.stringify(theirs.content())).toBe(JSON.stringify(mine.content()));
+
+    // Changes made within a moment of each other are one step; these two are apart.
+    await new Promise(resolve => setTimeout(resolve, 350));
+    mine.removeResource(draftResourceKey(nhanes));
+    expect(theirs.content().resources).toEqual([repository]);
+    // Taking one off is undone, and someone else's resource is not this user's to undo.
+    mine.undo();
+    expect(theirs.content().resources).toEqual([nhanes, repository]);
+    mine.undo();
+    expect(mine.content().resources).toEqual([repository]);
+    expect(mine.history().canUndo).toBe(false);
+  });
+
+  it("keeps the resources on a draft when it is saved and filled again, or restored", () => {
+    const document = new WorkflowDocument();
+    writeContent(document.doc, { ...workflowContent([operator("Limit", "limit")]), resources: [repository, nhanes] });
+    expect(document.content().resources).toEqual([nhanes, repository]);
+    expect(writtenAs(document.content()).getMap("rest").has("resources")).toBe(false);
+
+    document.restore({ ...workflowContent([operator("Limit", "limit")]), resources: [nhanes] });
+    expect(document.content().resources).toEqual([nhanes]);
+    document.restore(workflowContent([operator("Limit", "limit")]));
+    expect(document.content()).not.toHaveProperty("resources");
+  });
+
   it("starts a lineage each time a document is filled, also from the same workflow", () => {
     const first = pipeline();
     const second = pipeline();
@@ -615,6 +665,17 @@ describe("applyChanges", () => {
     applyChanges(mine.doc, base, next);
 
     expect(mine.code("udf")?.toJSON()).toBe("# mine\ndef a():\n    return 1\n");
+  });
+
+  it("puts on and takes off the resources of a session's draft as the agent changed them", () => {
+    const base = { ...workflowContent([operator("Limit", "limit")]), resources: [nhanes] };
+    const doc = writtenAs(base);
+    const inRoom = new WorkflowDocument(doc);
+    inRoom.putResource({ path: "/model/alice@texera.org/Risk/v1" });
+
+    applyChanges(doc, base, { ...base, resources: [repository] });
+
+    expect(readContent(doc).resources).toEqual([repository, { path: "/model/alice@texera.org/Risk/v1" }]);
   });
 
   it("changes the settings and the other parts it does not draw, and nothing when nothing changed", () => {

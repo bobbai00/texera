@@ -21,12 +21,21 @@
 // result is made, as operations. A workflow holds the same graph the other way round: an operator is an operation, an
 // edge from everything it reads to each result it makes, and each output port of an operator is one result. A version
 // of a dataset or a model that operators' settings name is one resource, however many read it, and so is an external
-// resource at a commit that operators say they were made from. A comment box is a note. Nothing else is a node. The
-// prototype keeps a graph as a workflow document, its one shortcut, and this is where the document is read as one.
+// resource at a commit that operators say they were made from. A resource put on a session's draft that no operation
+// reads is a node too. A comment box is a note. Nothing else is a node. The prototype keeps a graph as a workflow
+// document, its one shortcut, and this is where the document is read as one.
 
-import { type ResourcePath, resourcePath } from "@/lib/resource-path";
+import { parseResourcePath, type ResourcePath, resourcePath } from "@/lib/resource-path";
 import { derivationsOf } from "@/lib/workflow/derivations";
-import { type Comment, type Operator, type Point, portIndex, type WorkflowContent } from "@/lib/workflow/model";
+import {
+  type Comment,
+  type DraftResource,
+  draftResourceKey,
+  type Operator,
+  type Point,
+  portIndex,
+  type WorkflowContent,
+} from "@/lib/workflow/model";
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import { resourcesOf } from "@/lib/workflow/resources";
@@ -104,11 +113,16 @@ export interface Note {
 }
 
 export interface ResourceGraph {
-  /** Each resource once, in the order the workflow's operators first name it. */
+  /**
+   * Each resource once, in the order the workflow's operators first name it, then those put on a session's draft
+   * that no operator names, in the order of their keys.
+   */
   resources: ResourceNode[];
   /** Each operator once, in the workflow's order. */
   operations: Operation[];
   notes: Note[];
+  /** The resources put on a session's draft, by their ids on the graph: each with the key the draft keeps it by. */
+  put: Map<string, string>;
 }
 
 /** The id of the result an operator makes on one of its output ports. */
@@ -181,11 +195,35 @@ export function resourceGraphOf(content: WorkflowContent, schemas: Map<string, O
     };
   });
 
+  // What is put on a session's draft is drawn once, with what operations read: one no operator names comes after.
+  const put = new Map<string, string>();
+  for (const resource of content.resources ?? []) {
+    const node = draftResourceNode(resource);
+    if (!node) continue;
+    add(node);
+    put.set(node.id, draftResourceKey(resource));
+  }
+
   const notes = content.commentBoxes.map(({ commentBoxID, comments, commentBoxPosition }): Note => {
     const near = nearest(commentBoxPosition, content.operators, content.operatorPositions);
     return { id: commentBoxID, comments, ...(near !== undefined && { near }) };
   });
-  return { resources: [...resources.values()], operations, notes };
+  return { resources: [...resources.values()], operations, notes, put };
+}
+
+/**
+ * The node of a resource put on a session's draft: a version, whatever file its path names, or an external resource
+ * at its commit. None for a path the server would not read as a version's.
+ */
+export function draftResourceNode(resource: DraftResource): VersionNode | ExternalNode | undefined {
+  if (!("path" in resource)) {
+    const { rid, name, revision } = resource;
+    return { kind: "external-resource", id: externalId(rid, revision), rid, name, revision };
+  }
+  const path = parseResourcePath(resource.path);
+  if (!path) return undefined;
+  const { kind, owner, name, version } = path;
+  return { kind, id: versionId({ kind, owner, name, version }), path: { kind, owner, name, version } };
 }
 
 /** The operator whose place is nearest to a point, by its id: the first of those as near, and none of no operators. */
