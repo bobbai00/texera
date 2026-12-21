@@ -42,11 +42,19 @@ class ProjectUpdateSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll
   /** The database as it was before the update. */
   private val before = "texera_db_before_58_" + UUID.randomUUID().toString.replace("-", "")
 
+  /**
+    * The kinds the DDL has after this one's, which a database before it lacks: SESSION, which the
+    * DDL has had since without an update (Texera 2.0 starts from a fresh database).
+    */
+  private val laterKinds = Seq("SESSION")
+
   override protected def beforeAll(): Unit = {
     super.beforeAll()
     initializeDBAndReplaceDSLContext()
     val ddl = MockTexeraDB.getDDLScript
-    val withoutKind = ",\\s*'PROJECT'".r.replaceAllIn(ddl, "")
+    val withoutKind = ("PROJECT" +: laterKinds).foldLeft(ddl) { (sql, kind) =>
+      s",\\s*'$kind'".r.replaceAllIn(sql, "")
+    }
     assert(withoutKind != ddl, "sql/texera_ddl.sql lists PROJECT among the kinds")
     Using.resource(MockTexeraDB.getDBInstance.getPostgresDatabase.getConnection)(
       execute(_, s"CREATE DATABASE $before")
@@ -126,11 +134,17 @@ class ProjectUpdateSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll
       )
     )
 
+  /** What the DDL makes, as far as this update goes: without the kinds it has after this one's. */
+  private def ofDdlBeforeLater: Seq[Seq[Seq[AnyRef]]] = {
+    val ofDdl = schema(uniqueDbName)
+    ofDdl.head.filterNot(row => laterKinds.contains(row.head)) +: ofDdl.tail
+  }
+
   private def resources(database: String): Seq[Seq[AnyRef]] =
     rows(database, "select kind::text, name, project from texera_db.resource order by rid")
 
   "sql/updates/58.sql" should "add the kind and the column to a database that has neither, as sql/texera_ddl.sql makes them" in {
-    val ofDdl = schema(uniqueDbName)
+    val ofDdl = ofDdlBeforeLater
     ofDdl.head.last shouldBe Seq("PROJECT")
     schema(before).head should not contain Seq("PROJECT")
 
@@ -146,7 +160,7 @@ class ProjectUpdateSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll
     applyUpdate(before)
     applyUpdate(uniqueDbName)
 
-    schema(before) shouldBe ofDdl
+    schema(before) shouldBe ofDdlBeforeLater
     schema(uniqueDbName) shouldBe ofDdl
   }
 

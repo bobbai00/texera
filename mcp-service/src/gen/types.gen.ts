@@ -209,6 +209,14 @@ export type CreateProject = {
 };
 
 /**
+ * A session to make.
+ */
+export type CreateSession = {
+    name: string;
+    description?: string;
+};
+
+/**
  * A Python environment: a resource with its newest version.
  */
 export type Environment = Resource & {
@@ -573,7 +581,7 @@ export type GrantAccess = {
 /**
  * A kind as a path names it: its plural.
  */
-export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations' | 'external-resources' | 'projects';
+export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations' | 'external-resources' | 'projects' | 'sessions';
 
 /**
  * The lineage of a resource: what it came from and what came of it, version by version.
@@ -930,7 +938,7 @@ export type Resource = {
 /**
  * The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
  */
-export type ResourceKind = 'workflow' | 'dataset' | 'model' | 'computing-unit' | 'warehouse' | 'environment' | 'execution' | 'conversation' | 'external-resource' | 'project';
+export type ResourceKind = 'workflow' | 'dataset' | 'model' | 'computing-unit' | 'warehouse' | 'environment' | 'execution' | 'conversation' | 'external-resource' | 'project' | 'session';
 
 /**
  * One page of a list.
@@ -2266,6 +2274,83 @@ export type GetLineageResponses = {
 };
 
 export type GetLineageResponse = GetLineageResponses[keyof GetLineageResponses];
+
+export type ListSessionsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Words to look for in the names and the descriptions.
+         */
+        q?: string;
+        /**
+         * True for only the sessions others shared with the caller.
+         */
+        shared?: boolean;
+        /**
+         * Only the sessions in one project: the rid of that project.
+         */
+        project?: Rid;
+        /**
+         * The most items to answer with.
+         */
+        limit?: number;
+        /**
+         * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
+         */
+        cursor?: string;
+    };
+    url: '/v1/sessions';
+};
+
+export type ListSessionsErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListSessionsError = ListSessionsErrors[keyof ListSessionsErrors];
+
+export type ListSessionsResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: ResourcePage;
+};
+
+export type ListSessionsResponse = ListSessionsResponses[keyof ListSessionsResponses];
+
+export type CreateSessionData = {
+    body: CreateSession;
+    headers?: {
+        /**
+         * The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
+         */
+        'Texera-Project'?: Rid;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/sessions';
+};
+
+export type CreateSessionErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type CreateSessionError = CreateSessionErrors[keyof CreateSessionErrors];
+
+export type CreateSessionResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: Resource;
+};
+
+export type CreateSessionResponse = CreateSessionResponses[keyof CreateSessionResponses];
 
 export type FindUserData = {
     body?: never;

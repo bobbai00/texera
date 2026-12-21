@@ -116,7 +116,7 @@ CREATE TYPE output_mode_enum AS ENUM ('SET_SNAPSHOT', 'SET_DELTA', 'SINGLE_SNAPS
 DROP TYPE IF EXISTS resource_kind_enum CASCADE;
 CREATE TYPE resource_kind_enum AS ENUM
     ('WORKFLOW', 'DATASET', 'MODEL', 'COMPUTING_UNIT', 'WAREHOUSE', 'ENVIRONMENT', 'EXECUTION', 'CONVERSATION',
-     'EXTERNAL_RESOURCE', 'PROJECT');
+     'EXTERNAL_RESOURCE', 'PROJECT', 'SESSION');
 -- How far a build of an environment version has come (environment_build.status).
 DROP TYPE IF EXISTS environment_build_status_enum CASCADE;
 CREATE TYPE environment_build_status_enum AS ENUM ('PENDING', 'BUILDING', 'READY', 'FAILED');
@@ -181,9 +181,9 @@ INSERT INTO "user" (uid, name, role) VALUES (0, 'Texera', 'INACTIVE');
 -- a row with the same id (wid, did, mid, cuid, cid: each is a rid).
 --   owner_uid  the own relationship: every resource has exactly one owner
 --   created_by who made it; kept when it changes owner
---   created_in the conversation that made it (the creates relationship); NULL when a person
---              made it by hand. Whoever the conversation is shared with has the same level
---              on the resource, up to WRITE (see ResourceAccess).
+--   created_in the conversation or the session it was made in (the creates relationship); NULL
+--              when a person made it by hand. Whoever the conversation or the session is shared
+--              with has the same level on the resource, up to WRITE (see ResourceAccess).
 --   project    the project it is in, a resource of the kind PROJECT; NULL when it is in none.
 --              Whoever the project is shared with has the same level on the resource, up to
 --              WRITE (see ResourceAccess). Deleting the project leaves what was in it in none.
@@ -253,7 +253,9 @@ CREATE TABLE IF NOT EXISTS feedback
 
 -- workflow
 -- A resource of the kind WORKFLOW (wid is its rid): its name, its description, when it was made,
--- its owner and whether it is public are in its resource row.
+-- its owner and whether it is public are in its resource row. A resource of the kind SESSION has
+-- its draft here too, under its own rid, until sessions keep their drafts themselves
+-- (design/session.md, the prototype's one shortcut).
 CREATE TABLE IF NOT EXISTS workflow
 (
     wid                INT PRIMARY KEY,

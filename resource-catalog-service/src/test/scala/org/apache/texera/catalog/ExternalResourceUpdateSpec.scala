@@ -46,8 +46,12 @@ class ExternalResourceUpdateSpec
   /** The database as it was before the update. */
   private val before = "texera_db_before_56_" + UUID.randomUUID().toString.replace("-", "")
 
-  /** The kinds that later updates add after this one's (58: PROJECT), which a database before it lacks. */
-  private val laterKinds = Seq("PROJECT")
+  /**
+    * The kinds the DDL has after this one's, which a database before it lacks: what later updates
+    * add (58: PROJECT), and SESSION, which the DDL has had since without an update (Texera 2.0
+    * starts from a fresh database).
+    */
+  private val laterKinds = Seq("PROJECT", "SESSION")
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()

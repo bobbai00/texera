@@ -26,5 +26,6 @@ import "./kinds/conversation.tsp";
 import "./kinds/execution.tsp";
 import "./kinds/external-resource.tsp";
 import "./kinds/project.tsp";
+import "./kinds/session.tsp";
 import "./kinds/environment.tsp";
 import "./lineage.tsp";

@@ -29,7 +29,9 @@ public enum KindPlural {
   
   EXTERNAL_RESOURCES("external-resources"),
   
-  PROJECTS("projects");
+  PROJECTS("projects"),
+  
+  SESSIONS("sessions");
 
   private String value;
 
