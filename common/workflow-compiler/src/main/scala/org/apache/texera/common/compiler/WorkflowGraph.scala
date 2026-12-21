@@ -34,11 +34,11 @@ import scala.jdk.CollectionConverters.ListHasAsScala
 
 /**
   * A workflow's content read as a graph (design/workflow-graph.md, "Rules"): its nodes and edges
-  * by their ids, once it is known to keep the rules of its shape. [[WorkflowShape.of]] refuses
+  * by their ids, once it is known to keep the rules of its shape. [[WorkflowGraph.of]] refuses
   * one that does not, naming the node or the edge.
   */
-final class WorkflowShape private (val workflow: WorkflowContent) {
-  import WorkflowShape._
+final class WorkflowGraph private (val workflow: WorkflowContent) {
+  import WorkflowGraph._
 
   val operations: Seq[OperationNode] = workflow.getOperations.asScala.toSeq
   val results: Seq[ResultNode] = workflow.getResults.asScala.toSeq
@@ -190,7 +190,7 @@ final class WorkflowShape private (val workflow: WorkflowContent) {
       .groupMap(_._1)(_._2)
 }
 
-object WorkflowShape {
+object WorkflowGraph {
 
   private val Input = "input"
   private val Output = "output"
@@ -219,7 +219,7 @@ object WorkflowShape {
     *
     * @throws WorkflowRefused if it breaks a rule of its shape, with the first one it breaks
     */
-  def of(workflow: WorkflowContent): WorkflowShape = {
+  def of(workflow: WorkflowContent): WorkflowGraph = {
     def refuse(problem: String): Nothing = throw new WorkflowRefused(problem)
     if (workflow == null) refuse("The request has no workflow.")
     Seq(
@@ -236,9 +236,9 @@ object WorkflowShape {
         if (nodes.asScala.exists(_ == null)) refuse(s"The workflow lists a $one that is null.")
     }
     if (workflow.getSettings == null) refuse("The workflow has no settings.")
-    val shape = new WorkflowShape(workflow)
-    shape.problem.foreach(refuse)
-    shape
+    val graph = new WorkflowGraph(workflow)
+    graph.problem.foreach(refuse)
+    graph
   }
 
   /** The place of port `id` on its `side` of its operation: `input-2` is the third input port. */

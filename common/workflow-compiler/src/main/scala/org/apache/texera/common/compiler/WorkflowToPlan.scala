@@ -25,7 +25,7 @@ import com.fasterxml.jackson.databind.node.{ArrayNode, ObjectNode}
 import org.apache.texera.amber.core.workflow.{ExecutionMode, PortIdentity, WorkflowSettings}
 import org.apache.texera.amber.operator.LogicalOp
 import org.apache.texera.amber.util.JSONUtils.objectMapper
-import org.apache.texera.common.compiler.WorkflowShape.{
+import org.apache.texera.common.compiler.WorkflowGraph.{
   DataPort,
   ParameterPort,
   ParameterPrefix,
@@ -47,7 +47,7 @@ import scala.jdk.CollectionConverters.IteratorHasAsScala
   * an operation whose result is kept has its output viewed. A read of an external resource says
   * where code came from, and puts nothing in the plan.
   *
-  * A workflow that breaks the rules of its shape is refused ([[WorkflowShape.of]]); an operator's
+  * A workflow that breaks the rules of its shape is refused ([[WorkflowGraph.of]]); an operator's
   * own errors are the compiler's to find.
   */
 object WorkflowToPlan {
@@ -74,23 +74,23 @@ object WorkflowToPlan {
     *                         of an operation that is executed
     */
   def make(workflow: WorkflowContent, target: Option[String] = None): LogicalPlanPojo = {
-    val shape = WorkflowShape.of(workflow)
-    val executed = shape.operations.filterNot(isDisabled)
+    val graph = WorkflowGraph.of(workflow)
+    val executed = graph.operations.filterNot(isDisabled)
     val ids = executed.map(_.getId).toSet
     val whole = LogicalPlanPojo(
-      operators = executed.map(operatorOf(_, shape)).toList,
-      links = shape.reads
-        .flatMap(linkOf(_, shape))
+      operators = executed.map(operatorOf(_, graph)).toList,
+      links = graph.reads
+        .flatMap(linkOf(_, graph))
         .filter(link => ids(link.fromOpId.id) && ids(link.toOpId.id))
         .toList,
       opsToViewResult = executed
         .map(_.getId)
-        .filter(id => shape.results.exists(made => made.getOperation == id && made.getKept))
+        .filter(id => graph.results.exists(made => made.getOperation == id && made.getKept))
         .toList,
       opsToReuseResult = Nil
     )
     target.fold(whole) { id =>
-      val maker = shape.result
+      val maker = graph.result
         .get(id)
         .map(_.getOperation)
         .getOrElse(
@@ -132,11 +132,11 @@ object WorkflowToPlan {
     java.lang.Boolean.TRUE == node.getDisabled
 
   // A read of a result into a data port: a link from the port that makes the result.
-  private def linkOf(read: Read, shape: WorkflowShape): Option[LogicalLink] =
-    shape.result
+  private def linkOf(read: Read, graph: WorkflowGraph): Option[LogicalLink] =
+    graph.result
       .get(read.getResource)
       .filter { _ =>
-        kindOfPort(shape.operation(read.getOperation), read.getPort).contains(DataPort)
+        kindOfPort(graph.operation(read.getOperation), read.getPort).contains(DataPort)
       }
       .map { made =>
         new LogicalLink(
@@ -151,9 +151,9 @@ object WorkflowToPlan {
     * The logical operator of `node`: its settings, with what its setting ports read in their
     * places, its id, type and ports, as the editor sent an operator in a plan.
     */
-  private def operatorOf(node: OperationNode, shape: WorkflowShape): LogicalOp = {
+  private def operatorOf(node: OperationNode, graph: WorkflowGraph): LogicalOp = {
     val operator = objectMapper.valueToTree[ObjectNode](node.getSettings)
-    shape.readsInto.getOrElse(node.getId, Nil).foreach(fill(operator, node, _, shape))
+    graph.readsInto.getOrElse(node.getId, Nil).foreach(fill(operator, node, _, graph))
     operator.put("operatorID", node.getId)
     operator.put("operatorType", node.getOperatorType)
     operator.set[ObjectNode]("inputPorts", objectMapper.valueToTree(node.getInputPorts))
@@ -173,11 +173,11 @@ object WorkflowToPlan {
       operator: ObjectNode,
       node: OperationNode,
       read: Read,
-      shape: WorkflowShape
+      graph: WorkflowGraph
   ): Unit =
     kindOfPort(node, read.getPort) match {
       case Some(SettingPort) =>
-        val path = shape.version(read.getResource).getPath
+        val path = graph.version(read.getResource).getPath
         operator.put(
           read.getPort.stripPrefix(SettingPrefix),
           Option(read.getFile).fold(path)(file => s"$path/$file")
@@ -197,7 +197,7 @@ object WorkflowToPlan {
           .getOrElse(
             refuse(s"Operation ${node.getId} has no parameter $name to read a version into.")
           )
-        parameter.put("value", shape.version(read.getResource).getPath)
+        parameter.put("value", graph.version(read.getResource).getPath)
       case _ => // a data port, or the code's: nothing of the operator's settings
     }
 }
