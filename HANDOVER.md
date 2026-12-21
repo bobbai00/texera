@@ -1478,14 +1478,15 @@ of nodes, resources and operations, and no backward compatibility.
    `useSignedInUser`). Part B, the same day: resources and operations are put on a session from its page, it is
    executed from there, and the chat on its right is the app's agent on its draft; "What Stage 2 Part B Built" says
    what each piece is and what it showed. Step 1 of the new plan took the kind away and kept the page's pieces.
-5. Step 1 of the new plan, December 20, 2026 (the note's "What Step 1 Built"): there is no SESSION kind; a
-   workflow's page opens on its graph, with what is on it on the left, the chat on the right and the people on top,
-   and its operators are behind the toolbar's "Operators" switch until step 2. The Angular app is gone, with its CI
-   job, `bin/local-dev`, `bin/local-dev.sh`, `bin/frontend-proto-gen.sh` and `docs/contribution-guidelines`. The
-   Dashboard Service serves the API alone, and the site's address sends people to the React app at `/alpha/`: on the
-   test stack its front does, on Kubernetes the chart's route. `bin/single-node` on its own serves no app. A merge
-   that changes `frontend/` or `bin/local-dev` meets their deletion here: keep them deleted. These had a page only in
-   the Angular app, and the React app has none for them; their backends are still there:
+5. Step 1 of the new plan, December 20, 2026 (the note's "What Step 1 Built"): there is no SESSION kind; a workflow's
+   page opens on its graph, with what is on it on the left, the chat on the right and the people on top, and its
+   operators are behind the toolbar's "Operators" switch until step 2. The Angular app is gone, with its CI job,
+   `bin/local-dev`, `bin/local-dev.sh`, `bin/frontend-proto-gen.sh` and `docs/contribution-guidelines`. The Dashboard
+   Service serves the API alone, and the site's address sends people to the React app at `/alpha/`: on the test stack
+   its front does, on Kubernetes the chart's route, and in `bin/single-node` its gateway, which since part (b) of step 2
+   runs the React app (`texera-react-frontend`) and the shared editing service too. A merge that changes `frontend/` or
+   `bin/local-dev` meets their deletion here: keep them deleted. These had a page only in the Angular app, and the React
+   app has none for them; their backends are still there:
    1. the administrator's Gmail settings (the account Texera sends its emails from) and computing-unit images;
    2. warehouses, which the React app only picks, for an execution and for the agent;
    3. the forum, the feedback page, search across kinds, the About page and the landing page (the React app's admin
@@ -1511,9 +1512,10 @@ of nodes, resources and operations, and no backward compatibility.
    of part (a) of step 2 made, as alice, the workflow "TEST step 2a pictures" (167, a copy of 41) and, on workflow 41,
    the executions "TEST run up to one result" (76, 92 and 95) and "TEST refused batch size" (93 and 96), with two left
    untitled by the routes they went through: 94, through the contract, and 97, of the pictures, on 167. Part (a) changed
-   no table, so the database was kept. The stack's catalog is told where the shared editing service is
-   (`frontend-react/e2e/stack/compose.yml`); before, it looked on its own container, and executing a workflow through
-   the contract (`POST /api/v1/workflows/{rid}/executions`) answered 502.
+   no table, so the database was kept. The catalog and the agent find the shared editing service by
+   `SHARED_EDITING_ENDPOINT` in `bin/single-node/.env`; before part (a), the catalog looked on its own container, and
+   executing a workflow through the contract (`POST /api/v1/workflows/{rid}/executions`) answered 502. Since part (b),
+   single-node's gateway serves the React app too (`react-frontend`, the same `dist` through a bind mount).
    Before, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with the
    app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
 

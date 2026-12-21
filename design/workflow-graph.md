@@ -33,7 +33,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 | Step | What it ends in | Status |
 |---|---|---|
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
-| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) built, December 20, 2026; part (b) next |
+| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) built, December 20, 2026; part (b) being built, its corrections first |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | not started |
 | 4 | An operation is a record: what each run read and made, how, and who asked | not started |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
@@ -46,7 +46,7 @@ Each step ends with the app working, the tests passing and the old code gone, an
 
 | Node | What it is | Holds |
 |---|---|---|
-| Resource | a version of a dataset or a model, an external resource at a revision, or a result | the resource's address: a version's path, an external resource's id and revision; a result holds whether it is kept |
+| Resource | a version of a dataset or a model, an external resource at a revision, or a result | the resource's ids: a version's `rid` and `vno`, an external resource's `rid` and revision; a result holds whether it is kept |
 | Operation | an operator | its type, its settings and code, its input ports and output ports, its name |
 
 A resource can be on a workflow with nothing reading it yet: it is simply a node.
@@ -82,7 +82,7 @@ it. Each id is unique in the content.
 
 | Field | Each holds |
 |---|---|
-| `versions` | `id`, the version's `path` as operators name it (`/dataset/<owner>/<name>/<version>`), `position` |
+| `versions` | `id`, the dataset's or the model's `rid`, the version's `vno`, `position` |
 | `externalResources` | `id`, the resource's `rid`, its `name` when it was put on, the `revision`, `position` |
 | `results` | `id`, the `operation` and the output `port` that make it (its "makes" edge), whether it is `kept`, `position` |
 | `operations` | `id`, `operatorType`, `operatorVersion`, `name`, `settings`, `inputPorts`, `outputPorts`, `disabled`, `position` |
@@ -108,7 +108,7 @@ value in the operation's settings: the compiler fills it in from the read.
 | An operator | An operation node |
 | One output port of an operator | A result node, and the "makes" edge to it |
 | A link from operator A to operator B | A "makes" from A to a result, and a "reads" from the result into B's port |
-| A dataset path in a scan's settings | A dataset version node, and a "reads" into the scan's file port that names the file |
+| A dataset path in a scan's settings | A dataset version node, by its `rid` and `vno`, and a "reads" into the scan's file port that names the file |
 | A UDF parameter that names a version | The version node, and a "reads" into that parameter's port |
 | What an operator says its code came from (`derivedFrom`) | The external resource node, and a "reads" into the operator's code port, naming the path and symbol |
 | Whether an operator's result is viewed or reused (`viewResult`, `markedForReuse`) | Whether its result node is kept, or reused (step 3) |
@@ -136,13 +136,17 @@ The engine's plan (`LogicalPlanPojo`, operators and links) stays as it is, insid
 | A read of an external resource | Nothing: it says where code came from, and step 4 records it |
 | From step 3, a read of a kept result | A read of the stored result |
 
-The compiler is `WorkflowToPlan` in `common/workflow-compiler`; `WorkflowShape` beside it checks the rules and refuses
-a workflow that breaks one, naming the node or edge, and a cycle of reads anywhere in the workflow, whatever the
-target. An operation's settings are read as the compiling service read an operator before: a setting the operator
-does not have is left out. The compiling service takes a workflow wherever it took a plan, and its compile for the
-editor (`POST /compile`) answers the columns of each result (`resultSchemas`), and why each operation that does not
-compile does not (`operatorErrors`). The engine, its scheduler and their tests do not move. The React app and the agent service stop building plans:
-`frontend-react/src/lib/workflow/plan.ts` and the agent service's plan building go in step 2.
+The compiler is `WorkflowToPlan` in `common/workflow-compiler`; `WorkflowGraph` beside it reads the content as a graph,
+checks the rules and refuses a workflow that breaks one, naming the node or edge, and a cycle of reads anywhere in the
+workflow, whatever the target. A version is named by its ids, so a rename breaks no workflow and no owner's email is
+copied into one: the compiler finds the path its operators take (`/dataset/<owner's email>/<name>/<version>`) for
+whoever compiles (`VersionPathResolver`, `FileResolver.versionPathsFor`), and refuses a read of a version that does not
+exist or that the person may not read, naming the read. An operation's settings are read as the compiling service read
+an operator before: a setting the operator does not have is left out. The compiling service takes a workflow wherever it
+took a plan, and its compile for the editor (`POST /compile`) answers the columns of each result (`resultSchemas`), and
+why each operation that does not compile does not (`operatorErrors`). The engine, its scheduler and their tests do not
+move. The React app and the agent service stop building plans: `frontend-react/src/lib/workflow/plan.ts` and the agent
+service's plan building go in step 2.
 
 ## How A Run Is Asked For
 
@@ -213,8 +217,8 @@ It is built in three parts, each ending with the app working:
 | Part | What it ends in |
 |---|---|
 | (a) | The shape in the contract; the compiler; the compiling service and the Dashboard take a workflow where they took a plan; the app, the shared-editing service and the agent send one, made from the document they still hold |
-| (b) | The room holds the new shape, and all that reads or writes it moves with it: the editor (the new canvas alone), saving, versions, copying, export and import, lineage, the hub, the agent's tools and prompts, the examples and their loaders, the end-to-end tests; the old document and the conversions of part (a) go |
-| (c) | The side panels leave the graph room, the public copy of a workflow shows the new canvas, `bin/single-node` serves the React app, and two people build and run the diabetes example on a stack built new |
+| (b) | The room holds the new shape, and all that reads or writes it moves with it: the editor (the new canvas alone, which refuses a read that would close a cycle or that a port cannot take), saving, versions, copying, export and import, lineage, the hub, the agent's tools and prompts, the examples and their loaders; the old document and the conversions of part (a) go. With it: a version named by its ids, one generated client in the app, the side panels leaving the graph room, the public copy of a workflow on the new canvas, and `bin/single-node` serving the React app |
+| (c) | The end-to-end specs rewritten for the new canvas, and two people building and running the diabetes example on a stack built new |
 
 The agent and the examples read and write the room's document, so they move with it in part (b). Between parts (a)
 and (b) the app and the agent turn the document they hold into the new shape where they send it; that conversion
