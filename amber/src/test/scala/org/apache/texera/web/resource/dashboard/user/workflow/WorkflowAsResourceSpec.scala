@@ -380,6 +380,38 @@ class WorkflowAsResourceSpec
     Resources.find(ctx, saved.wid).map(_.getKind) shouldBe Some(ResourceKindEnum.WORKFLOW)
   }
 
+  "A session's draft" should "be opened, saved and deleted as a workflow is, and never listed as one" in {
+    // As the catalog makes a session: its resource row, and its draft with the same id.
+    val sid = Resources.create(ctx, ResourceKindEnum.SESSION, "Who is at risk", bob.getUid)
+    ctx.insertInto(WORKFLOW).set(WORKFLOW.WID, sid).set(WORKFLOW.CONTENT, "{}").execute()
+
+    workflows.retrieveWorkflow(sid, asBob).name shouldBe "Who is at risk"
+    a[ForbiddenException] should be thrownBy workflows.retrieveWorkflow(sid, asAlice)
+    ResourceAccess.grant(ctx, sid, alice.getUid, PrivilegeEnum.READ)
+    workflows.retrieveWorkflow(sid, asAlice).readonly shouldBe true
+    a[ForbiddenException] should be thrownBy
+      workflows.persistWorkflow(WorkflowEntry(sid, "Who is at risk", null, "{}"), asAlice)
+
+    val saved = """{"operators":[]}"""
+    workflows
+      .persistWorkflow(WorkflowEntry(sid, "Who is at risk", null, saved), asBob)
+      .wid shouldBe sid
+    workflows.retrieveWorkflow(sid, asBob).content shouldBe saved
+    versionNumbersOf(sid) shouldBe Seq(1)
+    Resources.find(ctx, sid).map(_.getKind) shouldBe Some(ResourceKindEnum.SESSION)
+
+    listedFor(asBob).keySet should not contain sid
+    searchedBy(asBob) should not contain sid
+
+    a[ForbiddenException] should be thrownBy workflows.deleteWorkflow(
+      WorkflowIDs(List(sid)),
+      asAlice
+    )
+    workflows.deleteWorkflow(WorkflowIDs(List(sid)), asBob)
+    Resources.find(ctx, sid) shouldBe None
+    Workflows.exists(sid) shouldBe false
+  }
+
   "A workflow in a request or an answer" should "have the fields the workflow table had as columns" in {
     // The mapper of the service's endpoints.
     val mapper = Jackson.newObjectMapper()

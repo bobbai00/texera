@@ -51,17 +51,34 @@ case class WorkflowEntry(
 /**
   * The workflows: resources of the kind WORKFLOW. A workflow is a row of the workflow table
   * and the row of the resource table with the same id, made and deleted together.
+  *
+  * A session's draft is a row of the workflow table too, with the session's own id, until
+  * sessions keep their drafts themselves (design/session.md): so the endpoints that open, save,
+  * execute and delete a workflow do the same for a session, and the lists, which ask for the
+  * kind WORKFLOW, leave sessions out.
   */
 object Workflows {
   private def context: DSLContext = SqlServer.getInstance().createDSLContext()
 
+  /** The kinds whose document is a row of the workflow table. */
+  private val Documents = Set(ResourceKindEnum.WORKFLOW, ResourceKindEnum.SESSION)
+
   /** Each workflow's own row beside its resource row. */
   val joined: Table[Record] = WORKFLOW.join(RESOURCE).on(RESOURCE.RID.eq(WORKFLOW.WID))
 
-  /** What `uid` may do with the workflow `wid`: NONE when `wid` is not a workflow's id. */
+  /**
+    * What `uid` may do with the workflow `wid`, or with the session whose draft it is: NONE when
+    * `wid` is the id of neither.
+    */
   def levelOf(wid: Integer, uid: Integer): AccessLevel =
     if (wid == null) AccessLevel.None
-    else ResourceAccess.levelOf(context, wid, uid, ResourceKindEnum.WORKFLOW)
+    else
+      ResourceAccess
+        .find(context, wid, uid)
+        .collect {
+          case (resource, standing) if Documents.contains(resource.getKind) => standing.level
+        }
+        .getOrElse(AccessLevel.None)
 
   /**
     * Whether the workflow `wid` is the user's or shared with them. They see the author's
