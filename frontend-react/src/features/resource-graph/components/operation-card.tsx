@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { XIcon } from "lucide-react";
+import { Trash2Icon, XIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 import { operatorImage } from "@/components/canvas/operator-images";
 import { Button } from "@/components/ui/button";
@@ -29,16 +29,19 @@ export interface OperationCardProps {
   /** The name of its operator's type. */
   typeName: string;
   onClose: () => void;
-  /** How it makes what it makes: its operator's settings, to read. */
+  /** Removes the operation, on a page that changes the graph. */
+  onRemove?: () => void;
+  /** How it makes what it makes: its operator's settings, to read or to change. */
   children?: ReactNode;
 }
 
 /**
  * The card an operation's mark opens, which hangs under the mark, on a dashed stem: the operator, by its picture, its
- * name and its type's, and its settings, to read. It is as large on the screen at any zoom; what it holds scrolls in
- * it. It takes the keyboard when it opens, and Escape in it closes it.
+ * name and its type's, and its settings, to read or, on a page that changes the graph, to change, with a button that
+ * removes the operation. It is as large on the screen at any zoom; what it holds scrolls in it. It takes the keyboard
+ * when it opens, and Escape in it closes it.
  */
-export function OperationCard({ name, operatorType, typeName, onClose, children }: OperationCardProps) {
+export function OperationCard({ name, operatorType, typeName, onClose, onRemove, children }: OperationCardProps) {
   const box = useRef<HTMLElement>(null);
   useEffect(() => box.current?.focus({ preventScroll: true }), []);
   const image = operatorImage(operatorType);
@@ -76,6 +79,16 @@ export function OperationCard({ name, operatorType, typeName, onClose, children 
           {name}
         </h3>
         {typeName !== name && <span className="shrink-0 text-xs text-muted-foreground">{typeName}</span>}
+        {onRemove && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Remove ${name}`}
+            title={`Remove ${name}`}
+            onClick={onRemove}>
+            <Trash2Icon />
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"

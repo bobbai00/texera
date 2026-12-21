@@ -56,7 +56,7 @@ import type { Operator, Point, WorkflowContent } from "@/lib/workflow/model";
 import { typeName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
-import { GraphCanvasContext, type Opened } from "./graph-canvas";
+import { GraphCanvasContext, type GraphChanges, type Opened } from "./graph-canvas";
 import {
   CapsuleNode,
   type CapsuleNodeType,
@@ -66,7 +66,7 @@ import {
   type TileNodeType,
 } from "./graph-nodes";
 
-export interface ResourceGraphCanvasProps {
+export interface ResourceGraphCanvasProps extends GraphChanges {
   /** The workflow document the graph is read from, as it is now: the graph follows it as anyone changes it. */
   content: WorkflowContent;
   /** Each operator type the backend offers, by its name: what an operator reads is read from its settings by it. */
@@ -87,6 +87,8 @@ export interface ResourceGraphCanvasProps {
   reader?: Reader;
   /** What the canvas says while nothing is on the graph: by default, that the workflow has no operators yet. */
   empty?: string;
+  /** A card to open, as an added operation's: it opens each time this is given anew, and closes as any card does. */
+  opening?: Opened;
 }
 
 /** What the canvas says while nothing is on a workflow's graph. */
@@ -148,9 +150,11 @@ const nobody: Collaborator[] = [];
  * and the external resources it was made from, each once, as capsules; each output of each operator as a result, a
  * tile whose outline says where it stands in the execution shown; and each operator once, as the operation that makes
  * its results from what it reads, drawn where its lines meet. It lays itself out from left to right, and follows the
- * workflow as anyone changes it, with whoever else is in the room at the operation they selected. Nothing on it is
- * changed here: a version opens what the backend says of it, an external resource its page, a kept result its rows,
- * and an operation its operator's settings, to read, one card at a time.
+ * workflow as anyone changes it, with whoever else is in the room at the operation they selected. A version opens what
+ * the backend says of it, an external resource its page, a kept result its rows, and an operation its operator's
+ * settings, one card at a time. Nobody places a node. On a page that changes the graph (`GraphChanges`), an operation
+ * is added from what it reads and removed from its card, and the workflow is executed up to a result from the result;
+ * elsewhere nothing on it is changed here.
  */
 export function ResourceGraphCanvas(props: ResourceGraphCanvasProps) {
   const insets = useFloatingInsets();
@@ -176,6 +180,10 @@ function Canvas({
   collaborators = nobody,
   reader = "user",
   empty = noOperators,
+  opening,
+  onAddFrom,
+  onRemove,
+  executeUpTo,
   insets,
 }: ResourceGraphCanvasProps & { insets: Insets }) {
   const theme = useSyncExternalStore(subscribeToTheme, currentTheme);
@@ -201,6 +209,12 @@ function Canvas({
   const present = useMemo(() => presenceOf(JSON.parse(presenceKey) as Collaborator[]), [presenceKey]);
 
   const [opened, setOpened] = useState<Opened>();
+  // A card the page opens, once each time it asks.
+  const [asked, setAsked] = useState(opening);
+  if (opening !== asked) {
+    setAsked(opening);
+    if (opening) setOpened(opening);
+  }
   // A card closes once what it shows is gone: an operation someone removed, a result the execution shown did not keep.
   if (opened && !stillThere(opened, graph, statuses, result !== undefined, settings !== undefined)) {
     setOpened(undefined);
@@ -284,8 +298,8 @@ function Canvas({
   }, [opened, front, store, slideIntoView]);
 
   const canvas = useMemo(
-    () => ({ front, opened, onOpen: setOpened, result, settings, reader, present }),
-    [front, opened, result, settings, reader, present]
+    () => ({ front, opened, onOpen: setOpened, result, settings, reader, present, onAddFrom, onRemove, executeUpTo }),
+    [front, opened, result, settings, reader, present, onAddFrom, onRemove, executeUpTo]
   );
 
   return (
@@ -323,7 +337,7 @@ function Canvas({
             style={{ marginRight: insets.right + controlGap, marginBottom: insets.bottom + controlGap }}
           />
         </ReactFlow>
-        {graph.operations.length === 0 && graph.notes.length === 0 && (
+        {graph.resources.length === 0 && graph.operations.length === 0 && graph.notes.length === 0 && (
           <p className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted-foreground">
             {empty}
           </p>

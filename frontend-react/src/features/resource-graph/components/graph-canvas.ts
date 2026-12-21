@@ -28,8 +28,27 @@ export interface Opened {
   id: string;
 }
 
+/** Executing up to an operation, as a page offers it: why it cannot be done now, or else how to start it. */
+export interface ExecutionUpTo {
+  problem?: string;
+  start: () => void;
+}
+
+/**
+ * What a page that changes the graph does on it, as a session's does: each, where it is given, is offered on the nodes
+ * it is about. Without them, nothing on the graph changes it.
+ */
+export interface GraphChanges {
+  /** Adds an operation that reads a version or a result, by its id on the graph. */
+  onAddFrom?: (id: string) => void;
+  /** Removes an operation, by its operator's id, with the links on it. */
+  onRemove?: (operatorId: string) => void;
+  /** Executing the workflow up to an operation, by its operator's id. */
+  executeUpTo?: (operatorId: string) => ExecutionUpTo;
+}
+
 /** What every node of a resource graph needs of the canvas, rather than of what it draws. */
-export interface GraphCanvas {
+export interface GraphCanvas extends GraphChanges {
   /** The layer in front of the canvas that an open card is drawn in, once it is there. */
   front: HTMLElement | null;
   opened?: Opened;
@@ -37,7 +56,7 @@ export interface GraphCanvas {
   onOpen: (opened: Opened | undefined) => void;
   /** What the card of a kept result holds, by its operator: without it, a result does not open. */
   result?: (operatorId: string) => ReactNode;
-  /** What the card of an operation holds under its name: its operator's settings, to read. */
+  /** What the card of an operation holds under its name: its operator's settings, to read or to change. */
   settings?: (operator: Operator) => ReactNode;
   /** Who opens a version, among whose resources it is looked up then. */
   reader: Reader;

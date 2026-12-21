@@ -21,9 +21,12 @@
 // its lines, and the card it opens, which hangs under it in the layer in front of the canvas (`UnderNode`).
 
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
-import { type KeyboardEvent, useContext, useRef } from "react";
+import { cn } from "cn";
+import { PlayIcon, PlusIcon } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useContext, useRef } from "react";
 import { ResultCard } from "@/components/canvas/result-card";
 import { UnderNode } from "@/components/canvas/under-node";
+import { Button } from "@/components/ui/button";
 import type { ExternalNode, Operation, ResultNode, VersionNode } from "@/lib/resource-graph/graph";
 import type { ResultStatus } from "@/lib/resource-graph/states";
 import { resultWords } from "../result-words";
@@ -32,6 +35,45 @@ import { OperationCard } from "./operation-card";
 import { OperationMark } from "./operation-mark";
 import { ResourceCapsule } from "./resource-capsule";
 import { ResultTile } from "./result-tile";
+
+/**
+ * What a node holds: what it draws, and the buttons that change the graph from it, which show while the pointer is
+ * over the node or the keyboard is in it.
+ */
+function Held({ children }: { children: ReactNode }) {
+  return <div className="group/node relative">{children}</div>;
+}
+
+/** How a button that changes the graph from a node shows: only while the pointer is over the node or the keyboard in it. */
+const seenOnDemand = cn(
+  "pointer-events-none opacity-0",
+  "group-hover/node:pointer-events-auto group-hover/node:opacity-100",
+  "group-focus-within/node:pointer-events-auto group-focus-within/node:opacity-100"
+);
+
+/**
+ * The button on a node's right edge, where its lines leave, that adds an operation reading what the node is: on a
+ * page that adds operations.
+ */
+function AddFrom({ id, what }: { id: string; what: string }) {
+  const { onAddFrom } = useContext(GraphCanvasContext);
+  if (!onAddFrom) return null;
+  const label = `Add an operation that reads ${what}`;
+  return (
+    <Button
+      variant="outline"
+      size="icon-xs"
+      aria-label={label}
+      title={label}
+      className={cn(
+        "nodrag nopan absolute top-1/2 -right-3 z-10 -translate-y-1/2 rounded-full bg-card shadow-xs",
+        seenOnDemand
+      )}
+      onClick={() => onAddFrom(id)}>
+      <PlusIcon />
+    </Button>
+  );
+}
 
 /** Where a line ends on a node: on its left edge for what comes in, its right one for what goes out. No one draws one. */
 function End({ type }: { type: "source" | "target" }) {
@@ -51,17 +93,26 @@ export interface CapsuleNodeData extends Record<string, unknown> {
 
 export type CapsuleNodeType = Node<CapsuleNodeData, "capsule">;
 
-/** A version of a dataset or of a model, or an external resource, that operations read: lines leave its right edge. */
+/**
+ * A version of a dataset or of a model, or an external resource, that operations read: lines leave its right edge.
+ * An operation that reads a file of a version is added from there.
+ */
 export function CapsuleNode({ data: { resource } }: NodeProps<CapsuleNodeType>) {
   const { reader } = useContext(GraphCanvasContext);
   return (
-    <>
+    <Held>
       <ResourceCapsule
         node={resource}
         reader={reader}
       />
       <End type="source" />
-    </>
+      {resource.kind !== "external-resource" && (
+        <AddFrom
+          id={resource.id}
+          what={`${resource.path.name} ${resource.path.version}`}
+        />
+      )}
+    </Held>
   );
 }
 
@@ -83,7 +134,8 @@ export type TileNodeType = Node<TileNodeData, "tile">;
 /**
  * A result, whose line from the operation that makes it ends on its left edge and whose lines to what reads it leave
  * its right one. A kept result opens what is kept of it in a card under it (`ResultCard`), one result or operation at a
- * time; closing the card gives the keyboard back to the tile.
+ * time; closing the card gives the keyboard back to the tile. On a page that changes the graph, an operation that reads
+ * it is added from its right edge, and the workflow is executed up to it from its top.
  */
 export function TileNode({
   id,
@@ -93,8 +145,9 @@ export function TileNode({
   width = 0,
   height = 0,
 }: NodeProps<TileNodeType>) {
-  const { front, opened, onOpen, result: shows } = useContext(GraphCanvasContext);
+  const { front, opened, onOpen, result: shows, executeUpTo } = useContext(GraphCanvasContext);
   const tile = useRef<HTMLButtonElement>(null);
+  const upTo = executeUpTo?.(result.operation);
   const openable = opens && shows !== undefined;
   const open = openable && opened?.kind === "result" && opened.id === id;
 
@@ -108,8 +161,9 @@ export function TileNode({
   }
 
   const called = `${earlier ? "Earlier result" : "Result"} of ${name}${port ? `, ${port}` : ""}`;
+  const execute = `Execute up to ${name}`;
   return (
-    <>
+    <Held>
       <End type="target" />
       <ResultTile
         ref={tile}
@@ -122,6 +176,23 @@ export function TileNode({
         onKeyDown={handleKeyDown}
       />
       <End type="source" />
+      {upTo && (
+        <Button
+          variant="outline"
+          size="icon-xs"
+          aria-label={execute}
+          title={upTo.problem ?? execute}
+          // One that cannot be used now stays where the keyboard goes, and says why to whoever comes to it.
+          aria-disabled={upTo.problem !== undefined}
+          className={cn("nodrag nopan absolute -top-3 right-2 z-10 bg-card shadow-xs", seenOnDemand)}
+          onClick={upTo.problem === undefined ? upTo.start : undefined}>
+          <PlayIcon />
+        </Button>
+      )}
+      <AddFrom
+        id={id}
+        what={`the result of ${name}${port ? `, ${port}` : ""}`}
+      />
       {open && front && (
         <UnderNode
           front={front}
@@ -139,7 +210,7 @@ export function TileNode({
           </ResultCard>
         </UnderNode>
       )}
-    </>
+    </Held>
   );
 }
 
@@ -165,7 +236,7 @@ export function MarkNode({
   width = 0,
   height = 0,
 }: NodeProps<MarkNodeType>) {
-  const { front, opened, onOpen, settings, present } = useContext(GraphCanvasContext);
+  const { front, opened, onOpen, settings, present, onRemove } = useContext(GraphCanvasContext);
   const mark = useRef<HTMLButtonElement>(null);
   const open = settings !== undefined && opened?.kind === "operation" && opened.id === id;
 
@@ -202,7 +273,8 @@ export function MarkNode({
             name={operation.name}
             operatorType={operation.operator.operatorType}
             typeName={typeName}
-            onClose={close}>
+            onClose={close}
+            onRemove={onRemove && (() => onRemove(operation.id))}>
             {settings?.(operation.operator)}
           </OperationCard>
         </UnderNode>

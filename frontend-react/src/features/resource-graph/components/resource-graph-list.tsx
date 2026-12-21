@@ -17,9 +17,10 @@
  * under the License.
  */
 
-import { LayersIcon } from "lucide-react";
+import { LayersIcon, XIcon } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
+import { Button } from "@/components/ui/button";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import { type ExternalNode, resourceGraphOf, type VersionNode } from "@/lib/resource-graph/graph";
 import { resourceGraphLayout } from "@/lib/resource-graph/layout";
@@ -44,12 +45,18 @@ export interface ResourceGraphListProps {
   results?: Record<string, OperatorResult>;
   /** Who opens a version, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
   reader?: Reader;
+  /**
+   * Takes a resource put on a session's draft off it, by the key the draft keeps it by: offered for each that no
+   * operation reads. Without it, nothing is taken off here.
+   */
+  onRemoveResource?: (key: string) => void;
 }
 
 /**
  * What is on a graph of resources, as a list beside it: the resources it reads, each once, drawn as on the graph, and
  * the results its operations make, each under the name of the operation that makes it, with where it stands, each in
- * the order the graph reads from left to right. It is read from the same document as the graph, so the two agree.
+ * the order the graph reads from left to right. It is read from the same document as the graph, so the two agree. On a
+ * session, a resource put on it that no operation reads is taken off it here.
  */
 export function ResourceGraphList({
   content,
@@ -58,6 +65,7 @@ export function ResourceGraphList({
   progress,
   results,
   reader = "user",
+  onRemoveResource,
 }: ResourceGraphListProps) {
   const graph = useMemo(() => resourceGraphOf(content, schemas), [content, schemas]);
   // In the order the graph is read in: from left to right, and down each column, as the canvas places them.
@@ -85,18 +93,38 @@ export function ResourceGraphList({
     );
   }
   const operations = new Map(graph.operations.map(operation => [operation.id, operation]));
+  // What an operation reads is on the graph for it: only what none reads is taken off the session as it is.
+  const read = new Set(graph.operations.flatMap(operation => operation.reads.map(({ resource }) => resource)));
   return (
     <div className="flex flex-col gap-5 p-3">
       {named.length > 0 && (
         <Section title="Resources">
-          {named.map(node => (
-            <li key={node.id}>
-              <ResourceCapsule
-                node={node}
-                reader={reader}
-              />
-            </li>
-          ))}
+          {named.map(node => {
+            const key = graph.put.get(node.id);
+            const name = node.kind === "external-resource" ? node.name : `${node.path.name} ${node.path.version}`;
+            return (
+              <li
+                key={node.id}
+                className="relative w-fit">
+                <ResourceCapsule
+                  node={node}
+                  reader={reader}
+                />
+                {/* On the capsule's corner, as a chip's own button to take it away. */}
+                {onRemoveResource && key !== undefined && !read.has(node.id) && (
+                  <Button
+                    variant="outline"
+                    size="icon-xs"
+                    aria-label={`Remove ${name}`}
+                    title={`Remove ${name} from this session`}
+                    className="absolute -top-2 -right-2 rounded-full bg-card shadow-xs"
+                    onClick={() => onRemoveResource(key)}>
+                    <XIcon />
+                  </Button>
+                )}
+              </li>
+            );
+          })}
         </Section>
       )}
       {made.length > 0 && (

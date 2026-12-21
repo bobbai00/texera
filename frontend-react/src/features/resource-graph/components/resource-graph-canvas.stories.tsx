@@ -18,7 +18,7 @@
  */
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { Operator } from "@/lib/workflow/model";
@@ -403,6 +403,63 @@ export const WithANote: Story = {
     const flow = await drawnCanvas(canvasElement, "Resource graph");
     await expect(overlapping(flow)).toEqual([]);
     await expect(within(flow).getByText("Is 3600 g the right cut?")).toBeVisible();
+  },
+};
+
+/** What a session's page is told when the workflow is executed up to an operator's result. */
+const executedUpTo = fn<(operatorId: string) => void>();
+
+/**
+ * On a session's page, whoever may change the session adds an operation from a version or a result, executes up to a
+ * result, and removes an operation from its card. The buttons show while the pointer is over a node or the keyboard
+ * is in it. A version put on the session that nothing reads yet is drawn alone.
+ */
+export const Changed: Story = {
+  args: {
+    content: { ...chain, resources: [{ path: islands }] },
+    onAddFrom: fn(),
+    onRemove: fn(),
+    executeUpTo: operatorId =>
+      operatorId === "limit"
+        ? { problem: "First five reads nothing yet.", start: () => undefined }
+        : {
+            start: () => {
+              executedUpTo(operatorId);
+            },
+          },
+  },
+  play: async ({ canvasElement, args }) => {
+    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    await expect(overlapping(flow)).toEqual([]);
+    await expect(capsuleOf(flow, islands)).toHaveTextContent("Dataset · v2");
+
+    // Each is hidden until the pointer or the keyboard comes into its node: it is pressed from there.
+    await expect(
+      within(flow).getByRole("button", { name: "Add an operation that reads penguins v1" })
+    ).not.toBeVisible();
+    const press = async (name: string) => {
+      const button = within(flow).getByRole("button", { name });
+      button.focus();
+      await waitFor(() => expect(button).toBeVisible());
+      await userEvent.click(button);
+      return button;
+    };
+    await press("Add an operation that reads penguins v1");
+    await expect(args.onAddFrom).toHaveBeenCalledWith(penguins);
+    await press("Add an operation that reads the result of Heavier ones");
+    await expect(args.onAddFrom).toHaveBeenLastCalledWith("filter:output-0");
+
+    await press("Execute up to Heavier ones");
+    await expect(executedUpTo).toHaveBeenCalledWith("filter");
+    const cannot = await press("Execute up to First five");
+    await expect(cannot).toHaveAttribute("aria-disabled", "true");
+    await expect(cannot).toHaveAttribute("title", "First five reads nothing yet.");
+    await expect(executedUpTo).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(markOf(flow, "Heavier ones"));
+    const card = await within(canvasElement).findByRole("region", { name: "Heavier ones" });
+    await userEvent.click(within(card).getByRole("button", { name: "Remove Heavier ones" }));
+    await expect(args.onRemove).toHaveBeenCalledWith("filter");
   },
 };
 

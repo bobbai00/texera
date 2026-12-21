@@ -47,6 +47,15 @@ export function resourcesOf(operator: Operator, schema: OperatorSchema): Resourc
 }
 
 /**
+ * The setting of an operator type that names the file it reads, as a scan's does: the first of its settings that a new
+ * operator of the type shows. None for a type that reads no file.
+ */
+export function fileSetting(schema: OperatorSchema): string | undefined {
+  const root = schema.jsonSchema;
+  return visibleFields(root, root, {}).find(field => fieldKind(field) === "datasetFile")?.key;
+}
+
+/**
  * The input types of a parameter that take a version of a resource, as the backend's contract has them
  * (common/workflow-operator/src/main/resources/udf/ui-parameter-types.json).
  */
