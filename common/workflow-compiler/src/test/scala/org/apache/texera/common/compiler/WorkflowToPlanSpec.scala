@@ -1,0 +1,321 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.texera.common.compiler
+
+import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, WorkflowIdentity}
+import org.apache.texera.amber.core.workflow.{ExecutionMode, PortIdentity, WorkflowContext}
+import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
+import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
+import org.apache.texera.amber.operator.{FixtureInputs, TestOperators}
+import org.apache.texera.amber.util.JSONUtils.objectMapper
+import org.apache.texera.common.compiler.model.LogicalLink
+import org.apache.texera.common.compiler.workflow.{
+  ExternalResourceNode,
+  OperationNode,
+  Port,
+  Read,
+  VersionNode,
+  WorkflowContent,
+  ExecutionMode => SettingsMode
+}
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import scala.jdk.CollectionConverters.{ListHasAsScala, MapHasAsJava, SeqHasAsJava}
+
+class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
+
+  import WorkflowOf.{made, operation, origin, read}
+
+  private def scan(id: String = "scan"): OperationNode =
+    operation(TestOperators.smallCsvScanOpDesc(), id)
+
+  private def search(id: String): OperationNode =
+    operation(TestOperators.keywordSearchOpDesc("Region", "Asia"), id)
+
+  /** scan -> search -> search-2, each reading the result of the one before. */
+  private def chain(): WorkflowContent =
+    WorkflowOf(
+      Seq(scan(), search("search"), search("search-2")),
+      Seq(read("scan:output-0", "search"), read("search:output-0", "search-2"))
+    )
+
+  private def refused(sent: WorkflowContent, target: Option[String] = None): String =
+    intercept[WorkflowRefused](WorkflowToPlan.make(sent, target)).getMessage
+
+  "WorkflowToPlan.make" should "make one operator of each operation, with its id, settings and ports" in {
+    val plan = WorkflowToPlan.make(chain())
+
+    plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search", "search-2")
+    plan.operators.head shouldBe a[CSVScanSourceOpDesc]
+    plan.operators.head.asInstanceOf[CSVScanSourceOpDesc].fileName shouldBe
+      TestOperators.smallCsvScanOpDesc().fileName
+    plan.operators(1).inputPorts.map(_.portID) shouldBe List("input-0")
+    plan.opsToReuseResult shouldBe Nil
+  }
+
+  it should "leave out a setting the operator does not have" in {
+    val extra = chain()
+    extra.getOperations.get(1).getSettings.put("noSuchSetting", "kept nowhere")
+
+    WorkflowToPlan.make(extra).operators.map(_.operatorIdentifier.id) shouldBe
+      List("scan", "search", "search-2")
+  }
+
+  it should "link the port that makes a result to each data port that reads it" in {
+    WorkflowToPlan.make(chain()).links shouldBe List(
+      new LogicalLink("scan", PortIdentity(), "search", PortIdentity()),
+      new LogicalLink("search", PortIdentity(), "search-2", PortIdentity())
+    )
+  }
+
+  it should "link each port of a join to what it reads, the same result twice for a self-join" in {
+    val join = operation(TestOperators.joinOpDesc("Region", "Region"), "join")
+    val plan = WorkflowToPlan.make(
+      WorkflowOf(
+        Seq(scan(), join),
+        Seq(read("scan:output-0", "join", "input-0"), read("scan:output-0", "join", "input-1"))
+      )
+    )
+
+    plan.links shouldBe List(
+      new LogicalLink("scan", PortIdentity(), "join", PortIdentity(0)),
+      new LogicalLink("scan", PortIdentity(), "join", PortIdentity(1))
+    )
+  }
+
+  it should "view the output of each operation whose result is kept" in {
+    val kept = chain()
+    kept.setResults(List(made("scan"), made("search", kept = true), made("search-2")).asJava)
+
+    WorkflowToPlan.make(kept).opsToViewResult shouldBe List("search")
+  }
+
+  it should "fill a setting from the version it reads, with the file the read names" in {
+    val version = new VersionNode("nhanes", "/dataset/alice@example.org/NHANES/v1", origin)
+    val reader = scan()
+    reader.getSettings.remove("fileName")
+    val plan = WorkflowToPlan.make(
+      WorkflowOf(
+        Seq(reader),
+        Seq(read("nhanes", "scan", "setting:fileName")._file("exam/2017.csv")),
+        Seq(version)
+      )
+    )
+
+    plan.operators.head.asInstanceOf[CSVScanSourceOpDesc].fileName shouldBe
+      Some("/dataset/alice@example.org/NHANES/v1/exam/2017.csv")
+  }
+
+  it should "give a UDF's parameter the version it reads" in {
+    val udf = TestOperators.pythonOpDesc()
+    val python = operation(udf, "udf")
+    python.getSettings.put(
+      "uiParameters",
+      java.util.List.of(
+        Map[String, Object](
+          "attribute" -> Map("attributeName" -> "model", "attributeType" -> "string").asJava,
+          "value" -> "",
+          "inputType" -> "model"
+        ).asJava
+      )
+    )
+    val version = new VersionNode("egfr", "/model/alice@example.org/CKD-EPI eGFR/v1", origin)
+    val plan = WorkflowToPlan.make(
+      WorkflowOf(
+        Seq(scan(), python),
+        Seq(read("scan:output-0", "udf"), read("egfr", "udf", "parameter:model")),
+        Seq(version)
+      )
+    )
+
+    val parameters = plan.operators(1).asInstanceOf[PythonUDFOpDescV2].uiParameters
+    parameters.map(each => each.attribute.getName -> each.value) shouldBe
+      List("model" -> "/model/alice@example.org/CKD-EPI eGFR/v1")
+  }
+
+  it should "put nothing in the plan for the code an operation was made from" in {
+    val repository =
+      new ExternalResourceNode("brainglobe", 7, "brainglobe-utils", "4f2a9c1", origin)
+    val code = read("brainglobe", "search", "code")._file("analysis.py").symbol("count_points")
+    val withCode = WorkflowToPlan.make(
+      WorkflowOf(
+        chain().getOperations.asScala.toSeq,
+        chain().getReads.asScala.toSeq :+ code,
+        external = Seq(repository)
+      )
+    )
+
+    objectMapper.writeValueAsString(withCode) shouldBe objectMapper.writeValueAsString(
+      WorkflowToPlan.make(chain())
+    )
+  }
+
+  it should "leave out a disabled operation and the links to and from it" in {
+    val off = chain()
+    off.getOperations.get(1).setDisabled(true)
+    val plan = WorkflowToPlan.make(off)
+
+    plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search-2")
+    plan.links shouldBe Nil
+  }
+
+  it should "make the plan up to the operation that makes the target, viewing it and the results kept upstream of it" in {
+    val kept = chain()
+    kept.setResults(
+      List(made("scan", kept = true), made("search"), made("search-2", kept = true)).asJava
+    )
+    val plan = WorkflowToPlan.make(kept, Some("search:output-0"))
+
+    plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search")
+    plan.opsToViewResult shouldBe List("scan", "search")
+  }
+
+  it should "refuse a target that is no result, or that a disabled operation makes" in {
+    refused(chain(), Some("search")) shouldBe "The workflow has no result search to execute up to."
+    val off = chain()
+    off.getOperations.get(1).setDisabled(true)
+    refused(off, Some("search:output-0")) shouldBe
+      "Result search:output-0 is made by operation search, which is disabled."
+  }
+
+  it should "refuse an operation whose settings are no operator's, naming the operation" in {
+    val unknown = scan()
+    unknown.setOperatorType("NoSuchOperator")
+
+    refused(WorkflowOf(Seq(unknown))) should startWith(
+      "Operation scan is no operator the compiler reads:"
+    )
+  }
+
+  it should "refuse a read into a parameter the UDF does not have" in {
+    val version = new VersionNode("egfr", "/model/alice@example.org/eGFR/v1", origin)
+    val python = operation(TestOperators.pythonOpDesc(), "udf")
+
+    refused(
+      WorkflowOf(Seq(python), Seq(read("egfr", "udf", "parameter:model")), Seq(version))
+    ) shouldBe
+      "Operation udf has no parameter model to read a version into."
+  }
+
+  it should "refuse a workflow that breaks a rule of its shape, naming the node or the edge" in {
+    val version = new VersionNode("v", "/dataset/alice@example.org/NHANES/v1", origin)
+    val repository = new ExternalResourceNode("repo", 7, "repo", "4f2a9c1", origin)
+    def withReads(reads: Read*): WorkflowContent =
+      WorkflowOf(chain().getOperations.asScala.toSeq, reads, Seq(version), Seq(repository))
+    val looped = chain()
+    looped.setReads(
+      (looped.getReads.asScala :+ read("search-2:output-0", "search", "input-0")).asJava
+    )
+    val unnamed = chain()
+    unnamed.getOperations.get(2).setId("")
+    val twice = chain()
+    twice.getOperations.get(2).setId("search")
+    val badPort = chain()
+    badPort.getOperations.get(1).setInputPorts(java.util.List.of(new Port("in-0")))
+
+    Seq[(WorkflowContent, String)](
+      (null: WorkflowContent) -> "The request has no workflow.",
+      WorkflowOf(Seq(scan()), results = Some(Seq(made("scan"), null))) ->
+        "The workflow lists a result that is null.",
+      unnamed -> "The workflow has an operation with no id.",
+      twice -> "Two things of the workflow have the id search.",
+      badPort -> "Operation search has a port in-0, which is not named input-<place>.",
+      WorkflowOf(Seq(scan()), results = Some(Seq(made("scan"), made("ghost")))) ->
+        "Result ghost:output-0 is made by operation ghost, which the workflow does not have.",
+      WorkflowOf(Seq(scan()), results = Some(Seq(made("scan", port = "output-1")))) ->
+        "Result scan:output-1 is made by port output-1, which operation scan has no output of.",
+      WorkflowOf(Seq(scan()), results = Some(Nil)) ->
+        "Output port output-0 of operation scan makes no result.",
+      withReads(
+        read("ghost", "search")
+      ) -> "Read ghost->search:input-0 reads ghost, which the workflow does not have.",
+      withReads(read("v", "ghost")) ->
+        "Read v->ghost:input-0 is into operation ghost, which the workflow does not have.",
+      withReads(read("scan:output-0", "search", "input-1")) ->
+        "Read scan:output-0->search:input-1 reads scan:output-0 into input-1 of operation search, which has no such port.",
+      withReads(read("v", "search")) ->
+        "Read v->search:input-0 reads v into input-0 of operation search: a data port reads results.",
+      withReads(read("scan:output-0", "scan", "setting:fileName")) ->
+        ("Read scan:output-0->scan:setting:fileName reads scan:output-0 into setting:fileName of " +
+          "operation scan: a setting reads a version of a dataset or of a model."),
+      withReads(read("v", "search", "parameter:model")._file("a.csv")) ->
+        ("Read v->search:parameter:model reads v into parameter:model of operation search: a " +
+          "parameter reads a version as a whole, not a file of it."),
+      withReads(read("v", "search", "code")) ->
+        "Read v->search:code reads v into code of operation search: code is read from an external resource.",
+      withReads(
+        read("v", "scan", "setting:fileName"),
+        read("v", "scan", "setting:fileName").id("again")
+      ) ->
+        "Operation scan reads v and v into setting:fileName, which takes one.",
+      looped -> "The workflow's reads form a cycle: search -> search-2 -> search."
+    ).foreach {
+      case (sent, problem) =>
+        withClue(s"$problem: ") {
+          refused(sent) shouldBe problem
+        }
+    }
+  }
+
+  it should "refuse a cycle wherever it is, given a target" in {
+    val looped = chain()
+    looped.setReads((looped.getReads.asScala :+ read("search-2:output-0", "search")).asJava)
+
+    refused(looped, Some("scan:output-0")) should startWith("The workflow's reads form a cycle")
+  }
+
+  it should "make a plan the compiler compiles" in {
+    val context = new WorkflowContext(workflowId = WorkflowIdentity(1))
+    val bindings = CompileFor.Run(
+      files = TestOperators.fixtureFileResolver,
+      settings = CompileSettings.Default,
+      locator = FixtureInputs.locator,
+      lister = FixtureInputs.lister,
+      repositories = TestOperators.fixtureRepositoryResolver,
+      environments = TestOperators.fixtureEnvironment(_)
+    )
+
+    val compiled = new WorkflowCompiler(context, bindings).compile(WorkflowToPlan.make(chain()))
+
+    compiled.operatorIdToError shouldBe empty
+    compiled.operatorIdToOutputSchemas(OperatorIdentity("search-2"))(
+      PortIdentity()
+    ) shouldBe defined
+  }
+
+  "WorkflowToPlan.settingsOf" should "read the workflow's settings, and the site's mode where it names none" in {
+    val content = chain()
+    WorkflowToPlan.settingsOf(content).dataTransferBatchSize shouldBe 400
+    content.getSettings.setExecutionMode(SettingsMode.MATERIALIZED)
+    WorkflowToPlan.settingsOf(content).executionMode shouldBe ExecutionMode.MATERIALIZED
+  }
+
+  it should "refuse settings that name no size of a batch" in {
+    val content = chain()
+    content.getSettings.setDataTransferBatchSize(null)
+    intercept[WorkflowRefused](WorkflowToPlan.settingsOf(content)).getMessage shouldBe
+      "The workflow's settings name no size of a batch."
+  }
+
+  "WorkflowToPlan.outputPortOf" should "name the port that makes a result by its place" in {
+    WorkflowToPlan.outputPortOf(made("udf", port = "output-2")) shouldBe PortIdentity(2)
+  }
+}

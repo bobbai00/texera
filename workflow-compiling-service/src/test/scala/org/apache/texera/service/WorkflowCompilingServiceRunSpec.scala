@@ -288,7 +288,7 @@ class WorkflowCompilingServiceRunSpec extends AnyFlatSpec with Matchers {
     val mapper = initializedBootstrap().getObjectMapper
     // The whole module, not only the Option support that `Some("x")` alone would prove: this is
     // the mapper Dropwizard hands to Jersey, so every payload the API returns goes through it —
-    // including WorkflowCompilationSuccess's Map of Option-valued output schemas.
+    // including WorkflowCompilationResponse's Map of Option-valued result schemas.
     mapper.getRegisteredModuleIds should contain(
       "com.fasterxml.jackson.module.scala.DefaultScalaModule$"
     )
@@ -300,7 +300,8 @@ class WorkflowCompilingServiceRunSpec extends AnyFlatSpec with Matchers {
     json shouldBe """{"operatorId":"op-1","outputSchemas":{"port0":[1,2],"port1":null}}"""
     // Reading, too: this is also the mapper Dropwizard parses the YAML configuration with.
     mapper.readValue(json, classOf[SpecPayload]) shouldBe payload
-    // Jersey parses the editor's POST /compile body, a typed '$n' included, with this mapper.
+    // Jersey parses the operator of a POST /compile/update body, a typed '$n' included, with
+    // this mapper.
     mapper
       .readValue("""{"limit":"$n","operatorType":"Limit"}""", classOf[LogicalOp])
       .stateReferences shouldBe Map("/limit" -> "n")

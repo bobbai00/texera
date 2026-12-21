@@ -311,13 +311,11 @@ class ExecutionClosingJobSpec
     CreateExecutionRequest(
       wid = testWid,
       executionName = "closing-spec-execution",
-      logicalPlan = TestUtils.sentPlan(plan),
-      workflowSettings = Some(WorkflowSettings(77, ExecutionMode.MATERIALIZED)),
+      workflow = TestUtils.sentWorkflow(plan, WorkflowSettings(77, ExecutionMode.MATERIALIZED)),
       emailNotificationEnabled = notify,
       computingUnitId = cuid,
       warehouseId = None,
-      replayFromExecution = None,
-      targetOperatorId = None
+      replayFromExecution = None
     )
 
   /** The units' side of a create: they take each plan handed over, and run none. */

@@ -283,6 +283,7 @@ lazy val WorkflowCompilingService = (project in file("workflow-compiling-service
   .configs(Test)
   .dependsOn(DAO % "test->test") // reuse MockTexeraDB embedded Postgres in tests
   .dependsOn(WorkflowOperator % "test->test") // reuse PythonWorkerPool in verify tests
+  .dependsOn(WorkflowCompiler % "test->test") // WorkflowOf, the workflows specs send
   .settings(commonModuleSettings)
   .settings(
     dependencyOverrides ++= Seq(
@@ -334,7 +335,7 @@ lazy val WorkflowExecutionService = (project in file("amber"))
   .configs(Test)
   .dependsOn(DAO % "test->test", Auth % "test->test") // test scope dependency
   .dependsOn(WorkflowOperator % "test->test") // FixtureInputs, the files a run's scans read
-  .dependsOn(WorkflowCompiler % "test->compile") // specs compile the workflows they run
+  .dependsOn(WorkflowCompiler % "test->test") // specs compile the workflows they run (WorkflowOf)
   .settings(
     // WorkflowMetricsRecorderSpec asserts exact counts on the process-wide WorkflowMetrics
     // instruments; run suites serially so a concurrent execution suite does not record into

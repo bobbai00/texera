@@ -114,21 +114,6 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
   private val scannedPlace: String =
     FixtureInputs.placeOf(Paths.get(TestOperators.CountrySalesSmallCsvPath))
 
-  /** scan -> search -> search-2, and beside them x -> y -> x, a cycle the first three never reach. */
-  private def withCycleElsewhere(): LogicalPlanPojo = {
-    val scan = named(TestOperators.smallCsvScanOpDesc(), "scan")
-    val search = named(TestOperators.keywordSearchOpDesc("Region", "Asia"), "search")
-    val second = named(TestOperators.keywordSearchOpDesc("Country", "China"), "search-2")
-    val x = named(TestOperators.keywordSearchOpDesc("Region", "Asia"), "x")
-    val y = named(TestOperators.keywordSearchOpDesc("Region", "Asia"), "y")
-    LogicalPlanPojo(
-      List(scan, search, second, x, y),
-      List(link(scan, search), link(search, second), link(x, y), link(y, x)),
-      List("search-2"),
-      List("scan", "x")
-    )
-  }
-
   "PlanToRun.bindingsFor" should "bind a plan to where its files are in the deployment's file space" in {
     val locator = PlanToRun.bindingsFor(7).locator
 
@@ -273,38 +258,6 @@ class PlanToRunSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll wit
 
     planOf(made).plan.operators.map(_.id.logicalOpId) shouldBe
       operators.map(_.operatorIdentifier).toSet
-  }
-
-  it should "compile only the target and what is upstream of it, given a target" in {
-    val made =
-      PlanToRun.make(newContext(), fixtureBindings, withCycleElsewhere(), target = Some("search"))
-
-    val plan = planOf(made)
-    plan.plan.operators.map(_.id.logicalOpId.id) shouldBe Set("scan", "search")
-    // The run views the target's result.
-    plan.context.workflowSettings.outputPortsNeedingStorage.map(_.opId.logicalOpId) shouldBe
-      Set(OperatorIdentity("search"))
-  }
-
-  it should "check only the part of the workflow it compiles, given a target" in {
-    // Up to an operator on the cycle, the cycle is compiled; with no target, the whole workflow
-    // is.
-    Seq(Some("y"), None).foreach { target =>
-      withClue(s"target $target: ") {
-        the[WorkflowRefused] thrownBy {
-          PlanToRun.make(newContext(), fixtureBindings, withCycleElsewhere(), target)
-        } should have message "The workflow's links form a cycle: x -> y -> x."
-      }
-    }
-  }
-
-  it should "refuse a target the workflow does not have" in {
-    Seq("ghost", "").foreach { target =>
-      // Not the whole workflow in its place.
-      the[WorkflowRefused] thrownBy {
-        PlanToRun.make(newContext(), fixtureBindings, withCycleElsewhere(), Some(target))
-      } should have message s"The workflow has no operator $target to run up to."
-    }
   }
 
   it should "refuse a workflow that is no graph the compiler reads, as no operator's error" in {

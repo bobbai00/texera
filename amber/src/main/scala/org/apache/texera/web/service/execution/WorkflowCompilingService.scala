@@ -21,7 +21,6 @@ package org.apache.texera.web.service.execution
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import com.google.protobuf.timestamp.Timestamp
-import org.apache.texera.amber.core.workflow.WorkflowSettings
 import org.apache.texera.amber.core.workflowruntimestate.{FatalErrorType, WorkflowFatalError}
 import org.apache.texera.common.config.ApplicationConfig
 import org.apache.texera.web.service.execution.WorkflowCompilingService._
@@ -39,22 +38,22 @@ import scala.util.Try
 object WorkflowCompilingService {
 
   /**
-    * The plan of a run, as the compiling service is asked for it: what
-    * [[org.apache.texera.common.compiler.PlanToRun.make]] takes.
+    * The plan of a run, as the compiling service is asked for it: the workflow and the target
+    * that [[org.apache.texera.common.compiler.WorkflowToPlan.make]] makes a plan of, which
+    * [[org.apache.texera.common.compiler.PlanToRun.make]] compiles under the workflow's settings.
     *
-    * @param warehouse        None for the shared one
-    * @param logicalPlan      the workflow to run, as the request to create the execution sent it
-    * @param targetOperatorId None for the whole workflow
-    * @param gpu              whether the computing unit the plan runs on has a node with a GPU:
-    *                         an environment version made for GPUs then runs its GPU build there
+    * @param warehouse None for the shared one
+    * @param workflow  the workflow to run, as the request to create the execution sent it
+    * @param target    the result the run executes up to; None for the whole workflow
+    * @param gpu       whether the computing unit the plan runs on has a node with a GPU: an
+    *                  environment version made for GPUs then runs its GPU build there
     */
   final case class PlanRequest(
       workflowId: Long,
       executionId: Long,
       warehouse: Option[String],
-      settings: WorkflowSettings,
-      logicalPlan: JsonNode,
-      targetOperatorId: Option[String],
+      workflow: JsonNode,
+      target: Option[String],
       gpu: Boolean = false
   )
 
@@ -162,12 +161,8 @@ class WorkflowCompilingServiceClient(
     body.put("workflowId", request.workflowId)
     body.put("executionId", request.executionId)
     request.warehouse.foreach(body.put("warehouse", _))
-    body
-      .putObject("settings")
-      .put("dataTransferBatchSize", request.settings.dataTransferBatchSize)
-      .put("executionMode", request.settings.executionMode.name())
-    body.set[JsonNode]("logicalPlan", request.logicalPlan)
-    request.targetOperatorId.foreach(body.put("targetOperatorId", _))
+    body.set[JsonNode]("workflow", request.workflow)
+    request.target.foreach(body.put("target", _))
     if (request.gpu) body.put("gpu", true)
     textOf(post("/api/compile/run", body, authorization, deadline), "plan")
   }

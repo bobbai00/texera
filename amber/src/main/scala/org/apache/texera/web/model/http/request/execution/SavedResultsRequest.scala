@@ -26,14 +26,14 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize
   * The body of `POST /api/executions/saved-results`: workflow `wid` as its editor holds it now,
   * to be told which saved results hold for it.
   *
-  * @param logicalPlan the workflow, or the part of it to ask about, as a request to create an
+  * @param workflow    the workflow, or the part of it to ask about, as a request to create an
   *                    execution sends it
   * @param warehouseId the user_warehouse row the next execution would keep its results in, as
   *                    a request to create one names it: a result is found in that warehouse
   */
 case class SavedResultsRequest(
     wid: Long,
-    logicalPlan: JsonNode,
+    workflow: JsonNode,
     @JsonDeserialize(contentAs = classOf[java.lang.Integer])
     warehouseId: Option[Int]
 )

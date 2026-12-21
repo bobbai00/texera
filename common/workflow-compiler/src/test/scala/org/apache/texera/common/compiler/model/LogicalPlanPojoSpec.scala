@@ -72,6 +72,9 @@ class LogicalPlanPojoSpec extends AnyFlatSpec with Matchers {
     upToC.links shouldBe List(link("a", "b"), link("b", "c"), link("d", "c"))
     // The run views the target's result, and can reuse only results of operators it keeps.
     upToC.opsToViewResult shouldBe List("c")
+    // A result the plan views upstream of the target is viewed too.
+    whole.copy(opsToViewResult = List("z", "b")).upstreamOf("c").opsToViewResult shouldBe
+      List("b", "c")
     upToC.opsToReuseResult shouldBe List("a")
   }
 

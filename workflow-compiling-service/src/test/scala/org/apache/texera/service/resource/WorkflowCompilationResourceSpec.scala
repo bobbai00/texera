@@ -19,6 +19,7 @@
 
 package org.apache.texera.service.resource
 
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.dropwizard.testing.junit5.ResourceExtension
 import jakarta.ws.rs.client.Entity
@@ -37,6 +38,8 @@ import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
 import org.apache.texera.amber.operator.udf.UiUDFParameter
 import org.apache.texera.amber.operator.udf.python.source.PythonUDFSourceOpDescV2
 import org.apache.texera.amber.util.JSONUtils.objectMapper
+import org.apache.texera.common.compiler.WorkflowOf
+import org.apache.texera.common.compiler.WorkflowOf.resultOf
 import org.apache.texera.dao.{SqlServer, StatementRecorder}
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.assertj.core.api.Assertions.assertThat
@@ -47,12 +50,12 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import java.sql.{Connection, SQLException}
 import java.util.concurrent.atomic.AtomicInteger
+import scala.jdk.CollectionConverters.IteratorHasAsScala
 
 /**
   * Resource-layer tests for `/compile`. Owns only what the REST envelope
-  * adds on top of compilation itself: HTTP status, the
-  * `@JsonTypeInfo` discriminator that lets the frontend route success vs
-  * failure, and the JSON shape the resource expects on the wire.
+  * adds on top of compilation itself: HTTP status, the columns of each
+  * result and the operations' errors it answers, and the workflow it takes.
   *
   * All compiler-behavior assertions (schema propagation, error
   * accumulation, multi-op chains) live in
@@ -145,24 +148,19 @@ class WorkflowCompilationResourceSpec
     (join, plan)
   }
 
-  // The frontend serializes LogicalLink with `fromOpId` / `toOpId` as flat
-  // strings, but the Scala case class stores them as nested `OperatorIdentity`
-  // records. This helper mirrors the wire shape so the test exercises the
-  // resource's actual JSON contract instead of a Scala-only round trip.
-  private def encodePojoAsFrontendJson(pojo: LogicalPlanPojo): String = {
-    val jsonNode = objectMapper.valueToTree[ObjectNode](pojo)
-    val linksArray = jsonNode.withArray("links")
-    linksArray.forEach { linkNode =>
-      val fromOpIdNode = linkNode.get("fromOpId")
-      linkNode.asInstanceOf[ObjectNode].put("fromOpId", fromOpIdNode.get("id").asText())
-      val toOpIdNode = linkNode.get("toOpId")
-      linkNode.asInstanceOf[ObjectNode].put("toOpId", toOpIdNode.get("id").asText())
-    }
-    objectMapper.writeValueAsString(jsonNode)
-  }
+  // The workflow whose plan is `pojo`, as the editor sends it.
+  private def workflowJson(pojo: LogicalPlanPojo): ObjectNode =
+    WorkflowOf.json(WorkflowOf.ofPlan(pojo))
 
   private def postCompile(pojo: LogicalPlanPojo, as: User = owner): Response =
-    postCompileJson(encodePojoAsFrontendJson(pojo), as)
+    postCompileJson(objectMapper.writeValueAsString(workflowJson(pojo)), as)
+
+  /** The answer to a compile, which must be a 200. */
+  private def answerOf(response: Response): JsonNode = {
+    val body = response.readEntity(classOf[String])
+    assert(response.getStatus == 200, body)
+    objectMapper.readTree(body)
+  }
 
   private def postCompileJson(json: String, as: User = owner): Response =
     resources
@@ -171,7 +169,7 @@ class WorkflowCompilationResourceSpec
       .header("Authorization", bearerTokenOf(as))
       .post(Entity.json(json))
 
-  "POST /compile" should "return HTTP 200 for a well-formed plan" in {
+  "POST /compile" should "return HTTP 200 for a well-formed workflow" in {
     val text = textOp("north\nsouth")
     val limit = limitOp(1)
     val response = postCompile(
@@ -192,11 +190,7 @@ class WorkflowCompilationResourceSpec
     assertThat(response.getStatus).isEqualTo(200)
   }
 
-  it should "tag the response body with type=success so the frontend can route on the discriminator" in {
-    // The @JsonTypeInfo on WorkflowCompilationResponse writes a `type` field.
-    // Both polymorphic deserialization (round-tripping through the trait) and
-    // a raw-JSON `type == "success"` check need to hold so the frontend
-    // can branch without depending on Scala class names.
+  it should "answer the columns of each result, and no error, for a workflow that compiles" in {
     val text = textOp("north\nsouth")
     val limit = limitOp(1)
     val response = postCompile(
@@ -215,20 +209,58 @@ class WorkflowCompilationResourceSpec
       )
     )
 
-    val body = response.readEntity(classOf[String])
-    val node = objectMapper.readTree(body)
-    assert(
-      node.has("type") && node.get("type").asText() == "success",
-      s"expected type:success discriminator, got $body"
-    )
-    val parsed = objectMapper.readValue(body, classOf[WorkflowCompilationResponse])
-    assert(parsed.isInstanceOf[WorkflowCompilationSuccess])
-    val success = parsed.asInstanceOf[WorkflowCompilationSuccess]
-    assert(success.physicalPlan != null)
-    assert(success.operatorOutputSchemas.nonEmpty)
+    val answer = answerOf(response)
+    assert(answer.fieldNames().asScala.toSet == Set("resultSchemas", "operatorErrors"), answer)
+    assert(answer.get("operatorErrors").isEmpty, answer)
+    val schemas = answer.get("resultSchemas")
+    assert(schemas.size() == 2, answer)
+    Seq(text, limit).foreach { op =>
+      val columns = schemas.get(resultOf(op.operatorIdentifier.id))
+      assert(columns.size() == 1 && columns.get(0).get("attributeName").asText() == "line", answer)
+    }
   }
 
-  it should "return WorkflowCompilationFailure (not HTTP 500) when a scan source file cannot be resolved" in {
+  it should "answer 400, with why, to a workflow that breaks a rule of its shape" in {
+    val workflow = workflowJson(planOf(textOp("north\nsouth")))
+    workflow.withArray("results").removeAll()
+
+    val response = postCompileJson(objectMapper.writeValueAsString(workflow))
+    val body = response.readEntity(classOf[String])
+
+    assertThat(response.getStatus).isEqualTo(400)
+    assert(body.contains("makes no result"), body)
+  }
+
+  it should "list no result of a disabled operation" in {
+    val text = textOp("north\nsouth")
+    val limit = limitOp(1)
+    val workflow = workflowJson(
+      LogicalPlanPojo(
+        List(text, limit),
+        List(
+          LogicalLink(
+            text.operatorIdentifier,
+            PortIdentity(),
+            limit.operatorIdentifier,
+            PortIdentity()
+          )
+        ),
+        List.empty,
+        List.empty
+      )
+    )
+    workflow.withArray("operations").get(1).asInstanceOf[ObjectNode].put("disabled", true)
+
+    val answer = answerOf(postCompileJson(objectMapper.writeValueAsString(workflow)))
+
+    assert(
+      answer.get("resultSchemas").fieldNames().asScala.toSet ==
+        Set(resultOf(text.operatorIdentifier.id)),
+      answer
+    )
+  }
+
+  it should "answer the scan's error (not HTTP 500) when its file cannot be resolved" in {
     val response = postCompile(
       LogicalPlanPojo(
         operators = List(csvOp("/does/not/exist/missing.csv")),
@@ -238,51 +270,35 @@ class WorkflowCompilationResourceSpec
       )
     )
 
-    // Must not surface as HTTP 500 — the error must come back as a structured failure.
-    assertThat(response.getStatus).isEqualTo(200)
-
-    // Inspect the raw JSON rather than deserializing the full response: WorkflowFatalError
-    // is not round-trippable through the test ObjectMapper, but that is unrelated to the
-    // bug under test (which is purely about the resource not NPE'ing).
-    val responseBody = response.readEntity(classOf[String])
-    val rootNode = objectMapper.readTree(responseBody)
-    assertThat(rootNode.get("type").asText()).isEqualTo("failure")
-    assertThat(rootNode.has("operatorErrors")).isTrue
+    // Must not surface as HTTP 500: the error comes back as the scan's.
+    assertThat(answerOf(response).get("operatorErrors").size()).isEqualTo(1)
   }
 
   it should "answer 401 to a request that carries no logged-in user" in {
     val response = resources
       .target("/compile")
       .request(MediaType.APPLICATION_JSON)
-      .post(Entity.json(encodePojoAsFrontendJson(planOf(wholeFileScanOp(privateDatasetFilePath)))))
+      .post(Entity.json(objectMapper.writeValueAsString(workflowJson(planOf(textOp("north"))))))
     assertThat(response.getStatus).isEqualTo(401)
   }
 
   it should "compile a scan source whose file the logged-in user can read" in {
     val scan = wholeFileScanOp(privateDatasetFilePath)
-    val response = postCompile(planOf(scan), as = owner)
+    val answer = answerOf(postCompile(planOf(scan), as = owner))
 
-    assertThat(response.getStatus).isEqualTo(200)
-    val rootNode = objectMapper.readTree(response.readEntity(classOf[String]))
-    assert(rootNode.get("type").asText() == "success", s"expected success, got $rootNode")
-    assert(rootNode.get("operatorOutputSchemas").has(scan.operatorIdentifier.id))
+    assert(answer.get("operatorErrors").isEmpty, answer)
+    assert(answer.get("resultSchemas").get(resultOf(scan.operatorIdentifier.id)).isArray, answer)
   }
 
-  it should "return WorkflowCompilationFailure when the scan source file is not readable by the user" in {
+  it should "answer the scan's error when its file is not readable by the user" in {
     val scan = csvOp("/dataset/owner@test.com/private_dataset/v1/table.csv")
     val response = postCompile(planOf(scan), as = otherUser)
 
-    assertThat(response.getStatus).isEqualTo(200)
-    val body = response.readEntity(classOf[String])
-    val rootNode = objectMapper.readTree(body)
-    assert(rootNode.get("type").asText() == "failure", s"expected failure, got $body")
-    assert(rootNode.get("operatorErrors").has(scan.operatorIdentifier.id))
-    val schemas = rootNode.get("operatorOutputSchemas").get(scan.operatorIdentifier.id)
-    assert(
-      schemas == null || !schemas.elements().hasNext ||
-        schemas.elements().next().isNull,
-      s"expected no schema for the operator, got $schemas"
-    )
+    val answer = answerOf(response)
+    val body = answer.toString
+    assert(answer.get("operatorErrors").has(scan.operatorIdentifier.id), body)
+    val columns = answer.get("resultSchemas").get(resultOf(scan.operatorIdentifier.id))
+    assert(columns == null || columns.isNull, s"expected no columns for the scan's result: $body")
     assert(!body.contains(privateDatasetUriPrefix))
     assert(!body.contains(privateDatasetDigest))
   }
@@ -340,7 +356,7 @@ class WorkflowCompilationResourceSpec
     val response = whileDatabaseDoesNotAnswer(postCompile(planOf(textOp("north\nsouth"))))
 
     assertThat(response.getStatus).isEqualTo(500)
-    assert(!response.readEntity(classOf[String]).contains("physicalPlan"))
+    assert(!response.readEntity(classOf[String]).contains("resultSchemas"))
     assertThat(postCompile(planOf(textOp("north\nsouth"))).getStatus).isEqualTo(200)
   }
 
@@ -360,15 +376,10 @@ class WorkflowCompilationResourceSpec
         |""".stripMargin
     udf.uiParameters = List(parameter)
 
-    val response = postCompile(planOf(udf), as = otherUser)
+    val answer = answerOf(postCompile(planOf(udf), as = otherUser))
+    val body = answer.toString
 
-    assertThat(response.getStatus).isEqualTo(200)
-    val body = response.readEntity(classOf[String])
-    val rootNode = objectMapper.readTree(body)
-    assert(rootNode.get("type").asText() == "success", s"expected success, got $body")
-    val ops = rootNode.get("physicalPlan").get("operators")
-    assert(ops.size() == 1, s"expected one operator in $body")
-    assert(Option(ops.get(0).get("inputs")).forall(_.isNull), s"inputs in $body")
+    assert(answer.get("operatorErrors").isEmpty, s"an error for a version left to the run: $body")
     assert(!body.contains(privateDatasetPlacePrefix), s"the dataset's place in $body")
     assert(!body.contains(privateDatasetDigest))
   }
@@ -397,9 +408,8 @@ class WorkflowCompilationResourceSpec
     var response: Response = null
     val statements = recorder.record { response = postCompile(plan, as = otherUser) }
 
-    assertThat(response.getStatus).isEqualTo(200)
-    val body = response.readEntity(classOf[String])
-    assert(objectMapper.readTree(body).get("type").asText() == "success", s"got $body")
+    val body = answerOf(response).toString
+    assert(objectMapper.readTree(body).get("operatorErrors").isEmpty, s"got $body")
     // Nothing about the dataset was looked up: neither its own tables nor the resource table,
     // which holds its name and its owner and is where a lookup of it begins.
     assert(
@@ -411,7 +421,7 @@ class WorkflowCompilationResourceSpec
     assert(!body.contains(privateDatasetDigest))
   }
 
-  it should "return WorkflowCompilationFailure for a File Scan From Input that no File Lister is upstream of" in {
+  it should "answer the error of a File Scan From Input that no File Lister is upstream of" in {
     val names = textOp("/dataset/owner@test.com/private_dataset/v1/notes.txt")
     val scan = new FileScanOpDesc
     val response = postCompile(
@@ -430,10 +440,7 @@ class WorkflowCompilationResourceSpec
       )
     )
 
-    assertThat(response.getStatus).isEqualTo(200)
-    val rootNode = objectMapper.readTree(response.readEntity(classOf[String]))
-    assert(rootNode.get("type").asText() == "failure", s"expected failure, got $rootNode")
-    val errors = rootNode.get("operatorErrors")
+    val errors = answerOf(response).get("operatorErrors")
     assert(errors.size() == 1 && errors.has(scan.operatorIdentifier.id), s"errors: $errors")
     assert(
       errors.get(scan.operatorIdentifier.id).get("message").asText() ==
@@ -470,12 +477,9 @@ class WorkflowCompilationResourceSpec
     // the rest, not the constants' Java names.
     JoinType.values().foreach { joinType =>
       val (join, plan) = hashJoinPlan(joinType)
-      val response = postCompile(plan)
-      val body = response.readEntity(classOf[String])
-      assert(response.getStatus == 200, s"${joinType.getJoinType}: $body")
-      val rootNode = objectMapper.readTree(body)
-      assert(rootNode.get("type").asText() == "success", s"${joinType.getJoinType}: $body")
-      assert(rootNode.get("operatorOutputSchemas").has(join.operatorIdentifier.id), body)
+      val answer = answerOf(postCompile(plan))
+      assert(answer.get("operatorErrors").isEmpty, s"${joinType.getJoinType}: $answer")
+      assert(answer.get("resultSchemas").get(resultOf(join.operatorIdentifier.id)).isArray, answer)
     }
   }
 
@@ -489,21 +493,26 @@ class WorkflowCompilationResourceSpec
     // Read as RAW_BYTES, "RAW BYTES" makes the content binary, where UTF-8 makes it a string.
     val content = objectMapper
       .readTree(body)
-      .get("operatorOutputSchemas")
-      .get(fetcher.operatorIdentifier.id)
-      .get("0_false")
+      .get("resultSchemas")
+      .get(resultOf(fetcher.operatorIdentifier.id))
       .get(0)
     assert(content.get("attributeType").asText() == "binary", body)
   }
 
-  it should "answer 400 to a join type the hash join does not have" in {
+  it should "answer 400, naming the operation, to a join type the hash join does not have" in {
     val (join, plan) = hashJoinPlan(JoinType.INNER)
-    val request = objectMapper.readTree(encodePojoAsFrontendJson(plan))
-    request.get("operators").forEach { operator =>
-      if (operator.get("operatorID").asText() == join.operatorIdentifier.id) {
-        operator.asInstanceOf[ObjectNode].put("joinType", "sideways")
+    val request = workflowJson(plan)
+    request.get("operations").forEach { operation =>
+      if (operation.get("id").asText() == join.operatorIdentifier.id) {
+        operation.get("settings").asInstanceOf[ObjectNode].put("joinType", "sideways")
       }
     }
-    assertThat(postCompileJson(objectMapper.writeValueAsString(request)).getStatus).isEqualTo(400)
+    val response = postCompileJson(objectMapper.writeValueAsString(request))
+    assertThat(response.getStatus).isEqualTo(400)
+    assert(
+      response
+        .readEntity(classOf[String])
+        .contains(s"Operation ${join.operatorIdentifier.id} is no operator the compiler reads")
+    )
   }
 }

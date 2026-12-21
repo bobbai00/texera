@@ -1200,8 +1200,7 @@ class WorkflowWebsocketResourceSpec
       .create(
         CreateExecutionRequest(
           wid = wid,
-          logicalPlan = TestUtils.sentPlan(linesToLimit()),
-          workflowSettings = None,
+          workflow = TestUtils.sentWorkflow(linesToLimit()),
           computingUnitId = storedCuid,
           warehouseId = None,
           replayFromExecution = None

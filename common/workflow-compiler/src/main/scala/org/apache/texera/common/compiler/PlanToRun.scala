@@ -74,49 +74,34 @@ object PlanToRun {
     )
 
   /**
-    * Compiles `workflow` or, with a target, the target and the part of the workflow upstream of
-    * it: only that part has to be a graph the compiler reads, and a part the run does not reach
-    * is neither compiled nor checked. The run's ids stamp every operator. The compile finds the
-    * files the operators read and where in the file space each is, lists the dataset versions
-    * File Listers name, resolves the Python environments, pins the datasets and models the
-    * operators' code names, names where each output port is stored, and finds the output ports
-    * whose results are stored, which are saved with the settings in place of any the run's
-    * settings name. The run's context is left as it is.
+    * Compiles `plan`, the plan [[WorkflowToPlan]] makes of a workflow or of the part of it a run
+    * executes up to, for the run. The run's ids stamp every operator. The compile finds the files
+    * the operators read and where in the file space each is, lists the dataset versions File
+    * Listers name, resolves the Python environments, pins the datasets and models the operators'
+    * code names, names where each output port is stored, and finds the output ports whose results
+    * are stored, which are saved with the settings in place of any the run's settings name. The
+    * run's context is left as it is.
     *
     * @param bindings what the plan is bound to, for the run's user ([[bindingsFor]])
-    * @param target   the operator the run executes up to; None for the whole workflow
     * @return the physical plan to run and its settings, as JSON text
     *         ([[PhysicalPlanCodec.decode]] reads it). It holds what each operator's executor
     *         is given, so it holds the credentials an operator is set up with (a SQL source's
     *         password, say): keep it out of logs.
-    * @throws WorkflowRefused           if the run's settings, `target` or the workflow's graph
-    *                                   allow no plan, with why
+    * @throws WorkflowRefused           if the run's settings or the plan's graph allow no plan,
+    *                                   with why
     * @throws WorkflowCompilationFailed if an operator has an error
     */
-  def make(
-      run: WorkflowContext,
-      bindings: CompileFor.Run,
-      workflow: LogicalPlanPojo,
-      target: Option[String] = None
-  ): String = {
+  def make(run: WorkflowContext, bindings: CompileFor.Run, plan: LogicalPlanPojo): String = {
     def refuse(problem: String): Nothing = throw new WorkflowRefused(problem)
     // Checked first, in the words of the editor's settings; the codec refuses such a plan too.
     WorkflowSettings.problemOf(run.workflowSettings).foreach(refuse)
-    if (workflow == null) refuse("The request has no logical plan.")
-    workflow.listProblem().foreach(refuse)
-    // Lists a client may leave out, which the compiler reads.
-    val whole = workflow.copy(
-      opsToViewResult = Option(workflow.opsToViewResult).getOrElse(Nil),
-      opsToReuseResult = Option(workflow.opsToReuseResult).getOrElse(Nil)
+    if (plan == null) refuse("The request has no logical plan.")
+    plan.listProblem().foreach(refuse)
+    // Lists a caller may leave out, which the compiler reads.
+    val toCompile = plan.copy(
+      opsToViewResult = Option(plan.opsToViewResult).getOrElse(Nil),
+      opsToReuseResult = Option(plan.opsToReuseResult).getOrElse(Nil)
     )
-    val toCompile = target match {
-      case Some(operator) =>
-        if (!whole.operators.exists(_.operatorIdentifier.id == operator)) {
-          refuse(s"The workflow has no operator $operator to run up to.")
-        }
-        whole.upstreamOf(operator)
-      case None => whole
-    }
     toCompile.graphProblem().foreach(refuse)
     val result = new WorkflowCompiler(run, bindings).compile(toCompile)
     // The context the plan is saved under: a copy of the run's, with the ports whose results

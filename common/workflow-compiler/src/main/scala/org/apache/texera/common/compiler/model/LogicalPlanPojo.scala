@@ -37,8 +37,9 @@ case class LogicalPlanPojo(
   /**
     * The part of this plan that a run up to operator `targetId` needs ("Execute To"): the target
     * and every operator upstream of it, in this plan's order, with the links into them. The run
-    * views the target's result, and reuses only the results of the operators it keeps. A plan
-    * that has no operator `targetId` is returned whole, as it is.
+    * views the results this plan views of the operators it keeps, and the target's, and reuses
+    * only the results of the operators it keeps. A plan that has no operator `targetId` is
+    * returned whole, as it is.
     */
   def upstreamOf(targetId: String): LogicalPlanPojo =
     if (!operators.exists(_.operatorIdentifier.id == targetId)) {
@@ -56,7 +57,7 @@ case class LogicalPlanPojo(
       LogicalPlanPojo(
         operators = operators.filter(op => kept.contains(op.operatorIdentifier.id)),
         links = links.filter(link => kept.contains(link.toOpId.id)),
-        opsToViewResult = List(targetId),
+        opsToViewResult = (opsToViewResult.filter(kept.contains) :+ targetId).distinct,
         opsToReuseResult = opsToReuseResult.filter(kept.contains)
       )
     }
@@ -112,47 +113,9 @@ case class LogicalPlanPojo(
         )
   }
 
-  /**
-    * A cycle the links form, if they form one: the ids along it, the first one repeated last. A
-    * depth-first search visits each operator once, and keeps its path in a buffer rather than on
-    * the thread's stack, so a long chain of operators cannot overflow it.
-    */
-  private def cycle: Option[List[String]] = {
-    val successors = links.groupMap(_.fromOpId.id)(_.toOpId.id)
-    val finished = mutable.Set.empty[String]
-
-    def cycleFrom(start: String): Option[List[String]] = {
-      val path = mutable.ArrayBuffer(start)
-      val onPath = mutable.Set(start)
-      val unvisited = mutable.Stack(successors.getOrElse(start, Nil).iterator)
-      var found: Option[List[String]] = None
-      while (found.isEmpty && unvisited.nonEmpty) {
-        val next = unvisited.top
-        if (next.hasNext) {
-          val to = next.next()
-          if (onPath.contains(to)) {
-            found = Some(path.drop(path.indexOf(to)).toList :+ to)
-          } else if (!finished.contains(to)) {
-            path += to
-            onPath += to
-            unvisited.push(successors.getOrElse(to, Nil).iterator)
-          }
-        } else {
-          val done = path.remove(path.size - 1)
-          onPath -= done
-          finished += done
-          unvisited.pop()
-        }
-      }
-      found
-    }
-
-    operators.iterator
-      .map(_.operatorIdentifier.id)
-      .filterNot(finished.contains)
-      .map(cycleFrom)
-      .collectFirst { case Some(found) => found }
-  }
+  /** A cycle the links form, if they form one: the ids along it, the first one repeated last. */
+  private def cycle: Option[List[String]] =
+    Cycles.find(operators.map(_.operatorIdentifier.id), links.groupMap(_.fromOpId.id)(_.toOpId.id))
 
   /**
     * This plan as JSON that parses back to it, loop-variable references included: the plan as

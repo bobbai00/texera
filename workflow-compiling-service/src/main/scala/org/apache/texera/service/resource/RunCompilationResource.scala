@@ -34,18 +34,20 @@ import jakarta.ws.rs.{
 }
 import org.apache.texera.amber.core.storage.RepositoryVersionResolver
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
-import org.apache.texera.amber.core.workflow.{WorkflowContext, WorkflowSettings}
+import org.apache.texera.amber.core.workflow.WorkflowContext
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
 import org.apache.texera.amber.operator.LogicalOp
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.compiler.model.LogicalPlanPojo
+import org.apache.texera.common.compiler.workflow.WorkflowContent
 import org.apache.texera.common.compiler.{
   CompileFor,
   NoSuchOperator,
   PlanToRun,
   UpdateToRun,
   WorkflowCompilationFailed,
-  WorkflowRefused
+  WorkflowRefused,
+  WorkflowToPlan
 }
 import org.apache.texera.service.resource.RunCompilationResource._
 
@@ -94,27 +96,25 @@ object RunCompilationResource {
   }
 
   /**
-    * The body of `POST /compile/run`: the run, the workflow and the target that
-    * [[PlanToRun.make]] makes a plan from.
+    * The body of `POST /compile/run`: the run, and the workflow and the target that
+    * [[WorkflowToPlan.make]] makes a plan of, which [[PlanToRun.make]] compiles.
     *
-    * @param executionId      the execution, whose id stamps every operator and names where each
-    *                         output port is stored
-    * @param warehouse        the warehouse the execution writes into; None for the shared one
-    * @param settings         the run's settings, but for the output ports whose results are
-    *                         stored: those are the compiler's to find, so any sent are ignored
-    * @param targetOperatorId the operator the run executes up to: only it and the operators
-    *                         upstream of it are compiled. None for the whole workflow.
-    * @param gpu              whether the computing unit the run is for has a node with a GPU:
-    *                         an environment version made for GPUs then runs its GPU build, on
-    *                         those nodes. None as false.
+    * @param executionId the execution, whose id stamps every operator and names where each
+    *                    output port is stored
+    * @param warehouse   the warehouse the execution writes into; None for the shared one
+    * @param workflow    the workflow as it stands in its room, whose settings the run is under
+    * @param target      the result the run executes up to: only the operation that makes it and
+    *                    the operations upstream of it are compiled. None for the whole workflow.
+    * @param gpu         whether the computing unit the run is for has a node with a GPU: an
+    *                    environment version made for GPUs then runs its GPU build, on those
+    *                    nodes. None as false.
     */
   case class RunCompileRequest(
       workflowId: Long,
       executionId: Long,
       warehouse: Option[String],
-      settings: WorkflowSettings,
-      logicalPlan: LogicalPlanPojo,
-      targetOperatorId: Option[String],
+      workflow: WorkflowContent,
+      target: Option[String],
       gpu: Option[Boolean] = None
   )
 
@@ -206,23 +206,20 @@ class RunCompilationResource(
     if (request == null) throw new BadRequestException("The request has no body.")
     if (request.workflowId < 1) throw new BadRequestException("The request names no workflow.")
     if (request.executionId < 1) throw new BadRequestException("The request names no execution.")
-    val settings = Option(request.settings).getOrElse {
-      throw new BadRequestException("The request has no settings to run the workflow under.")
-    }
-    val run = new WorkflowContext(
-      WorkflowIdentity(request.workflowId),
-      ExecutionIdentity(request.executionId),
-      settings,
-      Option(request.warehouse).flatten
-    )
     val uid = user.getUid
     try {
       val plan = withinDeadline {
+        val logicalPlan = WorkflowToPlan.make(request.workflow, Option(request.target).flatten)
+        val run = new WorkflowContext(
+          WorkflowIdentity(request.workflowId),
+          ExecutionIdentity(request.executionId),
+          WorkflowToPlan.settingsOf(request.workflow),
+          Option(request.warehouse).flatten
+        )
         PlanToRun.make(
           run,
           bindingsFor(uid, Option(request.gpu).flatten.contains(true)),
-          request.logicalPlan,
-          Option(request.targetOperatorId).flatten
+          logicalPlan
         )
       }
       Response.ok(RunCompileResponse(plan)).build()

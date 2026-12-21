@@ -76,7 +76,14 @@ import org.apache.texera.web.service.WorkflowExecutionService
 import org.apache.texera.web.service.execution.FixtureCompilingService
 import org.apache.texera.web.storage.ResultUris
 import org.apache.texera.common.compiler.model.LogicalLink
-import org.apache.texera.common.compiler.{CompileFor, CompileSettings, PlanToRun, WorkflowCompiler}
+import org.apache.texera.common.compiler.workflow.{ExecutionMode => SettingsMode}
+import org.apache.texera.common.compiler.{
+  CompileFor,
+  CompileSettings,
+  PlanToRun,
+  WorkflowCompiler,
+  WorkflowOf
+}
 import org.scalatest.Assertions
 
 import java.net.URI
@@ -149,8 +156,23 @@ object TestUtils {
   ): CoordinatorConfig =
     config.copy(inputFolder = Some(FixtureInputs.unitFolder))
 
-  /** `plan` as a request to create an execution sends it: the JSON the editor holds. */
+  /** `plan` as a request to change a paused operator sends the workflow the execution ran. */
   def sentPlan(plan: LogicalPlanPojo): JsonNode = objectMapper.readTree(plan.toJson)
+
+  /**
+    * The workflow whose plan is `plan` ([[WorkflowOf.ofPlan]]), with `settings`, as a request to
+    * create an execution sends it: the document of its room.
+    */
+  def sentWorkflow(
+      plan: LogicalPlanPojo,
+      settings: WorkflowSettings = WorkflowSettings()
+  ): ObjectNode = {
+    val workflow = WorkflowOf.ofPlan(plan)
+    workflow.getSettings
+      .dataTransferBatchSize(settings.dataTransferBatchSize)
+      .executionMode(SettingsMode.valueOf(settings.executionMode.name))
+    WorkflowOf.json(workflow)
+  }
 
   /** `operator` as a request to change a paused operator sends it. */
   def sentOperator(operator: LogicalOp): JsonNode =

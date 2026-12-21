@@ -464,12 +464,10 @@ class OperatorUpdatesSpec
       CreateExecutionRequest(
         wid = testWid,
         executionName = "operator-updates-spec",
-        logicalPlan = TestUtils.sentPlan(plan),
-        workflowSettings = None,
+        workflow = TestUtils.sentWorkflow(plan),
         computingUnitId = unitCuid,
         warehouseId = None,
-        replayFromExecution = None,
-        targetOperatorId = None
+        replayFromExecution = None
       ),
       sessionUser(creatorUid),
       uriInfo,

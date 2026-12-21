@@ -19,43 +19,40 @@
 
 package org.apache.texera.service.resource
 
-import com.fasterxml.jackson.annotation.{JsonSubTypes, JsonTypeInfo}
 import com.typesafe.scalalogging.LazyLogging
 import io.dropwizard.auth.Auth
 import jakarta.annotation.security.RolesAllowed
 import jakarta.ws.rs.core.MediaType
-import jakarta.ws.rs.{Consumes, POST, Path, Produces}
-import org.apache.texera.common.compiler.{CompileFor, CompileSettings, WorkflowCompiler}
-import org.apache.texera.common.compiler.model.LogicalPlanPojo
+import jakarta.ws.rs.{BadRequestException, Consumes, POST, Path, Produces}
 import org.apache.texera.amber.core.storage.FileResolver
 import org.apache.texera.amber.core.tuple.Attribute
-import org.apache.texera.amber.core.virtualidentity.WorkflowIdentity
-import org.apache.texera.amber.core.workflow.{PhysicalPlan, WorkflowContext}
+import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, WorkflowIdentity}
+import org.apache.texera.amber.core.workflow.WorkflowContext
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
-import org.apache.texera.amber.util.serde.PortIdentityKeySerializer
 import org.apache.texera.auth.SessionUser
+import org.apache.texera.common.compiler.workflow.WorkflowContent
+import org.apache.texera.common.compiler.{
+  CompileFor,
+  CompileSettings,
+  WorkflowCompiler,
+  WorkflowRefused,
+  WorkflowToPlan
+}
 
-@JsonTypeInfo(
-  use = JsonTypeInfo.Id.NAME,
-  include = JsonTypeInfo.As.PROPERTY,
-  property = "type"
-)
-@JsonSubTypes(
-  Array(
-    new JsonSubTypes.Type(value = classOf[WorkflowCompilationSuccess], name = "success"),
-    new JsonSubTypes.Type(value = classOf[WorkflowCompilationFailure], name = "failure")
-  )
-)
-trait WorkflowCompilationResponse
-case class WorkflowCompilationSuccess(
-    physicalPlan: PhysicalPlan,
-    operatorOutputSchemas: Map[String, Map[String, Option[List[Attribute]]]]
-) extends WorkflowCompilationResponse
+import scala.jdk.CollectionConverters.ListHasAsScala
 
-case class WorkflowCompilationFailure(
-    operatorErrors: Map[String, WorkflowFatalError],
-    operatorOutputSchemas: Map[String, Map[String, Option[List[Attribute]]]]
-) extends WorkflowCompilationResponse
+/**
+  * What the editor is told of a workflow it compiles.
+  *
+  * @param resultSchemas  the columns of each result, by the result's id; None where they cannot be
+  *                       known, as when the operation that makes it, or one upstream of it, has
+  *                       an error. A result of a disabled operation is not listed.
+  * @param operatorErrors why each operation that does not compile does not, by the operation's id
+  */
+case class WorkflowCompilationResponse(
+    resultSchemas: Map[String, Option[List[Attribute]]],
+    operatorErrors: Map[String, WorkflowFatalError]
+)
 
 @Consumes(Array(MediaType.APPLICATION_JSON))
 @Produces(Array(MediaType.APPLICATION_JSON))
@@ -63,52 +60,43 @@ case class WorkflowCompilationFailure(
 @Path("/compile")
 class WorkflowCompilationResource extends LazyLogging {
 
+  /**
+    * Compiles `workflow` for editing: an operator's error is answered, never thrown, and no plan
+    * to run is made, so no file is located and no dataset or model version pinned.
+    *
+    * @throws BadRequestException if the workflow breaks a rule of its shape
+    *                             ([[WorkflowToPlan.make]])
+    */
   @POST
   @Path("")
   def compileWorkflow(
-      logicalPlanPojo: LogicalPlanPojo,
+      workflow: WorkflowContent,
       @Auth user: SessionUser
   ): WorkflowCompilationResponse = {
-    // a placeholder workflow context, as compiling a workflow doesn't require a wid from the frontend
-    val context = new WorkflowContext(workflowId = WorkflowIdentity(0))
-
-    // Compile the pojo using WorkflowCompiler, for editing: an operator's error is returned,
-    // never thrown, and no plan to run is made, so no file is located and no dataset or model
-    // version pinned.
-    val compilationResult =
-      new WorkflowCompiler(
-        context,
-        CompileFor.Editing(FileResolver.forUser(user.getUid), CompileSettings.fromSiteSettings())
-      ).compile(logicalPlanPojo)
-
-    val operatorOutputSchemas = compilationResult.operatorIdToOutputSchemas.map {
-      case (operatorIdentity, schemas) =>
-        val opId = operatorIdentity.id
-        val portIdAndAttributes = schemas.map {
-          case (portId, schemaOption) =>
-            // Normalize Some(null) to None: upstream may yield Some(null) when a
-            // schema cannot be derived (e.g. unresolvable scan source file).
-            val attributes = schemaOption.flatMap(Option(_)).map(_.attributes)
-            (PortIdentityKeySerializer.portIdToString(portId), attributes)
+    val plan =
+      try WorkflowToPlan.make(workflow)
+      catch { case refused: WorkflowRefused => throw new BadRequestException(refused.getMessage) }
+    // A placeholder context: compiling for the editor needs no workflow of the catalog's.
+    val compiled = new WorkflowCompiler(
+      new WorkflowContext(workflowId = WorkflowIdentity(0)),
+      CompileFor.Editing(FileResolver.forUser(user.getUid), CompileSettings.fromSiteSettings())
+    ).compile(plan)
+    val compiledOperators = plan.operators.map(_.operatorIdentifier.id).toSet
+    WorkflowCompilationResponse(
+      resultSchemas = workflow.getResults.asScala
+        .filter(result => compiledOperators(result.getOperation))
+        .map { result =>
+          // Some(null) where a schema cannot be derived, as for a scan whose file is not found.
+          result.getId -> compiled.operatorIdToOutputSchemas
+            .get(OperatorIdentity(result.getOperation))
+            .flatMap(_.get(WorkflowToPlan.outputPortOf(result)))
+            .flatMap(schema => schema.flatMap(Option(_)))
+            .map(_.attributes)
         }
-        (opId, portIdAndAttributes)
-    }
-
-    // Handle success case: No errors in the compilation result
-    if (compilationResult.operatorIdToError.isEmpty && compilationResult.physicalPlan.nonEmpty) {
-      WorkflowCompilationSuccess(
-        physicalPlan = compilationResult.physicalPlan.get,
-        operatorOutputSchemas = operatorOutputSchemas
-      )
-    }
-    // Handle failure case: Errors found during compilation
-    else {
-      WorkflowCompilationFailure(
-        operatorErrors = compilationResult.operatorIdToError.map {
-          case (operatorIdentity, error) => (operatorIdentity.id, error)
-        },
-        operatorOutputSchemas = operatorOutputSchemas
-      )
-    }
+        .toMap,
+      operatorErrors = compiled.operatorIdToError.map {
+        case (operator, error) => operator.id -> error
+      }
+    )
   }
 }

@@ -28,8 +28,7 @@ import org.apache.texera.amber.core.workflow.{
   ExecutionPlan,
   GlobalPortIdentity,
   PhysicalPlanCodec,
-  ReplaySource,
-  WorkflowSettings
+  ReplaySource
 }
 import org.apache.texera.amber.engine.architecture.scheduling.ResultReuse
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
@@ -166,9 +165,8 @@ object ExecutionCreator {
       wid: Long,
       computingUnitId: Int,
       executionName: String,
-      plan: JsonNode,
+      workflow: JsonNode,
       target: Option[String],
-      settings: WorkflowSettings,
       emailNotificationEnabled: Boolean,
       warehouseId: Option[Int],
       replay: Option[ReplayExecutionInfo]
@@ -218,9 +216,8 @@ final class WorkflowNotCompiled(
   * for, which starts it; no client carries it, and nothing of it is kept here.
   *
   * In this order, which decides what a refused request leaves behind:
-  *  1. The request is checked: a workflow, a computing unit, settings a plan can be made to run
-  *     under, and a logical plan. Otherwise 400. The logical plan is not read here: what is
-  *     wrong with it is the compiling service's to say.
+  *  1. The request is checked: a workflow to run, and a computing unit. Otherwise 400. The
+  *     workflow is not read here: what is wrong with it is the compiling service's to say.
   *  1. The user must be able to read the workflow and run workflows on the unit (403, also for a
   *     unit that does not exist), and the unit must not be terminated (409).
   *  1. The warehouse the run writes into and the replay log it replays, which is one of the
@@ -240,13 +237,13 @@ final class WorkflowNotCompiled(
   *     which the create does not wait for.
   *  1. The workflow compiling service is asked for the plan of the user's run, with the user's
   *     own token ([[WorkflowCompilingService.planToRun]]): it compiles the workflow (with a
-  *     target, the target and what is upstream of it) under the site's settings as they stand,
-  *     and resolves what the workflow names as the user may read it
-  *     ([[org.apache.texera.common.compiler.PlanToRun]]). A workflow that does not compile
-  *     closes the row as failed, "compile error: …" with one operator's error, and is answered
-  *     with each operator's error ([[WorkflowNotCompiled]], 400); so does a workflow the
-  *     compiler cannot read, such as one whose links form a cycle or whose target it does not
-  *     have, with why (400). A service that does not answer by the deadline closes the row as
+  *     target, the operation that makes the target and what is upstream of it) under the
+  *     workflow's settings and the site's as they stand, and resolves what the workflow names as
+  *     the user may read it ([[org.apache.texera.common.compiler.PlanToRun]]). A workflow that
+  *     does not compile closes the row as failed, "compile error: …" with one operator's error,
+  *     and is answered with each operator's error ([[WorkflowNotCompiled]], 400); so does a
+  *     workflow the compiler cannot read, such as one whose reads form a cycle, whose settings
+  *     allow no plan, or whose target it does not have, with why (400). A service that does not answer by the deadline closes the row as
   *     failed, "its plan could not be made" (504), and so does one that cannot be reached or
   *     has too many compiles waiting (503).
   *  1. What the plan needs that only this service has is added to it: the cost hints of the
@@ -416,8 +413,7 @@ class ExecutionCreator(
           checked.wid,
           eid.id,
           warehouse,
-          checked.settings,
-          checked.plan,
+          checked.workflow,
           checked.target,
           gpu = ComputingUnitNodes.hasGpu(
             SqlServer.getInstance().createDSLContext(),
@@ -893,7 +889,7 @@ class ExecutionCreator(
 
   /**
     * The parts of `request` a create uses, with what it may leave out filled in, or 400 with what
-    * is missing or wrong. The logical plan is taken as it was sent.
+    * is missing or wrong. The workflow is taken as it was sent.
     */
   private def checkedRequest(request: CreateExecutionRequest): CheckedRequest = {
     def refuse(message: String): Nothing = throw new BadRequestException(message)
@@ -908,15 +904,9 @@ class ExecutionCreator(
     if (executionName.length > MaxColumnLength) {
       refuse(s"The execution's name is longer than ${MaxColumnLength} characters.")
     }
-    val plan = Option(request.logicalPlan)
+    val workflow = Option(request.workflow)
       .filter(_.isObject)
-      .getOrElse(refuse("The request has no logical plan."))
-    // Any output ports whose results are stored that the settings name are replaced by the ones
-    // the compiler finds, which the plan is saved with.
-    val settings = Option(request.workflowSettings).flatten.getOrElse(
-      WorkflowSettings(dataTransferBatchSize = ApplicationConfig.defaultDataTransferBatchSize)
-    )
-    WorkflowSettings.problemOf(settings).foreach(problem => refuse(problem))
+      .getOrElse(refuse("The request has no workflow."))
     val replay = Option(request.replayFromExecution).flatten
     replay.foreach { info =>
       if (info.interaction == null || info.interaction.isBlank) {
@@ -927,9 +917,8 @@ class ExecutionCreator(
       wid = request.wid,
       computingUnitId = request.computingUnitId,
       executionName = executionName,
-      plan = plan,
-      target = Option(request.targetOperatorId).flatten,
-      settings = settings,
+      workflow = workflow,
+      target = Option(request.target).flatten,
       emailNotificationEnabled = request.emailNotificationEnabled,
       warehouseId = Option(request.warehouseId).flatten,
       replay = replay

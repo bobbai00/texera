@@ -70,6 +70,7 @@ import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.auth.util.HeaderField
+import org.apache.texera.common.compiler.WorkflowOf
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
@@ -1220,7 +1221,7 @@ class SyncExecutionResourceSpec
       FixtureCreator.create(
         CreateExecutionRequest(
           wid = testWid.toLong,
-          logicalPlan = TestUtils.sentPlan(
+          workflow = TestUtils.sentWorkflow(
             LogicalPlanPojo(
               List(lines, limit),
               List(link("lines", "limit")),
@@ -1228,11 +1229,10 @@ class SyncExecutionResourceSpec
               List.empty
             )
           ),
-          workflowSettings = None,
           computingUnitId = testCuid,
           warehouseId = None,
           replayFromExecution = None,
-          targetOperatorId = Some("limit")
+          target = Some(WorkflowOf.resultOf("limit"))
         ),
         userOf(),
         new URI("http://texera.example/api/executions"),

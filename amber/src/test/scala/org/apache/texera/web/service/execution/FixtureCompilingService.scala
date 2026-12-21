@@ -26,13 +26,15 @@ import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.model.LogicalPlanPojo
+import org.apache.texera.common.compiler.workflow.WorkflowContent
 import org.apache.texera.common.compiler.{
   CompileFor,
   NoSuchOperator,
   PlanToRun,
   UpdateToRun,
   WorkflowCompilationFailed,
-  WorkflowRefused
+  WorkflowRefused,
+  WorkflowToPlan
 }
 import org.apache.texera.web.service.execution.WorkflowCompilingService._
 
@@ -55,7 +57,8 @@ object FixtureCompilingService {
 
 /**
   * Stands in, in specs, for the workflow compiling service: it compiles in this JVM what the
-  * service compiles, with the code the service runs ([[PlanToRun]], [[UpdateToRun]]), for the
+  * service compiles, with the code the service runs ([[WorkflowToPlan]], [[PlanToRun]],
+  * [[UpdateToRun]]), for the
   * user the request's `Authorization` header names, and refuses as the service's answers read
   * ([[CompileRefused]] with the status the service answers), a plan asked for no workflow or no
   * execution among them. A failure that is no refusal is a 500 of the service's, which says
@@ -92,16 +95,17 @@ class FixtureCompilingService(
     if (request.workflowId < 1) throw new CompileRefused(400, "The request names no workflow.")
     if (request.executionId < 1) throw new CompileRefused(400, "The request names no execution.")
     answering {
+      val workflow = objectMapper.treeToValue(request.workflow, classOf[WorkflowContent])
+      val plan = WorkflowToPlan.make(workflow, request.target)
       PlanToRun.make(
         new WorkflowContext(
           WorkflowIdentity(request.workflowId),
           ExecutionIdentity(request.executionId),
-          request.settings,
+          WorkflowToPlan.settingsOf(workflow),
           request.warehouse
         ),
         bindingsFor(FixtureCompilingService.userOf(authorization)),
-        objectMapper.treeToValue(request.logicalPlan, classOf[LogicalPlanPojo]),
-        request.targetOperatorId
+        plan
       )
     }
   }

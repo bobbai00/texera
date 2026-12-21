@@ -19,6 +19,7 @@
 
 package org.apache.texera.web.resource.dashboard.user.workflow
 
+import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import io.dropwizard.setup.Bootstrap
 import org.apache.texera.amber.core.executor.{
@@ -57,7 +58,6 @@ import org.apache.texera.amber.core.workflow.{
   CostHints,
   ExecutionMode,
   ExecutionPlan,
-  GlobalPortIdentity,
   PhysicalPlanCodec,
   PortIdentity,
   PythonEnvironmentRef,
@@ -80,6 +80,7 @@ import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.auth.SessionUser
+import org.apache.texera.common.compiler.WorkflowOf.resultOf
 import org.apache.texera.common.compiler.{CompileFor, PlanToRun}
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
@@ -670,7 +671,7 @@ class ExecutionResourceSpec
       plan: LogicalPlanPojo = searchPlan(),
       wid: Long = testWid,
       cuid: Int = unitCuid,
-      settings: Option[WorkflowSettings] = Some(sentSettings),
+      settings: WorkflowSettings = sentSettings,
       emailNotificationEnabled: Boolean = false,
       warehouseId: Option[Int] = None,
       replay: Option[ReplayExecutionInfo] = None,
@@ -679,13 +680,12 @@ class ExecutionResourceSpec
     CreateExecutionRequest(
       wid = wid,
       executionName = "spec-execution",
-      logicalPlan = Option(plan).map(TestUtils.sentPlan).orNull,
-      workflowSettings = settings,
+      workflow = Option(plan).map(TestUtils.sentWorkflow(_, settings)).orNull,
       emailNotificationEnabled = emailNotificationEnabled,
       computingUnitId = cuid,
       warehouseId = warehouseId,
       replayFromExecution = replay,
-      targetOperatorId = target
+      target = target
     )
 
   /** The execution a 201 created, with the plan the create handed its unit. */
@@ -972,24 +972,15 @@ class ExecutionResourceSpec
     planOf(execution).context.warehouse shouldBe Some(creatorWarehouse)
   }
 
-  it should "give the run the default settings when the request sends none" in {
-    val plan = planOf(created(post(request(settings = None))))
+  it should "run under the site's mode a workflow whose settings name none" in {
+    val sent = request()
+    sent.workflow.get("settings").asInstanceOf[ObjectNode].remove("executionMode")
 
-    plan.context.workflowSettings.dataTransferBatchSize shouldBe
-      ApplicationConfig.defaultDataTransferBatchSize
+    val plan = planOf(created(post(sent)))
+
+    plan.context.workflowSettings.dataTransferBatchSize shouldBe 77
     plan.context.workflowSettings.executionMode shouldBe WorkflowSettings().executionMode
     plan.context.workflowSettings.outputPortsNeedingStorage should not be empty
-  }
-
-  it should "find the ports whose results are stored itself, whatever the request says" in {
-    val ghost =
-      GlobalPortIdentity(PhysicalOpIdentity(OperatorIdentity("ghost"), "main"), PortIdentity())
-    val sent = Some(sentSettings.copy(outputPortsNeedingStorage = Set(ghost)))
-
-    val plan = planOf(created(post(request(settings = sent))))
-
-    plan.context.workflowSettings.outputPortsNeedingStorage.map(_.opId.logicalOpId) shouldBe
-      Set(OperatorIdentity("search"))
   }
 
   it should "save the plan under the site's CSV column limit as it stands" in {
@@ -1390,7 +1381,7 @@ class ExecutionResourceSpec
       List.empty
     )
 
-    val execution = created(post(request(plan = whole, target = Some("search"))))
+    val execution = created(post(request(plan = whole, target = Some(resultOf("search")))))
     val plan = planOf(execution)
 
     plan.plan.operators.map(_.id.logicalOpId) shouldBe
@@ -1401,15 +1392,14 @@ class ExecutionResourceSpec
 
   it should "refuse a target the workflow does not have, in the compiling service's words" in {
     refusedByCompiler(post(request(target = Some("ghost")))) shouldBe
-      "The workflow has no operator ghost to run up to."
+      "The workflow has no result ghost to execute up to."
     // Not the whole workflow in its place.
     refusedByCompiler(post(request(target = Some("")))) shouldBe
-      "The workflow has no operator  to run up to."
+      "The workflow has no result  to execute up to."
   }
 
-  it should "check only the part of the workflow it compiles, given a target" in {
-    // scan -> search, the target, and elsewhere two operators whose links form a cycle: a run up
-    // to the target never reaches them.
+  it should "refuse a workflow whose reads form a cycle, whatever the target" in {
+    // scan -> search, and elsewhere two operations that read each other's results.
     def withCycleElsewhere(): LogicalPlanPojo =
       LogicalPlanPojo(
         List(
@@ -1423,26 +1413,12 @@ class ExecutionResourceSpec
         List.empty
       )
 
-    val plan =
-      planOf(created(post(request(plan = withCycleElsewhere(), target = Some("search")))))
-
-    plan.plan.operators.map(_.id.logicalOpId.id) shouldBe Set("scan", "search")
-    // Up to an operator on the cycle, the cycle is compiled; with no target, the whole workflow
-    // is.
-    Seq(Some("y"), None).foreach { target =>
+    Seq(Some(resultOf("search")), Some(resultOf("y")), None).foreach { target =>
       withClue(s"target $target: ") {
         refusedByCompiler(post(request(plan = withCycleElsewhere(), target = target))) shouldBe
-          "The workflow's links form a cycle: x -> y -> x."
+          "The workflow's reads form a cycle: x -> y -> x."
       }
     }
-  }
-
-  it should "compile a workflow whose request leaves out the results to view and reuse" in {
-    val sent = searchPlan().copy(opsToViewResult = null, opsToReuseResult = null)
-
-    val plan = planOf(created(post(request(plan = sent))))
-
-    plan.plan.operators.map(_.id.logicalOpId.id) shouldBe Set("scan", "search")
   }
 
   it should "let any user run a public workflow on a unit of their own" in {
@@ -2261,15 +2237,11 @@ class ExecutionResourceSpec
       asked.map(ask => (ask.path, ask.authorization)) shouldBe
         List(("/api/compile/run", FixtureCompilingService.authorizationOf(creatorUid)))
       val body = asked.head.body
-      body.fieldNames().asScala.toSet shouldBe
-        Set("workflowId", "executionId", "settings", "logicalPlan")
+      body.fieldNames().asScala.toSet shouldBe Set("workflowId", "executionId", "workflow")
       body.get("workflowId").asLong() shouldBe testWid
       body.get("executionId").asLong() shouldBe execution.eid
-      body.get("settings") shouldBe objectMapper.readTree(
-        """{"dataTransferBatchSize": 77, "executionMode": "MATERIALIZED"}"""
-      )
-      // The workflow as the request sent it: the Dashboard reads nothing in it.
-      body.get("logicalPlan") shouldBe sent.logicalPlan
+      // The workflow as the request sent it, with its settings: the Dashboard reads nothing in it.
+      body.get("workflow") shouldBe sent.workflow
 
       // The plan handed over names the scan's file by the place the compiling service
       // answered, as it is, and the file service was asked to give the unit the file there.
@@ -2298,14 +2270,14 @@ class ExecutionResourceSpec
 
       val execution = created(
         post(
-          request(warehouseId = Some(creatorWhid), target = Some("scan")),
+          request(warehouseId = Some(creatorWhid), target = Some(resultOf("scan"))),
           creator = creator
         )
       )
 
       val body = server.requests.toList.head.body
       body.get("warehouse").asText() shouldBe creatorWarehouse
-      body.get("targetOperatorId").asText() shouldBe "scan"
+      body.get("target").asText() shouldBe resultOf("scan")
       val plan = planOf(execution)
       plan.context.warehouse shouldBe Some(creatorWarehouse)
       plan.plan.operators.map(_.id.logicalOpId.id) shouldBe Set("scan")
@@ -2427,8 +2399,7 @@ class ExecutionResourceSpec
           testWid,
           firstCreatedEid - 1L,
           None,
-          sentSettings,
-          request().logicalPlan,
+          request().workflow,
           None
         ),
         FixtureCompilingService.authorizationOf(creatorUid),
@@ -2824,7 +2795,7 @@ class ExecutionResourceSpec
 
   // --- refused: malformed ---
 
-  it should "refuse a workflow whose links form a cycle or name an operator it does not have, in the compiling service's words" in {
+  it should "refuse a workflow whose reads form a cycle or name an operation it does not have, in the compiling service's words" in {
     val cyclic = LogicalPlanPojo(
       List(
         named(TestOperators.keywordSearchOpDesc("Region", "Asia"), "a"),
@@ -2837,24 +2808,28 @@ class ExecutionResourceSpec
     val dangling = searchPlan().copy(links = List(link("scan", "ghost")))
 
     refusedByCompiler(post(request(plan = cyclic))) shouldBe
-      "The workflow's links form a cycle: a -> b -> a."
+      "The workflow's reads form a cycle: a -> b -> a."
     refusedByCompiler(post(request(plan = dangling))) shouldBe
-      "The link from scan to ghost names operator ghost, which the workflow does not have."
+      "Read scan:output-0->ghost:input-0 is into operation ghost, which the workflow does not have."
   }
 
-  it should "refuse a request that names no workflow, unit or plan" in {
+  it should "refuse a request that names no workflow or unit, or sends no workflow" in {
     refused(400)(post(null)) shouldBe "The request has no body."
     refused(400)(post(request(wid = 0))) shouldBe "The request names no workflow."
     refused(400)(post(request(wid = Int.MaxValue.toLong + 1))) shouldBe
       "The request names no workflow."
     refused(400)(post(request(cuid = 0))) shouldBe
       "The request names no computing unit to run the workflow on."
-    refused(400)(post(request(plan = null))) shouldBe "The request has no logical plan."
-    // A logical plan is an object: the Dashboard reads nothing else of it.
-    Seq(objectMapper.readTree("[]"), objectMapper.readTree("\"a plan\""), objectMapper.nullNode())
-      .foreach { notAPlan =>
-        refused(400)(post(request().copy(logicalPlan = notAPlan))) shouldBe
-          "The request has no logical plan."
+    refused(400)(post(request(plan = null))) shouldBe "The request has no workflow."
+    // A workflow is an object: the Dashboard reads nothing else of it.
+    Seq(
+      objectMapper.readTree("[]"),
+      objectMapper.readTree("\"a workflow\""),
+      objectMapper.nullNode()
+    )
+      .foreach { notAWorkflow =>
+        refused(400)(post(request().copy(workflow = notAWorkflow))) shouldBe
+          "The request has no workflow."
       }
   }
 
@@ -2866,8 +2841,8 @@ class ExecutionResourceSpec
   }
 
   it should "refuse batches of fewer than one tuple, in the words of the editor's setting" in {
-    refused(400)(
-      post(request(settings = Some(sentSettings.copy(dataTransferBatchSize = 0))))
+    refusedByCompiler(
+      post(request(settings = sentSettings.copy(dataTransferBatchSize = 0)))
     ) shouldBe
       "The workflow's Data Transfer Batch Size is 0; set it to 1 or more."
   }
@@ -2908,7 +2883,7 @@ class ExecutionResourceSpec
         found
       }
     }
-    val sent = SavedResultsRequest(testWid, TestUtils.sentPlan(searchPlan()), None)
+    val sent = SavedResultsRequest(testWid, TestUtils.sentWorkflow(searchPlan()), None)
     val authorization = FixtureCompilingService.authorizationOf(readerUid)
 
     new ExecutionResource(new FixtureCreator(), new OperatorUpdates(), savedResults = lookup)
@@ -3722,13 +3697,13 @@ class ExecutionResourceSpec
           |  "endedAtMs": null, "outputMode": "SET_SNAPSHOT", "rowCount": 5}]""".stripMargin
       )
 
-    val plan = """{"operators": [], "links": [], "opsToViewResult": [], "opsToReuseResult": []}"""
+    val workflow = """{"operations": [], "settings": {"dataTransferBatchSize": 400}}"""
     dashboardMapper.readValue(
-      s"""{"wid": 12, "logicalPlan": $plan, "warehouseId": 3}""",
+      s"""{"wid": 12, "workflow": $workflow, "warehouseId": 3}""",
       classOf[SavedResultsRequest]
-    ) shouldBe SavedResultsRequest(12L, objectMapper.readTree(plan), Some(3))
+    ) shouldBe SavedResultsRequest(12L, objectMapper.readTree(workflow), Some(3))
     dashboardMapper
-      .readValue(s"""{"wid": 12, "logicalPlan": $plan}""", classOf[SavedResultsRequest])
+      .readValue(s"""{"wid": 12, "workflow": $workflow}""", classOf[SavedResultsRequest])
       .warehouseId shouldBe None
   }
 }

@@ -365,9 +365,8 @@ abstract class UnitStartReadsNoPostgresFixture(actorSystemName: String)
       Dashboard.create(
         CreateExecutionRequest(
           wid = wid.toLong,
-          logicalPlan =
-            TestUtils.sentPlan(LogicalPlanPojo(operators, links, List.empty, List.empty)),
-          workflowSettings = None,
+          workflow =
+            TestUtils.sentWorkflow(LogicalPlanPojo(operators, links, List.empty, List.empty)),
           computingUnitId = unitCuid,
           warehouseId = None,
           replayFromExecution = None

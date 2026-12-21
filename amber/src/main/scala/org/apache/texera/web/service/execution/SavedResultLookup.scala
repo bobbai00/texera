@@ -21,13 +21,8 @@ package org.apache.texera.web.service.execution
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
-import org.apache.texera.amber.core.workflow.{
-  PhysicalPlan,
-  PhysicalPlanCodec,
-  WorkflowContext,
-  WorkflowSettings
-}
-import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
+import org.apache.texera.amber.core.workflow.{PhysicalPlan, PhysicalPlanCodec, WorkflowContext}
+import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.resource.AccessLevel
 import org.apache.texera.web.model.http.request.execution.SavedResultsRequest
@@ -118,9 +113,9 @@ class SavedResultLookup(
     }
     if (request == null) refuse("The request has no body.")
     if (request.wid < 1 || request.wid > Int.MaxValue) refuse("The request names no workflow.")
-    val logicalPlan = Option(request.logicalPlan)
+    val workflow = Option(request.workflow)
       .filter(_.isObject)
-      .getOrElse(refuse("The request has no logical plan."))
+      .getOrElse(refuse("The request has no workflow."))
     if (Workflows.levelOf(Integer.valueOf(request.wid.toInt), uid) < AccessLevel.Read) {
       throw new ForbiddenException(s"You do not have access to workflow ${request.wid}.")
     }
@@ -139,9 +134,7 @@ class SavedResultLookup(
       request.wid,
       NoExecution,
       warehouse,
-      // A plan's keys hold nothing of its settings: any that a plan can be made under do.
-      WorkflowSettings(dataTransferBatchSize = ApplicationConfig.defaultDataTransferBatchSize),
-      logicalPlan,
+      workflow,
       None
     )
     planOfWhatCompiles(asked, authorization).fold(Seq.empty[SavedOperatorResult]) { plan =>
@@ -150,8 +143,8 @@ class SavedResultLookup(
   }
 
   /**
-    * The plan of the part of the workflow `asked` sends that compiles. Each operator the
-    * compiling service says does not compile is taken away, with every operator downstream of
+    * The plan of the part of the workflow `asked` sends that compiles. Each operation the
+    * compiling service says does not compile is disabled, with every operation downstream of
     * it, and the rest is asked for again, until a plan is made.
     *
     * @return None when no operator of the workflow compiles
@@ -177,54 +170,48 @@ class SavedResultLookup(
       case Right(plan) =>
         Some(PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(plan)).plan)
       case Left(notCompiling) =>
-        without(asked.logicalPlan, notCompiling) match {
-          case Some(rest) => planOfWhatCompiles(asked.copy(logicalPlan = rest), authorization)
+        withDisabled(asked.workflow, notCompiling) match {
+          case Some(rest) => planOfWhatCompiles(asked.copy(workflow = rest), authorization)
           case None       => None
         }
     }
   }
 
   /**
-    * The workflow `logicalPlan` without the operators `taken` and every operator downstream of
-    * one, with the links to and from them, as a request sends a workflow.
+    * The workflow `workflow` with the operations `taken` disabled, and every operation that
+    * reads a result of one, as a request sends a workflow: the compiler leaves a disabled
+    * operation out of the plan (design/workflow-graph.md, "The Compiler").
     *
-    * @return None when that leaves no operator, or takes none away
+    * @return None when that leaves no operation to execute, or disables none
     */
-  private def without(logicalPlan: JsonNode, taken: Set[String]): Option[JsonNode] = {
+  private def withDisabled(workflow: JsonNode, taken: Set[String]): Option[JsonNode] = {
     def listed(field: String): Seq[JsonNode] =
-      Option(logicalPlan.get(field)).filter(_.isArray).toSeq.flatMap(_.elements().asScala)
-    // An operator is named by its id, which a link holds bare or, written by Jackson, in `id`.
-    def named(node: JsonNode): Option[String] =
-      Option(node)
-        .map(name => if (name.isObject) name.get("id") else name)
-        .filter(name => name != null && name.isTextual)
-        .map(_.asText())
-    val operators = listed("operators")
-    val links =
-      listed("links").map(link => (named(link.get("fromOpId")), named(link.get("toOpId")), link))
+      Option(workflow.get(field)).filter(_.isArray).toSeq.flatMap(_.elements().asScala)
+    def text(node: JsonNode, field: String): Option[String] =
+      Option(node.get(field)).filter(_.isTextual).map(_.asText())
+    val makerOf =
+      listed("results").flatMap(result => text(result, "id").zip(text(result, "operation"))).toMap
+    // Each operation that reads a result, beside the operation that makes the result.
+    val reads = listed("reads").flatMap { read =>
+      text(read, "resource").flatMap(makerOf.get).zip(text(read, "operation"))
+    }
     @tailrec
     def withDownstream(of: Set[String]): Set[String] = {
-      val further = of ++ links.collect { case (Some(from), Some(to), _) if of(from) => to }
+      val further = of ++ reads.collect { case (maker, reader) if of(maker) => reader }
       if (further.size == of.size) of else withDownstream(further)
     }
     val gone = withDownstream(taken)
-    val left = operators.filterNot(operator => named(operator.get("operatorID")).exists(gone))
-    if (left.isEmpty || left.size == operators.size) None
+    val executed = listed("operations").filterNot(_.path("disabled").asBoolean(false))
+    val left = executed.filterNot(operation => text(operation, "id").exists(gone))
+    if (left.isEmpty || left.size == executed.size) None
     else {
-      val rest = logicalPlan.deepCopy[ObjectNode]()
-      def list(nodes: Seq[JsonNode]): JsonNode = rest.arrayNode().addAll(nodes.asJava)
-      rest.set[JsonNode]("operators", list(left))
-      rest.set[JsonNode](
-        "links",
-        list(links.collect {
-          case (from, to, link) if !from.exists(gone) && !to.exists(gone) => link
-        })
-      )
-      Seq("opsToViewResult", "opsToReuseResult")
-        .filter(rest.has)
-        .foreach(field =>
-          rest.set[JsonNode](field, list(listed(field).filterNot(named(_).exists(gone))))
-        )
+      val rest = workflow.deepCopy[ObjectNode]()
+      rest
+        .get("operations")
+        .elements()
+        .asScala
+        .collect { case operation: ObjectNode if text(operation, "id").exists(gone) => operation }
+        .foreach(_.put("disabled", true))
       Some(rest)
     }
   }

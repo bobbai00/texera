@@ -326,13 +326,11 @@ class SavedResultReuseSpec
     CreateExecutionRequest(
       wid = wid,
       executionName = "saved-result-reuse-spec",
-      logicalPlan = TestUtils.sentPlan(plan),
-      workflowSettings = Some(WorkflowSettings(77, ExecutionMode.PIPELINED)),
+      workflow = TestUtils.sentWorkflow(plan, WorkflowSettings(77, ExecutionMode.PIPELINED)),
       emailNotificationEnabled = false,
       computingUnitId = cuid,
       warehouseId = None,
-      replayFromExecution = None,
-      targetOperatorId = None
+      replayFromExecution = None
     )
 
   /** An execution of `plan`, as its create leaves it, with the plan its unit was handed. */
@@ -489,7 +487,7 @@ class SavedResultReuseSpec
       uid: Int = ownerUid
   ): Seq[SavedOperatorResult] =
     lookup.find(
-      SavedResultsRequest(wid, TestUtils.sentPlan(plan), None),
+      SavedResultsRequest(wid, TestUtils.sentWorkflow(plan), None),
       user(uid),
       FixtureCompilingService.authorizationOf(uid)
     )
@@ -1032,7 +1030,7 @@ class SavedResultReuseSpec
     savedFor(wid, loopPlan()) shouldBe empty
   }
 
-  it should "answer for the part of a workflow that compiles, leaving out an operator that does not and each one downstream of it" in {
+  it should "answer for the part of a workflow that compiles, disabling an operation that does not and each one downstream of it" in {
     val (wid, cuid) = (freshWorkflow(), freshUnit())
     ran(wid, created(wid, cuid), rows = 5)
     created(wid, cuid)
@@ -1046,7 +1044,7 @@ class SavedResultReuseSpec
     def savedOf(plan: LogicalPlanPojo): Seq[String] =
       lookup
         .find(
-          SavedResultsRequest(wid, TestUtils.sentPlan(plan), None),
+          SavedResultsRequest(wid, TestUtils.sentWorkflow(plan), None),
           user(ownerUid),
           FixtureCompilingService.authorizationOf(ownerUid)
         )
@@ -1061,24 +1059,23 @@ class SavedResultReuseSpec
         opsToViewResult = List("after")
       )
     ) shouldBe Seq("search")
-    // The plan was made of the scan and the search alone, once the two were found not to compile.
+    // The plan was made of the scan and the search alone, once the two were found not to
+    // compile and were disabled.
     compiling.plansAsked.map {
       case (asked, _) =>
-        val plan = asked.logicalPlan
-        (
-          plan.get("operators").elements().asScala.map(_.get("operatorID").asText()).toList,
-          plan.get("links").size(),
-          plan.get("opsToViewResult").size()
-        )
-    } shouldBe Seq(
-      (List("scan", "search", "unfinished", "after"), 2, 1),
-      (List("scan", "search"), 1, 0)
-    )
+        asked.workflow
+          .get("operations")
+          .elements()
+          .asScala
+          .filterNot(_.path("disabled").asBoolean(false))
+          .map(_.get("id").asText())
+          .toList
+    } shouldBe Seq(List("scan", "search", "unfinished", "after"), List("scan", "search"))
     // Alone, nothing of the workflow compiles, and nothing holds for it.
     savedOf(chain(unfinished)) shouldBe empty
   }
 
-  it should "refuse a user who may not read the workflow, a request without a plan, and a workflow the compiler cannot read" in {
+  it should "refuse a user who may not read the workflow, a request without one, and a workflow the compiler cannot read" in {
     val wid = freshWorkflow()
     val strangerUid = 9843
 
@@ -1090,19 +1087,19 @@ class SavedResultReuseSpec
         user(ownerUid),
         FixtureCompilingService.authorizationOf(ownerUid)
       )
-    ) shouldBe ((400, "The request has no logical plan."))
+    ) shouldBe ((400, "The request has no workflow."))
     refusalOf(
       lookup.find(
-        SavedResultsRequest(0, TestUtils.sentPlan(searchPlan()), None),
+        SavedResultsRequest(0, TestUtils.sentWorkflow(searchPlan()), None),
         user(ownerUid),
         FixtureCompilingService.authorizationOf(ownerUid)
       )
     ) shouldBe ((400, "The request names no workflow."))
-    // The search twice: no plan is made of a workflow that is no graph of operators.
+    // The search twice: no plan is made of a workflow that has two things of one id.
     val twice = searchPlan()
     refusalOf(
       savedFor(wid, twice.copy(operators = twice.operators :+ twice.operators.last))
     ) shouldBe
-      ((400, "Operator search is in the workflow twice."))
+      ((400, "Two things of the workflow have the id search:output-0."))
   }
 }

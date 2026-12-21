@@ -30,7 +30,13 @@ import org.apache.texera.amber.core.tuple.Schema
 import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.{PortIdentity, WorkflowContext}
 import org.apache.texera.common.compiler.model.{LogicalPlan, LogicalPlanPojo}
-import org.apache.texera.common.compiler.{CompileFor, CompileSettings, WorkflowCompiler}
+import org.apache.texera.common.compiler.workflow.WorkflowContent
+import org.apache.texera.common.compiler.{
+  CompileFor,
+  CompileSettings,
+  WorkflowCompiler,
+  WorkflowToPlan
+}
 import org.apache.texera.amber.operator.StandaloneHelpers
 import org.apache.texera.amber.translator.WorkflowToPythonTranslator
 import org.apache.texera.auth.SessionUser
@@ -74,10 +80,11 @@ class WorkflowToPythonResource extends LazyLogging {
   @POST
   @Path("")
   def convertWorkflowToPython(
-      logicalPlanPojo: LogicalPlanPojo,
+      workflow: WorkflowContent,
       @Auth user: SessionUser
   ): WorkflowToPythonResponse = {
     try {
+      val logicalPlanPojo = WorkflowToPlan.make(workflow)
       val logicalPlan = LogicalPlan(logicalPlanPojo)
       // Two things come from compiling first. A scan source generates its reader from the
       // schema it reads off the file, and that schema can only be read from a resolved URI,

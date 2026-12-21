@@ -19,7 +19,6 @@
 
 package org.apache.texera.service.resource
 
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.dropwizard.testing.junit5.ResourceExtension
 import jakarta.ws.rs.client.Entity
 import jakarta.ws.rs.core.{MediaType, Response}
@@ -30,6 +29,7 @@ import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.reservoirsampling.ReservoirSamplingOpDesc
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.util.JSONUtils.objectMapper
+import org.apache.texera.common.compiler.WorkflowOf
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.dao.StatementRecorder
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
@@ -80,28 +80,16 @@ class WorkflowToPythonResourceSpec
     op
   }
 
-  // The frontend serializes LogicalLink with `fromOpId` / `toOpId` as flat
-  // strings, but the Scala case class stores them as nested `OperatorIdentity`
-  // records. This helper mirrors the wire shape so the test exercises the
-  // resource's actual JSON contract instead of a Scala-only round trip.
-  private def encodePojoAsFrontendJson(pojo: LogicalPlanPojo): String = {
-    val jsonNode = objectMapper.valueToTree[ObjectNode](pojo)
-    val linksArray = jsonNode.withArray("links")
-    linksArray.forEach { linkNode =>
-      val fromOpIdNode = linkNode.get("fromOpId")
-      linkNode.asInstanceOf[ObjectNode].put("fromOpId", fromOpIdNode.get("id").asText())
-      val toOpIdNode = linkNode.get("toOpId")
-      linkNode.asInstanceOf[ObjectNode].put("toOpId", toOpIdNode.get("id").asText())
-    }
-    objectMapper.writeValueAsString(jsonNode)
-  }
+  // The workflow whose plan is `pojo`, as the editor sends it.
+  private def workflowJson(pojo: LogicalPlanPojo): String =
+    objectMapper.writeValueAsString(WorkflowOf.json(WorkflowOf.ofPlan(pojo)))
 
   private def postExport(pojo: LogicalPlanPojo, as: User = owner): Response =
     resources
       .target("/workflow-to-python")
       .request(MediaType.APPLICATION_JSON)
       .header("Authorization", bearerTokenOf(as))
-      .post(Entity.json(encodePojoAsFrontendJson(pojo)))
+      .post(Entity.json(workflowJson(pojo)))
 
   private def csvScanPlan(fileName: String): LogicalPlanPojo = {
     val scan = new CSVScanSourceOpDesc()
@@ -142,7 +130,7 @@ class WorkflowToPythonResourceSpec
       opsToReuseResult = List.empty
     )
 
-  "POST /workflow-to-python" should "return HTTP 200 for a well-formed plan" in {
+  "POST /workflow-to-python" should "return HTTP 200 for a well-formed workflow" in {
     val response = postExport(chainOf(distinctOp("distinct"), limitOp("limit", 5)))
     assertThat(response.getStatus).isEqualTo(200)
   }
@@ -244,10 +232,10 @@ class WorkflowToPythonResourceSpec
     assert(success.renamedSources.isEmpty)
   }
 
-  it should "return a failure body rather than HTTP 500 when the plan cannot be read" in {
-    // A link naming an operator the plan does not carry: the DAG refuses the
-    // edge, and the resource has to answer with a reason rather than a stack
-    // trace the frontend cannot render.
+  it should "return a failure body rather than HTTP 500 when the workflow cannot be read" in {
+    // A read into an operation the workflow does not carry: the compiler refuses
+    // the workflow, and the resource has to answer with a reason rather than a
+    // stack trace the frontend cannot render.
     val distinct = distinctOp("distinct")
     val absent = limitOp("absent", 5)
     val response = postExport(
@@ -277,7 +265,7 @@ class WorkflowToPythonResourceSpec
       .target("/workflow-to-python")
       .request(MediaType.APPLICATION_JSON)
       .post(
-        Entity.json(encodePojoAsFrontendJson(chainOf(distinctOp("distinct"), limitOp("limit", 5))))
+        Entity.json(workflowJson(chainOf(distinctOp("distinct"), limitOp("limit", 5))))
       )
     assertThat(response.getStatus).isEqualTo(401)
   }

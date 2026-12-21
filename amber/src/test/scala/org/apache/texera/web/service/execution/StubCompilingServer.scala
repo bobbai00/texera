@@ -21,7 +21,6 @@ package org.apache.texera.web.service.execution
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
-import org.apache.texera.amber.core.workflow.{ExecutionMode, WorkflowSettings}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.web.service.execution.StubCompilingServer.{Answer, Request}
 import org.apache.texera.web.service.execution.WorkflowCompilingService.{
@@ -60,18 +59,13 @@ object StubCompilingServer {
         val answer = objectMapper.createObjectNode()
         request.path match {
           case "/api/compile/run" =>
-            val settings = body.get("settings")
             val plan = service.planToRun(
               PlanRequest(
                 body.get("workflowId").asLong(),
                 body.get("executionId").asLong(),
                 text("warehouse"),
-                WorkflowSettings(
-                  settings.get("dataTransferBatchSize").asInt(),
-                  ExecutionMode.valueOf(settings.get("executionMode").asText())
-                ),
-                body.get("logicalPlan"),
-                text("targetOperatorId")
+                body.get("workflow"),
+                text("target")
               ),
               request.authorization,
               1.minute

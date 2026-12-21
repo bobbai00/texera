@@ -21,7 +21,6 @@ package org.apache.texera.web.model.http.request.execution
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
-import org.apache.texera.amber.core.workflow.WorkflowSettings
 
 /**
   * The replay log of earlier execution `eid` of the workflow, read up to `interaction`, the id of
@@ -37,26 +36,26 @@ case class ReplayExecutionInfo(
   * The body of `POST /api/executions`: an execution of workflow `wid` to create, to run on
   * computing unit `computingUnitId`.
   *
-  * @param executionName    empty for the default name
-  * @param logicalPlan      the workflow as the editor holds it. The Dashboard hands it to the
-  *                         compiling service as it is, and reads nothing in it.
-  * @param workflowSettings None for the defaults. The output ports whose results are stored are
-  *                         the compiler's to find, so any sent here are ignored.
-  * @param warehouseId      the user_warehouse row the run writes into: required while per-user
-  *                         warehouses are enabled, refused while they are disabled
-  *                         ([[org.apache.texera.web.service.execution.ExecutionWarehouse]])
-  * @param targetOperatorId the operator the run executes up to ("Execute To"): only it and the
-  *                         operators upstream of it are compiled. None for the whole workflow.
+  * @param executionName empty for the default name
+  * @param workflow      the workflow as it stands in its room, unsaved edits included, with the
+  *                      settings it runs under (design/workflow-graph.md, "How A Run Is Asked
+  *                      For"). The Dashboard hands it to the compiling service as it is, and
+  *                      reads nothing in it.
+  * @param warehouseId   the user_warehouse row the run writes into: required while per-user
+  *                      warehouses are enabled, refused while they are disabled
+  *                      ([[org.apache.texera.web.service.execution.ExecutionWarehouse]])
+  * @param target        the result the run executes up to ("Execute To"): only the operation
+  *                      that makes it and the operations upstream of it are compiled. None for
+  *                      the whole workflow.
   */
 case class CreateExecutionRequest(
     wid: Long,
     executionName: String = "",
-    logicalPlan: JsonNode,
-    workflowSettings: Option[WorkflowSettings],
+    workflow: JsonNode,
     emailNotificationEnabled: Boolean = false,
     computingUnitId: Int,
     @JsonDeserialize(contentAs = classOf[java.lang.Integer])
     warehouseId: Option[Int],
     replayFromExecution: Option[ReplayExecutionInfo],
-    targetOperatorId: Option[String] = None
+    target: Option[String] = None
 )

@@ -215,32 +215,30 @@ class TexeraWebApplicationSpec extends AnyFlatSpec with Matchers {
     initializedBootstrap().getObjectMapper.writeValueAsString(Some("x")) shouldBe "\"x\""
   }
 
-  it should "read a create's logical plan as it was sent, whatever its operators hold" in {
+  it should "read a create's workflow as it was sent, whatever its operations hold" in {
     // Jersey reads the body of POST /api/executions with this mapper. The Dashboard reads no
-    // operator of the plan, which is the compiling service's to parse: a workflow in a loop
-    // block sends "$k" where an Int property goes, and it is handed on as that.
+    // operation of the workflow, which is the compiling service's to parse: a workflow in a loop
+    // block sends "$k" where an Int setting goes, and it is handed on as that.
     val request = initializedBootstrap().getObjectMapper.readValue(
       """{"wid": 12, "computingUnitId": 3,
-        | "logicalPlan": {"operators": [{"operatorType": "Limit", "operatorID": "limit-1",
-        |   "limit": "$k"}], "links": [], "opsToViewResult": [], "opsToReuseResult": []}}""".stripMargin,
+        | "workflow": {"operations": [{"id": "limit-1", "operatorType": "Limit",
+        |   "settings": {"limit": "$k"}}], "settings": {"dataTransferBatchSize": 400}}}""".stripMargin,
       classOf[CreateExecutionRequest]
     )
 
-    val operators = request.logicalPlan.get("operators")
-    operators.size() shouldBe 1
-    operators.get(0).get("operatorID").asText() shouldBe "limit-1"
-    operators.get(0).get("limit").asText() shouldBe "$k"
-    request.logicalPlan.fieldNames().asScala.toList shouldBe
-      List("operators", "links", "opsToViewResult", "opsToReuseResult")
+    val operations = request.workflow.get("operations")
+    operations.size() shouldBe 1
+    operations.get(0).get("id").asText() shouldBe "limit-1"
+    operations.get(0).get("settings").get("limit").asText() shouldBe "$k"
+    request.workflow.fieldNames().asScala.toList shouldBe List("operations", "settings")
     request.wid shouldBe 12L
     request.computingUnitId shouldBe 3
     // What a request may leave out.
     request.executionName shouldBe ""
-    request.workflowSettings shouldBe None
     request.emailNotificationEnabled shouldBe false
     request.warehouseId shouldBe None
     request.replayFromExecution shouldBe None
-    request.targetOperatorId shouldBe None
+    request.target shouldBe None
   }
 
   it should "read a change to a paused operator as it was sent" in {

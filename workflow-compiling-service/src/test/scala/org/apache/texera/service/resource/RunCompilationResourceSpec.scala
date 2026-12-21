@@ -45,7 +45,8 @@ import org.apache.texera.amber.core.workflow.{
   OperatorUpdate,
   PhysicalPlanCodec,
   PortIdentity,
-  PythonEnvironmentRef
+  PythonEnvironmentRef,
+  WorkflowSettings
 }
 import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
@@ -56,7 +57,8 @@ import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
 import org.apache.texera.amber.operator.{FixtureInputs, LogicalOp, TestOperators}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
-import org.apache.texera.common.compiler.{CompileFor, PlanToRun}
+import org.apache.texera.common.compiler.workflow.{ExecutionMode => SettingsMode}
+import org.apache.texera.common.compiler.{CompileFor, PlanToRun, WorkflowOf}
 import org.apache.texera.dao.jooq.generated.Tables.SITE_SETTINGS
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.SiteSettings
@@ -243,16 +245,14 @@ class RunCompilationResourceSpec
       warehouse: Option[String] = None,
       target: Option[String] = None
   ): ObjectNode = {
+    val workflow = WorkflowOf.ofPlan(plan)
+    workflow.getSettings.dataTransferBatchSize(77).executionMode(SettingsMode.MATERIALIZED)
     val body = objectMapper.createObjectNode()
     body.put("workflowId", workflowId)
     body.put("executionId", executionId)
     warehouse.foreach(body.put("warehouse", _))
-    body
-      .putObject("settings")
-      .put("dataTransferBatchSize", 77)
-      .put("executionMode", "MATERIALIZED")
-    body.set[JsonNode]("logicalPlan", objectMapper.readTree(plan.toJson))
-    target.foreach(body.put("targetOperatorId", _))
+    body.set[JsonNode]("workflow", WorkflowOf.json(workflow))
+    target.foreach(body.put("target", _))
     body
   }
 
@@ -313,20 +313,14 @@ class RunCompilationResourceSpec
     plan.replayLog shouldBe None
   }
 
-  it should "take the workflow as the editor writes it, a link's operators by their ids" in {
+  it should "take a workflow that names no mode, under the site's, with no warehouse" in {
     val sent = runBody(textPlan())
-    sent.get("logicalPlan").get("links").forEach { link =>
-      val flat = link.asInstanceOf[ObjectNode]
-      flat.put("fromOpId", link.get("fromOpId").get("id").asText())
-      flat.put("toOpId", link.get("toOpId").get("id").asText())
-    }
-    // What a request may leave out: the results to view and reuse, and the warehouse.
-    sent.get("logicalPlan").asInstanceOf[ObjectNode].remove("opsToViewResult")
-    sent.get("logicalPlan").asInstanceOf[ObjectNode].remove("opsToReuseResult")
+    sent.get("workflow").get("settings").asInstanceOf[ObjectNode].remove("executionMode")
 
     val (plan, _) = planOf(post("/compile/run", sent))
 
     plan.plan.links should have size 2
+    plan.context.workflowSettings.executionMode shouldBe WorkflowSettings().executionMode
     plan.context.warehouse shouldBe None
   }
 
@@ -513,7 +507,8 @@ class RunCompilationResourceSpec
   }
 
   it should "compile only the target and what is upstream of it, given a target" in {
-    val (plan, _) = planOf(post("/compile/run", runBody(textPlan(), target = Some("limit"))))
+    val (plan, _) =
+      planOf(post("/compile/run", runBody(textPlan(), target = Some(WorkflowOf.resultOf("limit")))))
 
     plan.plan.operators.map(_.id.logicalOpId.id) shouldBe Set("text", "limit")
     // The run views the target's result.
@@ -525,38 +520,42 @@ class RunCompilationResourceSpec
     val cyclic = textPlan().copy(links = List(link("limit", "limit-2"), link("limit-2", "limit")))
     Seq(
       runBody(textPlan(), target = Some("ghost")) ->
-        "The workflow has no operator ghost to run up to.",
-      runBody(cyclic) -> "The workflow's links form a cycle: limit -> limit-2 -> limit.",
-      // Up to the source the cycle is not compiled, so it is not checked.
-      runBody(cyclic, target = Some("limit-2")) ->
-        "The workflow's links form a cycle: limit -> limit-2 -> limit."
+        "The workflow has no result ghost to execute up to.",
+      runBody(cyclic) -> "The workflow's reads form a cycle: limit -> limit-2 -> limit.",
+      // A cycle is refused wherever it is, though the target is upstream of it.
+      runBody(cyclic, target = Some(WorkflowOf.resultOf("text"))) ->
+        "The workflow's reads form a cycle: limit -> limit-2 -> limit."
     ).foreach {
       case (sent, problem) =>
         withClue(s"$problem: ") {
           refusalOf(post("/compile/run", sent), 400).get("message").asText() shouldBe problem
         }
     }
-    planOf(post("/compile/run", runBody(cyclic, target = Some("text"))))._1.plan.operators
-      .map(_.id.logicalOpId.id) shouldBe Set("text")
   }
 
-  it should "refuse a request that names no workflow, execution, settings or plan, or settings no plan runs under" in {
+  it should "refuse a request that names no workflow or execution, or settings no plan runs under" in {
     def without(field: String): ObjectNode = {
       val body = runBody(textPlan())
       body.remove(field)
       body
     }
-    def withBatches(size: Int): ObjectNode = {
+    def withBatches(size: JsonNode): ObjectNode = {
       val body = runBody(textPlan())
-      body.get("settings").asInstanceOf[ObjectNode].put("dataTransferBatchSize", size)
+      body
+        .get("workflow")
+        .get("settings")
+        .asInstanceOf[ObjectNode]
+        .set("dataTransferBatchSize", size)
       body
     }
     Seq(
       without("workflowId") -> "The request names no workflow.",
       without("executionId") -> "The request names no execution.",
-      without("settings") -> "The request has no settings to run the workflow under.",
-      without("logicalPlan") -> "The request has no logical plan.",
-      withBatches(0) -> "The workflow's Data Transfer Batch Size is 0; set it to 1 or more."
+      without("workflow") -> "The request has no workflow.",
+      withBatches(objectMapper.getNodeFactory.numberNode(0)) ->
+        "The workflow's Data Transfer Batch Size is 0; set it to 1 or more.",
+      withBatches(objectMapper.getNodeFactory.nullNode()) ->
+        "The workflow's settings name no size of a batch."
     ).foreach {
       case (sent, problem) =>
         withClue(s"$problem: ") {
@@ -601,9 +600,9 @@ class RunCompilationResourceSpec
     try {
       planOf(post("/compile/run", runBody(textPlan()), on = byClass))
       // The editor's compile still answers at /compile, as it does alone.
-      val edited = post("/compile", objectMapper.readTree(textPlan().toJson), on = byClass)
+      val edited = post("/compile", runBody(textPlan()).get("workflow"), on = byClass)
       edited.getStatus shouldBe 200
-      jsonOf(edited).get("type").asText() shouldBe "success"
+      jsonOf(edited).get("operatorErrors").isEmpty shouldBe true
     } finally byClass.after()
   }
 
