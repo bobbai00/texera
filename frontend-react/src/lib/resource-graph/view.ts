@@ -34,14 +34,14 @@ export interface Viewport {
 
 /**
  * How the canvas first shows a graph whose nodes take up `graph`, in `room`, the part of the canvas no panel covers:
- * the whole graph, in the middle, as large as it fits up to `largest`, however small that is down to `smallest`, the
- * least the canvas draws it at. A graph that does not fit even at that size is drawn at it from where it is read: its
- * left end, where it starts, and its top, where it is also too tall, for people to move the canvas to the rest. Each
- * way it fits, it is in the middle.
+ * the whole graph, as large as it fits up to `largest`, when that is no smaller than `readable`, the size at which its
+ * cards can be read. A graph that does not fit at that size is drawn at it, from where it is read: its left end, where
+ * it starts, and its top, where it is also too tall, for people to move the canvas to the rest. Each way it fits, it
+ * is in the middle.
  */
-export function firstViewport(graph: Box, room: Box, smallest: number, largest = 1): Viewport {
+export function firstViewport(graph: Box, room: Box, readable: number, largest = 1): Viewport {
   const fitted = Math.min(room.width / graph.width, room.height / graph.height, largest);
-  const zoom = Math.max(fitted, Math.min(smallest, largest));
+  const zoom = Math.max(fitted, Math.min(readable, largest));
   const place = (start: number, length: number, roomStart: number, roomLength: number) =>
     length * zoom <= roomLength
       ? roomStart + (roomLength - length * zoom) / 2 - start * zoom

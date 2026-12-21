@@ -97,9 +97,11 @@ const noOperators = "The workflow has no operators yet: what they read and make 
 /** The room around the graph when it is fitted into view, past any panel docked over the canvas. In pixels. */
 const fitGap = 64;
 /**
- * The least the canvas draws the graph at, as the first view and the fit button show a large graph whole between the
- * panels, on a phone's screen too. A graph that does not fit even at this size opens at its left end.
+ * The smallest the graph is drawn when the canvas first shows it: a card's name, set at 14 pixels (`text-sm`), is then
+ * drawn at about 12, which can still be read. A graph that does not fit at this size opens at it, from its left end.
  */
+const readableZoom = 12 / 14;
+/** The least the canvas draws the graph at: the fit button shows a large graph whole, on a phone's screen too. */
 const smallestZoom = 0.2;
 /** The room between the canvas's own controls and its edge, or a panel docked there. */
 const controlGap = 12;
@@ -242,8 +244,9 @@ function Canvas({
   }, [insets]);
   const store = useStoreApi<GraphNode>();
   const { getViewport, setViewport, getNodes, getNodesBounds } = useReactFlow<GraphNode>();
-  // The graph is shown once, as soon as its nodes are measured, before it is painted: whole, between the panels, as
-  // large as it fits there up to its own size, as the fit button shows it.
+  // The graph is shown once, as soon as its nodes are measured, before it is painted, between the panels: whole where
+  // its cards can still be read so, and otherwise from its left end, where it is read from, at the size they can. The
+  // fit button shows it whole at any size down to the smallest.
   const measured = useNodesInitialized();
   const shown = useRef(false);
   useLayoutEffect(() => {
@@ -257,7 +260,7 @@ function Canvas({
       width: width - insets.left - insets.right - 2 * fitGap,
       height: height - insets.top - insets.bottom - 2 * fitGap,
     };
-    void setViewport(firstViewport(getNodesBounds(placed), room, smallestZoom));
+    void setViewport(firstViewport(getNodesBounds(placed), room, readableZoom));
   }, [measured, getNodes, getNodesBounds, store, insets, setViewport]);
   /**
    * Slides the canvas just as far as it must, at the same zoom, for what it draws in a part of the screen, told from

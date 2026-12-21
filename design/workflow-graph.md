@@ -231,7 +231,7 @@ holds no resource nodes and goes with the old document.
 | The shape in the contract, and its generated clients: the app's one copy, which the shared editing service reads too | `api/workflow.tsp`, `api/scripts/generate.ts`; `frontend-react/src/lib/contract/gen` |
 | The compiler: `WorkflowGraph` reads the content as a graph and checks the rules, `WorkflowToPlan` makes the plan, and a version's path is found from its ids for whoever compiles | `common/workflow-compiler/`; `VersionPathResolver` and `FileResolver.versionPathsFor` in `common/workflow-core/` |
 | An execution asked for with the workflow itself, which the compiling service compiles | the Dashboard's `POST /api/executions`, the compiling service's `/compile/run` |
-| The side panels run from the area's top to its bottom, the graph first shows whole between them, and an open card stays behind them, clear of the chat | `frontend-react/src/components/floating/`, `src/lib/resource-graph/view.ts` |
+| The side panels run from the area's top to its bottom, and an open card stays behind them, clear of the chat; the graph first shows between them, whole where it can be read so and otherwise from its left end at the size it is read at | `frontend-react/src/components/floating/`, `src/lib/resource-graph/view.ts` |
 | `bin/single-node` serves the React app at `/alpha/`, as the chart does, and runs the shared editing service | `bin/single-node/docker-compose.yml`, `envoy.yaml` and `.env` |
 
 ## What Is Removed

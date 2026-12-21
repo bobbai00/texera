@@ -25,33 +25,32 @@ const room = { x: 100, y: 50, width: 1000, height: 600 };
 
 describe("firstViewport", () => {
   it("shows a small graph whole, in the middle of the room, no larger than its own size", () => {
-    expect(firstViewport({ x: 0, y: 0, width: 400, height: 200 }, room, 0.2)).toEqual({ x: 400, y: 250, zoom: 1 });
+    expect(firstViewport({ x: 0, y: 0, width: 400, height: 200 }, room, 0.85)).toEqual({ x: 400, y: 250, zoom: 1 });
   });
 
-  it("shows a long graph whole, made as small as it must be to fit, in the middle of the room", () => {
-    const view = firstViewport({ x: 0, y: 0, width: 2000, height: 400 }, room, 0.2);
-    expect(view.zoom).toBeCloseTo(0.5);
-    // Its ends are at the room's edges, and it is as far from the room's top as from its bottom.
+  it("shows a graph whole, made smaller, while its cards can still be read", () => {
+    const view = firstViewport({ x: 0, y: 0, width: 1100, height: 300 }, room, 0.85);
+    expect(view.zoom).toBeCloseTo(1000 / 1100);
     expect(view.x).toBeCloseTo(100);
-    expect(view.y).toBeCloseTo(50 + (600 - 400 * 0.5) / 2);
   });
 
-  it("shows the left end of a graph too long to fit even at the smallest size, in the middle from top to bottom", () => {
-    const view = firstViewport({ x: 20, y: 10, width: 6000, height: 400 }, room, 0.2);
-    expect(view.zoom).toBe(0.2);
-    expect(view.x + 20 * 0.2).toBeCloseTo(100);
-    expect(view.y + 10 * 0.2).toBeCloseTo(50 + (600 - 400 * 0.2) / 2);
+  it("shows a long graph's left end at the size its cards are read at, in the middle from top to bottom", () => {
+    const view = firstViewport({ x: 20, y: 10, width: 2000, height: 400 }, room, 0.85);
+    expect(view.zoom).toBe(0.85);
+    // Its left end is at the room's left edge, and it is as far from the room's top as from its bottom.
+    expect(view.x + 20 * 0.85).toBeCloseTo(100);
+    expect(view.y + 10 * 0.85).toBeCloseTo(50 + (600 - 400 * 0.85) / 2);
   });
 
-  it("shows the top left corner of a graph too long and too tall to fit", () => {
-    const view = firstViewport({ x: 0, y: 0, width: 6000, height: 4000 }, room, 0.2);
-    expect(view).toEqual({ x: 100, y: 50, zoom: 0.2 });
+  it("shows the top left corner of a graph too long and too tall to read whole", () => {
+    const view = firstViewport({ x: 0, y: 0, width: 3000, height: 1500 }, room, 0.85);
+    expect(view).toEqual({ x: 100, y: 50, zoom: 0.85 });
   });
 
-  it("shows the top of a graph too tall to fit, in the middle from left to right", () => {
-    const view = firstViewport({ x: 0, y: 0, width: 600, height: 4000 }, room, 0.2);
-    expect(view.zoom).toBe(0.2);
-    expect(view.x).toBeCloseTo(100 + (1000 - 600 * 0.2) / 2);
+  it("shows a tall graph's top, in the middle from left to right", () => {
+    const view = firstViewport({ x: 0, y: 0, width: 600, height: 1500 }, room, 0.85);
+    expect(view.zoom).toBe(0.85);
+    expect(view.x).toBeCloseTo(100 + (1000 - 600 * 0.85) / 2);
     expect(view.y).toBe(50);
   });
 
