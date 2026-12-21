@@ -35,7 +35,7 @@ export default mergeConfig(
         exclude: [
           "src/routeTree.gen.ts",
           "src/components/ui/**",
-          "src/components/resource/gen/**",
+          "src/lib/contract/gen/**",
           "src/testing/**",
           "src/**/*.test.{ts,tsx}",
           "src/**/*.stories.tsx",

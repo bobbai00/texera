@@ -45,8 +45,7 @@ const GENERATED = {
   openapi: "api/gen",
   server: "resource-catalog-service/src/gen",
   compilerModels: "common/workflow-compiler/src/gen",
-  reactClient: "frontend-react/src/components/resource/gen",
-  contractTypes: "frontend-react/src/lib/contract/gen",
+  reactClient: "frontend-react/src/lib/contract/gen",
   agentClient: "agent-service/src/api/v1/gen",
   mcpClient: "mcp-service/src/gen",
 } as const;
@@ -194,15 +193,14 @@ async function generateJavaSources(stage: string): Promise<void> {
 }
 
 /**
- * 3. One client, four times: the types and the fetch SDK, and for the React app its TanStack Query options too. The
- * React app's shared code (lib/) gets the types alone: it holds a workflow's content, and the shared editing service,
- * which runs it too, does the work of a part of the API and calls none of it.
+ * 3. One client, three times: the types and the fetch SDK. The React app keeps its copy in its shared code (lib/),
+ * which holds a workflow's content and which the shared editing service runs too, so that the app and that service
+ * read one copy of the types.
  */
 async function generateClients(stage: string): Promise<void> {
   const sdk = ["@hey-api/typescript", "@hey-api/sdk", "@hey-api/client-fetch"] as const;
   const clients = [
-    { folder: GENERATED.reactClient, plugins: [...sdk, "@tanstack/react-query"] as const },
-    { folder: GENERATED.contractTypes, plugins: ["@hey-api/typescript"] as const },
+    { folder: GENERATED.reactClient, plugins: sdk },
     { folder: GENERATED.agentClient, plugins: sdk },
     { folder: GENERATED.mcpClient, plugins: sdk },
   ];

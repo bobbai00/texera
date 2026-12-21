@@ -27,9 +27,9 @@
 import { ApiError } from "@/lib/api-client";
 import type { ResourceKind } from "@/lib/resource";
 import { getSignedInUser, signOut } from "@/lib/sign-in";
-import { client } from "./gen/client.gen";
-import { kindOf } from "./gen/kinds.gen";
-import type { KindPlural } from "./gen/types.gen";
+import { client } from "@/lib/contract/gen/client.gen";
+import { kindOf } from "@/lib/contract/gen/kinds.gen";
+import type { KindPlural } from "@/lib/contract/gen/types.gen";
 
 client.setConfig({
   // The address in full: the client makes a Request of it before it sends it, which a bare path is not enough for
@@ -93,7 +93,7 @@ export {
   revokeAccess,
   searchResources as searchCatalog,
   updateResource,
-} from "./gen/sdk.gen";
+} from "@/lib/contract/gen/sdk.gen";
 export type {
   AccessLevel as CatalogAccessLevel,
   AccessList,
@@ -116,4 +116,4 @@ export type {
   LineageVersion,
   Resource as CatalogResource,
   ResourceRef as CatalogResourceRef,
-} from "./gen/types.gen";
+} from "@/lib/contract/gen/types.gen";

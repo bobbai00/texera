@@ -29,7 +29,7 @@
 //   mcp-service/src/gen/tools.gen.ts                          the MCP tools, one per x-mcp operation
 //   resource-catalog-service/src/gen/java/.../api/Permissions.java   operation -> permission
 //   resource-catalog-service/src/gen/java/.../api/Kinds.java         the kinds
-//   frontend-react/src/components/resource/gen/kinds.gen.ts          the kinds, for the React app
+//   frontend-react/src/lib/contract/gen/kinds.gen.ts          the kinds, for the React app
 //
 // It also refuses a contract that the generated code would get wrong: an operation without an
 // id or a permission, a tool that is not snake_case or named twice, a kind table that disagrees
@@ -57,7 +57,7 @@ const JAVA_API_DIR = "resource-catalog-service/src/gen/java/org/apache/texera/ca
 const JAVA_API_PACKAGE = "org.apache.texera.catalog.api";
 const JAVA_MODEL_PACKAGE = "org.apache.texera.catalog.model";
 const TOOLS_FILE = "mcp-service/src/gen/tools.gen.ts";
-const REACT_KINDS_FILE = "frontend-react/src/components/resource/gen/kinds.gen.ts";
+const REACT_KINDS_FILE = "frontend-react/src/lib/contract/gen/kinds.gen.ts";
 
 const GENERATED_NOTE = "Generated from the Texera API contract (api/) by api/scripts/generate-tables.ts. Do not edit.";
 

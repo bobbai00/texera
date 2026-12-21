@@ -410,7 +410,7 @@ describe("the tables", () => {
       expect(kinds).toContain('new Kind(ResourceKind.fromValue("gadget"), KindPlural.fromValue("gadgets"), true)');
       expect(kinds).toContain('new Kind(ResourceKind.fromValue("widget"), KindPlural.fromValue("widgets"), false)');
 
-      const reactKinds = await readFile(join(root, "frontend-react/src/components/resource/gen/kinds.gen.ts"), "utf8");
+      const reactKinds = await readFile(join(root, "frontend-react/src/lib/contract/gen/kinds.gen.ts"), "utf8");
       expect(reactKinds).toContain('{ kind: "gadget", plural: "gadgets", versioned: true },');
 
       const tools = (await import(join(root, "mcp-service/src/gen/tools.gen.ts"))) as { TOOLS: Tree[] };

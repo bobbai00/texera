@@ -41,8 +41,7 @@ first time.
 | `resource-catalog-service/src/gen/java/` | openapi-generator (`jaxrs-spec.yaml`, `templates/jaxrs-spec/`) | JAX-RS interfaces (`org.apache.texera.catalog.api`) and Jackson models (`org.apache.texera.catalog.model`) for the service to implement |
 | the same, `api/Permissions.java` and `api/Kinds.java` | `scripts/generate-tables.ts` | what each operation asks of the caller, and the kinds |
 | `common/workflow-compiler/src/gen/java/` | openapi-generator (the same, with models alone) | Jackson models of a workflow's content (`workflow.tsp`, `org.apache.texera.common.compiler.workflow`), which the workflow compiler reads a workflow with |
-| `frontend-react/src/components/resource/gen/` | `@hey-api/openapi-ts` | types, fetch SDK and TanStack Query options, and `kinds.gen.ts` |
-| `frontend-react/src/lib/contract/gen/` | `@hey-api/openapi-ts` | types alone, for the React app's shared code, which holds a workflow's content, and for the shared editing service, which runs that code and does the work of some operations |
+| `frontend-react/src/lib/contract/gen/` | `@hey-api/openapi-ts` | types and fetch SDK, and `kinds.gen.ts`: one copy for the React app and for the shared editing service, which runs the app's shared code and does the work of some operations |
 | `agent-service/src/api/v1/gen/` | `@hey-api/openapi-ts` | types and fetch SDK |
 | `mcp-service/src/gen/` | `@hey-api/openapi-ts` | types and fetch SDK, and `tools.gen.ts`, the MCP tools |
 

@@ -26,7 +26,7 @@
 // UsersResource, ErrorMapper) and contract, and who may do what is the one rule of ./access.
 
 import { http, HttpResponse } from "msw/http";
-import { KINDS } from "@/components/resource/gen/kinds.gen";
+import { KINDS } from "@/lib/contract/gen/kinds.gen";
 import type { TestUser } from "../fixtures";
 import {
   atLeast,

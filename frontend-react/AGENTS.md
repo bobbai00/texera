@@ -43,9 +43,10 @@ for the layout and the commands.
     a kind's feature gives it only how a resource of the kind is deleted. Who a resource is shared with, whether it is
     public and the chat it came from are the catalog's to say for every kind (`accessQuery`, `shareResource`,
     `provenanceOf` in `api.ts`): never call a kind's own access endpoints.
-  - **`resource/gen/`** is the client of the Texera API (`api/`), generated from its contract: never edit it, and
-    import it only in `resource/catalog.ts`, which sets it up (the token, an `ApiError` for a refusal) and hands on
-    the calls the app makes. Everything else imports those calls from `catalog.ts`. A shared component never tests a kind's name: what differs between kinds is a
+  - **`lib/contract/gen/`** is the client of the Texera API (`api/`), generated from its contract: never edit it.
+    Its calls are imported only in `resource/catalog.ts`, which sets the client up (the token, an `ApiError` for a
+    refusal) and hands on the calls the app makes; everything else imports those calls from `catalog.ts`. Its types,
+    such as a workflow's content, are read wherever they are needed, the shared editing service included. A shared component never tests a kind's name: what differs between kinds is a
     field of `kinds.tsx`, such as whether a kind's resources can be public, or comes in through props. Every list of
     resources, of any kind, for a user or a guest, is a `ResourceListPage` read through `resourceListQuery`, with
     its search, order, filter of public ones and switch of views; a kind adds to its items through `itemDetails`,

@@ -53,7 +53,6 @@ export default defineConfig([
     "playwright-report",
     "src/routeTree.gen.ts",
     "src/components/ui",
-    "src/components/resource/gen",
     "src/lib/contract/gen",
   ]),
   {
