@@ -553,6 +553,47 @@ class CatalogApiSpec
     as(bob, s"/v1/sessions/$sid").delete().getStatus shouldBe 405
   }
 
+  it should "hold the chats started in it, which whoever it is shared with reaches" in {
+    val lab = ok(as(bob, "/v1/projects").post(json("""{"name":"Diabetes research"}""")))
+      .get("rid")
+      .asInt()
+    val sid = ok(
+      as(bob, "/v1/sessions", "Texera-Project" -> lab.toString)
+        .post(json("""{"name":"Who is at risk"}"""))
+    ).get("rid").asInt()
+
+    // A chat started in the session works on its draft, is made in it and is in its project.
+    val chat = ok(
+      as(bob, "/v1/conversations").post(
+        json(s"""{"modelType":"claude-haiku-5.5","workflow":$sid}""")
+      )
+    )
+    chat.get("workflow").get("rid").asInt() shouldBe sid
+    chat.get("workflow").get("kind").asText() shouldBe "session"
+    chat.get("project").get("rid").asInt() shouldBe lab
+    val cid = chat.get("rid").asInt()
+    ctx
+      .select(RESOURCE.CREATED_IN)
+      .from(RESOURCE)
+      .where(RESOURCE.RID.eq(cid))
+      .fetchOne(RESOURCE.CREATED_IN) shouldBe sid
+
+    // Alice reaches it once the session is shared with her, and not before.
+    as(alice, s"/v1/conversations/$cid").get().getStatus shouldBe 404
+    ok(as(bob, s"/v1/sessions/$sid/access/${alice.getUid}").put(json("""{"privilege":"WRITE"}""")))
+    ok(as(alice, s"/v1/conversations/$cid").get()).get("accessLevel").asText() shouldBe "WRITE"
+    rids(ok(as(alice, s"/v1/conversations?workflow=$sid").get())) shouldBe Set(cid)
+
+    // Starting one needs write access to the session; a chat is put on a session only there.
+    ok(as(bob, s"/v1/sessions/$sid/access/${alice.getUid}").put(json("""{"privilege":"READ"}""")))
+    as(alice, "/v1/conversations")
+      .post(json(s"""{"modelType":"claude-haiku-5.5","workflow":$sid}"""))
+      .getStatus shouldBe 403
+    as(bob, s"/v1/conversations/${newChat(bob)}")
+      .method("PATCH", json(s"""{"workflow":$sid}"""))
+      .getStatus shouldBe 400
+  }
+
   it should "never be made public, as a project is never public" in {
     val sid =
       ok(as(bob, "/v1/sessions").post(json("""{"name":"Who is at risk"}"""))).get("rid").asInt()

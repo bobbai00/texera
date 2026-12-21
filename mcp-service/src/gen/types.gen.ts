@@ -150,7 +150,7 @@ export type CreateConversation = {
      */
     modelType: string;
     /**
-     * The rid of the workflow the conversation is about, when it starts with one.
+     * The rid of the workflow the conversation is about, when it starts with one; or of the session it is started in, whose draft it works on. A conversation started in a session is made in it: whoever the session is shared with reaches it, and so does what its agent makes.
      */
     workflow?: Rid;
 };
@@ -930,7 +930,7 @@ export type Resource = {
      */
     accessLevel: AccessLevel;
     /**
-     * The conversation or the project that gives the caller their level, when it comes through one: the resource was made in that conversation, or is in that project, which is shared with the caller.
+     * The conversation, the session or the project that gives the caller their level, when it comes through one: the resource was made in that conversation or that session, or is in that project, which is shared with the caller.
      */
     sharedThrough?: ResourceRef;
 };
@@ -992,7 +992,7 @@ export type UpdateConversation = {
      */
     isPublic?: boolean;
     /**
-     * The rid of the workflow the conversation is about.
+     * The rid of the workflow the conversation is about. A conversation is put on a session only when it is started there.
      */
     workflow?: Rid;
 };
@@ -1050,7 +1050,7 @@ export type VersionPage = {
 export type Vno = number;
 
 /**
- * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+ * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
  */
 export type ConversationContext = Rid;
 
@@ -1210,7 +1210,7 @@ export type CreateConversationData = {
     body: CreateConversation;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
         /**
@@ -1464,7 +1464,7 @@ export type ListEnvironmentsData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -1524,7 +1524,7 @@ export type CreateEnvironmentData = {
          */
         'Texera-Project'?: Rid;
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -1585,7 +1585,7 @@ export type GetEnvironmentData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -1711,7 +1711,7 @@ export type ListEnvironmentVersionsData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -1777,7 +1777,7 @@ export type GetEnvironmentVersionData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -1817,7 +1817,7 @@ export type ListExternalResourcesData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -1873,7 +1873,7 @@ export type AddExternalResourceData = {
     body: AddExternalResource;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
         /**
@@ -1938,7 +1938,7 @@ export type GetExternalResourceData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -2004,7 +2004,7 @@ export type ReadExternalResourceFileData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -2045,7 +2045,7 @@ export type ListExternalResourceFilesData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -2153,7 +2153,7 @@ export type SearchResourcesData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -2213,7 +2213,7 @@ export type GetResourceData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -2527,7 +2527,7 @@ export type ListResourcesData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -2622,7 +2622,7 @@ export type GetResourceOfKindData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -2874,7 +2874,7 @@ export type ListVersionsData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };
@@ -2914,7 +2914,7 @@ export type GetVersionData = {
     body?: never;
     headers?: {
         /**
-         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
          */
         'Texera-Conversation'?: Rid;
     };

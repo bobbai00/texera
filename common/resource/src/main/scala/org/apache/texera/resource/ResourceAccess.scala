@@ -36,31 +36,37 @@ import scala.jdk.CollectionConverters._
   *    ([[SystemAccount]]), which they act for;
   *  - WRITE or READ, when its access list has a row for them;
   *  - READ, when it is public;
-  *  - the level they have on the conversation the resource was made in, up to WRITE;
+  *  - the level they have on the conversation or the session the resource was made in, up to
+  *    WRITE;
   *  - the level they have on the project the resource is in, up to WRITE.
   *
-  * The last two are how sharing a chat shares what the chat made, and sharing a project what is
-  * in it: nothing is copied, so taking the chat or the project back takes the rest back with it.
-  * Each reaches one step and no further: the level on the conversation or the project is what
-  * the user has on it as its owner, by its access list or as public, never through a third
-  * resource. A project is never public: a project is shared with named people only.
+  * The last two are how sharing a chat or a session shares what was made in it, and sharing a
+  * project what is in it: nothing is copied, so taking the chat, the session or the project back
+  * takes the rest back with it. Each reaches one step and no further: the level on the
+  * conversation, the session or the project is what the user has on it as its owner, by its
+  * access list or as public, never through a third resource. A project and a session are never
+  * public: they are shared with named people only.
   */
 object ResourceAccess {
+
+  /** The kinds a resource is made in, whose people reach what was made in them. */
+  val Containers: Seq[ResourceKindEnum] =
+    Seq(ResourceKindEnum.CONVERSATION, ResourceKindEnum.SESSION)
 
   /**
     * A user's level on a resource.
     *
-    * @param through the conversation or the project the level comes through, when it is higher
-    *                than what the resource itself gives the user
+    * @param through the conversation, the session or the project the level comes through, when
+    *                it is higher than what the resource itself gives the user
     */
   case class Standing(level: AccessLevel, through: Option[Integer])
 
   /** A row of an access list. */
   case class Entry(uid: Integer, name: String, email: String, privilege: PrivilegeEnum)
 
-  // The resource and the user's row in its access list; the conversation it was made in and the
-  // user's row in that conversation's access list; the project it is in and the user's row in that
-  // project's access list.
+  // The resource and the user's row in its access list; the conversation or the session it was
+  // made in and the user's row in its access list; the project it is in and the user's row in
+  // that project's access list.
   val R = RESOURCE.as("r")
   private val A = RESOURCE_ACCESS.as("a")
   private val C = RESOURCE.as("c")
@@ -69,7 +75,7 @@ object ResourceAccess {
   private val PA = RESOURCE_ACCESS.as("pa")
 
   private val directRank = DSL.name("direct_rank")
-  private val conversationRank = DSL.name("conversation_rank")
+  private val madeInRank = DSL.name("made_in_rank")
   private val projectRank = DSL.name("project_rank")
 
   /** The rank of what `uid` has on a resource as its owner or by a row of its access list. */
@@ -109,7 +115,7 @@ object ResourceAccess {
   private def publicRank(isPublic: Field[java.lang.Boolean]): Field[Integer] =
     DSL.when(isPublic.isTrue, DSL.inline(AccessLevel.Read.rank)).otherwise(DSL.inline(0))
 
-  /** A rank that comes through a conversation or a project, which gives at most WRITE. */
+  /** A rank that comes through a conversation, a session or a project, which gives at most WRITE. */
   private def capped(rank: Field[Integer]): Field[Integer] =
     DSL.least(DSL.inline(AccessLevel.Write.rank), rank)
 
@@ -130,7 +136,7 @@ object ResourceAccess {
           )
           .as(directRank),
         capped(DSL.greatest(rank(C.OWNER_UID, CA.PRIVILEGE, uid), publicRank(C.IS_PUBLIC)))
-          .as(conversationRank),
+          .as(madeInRank),
         // A project is never public, so only its owner and its access list count.
         capped(rank(P.OWNER_UID, PA.PRIVILEGE, uid)).as(projectRank)
       )
@@ -138,7 +144,7 @@ object ResourceAccess {
       .leftJoin(A)
       .on(A.RID.eq(R.RID).and(A.UID.eq(uid)))
       .leftJoin(C)
-      .on(C.RID.eq(R.CREATED_IN).and(C.KIND.eq(ResourceKindEnum.CONVERSATION)))
+      .on(C.RID.eq(R.CREATED_IN).and(C.KIND.in(Containers: _*)))
       .leftJoin(CA)
       .on(CA.RID.eq(C.RID).and(CA.UID.eq(uid)))
       .leftJoin(P)
@@ -149,17 +155,17 @@ object ResourceAccess {
   /** The standing a row of [[standings]] holds. */
   def standingIn(row: JooqRecord): Standing = {
     val direct = row.get(directRank, classOf[Integer]).intValue
-    val conversation = row.get(conversationRank, classOf[Integer]).intValue
+    val madeIn = row.get(madeInRank, classOf[Integer]).intValue
     val project = row.get(projectRank, classOf[Integer]).intValue
-    if (conversation > direct && conversation >= project)
-      Standing(AccessLevel.ofRank(conversation), Option(row.get(R.CREATED_IN)))
+    if (madeIn > direct && madeIn >= project)
+      Standing(AccessLevel.ofRank(madeIn), Option(row.get(R.CREATED_IN)))
     else if (project > direct) Standing(AccessLevel.ofRank(project), Option(row.get(R.PROJECT)))
     else Standing(AccessLevel.ofRank(direct), None)
   }
 
   /**
     * What `uid` reaches without it being public: what they own, what is shared with them, what
-    * was made in a conversation that is theirs or shared with them, and what is in a project
+    * was made in a conversation or a session that is theirs or shared with them, and what is in a project
     * that is theirs or shared with them. A condition on the rows [[standings]] joins.
     */
   def reachable(uid: Integer): Condition =
@@ -271,8 +277,8 @@ object ResourceAccess {
     val LEVEL: Field[Integer] = DSL.field(DSL.name(alias, "level"), classOf[Integer])
 
     /**
-      * The conversation or the project the level comes through, when it is higher than what the
-      * resource gives.
+      * The conversation, the session or the project the level comes through, when it is higher
+      * than what the resource gives.
       */
     val THROUGH: Field[Integer] = DSL.field(DSL.name(alias, "through"), classOf[Integer])
 
@@ -308,15 +314,15 @@ object ResourceAccess {
     )
     val rows = standing.asTable("standings")
     val direct = rows.field(directRank, classOf[Integer])
-    val conversation = rows.field(conversationRank, classOf[Integer])
+    val madeIn = rows.field(madeInRank, classOf[Integer])
     val project = rows.field(projectRank, classOf[Integer])
     // As standingIn tells the standing of a row.
     DSL
       .select(
         rows.field(R.RID).as(Reached.RID),
-        DSL.greatest(direct, conversation, project).as(Reached.LEVEL),
+        DSL.greatest(direct, madeIn, project).as(Reached.LEVEL),
         DSL
-          .when(conversation.gt(direct).and(conversation.ge(project)), rows.field(R.CREATED_IN))
+          .when(madeIn.gt(direct).and(madeIn.ge(project)), rows.field(R.CREATED_IN))
           .when(project.gt(direct), rows.field(R.PROJECT))
           .as(Reached.THROUGH),
         rows.field(sharedWith, classOf[java.lang.Boolean]).as(Reached.SHARED)
@@ -327,15 +333,15 @@ object ResourceAccess {
 
   /**
     * The people who reach each of `rids` as theirs or as shared with them: its owner, its
-    * access list, the owner and the access list of the conversation it was made in, and the
-    * owner and the access list of the project it is in. That a resource is public adds nobody.
+    * access list, the owner and the access list of the conversation or the session it was made
+    * in, and the owner and the access list of the project it is in. That a resource is public adds nobody.
     */
   def people(ctx: DSLContext, rids: Seq[Integer]): Map[Integer, Seq[Integer]] =
     if (rids.isEmpty) Map.empty
     else {
       val madeIn = R
         .join(C)
-        .on(C.RID.eq(R.CREATED_IN).and(C.KIND.eq(ResourceKindEnum.CONVERSATION)))
+        .on(C.RID.eq(R.CREATED_IN).and(C.KIND.in(Containers: _*)))
       val inProject = R
         .join(P)
         .on(P.RID.eq(R.PROJECT).and(P.KIND.eq(ResourceKindEnum.PROJECT)))
@@ -366,7 +372,10 @@ object ResourceAccess {
         .toMap
     }
 
-  /** The resources made in conversation `cid`, which whoever the conversation is shared with reaches. */
+  /**
+    * The resources made in `cid`, a conversation or a session, which whoever it is shared with
+    * reaches.
+    */
   def madeIn(ctx: DSLContext, cid: Integer): Seq[ResourceRecord] =
     ctx
       .selectFrom(RESOURCE)

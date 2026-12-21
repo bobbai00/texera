@@ -1452,7 +1452,7 @@ components:
       name: Texera-Conversation
       in: header
       required: false
-      description: 'The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.'
+      description: 'The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.'
       schema:
         $ref: '#/components/schemas/Rid'
     ConversationPath:
@@ -1751,7 +1751,7 @@ components:
         workflow:
           allOf:
             - $ref: '#/components/schemas/Rid'
-          description: The rid of the workflow the conversation is about, when it starts with one.
+          description: 'The rid of the workflow the conversation is about, when it starts with one; or of the session it is started in, whose draft it works on. A conversation started in a session is made in it: whoever the session is shared with reaches it, and so does what its agent makes.'
       description: A conversation to start.
     CreateEnvironment:
       type: object
@@ -2658,7 +2658,7 @@ components:
         sharedThrough:
           allOf:
             - $ref: '#/components/schemas/ResourceRef'
-          description: 'The conversation or the project that gives the caller their level, when it comes through one: the resource was made in that conversation, or is in that project, which is shared with the caller.'
+          description: 'The conversation, the session or the project that gives the caller their level, when it comes through one: the resource was made in that conversation or that session, or is in that project, which is shared with the caller.'
       description: A resource of any kind, with what every kind has in common, as the caller sees it.
     ResourceKind:
       type: string
@@ -2769,7 +2769,7 @@ components:
         workflow:
           allOf:
             - $ref: '#/components/schemas/Rid'
-          description: The rid of the workflow the conversation is about.
+          description: The rid of the workflow the conversation is about. A conversation is put on a session only when it is started there.
       description: What of a conversation to change. A field that is left out stays as it is.
     UpdateResource:
       type: object

@@ -25,7 +25,7 @@ public interface ExternalResourcesApi {
      * Agents have it as the MCP tool {@code add_external_resource}.
      *
      * @param addExternalResource The body of the request.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
      * @param texeraProject The rid of the project a resource the request creates goes into, which the caller must be able to write in. Left out, it goes into the project of the conversation the request is made for, if that is in one, and otherwise into none.
      */
     @POST
@@ -58,7 +58,7 @@ public interface ExternalResourcesApi {
      * <p>{@code GET /v1/external-resources/{rid}}, which asks {@code read} of the caller.
      *
      * @param rid The rid of the external resource.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
      */
     @GET
     @Path("/v1/external-resources/{rid}")
@@ -76,7 +76,7 @@ public interface ExternalResourcesApi {
      *
      * @param rid The rid of the external resource.
      * @param prefix Only the files under this folder, such as `src/`.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
      */
     @GET
     @Path("/v1/external-resources/{rid}/files")
@@ -98,7 +98,7 @@ public interface ExternalResourcesApi {
      * @param project Only what is in one project: the rid of that project.
      * @param limit The most items to answer with.
      * @param cursor Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
      */
     @GET
     @Path("/v1/external-resources")
@@ -121,7 +121,7 @@ public interface ExternalResourcesApi {
      *
      * @param rid The rid of the external resource.
      * @param path The file's path from the resource's root, such as `src/analysis.py`.
-     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+     * @param texeraConversation The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, or in the session the conversation was started in, and one it reads as read by it.
      */
     @GET
     @Path("/v1/external-resources/{rid}/file")

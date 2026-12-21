@@ -175,6 +175,71 @@ class ResourceAccessSpec
       make(ResourceKindEnum.CONVERSATION, "nested", bob, createdIn = Some(chat))
   }
 
+  "A resource made in a session" should "be shared with whoever the session is shared with, up to write" in {
+    val session = make(ResourceKindEnum.SESSION, "s", bob)
+    val chat = make(ResourceKindEnum.CONVERSATION, "chat", bob, createdIn = Some(session))
+    level(chat, alice) shouldBe AccessLevel.None
+
+    ResourceAccess.grant(ctx, session, alice.getUid, PrivilegeEnum.READ)
+    level(chat, alice) shouldBe AccessLevel.Read
+    ResourceAccess.find(ctx, chat, alice.getUid).get._2.through shouldBe Some(session)
+
+    ResourceAccess.grant(ctx, session, alice.getUid, PrivilegeEnum.WRITE)
+    level(chat, alice) shouldBe AccessLevel.Write
+    ResourceAccess.list(ctx, alice.getUid).map(_._1.getRid).toSet shouldBe Set(session, chat)
+
+    ResourceAccess.revoke(ctx, session, alice.getUid)
+    level(chat, alice) shouldBe AccessLevel.None
+  }
+
+  it should "hold what its chat makes, which whoever the session is shared with reaches" in {
+    val session = make(ResourceKindEnum.SESSION, "s", bob)
+    val chat = make(ResourceKindEnum.CONVERSATION, "chat", bob, createdIn = Some(session))
+    // The chat's agent makes a dataset for Bob: it is made in the session, not in the chat.
+    val dataset = make(ResourceKindEnum.DATASET, "d", bob, createdIn = Some(chat))
+    Resources.find(ctx, dataset).get.getCreatedIn shouldBe session
+
+    ResourceAccess.grant(ctx, session, alice.getUid, PrivilegeEnum.WRITE)
+    level(dataset, alice) shouldBe AccessLevel.Write
+    ResourceAccess.find(ctx, dataset, alice.getUid).get._2.through shouldBe Some(session)
+    ResourceAccess.madeIn(ctx, session).map(_.getRid) shouldBe Seq(chat, dataset)
+    ResourceAccess.people(ctx, Seq(dataset))(dataset).toSet shouldBe Set(bob.getUid, alice.getUid)
+  }
+
+  it should "reach one step from the session and no further" in {
+    val session = make(ResourceKindEnum.SESSION, "s", bob)
+    val chat = make(ResourceKindEnum.CONVERSATION, "chat", bob, createdIn = Some(session))
+    // Carol is given the chat and not the session: what she makes through the chat is made in
+    // the chat, since she may not write in the session.
+    ResourceAccess.grant(ctx, chat, carol.getUid, PrivilegeEnum.WRITE)
+    val carols = make(ResourceKindEnum.DATASET, "carols", carol, createdIn = Some(chat))
+    Resources.find(ctx, carols).get.getCreatedIn shouldBe chat
+
+    // Alice, given the session, reaches the chat, one step from it, and not what was made in
+    // the chat, two steps from it.
+    ResourceAccess.grant(ctx, session, alice.getUid, PrivilegeEnum.WRITE)
+    level(chat, alice) shouldBe AccessLevel.Write
+    level(carols, alice) shouldBe AccessLevel.None
+    ResourceAccess.list(ctx, alice.getUid).map(_._1.getRid).toSet shouldBe Set(session, chat)
+    // Nor, given the session as its owner, does it give more than write.
+    val owners = make(ResourceKindEnum.DATASET, "owners", alice, createdIn = Some(chat))
+    Resources.find(ctx, owners).get.getCreatedIn shouldBe session
+    level(owners, bob) shouldBe AccessLevel.Write
+  }
+
+  it should "need write access to the session, and be neither a session nor a project" in {
+    val session = make(ResourceKindEnum.SESSION, "s", bob)
+    a[NotFoundException] should be thrownBy
+      make(ResourceKindEnum.CONVERSATION, "chat", alice, createdIn = Some(session))
+    ResourceAccess.grant(ctx, session, alice.getUid, PrivilegeEnum.READ)
+    a[ForbiddenException] should be thrownBy
+      make(ResourceKindEnum.CONVERSATION, "chat", alice, createdIn = Some(session))
+    a[BadRequestException] should be thrownBy
+      make(ResourceKindEnum.SESSION, "nested", bob, createdIn = Some(session))
+    a[BadRequestException] should be thrownBy
+      make(ResourceKindEnum.PROJECT, "lab", bob, createdIn = Some(session))
+  }
+
   "require" should "hide what a user cannot read and refuse what they cannot do" in {
     val workflow = make(ResourceKindEnum.WORKFLOW, "w", bob)
     a[NotFoundException] should be thrownBy

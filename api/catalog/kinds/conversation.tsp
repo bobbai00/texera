@@ -54,7 +54,7 @@ model CreateConversation {
   @doc("The model that answers in the conversation, as the deployment names it.")
   modelType: string;
 
-  @doc("The rid of the workflow the conversation is about, when it starts with one.")
+  @doc("The rid of the workflow the conversation is about, when it starts with one; or of the session it is started in, whose draft it works on. A conversation started in a session is made in it: whoever the session is shared with reaches it, and so does what its agent makes.")
   workflow?: Rid;
 }
 
@@ -66,7 +66,7 @@ model UpdateConversation {
   @doc("Whether every signed-in user may read the conversation.")
   isPublic?: boolean;
 
-  @doc("The rid of the workflow the conversation is about.")
+  @doc("The rid of the workflow the conversation is about. A conversation is put on a session only when it is started there.")
   workflow?: Rid;
 }
 

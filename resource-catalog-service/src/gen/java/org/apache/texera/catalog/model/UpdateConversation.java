@@ -79,7 +79,7 @@ public class UpdateConversation   {
   }
 
   /**
-   * The rid of the workflow the conversation is about.
+   * The rid of the workflow the conversation is about. A conversation is put on a session only when it is started there.
    **/
   public UpdateConversation workflow(Integer workflow) {
     this.workflow = workflow;
