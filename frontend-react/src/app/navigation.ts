@@ -17,16 +17,7 @@
  * under the License.
  */
 
-import {
-  GaugeIcon,
-  MessageSquarePlusIcon,
-  ImagesIcon,
-  MailIcon,
-  PlayIcon,
-  ServerIcon,
-  SettingsIcon,
-  UsersIcon,
-} from "lucide-react";
+import { GaugeIcon, MessageSquarePlusIcon, PlayIcon, ServerIcon, SettingsIcon, UsersIcon } from "lucide-react";
 import { linkOptions } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { NavigationGroup } from "@/components/layout/sidebar";
@@ -37,7 +28,7 @@ import { readerOf, type SignedInUser } from "@/lib/sign-in";
 
 /**
  * The switch of the settings for each kind that can be public: whether guests are shown the kind's public ones. The
- * settings count these among their Hub switches, after the Angular app's hub, which they switch too.
+ * settings count these among their Hub switches.
  */
 const publicSwitches = {
   workflow: "workflow_enabled",
@@ -59,8 +50,7 @@ export function worksHere(signedIn: Pick<SignedInUser, "role"> | null, settings:
  * The main navigation for whoever reads the page. A user has their work, under it their chats with the agent, and,
  * as an administrator, the administration pages. A guest, and a user on a deployment without the work area, has the
  * pages of the kinds whose public ones the deployment lists to guests. An area the administrator switched off in the
- * settings is not in it. The pages that have not moved to React yet are named by their path in the Angular app
- * (app-routing.constant.ts).
+ * settings is not in it.
  *
  * @param recentChats the user's recent chats, as items of a list, from the feature that has them: they stand under
  *   "New chat"
@@ -128,9 +118,7 @@ export function navigationFor(
       { label: "Users", icon: UsersIcon, page: linkOptions({ to: "/admin/users" }) },
       { label: "Executions", icon: PlayIcon, page: linkOptions({ to: "/admin/executions" }) },
       { label: "Computing units", icon: ServerIcon, page: linkOptions({ to: "/admin/computing-units" }) },
-      { label: "Gmail", icon: MailIcon, page: { angularPath: "/admin/gmail" } },
       { label: "Settings", icon: SettingsIcon, page: linkOptions({ to: "/admin/settings" }) },
-      { label: "CU images", icon: ImagesIcon, page: { angularPath: "/admin/cu-image" } },
     ],
   };
   // The same pages a user has for these kinds, which list a guest the public ones.

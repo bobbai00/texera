@@ -31,7 +31,7 @@
 #
 # Relative paths resolve against bin/single-node/, the directory of the first file.
 # Every container gets its own name and the project its own networks, so the stack
-# runs beside a bin/local-dev.sh or bin/single-node.sh stack on the same machine.
+# runs beside a bin/single-node.sh stack on the same machine.
 name: texera-react
 networks:
   default: { name: texera-react }

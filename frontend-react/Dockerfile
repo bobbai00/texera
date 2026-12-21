@@ -16,7 +16,7 @@
 # under the License.
 
 # The React app as an image: nginx serving the build at /alpha/, the path the app is built for. Built from the
-# repository root, since the app takes its logo and the operators' icons from the Angular app's assets:
+# repository root, as the other images are:
 #   docker build -f frontend-react/Dockerfile -t texera/react-frontend .
 # Dockerfile.dockerignore beside this file says what of the repository the build is given.
 # A deployment's gateway sends /alpha to the image. What the app asks for besides (/api, /wsapi,
@@ -26,8 +26,6 @@ FROM docker.io/library/node:24.19.0-slim@sha256:a9f5f7c91a432850b2a8a7797adf5ead
 WORKDIR /src/frontend-react
 COPY frontend-react/package.json frontend-react/yarn.lock frontend-react/.yarnrc.yml ./
 RUN corepack enable && yarn install --immutable
-COPY frontend/src/assets/logos /src/frontend/src/assets/logos
-COPY frontend/src/assets/operator_images /src/frontend/src/assets/operator_images
 COPY frontend-react/ ./
 RUN yarn build
 

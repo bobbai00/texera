@@ -23,9 +23,9 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useStoredState } from "@/components/use-stored-state";
 import type { SignedInUser } from "@/lib/sign-in";
-// Texera's own mark, the peacock of its logo, from the Angular app's assets. Beside it the name is text, so it reads
-// in both themes, which the logo's black lettering would not.
-import texeraMark from "../../../../frontend/src/assets/logos/android-chrome-192x192.png";
+// Texera's own mark, the peacock of its logo. Beside it the name is text, so it reads in both themes, which the
+// logo's black lettering would not.
+import texeraMark from "../../assets/logos/android-chrome-192x192.png";
 import { AccountMenu } from "./account-menu";
 import { PageLink, type PageTarget } from "./page-link";
 

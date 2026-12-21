@@ -22,11 +22,11 @@ import { admin, newcomer, reader } from "@/testing/fixtures";
 import { listenToSignIn, makeToken, signedInUserFor } from "@/testing/sign-in";
 import { getSignedInUser, isActive, signOut, signInWith, subscribe } from "./sign-in";
 
-// The key the Angular app uses, so both apps share one sign-in.
+// Where the token is kept.
 const tokenKey = "access_token";
 
 describe("signInWith", () => {
-  it("keeps the token where the Angular app keeps it, and reads the user from it", () => {
+  it("keeps the token, and reads the user from it", () => {
     const expected = signedInUserFor(reader);
 
     expect(signInWith(expected.token)).toEqual(expected);
@@ -121,7 +121,7 @@ describe("subscribe", () => {
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
-  it("tells listeners when another tab or the Angular app changes the token", () => {
+  it("tells listeners when another tab changes the token", () => {
     const listener = listenToSignIn();
 
     window.dispatchEvent(new StorageEvent("storage", { key: tokenKey, newValue: null }));

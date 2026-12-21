@@ -52,7 +52,7 @@ describe("the pages for signed-in users", () => {
     expect(localStorage.getItem("access_token")).toBeNull();
   });
 
-  it("show the shell: the navigation, which leaves for the Angular app where React has no page yet, and the user", async () => {
+  it("show the shell: the navigation and the user", async () => {
     renderApp("/datasets", { signedIn: signedInUserFor(reader) });
 
     expect(await screen.findByRole("heading", { name: "Datasets" })).toBeInTheDocument();
@@ -75,7 +75,7 @@ describe("the pages for signed-in users", () => {
     ]);
   });
 
-  it("show an administrator the administration pages too, those still in the Angular app by its paths", async () => {
+  it("show an administrator the administration pages too", async () => {
     renderApp("/datasets", { signedIn: signedInUserFor(admin) });
 
     const administration = await screen.findByRole("list", { name: "Admin" });
@@ -86,9 +86,7 @@ describe("the pages for signed-in users", () => {
       ["Users", "/admin/users"],
       ["Executions", "/admin/executions"],
       ["Computing units", "/admin/computing-units"],
-      ["Gmail", "/admin/gmail"],
       ["Settings", "/admin/settings"],
-      ["CU images", "/admin/cu-image"],
     ]);
   });
 
@@ -100,7 +98,7 @@ describe("the pages for signed-in users", () => {
     expect(router.state.location.pathname).toBe("/");
   });
 
-  it("go to sign in when the sign-in ends in another tab or in the Angular app", async () => {
+  it("go to sign in when the sign-in ends in another tab", async () => {
     renderApp("/computing-units", { signedIn: signedInUserFor(admin) });
     await screen.findByRole("heading", { name: "Computing units" });
 

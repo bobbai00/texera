@@ -33,7 +33,7 @@ function Root() {
   const queryClient = useQueryClient();
 
   // The sign-in changes when someone signs in or out, when the server rejects the token, and when another
-  // tab or the Angular app signs in or out. Forget the data of the last user, and run the route
+  // tab signs in or out. Forget the data of the last user, and run the route
   // guards again: they send the user to the page that fits the new sign-in.
   useEffect(() => {
     function onSignInChange() {
@@ -49,7 +49,7 @@ function Root() {
   return <Outlet />;
 }
 
-/** An address that is no page. People type the Angular app's addresses here too, so it offers that app as well. */
+/** An address that is no page. */
 function NotFound() {
   return (
     <main className="space-y-2 p-6">
@@ -62,11 +62,11 @@ function NotFound() {
           datasets
         </Link>
         , or to{" "}
-        <a
-          href="/"
+        <Link
+          to="/"
           className="underline">
           Texera's home page
-        </a>
+        </Link>
         .
       </p>
     </main>

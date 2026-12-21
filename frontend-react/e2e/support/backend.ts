@@ -19,7 +19,7 @@
 
 import type { APIRequest, APIRequestContext } from "@playwright/test";
 
-/** The gateway of the test backend (e2e/stack/): it serves the API, the Angular app at / and this app at /alpha/. */
+/** The front of the test backend (e2e/stack/): it serves the API, and this app at /alpha/. */
 export const gateway = process.env.E2E_GATEWAY ?? "http://127.0.0.1:18080";
 
 /**
@@ -183,8 +183,8 @@ const testWarehouseName = "end-to-end-tests";
 
 /**
  * The Texera API, signed in as one user. Tests use it to set up what a scenario starts from and to check what
- * the apps do not show. A test deletes no dataset itself, as the Angular app's dataset list fails when a dataset
- * goes while it loads, and tests run in parallel: global-setup.ts deletes them all once the tests are done.
+ * the app does not show. A test deletes no dataset itself, as tests run in parallel and another test's list may be
+ * loading it: global-setup.ts deletes them all once the tests are done.
  */
 export class Backend {
   /** The user's sign-in token, which the browser can use too. */
@@ -419,18 +419,6 @@ export class Backend {
       .filter(({ workflow, isOwner }) => isOwner && workflow.name.startsWith(testDatasetPrefix))
       .map(({ workflow }) => workflow.wid);
     if (wids.length > 0) await this.api.post("/api/workflow/delete", { data: { wids } });
-  }
-
-  /**
-   * Deletes every agent on a workflow a test made, as the workflow's name tells. The agents' panel of the Angular
-   * app lists the agents of other workflows too, as locked tabs, which get in the way of making a new one.
-   */
-  async deleteTestAgents(): Promise<void> {
-    const response = await this.api.get("/api/agents");
-    const { agents } = (await response.json()) as { agents: { id: string; delegate?: { workflowName?: string } }[] };
-    for (const { id, delegate } of agents) {
-      if (delegate?.workflowName?.startsWith(testDatasetPrefix)) await this.api.delete(`/api/agents/${id}`);
-    }
   }
 
   /** Deletes every dataset of this user's that a test made, as its name tells. */

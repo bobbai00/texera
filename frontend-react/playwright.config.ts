@@ -19,13 +19,11 @@
 
 import { defineConfig, devices } from "@playwright/test";
 import { gateway } from "./e2e/support/backend.ts";
-import type { Options } from "./e2e/support/fixtures.ts";
 
-// The end-to-end tests run against a real backend, `yarn stack:up`, whose gateway serves both apps.
-// Each project runs the same scenarios: "react" on this app, "angular" on the app it replaces. "demo",
-// "brain-imaging-demo" and "external-resource-demo" are each one long scenario on this app, which wait until the others
-// are over, and then each other.
-const reactApp = { appKind: "react", baseURL: process.env.E2E_REACT_URL ?? `${gateway}/alpha/` } as const;
+// The end-to-end tests run against a real backend, `yarn stack:up`, whose front serves the app at /alpha/. The project
+// "react" runs the scenarios; "demo", "brain-imaging-demo" and "external-resource-demo" are each one long scenario,
+// which wait until the others are over, and then each other.
+const reactApp = { baseURL: process.env.E2E_REACT_URL ?? `${gateway}/alpha/` };
 /** The demo of bin/texera-2-0/examples/diabetes: for minutes, its agent executes one workflow after another. */
 const demo = "ai/diabetes-demo.spec.ts";
 /** The demo of bin/texera-2-0/examples/brain-imaging, which does the same in neuroscience. */
@@ -33,7 +31,7 @@ const brainImagingDemo = "ai/brain-imaging-demo.spec.ts";
 /** A repository on GitHub turned into a workflow on the same demo's data, and feedback on one of its operators. */
 const externalResourceDemo = "ai/external-resource-demo.spec.ts";
 
-export default defineConfig<Options>({
+export default defineConfig({
   testDir: "./e2e",
   globalSetup: "./e2e/support/global-setup.ts",
   fullyParallel: true,
@@ -57,19 +55,12 @@ export default defineConfig<Options>({
       testIgnore: [demo, brainImagingDemo, externalResourceDemo],
     },
     {
-      name: "angular",
-      use: { appKind: "angular", baseURL: `${gateway}/` },
-      // What the React app does beside the Angular one, and its workflow editor, public pages and projects, which are
-      // its own.
-      testIgnore: ["migration/**", "workflow/**", "compute/**", "public/**", "ai/**", "project/**"],
-    },
-    {
       // Beside the other tests, the demo's executions keep the one engine busy past their waits, and they its own.
       // --project=demo --no-deps runs it alone.
       name: "demo",
       use: reactApp,
       testMatch: [demo],
-      dependencies: ["react", "angular"],
+      dependencies: ["react"],
     },
     {
       // After the other demo, for the same reason: --project=brain-imaging-demo --no-deps runs it alone.

@@ -27,7 +27,7 @@ import { useWorkingProject } from "@/components/resource/working-project";
 import { Button } from "@/components/ui/button";
 import { createWorkflow, workflowDeletion } from "../api";
 
-/** The name a workflow has until its owner gives it one, as in the Angular app. */
+/** The name a workflow has until its owner gives it one. */
 const newWorkflowName = "Untitled workflow";
 
 /**

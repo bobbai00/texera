@@ -40,7 +40,7 @@ export interface SignedInUser {
   expiresAt: number;
 }
 
-/** Where the Angular app keeps the token too: on the same origin, both apps share one sign-in. */
+/** Where the token is kept, which another tab of the app reads too. */
 const tokenKey = "access_token";
 /** The server still accepts a token for 30 seconds past its expiry. */
 const clockSkewMs = 30_000;
@@ -62,7 +62,7 @@ export function getSignedInUser(): SignedInUser | null {
   return cache.signedIn;
 }
 
-/** Signs in with a token the server issued, in the Angular app too. */
+/** Signs in with a token the server issued. */
 export function signInWith(token: string): SignedInUser {
   const signedIn = readToken(token);
   if (!signedIn) throw new Error("The server sent a sign-in token that could not be read.");
@@ -71,13 +71,13 @@ export function signInWith(token: string): SignedInUser {
   return signedIn;
 }
 
-/** Ends the sign-in, in the Angular app too. */
+/** Ends the sign-in. */
 export function signOut(): void {
   localStorage.removeItem(tokenKey);
   notify();
 }
 
-/** Calls listener whenever the sign-in changes: here, in another tab, or in the Angular app. */
+/** Calls listener whenever the sign-in changes: here, or in another tab. */
 export function subscribe(listener: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
     // A null key means the other page cleared all of its storage.

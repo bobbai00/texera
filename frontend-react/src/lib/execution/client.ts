@@ -619,7 +619,7 @@ function operatorErrorsOf(error: unknown, plan: LogicalPlan): ExecutionError[] |
 }
 
 /**
- * Why a start failed, in words for the user, as the Angular app words it: the reason the Dashboard service gives,
+ * Why a start failed, in words for the user: the reason the Dashboard service gives,
  * such as a unit that is terminated or would not start the execution (409), that cannot be reached (503), or that
  * did not say whether it started it (504); or, for an answer that is not the service's own, what became of it. That
  * one names the status without its reason phrase, which an answer over HTTP/2 does not carry.

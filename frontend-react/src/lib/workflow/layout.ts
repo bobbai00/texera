@@ -26,8 +26,7 @@ import type { Point, WorkflowContent } from "./model";
  * Positions that lay the workflow out from left to right, from the top left corner of the canvas: each operator in a
  * column after every one it depends on, with the links as short as they can be all together, so that an operator
  * mostly stands in the column after the furthest one it depends on, and its card as far from the next as
- * `operatorSpacing` says. A workflow laid out for the Angular app's tiles, which stand closer together, may need
- * "Arrange the operators" for its cards to have their room.
+ * `operatorSpacing` says.
  */
 export function layout(content: WorkflowContent): Record<string, Point> {
   const graph = new dagre.graphlib.Graph();

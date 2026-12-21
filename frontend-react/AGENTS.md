@@ -32,8 +32,8 @@ for the layout and the commands.
 - **`components/`** holds only what several features share, and never imports from a feature: what differs between
   features comes in through props. Never edit `components/ui/`: it is shadcn/ui code, kept as generated for its MIT
   license notice.
-  - **`layout/`**: every page is a `Page` with a `PageHeader`, and its parts are `Section`s. A link to a page that
-    may still be in the Angular app is a `PageLink`.
+  - **`layout/`**: every page is a `Page` with a `PageHeader`, and its parts are `Section`s. A link to a page the
+    app works out, such as a kind's page, is a `PageLink`.
   - **`feedback/`**: an error is shown with `ErrorAlert`, and a list or section with nothing in it with `EmptyState`.
   - **`resource/`**: a workflow, a dataset, a model, a computing unit, a chat with the agent and an external resource
     are each a `Resource` (`lib/resource.ts`). Use `ResourceListPage`, `ResourcePageHeader`, `ResourceActions`,

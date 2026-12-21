@@ -37,12 +37,6 @@ describe("PageLink", () => {
     expect(link).toHaveClass("font-medium");
   });
 
-  it("links to a page of the Angular app by its path", () => {
-    renderWithProviders(<PageLink page={{ angularPath: "/user/workflow/7" }}>Iris classification</PageLink>);
-
-    expect(screen.getByRole("link", { name: "Iris classification" })).toHaveAttribute("href", "/user/workflow/7");
-  });
-
   it("marks the link of the page that is open", () => {
     renderWithProviders(
       <>

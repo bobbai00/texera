@@ -19,7 +19,7 @@
 
 // Help with code while it is written: what a name is, what fits where the cursor is, and what is wrong. It is
 // asked of a language server, over the Language Server Protocol. For Python that is the Pyright language service
-// the Angular app uses too (pyright-language-service/); the client is CodeMirror's own, on one socket for all the
+// (pyright-language-service/); the client is CodeMirror's own, on one socket for all the
 // code a person opens. Where no language server answers, code is written without the help.
 
 import { languageServerExtensions, LSPClient, type Transport } from "@codemirror/lsp-client";

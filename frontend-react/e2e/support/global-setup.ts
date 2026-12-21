@@ -23,7 +23,7 @@ import { admin, Backend, type Credentials, gateway, projectMember, projectOwner,
 /**
  * Runs once before all tests: checks that the backend answers, registers the people tests share with and the two who
  * work in a project, makes sure there is a computing unit to execute on and a warehouse for the results, and deletes
- * the datasets, models, workflows, agents, environments and projects of a run that stopped early, the admin's and the
+ * the datasets, models, workflows, environments and projects of a run that stopped early, the admin's and the
  * reader's, who copies a public workflow. The function it returns runs after all tests, and deletes theirs.
  */
 export default async function globalSetup(): Promise<() => Promise<void>> {
@@ -46,7 +46,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 }
 
 async function deleteWhatTestsMade(backend: Backend): Promise<void> {
-  await backend.deleteTestAgents();
   await backend.deleteTestDatasets();
   await backend.deleteTestModels();
   await backend.deleteTestWorkflows();

@@ -17,9 +17,8 @@
  * under the License.
  */
 
-// Every operator type has a picture, named after the type. They are the ones the Angular app shows, read from its
-// assets so that there is one copy of each in the repository.
-const images = import.meta.glob<string>("../../../../frontend/src/assets/operator_images/*.png", {
+// Every operator type has a picture, named after the type.
+const images = import.meta.glob<string>("../../assets/operator_images/*.png", {
   eager: true,
   query: "?url",
   import: "default",

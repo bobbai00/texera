@@ -41,7 +41,6 @@ describe("every page", () => {
 
     expect(await screen.findByText("This page does not exist.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "datasets" })).toHaveAttribute("href", "/datasets");
-    // Areas that are not in React yet are in the Angular app, at the root of the same site.
     expect(screen.getByRole("link", { name: "Texera's home page" })).toHaveAttribute("href", "/");
   });
 });

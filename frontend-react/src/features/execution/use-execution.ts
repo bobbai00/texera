@@ -92,7 +92,7 @@ const never = () => () => {};
 /** The warehouses until the deployment says whether it has them. */
 const noWarehouses: Warehouses = { required: false, warehouses: [] };
 
-/** Where the unit last chosen for a workflow is remembered in this browser, as the Angular app does. */
+/** Where the unit last chosen for a workflow is remembered in this browser. */
 const unitKey = (workflowId: number) => `computing-unit-of-workflow-${workflowId}`;
 
 /**

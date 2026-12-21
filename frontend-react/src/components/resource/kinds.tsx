@@ -76,10 +76,7 @@ export interface ResourceKindInfo {
   tone?: KindTone;
 }
 
-/**
- * Every kind of resource. This is the one place that says which pages of a kind are in React: the others point
- * to the Angular app, by the paths of its app-routing.constant.ts.
- */
+/** Every kind of resource. This is the one place that says which pages a kind has. */
 export const resourceKinds = {
   workflow: {
     singular: "Workflow",

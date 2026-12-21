@@ -75,7 +75,7 @@ interface CanvasCommandsOptions {
 
 /**
  * What can be done to what is selected on the canvas, from its menu or with the keyboard. The clipboard is the
- * system's, so a piece copied here pastes into another workflow, another tab, or the Angular app. What is pressed,
+ * system's, so a piece copied here pastes into another workflow or another tab. What is pressed,
  * copied or pasted in a field is the field's, and in a card open for editing the card's, which keeps it from the
  * canvas. What changes an operator leaves those that someone else is editing as they are, and acts on the rest; where
  * they stand and their links stay anyone's to change.

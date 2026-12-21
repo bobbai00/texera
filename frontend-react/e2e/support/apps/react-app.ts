@@ -19,13 +19,15 @@
 
 import { type Download, expect, type Locator, type Page } from "@playwright/test";
 import type { Credentials, Dataset, FilePayload, Privilege } from "../backend.ts";
-import type { DatasetApp } from "./dataset-app.ts";
 
 /**
- * The React app, found by roles, labels and text alone. Paths are relative to the base URL, which ends in /alpha/.
+ * The app, found by roles, labels and text alone. Paths are relative to the base URL, which ends in /alpha/. Methods
+ * act; locators are for the scenarios' assertions.
  */
-export class ReactApp implements DatasetApp {
+export class ReactApp {
+  /** Where the app lands once someone has signed in: its chat with the agent. */
   readonly landed: Locator;
+  /** Why the sign-in failed. */
   readonly signInError: Locator;
   readonly datasetsHeading: Locator;
   /** The navigation's list of the user's chats with the agent: their own, and those others shared with them. */
@@ -51,6 +53,7 @@ export class ReactApp implements DatasetApp {
     return this.page.getByRole("list", { name: "Workflows" }).getByRole("listitem").filter({ hasText: name });
   }
 
+  /** Opens the sign-in page and signs in. The app then shows where it lands, or signInError. */
   async signIn({ username, password }: Credentials): Promise<void> {
     await this.page.goto("sign-in");
     await this.page.getByLabel("Username").fill(username);
@@ -62,6 +65,7 @@ export class ReactApp implements DatasetApp {
     await this.page.goto("datasets");
   }
 
+  /** Creates a dataset from the datasets page. The app then shows the new dataset's page. */
   async createDataset({ name, description }: { name: string; description: string }): Promise<void> {
     await this.openDatasets();
     await this.page.getByRole("button", { name: "Create dataset" }).click();
@@ -71,6 +75,7 @@ export class ReactApp implements DatasetApp {
     await dialog.getByRole("button", { name: "Create", exact: true }).click();
   }
 
+  /** Opens the page of a dataset, where its versions and files are. */
   async openDataset({ did }: Dataset): Promise<void> {
     await this.page.goto(`datasets/${did}`);
   }
@@ -83,6 +88,7 @@ export class ReactApp implements DatasetApp {
     return this.page.getByText(description, { exact: true });
   }
 
+  /** Uploads files to the open dataset, and waits until all of them are there. */
   async uploadFiles(files: FilePayload[]): Promise<void> {
     // Files are added in the dialog of a new version, which stays open until createVersion makes the version.
     await this.page.getByRole("button", { name: "New version" }).click();
@@ -92,28 +98,33 @@ export class ReactApp implements DatasetApp {
     await expect(rows).toHaveText(files.map(({ name }) => `${name} Uploaded`));
   }
 
+  /** Makes a version of the uploaded files. The page then shows the new version. */
   async createVersion(description: string): Promise<void> {
     await this.page.getByLabel("Version description").fill(description);
     await this.page.getByRole("button", { name: "Create version" }).click();
   }
 
+  /** A file of the version the page shows. */
   file(name: string): Locator {
     // Each file in the tree has a download button named after it.
     return this.page.getByRole("button", { name: `Download ${name}`, exact: true });
   }
 
+  /** Downloads a file of the version the page shows, as the browser saves it. */
   async downloadFile(name: string): Promise<Download> {
     const download = this.page.waitForEvent("download");
     await this.file(name).click();
     return download;
   }
 
+  /** Chooses a file of the version the page shows, and returns where what is in it is shown. */
   async previewFile(name: string): Promise<Locator> {
     // A file's name in the tree is the button that shows what is in it.
     await this.page.getByRole("list", { name: "Files" }).getByRole("button", { name, exact: true }).click();
     return this.page.getByRole("region", { name: `Preview of ${name}`, exact: true });
   }
 
+  /** Shares a dataset with a person, by their email. */
   async shareDataset(dataset: Dataset, email: string, privilege: Privilege): Promise<void> {
     await this.openDataset(dataset);
     await this.page.getByRole("button", { name: "Share", exact: true }).click();
@@ -124,6 +135,7 @@ export class ReactApp implements DatasetApp {
     await dialog.getByRole("button", { name: "Share", exact: true }).click();
   }
 
+  /** A person in the share dialog's list of the people with access. */
   personWithAccess(email: string): Locator {
     return this.page.getByRole("list", { name: "People with access" }).getByRole("listitem").filter({ hasText: email });
   }

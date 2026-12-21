@@ -102,7 +102,7 @@ export function maxFileSize(kind: VersionedKind, settings: Settings): number {
   return Number(settings[`${kind}_single_file_upload_max_size_mib`]) * mebibyte;
 }
 
-/** Files go up in parts of 50 MiB, as the Angular app sends them. */
+/** Files go up in parts of 50 MiB. */
 const partSize = 50 * mebibyte;
 
 /**

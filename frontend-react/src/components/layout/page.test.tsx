@@ -46,20 +46,20 @@ describe("PageHeader", () => {
     );
   });
 
-  it("links to the pages above it, in this app or in the Angular app", () => {
+  it("links to the pages above it", () => {
     renderWithProviders(
       <PageHeader
         title="iris"
         parents={[
           { label: "Datasets", page: { to: "/datasets" } },
-          { label: "Workflows", page: { angularPath: "/user/workflow" } },
+          { label: "Workflows", page: { to: "/workflows" } },
         ]}
       />
     );
 
     const breadcrumb = screen.getByRole("navigation", { name: "breadcrumb" });
     expect(within(breadcrumb).getByRole("link", { name: "Datasets" })).toHaveAttribute("href", "/datasets");
-    expect(within(breadcrumb).getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/user/workflow");
+    expect(within(breadcrumb).getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/workflows");
   });
 
   it("shows the description, the facts, the badges and the buttons it is given", () => {

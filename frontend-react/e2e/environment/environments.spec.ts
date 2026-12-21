@@ -26,9 +26,7 @@ test.describe("environments", () => {
   test("someone makes an environment on Default, which the builder builds, adds a version and deletes it", async ({
     page,
     backend,
-    appKind,
   }) => {
-    test.skip(appKind !== "react", "The Angular app's page shows no versions or builds: the next scenario is its own.");
     // The first environment based on Default waits for Default's build, minutes on a new stack; then seconds.
     test.setTimeout(8 * 60_000);
     const name = backend.datasetName("environment");
@@ -75,53 +73,6 @@ test.describe("environments", () => {
       .click();
     await expect(page.getByRole("heading", { level: 1, name: "Environments" })).toBeVisible();
     await expect(list.getByRole("link", { name, exact: true })).toBeHidden();
-    expect(await backend.environmentNamed(name)).toBeUndefined();
-  });
-
-  test("someone keeps an environment on the Environments page of the Angular app, in the catalog", async ({
-    page,
-    backend,
-    appKind,
-  }) => {
-    test.skip(appKind !== "angular", "The React app's pages are the scenario before.");
-    const name = backend.datasetName("environment");
-
-    await page.goto("/user/python-venv");
-    await page.getByRole("button", { name: "Create Environment" }).click();
-    // ng-zorro's dialogs have no accessible name, so they are told apart by their text.
-    const dialog = page.getByRole("dialog").filter({ hasText: "Python Environment" });
-    await dialog.getByPlaceholder("Environment Name").fill(name);
-    // The button that adds a package shows only an icon.
-    await dialog.locator(".add-btn button").click();
-    await dialog.getByPlaceholder("Package Name").fill("tabulate");
-    await dialog.getByPlaceholder("Package Version").fill("0.9.0");
-    await dialog.getByRole("button", { name: "Save" }).click();
-
-    // The page lists the user's own environments, not those that come with Texera.
-    const names = page.locator(".python-env-name");
-    const item = page.locator("li.python-env-page-item").filter({ hasText: name });
-    await expect(item).toBeVisible();
-    for (const builtin of builtins) await expect(names.getByText(builtin, { exact: true })).toHaveCount(0);
-    await expect
-      .poll(async () => (await backend.environmentNamed(name))?.latest)
-      .toMatchObject({ vno: 1, requirements: ["tabulate==0.9.0"] });
-
-    // Changing its packages makes a version of it.
-    await item.click();
-    await dialog.getByPlaceholder("Package Version").fill("0.8.10");
-    await dialog.getByRole("button", { name: "Save" }).click();
-    await expect
-      .poll(async () => (await backend.environmentNamed(name))?.latest)
-      .toMatchObject({ vno: 2, requirements: ["tabulate==0.8.10"] });
-
-    // ng-zorro's icon names itself by its type, over the label the page gives it.
-    await item.getByRole("button", { name: "delete", exact: true }).click();
-    await page
-      .getByRole("dialog")
-      .filter({ hasText: `Delete environment "${name}"?` })
-      .getByRole("button", { name: "Delete" })
-      .click();
-    await expect(item).toBeHidden();
     expect(await backend.environmentNamed(name)).toBeUndefined();
   });
 });

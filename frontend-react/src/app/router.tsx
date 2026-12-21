@@ -33,7 +33,7 @@ export function createAppRouter({ queryClient, history }: { queryClient: QueryCl
   return createRouter({
     routeTree,
     history,
-    // "/alpha/" while the Angular app keeps "/".
+    // "/alpha/", the app's place on the site.
     basepath: import.meta.env.BASE_URL,
     context: { queryClient },
     // Everything the router renders, including a test's or a story's component, reads the same cache.

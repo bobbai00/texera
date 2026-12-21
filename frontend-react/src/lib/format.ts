@@ -24,7 +24,7 @@ const mediumDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
 const mediumTime = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 const timeOfDay = new Intl.DateTimeFormat("en-US", { timeStyle: "medium" });
 
-/** A size in bytes as people read it, in steps of 1024 like the Angular app: "4.4 KB". */
+/** A size in bytes as people read it, in steps of 1024: "4.4 KB". */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "Unknown size";
   const unit = bytes < 1 ? 0 : Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), sizeUnits.length - 1);

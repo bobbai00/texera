@@ -140,8 +140,7 @@ const portStep = 5.5;
  * the settings side by side each take as many as two lines: what is more is cut, and said whole to whoever points at
  * it. Its ports are on its sides, beside its name, and its buttons on its top edge, at its right end, where they
  * cover nothing it says and move nothing when they come. Opened, the card holds the operator's settings to edit, and
- * is wider. Closed, it is as wide as the layout counts it (canvas-geometry.ts); a workflow laid out for the Angular
- * app's tiles, which stand closer, may need arranging for its cards to have their room. Its top edge also says who
+ * is wider. Closed, it is as wide as the layout counts it (canvas-geometry.ts). Its top edge also says who
  * else has it selected, and who is editing it in their card, each in their color, left of its buttons; while someone
  * else edits it, its edge is in their color too. The lines from the chips of the datasets and models it reads end on
  * its top edge, and those to the chips of its results start at its outputs.

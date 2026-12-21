@@ -18,20 +18,13 @@
  */
 
 import { test as base, type Page } from "@playwright/test";
-import { AngularApp } from "./apps/angular-app.ts";
-import type { DatasetApp } from "./apps/dataset-app.ts";
 import { ReactApp } from "./apps/react-app.ts";
 import { WorkflowEditor } from "./apps/workflow-editor.ts";
 import { admin, Backend, reader } from "./backend.ts";
 
-export interface Options {
-  /** The app the scenarios drive, set by each project in playwright.config.ts. */
-  appKind: "react" | "angular";
-}
-
 interface Fixtures {
   /** The app under test, used as a person would. */
-  app: DatasetApp;
+  app: ReactApp;
   /** The API, signed in as the admin, to set up and check what the app does not show. */
   backend: Backend;
   /** The React app's workflow editor, in the admin's browser. */
@@ -43,7 +36,7 @@ interface Fixtures {
 }
 
 /**
- * What a browser starts with for someone who is signed in: both apps read the token from localStorage. The agent
+ * What a browser starts with for someone who is signed in: the app reads the token from localStorage. The agent
  * works in auto mode, as these tests expect of it: it asks nothing before it makes or changes something
  * (src/features/agent/mode.ts).
  */
@@ -56,11 +49,9 @@ export function signedIn(baseURL: string, token: string) {
   return { cookies: [], origins: [{ origin, localStorage: kept }] };
 }
 
-export const test = base.extend<Options & Fixtures>({
-  appKind: ["react", { option: true }],
-
-  app: async ({ appKind, page }, use) => {
-    await use(appKind === "react" ? new ReactApp(page) : new AngularApp(page));
+export const test = base.extend<Fixtures>({
+  app: async ({ page }, use) => {
+    await use(new ReactApp(page));
   },
 
   backend: async ({ playwright }, use) => {

@@ -30,7 +30,7 @@ const meta = {
       {
         label: "Your work",
         items: [
-          { label: "Workflows", icon: WorkflowIcon, page: { angularPath: "/user/workflow" } },
+          { label: "Workflows", icon: WorkflowIcon, page: { to: "/workflows" } },
           { label: "Datasets", icon: DatabaseIcon, page: { to: "/datasets" } },
         ],
       },

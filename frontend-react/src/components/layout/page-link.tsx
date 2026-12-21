@@ -20,11 +20,8 @@
 import { Link, type LinkOptions } from "@tanstack/react-router";
 import type { ComponentProps } from "react";
 
-/**
- * Where a page is: in this app, as a route the router checks, or still in the Angular app, as a path on the same
- * site. When an area moves to React, its targets change here from the second form to the first.
- */
-export type PageTarget = LinkOptions | { angularPath: string };
+/** Where a page is: a route the router checks. */
+export type PageTarget = LinkOptions;
 
 export interface PageLinkProps extends Omit<ComponentProps<"a">, "href"> {
   page: PageTarget;
@@ -32,16 +29,8 @@ export interface PageLinkProps extends Omit<ComponentProps<"a">, "href"> {
   activeClassName?: string;
 }
 
-/** A link to a page of either app. A page of the Angular app loads that app, which shares this one's sign-in. */
+/** A link to a page of the app. */
 export function PageLink({ page, activeClassName, ...props }: PageLinkProps) {
-  if ("angularPath" in page) {
-    return (
-      <a
-        href={page.angularPath}
-        {...props}
-      />
-    );
-  }
   return (
     <Link
       {...page}

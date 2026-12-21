@@ -75,7 +75,7 @@ describe("readPiece", () => {
     expect(readPiece(pieceText(piece))?.operators[1].derivedFrom).toEqual(madeFrom);
   });
 
-  it("reads a piece the Angular app copied, which may leave out the parts it has none of", () => {
+  it("reads a piece that leaves out the parts it has none of", () => {
     const copied = JSON.stringify({
       operators: [operator("Limit", "limit")],
       operatorPositions: { limit: { x: 1, y: 2 } },

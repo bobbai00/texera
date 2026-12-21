@@ -18,7 +18,7 @@
  */
 
 // What is copied from a canvas and pasted into one: a piece of a workflow, as JSON text on the system clipboard,
-// so that it pastes into another workflow, another tab, or the Angular app, which copies the same shape.
+// so that it pastes into another workflow or another tab.
 
 import type { ElementIds } from "./document";
 import type { CommentBox, Link, Operator, Point, WorkflowContent, WorkflowPiece } from "./model";

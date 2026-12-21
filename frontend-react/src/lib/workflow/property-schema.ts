@@ -175,8 +175,7 @@ export function delimiterMode(schema: JsonSchema): DelimiterMode {
 
 /**
  * The choices a field offers beside the columns of its input: one its schema adds, such as "Add New Column", and, for
- * a field that may be left out, its default, such as the charts' "No Selection", which names no column. The Angular
- * app offers the same (setOperatorInputAttrs).
+ * a field that may be left out, its default, such as the charts' "No Selection", which names no column.
  */
 export function extraChoices({ schema, required }: PropertyField): string[] {
   const added = typeof schema.additionalEnumValue === "string" ? [schema.additionalEnumValue] : [];

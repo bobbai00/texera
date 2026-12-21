@@ -19,9 +19,7 @@
 
 # Texera React Frontend
 
-An experimental implementation of Texera's frontend in React: every feature of today's frontend, built anew on a
-clean organization rather than translated from the Angular app in `frontend/`. It talks to the same backend and is
-served at `/alpha/` on the same site, so it shares the sign-in and runs beside that app while it grows.
+Texera's frontend, in React. It is served at `/alpha/`, and the site's address itself sends people there.
 
 Here so far:
 
@@ -35,9 +33,9 @@ Here so far:
 - **The workflow editor**: the canvas, where each operator is a card whose settings are edited in the card itself,
   with chips around it of the datasets and models it reads, of the code it was made from, and of the result it kept
   (see [The Canvas](#the-canvas));
-  its menu, copying and pasting (through the system clipboard, so pieces move between workflows, tabs and apps),
+  its menu, copying and pasting (through the system clipboard, so pieces move between workflows and tabs),
   comments, an operator's code with the parameters it declares, editing together with other people, a workflow's
-  settings, and the workflow as JSON or as Python. Panels float over the canvas, as in the Angular app: the workspace
+  settings, and the workflow as JSON or as Python. Panels float over the canvas: the workspace
   (operators, versions, executions, settings) on the left, the comments, the code and what a version changed on the
   right, and the execution at the bottom. Each is dragged by its header, resized by its edges, minimized, and docked
   again; the workspace's rail of views is put in another order by dragging its icons, or with Alt and an arrow key.
@@ -59,18 +57,16 @@ Here so far:
 - **Computing units**, **quota**, **sign-up**, and the administration's **users**, **executions**, **computing units**
   and **settings**. The navigation leaves out what the settings switch off.
 
-A page that is not here yet (the administration's Gmail and curated images) opens in the Angular app. The gateway
-of the test backend serves the app from the output of `yarn build`, at http://127.0.0.1:18080/alpha/. The dev
-server serves this app alone, so there its links to the Angular app lead nowhere.
+The front of the test backend serves the app from the output of `yarn build`, at http://127.0.0.1:18080/alpha/.
 
 ## Layout
 
 ```
 frontend-react/
 ├── .storybook/         # Storybook: the theme toolbar, and what every story has around it
-├── e2e/                # end-to-end tests of user tasks, on this app and on the Angular app
+├── e2e/                # end-to-end tests of user tasks
 │   ├── stack/          # the test backend: the services of bin/single-node, behind a gateway
-│   └── support/        # fixtures, the API helper, and one page object per app
+│   └── support/        # fixtures, the API helper, and the app's page objects
 ├── shared-editing-service/  # the service in whose rooms workflows are edited together; it runs on Node
 └── src/
     ├── app/            # app-wide setup: router, query cache, sign-in, navigation
@@ -123,8 +119,6 @@ The dev server forwards `/api` and the engine's socket `/wsapi` to the gateway, 
 headers; `/shared-editing` to the shared editing service (`TEXERA_SHARED_EDITING` names another one); and
 `/python-language-server` to the Pyright language service of `pyright-language-service/`, where one is running
 (`TEXERA_LANGUAGE_SERVER`, by default port 3000). Without the language service, code is written without its help.
-With `TEXERA_LOCAL_DEV=1`, `/api/v1` goes to the Resource Catalog Service on port 9097 and `/api/mcp` to the Texera MCP
-Server on port 9099, as `/mcp`, before the Dashboard Service takes the rest of `/api`.
 
 The test backend is `bin/single-node` as a Compose project of its own (`e2e/stack/`), with every service it runs by
 default, from the computing unit to the agent and Jupyter. A
@@ -138,8 +132,8 @@ models (`e2e/stack/litellm-config.yaml`): the one single-node lists, and a stron
 unless another is picked. The stack also runs the Bio MCP service (`bio-mcp-service/`), whose tools the agent has
 besides its own (`AGENT_MCP_SERVERS`): it searches PubMed over the internet.
 
-Set `TEXERA_GATEWAY`, for the dev server and for the shared editing service alike, to use another gateway, or
-`TEXERA_LOCAL_DEV=1` to use the services of a `bin/local-dev.sh` stack. `REACT_GATEWAY_PORT`, `REACT_S3_PORT` and
+Set `TEXERA_GATEWAY`, for the dev server and for the shared editing service alike, to use another gateway.
+`REACT_GATEWAY_PORT`, `REACT_S3_PORT` and
 `REACT_JUPYTER_PORT` move the test backend from ports 18080, 19000 and 19100 (the browser reaches the object store
 and Jupyter directly); then point `TEXERA_GATEWAY` and `E2E_GATEWAY` at the new gateway.
 
@@ -158,8 +152,7 @@ settings and its code's button. A change is in the workflow as it is made, so cl
 is open, the cards under it, in its column, are drawn lower to make room for it, and all the rows are drawn further
 apart when the tallest card, with the most chips any card has, is taller than a row holds. That is the viewer's
 drawing only (`src/lib/workflow/canvas-geometry.ts`): the workflow keeps its places as if every card were closed and
-said its settings in one line, and a card that is moved is kept where it was dropped. A workflow laid out for the
-Angular app's tiles, which stand closer, may need "Arrange the operators" for its cards to have their room.
+said its settings in one line, and a card that is moved is kept where it was dropped.
 
 Above a card stand chips of the versions of the datasets and models its operator reads, which its settings name by
 their paths (`src/lib/resource-path.ts`, which reads them as the backend does, and `src/lib/workflow/resources.ts`).
@@ -193,7 +186,7 @@ leaves, in the name of whoever changed the workflow last. So no browser loads or
 may only view a workflow cannot change it, whatever their browser sends. The layout of the Yjs document is in
 `src/lib/workflow/document.ts`, which the app and the service both use.
 
-The room is the only writer that knows of the others. What the Angular app or anything else saves through the
+The room is the only writer that knows of the others. What anything else saves through the
 Dashboard Service while the room is open is not seen in the room, and the room's next save writes over it: the save
 after the next change made in the room. A room in which nothing was changed since it was filled or saved is let go
 without being saved.
@@ -328,18 +321,17 @@ everyone, changing only what differs, and undone in one step.
 | `yarn test:e2e`     | A build, then the Playwright tests in `e2e/` against the `yarn stack:up` backend, in Chrome     |
 | `yarn storybook`    | The component gallery, at http://localhost:6006                                                 |
 
-The story and end-to-end tests use the installed Google Chrome. The end-to-end tests run each user task on this app
-(the Playwright project `react`) and on the Angular app (`angular`), so the two are held to the same behavior;
-`yarn test:e2e --project=react` runs one of them. Three more projects, `demo`, `brain-imaging-demo` and
-`external-resource-demo`, are each one long scenario on this app, which wait until the other two are over, and then
-each other. `E2E_GATEWAY` points the tests
+The story and end-to-end tests use the installed Google Chrome. The end-to-end tests run each user task in the
+Playwright project `react`; `yarn test:e2e --project=react` runs them alone. Three more projects, `demo`,
+`brain-imaging-demo` and `external-resource-demo`, are each one long scenario, which wait until `react` is over, and
+then each other. `E2E_GATEWAY` points the tests
 at another gateway, and `E2E_REACT_URL` at this app on a dev server, such as `http://localhost:5173/alpha/`.
 
 The stories of the workflow canvas and of the editor draw them from literal data, the editor on a workflow of its own
 that enters no room, and check in Chrome what jsdom cannot see: where cards and chips are drawn, what is seen, and
 that no text is under 12px. Each checks that it asked the backend nothing, not even for a socket.
 
-The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/public/` are of what only this app has: building a workflow, the
+The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/public/` are of building a workflow, the
 columns each operator is offered, executing, pausing, resuming and stopping an execution, writing a Python UDF and its
 parameters, two people editing one workflow, an execution watched from a second browser, the canvas's menu and
 comments, a workflow's history and
@@ -357,12 +349,7 @@ E2E_GATEWAY=http://127.0.0.1:8080 E2E_REACT_URL=http://localhost:5173/alpha/ yar
 The tests in `e2e/ai/` need a real model. Start the backend with `ANTHROPIC_API_KEY` set and run the tests with it
 set too, or they are skipped.
 
-1. `agent.spec.ts` and `notebook-to-workflow.spec.ts` drive the Angular app, which has its own chat with the agent and
-   the notebook migration tool: the agent builds a workflow that reads a dataset's file and executes it, changes an
-   operator after the user's feedback on it, and writes a Python UDF; and the tool makes a workflow of a Jupyter
-   notebook, which then shows beside it in Jupyter. They check what was saved and executed, in this app too. Each
-   costs a few cents of the model's use.
-2. `diabetes-demo.spec.ts` is the demo of `bin/texera-2-0/examples/diabetes`, in this app's Agent panel, in two
+1. `diabetes-demo.spec.ts` is the demo of `bin/texera-2-0/examples/diabetes`, in this app's Agent panel, in two
    stories. In the first, in two browsers, the agent finds the team's models and data, builds and executes the
    workflow that applies one to the other while the canvas shows it, and a second person, who is on the workflow,
    finds the chat once it is shared with them from its panel, asks, and adds an operator. In the second, a file is brought to the chat: the agent applies the model that fits it, says
@@ -370,7 +357,7 @@ set too, or they are skipped.
    `load.py` loads, and skips itself without it. It takes about eight minutes and the stronger model. It is the
    project `demo`, which waits for the other tests: its agent executes one workflow after another on the one engine,
    and beside it the other tests' executions outlast their waits.
-3. `brain-imaging-demo.spec.ts` is the demo of `bin/texera-2-0/examples/brain-imaging`, in two browsers, from the
+2. `brain-imaging-demo.spec.ts` is the demo of `bin/texera-2-0/examples/brain-imaging`, in two browsers, from the
    chat the app opens on. Bob asks which models and data are related to brain imaging, and the agent searches for
    them. He picks the bright spots a scan found in a mouse brain and the model that finds the neurons among them, and
    asks how many neurons there are and which brain region has the most. The agent starts the workflow, the page moves
@@ -379,7 +366,7 @@ set too, or they are skipped.
    workflows, opens it with the chat as he left it, asks the agent for a bar chart, executes the workflow and opens
    the chart, and adds an operator. It needs that folder's demo, which its `load.py` loads, and skips itself without it.
    It is the project `brain-imaging-demo`, which waits for `demo`.
-4. `external-resource-demo.spec.ts` turns a repository into a workflow on that demo's data. Bob, in a new chat, asks the
+3. `external-resource-demo.spec.ts` turns a repository into a workflow on that demo's data. Bob, in a new chat, asks the
    agent to use brainglobe-utils' summary of cells by brain region on Mouse-brain-spots, with the regions' volumes in
    Brain-regions. The agent adds the repository, whose card shows, starts the workflow, and the page moves to it: chips
    of brainglobe-utils stand above the operators made of its functions, and one opens the repository's page on its
@@ -408,10 +395,8 @@ ANTHROPIC_API_KEY=<key> yarn playwright test --project=brain-imaging-demo --no-d
 ANTHROPIC_API_KEY=<key> yarn playwright test --project=external-resource-demo --no-deps
 ```
 
-The Angular app under test is the build inside the Dashboard Service image, not the code in `frontend/`, and
-`yarn stack:up` does not pull a newer image. To refresh it, run this from the repository root:
-`docker compose -f bin/single-node/docker-compose.yml -f frontend-react/e2e/stack/compose.yml pull dashboard-service`.
-To test the backend of a branch, build its images and point `IMAGE_REGISTRY` and `IMAGE_TAG` at them.
+To test the backend of a branch, build its images (`bin/texera-2-0/build-images.sh`) and point `IMAGE_REGISTRY` and
+`IMAGE_TAG` at them.
 
 `yarn typecheck`, `yarn lint` and `yarn format` check the code, and `yarn format:fix` formats it.
 
