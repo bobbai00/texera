@@ -29,8 +29,8 @@
 #      the published one reads a table this database has not. One sbt on this machine makes their
 #      dists, and each dist becomes a thin layer over the published image of the same name (--base).
 #      The result service has no published image and is layered over the file service's; the
-#      resource catalog service is layered over the config service's. The dashboard's image also
-#      gets the Angular app (frontend/), built here with Node 24. The computing unit's is layered
+#      resource catalog service is layered over the config service's. The dashboard's image drops
+#      the Angular app the published one holds: no app is served from it. The computing unit's is layered
 #      over the plain JDK image of its Dockerfile's runtime stage instead
 #      (bin/dockerfiles/computing-unit-master.dockerfile), as the published one carries Python: a unit
 #      has none, the builds of the environments its runs use bring it. It gets the Python engine's
@@ -52,7 +52,6 @@
 # Options:
 #   --only <names>      only these images, separated by commas: resource-catalog-service,mcp-service
 #   --skip-sbt          take the dists that are in */target/universal already
-#   --skip-angular      leave the Angular app as the dashboard's base image has it
 #   --base <reg>:<tag>  the published images to layer over (default apache:1.3.0-incubating-rc2)
 #   --dry-run           check what a build needs and print what it would do; build nothing
 #   -h, --help
@@ -172,7 +171,7 @@ base_image() {
 out_image() { echo "$REGISTRY/texera-$1:$TAG"; }
 
 # ------------------------------------------------------------------------------------------- arguments
-only="" skip_sbt=false angular=true dry=false base=apache:1.3.0-incubating-rc2 target=""
+only="" skip_sbt=false dry=false base=apache:1.3.0-incubating-rc2 target=""
 while [ $# -gt 0 ]; do
   case $1 in
     --only)
@@ -181,7 +180,6 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --skip-sbt) skip_sbt=true ;;
-    --skip-angular) angular=false ;;
     --base)
       [ $# -ge 2 ] || die "--base takes <registry>:<tag>"
       base=$2
@@ -231,7 +229,6 @@ select_wanted() {
 scala=$(select_wanted "$SCALA_IMAGES")
 with_dockerfile=$(select_wanted "$DOCKERFILE_IMAGES")
 retagged=$(select_wanted "$RETAGGED_IMAGES")
-if ! listed "$DASHBOARD" "$scala"; then angular=false; fi
 
 # ------------------------------------------------------------------------------------------- the database
 # The address as it is shown: without its parameters, which may hold a password.
@@ -315,13 +312,6 @@ check() {
     done
     [ -n "$(base_image "$UNIT")" ] || problem "the runtime stage of $UNIT_DOCKERFILE, the image $UNIT goes over"
   fi
-  if $angular; then
-    case $(node --version 2>/dev/null || true) in
-      v24.*) ;;
-      *) problem "Node 24 on the PATH, for the Angular app (or --skip-angular)" ;;
-    esac
-    need corepack "it comes with Node 24 and runs the yarn that frontend/package.json names"
-  fi
   for name in $with_dockerfile; do
     pair=$(dockerfile_of "$name")
     [ -f "$ROOT/${pair%%:*}" ] || problem "${pair%%:*}, the Dockerfile of $name"
@@ -333,20 +323,12 @@ check() {
 }
 
 # ---------------------------------------------------------------------------------------------- the steps
-# Prints a command and, unless --dry-run, executes it: `step <command>`, `step_in <folder> <command>`.
+# Prints a command and, unless --dry-run, executes it: `step <command>`.
 step() {
   printf '   $'
   printf ' %q' "$@"
   printf '\n'
   if ! $dry; then "$@"; fi
-}
-step_in() {
-  local folder=$1
-  shift
-  printf '   (in %s) $' "$folder"
-  printf ' %q' "$@"
-  printf '\n'
-  if ! $dry; then (cd "$folder" && "$@"); fi
 }
 
 # One sbt for every dist, so the shared modules compile once.
@@ -364,16 +346,6 @@ build_dists() {
   # common/dao/build.sbt goes on with the classes an earlier build left when it cannot generate them.
   ! grep -q "JOOQ code generation failed" "$log" \
     || die "sbt could not generate the jOOQ classes from $(database), and compiled against the ones an earlier build left: see $log, and check the address, the user and the password"
-}
-
-# The Angular app, which the dashboard serves from /frontend/dist. Corepack runs the yarn that the
-# packageManager field of frontend/package.json names.
-build_angular() {
-  say "the Angular app, for the image of $DASHBOARD"
-  step_in "$ROOT/frontend" corepack yarn install --immutable
-  step_in "$ROOT/frontend" corepack yarn build
-  if $dry; then return 0; fi
-  [ -f "$ROOT/frontend/dist/index.html" ] || die "the Angular build left no frontend/dist/index.html"
 }
 
 # The Python engine's protobuf modules, as bin/python-proto-gen.sh writes them, into a folder of the build
@@ -408,7 +380,8 @@ thin_dockerfile() {
   # What the other service's base image holds of that service.
   if [ "$(base_of "$name")" != "$name" ]; then gone="$gone /texera/$(base_of "$name")/src/main/resources"; fi
   if [ "$name" = "$UNIT" ]; then gone="$gone $UNIT_PYTHON"; fi
-  if [ "$name" = "$DASHBOARD" ] && $angular; then gone="$gone /frontend/dist"; fi
+  # The Angular app of the published image: the dashboard serves no app.
+  if [ "$name" = "$DASHBOARD" ]; then gone="$gone /frontend"; fi
 
   echo "# Written by bin/texera-2-0/build-images.sh: $name of the checkout, as a thin layer."
   echo "FROM $(base_image "$(base_of "$name")")"
@@ -435,7 +408,6 @@ EOF
     number=$((number + 1))
   done
   if [ "$name" = "$UNIT" ]; then echo "COPY --chown=1001:1001 python/ $UNIT_PYTHON/"; fi
-  if [ "$name" = "$DASHBOARD" ] && $angular; then echo "COPY --chown=1001:1001 frontend-dist/ /frontend/dist/"; fi
   echo "USER texera"
   if [ "$(base_of "$name")" != "$name" ]; then
     echo "EXPOSE $(port_of "$name")"
@@ -489,7 +461,6 @@ thin_context() {
     mkdir -p "$context/legal"
     cp "$dist/LICENSE" "$dist/NOTICE" "$dist/DISCLAIMER" "$context/legal/"
   fi
-  if [ "$name" = "$DASHBOARD" ] && $angular; then rsync -a "$ROOT/frontend/dist/" "$context/frontend-dist/"; fi
   thin_dockerfile "$name" >"$context/Dockerfile"
 }
 
@@ -537,7 +508,6 @@ if ! $dry; then
 fi
 if [ -n "$scala" ]; then
   if $skip_sbt; then say "the dists that are in */target/universal already (--skip-sbt)"; else build_dists; fi
-  if $angular; then build_angular; fi
   for name in $scala; do build_thin "$name"; done
 fi
 for name in $with_dockerfile; do build_with_dockerfile "$name"; done

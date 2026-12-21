@@ -354,16 +354,13 @@ class EndToEndPython(unittest.TestCase):
         self.assertEqual(rc, 0)
 
 
-# Synthetic combined LICENSE-binary with the sections of all three npm bundles.
+# Synthetic combined LICENSE-binary with the sections of both npm bundles.
 SYNTHETIC_NPM_LB = textwrap.dedent("""\
     Apache header etc.
 
     --------------------------------------------------------------------------------
     Dependencies under the MIT License
     --------------------------------------------------------------------------------
-
-    Angular / npm packages:
-      - zone.js@0.15.1
 
     React / npm packages:
       - @tanstack/react-query@5.108.4
@@ -503,16 +500,16 @@ class ReportRendersLicenseAndTargetFile(unittest.TestCase):
             stale=[],
             drift_direct=[],
             drift_transitive=[],
-            label="npm packages",
-            kind="npm",
+            label="frontend-react npm packages",
+            kind="react-npm",
             ignore_transitive_version=False,
             licenses={"new-pkg@1.2.3": "MIT"},
-            target_file="frontend/LICENSE-binary",
+            target_file="frontend-react/LICENSE-binary",
         )
         self.assertIn("+ new-pkg@1.2.3", out)
         self.assertIn("(license: MIT)", out)
-        self.assertIn("→ add to frontend/LICENSE-binary", out)
-        self.assertIn("frontend/LICENSE-binary", out.split("ACTION REQUIRED", 1)[1])
+        self.assertIn("→ add to frontend-react/LICENSE-binary", out)
+        self.assertIn("frontend-react/LICENSE-binary", out.split("ACTION REQUIRED", 1)[1])
 
     def test_added_without_license_still_renders_target(self):
         # Jar case: no license info available; we still tell the user
@@ -554,8 +551,8 @@ class ReportRendersLicenseAndTargetFile(unittest.TestCase):
             stale=[],
             drift_direct=[],
             drift_transitive=[],
-            label="npm packages",
-            kind="npm",
+            label="frontend-react npm packages",
+            kind="react-npm",
             ignore_transitive_version=False,
             licenses={"new-pkg@1.0": "MIT"},
             target_file=None,

@@ -23,7 +23,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.{Level, Logger => LogbackLogger}
 import ch.qos.logback.core.AppenderBase
 import com.codahale.metrics.MetricRegistry
-import com.github.dirkraft.dropwizard.fileassets.FileAssetServlet
 import io.dropwizard.auth.{AuthDynamicFeature, AuthValueFactoryProvider}
 import io.dropwizard.jackson.Jackson
 import io.dropwizard.jersey.validation.Validators
@@ -58,7 +57,7 @@ import org.apache.texera.web.resource.dashboard.user.workflow.{
 import org.apache.texera.web.service.execution.ExecutionClosingJob
 import org.eclipse.jetty.server.Server
 import org.eclipse.jetty.server.session.SessionHandler
-import org.eclipse.jetty.servlet.{ErrorPageErrorHandler, FilterHolder, FilterMapping}
+import org.eclipse.jetty.servlet.{FilterHolder, FilterMapping}
 import org.eclipse.jetty.util.component.{ContainerLifeCycle, LifeCycle}
 import org.eclipse.jetty.websocket.jsr356.server.{ServerContainer => JsrServerContainer}
 import org.eclipse.jetty.websocket.server.{NativeWebSocketConfiguration, WebSocketUpgradeFilter}
@@ -256,32 +255,6 @@ class TexeraWebApplicationSpec extends AnyFlatSpec with Matchers {
     request.operator.get("limit").asText() shouldBe "$k"
   }
 
-  it should "serve the built frontend from the filesystem at the context root" in {
-    val environment = newEnvironment()
-    initializedBootstrap().run(new TexeraWebConfiguration, environment)
-
-    val handler = environment.getApplicationContext.getServletHandler
-    val assets = handler.getServlets.toSeq
-      .find(holder => Option(holder.getServletInstance).exists(_.isInstanceOf[FileAssetServlet]))
-      .getOrElse(fail("no FileAssetServlet was registered"))
-    // Mapped at the root so that Angular's deep links reach the asset servlet (and, missing there,
-    // the 404-to-index rule installed by run()).
-    handler.getServletMappings.toSeq
-      .filter(_.getServletName == assets.getName)
-      .flatMap(_.getPathSpecs)
-      .toSet shouldBe Set("/*")
-
-    // All three FileAssetsBundle arguments, not just the uriPath. With only the mapping asserted,
-    // the source directory and the index file are free -- point the bundle at a directory that
-    // does not exist and the servlet is still registered at "/*", it just serves nothing, while
-    // this test's name still claims it serves the frontend from the filesystem.
-    val servlet = assets.getServletInstance.asInstanceOf[FileAssetServlet]
-    servlet.getIndexFile shouldBe "index.html"
-    val resourcePathField = classOf[FileAssetServlet].getDeclaredField("resourcePath")
-    resourcePathField.setAccessible(true)
-    resourcePathField.get(servlet).asInstanceOf[String] should include("frontend/dist")
-  }
-
   it should "deploy the collaboration websocket endpoint at /wsapi/collab" in {
     val environment = newEnvironment()
     initializedBootstrap().run(new TexeraWebConfiguration, environment)
@@ -477,18 +450,6 @@ class TexeraWebApplicationSpec extends AnyFlatSpec with Matchers {
     resourceClasses should contain(classOf[RolesAllowedDynamicFeature])
   }
 
-  it should "route unmatched requests to the Angular index page" in {
-    assume(
-      databaseReachable,
-      "run() requires a reachable Postgres at the configured JDBC URL (provided in CI)"
-    )
-    ranEnvironment.getApplicationContext.getErrorHandler match {
-      case handler: ErrorPageErrorHandler =>
-        handler.getErrorPages.asScala shouldBe Map("404" -> "/")
-      case other => fail(s"expected an ErrorPageErrorHandler, got $other")
-    }
-  }
-
   it should "enable HTTP sessions on both Jersey and the servlet context" in {
     assume(
       databaseReachable,
@@ -513,20 +474,15 @@ class TexeraWebApplicationSpec extends AnyFlatSpec with Matchers {
     upgradeFilter.getFactory.getPolicy.getIdleTimeout shouldBe 3600000L
   }
 
-  it should "install the cache-control and request-log filters across every dispatch" in {
+  it should "install the request-log filter across every dispatch" in {
     assume(
       databaseReachable,
       "run() requires a reachable Postgres at the configured JDBC URL (provided in CI)"
     )
-    Seq(
-      mappingOf(cacheControlFilter),
-      mappingOf(requestLogFilter)
-    ).foreach { mapping =>
-      mapping.getPathSpecs.toSeq shouldBe Seq("/*")
-      // Errors and forwards are dispatched too, so the cache headers and the access line must not
-      // be limited to REQUEST — the 404-to-index fallback arrives as an ERROR dispatch.
-      mapping.getDispatcherTypes shouldBe EnumSet.allOf(classOf[DispatcherType])
-    }
+    val mapping = mappingOf(requestLogFilter)
+    mapping.getPathSpecs.toSeq shouldBe Seq("/*")
+    // Errors and forwards are dispatched too, so the access line is not limited to REQUEST.
+    mapping.getDispatcherTypes shouldBe EnumSet.allOf(classOf[DispatcherType])
   }
 
   // --- the anonymous request-log filter installed by run() ---
@@ -578,12 +534,6 @@ class TexeraWebApplicationSpec extends AnyFlatSpec with Matchers {
   private def filterHolders: Seq[FilterHolder] =
     ranEnvironment.getApplicationContext.getServletHandler.getFilters.toSeq
 
-  private def cacheControlFilter: Filter =
-    filterHolders
-      .flatMap(holder => Option(holder.getFilter))
-      .find(_.isInstanceOf[StaticAssetCacheFilter])
-      .getOrElse(fail("StaticAssetCacheFilter was not registered"))
-
   private def requestLogFilter: Filter =
     filterHolders
       .flatMap(holder => Option(holder.getFilter))
@@ -627,8 +577,8 @@ class TexeraWebApplicationSpec extends AnyFlatSpec with Matchers {
     events.toSeq
   }
 
-  // A proxy that answers the handled methods and returns nulls/zeros for everything else,
-  // following StaticAssetCacheFilterSpec so the servlet doubles stay dependency-free.
+  // A proxy that answers the handled methods and returns nulls/zeros for everything else, so the
+  // servlet doubles stay dependency-free.
   private def proxy[T](
       cls: Class[T]
   )(handler: PartialFunction[(String, Seq[AnyRef]), AnyRef]): T = {

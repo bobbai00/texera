@@ -18,7 +18,7 @@
 
 """Merge multiple per-module LICENSE-binary files into a single combined
 LICENSE-binary, joining at the license-group level so that each ecosystem
-subsection (Scala/Java jars / Python packages / Angular npm / Agent npm /
+subsection (Scala/Java jars / Python packages / React npm / Agent npm /
 Source files derived) appears under its parent license group rather than
 the inputs being stacked end-to-end.
 
@@ -68,7 +68,6 @@ SUBSECTION_ORDER = [
     "Source files derived",          # prefix; full headers vary by license name
     "Scala/Java jars:",
     "Python packages:",
-    "Angular / npm packages:",
     "React / npm packages:",
     "Agent service npm packages:",
 ]

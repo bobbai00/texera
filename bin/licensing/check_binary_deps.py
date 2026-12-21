@@ -17,11 +17,10 @@
 # under the License.
 
 """Diff actually-bundled deps against LICENSE-binary for one ecosystem
-(jar | npm | react-npm | agent-npm | python). Exits non-zero on drift.
+(jar | react-npm | agent-npm | python). Exits non-zero on drift.
 
 Usage:
   check_binary_deps.py jar       <dist-lib-dir-1> [<dist-lib-dir-2> ...]
-  check_binary_deps.py npm       <path-to-frontend-3rdpartylicenses.json>
   check_binary_deps.py react-npm <path-to-frontend-react-3rdpartylicenses.json>
   check_binary_deps.py agent-npm <path-to-agent-service-3rdpartylicenses.json>
   check_binary_deps.py python    <path-to-pip-licenses.csv>
@@ -56,7 +55,6 @@ PER_MODULE_LICENSE_BINARIES: list[str] = [
     "result-service/LICENSE-binary",
     "amber/LICENSE-binary-java",
     "amber/LICENSE-binary-python",
-    "frontend/LICENSE-binary",
     "frontend-react/LICENSE-binary",
     "agent-service/LICENSE-binary",
 ]
@@ -64,7 +62,6 @@ PER_MODULE_LICENSE_BINARIES: list[str] = [
 # Maps each npm bundle kind to its label; matching ECO_HEADERS must appear in
 # concat_license_binary.SUBSECTION_ORDER.
 NPM_BUNDLES = {
-    "npm":       "npm packages",
     "react-npm": "frontend-react npm packages",
     "agent-npm": "agent-service npm packages",
 }
@@ -72,7 +69,6 @@ NPM_BUNDLES = {
 # Primary requirement files used to mark deps as "direct" (vs. transitive).
 PRIMARY_REQUIREMENTS = {
     "python":    ["amber/requirements.txt", "amber/operator-requirements.txt"],
-    "npm":       ["frontend/package.json"],
     "react-npm": ["frontend-react/package.json"],
     "agent-npm": ["agent-service/package.json"],
     # All SBT files in the repo are scanned for libraryDependencies entries.
@@ -112,7 +108,6 @@ TEXERA_OWN_JAR_PREFIX = "org.apache.texera."
 ECO_HEADERS = {
     "jar":       "Scala/Java jars:",
     "python":    "Python packages:",
-    "npm":       "Angular / npm packages",
     "react-npm": "React / npm packages",
     "agent-npm": "Agent service npm packages",
 }
@@ -120,7 +115,6 @@ ECO_HEADERS = {
 # Used to point the user at a concrete file in the failure report when --license-binary is
 # not passed (the npm bundles' and python's CI invocations don't pass it).
 DEFAULT_TARGET_FILE = {
-    "npm":       "frontend/LICENSE-binary",
     "react-npm": "frontend-react/LICENSE-binary",
     "agent-npm": "agent-service/LICENSE-binary",
     "python":    "amber/LICENSE-binary-python",
@@ -274,11 +268,10 @@ def collect_jars(lib_dirs) -> set[str]:
 
 
 def collect_npm(path: Path) -> tuple[set[str], dict[str, str]]:
-    """3rdpartylicenses.json emitted by license-webpack-plugin (configured in
-    frontend/custom-webpack.config.js): a JSON array of {name, version, license}
-    entries scoped to the actual webpack bundle. Vite's build.license (configured
-    in frontend-react/vite.config.ts) writes the same shape using 'identifier'
-    instead of 'license'. Returns (items, licenses) where items is the set of
+    """3rdpartylicenses.json: a JSON array of {name, version, license} entries
+    scoped to the actual bundle. Vite's build.license (configured in
+    frontend-react/vite.config.ts) names the license 'identifier' instead of
+    'license'. Returns (items, licenses) where items is the set of
     '<name>@<version>' keys and licenses maps each key to its declared license
     string (when present)."""
     data = json.loads(path.read_text())

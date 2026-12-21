@@ -19,7 +19,6 @@
 
 package org.apache.texera.web
 
-import com.github.dirkraft.dropwizard.fileassets.FileAssetsBundle
 import com.typesafe.scalalogging.LazyLogging
 import io.dropwizard.auth.AuthValueFactoryProvider
 import io.dropwizard.configuration.{EnvironmentVariableSubstitutor, SubstitutingSourceProvider}
@@ -58,7 +57,7 @@ import org.apache.texera.web.resource.dashboard.user.workflow.{
 import org.apache.texera.web.service.CatalogSetup
 import org.apache.texera.web.service.execution.ExecutionClosingJob
 import org.eclipse.jetty.server.session.SessionHandler
-import org.eclipse.jetty.servlet.{ErrorPageErrorHandler, FilterHolder}
+import org.eclipse.jetty.servlet.FilterHolder
 import org.eclipse.jetty.websocket.server.WebSocketUpgradeFilter
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature
 
@@ -94,8 +93,6 @@ class TexeraWebApplication
         new EnvironmentVariableSubstitutor(false)
       )
     )
-    // serve static frontend GUI files
-    bootstrap.addBundle(new FileAssetsBundle("../../frontend/dist", "/", "index.html"))
     // add websocket bundle
     bootstrap.addBundle(new WebsocketBundle(classOf[CollaborationResource]))
     // register the Scala module and the loop-variable module on dropwizard's default object
@@ -126,11 +123,6 @@ class TexeraWebApplication
       StorageConfig.jdbcPassword,
       applicationName = "texera-dashboard"
     )
-
-    // redirect all 404 to index page, according to Angular routing requirements
-    val eph = new ErrorPageErrorHandler
-    eph.addErrorPage(404, "/")
-    environment.getApplicationContext.setErrorHandler(eph)
 
     val webSocketUpgradeFilter =
       WebSocketUpgradeFilter.configureContext(environment.getApplicationContext)
@@ -193,13 +185,6 @@ class TexeraWebApplication
       case NonFatal(failure) =>
         logger.warn("The lineage of workflow versions saved without it was not recorded.", failure)
     }
-
-    // Set Cache-Control on static frontend asset responses.
-    environment.getApplicationContext.addFilter(
-      new FilterHolder(new StaticAssetCacheFilter),
-      "/*",
-      java.util.EnumSet.allOf(classOf[javax.servlet.DispatcherType])
-    )
 
     // Route request logs through SLF4J, controlled by TEXERA_SERVICE_LOG_LEVEL.
     // TODO: replace with RequestLoggingFilter.register() from common/auth once Dropwizard is upgraded to 4.x

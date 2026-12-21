@@ -109,7 +109,6 @@ val dropwizardDependencies = Seq(
   "io.dropwizard" % "dropwizard-auth" % dropwizardVersion,
   // https://mvnrepository.com/artifact/com.github.toastshaman/dropwizard-auth-jwt
   "com.github.toastshaman" % "dropwizard-auth-jwt" % "1.1.2-0",
-  "com.github.dirkraft.dropwizard" % "dropwizard-file-assets" % "0.0.2",
   "io.dropwizard-bundles" % "dropwizard-redirect-bundle" % "1.3.5",
   "com.liveperson" % "dropwizard-websockets" % "1.3.14",
   // The JAX-RS API the web resources are written against: 2.1 is the first that names the
