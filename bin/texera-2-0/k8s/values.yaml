@@ -21,11 +21,9 @@
 # too (texera.imageRegistry, texera.imageTag, texeraImages.pullPolicy, texeraEnvVars), so one registry
 # and one tag name every image.
 
-# The React app, served at /alpha/ (frontend-react/Dockerfile). With atRoot, the address itself (/) sends people
-# there; the Angular app keeps its own paths. Off, / is the Angular app's, as the chart has it.
+# The React app, served at /alpha/ (frontend-react/Dockerfile). The address itself (/) sends people there.
 reactFrontend:
   enabled: true
-  atRoot: true
   # The scheme / sends people on with: https where TLS ends before the gateway, as at a cloud's load balancer, which
   # the gateway sees as http. Empty keeps the scheme the request came with.
   rootScheme: ""

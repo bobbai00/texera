@@ -195,7 +195,7 @@ class WorkflowCompilationResourceSpec
   it should "tag the response body with type=success so the frontend can route on the discriminator" in {
     // The @JsonTypeInfo on WorkflowCompilationResponse writes a `type` field.
     // Both polymorphic deserialization (round-tripping through the trait) and
-    // a raw-JSON `type == "success"` check need to hold so the Angular client
+    // a raw-JSON `type == "success"` check need to hold so the frontend
     // can branch without depending on Scala class names.
     val text = textOp("north\nsouth")
     val limit = limitOp(1)

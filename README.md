@@ -22,8 +22,8 @@
 <p align="center">
   <a href="https://texera.apache.org/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="frontend/src/assets/logos/apache-texera-logo-white.svg">
-      <img src="frontend/src/assets/logos/apache-texera-logo.svg" alt="Apache Texera logo" height="120px"/>
+      <source media="(prefers-color-scheme: dark)" srcset="frontend-react/src/assets/logos/apache-texera-logo-white.svg">
+      <img src="frontend-react/src/assets/logos/apache-texera-logo.svg" alt="Apache Texera logo" height="120px"/>
     </picture>
   </a>
   <br>

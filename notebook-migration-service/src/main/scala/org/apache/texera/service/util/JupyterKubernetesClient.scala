@@ -117,8 +117,8 @@ class JupyterKubernetesClient(client: io.fabric8.kubernetes.client.KubernetesCli
 object JupyterKubernetesClient {
 
   /**
-    * Built on demand rather than at object initialisation: the single-node and local-dev
-    * deployments have no cluster to build a client against, and never provision.
+    * Built on demand rather than at object initialisation: the single-node deployment has no
+    * cluster to build a client against, and never provisions.
     */
   def inCluster: JupyterKubernetesClient =
     new JupyterKubernetesClient(new KubernetesClientBuilder().build())

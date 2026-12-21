@@ -45,7 +45,7 @@ object JupyterTokenDeriver {
   /**
     * Refuses to start per-user Jupyter without a secret: an empty key is public, so anyone
     * could derive another user's token. Only enforced when the feature is on, so the
-    * single-node and local-dev deployments are unaffected.
+    * single-node deployment is unaffected.
     */
   def validateConfiguration(
       jupyterEnabled: Boolean = KubernetesConfig.jupyterEnabled,

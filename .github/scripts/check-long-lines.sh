@@ -38,7 +38,7 @@ fi
 #   flarum.sql: a mysqldump of the forum's seed data; long lines are INSERTs.
 #   apache-texera-logo*.svg: hand-authored logos whose <svg> element, path
 #     data included, sits on one line.
-ALLOWED='^(bin/forum/flarum\.sql|frontend/src/assets/logos/apache-texera-logo(-white)?\.svg|(.*/)?(yarn\.lock|bun\.lock|package-lock\.json|Chart\.lock))$'
+ALLOWED='^(bin/forum/flarum\.sql|frontend-react/src/assets/logos/apache-texera-logo(-white)?\.svg|(.*/)?(yarn\.lock|bun\.lock|package-lock\.json|Chart\.lock))$'
 
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"

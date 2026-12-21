@@ -33,7 +33,7 @@ object JupyterEndpointResolver {
     * Endpoints for the user's Jupyter, or None when they have none.
     *
     * With per-user Jupyter off, every user resolves to the statically configured server: that
-    * is how the single-node and local-dev deployments run one shared JupyterLab. With it on, a
+    * is how the single-node deployment run one shared JupyterLab. With it on, a
     * user with no registry row has nothing provisioned yet, and falling back to the shared
     * server would hand them somebody else's notebooks.
     */

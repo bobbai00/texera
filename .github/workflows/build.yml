@@ -36,10 +36,6 @@ on:
         required: false
         type: string
         default: ""
-      run_frontend:
-        required: false
-        type: boolean
-        default: true
       run_frontend_react:
         required: false
         type: boolean
@@ -91,123 +87,6 @@ env:
   NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
 
 jobs:
-  frontend:
-    if: ${{ inputs.run_frontend }}
-    runs-on: ${{ matrix.os }}
-    # Only the "Install dependency" step below is bounded, so a spec that
-    # truly hangs would otherwise run to GitHub's implicit 6h cap, holding one
-    # of the 50 concurrent macOS jobs the whole `apache` org shares for that
-    # window. The timeout is based on observed *green* legs rather than a
-    # typical one, because the macOS leg swings hard: 21.1 minutes at its
-    # slowest while still passing, and the variance sits in "Prod build"
-    # (4.5-11.1 min there) more than in the tests (4.4-5.3 min). 45 is ~2x
-    # that worst green leg, so it bounds a runaway without turning a merely
-    # slow macOS runner into a false red — which is the same failure this
-    # job's `fail-fast: false` is here to stop manufacturing.
-    timeout-minutes: 45
-    strategy:
-      # An OS-specific failure should not cancel the other two legs: with the
-      # default fail-fast the surviving jobs report "The operation was
-      # canceled" and the run no longer says whether the failure reproduces
-      # off that OS — exactly the evidence needed to tell a runner flake from
-      # a real break. `platform`, `platform-integration`, `agent-service` and
-      # `infra` opt out for the same reason.
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        include:
-          - os: macos-latest
-            arch: arm64
-          - os: ubuntu-latest
-            arch: x64
-          - os: windows-latest
-            arch: x64
-        node-version:
-          - 24.22.3
-    steps:
-      - name: Checkout Texera
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.checkout_ref || github.sha }}
-          fetch-depth: 0
-      - name: Prepare backport workspace
-        if: ${{ inputs.backport_target_branch != '' }}
-        working-directory: ${{ github.workspace }}
-        run: bash ./.github/scripts/prepare-backport-checkout.sh "${{ inputs.backport_target_branch }}" "${{ inputs.backport_commit_range }}"
-      - name: Setup node
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node-version }}
-          architecture: ${{ matrix.arch }}
-      - uses: actions/cache@v6
-        with:
-          path: frontend/.yarn/cache
-          key: ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.node-version }}-yarn-cache-v4-${{ hashFiles('**/yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.node-version }}-yarn-cache-v4-
-      - name: Prepare Yarn 4.14.1
-        run: corepack enable && corepack prepare yarn@4.14.1 --activate
-      - name: Setup Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Install dependency
-        timeout-minutes: 20
-        run: yarn --cwd frontend install --immutable --inline-builds --network-timeout=100000
-      # ng-zorro-antd declares @angular/cdk as a regular dependency, so a bump of either side can give
-      # the bundle a second cdk copy -- each with its own ScrollDispatcher, so overlays stop following
-      # registered scroll containers (see property-editor.component.html). The lock keeps one copy
-      # (yarn dedupe @angular/cdk); this fails as soon as it does not.
-      - name: Check @angular/cdk is installed once
-        run: yarn --cwd frontend dedupe --check @angular/cdk
-      - name: Lint with Prettier & ESLint
-        run: yarn --cwd frontend format:ci
-      - name: Prod build
-        run: yarn --cwd frontend run build:ci
-      - name: Check bundled npm packages against per-module LICENSE-binary files
-        if: matrix.os == 'ubuntu-latest'
-        run: ./bin/licensing/check_binary_deps.py ${{ inputs.mode == 'PR' && '--ignore-transitive-version' || '' }} npm frontend/dist/3rdpartylicenses.json
-      - name: Run frontend unit tests
-        run: yarn --cwd frontend run test:ci
-      - name: Upload frontend coverage to Codecov
-        if: matrix.os == 'ubuntu-latest' && always()
-        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./frontend/coverage/**/lcov.info
-          flags: frontend
-          fail_ci_if_error: false
-      - name: Upload frontend unit test results to Codecov
-        # vitest.config.ts adds a `junit` reporter that writes to junit.xml
-        # in the working dir; the @angular/build:unit-test runner forwards
-        # vitest config through unchanged.
-        if: matrix.os == 'ubuntu-latest' && !cancelled()
-        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./frontend/junit.xml
-          flags: frontend
-          report_type: test_results
-          disable_search: true
-          fail_ci_if_error: false
-      - name: Install Playwright Chromium
-        run: yarn --cwd frontend playwright install ${{ matrix.os == 'ubuntu-latest' && '--with-deps' || '' }} chromium
-      - name: Run frontend browser-mode tests
-        run: yarn --cwd frontend ng run gui:test-browser
-      - name: Upload frontend browser-mode test results to Codecov
-        # vitest.browser.config.ts emits junit-browser.xml (distinct from
-        # the unit-test report). Same `frontend` flag — Codecov merges
-        # multi-file uploads under one flag.
-        if: matrix.os == 'ubuntu-latest' && !cancelled()
-        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./frontend/junit-browser.xml
-          flags: frontend
-          report_type: test_results
-          disable_search: true
-          fail_ci_if_error: false
-
   frontend-react:
     # Skip on backport builds: release branches do not include frontend-react/.
     if: ${{ inputs.run_frontend_react && inputs.backport_target_branch == '' }}
@@ -223,7 +102,6 @@ jobs:
       - name: Setup node
         uses: actions/setup-node@v7
         with:
-          # Matches the frontend job's pinned Node.
           node-version: 24.19.0
       - name: Prepare Yarn
         run: corepack enable
@@ -1391,7 +1269,6 @@ jobs:
     # Generic project-tooling job — runs the lightweight (no docker, no
     # sbt, no live stack) unit and smoke tests for anything under
     # `bin/` that doesn't belong to a specific service. Today that's
-    #   • bin/local-dev*     dev-loop stack manager + TUI
     #   • bin/licensing/*    LICENSE-binary version-drift checker
     # New tooling test suites should land here too — bias against
     # spinning up another CI job unless the suite needs docker / a
@@ -1402,8 +1279,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Not ubuntu-slim: the bin/local-dev tests rely on the runner's
-        # preinstalled JDK 17, which ubuntu-slim does not ship.
         os: [ubuntu-latest, macos-latest]
         python-version: ["3.12"]
     steps:
@@ -1420,9 +1295,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install Python test deps
-        # amber/dev-requirements.txt pins both `pytest` and `textual` — the
-        # latter so a fresh dev who follows the AGENTS.md venv-setup
-        # instructions ends up with the TUI working.
+        # amber/dev-requirements.txt pins `pytest`.
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r amber/dev-requirements.txt
@@ -1445,16 +1318,15 @@ jobs:
           fi
       - name: Run Python unit tests
         # `pytest bin/` discovers every `test_*.py` recursively — covers
-        # bin/local-dev/tests (TUI helpers, dirty detection) and
-        # bin/licensing (LICENSE-binary version-drift checker) in one
-        # pass, and any future tooling test suite under bin/ comes
-        # along without this workflow being edited.
+        # bin/licensing (LICENSE-binary version-drift checker), and any
+        # future tooling test suite under bin/ comes along without this
+        # workflow being edited.
         run: python -m pytest bin/ -v --tb=short
 
   pyright-language-service:
     # Typecheck-only job for the standalone Pyright LSP bridge (the language
-    # server the frontend code editor talks to). It is not part of the
-    # frontend yarn workspace and has no other CI coverage, so a dependency
+    # server the workflow editor's code panel talks to). It is not part of
+    # the frontend's yarn workspace and has no other CI coverage, so a dependency
     # bump here — e.g. a Dependabot vscode-languageserver major — would
     # otherwise merge unvalidated. `yarn install --frozen-lockfile` proves
     # the committed classic-yarn lockfile still resolves against the bumped
@@ -1480,7 +1352,6 @@ jobs:
       - name: Setup node
         uses: actions/setup-node@v7
         with:
-          # Matches the frontend job's pinned Node.
           node-version: 24.22.3
       - name: Prepare Yarn 1.22.22
         # The package ships a classic (v1) lockfile; pin the matching Yarn

@@ -187,7 +187,7 @@ class WorkflowToPythonResourceSpec
   it should "tag the body with type=success and carry the script the plan translates to" in {
     // The @JsonTypeInfo on WorkflowToPythonResponse writes a `type` field. Both
     // polymorphic deserialization and a raw-JSON `type == "success"` check need
-    // to hold, so the Angular client can branch without depending on Scala class
+    // to hold, so the frontend can branch without depending on Scala class
     // names.
     val response = postExport(chainOf(distinctOp("distinct"), limitOp("limit", 5)))
     val body = response.readEntity(classOf[String])

@@ -80,7 +80,7 @@ Each tutorial will include screenshots, sample data, and workflow files you can 
 If you’ve built a useful workflow or want to help new users learn Texera, you can contribute your own tutorial:
 1. Create a Markdown page under `content/docs/tutorials/`.
 2. Include any relevant `.json` workflow files or sample datasets.
-3. Submit a pull request following our [Contribution Guidelines](/docs/contribution-guidelines/).
+3. Submit a pull request following `CONTRIBUTING.md` in the repository.
 
 ---
 

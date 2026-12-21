@@ -27,7 +27,6 @@ develop, build, and deploy Texera. Most scripts expect to be run **from the
 
 | Entry point | Purpose |
 | --- | --- |
-| `local-dev.sh` | Single entry point for the local dev stack — brings infra up/down in Docker while backend, frontend, and agent-service run natively. Run `bin/local-dev.sh --help`. Implementation lives in [`local-dev/`](local-dev/README.md). |
 
 ## Deployment
 
@@ -56,7 +55,7 @@ byte the same. Everything that would otherwise drift is pinned:
 | --- | --- |
 | Base images | the digest in each `FROM` (Renovate refreshes them weekly) |
 | apt and pip packages | `PACKAGE_SNAPSHOT`, a UTC date: [`dockerfiles/snapshot/install.sh`](dockerfiles/snapshot/install.sh) installs from snapshot.ubuntu.com / snapshot.debian.org and from PyPI as they stood at 00:00 that day |
-| Timestamps (jars, dist zips, the frontend build number, `/etc/shadow`, layer mtimes) | `SOURCE_DATE_EPOCH`, the commit time |
+| Timestamps (jars, dist zips, `/etc/shadow`, layer mtimes) | `SOURCE_DATE_EPOCH`, the commit time |
 | BuildKit | `moby/buildkit:v0.33.1`, set in `.github/workflows/build-and-push-images.yml`; other versions can produce different digests |
 
 `build-images.sh` and the image workflow pass both. To rebuild one image by
@@ -87,7 +86,6 @@ Prebuilt images published by the Texera team are on the
 
 | Script | Purpose |
 | --- | --- |
-| `frontend-proto-gen.sh` | Generate the frontend (TypeScript) code from protobuf definitions. |
 | `python-proto-gen.sh` | Generate the Python code from protobuf definitions. |
 | `fix-format.sh` | Run the repository's code formatters. |
 | `protoc-version.txt` | Pins the `protoc` version used by the proto-gen scripts. |

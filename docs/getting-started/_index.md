@@ -32,8 +32,9 @@ This section helps you quickly configure and launch Texera, and access the user 
 
 To begin, please follow our [Installation Guide](/docs/getting-started/install-texera/) to set up Texera for your environment.
 
-Once Texera is installed and running, open your web browser and navigate to its local URL:
+Once Texera is installed and running, open your web browser and navigate to its local URL, which sends you on to
+the app at `/alpha/`:
 
 ```bash
-http://localhost:4200
+http://localhost:8080
 ```

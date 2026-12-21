@@ -121,7 +121,7 @@ values() {
           TEXERA_ENVIRONMENT_BUILDS_BUCKET: $o.buckets.value.environments
         }
       }
-    # The Angular editor'"'"'s Python language server is published for x86 only.
+    # The editor'"'"'s Python language server is published for x86 only.
     | if $architecture == "arm64" then .pythonLanguageServer = {replicaCount: 0} else . end
   ' >"$BUILD/values.json")
 }

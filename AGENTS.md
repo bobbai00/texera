@@ -22,7 +22,7 @@
 ## Architecture Map
 
 Apache Texera: Scala/sbt backend services + the Amber workflow execution
-engine, two frontends (Angular and React), and the agent service. JVM
+engine, the React frontend, and the agent service. JVM
 modules wired in [`build.sbt`](build.sbt).
 
 | Area | Path | Detail |
@@ -30,8 +30,7 @@ modules wired in [`build.sbt`](build.sbt).
 | Workflow execution engine (Amber) | `amber/` | [amber/README.md](amber/README.md) |
 | Backend services | `config-service/`, `access-control-service/`, `file-service/`, `computing-unit-managing-service/`, `workflow-compiling-service/`, `notebook-migration-service/`, `result-service/` | `build.sbt` |
 | Shared Scala libs | `common/` (`auth`, `config`, `dao`, `util`, `workflow-core`, `workflow-operator`, `pybuilder`) | `build.sbt` |
-| Frontend (Angular, main UI) | `frontend/` | [frontend/README.md](frontend/README.md) |
-| Frontend (React, pages under `/alpha/`) | `frontend-react/` | [frontend-react/README.md](frontend-react/README.md) |
+| Frontend (React, served at `/alpha/`) | `frontend-react/` | [frontend-react/README.md](frontend-react/README.md) |
 | Agent service (Bun/TS, LLM agents) | `agent-service/` | `agent-service/package.json` |
 | Pyright language service | `pyright-language-service/` | [pyright-language-service/README.md](pyright-language-service/README.md) |
 | Deploy scripts / Dockerfiles | `bin/` | [README](bin/README.md) / [k8s](bin/k8s/README.md) / [single-node](bin/single-node/README.md) |
@@ -45,19 +44,13 @@ modules wired in [`build.sbt`](build.sbt).
 | `amber/src/main/python/pyamber` | Python engine (`pyamber`) — bridge to the Scala engine |
 | `amber/src/main/python/pytexera` | Python operator SDK exposed to UDFs |
 
-### Two frontends
+### The frontend
 
-Texera has two frontends and one backend. Both run side by side; the React
-frontend does not replace the Angular frontend.
-
-| Frontend | Path | Start | Dev server | Answers |
-| --- | --- | --- | --- | --- |
-| Angular (main UI) | `frontend/` | `bin/local-dev.sh up` | `localhost:4200` | Every page outside `/alpha/`. Forwards `/api/…` to the backend services. |
-| React | `frontend-react/` | `yarn dev` in `frontend-react/` | `localhost:5173` | Pages under `/alpha/`, sign-in included. Sends `/api/…` to a gateway: `TEXERA_GATEWAY` (default `http://127.0.0.1:18080`, the end-to-end stack), or the services of `bin/local-dev.sh` with `TEXERA_LOCAL_DEV=1`. |
-
-The React frontend signs people in itself and reaches the backend through a
-gateway, so it needs one running: the end-to-end stack (`yarn stack:up` in
-`frontend-react/`) or `bin/local-dev.sh`. Launch steps:
+Texera has one frontend, the React app in `frontend-react/`, served at
+`/alpha/`; the site's address itself sends people there. `yarn dev` in
+`frontend-react/` serves it at `localhost:5173` and sends `/api/…` to a
+gateway: `TEXERA_GATEWAY` (default `http://127.0.0.1:18080`, the end-to-end
+stack, `yarn stack:up` in `frontend-react/`). Launch steps:
 [frontend-react/README.md](frontend-react/README.md#quick-start).
 
 ## Where Things Live
@@ -69,7 +62,7 @@ gateway, so it needs one running: the end-to-end stack (`yarn stack:up` in
 | PR template | [.github/PULL_REQUEST_TEMPLATE](.github/PULL_REQUEST_TEMPLATE) |
 | Issue templates | [bug](.github/ISSUE_TEMPLATE/bug-template.yaml) / [task](.github/ISSUE_TEMPLATE/task-template.yaml) / [feature](.github/ISSUE_TEMPLATE/feature-template.yaml) |
 | License-header coverage; vendored `workflow-operator` | [.licenserc.yaml](.licenserc.yaml); [project/AddMetaInfLicenseFiles.scala](project/AddMetaInfLicenseFiles.scala) |
-| Run the local dev stack (infra in Docker; backend/frontend/agent-service native) | [bin/local-dev.sh](bin/local-dev/README.md) |
+| Run a stack to develop against | [frontend-react/README.md](frontend-react/README.md#quick-start) (`yarn stack:up`) |
 | Single-node / k8s deploy | [single-node](bin/single-node/README.md), [k8s](bin/k8s/README.md) |
 
 If a topic is above, **read that file** instead of asking here.
@@ -98,12 +91,9 @@ Reset to `upstream/main` at start; `git log upstream/main..HEAD` should
 contain only this PR's commits before pushing; remove the worktree after
 merge.
 
-Prefer [`bin/local-dev.sh`](bin/local-dev/README.md) to run the stack while
-developing. Its native services bind fixed ports and share one PID/state dir,
-so only one worktree's stack runs at a time: `bin/local-dev.sh down` in the
-old worktree before switching, then `up` in the new one. Use the
-non-interactive CLI subcommands (`up` / `down` / `status` / `logs`); the
-interactive TUI (`-i`) is for humans, not agents.
+Run the end-to-end stack (`yarn stack:up` in `frontend-react/`) to develop
+against: its containers and networks have names of their own, so it runs
+beside another stack, and `yarn stack:down` stops it.
 
 ### Environment
 
@@ -161,11 +151,11 @@ Short, **Conventional Commits**, same shape for branch and commit subject.
 | Feature | `feat/agent-workflow-edit` | `feat(agent-service): enable workflow edit` |
 | Bug fix | `fix/marker-replay` | `fix(amber): marker replay during reconfiguration` |
 | Tests | `test/pyamber-handlers` | `test(pyamber): add handler unit tests` |
-| Chore | `chore/angular-21` | `chore(deps, frontend): upgrade to Angular 21` |
+| Chore | `chore/vite-9` | `chore(deps, frontend-react): upgrade to Vite 9` |
 | CI | `ci/merge-queue-stacking` | `ci: stack merge-queue builds by module` |
 
 Both ≤ ~60 chars. For code changes, if you use a scope, use the module name
-(`amber`, `pyamber`, `frontend`, `agent-service`, `file-service`, …) — not
+(`amber`, `pyamber`, `frontend-react`, `agent-service`, `file-service`, …) — not
 `amber-python`. No `Co-authored-by:` trailer for the repo owner.
 
 **Choosing the type** turns on what happens to the behavior, not on how big

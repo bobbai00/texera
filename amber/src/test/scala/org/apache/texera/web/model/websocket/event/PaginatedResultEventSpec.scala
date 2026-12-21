@@ -45,7 +45,7 @@ import scala.jdk.CollectionConverters.IteratorHasAsScala
   *      `columnLimit`) and only `pageIndex` is projected. Passing `pageSize` instead
   *      type-checks too, so the fixture keeps `pageIndex` (3) far from `pageSize` (25).
   *
-  * The emitted field set is pinned as well: the Angular `PaginatedResultEvent` declares
+  * The emitted field set is pinned as well: the frontend's `PaginatedResultEvent` declares
   * exactly `requestID`, `operatorID`, `pageIndex`, `table` and `schema`, so none of the
   * request's column/pagination bookkeeping may leak onto the wire.
   */
@@ -93,7 +93,7 @@ class PaginatedResultEventSpec extends AnyFlatSpec with Matchers {
     event.schema should contain theSameElementsInOrderAs schema
   }
 
-  "the projected event" should "serialize to exactly the fields the Angular client declares" in {
+  "the projected event" should "serialize to exactly the fields the frontend declares" in {
     val json = objectMapper.readTree(
       objectMapper.writeValueAsString(PaginatedResultEvent(request, table, schema, 40))
     )

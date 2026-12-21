@@ -24,7 +24,7 @@ package org.apache.texera.dao
   * outcome of its closing record (`workflow_executions.outcome`, one of [[Ended]]), and an open
   * one's is read from its log in the lake (`OpenExecutionStatuses` in the Dashboard service).
   * They live beside the table because every service that tells a status needs them. The frontend
-  * names them in `frontend/src/app/dashboard/type/workflow-executions-entry.ts`.
+  * names them in `frontend-react/src/features/execution/api.ts`.
   */
 object WorkflowExecutionStatus {
 

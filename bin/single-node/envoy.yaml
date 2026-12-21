@@ -16,8 +16,7 @@
 # under the License.
 
 # The gateway of the single-node deployment: a browser reaches Texera's services and a computing
-# unit through it. Local development runs it too, in front of the services it runs on the host
-# (bin/local-dev).
+# unit through it.
 #
 # It is Envoy, the proxy the Kubernetes deployment runs too. There Envoy Gateway programs it
 # from bin/k8s/templates/base/gateway; here this file says the same to a standalone Envoy:
@@ -190,7 +189,7 @@ static_resources:
                               "@type": type.googleapis.com/envoy.config.route.v3.FilterConfig
                               config: {}
 
-                        # Everything else is the Dashboard service's: the web application itself.
+                        # Everything else is the Dashboard service's.
                         - match: { prefix: / }
                           route: { cluster: dashboard-service, timeout: 0s, idle_timeout: 60s }
 
@@ -221,9 +220,7 @@ static_resources:
 
     # The services, each by its name on the deployment's network. Envoy looks a name up again
     # every five seconds, so a service that was recreated is found at its new address. It asks
-    # the system, as for the units, which also reads the names a container's /etc/hosts maps:
-    # local development runs the services on the host, and maps their names to the host's
-    # address (bin/local-dev/docker-compose.override.yml).
+    # the system, as for the units, which also reads the names a container's /etc/hosts maps.
     - name: dashboard-service
       type: STRICT_DNS
       connect_timeout: 10s

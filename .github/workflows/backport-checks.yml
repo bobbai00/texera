@@ -129,7 +129,6 @@ jobs:
       backport_target_branch: ${{ matrix.target }}
       backport_commit_range: ${{ format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) }}
       job_name_suffix: ""
-      run_frontend: ${{ needs.precheck.outputs.run_frontend == 'true' }}
       run_frontend_react: ${{ needs.precheck.outputs.run_frontend_react == 'true' }}
       run_amber: ${{ needs.precheck.outputs.run_amber == 'true' }}
       run_amber_integration: ${{ needs.precheck.outputs.run_amber_integration == 'true' }}

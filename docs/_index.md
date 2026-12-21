@@ -36,9 +36,6 @@ Learn by doing. Explore step-by-step guides on how to use the UI, create dataset
 ### 🧠 [Concepts](/docs/concepts/)
 Deep dive into the theoretical framework behind Texera. Learn about Operators, Workflows, scalable execution, and how the core architecture hums under the hood.
 
-### 🛠️ [Contribution Guidelines](/docs/contribution-guidelines/)
-Want to build out Texera? Find resources on setting up a local microservice development environment, writing Java or Python operators, navigating making contributions, and understanding our code standards.
-
 ### 📖 [Reference & Examples](/docs/reference/)
 Explore reference materials, past GUI screenshots, example workflows, and API specifications.
 

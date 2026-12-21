@@ -59,21 +59,12 @@ import java.time.Instant
   * `TexeraWebSocketEvent` carries
   * `@JsonTypeInfo(use = Id.NAME, include = As.PROPERTY, property = "type")` and none of
   * its `@JsonSubTypes.Type` entries supply `name =`, so the wire id is Jackson's
-  * `TypeNameIdResolver` default: the BARE SIMPLE CLASS NAME. The Angular client
-  * switches on those literals; `frontend/src/app/workspace/types/workflow-websocket.interface.ts`
-  * spells the rule out:
-  *
-  *   "Each type definition MUST follow the following rules:
-  *    in either TexeraWebsocketRequestTypeMap or TexeraWebsocketEventTypeMap
-  *    add a map entry:
-  *    1. key is the 'type' string, it must be the same as corresponding backend class name
-  *    2. value is the payload this request/event needs"
-  *
-  * Its `TexeraWebsocketEventTypeMap` keys include `HeartBeatResponse`, `RequestRefusedEvent`,
+  * `TypeNameIdResolver` default: the BARE SIMPLE CLASS NAME. The frontend
+  * switches on those literals (`frontend-react/src/lib/execution/protocol.ts`), which name
+  * events such as `HeartBeatResponse`, `RequestRefusedEvent`,
   * `WorkflowStateEvent`, `OperatorStatisticsUpdateEvent`, `WebResultUpdateEvent`,
   * `WorkflowErrorEvent`, `ConsoleUpdateEvent`, `PaginatedResultEvent`,
-  * `PythonExpressionEvaluateResponse`, `WorkerAssignmentUpdateEvent`,
-  * `ModifyLogicCompletedEvent`, `ExecutionDurationUpdateEvent`, `ClusterStatusUpdateEvent`,
+  * `WorkerAssignmentUpdateEvent`, `ExecutionDurationUpdateEvent`, `ClusterStatusUpdateEvent`,
   * `RegionUpdateEvent` and `RegionStateEvent`. Renaming a Scala event class compiles fine on both sides and
   * silently drops the corresponding UI update -- that is what this spec guards.
   *
@@ -268,7 +259,7 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
     ofARun.get("state").asText() shouldBe "Paused"
     ofARun.get("executionId").isIntegralNumber shouldBe true
     ofARun.get("executionId").asLong() shouldBe executionId
-    // The Angular WorkflowStateInfo declares `executionId?`: the state of no run leaves the key
+    // The frontend's WorkflowStateInfo declares `executionId?`: the state of no run leaves the key
     // out, rather than sending a null the client would keep as an execution.
     val ofNoRun = objectMapper.readTree(write(WorkflowStateEvent("Uninitialized", None)))
     ofNoRun.get("state").asText() shouldBe "Uninitialized"
@@ -290,7 +281,7 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
     ofAStart.get("executionId").isIntegralNumber shouldBe true
     ofAStart.get("executionId").asLong() shouldBe executionId
     ofAStart.get("message").asText() shouldBe "why-1"
-    // The Angular RequestRefusedEvent declares `request?` and `executionId?`: a frame that reads
+    // The frontend's RequestRefusedEvent declares `request?` and `executionId?`: a frame that reads
     // as no request leaves both keys out.
     val ofNoRequest = objectMapper.readTree(write(RequestRefusedEvent(None, None, "why-2")))
     ofNoRequest.has("request") shouldBe false
@@ -302,7 +293,7 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
     // JSONUtils calls setSerializationInclusion twice (NON_NULL then NON_ABSENT) and
     // the second call replaces the first, so the effective rule is NON_ABSENT — which
     // subsumes NON_NULL but is NOT NON_EMPTY.
-    // The Angular WorkflowResultUpdateEvent reads `updates` and `tableStats`
+    // The frontend's WorkflowResultUpdateEvent reads `updates` and `tableStats`
     // unconditionally, so tightening the inclusion rule would break the result panel.
     val json = objectMapper.readTree(write(WebResultUpdateEvent(27L, Map.empty, Map.empty)))
     json.get("type").asText() shouldBe "WebResultUpdateEvent"
@@ -315,7 +306,7 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
 
   it should "carry the id of the execution its updates belong to" in {
     // The browser reads that execution's pages from result-service by this id, under the name the
-    // Angular WorkflowResultUpdateEvent declares.
+    // the frontend's WorkflowResultUpdateEvent declares.
     val json = objectMapper.readTree(write(WebResultUpdateEvent(28L, Map.empty, Map.empty)))
     json.get("executionId").isIntegralNumber shouldBe true
     json.get("executionId").asLong() shouldBe 28L
@@ -354,7 +345,7 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
     // The only Option-typed field reachable from a registered event is scalapb's
     // EvaluatedValue.value. Include.NON_ABSENT would drop an Option.empty, but scalapb's
     // generated `getValue` accessor wins Jackson's bean introspection and yields
-    // TypedValue.defaultInstance instead. The Angular EvaluatedValue declares
+    // TypedValue.defaultInstance instead. The frontend's EvaluatedValue declares
     // `value: TypedValue` as REQUIRED and dereferences it, so the field must stay
     // present -- and must never be emitted as null.
     val json = objectMapper.readTree(
@@ -367,7 +358,7 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
     value.get("expandable").asBoolean() shouldBe false
   }
 
-  "WorkflowErrorEvent" should "expose every fatal-error field the Angular client reads" in {
+  "WorkflowErrorEvent" should "expose every fatal-error field the frontend reads" in {
     // The TS WorkflowFatalError reads message/details/operatorId/workerId/type.name and
     // timestamp.{seconds,nanos}; all values below differ so a transposition fails.
     val error = objectMapper
@@ -382,7 +373,7 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
     error.get("timestamp").get("seconds").asLong() shouldBe 1_700_000_000L
   }
 
-  "ConsoleUpdateEvent" should "expose every console-message field the Angular client reads" in {
+  "ConsoleUpdateEvent" should "expose every console-message field the frontend reads" in {
     val message = objectMapper
       .readTree(write(ConsoleUpdateEvent("op-console", Seq(consoleMessage))))
       .get("messages")

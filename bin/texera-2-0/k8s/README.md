@@ -23,7 +23,7 @@ The chart in `bin/k8s` runs what upstream Texera runs. This folder adds what Tex
 until now only the Docker Compose test stack had (`frontend-react/e2e/stack`):
 
 1. The React app: Its build, served at `/alpha/` (`frontend-react/Dockerfile`). The address itself sends people
-   there (`reactFrontend.atRoot`), and the Angular app keeps its own paths, such as `/login` and `/user/workflow/<id>`.
+   there.
 2. The shared editing service: The rooms the React app's editor and the agent edit a workflow in.
 3. The Resource Catalog Service: The unified resource API, `/api/v1`: what every kind of resource shares, and
    conversations.
@@ -165,7 +165,8 @@ On a deployment others can reach, `E2E_ADMIN_PASSWORD` is the administrator's pa
 ## What Running On Kubernetes Showed
 
 1. Units: The React app could not make a computing unit of the cluster: it sent no memory for the engine
-   and no shared memory, and the unit manager failed. It now sends the Angular app's defaults.
+   and no shared memory, and the unit manager failed. It now sends both (64Mi of shared memory; 1G or 2G for the
+   engine).
 2. Registration: The chart asks for a mailed code and configures no sender of mail, which refuses every
    registration. `values.yaml` here turns the code off.
-3. Images: `texera/pylsp`, the Angular editor's Python language server, is published for x86 only.
+3. Images: `texera/pylsp`, the editor's Python language server, is published for x86 only.

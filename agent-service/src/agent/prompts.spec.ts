@@ -30,7 +30,7 @@ describe("buildSystemPrompt", () => {
     conversational: true,
     outsideTools: ["search_pubmed", "get_citation_network"],
   });
-  /** The prompt of an agent that only builds a workflow, as the one of the Angular app's panel. */
+  /** The prompt of an agent that only builds a workflow. */
   const plain = buildSystemPrompt({ skills: skillsFor([]) });
 
   test("sends the model to the two operator tools, and describes no operator type itself", () => {

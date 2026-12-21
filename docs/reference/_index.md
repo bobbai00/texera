@@ -40,7 +40,7 @@ This section includes reference information for:
 - **Project Structure:** Explanation of major code directories, module dependencies, and naming conventions.
 - **Execution Engine Details:** Low-level reference for engine modules, operators’ lifecycle, and workflow translation.
 - **Operator Framework:** Technical notes on operator registration, metadata, and extension mechanisms.
-- **Frontend Components:** Descriptions of UI module structure, Angular components, and visualization hooks.
+- **Frontend Components:** Descriptions of UI module structure, React components, and visualization hooks.
 - **Persistence and Storage:** Information about Texera’s internal storage models, catalog, and workflow metadata.
 
 ---

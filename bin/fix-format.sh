@@ -41,7 +41,7 @@ if [[ -z "${TEXERA_HOME:-}" ]]; then
 fi
 
 # --- Key directories ---
-FRONTEND_DIR="$TEXERA_HOME/frontend"
+FRONTEND_DIR="$TEXERA_HOME/frontend-react"
 AMBER_DIR="$TEXERA_HOME/amber"
 
 [[ -d "$FRONTEND_DIR" ]] || { tx_error "Frontend directory not found: $FRONTEND_DIR"; exit 1; }
@@ -82,7 +82,7 @@ fi
 
 # --- 2) Frontend formatting ---
 if $run_frontend; then
-  tx_info "Running yarn format:fix in frontend..."
+  tx_info "Running yarn format:fix in frontend-react..."
   if ! command -v yarn >/dev/null 2>&1; then
     tx_error "yarn not found. Please install Yarn."
     exit 1

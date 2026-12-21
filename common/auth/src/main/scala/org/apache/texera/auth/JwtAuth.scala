@@ -53,7 +53,7 @@ object JwtAuth {
 
   /**
     * Build the claim set for `user`. The claim names are a contract with the hand-written
-    * TypeScript reader in `frontend/src/app/common/service/user/auth.service.ts`, which is not
+    * TypeScript reader in `frontend-react/src/lib/sign-in.ts`, which is not
     * compiled against this file — so renaming one here silently breaks the frontend. The `avatar`
     * claim was `googleAvatar` until the column and the value stopped being Google-specific; the
     * TypeScript reader was renamed in the same change, and both sides still accept the old name

@@ -33,9 +33,7 @@ Guide to use Texera on your local machine or development environment.
 
 ## Prerequisites
 
-We assume you either went through  
-- [Installing Apache Texera using Docker](/docs/getting-started/installing-using-docker/), or  
-- [Guide for Texera Developers](/docs/contribution-guidelines/guide-for-developers/).
+We assume you went through [Installing Apache Texera using Docker](/docs/getting-started/installing-using-docker/).
 
 Texera should be **up-and-running on your laptop** before proceeding.
 

@@ -42,19 +42,9 @@ import org.scalatest.matchers.should.Matchers
   * carries `@JsonTypeInfo(use = Id.NAME, include = As.PROPERTY, property = "type")`
   * and every `@JsonSubTypes.Type` entry omits `name =`, so Jackson's
   * `TypeNameIdResolver` falls back to the BARE SIMPLE CLASS NAME as the wire id.
-  * The Angular client hard-codes those same strings; from
-  * `frontend/src/app/workspace/types/workflow-websocket.interface.ts`:
-  *
-  *   "Each type definition MUST follow the following rules:
-  *    in either TexeraWebsocketRequestTypeMap or TexeraWebsocketEventTypeMap
-  *    add a map entry:
-  *    1. key is the 'type' string, it must be the same as corresponding backend class name
-  *    2. value is the payload this request/event needs"
-  *
-  * The keys of `TexeraWebsocketRequestTypeMap` there are
-  * `HeartBeatRequest`, `ResultPaginationRequest`, `RetryRequest`, `SkipTupleRequest`,
-  * `WorkflowKillRequest`, `WorkflowPauseRequest`, `WorkflowCheckpointRequest`,
-  * `WorkflowResumeRequest`, `PythonExpressionEvaluateRequest` and `DebugCommandRequest`.
+  * The frontend hard-codes those same strings (`frontend-react/src/lib/execution/protocol.ts`),
+  * among them `HeartBeatRequest`, `ResultPaginationRequest`, `WorkflowKillRequest`,
+  * `WorkflowPauseRequest` and `WorkflowResumeRequest`.
   * Renaming a Scala class
   * in this package compiles cleanly on both sides and silently breaks the UI at
   * runtime -- that is the breakage this spec exists to catch.
@@ -85,11 +75,11 @@ class TexeraWebSocketRequestSpec extends AnyFlatSpec with Matchers {
     * subtype rather than to a same-shaped sibling.
     *
     * Note this is deliberately not a claim that every payload here matches what the
-    * shipped Angular client sends. `SkipTupleRequest` is a known divergence — the
-    * client sends `workers` (execute-workflow.service.ts) while the case class
+    * frontend sends. `SkipTupleRequest` is a known divergence — the Angular
+    * client, now removed, sent `workers` while the case class
     * declares `workerIds`, and the shared mapper never disables
-    * FAIL_ON_UNKNOWN_PROPERTIES, so the real client frame would be rejected. That
-    * is a production naming bug, not something to encode as an expectation here;
+    * FAIL_ON_UNKNOWN_PROPERTIES, so such a frame would be rejected. That
+    * is a naming bug, not something to encode as an expectation here;
     * the feature is disabled anyway (ExecutionRuntimeService throws
     * "skipping tuple is temporarily disabled" before reading the field).
     */
@@ -144,7 +134,7 @@ class TexeraWebSocketRequestSpec extends AnyFlatSpec with Matchers {
 
   it should "leave every subtype unnamed so the wire id stays the simple class name" in {
     // Adding `name = "..."` to any entry would change that subtype's wire id without
-    // touching the class name, which the Angular map keys on.
+    // touching the class name, which the frontend's map keys on.
     val named = classOf[TexeraWebSocketRequest]
       .getAnnotation(classOf[JsonSubTypes])
       .value()

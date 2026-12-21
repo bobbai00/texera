@@ -74,7 +74,7 @@ Pass it on every install: Helm sets each value anew, and an install without it l
 `install.sh` restarts the model proxy after each install, since it reads the key only when it starts.
 
 The address itself opens the React app (`/alpha/`), with https, since TLS ends at the load balancer
-(`reactFrontend.rootScheme`); the Angular app keeps its own paths, such as `/login`.
+(`reactFrontend.rootScheme`).
 
 New accounts wait for the administrator's approval, as the chart sets it (`USER_SYS_INVITE_ONLY`).
 
@@ -116,6 +116,6 @@ E2E_GATEWAY=https://<name> E2E_UNIT=kubernetes E2E_ADMIN_PASSWORD=<administrator
 2. Large binaries in a unit: The unit manager does not hand a unit the bucket's name
    (`STORAGE_S3_LARGE_BINARIES_BUCKET`), so a unit asks for the default one, which is not this
    deployment's. Operators that pass large binaries fail until it does.
-3. Off, as the chart leaves them or as their images require: the notebook migration tool, the Angular
-   editor's Python language server (its image is x86 only), the example data loader.
+3. Off, as the chart leaves them or as their images require: the notebook migration tool, the editor's
+   Python language server (its image is x86 only), the example data loader.
 4. One copy of each service, and Postgres in the cluster on one volume, with no backup.

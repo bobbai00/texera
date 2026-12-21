@@ -96,9 +96,7 @@ spec:
       backendRefs:
         - name: react-frontend-svc
           port: 8080
-    {{- if .Values.reactFrontend.atRoot }}
-    # The address itself opens the React app. An exact match outranks the chart's / catch-all, so the Angular app
-    # keeps every path of its own, such as /login and /user/workflow/<id>.
+    # The address itself opens the React app. An exact match outranks the chart's / catch-all.
     - matches:
         - path:
             type: Exact
@@ -113,6 +111,5 @@ spec:
               type: ReplaceFullPath
               replaceFullPath: /alpha/
             statusCode: 302
-    {{- end }}
     {{- end }}
 {{- end }}

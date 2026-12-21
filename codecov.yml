@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Codecov configuration for apache/texera. CI uploads 13 flags: frontend,
+# Codecov configuration for apache/texera. CI uploads 12 flags:
 # frontend-react, amber, amber-integration, pyamber, agent-service, and the
 # seven platform services (config-service, access-control-service, file-service,
 # computing-unit-managing-service, workflow-compiling-service,
@@ -40,7 +40,6 @@ flag_management:
 ignore:
   # Generated protobuf — line counts swamp real code.
   - "amber/src/main/python/proto/**"
-  - "frontend/src/app/common/type/proto/**"
   - "**/src_managed/**"          # sbt JOOQ / scalapb-generated sources
   # Generated from the Texera API contract (api/): interfaces, models and clients.
   - "resource-catalog-service/src/gen/**"
@@ -49,8 +48,6 @@ ignore:
   - "mcp-service/src/gen/**"
   # Build / install output — never source-of-truth.
   - "**/target/**"
-  - "frontend/dist/**"
-  - "frontend/.angular/**"
   - "frontend-react/dist/**"
   - "frontend-react/src/routeTree.gen.ts"
   # Test files don't count toward source coverage.
@@ -63,10 +60,6 @@ ignore:
   # in .licenserc.yaml — we don't maintain them, so their coverage figure
   # carries no signal.
   - "common/workflow-operator/src/main/scala/com/kjetland/**"          # MIT JSON schema generator
-  - "frontend/src/app/common/formly/array.type.ts"                     # MIT ngx-formly derived
-  - "frontend/src/app/common/formly/object.type.ts"
-  - "frontend/src/app/common/formly/multischema.type.ts"
-  - "frontend/src/app/common/formly/null.type.ts"
   - "pyright-language-service/src/main.ts"                             # MIT monaco-languageclient derived
   - "pyright-language-service/src/language-server-runner.ts"
   - "pyright-language-service/src/server-commons.ts"

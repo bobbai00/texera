@@ -107,7 +107,7 @@ fi
 HELM_ARGS=${HELM_ARGS:---timeout 20m} "$K8S/install.sh" "${values[@]}"
 
 echo "== waiting for every service to be ready (the first start pulls the other images)"
-# All but the Angular editor's Python language server: its published image is built for x86 only, so on an
+# All but the editor's Python language server: its published image is built for x86 only, so on an
 # arm64 node it never starts.
 # shellcheck disable=SC2046 # one word for each Deployment
 kubectl -n "$NAMESPACE" wait --for=condition=Available --timeout=20m \

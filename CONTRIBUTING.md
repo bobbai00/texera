@@ -51,10 +51,10 @@ Thank you for your interest in contributing to Texera! Please follow the steps b
 - All PR titles will be used as the **squashed commit message** when merged into the `main` branch.
 - Example PR titles:
   - `feat: add a new join operator`
-  - `fix(frontend): prevent racing of requests`
+  - `fix(frontend-react): prevent racing of requests`
   - `chore(deps, pyamber): bump numpy to version 2.0.0`
 
-A scope names the module the change lands in — `amber`, `pyamber`, `frontend`, `agent-service`, `file-service`, and so on. Use the module's own name rather than an informal synonym, and when a PR spans modules, scope it to the one carrying the substantive change.
+A scope names the module the change lands in — `amber`, `pyamber`, `frontend-react`, `agent-service`, `file-service`, and so on. Use the module's own name rather than an informal synonym, and when a PR spans modules, scope it to the one carrying the substantive change.
 
 ##### Choosing between `feat`, `fix`, and `refactor`
 
@@ -79,7 +79,7 @@ Test and dependency PRs take the titles below. Where the table shows a two-part 
 | Your change | Title |
 | ----------- | ----- |
 | A test-only PR — adding or updating tests | `test(<module>): ...`, e.g. `test(amber): add marker replay specs` |
-| Repairing a broken or flaky test | `fix(test, <module>): ...`, e.g. `fix(test, frontend): stabilize the dashboard spec` |
+| Repairing a broken or flaky test | `fix(test, <module>): ...`, e.g. `fix(test, frontend-react): stabilize the dashboard spec` |
 | A dependency bump that patches a CVE | `fix(deps, <module>): ...`, e.g. `fix(deps, pyamber): bump protobuf for CVE-2025-4565` |
 | Any other dependency bump | `chore(deps, <module>): ...`, e.g. `chore(deps, pyamber): bump numpy to 2.0.0` |
 
@@ -87,7 +87,7 @@ Omit the module for bumps that span modules. GitHub Actions bumps are dependency
 
 ##### Backports
 
-A PR targeting a release branch appends the release version as the **last scope component**, so a backport of `fix(deps, frontend): ...` to `release/v1.2` is titled `fix(deps, frontend, v1.2): ...`. Version tags belong only on release-branch PRs — never put one on a PR targeting `main`.
+A PR targeting a release branch appends the release version as the **last scope component**, so a backport of `fix(deps, pyamber): ...` to `release/v1.2` is titled `fix(deps, pyamber, v1.2): ...`. Version tags belong only on release-branch PRs — never put one on a PR targeting `main`.
 
 > 💡 You can use the [Conventional Commits plugin](https://plugins.jetbrains.com/plugin/13389-conventional-commit) in IntelliJ to help format commit messages correctly.
 
@@ -120,17 +120,19 @@ Do not include any of the following in your PR:
 3. If using IntelliJ to execute the test cases please make sure to be at the correct working directory.
 * For the amber engine's tests, the working directory should be `amber`
 * For the other services' tests, the working directory should be the root directory
-#### Testing the frontend 
-Before merging your code to the main branch, you need to pass the existing unit tests first.
-1. Open a command line. Navigate to the `frontend` directory.
-2. Start the test:
+#### Testing the frontend
+Before merging your code to the main branch, you need to pass the existing tests first.
+1. Open a command line. Navigate to the `frontend-react` directory.
+2. Run the unit and component tests, then the type check, the lint and the format check:
 ```
-ng test --watch=false
+yarn test
+yarn typecheck
+yarn lint
+yarn format
 ```
-3. Wait for some time and the test will get started.
-You should also write some unit tests to cover your code. When others need to change your code, they will have to pass these unit tests so that you can keep your features safe.
-The unit tests should be written inside `.spec.ts` file.
-4. Run the following command to fix the formatting of the frontend code.
+You should also write tests to cover your code, beside it in a `.test.ts` or `.test.tsx` file. The other kinds of
+tests, and how to run them, are in [frontend-react/README.md](frontend-react/README.md#tests).
+3. Run the following command to fix the formatting of the frontend code.
 ```
 yarn format:fix
 ```

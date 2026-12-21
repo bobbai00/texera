@@ -745,9 +745,8 @@ services:
     # In-compose services reach the OTLP receivers over the bridge
     # network as otel-collector:4317/:4318, so the base file publishes
     # no host ports. For a backend running outside docker (sbt /
-    # IntelliJ), bin/local-dev/docker-compose.override.yml, which the
-    # local-dev launcher loads, publishes them on the host loopback; the
-    # released bundle omits that override.
+    # IntelliJ), docker-compose.override.yml beside this file publishes
+    # them on the host loopback; the released bundle omits that override.
     deploy:
       resources:
         limits:

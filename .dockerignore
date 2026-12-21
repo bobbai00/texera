@@ -118,9 +118,8 @@ metals.sbt
 **/.pnp/
 **/.pnp.js
 
-# Ignore Angular build output
+# Ignore build output
 **/dist/
-**/.angular/cache/
 **/.nx/cache/
 
 # Ignore Yarn cache and lock files
