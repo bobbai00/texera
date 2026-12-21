@@ -2,11 +2,51 @@
   "name": "Retinopathy image findings",
   "description": "What the retinal images with signs of diabetic retinopathy show, against those without.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
+        "id": "version-bc9d031d-8aa6-47a5-9a27-0ffa4be6bf64",
+        "rid": "{{rid:dataset:Diabetic-retinopathy-features}}",
+        "vno": "{{vno:dataset:Diabetic-retinopathy-features}}",
+        "position": {
+          "x": 0,
+          "y": 24
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 24
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
         "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load the image features",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -16,45 +56,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load the image features",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:Diabetic-retinopathy-features/retinal_features.csv}}"
+        "position": {
+          "x": 304,
+          "y": 30
         }
       },
       {
-        "operatorID": "op2",
+        "id": "op2",
         "operatorType": "Aggregate",
         "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          }
-        ],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Images by signs of retinopathy",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "name": "Images by signs of retinopathy",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -69,33 +81,45 @@
           "groupByKeys": [
             "signs_of_retinopathy"
           ]
-        }
-      }
-    ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 360,
-        "y": 80
-      }
-    },
-    "links": [
-      {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
         },
-        "target": {
-          "operatorID": "op2",
-          "portID": "input-0"
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 600,
+          "y": 30
         }
       }
     ],
-    "commentBoxes": [],
+    "reads": [
+      {
+        "id": "read-366e0c0a-5fef-4c2a-a73f-dd73a11e9bb3",
+        "resource": "version-bc9d031d-8aa6-47a5-9a27-0ffa4be6bf64",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "retinal_features.csv"
+      },
+      {
+        "id": "read-1",
+        "resource": "op1:output-0",
+        "operation": "op2",
+        "port": "input-0"
+      }
+    ],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

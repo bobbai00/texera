@@ -78,6 +78,28 @@ goes into it: each dataset and model with all its files in one version, and the 
 The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set. The stack lists two, and a chat uses the first
 unless another is picked (`frontend-react/e2e/stack/litellm-config.yaml`).
 
+### How a workflow file names its data
+
+Each file of `workflows/` holds a workflow's name, its description and its content, as `WorkflowContent` in
+`api/workflow.tsp` has it: the versions of datasets and models it reads, its operations, the result each operation
+makes, and what each operation reads. A deployment gives a dataset or a model and each of its versions an id when it
+makes them, so a file writes a version's ids by the resource's kind and name, and `load.py` fills them in with numbers,
+which replace the quotes too:
+
+| In the file | Loaded as |
+| --- | --- |
+| `"rid": "{{rid:dataset:<name>}}"` (or `model`) | the id of alice's dataset (or model) of that name, its `did` (or `mid`) |
+| `"vno": "{{vno:dataset:<name>}}"` (or `model`) | the number of its newest version |
+| `"environment": "{{environment:<key>}}"` | the id of the environment of that key that comes with Texera, such as `scikit-learn`; none of these workflows names one, as their Python runs in Default |
+
+A scan reads one file of the version, through a read into its `setting:fileName` whose `file` is the file's path in
+the version:
+
+```json
+"versions": [{"id": "version-…", "rid": "{{rid:dataset:Pima-diabetes-cohort}}", "vno": "{{vno:dataset:Pima-diabetes-cohort}}", "position": {"x": -224, "y": 80}}],
+"reads": [{"id": "read-…", "resource": "version-…", "operation": "op1", "port": "setting:fileName", "file": "pima_cohort.csv"}]
+```
+
 ## The demo
 
 Sign in to the React app as alice (`http://127.0.0.1:18080/alpha/`), pick **Diabetes research** at the top of the
@@ -93,8 +115,8 @@ empty, and the **Agent** panel is docked on the right.
    many people it flags as high risk, and whether that agrees with their HbA1c."*
 4. If alice has several computing units, the agent asks where to run and she picks one. With one unit it uses that one.
 5. Watch the canvas. The agent is among the people on the workflow ("TA" in the toolbar), and the canvas follows it:
-   each operator arrives as it adds it, with the dataset or the model it reads as a chip above it, and each
-   execution's rows under it. Do anything on the canvas to stop following.
+   each operation arrives as it adds it, after the version of the dataset or the model it reads, with the result it
+   makes after it. Do anything on the canvas to stop following.
 6. It answers with the numbers. The **Executions** and **Versions** views on the left hold every execution it ran and
    every version it saved.
 
@@ -106,7 +128,7 @@ Alice shares the workflow with bob (from the workflow list, with write access).
    sees the other in the toolbar, and the other's pointer on the canvas.
 8. Bob asks: *"What share of these people does it put above a 20% risk?"* Alice sees his words under his name, and
    that the agent is answering him. The answer arrives on both screens.
-9. Bob adds an operator from the menu: it appears on alice's canvas at once.
+9. Bob adds an operation from the menu of operators: it appears on alice's canvas at once.
 
 ### Bring a file (alice, a new workflow)
 
@@ -130,8 +152,8 @@ ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
 ## What differs from the prototype
 
 1. **Where it happens.** The prototype has a project page, a chat page and a graph of what a chat made. Here there is
-   the workflow editor: the chat is a panel in it, and the canvas shows what the prototype's graph showed, with the
-   datasets and models as chips above the operators that read them.
+   the workflow editor: the chat is a panel in it, and the canvas shows what the prototype's graph showed: the
+   versions of the datasets and models, the operations that read them, and the results they make.
 2. **Whose chat it is.** A chat belongs to a workflow. Everyone who may open the workflow reads it and writes in it,
    so sharing the workflow shares its chats. The agent answers each message in the name of whoever wrote it.
 3. **Applying a model.** The prototype has a `predict` operator. Here the agent reads the model's file with a File

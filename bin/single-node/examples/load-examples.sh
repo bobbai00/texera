@@ -19,6 +19,15 @@
 
 # Unified script to load example datasets and workflows into Texera.
 # This script is designed to run inside a Docker container as a one-shot job.
+#
+# Each file of workflows/ is the content of a workflow (api/workflow.tsp),
+# named after the file. The content names each dataset version it reads by two
+# ids, which a deployment gives when it makes the dataset and the version, so
+# the file writes them by the dataset's name: a version node's "rid" is the
+# string "{{rid:dataset:<name>}}" and its "vno" the string
+# "{{vno:dataset:<name>}}". Each is loaded as a number, which replaces the
+# quotes too: the id of this account's dataset of that name (its did), and the
+# number of its newest version among its versions (its vno).
 
 set -euo pipefail
 
@@ -265,6 +274,47 @@ load_datasets() {
     print_status "All datasets processed"
 }
 
+# Fill in the ids of each dataset version that the workflow in $content reads,
+# which its file writes by the dataset's name (see the top of this script):
+# the dataset is this account's of that name, in $OWNED_DATASETS, and the
+# version its newest. $content is changed in place. A version that cannot be
+# filled in is reported, and $content is left as it was.
+fill_versions() {
+    local workflow_name="$1" ids='{}' kind name did vno
+    while read -r kind name; do
+        if [ "$kind" != "dataset" ]; then
+            print_error "Workflow '$workflow_name' reads the $kind '$name': this script loads datasets only"
+            return 1
+        fi
+        did=$(jq -r --arg name "$name" \
+            'first(.[]? | objects | select(.isOwner == true and .dataset.name == $name) | .dataset.did) // empty' \
+            <<< "$OWNED_DATASETS" 2>/dev/null || true)
+        if [ -z "$did" ]; then
+            print_error "Workflow '$workflow_name' reads the dataset '$name', which $USERNAME does not have"
+            return 1
+        fi
+        vno=$(curl -s -X GET "$TEXERA_FILE_SERVICE_URL/dataset/$did/version/list" \
+            -H "Authorization: Bearer $TOKEN" \
+            | jq -r '[.[]? | .vno? | numbers] | max // empty' 2>/dev/null || true)
+        if [ -z "$vno" ]; then
+            print_error "Workflow '$workflow_name' reads the dataset '$name', which has no version"
+            return 1
+        fi
+        ids=$(jq -c --arg name "$name" --argjson did "$did" --argjson vno "$vno" \
+            '.[$name] = {rid: $did, vno: $vno}' <<< "$ids")
+    done < <(jq -r '[.versions[]? | .rid, .vno | strings
+        | capture("^\\{\\{(rid|vno):(?<kind>[^:}]+):(?<name>[^}]+)\\}\\}$") | "\(.kind) \(.name)"]
+        | unique | .[]' <<< "$content")
+
+    if [ "$ids" != '{}' ]; then
+        content=$(jq -c --argjson ids "$ids" '
+            def filled: if type == "string"
+                then (capture("^\\{\\{(?<id>rid|vno):dataset:(?<name>[^}]+)\\}\\}$") as $m | $ids[$m.name][$m.id]) // .
+                else . end;
+            .versions |= map((.rid |= filled) | (.vno |= filled))' <<< "$content")
+    fi
+}
+
 # Load all workflows from the workflows directory
 load_workflows() {
     if [ ! -d "$WORKFLOW_DIR" ]; then
@@ -274,6 +324,11 @@ load_workflows() {
 
     # Get list of existing workflows
     WORKFLOW_LIST_RESPONSE=$(curl -s -X GET "$TEXERA_DASHBOARD_SERVICE_URL/workflow/list" \
+        -H "Authorization: Bearer $TOKEN")
+
+    # This account's datasets as they are now, made above, whose ids the
+    # workflows' versions are filled in with.
+    OWNED_DATASETS=$(curl -s -X GET "$TEXERA_FILE_SERVICE_URL/dataset/list" \
         -H "Authorization: Bearer $TOKEN")
 
     for workflow_file in "$WORKFLOW_DIR"/*.json; do
@@ -293,6 +348,10 @@ load_workflows() {
         # Parse and create workflow
         if ! content=$(jq -c . "$workflow_file"); then
             print_error "Failed to parse $workflow_file with jq"
+            continue
+        fi
+
+        if ! fill_versions "$workflow_name"; then
             continue
         fi
 

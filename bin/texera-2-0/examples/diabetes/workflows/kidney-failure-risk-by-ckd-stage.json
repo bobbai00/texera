@@ -2,36 +2,129 @@
   "name": "Kidney failure risk by CKD stage",
   "description": "The five-year risk of kidney failure of the US adults with an eGFR under 60, by stage, by the kidney failure risk equation.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
-        "operatorType": "CSVFileScan",
-        "operatorVersion": "N/A",
-        "inputPorts": [],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load NHANES 2017-18",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:NHANES-2017-18-metabolic-panel/nhanes_2017_2018.csv}}"
+        "id": "version-a4e06cd7-ee38-4d81-830c-dc39b0922c96",
+        "rid": "{{rid:dataset:NHANES-2017-18-metabolic-panel}}",
+        "vno": "{{vno:dataset:NHANES-2017-18-metabolic-panel}}",
+        "position": {
+          "x": 0,
+          "y": 24
         }
       },
       {
-        "operatorID": "op2",
-        "operatorType": "FileScan",
+        "id": "version-63071b07-5547-4892-a98c-e196bd647887",
+        "rid": "{{rid:model:CKD-EPI-2021-eGFR}}",
+        "vno": "{{vno:model:CKD-EPI-2021-eGFR}}",
+        "position": {
+          "x": 0,
+          "y": 120
+        }
+      },
+      {
+        "id": "version-c23d74bb-4e80-4001-b896-808cb858d6e4",
+        "rid": "{{rid:model:Kidney-failure-risk-KFRE}}",
+        "vno": "{{vno:model:Kidney-failure-risk-KFRE}}",
+        "position": {
+          "x": 304,
+          "y": 216
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 364,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 364,
+          "y": 120
+        }
+      },
+      {
+        "id": "op3:output-0",
+        "operation": "op3",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 664,
+          "y": 72
+        }
+      },
+      {
+        "id": "op4:output-0",
+        "operation": "op4",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 664,
+          "y": 216
+        }
+      },
+      {
+        "id": "op5:output-0",
+        "operation": "op5",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 960,
+          "y": 120
+        }
+      },
+      {
+        "id": "op6:output-0",
+        "operation": "op6",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 1256,
+          "y": 120
+        }
+      },
+      {
+        "id": "op7:output-0",
+        "operation": "op7",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 1552,
+          "y": 120
+        }
+      },
+      {
+        "id": "op8:output-0",
+        "operation": "op8",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 1848,
+          "y": 120
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
+        "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load NHANES 2017-18",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -41,45 +134,24 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load CKD-EPI-2021-eGFR",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 308,
+          "y": 30
+        }
+      },
+      {
+        "id": "op2",
+        "operatorType": "FileScan",
+        "operatorVersion": "N/A",
+        "name": "Load CKD-EPI-2021-eGFR",
+        "settings": {
           "encoding": "UTF_8",
           "extract": false,
           "outputFileName": false,
           "attributeType": "binary",
-          "attributeName": "model",
-          "fileName": "{{model:CKD-EPI-2021-eGFR/model.py}}"
-        }
-      },
-      {
-        "operatorID": "op3",
-        "operatorType": "DualInputPortsPythonUDFV2",
-        "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "model",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          },
-          {
-            "portID": "input-1",
-            "displayName": "tuples",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": [
-              {
-                "id": 0,
-                "internal": false
-              }
-            ]
-          }
-        ],
+          "attributeName": "model"
+        },
+        "inputPorts": [],
         "outputPorts": [
           {
             "portID": "output-0",
@@ -88,12 +160,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Estimate eGFR",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 308,
+          "y": 126
+        }
+      },
+      {
+        "id": "op3",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "name": "Estimate eGFR",
+        "settings": {
           "code": "from pytexera import *\nimport pandas as pd\n\n\nclass ProcessTableOperator(UDFTableOperator):\n    \"\"\"Applies a published formula, a model whose file is Python: predict(model, frame) gives the columns it adds.\"\"\"\n\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            formula = {}\n            exec(table[\"model\"].iloc[0].decode(\"utf-8\"), formula)\n            self.formula = formula\n            return\n        frame: pd.DataFrame = table\n        added = self.formula[\"predict\"](self.formula[\"load\"](None), frame)\n        for column in added.columns:\n            values = added[column].astype(object)\n            frame[column] = values.where(values.notna(), None).to_numpy()\n        yield frame\n",
           "workers": 1,
           "retainInputColumns": true,
@@ -107,12 +184,46 @@
               "attributeType": "string"
             }
           ]
+        },
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "model",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 608,
+          "y": 78
         }
       },
       {
-        "operatorID": "op4",
+        "id": "op4",
         "operatorType": "FileScan",
         "operatorVersion": "N/A",
+        "name": "Load Kidney-failure-risk-KFRE",
+        "settings": {
+          "encoding": "UTF_8",
+          "extract": false,
+          "outputFileName": false,
+          "attributeType": "binary",
+          "attributeName": "model"
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -122,59 +233,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load Kidney-failure-risk-KFRE",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "encoding": "UTF_8",
-          "extract": false,
-          "outputFileName": false,
-          "attributeType": "binary",
-          "attributeName": "model",
-          "fileName": "{{model:Kidney-failure-risk-KFRE/model.py}}"
+        "position": {
+          "x": 608,
+          "y": 222
         }
       },
       {
-        "operatorID": "op5",
+        "id": "op5",
         "operatorType": "DualInputPortsPythonUDFV2",
         "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "model",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          },
-          {
-            "portID": "input-1",
-            "displayName": "tuples",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": [
-              {
-                "id": 0,
-                "internal": false
-              }
-            ]
-          }
-        ],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Estimate kidney failure risk",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "name": "Estimate kidney failure risk",
+        "settings": {
           "code": "from pytexera import *\nimport pandas as pd\n\n\nclass ProcessTableOperator(UDFTableOperator):\n    \"\"\"Applies a published formula, a model whose file is Python: predict(model, frame) gives the columns it adds.\"\"\"\n\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            formula = {}\n            exec(table[\"model\"].iloc[0].decode(\"utf-8\"), formula)\n            self.formula = formula\n            return\n        frame: pd.DataFrame = table\n        added = self.formula[\"predict\"](self.formula[\"load\"](None), frame)\n        for column in added.columns:\n            values = added[column].astype(object)\n            frame[column] = values.where(values.notna(), None).to_numpy()\n        yield frame\n",
           "workers": 1,
           "retainInputColumns": true,
@@ -188,19 +257,19 @@
               "attributeType": "double"
             }
           ]
-        }
-      },
-      {
-        "operatorID": "op6",
-        "operatorType": "Filter",
-        "operatorVersion": "N/A",
+        },
         "inputPorts": [
           {
             "portID": "input-0",
-            "displayName": "",
+            "displayName": "model",
             "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
+            "isDynamicPort": false
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
           }
         ],
         "outputPorts": [
@@ -211,12 +280,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "eGFR under 60",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 904,
+          "y": 126
+        }
+      },
+      {
+        "id": "op6",
+        "operatorType": "Filter",
+        "operatorVersion": "N/A",
+        "name": "eGFR under 60",
+        "settings": {
           "predicates": [
             {
               "attribute": "egfr",
@@ -224,19 +298,13 @@
               "value": "60"
             }
           ]
-        }
-      },
-      {
-        "operatorID": "op7",
-        "operatorType": "Aggregate",
-        "operatorVersion": "N/A",
+        },
         "inputPorts": [
           {
             "portID": "input-0",
             "displayName": "",
             "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
+            "isDynamicPort": false
           }
         ],
         "outputPorts": [
@@ -247,12 +315,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Risk by CKD stage",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 1200,
+          "y": 126
+        }
+      },
+      {
+        "id": "op7",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "name": "Risk by CKD stage",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -267,19 +340,13 @@
           "groupByKeys": [
             "ckd_stage"
           ]
-        }
-      },
-      {
-        "operatorID": "op8",
-        "operatorType": "Sort",
-        "operatorVersion": "N/A",
+        },
         "inputPorts": [
           {
             "portID": "input-0",
             "displayName": "",
             "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
+            "isDynamicPort": false
           }
         ],
         "outputPorts": [
@@ -290,135 +357,112 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "By stage",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 1496,
+          "y": 126
+        }
+      },
+      {
+        "id": "op8",
+        "operatorType": "Sort",
+        "operatorVersion": "N/A",
+        "name": "By stage",
+        "settings": {
           "attributes": [
             {
               "attribute": "ckd_stage",
               "sortPreference": "ASC"
             }
           ]
+        },
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 1792,
+          "y": 126
         }
       }
     ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 80,
-        "y": 280
-      },
-      "op3": {
-        "x": 360,
-        "y": 80
-      },
-      "op4": {
-        "x": 360,
-        "y": 280
-      },
-      "op5": {
-        "x": 640,
-        "y": 80
-      },
-      "op6": {
-        "x": 920,
-        "y": 80
-      },
-      "op7": {
-        "x": 1200,
-        "y": 80
-      },
-      "op8": {
-        "x": 1480,
-        "y": 80
-      }
-    },
-    "links": [
+    "reads": [
       {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op2",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op3",
-          "portID": "input-0"
-        }
+        "id": "read-df12db41-c957-4b7a-8308-6d01333b50b9",
+        "resource": "version-a4e06cd7-ee38-4d81-830c-dc39b0922c96",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "nhanes_2017_2018.csv"
       },
       {
-        "linkID": "link-2",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op3",
-          "portID": "input-1"
-        }
+        "id": "read-aaa39970-7a01-4bf4-b90c-7de854094905",
+        "resource": "version-63071b07-5547-4892-a98c-e196bd647887",
+        "operation": "op2",
+        "port": "setting:fileName",
+        "file": "model.py"
       },
       {
-        "linkID": "link-3",
-        "source": {
-          "operatorID": "op4",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op5",
-          "portID": "input-0"
-        }
+        "id": "read-87d947a3-1558-43f9-8cdd-fc1270489fba",
+        "resource": "version-c23d74bb-4e80-4001-b896-808cb858d6e4",
+        "operation": "op4",
+        "port": "setting:fileName",
+        "file": "model.py"
       },
       {
-        "linkID": "link-4",
-        "source": {
-          "operatorID": "op3",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op5",
-          "portID": "input-1"
-        }
+        "id": "read-1",
+        "resource": "op2:output-0",
+        "operation": "op3",
+        "port": "input-0"
       },
       {
-        "linkID": "link-5",
-        "source": {
-          "operatorID": "op5",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op6",
-          "portID": "input-0"
-        }
+        "id": "read-2",
+        "resource": "op1:output-0",
+        "operation": "op3",
+        "port": "input-1"
       },
       {
-        "linkID": "link-6",
-        "source": {
-          "operatorID": "op6",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op7",
-          "portID": "input-0"
-        }
+        "id": "read-3",
+        "resource": "op4:output-0",
+        "operation": "op5",
+        "port": "input-0"
       },
       {
-        "linkID": "link-7",
-        "source": {
-          "operatorID": "op7",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op8",
-          "portID": "input-0"
-        }
+        "id": "read-4",
+        "resource": "op3:output-0",
+        "operation": "op5",
+        "port": "input-1"
+      },
+      {
+        "id": "read-5",
+        "resource": "op5:output-0",
+        "operation": "op6",
+        "port": "input-0"
+      },
+      {
+        "id": "read-6",
+        "resource": "op6:output-0",
+        "operation": "op7",
+        "port": "input-0"
+      },
+      {
+        "id": "read-7",
+        "resource": "op7:output-0",
+        "operation": "op8",
+        "port": "input-0"
       }
     ],
-    "commentBoxes": [],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

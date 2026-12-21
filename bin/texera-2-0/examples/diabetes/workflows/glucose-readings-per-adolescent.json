@@ -2,11 +2,61 @@
   "name": "Glucose readings per adolescent",
   "description": "How many glucose readings the monitor took of each of the seven adolescents with type 1 diabetes, and their mean, lowest and highest glucose.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
+        "id": "version-75d4e502-5e5d-4699-92f8-87206b84a5af",
+        "rid": "{{rid:dataset:Adolescent-T1D-CGM}}",
+        "vno": "{{vno:dataset:Adolescent-T1D-CGM}}",
+        "position": {
+          "x": 0,
+          "y": 24
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 24
+        }
+      },
+      {
+        "id": "op3:output-0",
+        "operation": "op3",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 952,
+          "y": 24
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
         "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load glucose readings",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -16,45 +66,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load glucose readings",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:Adolescent-T1D-CGM/cgm.csv}}"
+        "position": {
+          "x": 304,
+          "y": 30
         }
       },
       {
-        "operatorID": "op2",
+        "id": "op2",
         "operatorType": "Aggregate",
         "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          }
-        ],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Readings per adolescent",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "name": "Readings per adolescent",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -79,19 +101,13 @@
           "groupByKeys": [
             "participant"
           ]
-        }
-      },
-      {
-        "operatorID": "op3",
-        "operatorType": "Sort",
-        "operatorVersion": "N/A",
+        },
         "inputPorts": [
           {
             "portID": "input-0",
             "displayName": "",
             "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
+            "isDynamicPort": false
           }
         ],
         "outputPorts": [
@@ -102,60 +118,68 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "By adolescent",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 600,
+          "y": 30
+        }
+      },
+      {
+        "id": "op3",
+        "operatorType": "Sort",
+        "operatorVersion": "N/A",
+        "name": "By adolescent",
+        "settings": {
           "attributes": [
             {
               "attribute": "participant",
               "sortPreference": "ASC"
             }
           ]
+        },
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 896,
+          "y": 30
         }
       }
     ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 360,
-        "y": 80
-      },
-      "op3": {
-        "x": 640,
-        "y": 80
-      }
-    },
-    "links": [
+    "reads": [
       {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op2",
-          "portID": "input-0"
-        }
+        "id": "read-9b9b6d7d-c997-4ced-a03b-c6825929e8f1",
+        "resource": "version-75d4e502-5e5d-4699-92f8-87206b84a5af",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "cgm.csv"
       },
       {
-        "linkID": "link-2",
-        "source": {
-          "operatorID": "op2",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op3",
-          "portID": "input-0"
-        }
+        "id": "read-1",
+        "resource": "op1:output-0",
+        "operation": "op2",
+        "port": "input-0"
+      },
+      {
+        "id": "read-2",
+        "resource": "op2:output-0",
+        "operation": "op3",
+        "port": "input-0"
       }
     ],
-    "commentBoxes": [],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

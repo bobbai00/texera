@@ -74,7 +74,7 @@ Enter the extracted directory and run the following command to start Texera:
 docker compose --profile examples up
 ```
 
-This command will start docker containers that host the  Texera services, and pre-create two example workflows and datasets.
+This command will start docker containers that host the  Texera services, and pre-create an example workflow and its dataset.
 
 If you don't want to have these examples pre-created, run the following command instead:
 ```bash

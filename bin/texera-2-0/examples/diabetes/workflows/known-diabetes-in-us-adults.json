@@ -2,11 +2,51 @@
   "name": "Known diabetes in US adults",
   "description": "How many US adults were told they have diabetes, and the mean HbA1c of each group.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
+        "id": "version-19fca68a-4dba-4077-8024-0ade43f322b0",
+        "rid": "{{rid:dataset:NHANES-2017-18-metabolic-panel}}",
+        "vno": "{{vno:dataset:NHANES-2017-18-metabolic-panel}}",
+        "position": {
+          "x": 0,
+          "y": 24
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 24
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
         "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load NHANES 2017-18",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -16,45 +56,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load NHANES 2017-18",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:NHANES-2017-18-metabolic-panel/nhanes_2017_2018.csv}}"
+        "position": {
+          "x": 304,
+          "y": 30
         }
       },
       {
-        "operatorID": "op2",
+        "id": "op2",
         "operatorType": "Aggregate",
         "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          }
-        ],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Adults by diagnosis",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "name": "Adults by diagnosis",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -69,33 +81,45 @@
           "groupByKeys": [
             "diagnosed_diabetes"
           ]
-        }
-      }
-    ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 360,
-        "y": 80
-      }
-    },
-    "links": [
-      {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
         },
-        "target": {
-          "operatorID": "op2",
-          "portID": "input-0"
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 600,
+          "y": 30
         }
       }
     ],
-    "commentBoxes": [],
+    "reads": [
+      {
+        "id": "read-2ac00b58-1640-48fd-83ce-537f4f749c93",
+        "resource": "version-19fca68a-4dba-4077-8024-0ade43f322b0",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "nhanes_2017_2018.csv"
+      },
+      {
+        "id": "read-1",
+        "resource": "op1:output-0",
+        "operation": "op2",
+        "port": "input-0"
+      }
+    ],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

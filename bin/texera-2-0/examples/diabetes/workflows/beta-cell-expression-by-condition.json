@@ -2,11 +2,61 @@
   "name": "Beta-cell expression by condition",
   "description": "The mean expression of each gene in the beta cells of donors with and without type 2 diabetes.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
+        "id": "version-a186164e-8b41-45bd-b969-ef604d1cbc4a",
+        "rid": "{{rid:dataset:Beta-cell-gene-expression-in-T2D}}",
+        "vno": "{{vno:dataset:Beta-cell-gene-expression-in-T2D}}",
+        "position": {
+          "x": 0,
+          "y": 24
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 24
+        }
+      },
+      {
+        "id": "op3:output-0",
+        "operation": "op3",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 952,
+          "y": 24
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
         "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load the expression",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -16,45 +66,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load the expression",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:Beta-cell-gene-expression-in-T2D/beta_cell_expression.csv}}"
+        "position": {
+          "x": 304,
+          "y": 30
         }
       },
       {
-        "operatorID": "op2",
+        "id": "op2",
         "operatorType": "Aggregate",
         "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          }
-        ],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Mean signal by gene and condition",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "name": "Mean signal by gene and condition",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "average",
@@ -66,19 +88,13 @@
             "gene",
             "condition"
           ]
-        }
-      },
-      {
-        "operatorID": "op3",
-        "operatorType": "Sort",
-        "operatorVersion": "N/A",
+        },
         "inputPorts": [
           {
             "portID": "input-0",
             "displayName": "",
             "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
+            "isDynamicPort": false
           }
         ],
         "outputPorts": [
@@ -89,12 +105,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "By gene",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 600,
+          "y": 30
+        }
+      },
+      {
+        "id": "op3",
+        "operatorType": "Sort",
+        "operatorVersion": "N/A",
+        "name": "By gene",
+        "settings": {
           "attributes": [
             {
               "attribute": "gene",
@@ -105,48 +126,51 @@
               "sortPreference": "ASC"
             }
           ]
+        },
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 896,
+          "y": 30
         }
       }
     ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 360,
-        "y": 80
-      },
-      "op3": {
-        "x": 640,
-        "y": 80
-      }
-    },
-    "links": [
+    "reads": [
       {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op2",
-          "portID": "input-0"
-        }
+        "id": "read-461af9bd-327b-429c-be84-a1acd6c4ebef",
+        "resource": "version-a186164e-8b41-45bd-b969-ef604d1cbc4a",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "beta_cell_expression.csv"
       },
       {
-        "linkID": "link-2",
-        "source": {
-          "operatorID": "op2",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op3",
-          "portID": "input-0"
-        }
+        "id": "read-1",
+        "resource": "op1:output-0",
+        "operation": "op2",
+        "port": "input-0"
+      },
+      {
+        "id": "read-2",
+        "resource": "op2:output-0",
+        "operation": "op3",
+        "port": "input-0"
       }
     ],
-    "commentBoxes": [],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

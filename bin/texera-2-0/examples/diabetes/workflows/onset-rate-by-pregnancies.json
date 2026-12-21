@@ -2,11 +2,61 @@
   "name": "Onset rate by pregnancies",
   "description": "How often the women of the Pima cohort were diagnosed with diabetes within five years, by their number of pregnancies.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
+        "id": "version-f9b0ee2d-e643-41f7-b341-104d47621857",
+        "rid": "{{rid:dataset:Pima-diabetes-cohort}}",
+        "vno": "{{vno:dataset:Pima-diabetes-cohort}}",
+        "position": {
+          "x": 0,
+          "y": 24
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 24
+        }
+      },
+      {
+        "id": "op3:output-0",
+        "operation": "op3",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 952,
+          "y": 24
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
         "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load the Pima cohort",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -16,45 +66,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load the Pima cohort",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:Pima-diabetes-cohort/pima_cohort.csv}}"
+        "position": {
+          "x": 304,
+          "y": 30
         }
       },
       {
-        "operatorID": "op2",
+        "id": "op2",
         "operatorType": "Aggregate",
         "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          }
-        ],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Onset rate by pregnancies",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "name": "Onset rate by pregnancies",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -69,19 +91,13 @@
           "groupByKeys": [
             "Pregnancies"
           ]
-        }
-      },
-      {
-        "operatorID": "op3",
-        "operatorType": "Sort",
-        "operatorVersion": "N/A",
+        },
         "inputPorts": [
           {
             "portID": "input-0",
             "displayName": "",
             "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
+            "isDynamicPort": false
           }
         ],
         "outputPorts": [
@@ -92,60 +108,68 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "By pregnancies",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 600,
+          "y": 30
+        }
+      },
+      {
+        "id": "op3",
+        "operatorType": "Sort",
+        "operatorVersion": "N/A",
+        "name": "By pregnancies",
+        "settings": {
           "attributes": [
             {
               "attribute": "Pregnancies",
               "sortPreference": "ASC"
             }
           ]
+        },
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 896,
+          "y": 30
         }
       }
     ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 360,
-        "y": 80
-      },
-      "op3": {
-        "x": 640,
-        "y": 80
-      }
-    },
-    "links": [
+    "reads": [
       {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op2",
-          "portID": "input-0"
-        }
+        "id": "read-c8e12366-b0ba-4895-b7e6-1325d21c0aaf",
+        "resource": "version-f9b0ee2d-e643-41f7-b341-104d47621857",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "pima_cohort.csv"
       },
       {
-        "linkID": "link-2",
-        "source": {
-          "operatorID": "op2",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op3",
-          "portID": "input-0"
-        }
+        "id": "read-1",
+        "resource": "op1:output-0",
+        "operation": "op2",
+        "port": "input-0"
+      },
+      {
+        "id": "read-2",
+        "resource": "op2:output-0",
+        "operation": "op3",
+        "port": "input-0"
       }
     ],
-    "commentBoxes": [],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

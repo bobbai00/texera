@@ -2,36 +2,80 @@
   "name": "Mayo risk by how patients fared",
   "description": "The Mayo risk score of patients with primary biliary cirrhosis, by whether they died, were transplanted or lived.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
-        "operatorType": "CSVFileScan",
-        "operatorVersion": "N/A",
-        "inputPorts": [],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load the trial",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:Primary-biliary-cirrhosis-trial/biliary_cirrhosis.csv}}"
+        "id": "version-8bb464b5-66dc-4f5e-9e9b-85621f444e4c",
+        "rid": "{{rid:dataset:Primary-biliary-cirrhosis-trial}}",
+        "vno": "{{vno:dataset:Primary-biliary-cirrhosis-trial}}",
+        "position": {
+          "x": 0,
+          "y": 24
         }
       },
       {
-        "operatorID": "op2",
-        "operatorType": "FileScan",
+        "id": "version-b5567029-c925-4567-8742-f8736edc25c1",
+        "rid": "{{rid:model:Mayo-PBC-risk-score}}",
+        "vno": "{{vno:model:Mayo-PBC-risk-score}}",
+        "position": {
+          "x": 0,
+          "y": 120
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 120
+        }
+      },
+      {
+        "id": "op3:output-0",
+        "operation": "op3",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 72
+        }
+      },
+      {
+        "id": "op4:output-0",
+        "operation": "op4",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 952,
+          "y": 72
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
+        "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load the trial",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -41,45 +85,24 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load Mayo-PBC-risk-score",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 304,
+          "y": 30
+        }
+      },
+      {
+        "id": "op2",
+        "operatorType": "FileScan",
+        "operatorVersion": "N/A",
+        "name": "Load Mayo-PBC-risk-score",
+        "settings": {
           "encoding": "UTF_8",
           "extract": false,
           "outputFileName": false,
           "attributeType": "binary",
-          "attributeName": "model",
-          "fileName": "{{model:Mayo-PBC-risk-score/model.py}}"
-        }
-      },
-      {
-        "operatorID": "op3",
-        "operatorType": "DualInputPortsPythonUDFV2",
-        "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "model",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          },
-          {
-            "portID": "input-1",
-            "displayName": "tuples",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": [
-              {
-                "id": 0,
-                "internal": false
-              }
-            ]
-          }
-        ],
+          "attributeName": "model"
+        },
+        "inputPorts": [],
         "outputPorts": [
           {
             "portID": "output-0",
@@ -88,12 +111,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Compute the Mayo risk",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 304,
+          "y": 126
+        }
+      },
+      {
+        "id": "op3",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "name": "Compute the Mayo risk",
+        "settings": {
           "code": "from pytexera import *\nimport pandas as pd\n\n\nclass ProcessTableOperator(UDFTableOperator):\n    \"\"\"Applies a published formula, a model whose file is Python: predict(model, frame) gives the columns it adds.\"\"\"\n\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            formula = {}\n            exec(table[\"model\"].iloc[0].decode(\"utf-8\"), formula)\n            self.formula = formula\n            return\n        frame: pd.DataFrame = table\n        added = self.formula[\"predict\"](self.formula[\"load\"](None), frame)\n        for column in added.columns:\n            values = added[column].astype(object)\n            frame[column] = values.where(values.notna(), None).to_numpy()\n        yield frame\n",
           "workers": 1,
           "retainInputColumns": true,
@@ -103,19 +131,19 @@
               "attributeType": "double"
             }
           ]
-        }
-      },
-      {
-        "operatorID": "op4",
-        "operatorType": "Aggregate",
-        "operatorVersion": "N/A",
+        },
         "inputPorts": [
           {
             "portID": "input-0",
-            "displayName": "",
+            "displayName": "model",
             "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
+            "isDynamicPort": false
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
           }
         ],
         "outputPorts": [
@@ -126,12 +154,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Risk by outcome",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 600,
+          "y": 78
+        }
+      },
+      {
+        "id": "op4",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "name": "Risk by outcome",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -146,63 +179,64 @@
           "groupByKeys": [
             "status"
           ]
+        },
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 896,
+          "y": 78
         }
       }
     ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 80,
-        "y": 280
-      },
-      "op3": {
-        "x": 360,
-        "y": 80
-      },
-      "op4": {
-        "x": 640,
-        "y": 80
-      }
-    },
-    "links": [
+    "reads": [
       {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op2",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op3",
-          "portID": "input-0"
-        }
+        "id": "read-6d2c3f05-cffd-4433-a9e6-ccecc53ab094",
+        "resource": "version-8bb464b5-66dc-4f5e-9e9b-85621f444e4c",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "biliary_cirrhosis.csv"
       },
       {
-        "linkID": "link-2",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op3",
-          "portID": "input-1"
-        }
+        "id": "read-2f6840c9-fc41-44c4-a63a-7beb1b016098",
+        "resource": "version-b5567029-c925-4567-8742-f8736edc25c1",
+        "operation": "op2",
+        "port": "setting:fileName",
+        "file": "model.py"
       },
       {
-        "linkID": "link-3",
-        "source": {
-          "operatorID": "op3",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op4",
-          "portID": "input-0"
-        }
+        "id": "read-1",
+        "resource": "op2:output-0",
+        "operation": "op3",
+        "port": "input-0"
+      },
+      {
+        "id": "read-2",
+        "resource": "op1:output-0",
+        "operation": "op3",
+        "port": "input-1"
+      },
+      {
+        "id": "read-3",
+        "resource": "op3:output-0",
+        "operation": "op4",
+        "port": "input-0"
       }
     ],
-    "commentBoxes": [],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

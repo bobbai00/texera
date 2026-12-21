@@ -2,11 +2,51 @@
   "name": "Diagnosis by gender",
   "description": "How many patients were diagnosed with early-stage diabetes, and how old they were, by gender.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
+        "id": "version-436a46bc-90b3-4978-b09b-5dbc278f2d44",
+        "rid": "{{rid:dataset:Early-stage-diabetes-symptoms}}",
+        "vno": "{{vno:dataset:Early-stage-diabetes-symptoms}}",
+        "position": {
+          "x": 0,
+          "y": 24
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 24
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
         "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load the symptoms",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -16,45 +56,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load the symptoms",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:Early-stage-diabetes-symptoms/early_stage.csv}}"
+        "position": {
+          "x": 304,
+          "y": 30
         }
       },
       {
-        "operatorID": "op2",
+        "id": "op2",
         "operatorType": "Aggregate",
         "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          }
-        ],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Patients by diagnosis and gender",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "name": "Patients by diagnosis and gender",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -70,33 +82,45 @@
             "diagnosis",
             "gender"
           ]
-        }
-      }
-    ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 360,
-        "y": 80
-      }
-    },
-    "links": [
-      {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
         },
-        "target": {
-          "operatorID": "op2",
-          "portID": "input-0"
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 600,
+          "y": 30
         }
       }
     ],
-    "commentBoxes": [],
+    "reads": [
+      {
+        "id": "read-44136b8a-3d07-40cd-bb2f-a729fe816abb",
+        "resource": "version-436a46bc-90b3-4978-b09b-5dbc278f2d44",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "early_stage.csv"
+      },
+      {
+        "id": "read-1",
+        "resource": "op1:output-0",
+        "operation": "op2",
+        "port": "input-0"
+      }
+    ],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

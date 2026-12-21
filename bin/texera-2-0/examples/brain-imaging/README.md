@@ -103,6 +103,24 @@ demo too: on a stack with both, each also reads the other's data and models, and
 
 The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set.
 
+### How a workflow file names its data
+
+Each file of `workflows/` holds a workflow's name, its description and its content, as `WorkflowContent` in
+`api/workflow.tsp` has it: the versions of datasets and models it reads, its operations, the result each operation
+makes, and what each operation reads. A deployment gives a dataset or a model and each of its versions an id when it
+makes them, so a file writes a version's ids by the resource's kind and name, and `load.py` fills them in with numbers,
+which replace the quotes too:
+
+| In the file | Loaded as |
+| --- | --- |
+| `"rid": "{{rid:dataset:<name>}}"` (or `model`) | the id of bob's dataset (or model) of that name, its `did` (or `mid`) |
+| `"vno": "{{vno:dataset:<name>}}"` (or `model`) | the number of its newest version |
+| `"environment": "{{environment:<key>}}"` | the id of the environment of that key that comes with Texera: Neuron-finder's UDF names `scikit-learn` |
+
+A scan reads one file of the version, through a read into its `setting:fileName` whose `file` is the file's path in
+the version: in **Neuron finder on the checked spots**, `checked_spots.csv` of `Checked-spots`, and `model.joblib` of
+the model `Neuron-finder`.
+
 ## The demo
 
 ### Part 1: ask, pick, build (Bob)
@@ -114,8 +132,8 @@ The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set.
    Ask: *"Use this model to find the real neurons among these spots. How many are there, and which brain region has
    the most?"*
 4. The agent starts a workflow, and the page moves to it: the canvas takes the page, and the chat moves to the right.
-   Each operator arrives as the agent adds it, with the dataset or the model it reads as a chip above it, and each
-   execution's rows under it.
+   Each operation arrives as the agent adds it, after the version of the dataset or the model it reads, with the
+   result it makes after it.
 5. It answers: 5,909 of the 21,715 spots are neurons, and CA3, the next part of the hippocampus, has the most of them,
    3,075. Then come CA1 itself, with 1,852, and the subiculum, with 257.
 
@@ -128,12 +146,12 @@ The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set.
    Bob left it, his messages under his name, with the cards. Each sees the other in the toolbar, and the other's
    pointer on the canvas.
 8. Alice asks: *"Show the ten regions with the most neurons as a bar chart."* Bob sees her words under her name, and
-   that the agent is answering her. The chart's operators arrive on both canvases, and the answer on both screens.
+   that the agent is answering her. The chart's operations arrive on both canvases, and the answer on both screens.
 9. Alice presses **Execute** to execute the whole workflow herself, on her computing unit, and clicks
-   **Visualization** under the chart's operator to see the chart in the **Execution** panel (if the chart's operator
-   is under the chat, the canvas's fit button brings it into view). The canvas shows the last execution, and the
+   the result of the chart's operation on the canvas to see the chart (if it is under the chat, the canvas's fit
+   button brings it into view). The canvas shows the last execution, and the
    agent's last one may stop before the chart, at the numbers it reads for its answer.
-10. Alice adds an operator from the menu: it appears on Bob's canvas at once.
+10. Alice adds an operation from the menu of operators: it appears on Bob's canvas at once.
 
 ### Part 3: a repository as a workflow (Bob)
 
@@ -144,19 +162,20 @@ The agent needs a model: start the stack with `ANTHROPIC_API_KEY` set.
     (`count_points_per_brain_region`), the two sides on one row with a total (`combine_df_hemispheres`), and the
     cells per mm³ with the regions' volumes (`calculate_densities`). It says what it adapted: the repository
     divides each side by that side's own volume, which the demo's regions do not have.
-12. On the canvas, a chip of brainglobe-utils stands above each operator made of its code, with the file and the
-    function. A click opens the repository's page on that file, at the function, at the commit Texera refers to.
-13. Bob right-clicks the operator that computes the densities and chooses **Ask the agent about this**, and says:
+12. On the canvas, brainglobe-utils, at the commit Texera refers to, stands before the operations made of its code,
+    with a line into each. A click opens the repository's page at that commit.
+13. Bob right-clicks the operation that computes the densities and chooses **Ask the agent about this**, and says:
     *"Also give each side's density, taking half of the region's volume for each side."* The agent changes that
-    operator, executes it again and says what changed. It changes an operator before it only when the change needs
+    operation, executes it again and says what changed. It changes an operation before it only when the change needs
     it, and then says which; it never changes one after it.
 
-A model's page, opened from **Models** or from a chip, is the React app's own: its versions, files and README.
+A model's page, opened from **Models** or from its version on the canvas, is the React app's own: its versions, files
+and README.
 
 ### Part 4: lineage (Bob)
 
 14. In the editor's toolbar, **Lineage** (the fork) opens the workflow's lineage. On the left, the datasets it reads
-    and brainglobe-utils, with the functions its operators were made from. In the middle, its newest versions, with
+    and brainglobe-utils, with the functions its operations were made from. In the middle, its newest versions, with
     the earlier ones folded into one row that opens them. Each execution stands off the version it executed, with the
     unit it executed on, and on the right are the results each kept. **Resources** shows one box for each resource.
 15. On Mouse-brain-spots' page, **Lineage** shows only what came of it: the workflows that read it, the one Bob just

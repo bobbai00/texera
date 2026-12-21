@@ -30,11 +30,16 @@ of anything else as one "-". A model's framework and format are the card's where
 find it and read it.
 
 Each file of the example's workflows/ folder becomes a workflow of the owner's, which the reader may open. It holds
-the workflow's name, description and content, in which a dataset's or a model's file is written as
-{{dataset:<name>/<file>}} or {{model:<name>/<file>}}: it is loaded with the path of that file in the owner's newest
-version. An operator whose Python needs an environment that comes with Texera names it by its key, as the string
-"{{environment:<key>}}", such as "{{environment:scikit-learn}}" for code that loads a model with joblib: it is loaded
-as that environment's id, the number its environment property holds.
+the workflow's name, description and content (WorkflowContent, api/workflow.tsp). The content names each version of
+a dataset or a model that it reads by two ids, which a deployment gives when the resource and the version are made,
+so the file writes them by the resource's kind and name: a version node's "rid" is the string
+"{{rid:<kind>:<name>}}" and its "vno" the string "{{vno:<kind>:<name>}}", where <kind> is dataset or model, such as
+"rid": "{{rid:dataset:Checked-spots}}" and "vno": "{{vno:dataset:Checked-spots}}". Each is loaded as a number, which
+replaces the quotes too: the id of the owner's dataset or model of that name (its did or mid), and the number of its
+newest version among its versions. An operation reads a file of the version through a read whose "file" is the
+file's path in the version. An operation whose Python needs an environment that comes with Texera names it by its
+key, as the string "{{environment:<key>}}", such as "{{environment:scikit-learn}}" for code that loads a model with
+joblib: it is loaded as that environment's id, the number its environment property holds.
 
 People sign in with the passwords their example gives them, or, on a deployment others can reach, with passwords of
 its own: TEXERA_<LOGIN>_PASSWORD, such as TEXERA_BOB_PASSWORD (bin/texera-2-0/aws/deploy.sh demo makes them).
@@ -418,14 +423,19 @@ def load_team(
     return team, outcomes
 
 
-def newest_path(api: Api, mine: dict, kind: str, name: str, file: str) -> str:
-    """The path of a file in the newest version of a dataset or model of the owner's."""
-    if name not in mine[kind]:
-        raise Failure(f"a workflow reads the {kind} {name}, which its owner does not have")
-    found = mine[kind][name]
-    versions = api.must("GET", f"/{kind}/{found[kind][ID[kind]]}/version/list")
-    newest = max(versions, key=lambda version: version["creationTime"])["name"]
-    return f"/{kind}/{found['ownerEmail']}/{name}/{newest}/{file}"
+def newest_version(api: Api, mine: dict, known: dict, kind: str, name: str) -> dict:
+    """The ids of the newest version of a dataset or model of the owner's, as a workflow's version node holds them:
+    the resource's id, "rid" (its did or mid), and the version's number among its versions, "vno". The ids of each
+    are read once, into `known`."""
+    if (kind, name) not in known:
+        if name not in mine[kind]:
+            raise Failure(f"a workflow reads the {kind} {name}, which its owner does not have")
+        rid = mine[kind][name][kind][ID[kind]]
+        versions = api.must("GET", f"/{kind}/{rid}/version/list")
+        if not versions:
+            raise Failure(f"a workflow reads the {kind} {name}, which has no version")
+        known[(kind, name)] = {"rid": rid, "vno": max(version["vno"] for version in versions)}
+    return known[(kind, name)]
 
 
 def builtin_environment(api: Api, known: dict, key: str) -> str:
@@ -454,6 +464,7 @@ def load_workflows(team: dict, owner: str, reader: str, folder: pathlib.Path, re
     existing = {answer["workflow"]["name"]: answer["workflow"] for answer in api.must("GET", "/workflow/list") if answer["isOwner"]}
     email = team[reader].claims["email"]
     environments: dict = {}
+    versions: dict = {}
     outcomes = []
     for file in files:
         template = json.loads(file.read_text())
@@ -464,23 +475,26 @@ def load_workflows(team: dict, owner: str, reader: str, folder: pathlib.Path, re
             print(f"   {name}: there" + (f"; {reader} may open it now" if let else ""))
             outcomes.append("there")
             continue
-        if found:
-            api.must("POST", "/workflow/delete", json_body={"wids": [found["wid"]]})
         # An environment, a string in the file, goes in as its id, a number: the quotes are replaced with it.
         content = re.sub(
             r'"\{\{environment:([a-z0-9-]+)\}\}"',
             lambda match: builtin_environment(api, environments, match[1]),
             json.dumps(template["content"]),
         )
+        # So does each id of a version, a string in the file by its resource's kind and name: the owner's resource of
+        # that name, and its newest version.
         content = re.sub(
-            r"\{\{(dataset|model):([^/}]+)/([^}]+)\}\}",
-            lambda match: newest_path(api, mine, match[1], match[2], match[3]),
+            r'"\{\{(rid|vno):(dataset|model):([^"}]+)\}\}"',
+            lambda match: str(newest_version(api, mine, versions, match[2], match[3])[match[1]]),
             content,
         )
+        # Only once the content is whole: where a version it reads is not found, the workflow there stays as it was.
+        if found:
+            api.must("POST", "/workflow/delete", json_body={"wids": [found["wid"]]})
         made = api.must("POST", "/workflow/create", json_body={"name": name, "content": content})["workflow"]
         if template.get("description"):
             api.must("POST", "/workflow/update/description", json_body={"wid": made["wid"], "description": template["description"]})
         let_read(api, "workflow", made["wid"], email)
-        print(f"   {name}: {'made again' if found else 'made'}, {len(template['content']['operators'])} operators")
+        print(f"   {name}: {'made again' if found else 'made'}, {len(template['content']['operations'])} operations")
         outcomes.append("made")
     return outcomes

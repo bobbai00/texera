@@ -2,11 +2,51 @@
   "name": "Liver enzymes by hepatitis C stage",
   "description": "AST and ALT of blood donors and of people at each stage of hepatitis C liver disease.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
+        "id": "version-d264a8f8-d682-4ccf-b6c3-d3d8ccfbac53",
+        "rid": "{{rid:dataset:Hepatitis-C-laboratory-panel}}",
+        "vno": "{{vno:dataset:Hepatitis-C-laboratory-panel}}",
+        "position": {
+          "x": 0,
+          "y": 24
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 24
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
         "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load the laboratory panel",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -16,45 +56,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load the laboratory panel",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:Hepatitis-C-laboratory-panel/hepatitis_c.csv}}"
+        "position": {
+          "x": 304,
+          "y": 30
         }
       },
       {
-        "operatorID": "op2",
+        "id": "op2",
         "operatorType": "Aggregate",
         "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          }
-        ],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Enzymes by category",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "name": "Enzymes by category",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -74,33 +86,45 @@
           "groupByKeys": [
             "category"
           ]
-        }
-      }
-    ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 360,
-        "y": 80
-      }
-    },
-    "links": [
-      {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
         },
-        "target": {
-          "operatorID": "op2",
-          "portID": "input-0"
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 600,
+          "y": 30
         }
       }
     ],
-    "commentBoxes": [],
+    "reads": [
+      {
+        "id": "read-77275d2f-3757-4f6a-9e7a-681881aa27fa",
+        "resource": "version-d264a8f8-d682-4ccf-b6c3-d3d8ccfbac53",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "hepatitis_c.csv"
+      },
+      {
+        "id": "read-1",
+        "resource": "op1:output-0",
+        "operation": "op2",
+        "port": "input-0"
+      }
+    ],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

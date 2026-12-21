@@ -2,11 +2,51 @@
   "name": "Kidney disease with and without diabetes",
   "description": "Patients by diabetes and chronic kidney disease, and their serum creatinine.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
+        "id": "version-aa5cf57c-517b-4997-9c2b-84dc97e23210",
+        "rid": "{{rid:dataset:Chronic-kidney-disease-patients}}",
+        "vno": "{{vno:dataset:Chronic-kidney-disease-patients}}",
+        "position": {
+          "x": 0,
+          "y": 24
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 24
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
         "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load the kidney patients",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -16,45 +56,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load the kidney patients",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:Chronic-kidney-disease-patients/kidney_patients.csv}}"
+        "position": {
+          "x": 304,
+          "y": 30
         }
       },
       {
-        "operatorID": "op2",
+        "id": "op2",
         "operatorType": "Aggregate",
         "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          }
-        ],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Patients by diabetes and diagnosis",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "name": "Patients by diabetes and diagnosis",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -70,33 +82,45 @@
             "diabetes_mellitus",
             "diagnosis"
           ]
-        }
-      }
-    ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 360,
-        "y": 80
-      }
-    },
-    "links": [
-      {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
         },
-        "target": {
-          "operatorID": "op2",
-          "portID": "input-0"
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 600,
+          "y": 30
         }
       }
     ],
-    "commentBoxes": [],
+    "reads": [
+      {
+        "id": "read-71c1dac4-e38f-461d-b5fb-aaeff3d6949f",
+        "resource": "version-aa5cf57c-517b-4997-9c2b-84dc97e23210",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "kidney_patients.csv"
+      },
+      {
+        "id": "read-1",
+        "resource": "op1:output-0",
+        "operation": "op2",
+        "port": "input-0"
+      }
+    ],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }

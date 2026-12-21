@@ -65,15 +65,25 @@ _mk_jwt() {
         "c2lnbmF0dXJl"
 }
 
+# A workflow's content (api/workflow.tsp) with nothing on it.
+EMPTY_WORKFLOW='{"versions":[],"externalResources":[],"results":[],"operations":[],"reads":[],"notes":[],"settings":{"dataTransferBatchSize":400}}'
+
+# A workflow that reads a file of the newest version of the dataset
+# iris-species, which it names by the dataset's name until it is loaded.
+DATASET_WORKFLOW_CONTENT='{"versions":[{"id":"version-1","rid":"{{rid:dataset:iris-species}}","vno":"{{vno:dataset:iris-species}}","position":{"x":0,"y":0}}],"externalResources":[],"results":[{"id":"scan:output-0","operation":"scan","port":"output-0","kept":true,"position":{"x":300,"y":0}}],"operations":[{"id":"scan","operatorType":"CSVFileScan","operatorVersion":"N/A","settings":{},"inputPorts":[],"outputPorts":[{"portID":"output-0"}],"position":{"x":200,"y":0}}],"reads":[{"id":"read-1","resource":"version-1","operation":"scan","port":"setting:fileName","file":"Iris.csv"}],"notes":[],"settings":{"dataTransferBatchSize":400}}'
+
 # One isolated run of the loader: a scratch tree with one dataset and one
 # workflow, a stub curl on PATH, and the loader copied in so that its
 # SCRIPT_DIR-derived datasets/ and workflows/ point at the scratch tree.
 # Behaviour knobs are read from the environment by the stub (STUB_*).
 # Called directly (never in a command substitution, which would lose the
-# variables): sets $RUN_RC, $RUN_OUT and $RUN_LOG for the caller. The login
+# variables): sets $RUN_RC, $RUN_OUT, $RUN_LOG and $RUN_BODIES (what each
+# workflow was created with, one line each) for the caller. The login
 # token is $1; any further KEY=VAL arguments become stub knobs. With
 # BROKEN_WORKFLOW set, the tree also holds a workflow file that jq cannot
-# parse, named to sort ahead of the good one.
+# parse, named to sort ahead of the good one; with DATASET_WORKFLOW set, a
+# workflow that names the version it reads by the dataset's name, which sorts
+# ahead of the good one too.
 _run_loader() {
     local token="$1"; shift
     local tmp
@@ -81,17 +91,22 @@ _run_loader() {
     mkdir -p "$tmp/bin" "$tmp/examples/datasets/iris-species" "$tmp/examples/workflows"
     printf 'sepal,species\n1.0,setosa\n' > "$tmp/examples/datasets/iris-species/Iris.csv"
     printf 'an example\n' > "$tmp/examples/datasets/iris-species/description.txt"
-    printf '{"operators":[],"links":[]}\n' > "$tmp/examples/workflows/Example Workflow.json"
+    printf '%s\n' "$EMPTY_WORKFLOW" > "$tmp/examples/workflows/Example Workflow.json"
     if [[ -n "${BROKEN_WORKFLOW:-}" ]]; then
-        printf '{"operators":[\n' > "$tmp/examples/workflows/Broken Workflow.json"
+        printf '{"versions":[\n' > "$tmp/examples/workflows/Broken Workflow.json"
     fi
     if [[ -n "${BRACKETED_WORKFLOW:-}" ]]; then
-        printf '{"operators":[],"links":[]}\n' > "$tmp/examples/workflows/[Example] Bracketed Workflow.json"
+        printf '%s\n' "$EMPTY_WORKFLOW" > "$tmp/examples/workflows/[Example] Bracketed Workflow.json"
+    fi
+    if [[ -n "${DATASET_WORKFLOW:-}" ]]; then
+        printf '%s\n' "$DATASET_WORKFLOW_CONTENT" > "$tmp/examples/workflows/Dataset Workflow.json"
     fi
     cp "$LOADER" "$tmp/examples/load-examples.sh"
 
     RUN_LOG="$tmp/requests.log"
+    RUN_BODIES="$tmp/workflows.log"
     : > "$RUN_LOG"
+    : > "$RUN_BODIES"
 
     cat > "$tmp/bin/curl" <<STUB
 #!/usr/bin/env bash
@@ -100,6 +115,10 @@ _run_loader() {
 url=""
 for a in "\$@"; do case "\$a" in http*) url="\$a"; break;; esac; done
 printf '%s\n' "\$url" >> "$RUN_LOG"
+# What the request sends, after -d.
+body=""
+previous=""
+for a in "\$@"; do [ "\$previous" = "-d" ] && body="\$a"; previous="\$a"; done
 
 case "\$url" in
     *healthcheck*)                 printf '200' ;;
@@ -119,7 +138,8 @@ case "\$url" in
     */version/create)
         if [ -n "\${STUB_FAIL_VERSION:-}" ]; then printf '{"code":500}'
         else printf '{"datasetVersion":{"dvid":1}}'; fi ;;
-    */workflow/create)             printf '{"wid":1}' ;;
+    */version/list)                printf '%s' "\${STUB_VERSION_LIST:-[]}" ;;
+    */workflow/create)             printf '%s\n' "\$body" >> "$RUN_BODIES"; printf '{"wid":1}' ;;
     *)                             printf '{}' ;;
 esac
 STUB
@@ -232,6 +252,52 @@ if [[ "$RUN_RC" == 0 ]] && ! grep -q -e '/dataset/create' -e '/workflow/create' 
 else
     _fail "a re-run should create nothing" \
           "rc=$RUN_RC created: $(grep -e '/dataset/create' -e '/workflow/create' "$RUN_LOG" | tr '\n' ' ')"
+fi
+
+# 8) A workflow file names the version it reads by the dataset's name, and the
+#    workflow is created with the ids this deployment gave: those of the
+#    account's own dataset of that name, not of another's it may read, and of
+#    its newest version, as numbers. The rest of the workflow is as the file
+#    has it.
+DATASET_WORKFLOW=1 _run_loader "$ADMIN_TOKEN" \
+    STUB_DATASET_LIST='[{"dataset":{"did":9,"name":"iris-species"},"isOwner":false},{"dataset":{"did":7,"name":"iris-species"},"isOwner":true}]' \
+    STUB_VERSION_LIST='[{"did":7,"vno":2,"name":"v2"},{"did":7,"vno":3,"name":"v3"},{"did":7,"vno":1,"name":"v1"}]'
+sent=$(grep -F '"Dataset Workflow"' "$RUN_BODIES" | jq -r '.content' | jq -c '.versions[0] | [.rid, .vno]')
+if [[ "$RUN_RC" == 0 && "$sent" == "[7,3]" ]] && grep -q '/dataset/7/version/list' "$RUN_LOG"; then
+    _pass "a workflow's version is filled in with the dataset's id and its newest version's number"
+else
+    _fail "a workflow's version should be filled in with the account's dataset and its newest version" \
+          "rc=$RUN_RC sent=$sent out=$(echo "$RUN_OUT" | tail -2)"
+fi
+expected=$(jq -c '.versions[0].rid = 7 | .versions[0].vno = 3' <<< "$DATASET_WORKFLOW_CONTENT")
+created=$(grep -F '"Dataset Workflow"' "$RUN_BODIES" | jq -r '.content' | jq -c .)
+if [[ "$created" == "$expected" ]]; then
+    _pass "nothing else of the workflow changes"
+else
+    _fail "only the version's ids should change" "created=$created"
+fi
+
+# 9) A workflow that reads a dataset the account does not have is reported
+#    and not created; the workflow after it still is, and the run exits
+#    non-zero.
+DATASET_WORKFLOW=1 _run_loader "$ADMIN_TOKEN"
+if [[ "$RUN_RC" != 0 && "$RUN_OUT" == *"'iris-species', which texera does not have"*"error(s)"* ]] \
+    && ! grep -qF '"Dataset Workflow"' "$RUN_BODIES" && grep -qF '"Example Workflow"' "$RUN_BODIES"; then
+    _pass "a workflow of a dataset the account does not have is reported and not created"
+else
+    _fail "a workflow of a missing dataset should be reported, not created" \
+          "rc=$RUN_RC created: $(tr '\n' ' ' < "$RUN_BODIES" | head -c 200) out=$(echo "$RUN_OUT" | tail -3)"
+fi
+
+# 10) So is one of a dataset that has no version yet.
+DATASET_WORKFLOW=1 _run_loader "$ADMIN_TOKEN" \
+    STUB_DATASET_LIST='[{"dataset":{"did":7,"name":"iris-species"},"isOwner":true}]'
+if [[ "$RUN_RC" != 0 && "$RUN_OUT" == *"'iris-species', which has no version"* ]] \
+    && ! grep -qF '"Dataset Workflow"' "$RUN_BODIES"; then
+    _pass "a workflow of a dataset with no version is reported and not created"
+else
+    _fail "a workflow of a dataset with no version should be reported, not created" \
+          "rc=$RUN_RC out=$(echo "$RUN_OUT" | tail -3)"
 fi
 
 printf "\n%d passed, %d failed\n" "$PASS" "$FAIL"

@@ -2,36 +2,80 @@
   "name": "FIB-4 against measured liver stiffness",
   "description": "Whether an adult's FIB-4 band goes with the stiffness of the liver measured by elastography.",
   "content": {
-    "operators": [
+    "versions": [
       {
-        "operatorID": "op1",
-        "operatorType": "CSVFileScan",
-        "operatorVersion": "N/A",
-        "inputPorts": [],
-        "outputPorts": [
-          {
-            "portID": "output-0",
-            "displayName": "",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false
-          }
-        ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load NHANES 2017-18",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
-          "fileEncoding": "UTF_8",
-          "customDelimiter": ",",
-          "hasHeader": true,
-          "fileName": "{{dataset:NHANES-2017-18-metabolic-panel/nhanes_2017_2018.csv}}"
+        "id": "version-7b7f8f39-2918-4d41-9d18-8e7daa4ce48b",
+        "rid": "{{rid:dataset:NHANES-2017-18-metabolic-panel}}",
+        "vno": "{{vno:dataset:NHANES-2017-18-metabolic-panel}}",
+        "position": {
+          "x": 0,
+          "y": 24
         }
       },
       {
-        "operatorID": "op2",
-        "operatorType": "FileScan",
+        "id": "version-04d43fa5-6e32-4b49-b5e5-b7be2818b903",
+        "rid": "{{rid:model:FIB-4-liver-fibrosis-index}}",
+        "vno": "{{vno:model:FIB-4-liver-fibrosis-index}}",
+        "position": {
+          "x": 0,
+          "y": 120
+        }
+      }
+    ],
+    "externalResources": [],
+    "results": [
+      {
+        "id": "op1:output-0",
+        "operation": "op1",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 24
+        }
+      },
+      {
+        "id": "op2:output-0",
+        "operation": "op2",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 360,
+          "y": 120
+        }
+      },
+      {
+        "id": "op3:output-0",
+        "operation": "op3",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 656,
+          "y": 72
+        }
+      },
+      {
+        "id": "op4:output-0",
+        "operation": "op4",
+        "port": "output-0",
+        "kept": false,
+        "position": {
+          "x": 952,
+          "y": 72
+        }
+      }
+    ],
+    "operations": [
+      {
+        "id": "op1",
+        "operatorType": "CSVFileScan",
         "operatorVersion": "N/A",
+        "name": "Load NHANES 2017-18",
+        "settings": {
+          "fileEncoding": "UTF_8",
+          "customDelimiter": ",",
+          "hasHeader": true
+        },
         "inputPorts": [],
         "outputPorts": [
           {
@@ -41,45 +85,24 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Load FIB-4-liver-fibrosis-index",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 304,
+          "y": 30
+        }
+      },
+      {
+        "id": "op2",
+        "operatorType": "FileScan",
+        "operatorVersion": "N/A",
+        "name": "Load FIB-4-liver-fibrosis-index",
+        "settings": {
           "encoding": "UTF_8",
           "extract": false,
           "outputFileName": false,
           "attributeType": "binary",
-          "attributeName": "model",
-          "fileName": "{{model:FIB-4-liver-fibrosis-index/model.py}}"
-        }
-      },
-      {
-        "operatorID": "op3",
-        "operatorType": "DualInputPortsPythonUDFV2",
-        "operatorVersion": "N/A",
-        "inputPorts": [
-          {
-            "portID": "input-0",
-            "displayName": "model",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
-          },
-          {
-            "portID": "input-1",
-            "displayName": "tuples",
-            "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": [
-              {
-                "id": 0,
-                "internal": false
-              }
-            ]
-          }
-        ],
+          "attributeName": "model"
+        },
+        "inputPorts": [],
         "outputPorts": [
           {
             "portID": "output-0",
@@ -88,12 +111,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Compute FIB-4",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 304,
+          "y": 126
+        }
+      },
+      {
+        "id": "op3",
+        "operatorType": "DualInputPortsPythonUDFV2",
+        "operatorVersion": "N/A",
+        "name": "Compute FIB-4",
+        "settings": {
           "code": "from pytexera import *\nimport pandas as pd\n\n\nclass ProcessTableOperator(UDFTableOperator):\n    \"\"\"Applies a published formula, a model whose file is Python: predict(model, frame) gives the columns it adds.\"\"\"\n\n    @overrides\n    def process_table(self, table: Table, port: int) -> Iterator[Optional[TableLike]]:\n        if port == 0:\n            formula = {}\n            exec(table[\"model\"].iloc[0].decode(\"utf-8\"), formula)\n            self.formula = formula\n            return\n        frame: pd.DataFrame = table\n        added = self.formula[\"predict\"](self.formula[\"load\"](None), frame)\n        for column in added.columns:\n            values = added[column].astype(object)\n            frame[column] = values.where(values.notna(), None).to_numpy()\n        yield frame\n",
           "workers": 1,
           "retainInputColumns": true,
@@ -107,19 +135,19 @@
               "attributeType": "string"
             }
           ]
-        }
-      },
-      {
-        "operatorID": "op4",
-        "operatorType": "Aggregate",
-        "operatorVersion": "N/A",
+        },
         "inputPorts": [
           {
             "portID": "input-0",
-            "displayName": "",
+            "displayName": "model",
             "disallowMultiInputs": false,
-            "isDynamicPort": false,
-            "dependencies": []
+            "isDynamicPort": false
+          },
+          {
+            "portID": "input-1",
+            "displayName": "tuples",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
           }
         ],
         "outputPorts": [
@@ -130,12 +158,17 @@
             "isDynamicPort": false
           }
         ],
-        "showAdvanced": false,
-        "isDisabled": false,
-        "customDisplayName": "Stiffness by FIB-4 band",
-        "dynamicInputPorts": false,
-        "dynamicOutputPorts": false,
-        "operatorProperties": {
+        "position": {
+          "x": 600,
+          "y": 78
+        }
+      },
+      {
+        "id": "op4",
+        "operatorType": "Aggregate",
+        "operatorVersion": "N/A",
+        "name": "Stiffness by FIB-4 band",
+        "settings": {
           "aggregations": [
             {
               "aggFunction": "count",
@@ -150,63 +183,64 @@
           "groupByKeys": [
             "fibrosis_band"
           ]
+        },
+        "inputPorts": [
+          {
+            "portID": "input-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "outputPorts": [
+          {
+            "portID": "output-0",
+            "displayName": "",
+            "disallowMultiInputs": false,
+            "isDynamicPort": false
+          }
+        ],
+        "position": {
+          "x": 896,
+          "y": 78
         }
       }
     ],
-    "operatorPositions": {
-      "op1": {
-        "x": 80,
-        "y": 80
-      },
-      "op2": {
-        "x": 80,
-        "y": 280
-      },
-      "op3": {
-        "x": 360,
-        "y": 80
-      },
-      "op4": {
-        "x": 640,
-        "y": 80
-      }
-    },
-    "links": [
+    "reads": [
       {
-        "linkID": "link-1",
-        "source": {
-          "operatorID": "op2",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op3",
-          "portID": "input-0"
-        }
+        "id": "read-3b3fcfc3-f4aa-4cf2-a1dd-efaa224159e3",
+        "resource": "version-7b7f8f39-2918-4d41-9d18-8e7daa4ce48b",
+        "operation": "op1",
+        "port": "setting:fileName",
+        "file": "nhanes_2017_2018.csv"
       },
       {
-        "linkID": "link-2",
-        "source": {
-          "operatorID": "op1",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op3",
-          "portID": "input-1"
-        }
+        "id": "read-e9bd963a-04fc-48e2-b73d-43906bfb296d",
+        "resource": "version-04d43fa5-6e32-4b49-b5e5-b7be2818b903",
+        "operation": "op2",
+        "port": "setting:fileName",
+        "file": "model.py"
       },
       {
-        "linkID": "link-3",
-        "source": {
-          "operatorID": "op3",
-          "portID": "output-0"
-        },
-        "target": {
-          "operatorID": "op4",
-          "portID": "input-0"
-        }
+        "id": "read-1",
+        "resource": "op2:output-0",
+        "operation": "op3",
+        "port": "input-0"
+      },
+      {
+        "id": "read-2",
+        "resource": "op1:output-0",
+        "operation": "op3",
+        "port": "input-1"
+      },
+      {
+        "id": "read-3",
+        "resource": "op3:output-0",
+        "operation": "op4",
+        "port": "input-0"
       }
     ],
-    "commentBoxes": [],
+    "notes": [],
     "settings": {
       "dataTransferBatchSize": 400
     }
