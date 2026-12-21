@@ -19,7 +19,7 @@
 
 import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
 import { ResourceGraphList } from "@/features/resource-graph/components/resource-graph-list";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
@@ -29,6 +29,7 @@ import type { Operator, WorkflowContent } from "@/lib/workflow/model";
 import type { Collaborator } from "@/lib/workflow/room";
 import { backendRequests, drawnCanvas, recordRequests, smallText, withoutProjects } from "@/testing/stories";
 import { link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
+import { PutResource } from "./put-resource";
 import { SessionPage } from "./session-page";
 
 const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
@@ -148,6 +149,58 @@ export const TwoPeople: Story = {
     await expect(within(listed).getByRole("region", { name: "Results" })).toHaveTextContent("52 rows");
     await drawnCanvas(canvasElement, "Resource graph");
     await expect(canvas.getByRole("region", { name: "Chat" })).toBeVisible();
+  },
+};
+
+/** A survey put on the session, which no operation reads yet. */
+const survey = "/dataset/alice@example.com/nhanes-2017/v1";
+const withSurvey: WorkflowContent = { ...onset, resources: [{ path: survey }] };
+const removed = fn<(key: string) => void>();
+
+/**
+ * For whoever may change the session: a resource is put on it from the list's head, and one no operation reads is
+ * taken off it there. Undo and redo are in the bar, and on the keys that undo and redo anywhere but in a field.
+ */
+export const Changing: Story = {
+  args: {
+    actions: <PutResource onPut={fn()} />,
+    undo: { history: { canUndo: true, canRedo: false }, onUndo: fn(), onRedo: fn() },
+    contents: (
+      <ResourceGraphList
+        content={withSurvey}
+        schemas={schemas}
+        outputSchemas={outputs}
+        progress={progress}
+        results={results}
+        onRemoveResource={removed}
+      />
+    ),
+    graph: (
+      <ResourceGraphCanvas
+        content={withSurvey}
+        schemas={schemas}
+        outputSchemas={outputs}
+        progress={progress}
+        results={results}
+        collaborators={[bob]}
+      />
+    ),
+  },
+  play: async ({ canvasElement, canvas, args }) => {
+    await drawnCanvas(canvasElement, "Resource graph");
+    const undo = canvas.getByRole("button", { name: "Undo" });
+    await userEvent.click(undo);
+    await expect(args.undo?.onUndo).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await expect(args.undo?.onUndo).toHaveBeenCalledTimes(2);
+    await expect(canvas.getByRole("button", { name: "Redo" })).toBeDisabled();
+
+    const listed = canvas.getByRole("region", { name: "On this session" });
+    await expect(within(listed).getByRole("button", { name: "Put a resource on this session" })).toBeVisible();
+    await userEvent.click(within(listed).getByRole("button", { name: "Remove nhanes-2017 v1" }));
+    await expect(removed).toHaveBeenCalledWith(survey);
+    // What an operation reads stays on the session while it does.
+    await expect(within(listed).queryByRole("button", { name: "Remove pima-diabetes v3" })).not.toBeInTheDocument();
   },
 };
 

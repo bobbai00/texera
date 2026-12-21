@@ -18,8 +18,8 @@
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ListIcon, MessagesSquareIcon } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { ListIcon, MessagesSquareIcon, Redo2Icon, Undo2Icon } from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { presenceClassNames } from "@/components/canvas/presence";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
@@ -31,10 +31,12 @@ import { resourceKey, resourceListKey } from "@/components/resource/api";
 import { resourceKinds } from "@/components/resource/kinds";
 import { ResourceActions } from "@/components/resource/resource-actions";
 import { ResourceProject } from "@/components/resource/resource-project";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { UserAvatar } from "@/components/user-avatar";
 import { formText } from "@/lib/form";
 import { can, type Resource } from "@/lib/resource";
+import type { History } from "@/lib/workflow/document";
 import type { Collaborator, SaveState } from "@/lib/workflow/room";
 import { renameSession, sessionDeletion } from "../api";
 
@@ -51,6 +53,15 @@ export interface SessionPageProps {
   saving: { save: SaveState; offline: boolean; problem?: string };
   /** What is on the session, listed in a panel docked to the left of its graph. */
   contents: ReactNode;
+  /** What is done to what is on the session from its panel's head, as putting a resource on it. */
+  actions?: ReactNode;
+  /** The controls of the session's execution, from another feature, in its bar. */
+  toolbar?: ReactNode;
+  /**
+   * Undoing and redoing this person's own changes to the session, for whoever may change it: buttons in its bar, and
+   * the keys that undo and redo anywhere on the page but in a field.
+   */
+  undo?: { history: History; onUndo: () => void; onRedo: () => void };
   /** The session's graph, which fills the page under its panels. */
   graph: ReactNode;
   /**
@@ -68,8 +79,21 @@ export interface SessionPageProps {
  * editor's are, and stays as the user left it. Whoever may edit the session renames it in place, and its owner shares
  * it and deletes it.
  */
-export function SessionPage({ session, me, others, saving, contents, graph, chat, onDeleted }: SessionPageProps) {
+export function SessionPage({
+  session,
+  me,
+  others,
+  saving,
+  contents,
+  actions,
+  toolbar,
+  undo,
+  graph,
+  chat,
+  onDeleted,
+}: SessionPageProps) {
   const [renaming, setRenaming] = useState(false);
+  useUndoKeys(undo);
   const list = useFloatingPanel({ id: "session-contents", dock: "left", size: { width: 288 } });
   const comingChat = useFloatingPanel({ id: "session-chat", dock: "right", size: { width: 320, height: 240 } });
   const kind = resourceKinds.session;
@@ -104,6 +128,29 @@ export function SessionPage({ session, me, others, saving, contents, graph, chat
           />
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          {undo && (
+            <div className="flex items-center">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Undo"
+                title="Undo"
+                disabled={!undo.history.canUndo}
+                onClick={undo.onUndo}>
+                <Undo2Icon />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Redo"
+                title="Redo"
+                disabled={!undo.history.canRedo}
+                onClick={undo.onRedo}>
+                <Redo2Icon />
+              </Button>
+            </div>
+          )}
+          {toolbar}
           <ul
             aria-label="In this session"
             className="flex flex-wrap items-center gap-1.5">
@@ -135,7 +182,8 @@ export function SessionPage({ session, me, others, saving, contents, graph, chat
             <FloatingPanel
               panel={list}
               title="On this session"
-              icon={ListIcon}>
+              icon={ListIcon}
+              actions={actions}>
               {contents}
             </FloatingPanel>
             {chat ?? (
@@ -156,6 +204,27 @@ export function SessionPage({ session, me, others, saving, contents, graph, chat
       </FloatingArea>
     </div>
   );
+}
+
+/** What is typed in: a field, a list to choose from, or text that can be edited, which undoes what was typed. */
+const fields = "input, textarea, select, [contenteditable]";
+
+/** Undoes on ⌘Z or Ctrl+Z, and redoes on ⇧⌘Z or Shift+Ctrl+Z, wherever on the page but in a field or a dialog. */
+function useUndoKeys(undo: SessionPageProps["undo"]) {
+  const onUndo = undo?.onUndo;
+  const onRedo = undo?.onRedo;
+  useEffect(() => {
+    if (!onUndo || !onRedo) return;
+    const handle = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") return;
+      if (event.target instanceof Element && event.target.closest(`${fields}, [role=dialog]`)) return;
+      event.preventDefault();
+      if (event.shiftKey) onRedo();
+      else onUndo();
+    };
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, [onUndo, onRedo]);
 }
 
 /** The session's name, typed over where it is shown: Enter gives the session the name, and Escape leaves it as it was. */

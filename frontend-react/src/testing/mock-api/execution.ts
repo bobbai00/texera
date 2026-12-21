@@ -39,6 +39,7 @@ import { errorResponse, type MockResource, nextRid, privilegeOf, projectOfReques
 import { signedInUser } from "./auth";
 import { evaluate, type MockTable } from "./engine";
 import type { MockDb } from "./index";
+import { documents } from "./workflow";
 
 /** A computing unit. Its owner, and who it is shared with, are in db.resources. */
 export interface MockComputingUnit {
@@ -338,8 +339,9 @@ interface Client {
 
 export function executionHandlers(db: MockDb) {
   const engine = ws.link(/\/wsapi\/workflow-websocket/);
+  // A session's draft is executed as a workflow is (Workflows.documentLevelOf).
   const workflowResource = (wid: number) =>
-    db.resources.find(resource => resource.type === "workflow" && resource.id === wid) ?? {
+    db.resources.find(resource => documents.has(resource.type) && resource.id === wid) ?? {
       type: "workflow" as const,
       id: wid,
       ownerUid: -1,

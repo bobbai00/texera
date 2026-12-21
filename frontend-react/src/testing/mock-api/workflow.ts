@@ -115,7 +115,7 @@ export function addSession(db: MockDb, seed: WorkflowSeed): MockWorkflow {
 }
 
 /** The kinds whose document is a workflow: a workflow, and a session, whose draft is one (Workflows.Documents). */
-const documents = new Set(["workflow", "session"]);
+export const documents = new Set(["workflow", "session"]);
 
 /**
  * A workflow as the search sends it (DashboardWorkflow, built by WorkflowSearchQueryBuilder.toEntry). The search

@@ -20,9 +20,13 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WorkflowDocument } from "@/lib/workflow/document";
+import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
 import { WorkflowRoom } from "@/lib/workflow/room";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
+import { addDataset } from "@/testing/mock-api/dataset";
+import { addComputingUnit } from "@/testing/mock-api/execution";
+import { addExternalResource } from "@/testing/mock-api/external-resource";
 import { addSession } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
 import { signedInUserFor } from "@/testing/sign-in";
@@ -42,6 +46,23 @@ const penguins = workflowContent(
   ],
   [link("scan", "filter")]
 );
+
+/** The rows of the penguins' file, as the fake engine reads it. */
+const penguinRows = {
+  columns: [
+    { attributeName: "species", attributeType: "string" },
+    { attributeName: "mass", attributeType: "integer" },
+  ],
+  rows: [
+    { species: "Adelie", mass: 3750 },
+    { species: "Gentoo", mass: 5000 },
+    { species: "Chinstrap", mass: 3500 },
+  ],
+};
+
+/** What is saved of a session's draft on the fake backend. */
+const savedContent = (wid: number) =>
+  JSON.parse(db.workflows.find(workflow => workflow.wid === wid)!.content) as WorkflowContent;
 
 /** Opens a session's page, once its room has let the user in and its graph is drawn. */
 async function openSession(sid: number, signedIn = signedInUserFor(admin)) {
@@ -75,8 +96,8 @@ describe("a session's page", () => {
         .getAllByRole("listitem")
         .map(item => item.textContent)
     ).toEqual([expect.stringContaining("Load penguins"), expect.stringContaining("Heavier ones")]);
-    // The chat comes beside the graph, in a panel of its own.
-    expect(screen.getByRole("region", { name: "Chat" })).toHaveTextContent("The chat with the agent");
+    // The chat with the agent comes beside the graph, in a panel of its own.
+    expect(screen.getByRole("region", { name: "Agent" })).toBeVisible();
   });
 
   it("folds the list and the chat, which stay folded when the page is opened again", async () => {
@@ -84,16 +105,16 @@ describe("a session's page", () => {
     const { user, unmount } = await openSession(wid);
 
     await user.click(screen.getByRole("button", { name: "Minimize On this session" }));
-    await user.click(screen.getByRole("button", { name: "Minimize Chat" }));
+    await user.click(screen.getByRole("button", { name: "Minimize Agent" }));
     expect(screen.queryByRole("region", { name: "On this session" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Chat" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Agent" })).not.toBeInTheDocument();
 
     unmount();
     await openSession(wid);
     expect(screen.queryByRole("region", { name: "On this session" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "On this session" }));
     expect(await screen.findByRole("region", { name: "On this session" })).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Chat" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Agent" })).not.toBeInTheDocument();
   });
 
   it("shows who is in the session, and each sees the graph change as another changes it", async () => {
@@ -122,6 +143,128 @@ describe("a session's page", () => {
     await waitFor(() => expect(within(people).getAllByRole("listitem")).toHaveLength(1));
   });
 
+  it("puts a version and an external resource on the session, which the others see at once, and takes one off", async () => {
+    addDataset(db, { name: "NHANES", versions: [{ name: "v1", files: { "exam.csv": "seqn,age\n1,40" } }] });
+    const repository = addExternalResource(db, { name: "brainglobe-utils" });
+    const { wid } = addSession(db, { name: "Heavy penguins", content: emptyContent });
+    const { user } = await openSession(wid);
+    const grace = await joiner(wid, "Grace");
+
+    await user.click(screen.getByRole("button", { name: "Put a resource on this session" }));
+    let dialog = await screen.findByRole("dialog", { name: "Put a resource on this session" });
+    await user.click(await within(dialog).findByRole("button", { name: /NHANES/ }));
+    await user.click(await within(dialog).findByRole("button", { name: /^v1/ }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const nhanes = { path: "/dataset/texera/NHANES/v1" };
+    await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes]));
+
+    await user.click(screen.getByRole("button", { name: "Put a resource on this session" }));
+    dialog = await screen.findByRole("dialog", { name: "Put a resource on this session" });
+    await user.click(within(dialog).getByRole("tab", { name: "External resources" }));
+    await user.click(await within(dialog).findByRole("button", { name: /brainglobe-utils/ }));
+    const atCommit = { rid: repository.rid, name: "brainglobe-utils", revision: repository.revision };
+    await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes, atCommit]));
+
+    // Each is on the list and on the graph.
+    const read = within(screen.getByRole("region", { name: "On this session" })).getByRole("region", {
+      name: "Resources",
+    });
+    expect(within(read).getByRole("button", { name: /^NHANES/ })).toHaveTextContent("Dataset · v1");
+    expect(within(read).getByRole("link", { name: /brainglobe-utils/ })).toBeVisible();
+    const canvas = screen.getByLabelText("Resource graph");
+    expect(await within(canvas).findByRole("button", { name: /^NHANES/ })).toBeVisible();
+
+    // Changes made within a moment of each other are one step to undo; this one is apart.
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await user.click(within(read).getByRole("button", { name: "Remove NHANES v1" }));
+    await waitFor(() => expect(grace.document.content().resources).toEqual([atCommit]));
+    expect(within(canvas).queryByRole("button", { name: /^NHANES/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes, atCommit]));
+    await waitFor(() => expect(savedContent(wid).resources).toEqual([nhanes, atCommit]));
+  });
+
+  it("adds an operation that reads a file of a version on it, opens its settings, and removes it", async () => {
+    addDataset(db, {
+      name: "NHANES",
+      versions: [{ name: "v1", files: { "exam.csv": "seqn,age\n1,40", "labs.csv": "seqn,a1c\n1,6.1" } }],
+    });
+    const nhanes = { path: "/dataset/texera/NHANES/v1" };
+    const { wid } = addSession(db, { name: "Heavy penguins", content: { ...emptyContent, resources: [nhanes] } });
+    const { user } = await openSession(wid);
+    const canvas = screen.getByLabelText("Resource graph");
+
+    await user.click(await within(canvas).findByRole("button", { name: "Add an operation that reads NHANES v1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
+    expect(within(dialog).getByText("It reads NHANES v1.")).toBeVisible();
+    // The first file is chosen to begin with; another is chosen with a click.
+    expect(await within(dialog).findByRole("button", { name: "exam.csv" })).toHaveAttribute("aria-current", "true");
+    await user.click(within(dialog).getByRole("button", { name: "labs.csv" }));
+    // A type that reads no file is greyed, and says why.
+    expect(within(dialog).getByRole("button", { name: "Filter" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(within(dialog).getByRole("button", { name: "CSV File Scan" }));
+
+    // It reads the file chosen, its result is planned, and its card opens with its settings to change.
+    await waitFor(() =>
+      expect(savedContent(wid).operators.map(each => each.operatorProperties.fileName)).toEqual([
+        "/dataset/texera/NHANES/v1/labs.csv",
+      ])
+    );
+    const card = await screen.findByRole("region", { name: "CSV File Scan" });
+    expect(within(card).getByText("labs.csv")).toBeVisible();
+    const made = within(screen.getByRole("region", { name: "On this session" })).getByRole("region", {
+      name: "Results",
+    });
+    expect(made).toHaveTextContent("CSV File Scan");
+    // What an operation reads stays on the session while it does.
+    expect(screen.queryByRole("button", { name: "Remove NHANES v1" })).not.toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "Remove CSV File Scan" }));
+    await waitFor(() => expect(savedContent(wid).operators).toEqual([]));
+    expect(screen.getByRole("button", { name: "Remove NHANES v1" })).toBeVisible();
+  });
+
+  it("adds an operation that reads a result, linked to it, and executes up to it", async () => {
+    db.files["/dataset/texera/penguins/v1/penguins.csv"] = penguinRows;
+    addComputingUnit(db, { name: "Small unit" });
+    const { wid } = addSession(db, { name: "Heavy penguins", content: penguins });
+    const { user } = await openSession(wid);
+    const canvas = screen.getByLabelText("Resource graph");
+
+    await user.click(
+      await within(canvas).findByRole("button", { name: "Add an operation that reads the result of Heavier ones" })
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
+    // A type that reads no input cannot read a result.
+    expect(within(dialog).getByRole("button", { name: "CSV File Scan" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(within(dialog).getByRole("button", { name: "Limit" }));
+    await waitFor(() =>
+      expect(savedContent(wid).links.filter(each => each.source.operatorID === "filter")).toHaveLength(1)
+    );
+    const limit = savedContent(wid).operators.find(each => each.operatorType === "Limit")!;
+    expect(savedContent(wid).links.find(each => each.source.operatorID === "filter")?.target.operatorID).toBe(
+      limit.operatorID
+    );
+
+    // The new operation's settings are not set yet, so the whole session cannot be executed, but what comes before it can.
+    const upTo = within(canvas).getByRole("button", { name: "Execute up to Heavier ones" });
+    await waitFor(() => expect(upTo).not.toHaveAttribute("aria-disabled", "true"));
+    expect(screen.getByRole("button", { name: "Execute" })).toBeDisabled();
+    await user.click(upTo);
+
+    // What was executed is kept, and shows its rows when it is selected; what comes after it is still planned.
+    const kept = await within(canvas).findByRole(
+      "button",
+      { name: /^Result of Heavier ones, kept/ },
+      { timeout: 5000 }
+    );
+    expect(within(canvas).getByText(/Result of Limit, not executed yet/)).toBeInTheDocument();
+    await user.click(kept);
+    const preview = await screen.findByRole("region", { name: "Result of Heavier ones" });
+    expect(await within(preview).findByText("Gentoo")).toBeVisible();
+  });
+
   it("is renamed in place by whoever may edit it", async () => {
     const { wid } = addSession(db, { name: "Heavy penguins", content: penguins });
     const { user } = await openSession(wid);
@@ -146,6 +289,10 @@ describe("a session's page", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent("View only");
     expect(screen.queryByRole("button", { name: "More actions for Heavy penguins" })).not.toBeInTheDocument();
+    // Nothing is put on it, added to it or undone on it.
+    expect(screen.queryByRole("button", { name: "Put a resource on this session" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add an operation/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
   it("is not found by someone it is not shared with", async () => {

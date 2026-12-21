@@ -19,17 +19,38 @@
 
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { useCallback, useMemo, useState } from "react";
+import { attachToChat } from "@/app/attach-to-chat";
 import { useMainNavigation } from "@/app/use-main-navigation";
 import { useSignedInUser } from "@/app/use-signed-in-user";
 import { FullPageShell } from "@/components/layout/shell";
+import { useWorkingProject } from "@/components/resource/working-project";
 import { publicSettingsQuery } from "@/components/settings/api";
+import { AgentPanel } from "@/features/agent/components/agent-panel";
+import { DatasetFilePicker, DatasetVersionPicker } from "@/features/dataset/components/dataset-path-picker";
+import { EnvironmentPicker } from "@/features/environment/components/environment-picker";
+import { useMissingEnvironments } from "@/features/environment/use-missing-environments";
+import { ExecutionControls } from "@/features/execution/components/execution-controls";
+import { ResultView } from "@/features/execution/components/result-view";
+import { useEarlierResults } from "@/features/execution/earlier-results";
+import { useExecution } from "@/features/execution/use-execution";
+import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
+import type { Opened } from "@/features/resource-graph/components/graph-canvas";
 import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
 import { ResourceGraphList } from "@/features/resource-graph/components/resource-graph-list";
 import { sessionQuery } from "@/features/session/api";
+import { AddOperation } from "@/features/session/components/add-operation";
+import { PutResource } from "@/features/session/components/put-resource";
 import { SessionPage } from "@/features/session/components/session-page";
 import { operatorMetadataQuery } from "@/features/workflow/api";
+import { OperatorMenu } from "@/features/workflow/components/operator-menu";
+import { OperatorProperties } from "@/features/workflow/components/operator-properties";
 import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
+import { can } from "@/lib/resource";
+import { newOperation } from "@/lib/resource-graph/edit";
+import { resourceGraphOf } from "@/lib/resource-graph/graph";
 import type { SignedInUser } from "@/lib/sign-in";
+import type { Operator } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 
 // A session's page, for whoever it is shared with: its graph, which everyone in its room sees change together. Its
@@ -53,6 +74,13 @@ export const Route = createFileRoute("/_signed-in/sessions/$sessionId")({
   component: SessionRoute,
 });
 
+/** The fields of an operator's settings that pick a file, a version or an environment, as the editor's. */
+const propertyControls = {
+  datasetFile: DatasetFilePicker,
+  datasetVersion: DatasetVersionPicker,
+  environment: EnvironmentPicker,
+};
+
 function SessionRoute() {
   const signedIn = useSignedInUser();
   const { data: metadata } = useSuspenseQuery(operatorMetadataQuery());
@@ -66,14 +94,86 @@ function SessionRoute() {
   );
 }
 
-/** The page of two features: the session, and its graph, which the room it shares with a workflow's editor fills. */
+/**
+ * The page of five features: the session, its graph, which the room it shares with a workflow's editor fills, the
+ * editing of what is on it, its execution, and the chat with the agent, which does both. Each is given what it needs of
+ * the others here, so that none knows another.
+ */
 function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: OperatorMetadata }) {
   const { sessionId } = Route.useParams();
   const navigate = Route.useNavigate();
   const navigation = useMainNavigation();
+  const working = useWorkingProject();
   const { data: session } = useSuspenseQuery(sessionQuery(sessionId));
   const editing = useWorkflowEditing(sessionId, metadata, signedIn.name);
-  const { content, schemas, outputSchemas, collaborators, me, save, offline, saveProblem } = editing;
+  const { content, schemas, outputSchemas, inputSchemas, problems, collaborators, me, document, history } = editing;
+  const { save, offline, saveProblem } = editing;
+  const changes = can(session, "edit");
+  // A type of operator that needs an environment this Texera does not have cannot be added.
+  const missingEnvironments = useMissingEnvironments();
+
+  // Executing it, as the editor executes a workflow: all of it, or up to one result, on a unit chosen as there.
+  const execution = useExecution(sessionId);
+  const executeUpTo = useExecutionUpTo(execution, content, problems);
+  const earlier = useEarlierResults(sessionId, content, problems, execution);
+  const shown = useMemo(
+    () => ({ ...execution.snapshot, results: { ...execution.snapshot.results, ...earlier } }),
+    [earlier, execution.snapshot]
+  );
+  const { client, recorded } = execution;
+  const result = useCallback(
+    (operatorId: string) => (
+      <ResultView
+        client={client}
+        snapshot={shown}
+        recorded={recorded}
+        operatorId={operatorId}
+      />
+    ),
+    [client, shown, recorded]
+  );
+
+  // What an operation is being added from, by its id on the graph, and the card the canvas opens once it is added.
+  const graph = useMemo(() => resourceGraphOf(content, schemas), [content, schemas]);
+  const [addingFrom, setAddingFrom] = useState<string>();
+  const [opening, setOpening] = useState<Opened>();
+  const from = graph.resources.find(node => node.id === addingFrom);
+  const fromName = from?.kind === "result" && graph.operations.find(each => each.id === from.operation)?.name;
+
+  function addOperation(operatorType: string, file?: string) {
+    const schema = schemas.get(operatorType);
+    setAddingFrom(undefined);
+    if (!schema || !from || from.kind === "external-resource") return;
+    if (from.kind !== "result" && file === undefined) return;
+    const piece = newOperation(
+      content,
+      schema,
+      from.kind === "result" ? { result: from } : { version: from, file: file ?? "" }
+    );
+    document.add(piece);
+    // A new operation is there to be set: its card opens with its settings.
+    setOpening({ kind: "operation", id: piece.operators[0].operatorID });
+  }
+
+  /** An operation's settings, as the editor's card shows them: to change, for whoever may change the session. */
+  function settings(operator: Operator) {
+    const schema = schemas.get(operator.operatorType);
+    return (
+      schema && (
+        <OperatorProperties
+          operator={operator}
+          schema={schema}
+          inputSchemas={inputSchemas[operator.operatorID] ?? []}
+          problem={problems[operator.operatorID]}
+          controls={propertyControls}
+          disabled={!changes}
+          codeReadOnly
+          onProperty={(key, value) => document.setOperatorProperty(operator.operatorID, key, value)}
+        />
+      )
+    );
+  }
+
   return (
     <FullPageShell
       user={signedIn}
@@ -83,11 +183,25 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
         me={me}
         others={collaborators}
         saving={{ save, offline, ...(saveProblem && { problem: saveProblem }) }}
+        actions={changes && <PutResource onPut={resource => document.putResource(resource)} />}
+        toolbar={
+          <ExecutionControls
+            execution={execution}
+            content={content}
+            executable={Object.keys(problems).length === 0}
+          />
+        }
+        {...(changes && {
+          undo: { history, onUndo: () => document.undo(), onRedo: () => document.redo() },
+        })}
         contents={
           <ResourceGraphList
             content={content}
             schemas={schemas}
             outputSchemas={outputSchemas}
+            progress={shown.operators}
+            results={shown.results}
+            {...(changes && { onRemoveResource: (key: string) => document.removeResource(key) })}
           />
         }
         graph={
@@ -95,12 +209,49 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
             content={content}
             schemas={schemas}
             outputSchemas={outputSchemas}
+            progress={shown.operators}
+            results={shown.results}
+            result={result}
+            settings={settings}
             collaborators={collaborators}
-            empty="Nothing is on this session yet."
+            empty="Nothing is on this session yet: put a resource on it from the list."
+            opening={opening}
+            executeUpTo={executeUpTo}
+            {...(changes && {
+              onAddFrom: setAddingFrom,
+              onRemove: (operatorId: string) => document.remove({ operators: [operatorId] }),
+            })}
+          />
+        }
+        chat={
+          <AgentPanel
+            workflowId={sessionId}
+            userId={signedIn.userId}
+            warehouseId={execution.warehouse?.id}
+            // The agent executes on a unit of whoever it answers: the page follows it onto a unit of this user's own.
+            onUnit={unitId => {
+              if (execution.units.some(unit => unit.id === unitId)) execution.chooseUnit(unitId);
+            }}
+            attach={file => attachToChat(file, working?.id)}
+            onShowOperator={operatorId => setOpening({ kind: "operation", id: operatorId })}
           />
         }
         onDeleted={() => navigate({ to: "/sessions" })}
       />
+      {from && from.kind !== "external-resource" && (
+        <AddOperation
+          from={from.kind === "result" ? { result: fromName || "an operation" } : { version: from }}
+          menu={(unavailable, onAdd) => (
+            <OperatorMenu
+              metadata={metadata}
+              unavailable={type => missingEnvironments(type) ?? unavailable(type)}
+              onAdd={onAdd}
+            />
+          )}
+          onAdd={addOperation}
+          onClose={() => setAddingFrom(undefined)}
+        />
+      )}
     </FullPageShell>
   );
 }
