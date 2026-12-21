@@ -1474,15 +1474,21 @@ day.
 4. Stage 2, part A, December 20, 2026: a session is a kind of resource, SESSION, that the catalog makes and lists, and
    the React app lists it and opens it at `/alpha/sessions`. The note's "What Stage 2 Part A Built" says where each
    piece is. First, the frontend's sign-in stopped being called a session (`lib/sign-in.ts`, `SignedInUser`,
-   `useSignedInUser`). Part B is next: putting resources and operations on a session from its page, executing them,
-   and its chat.
+   `useSignedInUser`). Part B, the same day: resources and operations are put on a session from its page, it is
+   executed from there, and the chat on its right is the app's agent on its draft; "What Stage 2 Part B Built" says
+   what each piece is and what it showed. Stage 3 is next, when the user says so.
 5. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch since December 20,
    2026: the images `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh`, the four services
    Compose builds from it, and the React app from this worktree's `frontend-react/dist`, which the front serves through
    a bind mount, so a new `corepack yarn build` there changes what it serves. Its database was made new from this
    branch's DDL, and the diabetes and brain-imaging demos were loaded again. On it is alice's "TEST session - kidney
    failure risk" (57), shared with bob, whose draft holds a copy of the demo workflow "Kidney failure risk by CKD
-   stage". Before, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
+   stage" and, from part B's check, a version of "Chronic-kidney-disease-patients" read by a CSV File Scan and a
+   Limit. Also from part B: the chats "TEST chat on session 57" (60) and "TEST: add one Limit operator…" (62), made in
+   the session, and the external resource "TEST brainglobe-space" (61), made through chat 60. Workflow 59, "Undiagnosed
+   diabetes risk in NHANES", in project 6, is the user's own workflow put back after the database was made new. The
+   end-to-end tests registered their people there (`e2e-reader`, `e2e-project-owner`, `e2e-project-member`). Before,
+   it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
    the app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
 
    ```bash

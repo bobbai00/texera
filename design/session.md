@@ -30,7 +30,7 @@ one graph of resources, and a session is a shared piece of it. The prototype is 
 |---|---|---|
 | 0 | This note | done on December 19, 2026 |
 | 1 | See it: a workflow drawn as resources and operations | built on December 20, 2026, under review: [What Stage 1 Built](#what-stage-1-built) |
-| 2 | Work in it: the session kind, its page, editing and executing from the new canvas | part A built on December 20, 2026, under review: [What Stage 2 Part A Built](#what-stage-2-part-a-built); part B not started |
+| 2 | Work in it: the session kind, its page, editing and executing from the new canvas | built on December 20, 2026, under review: [What Stage 2 Part A Built](#what-stage-2-part-a-built), [What Stage 2 Part B Built](#what-stage-2-part-b-built) |
 | 3 | A result is a resource | not started |
 | 4 | An operation is a record | not started |
 | 5 | Agents use session tools | not started |
@@ -153,7 +153,6 @@ Read at `9cff195ee` on December 19, 2026.
 | Today | Stage |
 |---|---|
 | A result is a row of `operator_port_executions`, stored as an Iceberg table and deleted a day after its execution ends (`result-cleanup.ttl-in-seconds = 86400`). Who started the execution or may use its unit reads it (`ResultResource.requireReadable`), not the catalog's rule. No operator reads a stored result. | 3 |
-| `resource_kind_enum` has SESSION since stage 2, part A. `ResourceAccess.standings` lets access flow from the `created_in` row only when that row is a conversation, so nothing is made in a session yet. | 2, part B |
 | Executed again, a workflow reuses its kept results and skips the operators that led to them, which then report 0 rows, in both views. | 3 |
 | An execution records the newest saved version of its workflow (`getLatestVersion`), which can differ from the draft that was executed. `lineage` rows are written only when a version is saved. | 4 |
 | Who asked the agent for each operator (table `agent_edit`) is only on branch `claude/catalog-discussion-11e9b9`. | 4 needs it; how the branches meet is settled outside this one |
@@ -189,7 +188,7 @@ Decided on December 20, 2026, before stage 2's code, within the one shortcut.
 | Its draft | The row of `workflow` with the session's own id: the workflow document that the room fills and saves. The catalog makes both rows at once. The Dashboard Service's endpoints that open, save, delete and execute a workflow take a session's id as they take a workflow's (`Workflows.documentLevelOf`), the others refuse it (`Workflows.levelOf`, workflows only; the table below), and its lists of workflows leave sessions out, as the catalog's lists do by kind. So the room, undo, presence, saving, versions and the engine work on a session unchanged. |
 | A resource put on it that no operation reads yet | A part of the draft of its own, `resources`, each by the address an operator names it with: a version's path for a dataset or a model, an external resource by its rid at a commit. The room keeps it one by one, as it keeps operators: everyone in the room sees it at once, and undo takes it back. The graph draws it once, with what operations read. |
 | What it points at | Resources, by those addresses; it owns none of them. Deleting a session deletes its draft (the document, its versions, its executions and what they keep in the lake) and nothing it points at. It is deleted as a workflow is, through the Dashboard Service, which drops what its executions keep; the catalog's generic delete refuses a session as it refuses a workflow. |
-| Something made in a session | `created_in` names the session, as it names a conversation for what a chat made: whoever the session is shared with has the same level on it, up to WRITE, one step and no further, and it goes into the session's project unless its request names another. `ResourceAccess.standings` takes a session's row there as it takes a conversation's. In stage 2 that is the session's chat (part B); a result made in it is stage 3's. |
+| Something made in a session | `created_in` names the session, as it names a conversation for what a chat made: whoever the session is shared with has the same level on it, up to WRITE, one step and no further, and it goes into the session's project unless its request names another. `ResourceAccess.standings` takes a session's row there as it takes a conversation's (`ResourceAccess.Containers`, `madeInRank`). In stage 2 that is the session's chat: a chat started on the session's page is made in the session, which needs WRITE on it, and what that chat makes is made in the session if the person it answers may write in the session, and in the chat otherwise (`Resources.sessionOf`). A result made in a session is stage 3's. |
 | The contract (`api/`) | Kind `session`, plural `sessions`, not versioned: its draft's versions are the room's saves, read through the Dashboard Service as a workflow's are. Its own routes, as a project's: `createSession` and `listSessions`. It is read, renamed, shared and moved through the generic routes (`getResourceOfKind`, `updateResource`, `listAccess`, `grantAccess`, `revokeAccess`, `moveToProject`). |
 | The canvas while it is edited | It keeps its automatic layout, and nobody places a node: a person or an agent changes what is on the graph, and everyone sees the same picture of it. |
 
@@ -218,7 +217,7 @@ other and the same graph. Nothing is put on it or executed from its page yet: th
 |---|---|---|
 | The kind | `sql/texera_ddl.sql`, `api/catalog/kinds/session.tsp`, and the code generated from it | SESSION in `resource_kind_enum`. `createSession` and `listSessions` at `/v1/sessions`; the routes every kind has for the rest. |
 | The catalog | `resource-catalog-service/…/catalog/Sessions.scala`, `resource/SessionsResource.scala` | Makes the session's row and its empty draft in one transaction, in the project the `Texera-Project` header names, and lists sessions as it lists any kind. |
-| The draft | `amber/…/dashboard/user/workflow/Workflows.scala` (`levelOf`) | The Dashboard Service opens, saves, executes and deletes a session's draft as it does a workflow's. Its lists of workflows still ask for WORKFLOW and leave sessions out. |
+| The draft | `amber/…/dashboard/user/workflow/Workflows.scala` (`documentLevelOf`) | The Dashboard Service opens, saves, executes and deletes a session's draft as it does a workflow's. Its lists of workflows still ask for WORKFLOW and leave sessions out. |
 | The app | `frontend-react/src/features/session/`, `routes/_signed-in/_dashboard/sessions/`, `routes/_signed-in/sessions/$sessionId.tsx` | "Sessions" is the first link of "Your work". The list makes a new session in the working project and opens it. The page has a bar with the name, the project, where saving stands and the people in it; under it, what is on the session (`features/resource-graph/components/resource-graph-list.tsx`), its resource graph, and the chat's place, empty until part B. |
 
 "Sessions" comes first in the sidebar because a session is where work starts: the kinds under it are what a session
@@ -237,6 +236,41 @@ What it showed, on the test stack rebuilt from this branch:
    well.
 5. Two people in a room can get the same colour: a colour is the connection's id modulo six (`lib/workflow/room.ts`),
    so it happens about one time in six, on a session's page as in the editor.
+
+### What Stage 2 Part B Built
+
+A session is changed and executed from its page, and the chat on its right is the app's agent on its draft. Every
+change goes through the room, as the operator canvas's changes do: the others see it at once, and undo takes back
+the person's own. Nobody places a node: the layout stays automatic.
+
+| Piece | Where | What it does |
+|---|---|---|
+| Putting a resource on it | `lib/workflow/document.ts` (`putResource`, `removeResource`), `lib/resource-graph/graph.ts` (`draftResourceNode`), `features/session/components/put-resource.tsx` | A version of a dataset or a model, or an external resource at a commit, goes into the draft's `resources` part by its address. The list and the graph show it; the list takes it off again while no operation reads it. |
+| Adding an operation | `lib/resource-graph/edit.ts` (`newOperation`, `whyNotFrom`), `features/session/components/add-operation.tsx`, the canvas's `GraphChanges` | From a version, with the file chosen in the dialog, or from a result on the graph. The operator menu greys what cannot read it and says why. The new operator reads it, its planned result appears, and its card opens with the editor's own settings and the editor's panel for code. It is removed from its card. Undo and redo are in the bar and on ⌘Z or Ctrl+Z. |
+| Executing | the route composes `features/execution` | All of it from the bar, or up to one result from its tile, on a unit chosen as in the editor. The states are stage 1's words. A result is failed when its operator said it went wrong, or when a failed or stopped execution left it at work (`progressOf` in `lib/resource-graph/states.ts`). |
+| The chat | `features/agent/components/agent-panel.tsx` (`kind`), `features/agent/chat-page.ts`, the route's `?chat=` | The app's agent with today's tools and approval, on the session's draft. Its first words ask about the session. The list of chats opens a session's chat on the session's page. |
+| Made in a session | `core/resource/…/Resources.scala`, `ResourceAccess.scala`, `catalog/Conversations.scala` | As "Something made in a session" says above, with tests for the one step and no further. |
+| A session on a lineage | `catalog/Lineages.scala` (`Documents`), `features/lineage/` | A session that read a dataset stands on the dataset's lineage as itself, where a workflow stands, with its draft's saves as its versions, and opens its page. The column says "Workflow", "Session" or "Workflow and session". |
+| Room for the graph | `lib/resource-graph/view.ts` (`firstViewport`), the page's panels | The graph opens at a readable size, 12/14, from its left end beside the left panel. The list and the chat fold and stay folded. |
+
+What it showed, on the test stack rebuilt from this branch (pictures in `.claude/drafts/session-prototype/stage-2/`):
+
+1. Alice put a version of the dataset "Chronic-kidney-disease-patients" on the test session. Bob, who had the page
+   open, saw it at once. She took it off and undo put it back, for both of them.
+2. From that version she added a CSV File Scan: the dialog listed the version's two files and chose the CSV. From the
+   scan's result she added a Limit and set it to 10 in its card. Bob saw both.
+3. Executed up to the Limit, its result was kept, 10 rows, and the scan's was made, not kept. Executed in full, the new
+   Limit's result was kept, as every result at the end of a workflow is today. The scan, skipped because the Limit's
+   kept result was reused, said 0 rows: stage 3's item above.
+4. A Python UDF whose code raises stayed "Executing…", stopped or not: the engine says so only in an error line and
+   holds the operator. It now shows Failed.
+5. Before its fix, the dataset's lineage drew the session among the data, as a dataset with no versions, and the
+   arrow from the dataset's version ended on a version the session did not have. Now the session stands with its
+   version 1.
+6. A chat on a session opened from the list of chats in the editor of the session's draft. It now opens on the
+   session's page. A chat started there was made in the session. An external resource made through it was made in the
+   session, and Bob read it through the session, at WRITE.
+7. What the agent does on a session could not be checked: the model provider refused the stack's API key.
 
 ### A Word Already Taken
 
