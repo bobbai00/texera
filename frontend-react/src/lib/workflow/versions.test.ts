@@ -22,7 +22,7 @@ import history from "@/testing/fixtures/workflow-history.json";
 import { recordsOf } from "@/testing/mock-api/workflow";
 import { link, operator, workflowContent } from "@/testing/workflow";
 import { emptyContent, type WorkflowContent } from "./model";
-import { historyOf, sessionsOf, type WorkflowVersion } from "./versions";
+import { historyOf, stretchesOf, type WorkflowVersion } from "./versions";
 
 const first = workflowContent([operator("CSVFileScan", "scan")]);
 const second = workflowContent([operator("CSVFileScan", "scan"), operator("Limit", "limit")], [link("scan", "limit")]);
@@ -87,7 +87,7 @@ describe("historyOf", () => {
   });
 });
 
-describe("sessionsOf", () => {
+describe("stretchesOf", () => {
   const at = (minute: number, id = minute): WorkflowVersion => ({
     id,
     number: id,
@@ -95,22 +95,22 @@ describe("sessionsOf", () => {
     content: first,
   });
 
-  it("puts versions saved close together in one session, newest first", () => {
+  it("puts versions saved close together in one stretch, newest first", () => {
     const versions = [at(100), at(98), at(90), at(30), at(29), at(5)];
 
-    const sessions = sessionsOf(versions, 15 * 60_000);
+    const stretches = stretchesOf(versions, 15 * 60_000);
 
-    expect(sessions.map(session => session.versions.map(version => version.id))).toEqual([
+    expect(stretches.map(stretch => stretch.versions.map(version => version.id))).toEqual([
       [100, 98, 90],
       [30, 29],
       [5],
     ]);
-    // Each session's changes lead from the version before it, which is the first of the next one.
-    expect(sessions[0].before?.id).toBe(30);
-    expect(sessions[2].before).toBeUndefined();
+    // Each stretch's changes lead from the version before it, which is the first of the next one.
+    expect(stretches[0].before?.id).toBe(30);
+    expect(stretches[2].before).toBeUndefined();
   });
 
-  it("has no sessions without versions", () => {
-    expect(sessionsOf([], 60_000)).toEqual([]);
+  it("has no stretches without versions", () => {
+    expect(stretchesOf([], 60_000)).toEqual([]);
   });
 });

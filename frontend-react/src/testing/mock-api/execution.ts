@@ -399,7 +399,7 @@ export function executionHandlers(db: MockDb) {
     const replaced = db.executions[wid] as MockExecution | undefined;
     if (replaced) {
       // One that has not ended is killed, which only its record says (WorkflowService.supersedeCurrentRun): the
-      // sessions see the new execution take its place.
+      // open connections see the new execution take its place.
       if (!endedStates.has(replaced.state)) {
         replaced.state = "Killed";
         writeRecord(replaced, "Killed", `replaced by execution ${record.eid}`);

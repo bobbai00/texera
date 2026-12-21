@@ -1523,16 +1523,16 @@ describe("the workflow's history", () => {
         ])
     );
 
-  it("lists the versions in sessions of work, newest first, each saying what it changed", async () => {
+  it("lists the versions in stretches of work, newest first, each saying what it changed", async () => {
     const { wid } = addHistoryWorkflow();
     const { user } = await openEditor(wid);
 
     await user.click(screen.getByRole("tab", { name: "Versions" }));
 
     const versions = await screen.findByRole("list", { name: "Versions" });
-    const sessions = within(versions).getAllByRole("group");
-    expect(sessions).toHaveLength(2);
-    expect(sessions[0]).toHaveTextContent("Added Limit · Changed Filter");
+    const stretches = within(versions).getAllByRole("group");
+    expect(stretches).toHaveLength(2);
+    expect(stretches[0]).toHaveTextContent("Added Limit · Changed Filter");
     expect(
       within(versions)
         .getAllByRole("button")

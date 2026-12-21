@@ -54,10 +54,10 @@ export interface WorkflowHistory {
 }
 
 /** Saves close together that are read as one stretch of work. */
-export interface WorkflowSession {
+export interface WorkStretch {
   /** Newest first. */
   versions: WorkflowVersion[];
-  /** The version just before the session, which its changes lead from. None for the first session. */
+  /** The version just before the stretch, which its changes lead from. None for the first stretch. */
   before?: WorkflowVersion;
 }
 
@@ -79,17 +79,17 @@ export function historyOf(savedContent: string, records: VersionRecord[]): Workf
   return { versions, complete: true };
 }
 
-/** Versions, newest first, in sessions: each saved within `gapMs` of the one before it is in the same session. */
-export function sessionsOf(versions: WorkflowVersion[], gapMs: number): WorkflowSession[] {
-  const sessions: WorkflowSession[] = [];
+/** Versions, newest first, in stretches: each saved within `gapMs` of the one before it is in the same stretch. */
+export function stretchesOf(versions: WorkflowVersion[], gapMs: number): WorkStretch[] {
+  const stretches: WorkStretch[] = [];
   for (const version of versions) {
-    const current = sessions.at(-1);
+    const current = stretches.at(-1);
     const newer = current?.versions.at(-1);
     if (current && newer && newer.savedAt - version.savedAt <= gapMs) current.versions.push(version);
     else {
       if (current) current.before = version;
-      sessions.push({ versions: [version] });
+      stretches.push({ versions: [version] });
     }
   }
-  return sessions;
+  return stretches;
 }

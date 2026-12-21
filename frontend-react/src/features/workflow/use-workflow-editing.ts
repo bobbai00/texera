@@ -55,7 +55,7 @@ export interface WorkflowEditing extends RoomState {
 }
 
 /** A document, and the room it follows. Together they are one lineage: see writeContent() in document.ts. */
-function openSession(workflowId: number, userName: string) {
+function openRoom(workflowId: number, userName: string) {
   const document = new WorkflowDocument();
   return { document, room: new WorkflowRoom(document, workflowId, userName) };
 }
@@ -68,7 +68,7 @@ const compileDelayMs = 400;
  * shared editing service, which also saves it; here its changes are compiled as they come.
  */
 export function useWorkflowEditing(workflowId: number, metadata: OperatorMetadata, userName: string): WorkflowEditing {
-  const [{ document, room }, setSession] = useState(() => openSession(workflowId, userName));
+  const [{ document, room }, setOpened] = useState(() => openRoom(workflowId, userName));
   const [lostOfflineChanges, setLostOfflineChanges] = useState(false);
   useEffect(() => {
     room.enter();
@@ -77,7 +77,7 @@ export function useWorkflowEditing(workflowId: number, metadata: OperatorMetadat
       // the room holds now, and is told if that leaves out something they had changed.
       if (room.state().entry !== "outdated") return;
       if (room.hasUnsent()) setLostOfflineChanges(true);
-      setSession(openSession(workflowId, userName));
+      setOpened(openRoom(workflowId, userName));
     });
     return () => {
       stop();
