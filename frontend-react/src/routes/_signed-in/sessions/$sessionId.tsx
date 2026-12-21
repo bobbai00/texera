@@ -262,3 +262,4 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
     </FullPageShell>
   );
 }
+            kind="session"
