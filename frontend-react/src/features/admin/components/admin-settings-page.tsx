@@ -38,12 +38,12 @@ interface AreaSwitch {
   inside?: AreaSwitch[];
 }
 
+/** The areas of the navigation, each with a switch: only those this app has pages for. */
 const areas: AreaSwitch[] = [
   {
     key: "hub_enabled",
     label: "Hub",
     inside: [
-      { key: "home_enabled", label: "Home" },
       { key: "workflow_enabled", label: "Public workflows" },
       { key: "dataset_enabled", label: "Public datasets" },
       { key: "model_enabled", label: "Public models" },
@@ -58,10 +58,8 @@ const areas: AreaSwitch[] = [
       { key: "models_enabled", label: "Models" },
       { key: "compute_enabled", label: "Computing units" },
       { key: "quota_enabled", label: "Quota" },
-      { key: "forum_enabled", label: "Forum" },
     ],
   },
-  { key: "about_enabled", label: "About" },
 ];
 
 /** The settings of a form: each a whole number of at least one. */
