@@ -84,7 +84,7 @@ test("user makes a workflow public, after which another user finds it under Publ
   // They copy it into a workflow of their own, which opens in its editor.
   await theirs.getByRole("button", { name: "Make a copy" }).click();
   await expect(theirs).not.toHaveURL(new RegExp(`/workflows/${workflow.wid}$`));
-  await expect(readerEditor.toolbar).toBeVisible({ timeout: 20_000 });
+  await readerEditor.showOperators();
   await expect(readerEditor.operator("Text Input")).toBeVisible();
   const copy = Number(/\/workflows\/(\d+)$/.exec(theirs.url())![1]);
   const asReader = await Backend.signIn(playwright.request, reader);

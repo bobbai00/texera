@@ -57,11 +57,21 @@ export class WorkflowEditor {
     this.versionBar = page.getByRole("toolbar", { name: "Version" });
   }
 
+  /** Opens a workflow's page, on the canvas of its operators. */
   async open({ wid }: Workflow): Promise<void> {
     await this.page.goto(`workflows/${wid}`);
+    await this.showOperators();
+  }
+
+  /** Draws the workflow as its operators, in place of the graph of what it reads and makes that its page opens on. */
+  async showOperators(): Promise<void> {
     // A first load brings the app, the workflow and its room: on a machine busy with the other tests it has taken
-    // longer than the five seconds an expectation waits by default.
-    await expect(this.canvas).toBeVisible({ timeout: 20_000 });
+    // longer than the five seconds an expectation waits by default. The view that is on stays on when it is pressed.
+    await this.page
+      .getByRole("radiogroup", { name: "View" })
+      .getByRole("radio", { name: "Operators" })
+      .click({ timeout: 20_000 });
+    await expect(this.canvas).toBeVisible();
   }
 
   /** Waits until the toolbar says that everything on the canvas is saved. */

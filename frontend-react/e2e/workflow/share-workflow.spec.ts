@@ -64,7 +64,7 @@ test("user shares a workflow with another user, who finds it among their workflo
   await expect(listedFor(theirs)).toBeVisible();
   await expect(theirs.getByRole("list", { name: "Workflows" })).not.toContainText("through the chat");
   await listedFor(theirs).click();
-  await expect(readerEditor.canvas).toBeVisible({ timeout: 20_000 });
+  await readerEditor.showOperators();
   await readerEditor.addOperator("Limit");
   await readerEditor.saved();
   expect((await backend.workflowContent(workflow)).operators.map(operator => operator.operatorType)).toContain("Limit");

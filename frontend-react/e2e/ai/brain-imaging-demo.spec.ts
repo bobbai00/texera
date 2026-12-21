@@ -83,7 +83,7 @@ async function browserOf(browser: Browser, baseURL: string, token: string) {
  */
 async function movedToWorkflow(you: Awaited<ReturnType<typeof browserOf>>, as: Backend): Promise<Workflow> {
   await expect(you.page).toHaveURL(/\/workflows\/\d+\?chat=/, { timeout: 600_000 });
-  await expect(you.editor.canvas).toBeVisible({ timeout: 20_000 });
+  await you.editor.showOperators();
   const chat = await you.chat.panel.boundingBox();
   const canvas = await you.editor.canvas.boundingBox();
   expect(chat!.x).toBeGreaterThan(canvas!.x + canvas!.width / 2);
@@ -200,7 +200,7 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     // cards, and each sees the other.
     await listed.getByRole("link", { name: workflow.name, exact: true }).click();
     await expect(hers.page).toHaveURL(new RegExp(`/workflows/${workflow.wid}$`));
-    await expect(hers.editor.canvas).toBeVisible({ timeout: 20_000 });
+    await hers.editor.showOperators();
     await expect(hers.editor.toolbar).toContainText(`Shared with you through the chat ${RELATED}`);
     await expect(hers.chat.messages.first()).toHaveAccessibleName(`${bob.name} said`);
     await expect(hers.chat.messages.filter({ hasText: RELATED })).toBeVisible();

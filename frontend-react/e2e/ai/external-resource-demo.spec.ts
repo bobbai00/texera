@@ -143,7 +143,7 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     // The agent adds the repository, starts the workflow, and the page moves to it, the chat with it on the right of the
     // canvas. Its answer gives the repository as a card, which links to the repository's page.
     await expect(page).toHaveURL(/\/workflows\/\d+\?chat=/, { timeout: 600_000 });
-    await expect(editor.canvas).toBeVisible({ timeout: 20_000 });
+    await editor.showOperators();
     workflow = await asBob.workflow(Number(/workflows\/(\d+)/.exec(page.url())![1]));
     await chat.answered();
     await chat.answerQuestion(/unit/i);
@@ -193,7 +193,7 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     // Back in the editor, he asks the agent about that operator, from the canvas's menu on it, which puts it with his
     // next message.
     await page.goBack();
-    await expect(editor.canvas).toBeVisible({ timeout: 20_000 });
+    await editor.showOperators();
     const name = nameOf(densities!);
     await editor.askAgentAbout(name);
     await expect(chat.about(name)).toBeVisible();

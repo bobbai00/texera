@@ -79,6 +79,7 @@ test("user writes a Python UDF: the operators after it get its new column, and t
   // The code is saved with the workflow: it is there when the workflow is opened again.
   await editor.saved();
   await editor.page.reload();
+  await editor.showOperators();
   await editor.select("Python UDF");
   await editor.openCode("Python UDF");
   await expect(editor.codeText("Python UDF")).toContainText("# typed by hand");

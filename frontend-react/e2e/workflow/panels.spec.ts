@@ -31,7 +31,7 @@ test("user moves and widens the workspace panel, and finds it as they left it", 
 
   // The browser keeps the panel as the user left it.
   await page.reload();
-  await expect(editor.canvas).toBeVisible();
+  await editor.showOperators();
   await expect.poll(() => editor.panelBox("Operators")).toEqual(moved);
 
   // Docked again, the panel goes back to its place, as wide as the user made it.
@@ -52,7 +52,7 @@ test("user drags the icons of the workspace rail into another order, and finds t
   await expect.poll(() => editor.railOrder()).toEqual(["Settings", "Operators", "Versions", "Executions"]);
 
   await page.reload();
-  await expect(editor.canvas).toBeVisible();
+  await editor.showOperators();
   expect(await editor.railOrder()).toEqual(["Settings", "Operators", "Versions", "Executions"]);
 
   // The rail of a minimized panel is dragged the same way, and the drag does not show the panel.

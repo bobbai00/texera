@@ -50,6 +50,7 @@ test("an execution is shared: whoever has the workflow open watches it, and whoe
 
   // Opening the workflow after the execution has ended shows how it ended.
   await secondEditor.page.reload();
+  await secondEditor.showOperators();
   await expect(secondEditor.executionState).toHaveText("Completed");
   await expect(secondEditor.operator("Limit")).toContainText(/Completed[\d,]+ → 2 rows/);
 
