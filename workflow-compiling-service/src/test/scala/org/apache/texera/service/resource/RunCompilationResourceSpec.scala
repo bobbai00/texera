@@ -31,7 +31,7 @@ import org.apache.texera.amber.core.executor.{
   OpExecWithCode,
   OperatorInputs
 }
-import org.apache.texera.amber.core.storage.{FileResolver, InputFileLocator}
+import org.apache.texera.amber.core.storage.{FileResolver, InputFileLocator, VersionPathResolver}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
@@ -119,7 +119,8 @@ class RunCompilationResourceSpec
       bindings: Integer => CompileFor.Run = bindingsFor,
       compiles: ExecutorService = pool,
       deadline: FiniteDuration = RunCompilationResource.CompileDeadline,
-      onGpu: Boolean => Unit = _ => ()
+      onGpu: Boolean => Unit = _ => (),
+      paths: Integer => VersionPathResolver = FileResolver.versionPathsFor
   ): RunCompilationResource =
     new RunCompilationResource(
       (uid, gpu) => {
@@ -127,7 +128,7 @@ class RunCompilationResourceSpec
         bindings(uid)
       },
       PlanToRun.repositoriesFor,
-      FileResolver.versionPathsFor,
+      paths,
       compiles,
       deadline
     )
@@ -200,7 +201,7 @@ class RunCompilationResourceSpec
     LogicalPlanPojo(List(scan), List.empty, List.empty, List.empty)
   }
 
-  /** Lines of text into a Python UDF, `udf`, whose parameter `DATA` names a dataset version. */
+  /** Lines of text into a Python UDF, `udf`, whose parameter `DATA` reads a dataset version. */
   private def udfPlanNaming(versionPath: String): LogicalPlanPojo =
     LogicalPlanPojo(
       List(text(), udf(parameters = List(datasetParameter(versionPath)))),
@@ -223,9 +224,7 @@ class RunCompilationResourceSpec
     op
   }
 
-  // The private dataset's version, as a parameter of a UDF's code names it, and as a plan made
-  // for a user who may read it holds it.
-  private val privateVersionPath = "/dataset/owner@test.com/private_dataset/v1"
+  // The private dataset's version, as a plan made for a user who may read it holds it.
   private def privateVersion = InputVersion(privateVersionPath, s"${privateDatasetPlacePrefix}1")
 
   private def datasetParameter(value: String): UiUDFParameter = {
@@ -244,9 +243,10 @@ class RunCompilationResourceSpec
   private def runBody(
       plan: LogicalPlanPojo,
       warehouse: Option[String] = None,
-      target: Option[String] = None
+      target: Option[String] = None,
+      versions: Map[String, (Int, Int)] = fixtureVersions
   ): ObjectNode = {
-    val workflow = WorkflowOf.ofPlan(plan)
+    val workflow = workflowOf(plan, versions)
     workflow.getSettings.dataTransferBatchSize(77).executionMode(SettingsMode.MATERIALIZED)
     val body = objectMapper.createObjectNode()
     body.put("workflowId", workflowId)
@@ -343,19 +343,15 @@ class RunCompilationResourceSpec
     body.get("plan").asText() should not include "expiresAtMs"
   }
 
-  it should "refuse a file the caller may not read as the scan's error, and locate nothing of it" in {
+  it should "refuse a version the caller may not read as the workflow's, naming the read, and locate nothing of it" in {
     located.clear()
 
     val response = post("/compile/run", runBody(scanOf(privateDatasetFilePath)), as = otherUser)
 
-    val body = refusalOf(response, 400, "operatorErrors")
-    body.get("message").asText() should startWith(
-      "The workflow does not compile: 1 operator has an error."
-    )
-    body.get("operatorErrors").fieldNames().asScala.toList shouldBe List("scan")
-    val message = body.get("operatorErrors").get("scan").get("message").asText()
-    message should startWith("org.apache.commons.vfs2.FileNotFoundException")
-    message should include(privateDatasetFilePath)
+    // The workflow is refused as it is read, before any operator is compiled.
+    val body = refusalOf(response, 400)
+    body.get("message").asText() shouldBe
+      notReadable("scan", "setting:fileName", privateDatasetDid)
     located shouldBe empty
     // Nothing of the dataset is given away: not what its files resolve to, nor where they are.
     body.toString should not include privateDatasetUriPrefix
@@ -437,39 +433,28 @@ class RunCompilationResourceSpec
     body.toString should not include privateDatasetDigest
   }
 
-  it should "refuse a dataset version a UDF's parameter names to a caller who may not read it, as the UDF's error" in {
+  it should "refuse a dataset version a UDF's parameter reads to a caller who may not read it, in the same words as one that is not there" in {
     val refusal = refusalOf(
       post("/compile/run", runBody(udfPlanNaming(privateVersionPath)), as = otherUser),
-      400,
-      "operatorErrors"
+      400
     )
 
-    refusal.get("operatorErrors").fieldNames().asScala.toList shouldBe List("udf")
-    val message = refusal.get("operatorErrors").get("udf").get("message").asText()
-    message should startWith("org.apache.commons.vfs2.FileNotFoundException")
-    message should include(privateVersionPath)
+    refusal.get("message").asText() shouldBe
+      notReadable("udf", "parameter:DATA", privateDatasetDid)
     // Nothing of the dataset is given away, not where its versions are.
     refusal.toString should not include privateDatasetPlacePrefix
     refusal.toString should not include privateDatasetDigest
-    // A version that is not there is refused in the same words.
-    val missingPath = "/dataset/owner@test.com/no_such_dataset/v1"
-    val missing = refusalOf(
-      post("/compile/run", runBody(udfPlanNaming(missingPath)), as = otherUser),
-      400,
-      "operatorErrors"
-    )
-    missing
-      .get("operatorErrors")
-      .get("udf")
-      .get("message")
-      .asText()
-      .replace(missingPath, "<p>") shouldBe
-      message.replace(privateVersionPath, "<p>")
+    refusalOf(
+      post("/compile/run", runBody(udfPlanNaming(missingVersionPath)), as = otherUser),
+      400
+    ).get("message").asText() shouldBe notReadable("udf", "parameter:DATA", missingRid)
   }
 
   it should "compile under the site's CSV column limit as it stands" in {
     SiteSettings.upsert(getDSLContext, "csv_parser_max_columns", "731", "spec")
     try {
+      // A file of the fixtures', read from the version that stands for the local disk, whose
+      // path the resource finds as the fixtures do (WorkflowOf.paths).
       val scan = named(TestOperators.smallCsvScanOpDesc(), "csv")
       val bindings = (uid: Integer) =>
         bindingsFor(uid).copy(
@@ -477,11 +462,14 @@ class RunCompilationResourceSpec
           locator = FixtureInputs.locator
         )
 
-      val (plan, _) = withResource(resourceWith(bindings)) { on =>
+      val (plan, _) = withResource(resourceWith(bindings, paths = _ => WorkflowOf.paths)) { on =>
         planOf(
           post(
             "/compile/run",
-            runBody(LogicalPlanPojo(List(scan), List.empty, List.empty, List.empty)),
+            runBody(
+              LogicalPlanPojo(List(scan), List.empty, List.empty, List.empty),
+              versions = WorkflowOf.versions
+            ),
             on = on
           )
         )

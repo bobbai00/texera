@@ -21,6 +21,7 @@ package org.apache.texera.common.compiler
 
 import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.{ExecutionMode, PortIdentity, WorkflowContext}
+import org.apache.texera.amber.operator.source.dataset.FileListerSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
 import org.apache.texera.amber.operator.{FixtureInputs, TestOperators}
@@ -41,10 +42,22 @@ import scala.jdk.CollectionConverters.{ListHasAsScala, MapHasAsJava, SeqHasAsJav
 
 class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
 
-  import WorkflowOf.{egfr, made, nhanes, operation, origin, paths, read, version}
+  import WorkflowOf.{disk, egfr, made, nhanes, operation, origin, paths, read, version}
 
-  private def scan(id: String = "scan"): OperationNode =
-    operation(TestOperators.smallCsvScanOpDesc(), id)
+  /** The version that stands for the local disk, whose files the scans read. */
+  private val onDisk = version("disk", disk)
+
+  /** A scan of the fixture's small CSV file, which holds no path: a read of its file fills it. */
+  private def scan(id: String = "scan"): OperationNode = {
+    val node = operation(TestOperators.smallCsvScanOpDesc(), id)
+    node.getSettings.remove("fileName")
+    node
+  }
+
+  /** The read of the file a scan reads, of the version that stands for the local disk. */
+  private def scanned(reader: String = "scan"): Read =
+    read("disk", reader, "setting:fileName")
+      ._file(TestOperators.CountrySalesSmallCsvPath.stripPrefix("/"))
 
   private def search(id: String): OperationNode =
     operation(TestOperators.keywordSearchOpDesc("Region", "Asia"), id)
@@ -53,8 +66,24 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
   private def chain(): WorkflowContent =
     WorkflowOf(
       Seq(scan(), search("search"), search("search-2")),
-      Seq(read("scan:output-0", "search"), read("search:output-0", "search-2"))
+      Seq(scanned(), read("scan:output-0", "search"), read("search:output-0", "search-2")),
+      Seq(onDisk)
     )
+
+  /** A parameter `name` of a UDF, of the input type `inputType`, with the value `value`. */
+  private def parameter(name: String, inputType: String, value: String = ""): Object =
+    Map[String, Object](
+      "attribute" -> Map("attributeName" -> name, "attributeType" -> "string").asJava,
+      "value" -> value,
+      "inputType" -> inputType
+    ).asJava
+
+  /** A Python UDF `udf` with these parameters. */
+  private def udfWith(parameters: Object*): OperationNode = {
+    val python = operation(TestOperators.pythonOpDesc(), "udf")
+    python.getSettings.put("uiParameters", parameters.asJava)
+    python
+  }
 
   private def refused(sent: WorkflowContent, target: Option[String] = None): String =
     intercept[WorkflowRefused](WorkflowToPlan.make(sent, paths, target)).getMessage
@@ -65,7 +94,7 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search", "search-2")
     plan.operators.head shouldBe a[CSVScanSourceOpDesc]
     plan.operators.head.asInstanceOf[CSVScanSourceOpDesc].fileName shouldBe
-      TestOperators.smallCsvScanOpDesc().fileName
+      Some(TestOperators.CountrySalesSmallCsvPath)
     plan.operators(1).inputPorts.map(_.portID) shouldBe List("input-0")
     plan.opsToReuseResult shouldBe Nil
   }
@@ -110,11 +139,9 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
 
   it should "fill a setting from the version it reads, with the file the read names" in {
     val nhanesV1 = version("nhanes", nhanes)
-    val reader = scan()
-    reader.getSettings.remove("fileName")
     val plan = WorkflowToPlan.make(
       WorkflowOf(
-        Seq(reader),
+        Seq(scan()),
         Seq(read("nhanes", "scan", "setting:fileName")._file("exam/2017.csv")),
         Seq(nhanesV1)
       ),
@@ -126,12 +153,9 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
   }
 
   it should "refuse a read of a version that it finds no path of, for whoever it compiles for" in {
-    val reader = scan()
-    reader.getSettings.remove("fileName")
-
     refused(
       WorkflowOf(
-        Seq(reader),
+        Seq(scan()),
         Seq(read("hidden", "scan", "setting:fileName")._file("exam/2017.csv")),
         Seq(version("hidden", (99, 2)))
       )
@@ -139,32 +163,86 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       "not exist or which you may not read."
   }
 
-  it should "give a UDF's parameter the version it reads" in {
-    val udf = TestOperators.pythonOpDesc()
-    val python = operation(udf, "udf")
-    python.getSettings.put(
-      "uiParameters",
-      java.util.List.of(
-        Map[String, Object](
-          "attribute" -> Map("attributeName" -> "model", "attributeType" -> "string").asJava,
-          "value" -> "",
-          "inputType" -> "model"
-        ).asJava
-      )
-    )
-    val egfrV1 = version("egfr", egfr)
+  it should "fill the version a File Lister lists from the version it reads" in {
     val plan = WorkflowToPlan.make(
       WorkflowOf(
-        Seq(scan(), python),
-        Seq(read("scan:output-0", "udf"), read("egfr", "udf", "parameter:model")),
-        Seq(egfrV1)
+        Seq(operation(new FileListerSourceOpDesc, "lister")),
+        Seq(read("sales", "lister", "setting:datasetVersionPath")),
+        Seq(version("sales", (1, 1)))
+      ),
+      paths
+    )
+
+    plan.operators.head.asInstanceOf[FileListerSourceOpDesc].datasetVersionPath shouldBe
+      "/dataset/owner@x.com/sales/v1"
+  }
+
+  it should "give each of a UDF's parameters that take a version the version it reads" in {
+    val plan = WorkflowToPlan.make(
+      WorkflowOf(
+        Seq(scan(), udfWith(parameter("model", "model"), parameter("data", "dataset"))),
+        Seq(
+          scanned(),
+          read("scan:output-0", "udf"),
+          read("egfr", "udf", "parameter:model"),
+          read("nhanes", "udf", "parameter:data")
+        ),
+        Seq(onDisk, version("egfr", egfr), version("nhanes", nhanes))
       ),
       paths
     )
 
     val parameters = plan.operators(1).asInstanceOf[PythonUDFOpDescV2].uiParameters
-    parameters.map(each => each.attribute.getName -> each.value) shouldBe
-      List("model" -> "/model/alice@example.org/CKD-EPI eGFR/v1")
+    parameters.map(each => each.attribute.getName -> each.value) shouldBe List(
+      "model" -> "/model/alice@example.org/CKD-EPI eGFR/v1",
+      "data" -> "/dataset/alice@example.org/NHANES/v1"
+    )
+  }
+
+  it should "refuse a setting that a version is read into, holding a value of its own, read or not" in {
+    val holding = operation(TestOperators.smallCsvScanOpDesc(), "scan")
+    val listing = operation(new FileListerSourceOpDesc, "lister")
+    listing.getSettings.put("datasetVersionPath", "/dataset/owner@x.com/sales/v1")
+    val fileProblem =
+      "Operation scan holds a value for its setting fileName: a version is read into " +
+        "setting:fileName instead."
+
+    refused(WorkflowOf(Seq(holding))) shouldBe fileProblem
+    refused(WorkflowOf(Seq(holding), Seq(scanned()), Seq(onDisk))) shouldBe fileProblem
+    refused(WorkflowOf(Seq(listing))) shouldBe
+      "Operation lister holds a value for its setting datasetVersionPath: a version is read " +
+        "into setting:datasetVersionPath instead."
+  }
+
+  it should "refuse a UDF's parameter that takes a version and holds a value of its own" in {
+    Seq("dataset" -> "/dataset/alice@example.org/NHANES/v1", "model" -> "/model/x/m/v1").foreach {
+      case (inputType, value) =>
+        withClue(s"$inputType: ") {
+          refused(
+            WorkflowOf(Seq(udfWith(parameter("free", ""), parameter("data", inputType, value))))
+          ) shouldBe
+            "Operation udf holds a value for its parameter data: a version is read into " +
+              "parameter:data instead."
+        }
+    }
+  }
+
+  it should "take a setting or a parameter that holds nothing, and a parameter of free text" in {
+    val scanning = scan()
+    scanning.getSettings.put("fileName", "")
+    val plan = WorkflowToPlan.make(
+      WorkflowOf(
+        Seq(scanning, udfWith(parameter("note", "", "hello"), parameter("data", "dataset"))),
+        Seq(scanned(), read("scan:output-0", "udf"), read("nhanes", "udf", "parameter:data")),
+        Seq(onDisk, version("nhanes", nhanes))
+      ),
+      paths
+    )
+
+    plan.operators.head.asInstanceOf[CSVScanSourceOpDesc].fileName shouldBe
+      Some(TestOperators.CountrySalesSmallCsvPath)
+    plan.operators(1).asInstanceOf[PythonUDFOpDescV2].uiParameters.map(_.value) shouldBe
+      List("hello", "/dataset/alice@example.org/NHANES/v1")
   }
 
   it should "put nothing in the plan for the code an operation was made from" in {
@@ -175,7 +253,8 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       WorkflowOf(
         chain().getOperations.asScala.toSeq,
         chain().getReads.asScala.toSeq :+ code,
-        external = Seq(repository)
+        chain().getVersions.asScala.toSeq,
+        Seq(repository)
       ),
       paths
     )
@@ -224,7 +303,7 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
 
   it should "refuse a read into a parameter the UDF does not have" in {
     val egfrV1 = version("egfr", egfr)
-    val python = operation(TestOperators.pythonOpDesc(), "udf")
+    val python = udfWith()
 
     refused(
       WorkflowOf(Seq(python), Seq(read("egfr", "udf", "parameter:model")), Seq(egfrV1))

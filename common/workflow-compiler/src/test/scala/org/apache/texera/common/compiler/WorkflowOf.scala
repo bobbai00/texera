@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import org.apache.texera.amber.core.storage.VersionPathResolver
 import org.apache.texera.amber.operator.LogicalOp
 import org.apache.texera.amber.util.JSONUtils.objectMapper
+import org.apache.texera.common.compiler.WorkflowGraph.{ParameterPrefix, SettingPrefix}
 import org.apache.texera.common.compiler.model.LogicalPlanPojo
 import org.apache.texera.common.compiler.workflow.{
   ExternalResourceNode,
@@ -36,12 +37,14 @@ import org.apache.texera.common.compiler.workflow.{
   WorkflowSettings
 }
 
+import java.net.URI
+import java.nio.file.Paths
 import scala.jdk.CollectionConverters.{ListHasAsScala, SeqHasAsJava}
 
 /**
   * Workflows for specs, made as the editor makes them: an operation of an operator, with the
-  * operator's settings and a port of each of its ports; a result of each output port; and a read
-  * of each result an operation reads.
+  * operator's settings and a port of each of its ports; a result of each output port; a read of
+  * each result an operation reads; and a read of a version for each file or version it reads.
   */
 object WorkflowOf {
 
@@ -74,14 +77,36 @@ object WorkflowOf {
   def made(maker: String, kept: Boolean = false, port: String = "output-0"): ResultNode =
     new ResultNode(resultOf(maker, port), maker, port, kept, origin)
 
-  /** The NHANES dataset's first version, and the paths of the versions the specs' workflows read. */
+  /** The NHANES dataset's first version, and the CKD-EPI eGFR model's. */
   val nhanes: (Int, Int) = (12, 1)
   val egfr: (Int, Int) = (13, 1)
-  val paths: VersionPathResolver = (rid, vno) =>
-    Map(
-      nhanes -> "/dataset/alice@example.org/NHANES/v1",
-      egfr -> "/model/alice@example.org/CKD-EPI eGFR/v1"
-    ).get((rid, vno))
+
+  /**
+    * The version that stands for the local disk, which the fixtures take for one version of one
+    * dataset (FixtureInputs): its path is the disk's root, so a fixture file is the file of it
+    * at the file's path from the root.
+    */
+  val disk: (Int, Int) = (11, 1)
+
+  /**
+    * The versions the specs' workflows read, by the path their operators name each by: the two
+    * above, the fixture dataset and model versions (TestOperators.fixtureRepositoryVersions), and
+    * the local disk.
+    */
+  val versions: Map[String, (Int, Int)] = Map(
+    "/dataset/alice@example.org/NHANES/v1" -> nhanes,
+    "/model/alice@example.org/CKD-EPI eGFR/v1" -> egfr,
+    "/dataset/owner@x.com/sales/v1" -> (1, 1),
+    "/model/owner@x.com/iris/v2" -> (2, 2),
+    "" -> disk
+  )
+
+  /** Finds the path of each of `versions`, for whoever the specs compile for. */
+  def pathsOf(versions: Map[String, (Int, Int)]): VersionPathResolver =
+    (rid, vno) => versions.collectFirst { case (path, ids) if ids == ((rid, vno)) => path }
+
+  /** Finds the path of each of [[versions]], for whoever the specs compile for. */
+  val paths: VersionPathResolver = pathsOf(versions)
 
   /** A version node `id` of version `vno` of resource `rid`. */
   def version(id: String, ids: (Int, Int)): VersionNode =
@@ -122,25 +147,99 @@ object WorkflowOf {
   /**
     * The workflow whose plan is `plan` ([[WorkflowToPlan.make]]): an operation of each of its
     * operators, a read of a result for each of its links, and the results of the operators whose
-    * output it views kept.
+    * output it views kept. A path an operator holds, in a setting that names a file or a version
+    * or in a UDF's parameter that takes a version, is read from the version of `versions` it is
+    * in, as the editor sends it: the setting or the parameter holds nothing, and a read of the
+    * version into its port names the file the path goes on to. Of the spec workflows' versions,
+    * the local disk holds every absolute path that no other one holds.
+    *
+    * @param versions the versions the paths are in, by the path of each
+    * @throws IllegalArgumentException if a path is in none of `versions`, or if a parameter's is
+    *                                  no version's
     */
-  def ofPlan(plan: LogicalPlanPojo): WorkflowContent = {
-    val operations = plan.operators.map(op => operation(op, op.operatorIdentifier.id))
+  def ofPlan(
+      plan: LogicalPlanPojo,
+      versions: Map[String, (Int, Int)] = WorkflowOf.versions
+  ): WorkflowContent = {
+    val reading = plan.operators.map(op => readingVersions(op, versions))
+    val operations = reading.map(_._1)
+    val versionReads = reading.flatMap(_._2)
     val viewed = Option(plan.opsToViewResult).getOrElse(Nil).toSet
     WorkflowOf(
       operations,
-      plan.links.map { link =>
+      versionReads.map(_._2) ++ plan.links.map { link =>
         read(
           resultOf(link.fromOpId.id, s"output-${link.fromPortId.id}"),
           link.toOpId.id,
           s"input-${link.toPortId.id}"
         )
       },
+      versionReads.map(_._1).distinct.map(ids => version(versionId(ids), ids)),
       results = Some(operations.flatMap { node =>
         portsOf(node).map(made(node.getId, viewed(node.getId), _))
       })
     )
   }
+
+  private def versionId(ids: (Int, Int)): String = s"version-${ids._1}-${ids._2}"
+
+  // An operation of `op` whose settings hold no path, and a read of the version each held path is
+  // in, with the version's ids.
+  private def readingVersions(
+      op: LogicalOp,
+      versions: Map[String, (Int, Int)]
+  ): (OperationNode, Seq[((Int, Int), Read)]) = {
+    val id = op.operatorIdentifier.id
+    val node = operation(op, id)
+    val settings = objectMapper.valueToTree[ObjectNode](node.getSettings)
+    val ofSettings = WorkflowToPlan.VersionSettings.flatMap { key =>
+      Option(settings.get(key)).filter(value => value.isTextual && value.textValue.nonEmpty).map {
+        value =>
+          settings.remove(key)
+          val (ids, file) = holding(pathOf(value.textValue), versions)
+          ids -> read(versionId(ids), id, s"$SettingPrefix$key")._file(file.orNull)
+      }
+    }
+    val ofParameters = WorkflowToPlan.parametersOf(settings).flatMap { parameter =>
+      Option(parameter.path("value").asText())
+        .filter(value =>
+          value.nonEmpty &&
+            WorkflowToPlan.VersionInputTypes(parameter.path("inputType").asText())
+        )
+        .map { value =>
+          parameter.put("value", "")
+          // A parameter reads a version as a whole, so its path is a version's.
+          val ids = versions.getOrElse(
+            value,
+            throw new IllegalArgumentException(s"$value is none of the versions $versions.")
+          )
+          ids -> read(versionId(ids), id, s"$ParameterPrefix${WorkflowToPlan.nameOf(parameter)}")
+        }
+    }
+    node.setSettings(objectMapper.convertValue(settings, classOf[java.util.Map[String, Object]]))
+    (node, ofSettings ++ ofParameters)
+  }
+
+  // A path an operator holds as a path: the fixtures hold a local file as its `file:` URI.
+  private def pathOf(held: String): String =
+    if (held.startsWith("file:")) Paths.get(URI.create(held)).toString else held
+
+  // The version of `versions` with the longest path that `path` is, or is a file of, and the
+  // path of the file in it if it names one.
+  private def holding(
+      path: String,
+      versions: Map[String, (Int, Int)]
+  ): ((Int, Int), Option[String]) =
+    versions.toSeq
+      .filter { case (version, _) => path == version || path.startsWith(s"$version/") }
+      .maxByOption(_._1.length)
+      .map {
+        case (version, ids) =>
+          ids -> Option(path.stripPrefix(version).stripPrefix("/")).filter(_.nonEmpty)
+      }
+      .getOrElse(
+        throw new IllegalArgumentException(s"$path is in none of the versions $versions.")
+      )
 
   /** `workflow` as a request carries it. */
   def json(workflow: WorkflowContent): ObjectNode = objectMapper.valueToTree(workflow)

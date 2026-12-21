@@ -37,6 +37,7 @@ import org.apache.texera.amber.core.virtualidentity.{
 }
 import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity}
 import org.apache.texera.amber.engine.e2e.TestUtils
+import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.Tables.{
@@ -1080,19 +1081,18 @@ class WorkflowResourceSpec
   }
 
   "WorkflowResource.duplicateWorkflow" should "create a distinct copy owned by the user" in {
-    // duplicateWorkflow reassigns operator ids, so the content must have an operators array.
-    val wid = seedWorkflow(
-      sessionUser1,
-      "dup-src",
-      "d",
-      "{\"operators\":[{\"operatorID\":\"op1\",\"operatorType\":\"CSVFileScan\"}]}"
-    ).workflow.wid
+    val wid = seedWorkflow(sessionUser1, "dup-src", "d", contentWithOperator).workflow.wid
 
     val copies = workflowResource.duplicateWorkflow(WorkflowIDs(List(wid)), sessionUser1)
 
     assert(copies.size == 1)
     assert(copies.head.workflow.name == "dup-src_copy")
     assert(copies.head.workflow.wid != wid) // a new workflow, not the original
+    // with a new id for each node, and its result named after its operation's
+    val copied = objectMapper.readTree(copies.head.workflow.content)
+    val operation = copied.get("operations").get(0).get("id").asText()
+    assert(operation.startsWith("CSVFileScan-operator-"))
+    assert(copied.get("results").get(0).get("id").asText() == s"$operation:output-0")
     val names =
       workflowResource.retrieveWorkflowsBySessionUser(sessionUser1).map(_.workflow.name)
     assert(names.contains("dup-src") && names.contains("dup-src_copy"))
@@ -1100,10 +1100,25 @@ class WorkflowResourceSpec
 
   // ─── shared-access and failure paths (issue #7591) ──────────────────────────
 
-  // Content with an operators array: duplicate/clone reassign operator ids and fail
-  // on content that has none.
-  private val contentWithOperator =
-    "{\"operators\":[{\"operatorID\":\"op1\",\"operatorType\":\"CSVFileScan\"}]}"
+  /**
+    * A workflow's content as the app saves it, with one operation `id` of `operatorType` and its
+    * result, and `besides` after the contract's fields.
+    */
+  private def contentWith(id: String, operatorType: String, besides: String = ""): String =
+    s"""{"versions":[],"externalResources":[],"results":[{"id":"$id:output-0",""" +
+      s""""operation":"$id","port":"output-0","kept":false,"position":{"x":200,"y":0}}],""" +
+      s""""operations":[{"id":"$id","operatorType":"$operatorType","operatorVersion":"1",""" +
+      s""""settings":{},"inputPorts":[],"outputPorts":[{"portID":"output-0"}],""" +
+      s""""position":{"x":0,"y":0}}],"reads":[],"notes":[],""" +
+      s""""settings":{"dataTransferBatchSize":400}$besides}"""
+
+  // Duplicate and clone give each node of the content a new id.
+  private val contentWithOperator = contentWith("op1", "CSVFileScan")
+
+  /** A workflow's content with nothing on it, as the app saves it. */
+  private val emptyContent =
+    """{"versions":[],"externalResources":[],"results":[],"operations":[],"reads":[],""" +
+      """"notes":[],"settings":{"dataTransferBatchSize":400}}"""
 
   private def grantAccess(wid: Integer, user: User, privilege: PrivilegeEnum): Unit =
     ResourceFixtures.share(getDSLContext, wid, user.getUid, privilege)
@@ -1265,13 +1280,13 @@ class WorkflowResourceSpec
   }
 
   "WorkflowResource.duplicateWorkflow" should "wrap a failure raised while copying the workflow in a WebApplicationException" in {
-    // "{}" has no operators array, so assignNewOperatorIds throws.
+    // "[]" is no workflow's content, so giving its nodes new ids throws.
     //
     // Note what this does NOT pin: what becomes of the copies made before a failure.
-    // assignNewOperatorIds fails before createWorkflow inserts anything, so "no copy was created"
-    // holds here whatever the endpoint does with a copy it had already made. Pinning that would
-    // need a failure raised after an insert, and there is no seam for one.
-    val wid = seedWorkflow(sessionUser1, "dup-no-operators").workflow.wid
+    // The copy of the content fails before createWorkflow inserts anything, so "no copy was
+    // created" holds here whatever the endpoint does with a copy it had already made. Pinning
+    // that would need a failure raised after an insert, and there is no seam for one.
+    val wid = seedWorkflow(sessionUser1, "dup-no-workflow", content = "[]").workflow.wid
 
     val thrown = intercept[WebApplicationException](
       workflowResource.duplicateWorkflow(WorkflowIDs(List(wid)), sessionUser1)
@@ -1279,8 +1294,8 @@ class WorkflowResourceSpec
 
     // not a ForbiddenException/BadRequestException, which the same catch swallows
     assert(thrown.getClass == classOf[WebApplicationException])
-    assert(thrown.getCause.isInstanceOf[NoSuchElementException])
-    assert(workflowNamesOf(sessionUser1) == List("dup-no-operators"))
+    assert(thrown.getCause.isInstanceOf[IllegalArgumentException])
+    assert(workflowNamesOf(sessionUser1) == List("dup-no-workflow"))
   }
 
   "WorkflowResource.deleteWorkflow" should "wrap an unexpected failure in a WebApplicationException" in {
@@ -1464,11 +1479,8 @@ class WorkflowResourceSpec
   // Form View: the per-workflow default view (canvas or form).
   // ---------------------------------------------------------------------------
 
-  // duplicateWorkflow runs assignNewOperatorIds over the content, which requires a
-  // real `operators` array, so the toy content used elsewhere in this spec won't do.
-  private val contentWithOperators =
-    """{"operators":[{"operatorID":"Limit-operator-1","operatorType":"Limit"}],""" +
-      """"operatorPositions":{},"links":[],"commentBoxes":[],"settings":{}}"""
+  // A copy gives each node of the content a new id, so these use a workflow's content.
+  private val contentWithOperators = contentWith("Limit-operator-1", "Limit")
 
   /** Persist a fresh workflow owned by user 1 and return its wid. */
   private def persistFreshWorkflow(
@@ -1546,7 +1558,7 @@ class WorkflowResourceSpec
     val edit = WorkflowEntry(
       wid = wid,
       name = "param_survives_save_edited",
-      content = "{\"operators\":[],\"links\":[]}"
+      content = emptyContent
     )
     workflowResource.persistWorkflow(edit, sessionUser1)
 
@@ -1568,7 +1580,7 @@ class WorkflowResourceSpec
     val edit = WorkflowEntry(
       wid = wid,
       name = "persist_keeps_public_edited",
-      content = "{\"operators\":[],\"links\":[]}"
+      content = emptyContent
     )
     assert(edit.isPublic == null)
     val saved = workflowResource.persistWorkflow(edit, sessionUser1)
@@ -1584,7 +1596,7 @@ class WorkflowResourceSpec
     val edit = WorkflowEntry(
       wid = wid,
       name = "persist_ignores_flag_edited",
-      content = "{\"operators\":[],\"links\":[]}",
+      content = emptyContent,
       isPublic = false
     )
     val saved = workflowResource.persistWorkflow(edit, sessionUser1)
@@ -1699,9 +1711,11 @@ class WorkflowResourceSpec
   // in content under `formBinding` and must survive so switching back to form restores it.
   it should "keep the form definition in content when the default view is set back to canvas" in {
     val withBinding =
-      """{"operators":[{"operatorID":"Limit-operator-1","operatorType":"Limit"}],""" +
-        """"operatorPositions":{},"links":[],"commentBoxes":[],"settings":{},""" +
-        """"formBinding":{"exposed":["Limit-operator-1"]}}"""
+      contentWith(
+        "Limit-operator-1",
+        "Limit",
+        ""","formBinding":{"exposed":["Limit-operator-1"]}"""
+      )
     val wid = persistFreshWorkflow("param_keep_def", withBinding)
     workflowResource.setDefaultView(wid, DefaultViewRequest("FORM"), sessionUser1)
 

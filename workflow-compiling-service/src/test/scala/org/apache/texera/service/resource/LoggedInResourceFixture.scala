@@ -24,6 +24,9 @@ import io.dropwizard.auth.AuthValueFactoryProvider
 import io.dropwizard.core.setup.Bootstrap
 import io.dropwizard.testing.junit5.ResourceExtension
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
+import org.apache.texera.common.compiler.WorkflowOf
+import org.apache.texera.common.compiler.model.LogicalPlanPojo
+import org.apache.texera.common.compiler.workflow.WorkflowContent
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
@@ -53,8 +56,17 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
 
   protected val privateDatasetDigest = "5f0c7a1be2d94c3fa6b87d10e4c9a2b35d6e7f80"
 
+  /** The private dataset's one version, named the way a user names it in an operator. */
+  protected val privateVersionPath = "/dataset/owner@test.com/private_dataset/v1"
+
   /** A file of the private dataset, named the way a user names it in an operator. */
-  protected val privateDatasetFilePath = "/dataset/owner@test.com/private_dataset/v1/notes.txt"
+  protected val privateDatasetFilePath = s"$privateVersionPath/notes.txt"
+
+  /** A version of a dataset that is not there, named the way a user would name it. */
+  protected val missingVersionPath = "/dataset/owner@test.com/no_such_dataset/v1"
+
+  /** What a read of the version that is not there names it by: no resource has this id. */
+  protected val missingRid = 999999
 
   /** The private dataset's id, once `insertUsersAndPrivateDataset` has made the dataset. */
   protected var privateDatasetDid: Integer = _
@@ -64,6 +76,34 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
 
   /** Where the private dataset's versions are in the file space. */
   protected def privateDatasetPlacePrefix: String = s"datasets/$privateDatasetDid/"
+
+  /**
+    * The versions the suite's workflows read, by the path an operator names each by: the private
+    * dataset's, and the one that is not there.
+    */
+  protected def fixtureVersions: Map[String, (Int, Int)] =
+    Map(
+      privateVersionPath -> ((privateDatasetDid.intValue, 1)),
+      missingVersionPath -> ((missingRid, 1))
+    )
+
+  /**
+    * The workflow whose plan is `plan` ([[WorkflowOf.ofPlan]]), as the editor sends it: a path
+    * an operator holds is read from the version of `versions` it is in.
+    */
+  protected def workflowOf(
+      plan: LogicalPlanPojo,
+      versions: Map[String, (Int, Int)] = fixtureVersions
+  ): WorkflowContent = WorkflowOf.ofPlan(plan, versions)
+
+  /**
+    * Why a workflow is refused whose operation `operation` reads version 1 of resource `rid`
+    * into its port `port` ([[WorkflowOf.ofPlan]] names the read), for a user who may not read
+    * that version, or when it is not there: the same words for both.
+    */
+  protected def notReadable(operation: String, port: String, rid: Int): String =
+    s"Read version-$rid-1->$operation:$port is of version 1 of resource $rid, which does not " +
+      "exist or which you may not read."
 
   /**
     * The mapper Jersey reads and writes bodies with in production: Dropwizard's, as the service

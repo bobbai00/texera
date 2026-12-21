@@ -570,34 +570,6 @@ class FileResolverSpec extends AnyFlatSpec with BeforeAndAfterAll with MockTexer
     assert(!FileResolver.isFileResolved("has a space"))
   }
 
-  "parseDatasetOwnerAndName" should "extract owner email and dataset name from a valid path" in {
-    assert(
-      FileResolver.parseDatasetOwnerAndName("/dataset/test_user@test.com/test_dataset/v1/1.txt")
-        == Some(("test_user@test.com", "test_dataset"))
-    )
-    // extra segments beyond the file-relative path are ignored
-    assert(
-      FileResolver.parseDatasetOwnerAndName("/dataset/owner@x.com/ds/v2/directory/nested/a.csv")
-        == Some(("owner@x.com", "ds"))
-    )
-  }
-
-  it should "still extract owner and name from a legacy unprefixed path" in {
-    assert(
-      FileResolver.parseDatasetOwnerAndName(unprefixedDataset1TxtFilePath)
-        == Some(("test_user@test.com", "test_dataset"))
-    )
-  }
-
-  it should "return None when the prefixed path has too few segments" in {
-    assert(FileResolver.parseDatasetOwnerAndName("/dataset/owner@x.com/ds").isEmpty)
-    assert(FileResolver.parseDatasetOwnerAndName("owner/dataset").isEmpty)
-  }
-
-  it should "return None for a null path" in {
-    assert(FileResolver.parseDatasetOwnerAndName(null).isEmpty)
-  }
-
   // ---------------------------------------------------------------------------
   // resolveVersion
   // ---------------------------------------------------------------------------

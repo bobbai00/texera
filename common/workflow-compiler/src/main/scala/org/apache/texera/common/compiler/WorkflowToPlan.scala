@@ -20,11 +20,12 @@
 package org.apache.texera.common.compiler
 
 import com.fasterxml.jackson.core.JsonProcessingException
-import com.fasterxml.jackson.databind.{DeserializationFeature, ObjectReader}
+import com.fasterxml.jackson.databind.{DeserializationFeature, JsonNode, ObjectReader}
 import com.fasterxml.jackson.databind.node.{ArrayNode, ObjectNode}
 import org.apache.texera.amber.core.storage.VersionPathResolver
 import org.apache.texera.amber.core.workflow.{ExecutionMode, PortIdentity, WorkflowSettings}
 import org.apache.texera.amber.operator.LogicalOp
+import org.apache.texera.amber.operator.udf.UiUdfParameterContract
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.WorkflowGraph.{
   DataPort,
@@ -49,6 +50,10 @@ import scala.jdk.CollectionConverters.IteratorHasAsScala
   * its path, which the operators take, is found for whoever the workflow is compiled for. A read
   * of an external resource says where code came from, and puts nothing in the plan.
   *
+  * Every file an operation reads is read through a read of a version, so a setting that names a
+  * file or a version, and a UDF's parameter that takes a version, hold no path of their own: the
+  * read into each fills it.
+  *
   * A workflow that breaks the rules of its shape is refused ([[WorkflowGraph.of]]); an operator's
   * own errors are the compiler's to find.
   */
@@ -57,6 +62,16 @@ object WorkflowToPlan {
   // The setting of a UDF that holds its parameters, each named by its attribute
   // (frontend-react/src/lib/workflow/udf-parameters.ts).
   private val ParametersSetting = "uiParameters"
+
+  /**
+    * The settings that name a file of a version, which a scan reads, and a version as a whole,
+    * which the file lister lists: what the app knows as a file and a version
+    * (frontend-react/src/lib/workflow/property-schema.ts, kindsByName).
+    */
+  private[compiler] val VersionSettings = Seq("fileName", "datasetVersionPath")
+
+  /** The input types of a UDF's parameter that take a version: of a dataset, or of a model. */
+  private[compiler] val VersionInputTypes = UiUdfParameterContract.resourceInputTypes.values.toSet
 
   // Reads an operator as the compiling service read one before a workflow carried it: a setting
   // the operator does not have is left out, as Dropwizard's mapper leaves out a field.
@@ -73,9 +88,10 @@ object WorkflowToPlan {
     * @param paths  finds the path of each version the workflow reads, for whoever it is compiled for
     * @param target the id of the result to execute up to; None for the whole workflow
     * @throws WorkflowRefused if the workflow breaks a rule of its shape, if it reads a version
-    *                         `paths` finds no path of, if an operation's settings are not those
-    *                         of an operator, or if the target is no result of an operation that
-    *                         is executed
+    *                         `paths` finds no path of, if an operation's settings hold a value
+    *                         that a version is read into instead or are not those of an
+    *                         operator, or if the target is no result of an operation that is
+    *                         executed
     */
   def make(
       workflow: WorkflowContent,
@@ -165,6 +181,7 @@ object WorkflowToPlan {
       paths: VersionPathResolver
   ): LogicalOp = {
     val operator = objectMapper.valueToTree[ObjectNode](node.getSettings)
+    heldValueProblem(node, operator).foreach(refuse)
     graph.readsInto.getOrElse(node.getId, Nil).foreach(fill(operator, node, _, graph, paths))
     operator.put("operatorID", node.getId)
     operator.put("operatorType", node.getOperatorType)
@@ -178,6 +195,44 @@ object WorkflowToPlan {
         )
     }
   }
+
+  // The first setting or parameter of `node` that takes a version and holds a value of its own,
+  // as a refusal: a version is read into it instead, which fills it.
+  private def heldValueProblem(node: OperationNode, settings: ObjectNode): Option[String] =
+    VersionSettings
+      .find(key => holdsValue(settings.get(key)))
+      .map(key =>
+        s"Operation ${node.getId} holds a value for its setting $key: a version is read into " +
+          s"$SettingPrefix$key instead."
+      )
+      .orElse(
+        parametersOf(settings)
+          .find(parameter =>
+            VersionInputTypes(parameter.path("inputType").asText()) &&
+              holdsValue(parameter.get("value"))
+          )
+          .map { parameter =>
+            val name = nameOf(parameter)
+            s"Operation ${node.getId} holds a value for its parameter $name: a version is read " +
+              s"into $ParameterPrefix$name instead."
+          }
+      )
+
+  // A value that is there: neither null nor empty text.
+  private def holdsValue(value: JsonNode): Boolean =
+    value != null && !value.isNull && !(value.isTextual && value.textValue.isEmpty)
+
+  /** The parameters of a UDF, among its settings: none for another operator. */
+  private[compiler] def parametersOf(settings: ObjectNode): Seq[ObjectNode] =
+    Option(settings.get(ParametersSetting)).toSeq.flatMap {
+      case list: ArrayNode =>
+        list.elements().asScala.collect { case each: ObjectNode => each }.toSeq
+      case _ => Nil
+    }
+
+  /** The name of a UDF's parameter, which a read into it names it by. */
+  private[compiler] def nameOf(parameter: ObjectNode): String =
+    parameter.path("attribute").path("attributeName").asText()
 
   // What a read into a setting port puts into the operator's settings: the version's path, with
   // the file in it that the read names, if it names one.
@@ -197,16 +252,8 @@ object WorkflowToPlan {
         )
       case Some(ParameterPort) =>
         val name = read.getPort.stripPrefix(ParameterPrefix)
-        val parameter = Option(operator.get(ParametersSetting))
-          .collect {
-            case list: ArrayNode =>
-              list.elements().asScala.collectFirst {
-                case each: ObjectNode
-                    if each.path("attribute").path("attributeName").asText() == name =>
-                  each
-              }
-          }
-          .flatten
+        val parameter = parametersOf(operator)
+          .find(nameOf(_) == name)
           .getOrElse(
             refuse(s"Operation ${node.getId} has no parameter $name to read a version into.")
           )

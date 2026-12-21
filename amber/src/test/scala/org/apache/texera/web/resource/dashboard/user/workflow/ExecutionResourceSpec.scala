@@ -81,7 +81,7 @@ import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.compiler.WorkflowOf.resultOf
-import org.apache.texera.common.compiler.{CompileFor, PlanToRun}
+import org.apache.texera.common.compiler.{CompileFor, PlanToRun, WorkflowOf}
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SiteSettings, WorkflowExecutionStatus}
@@ -584,11 +584,14 @@ class ExecutionResourceSpec
       lookLimit: FiniteDuration = ExecutionCreator.LookLimit
   ) extends ExecutionCreator(
         compiling = compiling.getOrElse(
-          new FixtureCompilingService(bindingsFor = uid => {
-            resolvedFor += uid
-            val forUser = PlanToRun.bindingsFor(uid)
-            bindings(forUser).copy(settings = forUser.settings)
-          })
+          new FixtureCompilingService(
+            pathsFor = _ => WorkflowOf.pathsOf(sentVersions),
+            bindingsFor = uid => {
+              resolvedFor += uid
+              val forUser = PlanToRun.bindingsFor(uid)
+              bindings(forUser).copy(settings = forUser.settings)
+            }
+          )
         ),
         units = units,
         files = files,
@@ -680,7 +683,7 @@ class ExecutionResourceSpec
     CreateExecutionRequest(
       wid = wid,
       executionName = "spec-execution",
-      workflow = Option(plan).map(TestUtils.sentWorkflow(_, settings)).orNull,
+      workflow = Option(plan).map(TestUtils.sentWorkflow(_, settings, sentVersions)).orNull,
       emailNotificationEnabled = emailNotificationEnabled,
       computingUnitId = cuid,
       warehouseId = warehouseId,
@@ -772,6 +775,13 @@ class ExecutionResourceSpec
 
   /** The dataset version of the creator's private dataset, as a File Lister names it. */
   private val notesVersionPath = s"/dataset/$creatorEmail/execution-resource-notes/v1"
+
+  /**
+    * The versions the suite's workflows read, by the path their operators name each by: the
+    * creator's private dataset's, beside the fixtures' ([[WorkflowOf.versions]]).
+    */
+  private val sentVersions: Map[String, (Int, Int)] =
+    WorkflowOf.versions + (notesVersionPath -> ((notesDid, 1)))
 
   /** A File Lister of the version at `versionPath`, then a File Scan From Input of its files. */
   private def listedPlan(versionPath: String): LogicalPlanPojo = {

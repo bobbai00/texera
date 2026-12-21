@@ -33,19 +33,13 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
-/**
-  * What a workflow version names, by the rule the canvas draws its chips by, and the rows its
-  * save writes of it.
-  */
+/** What a workflow version names, by the reads of its content, and the rows its save writes. */
 class WorkflowLineageSpec
     extends AnyFlatSpec
     with Matchers
     with MockTexeraDB
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
-
-  private val Dataset = ResourceKindEnum.DATASET
-  private val Model = ResourceKindEnum.MODEL
 
   private def newUser(name: String): User = {
     val user = new User
@@ -73,204 +67,121 @@ class WorkflowLineageSpec
 
   override protected def afterAll(): Unit = shutdownDB()
 
-  /** A workflow's content with these operators, as the canvas saves it. */
-  private def content(operators: String*): String =
-    s"""{"operators":[${operators.mkString(",")}],"operatorPositions":{},"links":[],
-       |"commentBoxes":[],"settings":{"dataTransferBatchSize":400}}""".stripMargin
+  /** A workflow's content with these nodes and reads, as the app saves it. */
+  private def content(
+      operations: Seq[String],
+      reads: Seq[String],
+      versions: Seq[String] = Nil,
+      repositories: Seq[String] = Nil,
+      results: Seq[String] = Nil
+  ): String =
+    s"""{"versions":[${versions.mkString(",")}],
+       |"externalResources":[${repositories.mkString(",")}],
+       |"results":[${results.mkString(",")}],"operations":[${operations.mkString(",")}],
+       |"reads":[${reads.mkString(",")}],"notes":[],
+       |"settings":{"dataTransferBatchSize":400}}""".stripMargin
 
-  private def operator(id: String, properties: String = "{}", besides: String = ""): String =
-    s"""{"operatorID":"$id","operatorType":"PythonUDFV2","operatorVersion":"1",
-       |"operatorProperties":$properties,"inputPorts":[],"outputPorts":[],
-       |"showAdvanced":false$besides}""".stripMargin
+  private val place = """{"x":0,"y":0}"""
 
-  private def scan(id: String, file: String): String =
-    operator(id, s"""{"fileName":"$file","fileEncoding":"UTF_8","limit":null}""")
+  private def operation(id: String, disabled: Boolean = false): String =
+    s"""{"id":"$id","operatorType":"PythonUDFV2","operatorVersion":"1","settings":{},
+       |"inputPorts":[{"portID":"input-0"}],"outputPorts":[{"portID":"output-0"}],
+       |"disabled":$disabled,"position":$place}""".stripMargin
 
-  private def lister(id: String, version: String): String =
-    operator(id, s"""{"datasetVersionPath":"$version"}""")
+  private def version(id: String, rid: Int, vno: Int): String =
+    s"""{"id":"$id","rid":$rid,"vno":$vno,"position":$place}"""
 
-  private def udf(id: String, parameters: String*): String =
-    operator(id, s"""{"code":"pass","uiParameters":[${parameters.mkString(",")}]}""")
+  private def repository(id: String, rid: Int): String =
+    s"""{"id":"$id","rid":$rid,"name":"brainglobe-utils","revision":"9f3b2c1",
+       |"position":$place}""".stripMargin
 
-  private def parameter(name: String, value: String, inputType: String = null): String =
-    s"""{"attribute":{"attributeName":"$name","attributeType":"string"},"value":"$value"""" +
-      Option(inputType).map(kind => s""","inputType":"$kind"""").getOrElse("") + "}"
+  private def result(maker: String): String =
+    s"""{"id":"$maker:output-0","operation":"$maker","port":"output-0","kept":false,
+       |"position":$place}""".stripMargin
 
-  private def madeFrom(id: String, entries: String*): String =
-    operator(id, besides = s""","derivedFrom":[${entries.mkString(",")}]""")
+  private var reads = 0
 
-  private def place(rid: Int, path: String, symbol: String = null): String =
-    s"""{"rid":$rid,"name":"brainglobe-utils","revision":"9f3b2c1","path":"$path"""" +
+  /** A read of `resource` into port `port` of `reader`, with a file and a function if given. */
+  private def read(
+      resource: String,
+      reader: String,
+      port: String,
+      file: String = null,
+      symbol: String = null
+  ): String = {
+    reads += 1
+    s"""{"id":"read-$reads","resource":"$resource","operation":"$reader","port":"$port"""" +
+      Option(file).map(path => s""","file":"$path"""").getOrElse("") +
       Option(symbol).map(name => s""","symbol":"$name"""").getOrElse("") + "}"
-
-  private def reads(of: String): Seq[(String, ResourcePath)] =
-    named(of).collect { case Naming(id, Reads(path)) => id -> path }
-
-  private def made(of: String): Seq[(String, MadeFrom)] =
-    named(of).collect { case Naming(id, from: MadeFrom) => id -> from }
-
-  "A path" should "name a version of a dataset or of a model, and the file in it, as the server reads it" in {
-    parsePath("/dataset/bob@x.org/penguins/v1/islands/biscoe.csv") shouldBe
-      Some(ResourcePath(Dataset, "bob@x.org", "penguins", "v1", Some("islands/biscoe.csv")))
-    parsePath("/model/bob@x.org/resnet/v2 - tuned/weights/m.pt") shouldBe
-      Some(ResourcePath(Model, "bob@x.org", "resnet", "v2 - tuned", Some("weights/m.pt")))
-    parsePath("/dataset/bob@x.org/penguins/v1") shouldBe
-      Some(ResourcePath(Dataset, "bob@x.org", "penguins", "v1"))
-    // Without the prefix it is a dataset's, with the leading slash or without.
-    parsePath("/bob@x.org/penguins/v1/a.csv") shouldBe
-      Some(ResourcePath(Dataset, "bob@x.org", "penguins", "v1", Some("a.csv")))
-    parsePath("bob@x.org/penguins/v1") shouldBe
-      Some(ResourcePath(Dataset, "bob@x.org", "penguins", "v1"))
-    // Repeated and trailing slashes make no segment, and white space around it is no part of it.
-    parsePath(" \t//dataset//bob@x.org/penguins///v1/islands//biscoe.csv/ \n") shouldBe
-      Some(ResourcePath(Dataset, "bob@x.org", "penguins", "v1", Some("islands/biscoe.csv")))
-    // The first administrator's email has no @.
-    parsePath("/dataset/texera/penguins/v1/a.csv").map(_.owner) shouldBe Some("texera")
   }
 
-  it should "name nothing short of a version, nor a file found already" in {
-    parsePath("/dataset/bob@x.org/penguins") shouldBe None
-    parsePath("/model/bob@x.org/resnet") shouldBe None
-    parsePath("bob@x.org/penguins") shouldBe None
-    parsePath("") shouldBe None
-    parsePath("https://example.org/bob/penguins/v1/a.csv") shouldBe None
-    parsePath("dataset:///dataset-15/9f3b2c1/a.csv") shouldBe None
-    parsePath("S3://bucket/bob/penguins/v1") shouldBe None
-    // A drive letter is no scheme, and a prefix is written exactly so.
-    parsePath("C:/bob/penguins/v1") shouldBe
-      Some(ResourcePath(Dataset, "C:", "bob", "penguins", Some("v1")))
-    parsePath("/Dataset/bob@x.org/penguins/v1") shouldBe
-      Some(ResourcePath(Dataset, "Dataset", "bob@x.org", "penguins", Some("v1")))
-  }
-
-  "An operator's settings" should "name the version of the file a scan reads, and nothing for a path that stops at the version" in {
-    reads(
+  "What an operation names" should "be the version each read of a version reads, by its ids, with the file the read names" in {
+    named(
       content(
-        scan("scan", "/dataset/bob@x.org/penguins/v1/islands/biscoe.csv"),
-        scan("short", "/dataset/bob@x.org/penguins/v1"),
-        scan("weights", "/model/bob@x.org/resnet/v2/weights.pt"),
-        scan("found", "https://example.org/penguins.csv"),
-        operator("unset", """{"fileName":null}""")
-      )
-    ) shouldBe Seq(
-      "scan" -> ResourcePath(Dataset, "bob@x.org", "penguins", "v1", Some("islands/biscoe.csv")),
-      "weights" -> ResourcePath(Model, "bob@x.org", "resnet", "v2", Some("weights.pt"))
-    )
-  }
-
-  it should "name the dataset version the file lister lists, as a whole, and no model's" in {
-    reads(
-      content(
-        lister("whole", "/dataset/bob@x.org/penguins/v2 - by island"),
-        lister("file", "/dataset/bob@x.org/penguins/v1/islands/biscoe.csv"),
-        lister("model", "/model/bob@x.org/resnet/v2")
-      )
-    ) shouldBe Seq(
-      "whole" -> ResourcePath(Dataset, "bob@x.org", "penguins", "v2 - by island"),
-      "file" -> ResourcePath(Dataset, "bob@x.org", "penguins", "v1")
-    )
-  }
-
-  it should "name the version a UDF's parameter takes by its input type, and nothing of a path to a file" in {
-    reads(
-      content(
-        udf(
-          "udf",
-          parameter("penguins", "/dataset/bob@x.org/penguins/v1", "dataset"),
-          parameter("weights", "/model/bob@x.org/resnet/v2", "model"),
-          parameter("plain", "/dataset/bob@x.org/plain/v1"),
-          parameter("file", "/dataset/bob@x.org/files/v1/a.csv", "dataset"),
-          parameter("", "/dataset/bob@x.org/unnamed/v1", "dataset"),
-          parameter("written", "/dataset/bob@x.org/written/v1", "Dataset"),
-          """{"attribute":{"attributeName":"number"},"value":5,"inputType":"dataset"}""",
-          """{"value":"/dataset/bob@x.org/nameless/v1","inputType":"dataset"}""",
-          "null",
-          "\"text\""
+        Seq(operation("scan"), operation("lister"), operation("udf")),
+        Seq(
+          read("penguins-v1", "scan", "setting:fileName", "islands/biscoe.csv"),
+          read("penguins-v2", "lister", "setting:datasetVersionPath"),
+          read("resnet-v1", "udf", "parameter:weights"),
+          read("penguins-v1", "udf", "parameter:penguins")
         ),
-        operator("broken", """{"uiParameters":{"value":"/dataset/bob@x.org/penguins/v1"}}""")
+        versions = Seq(version("penguins-v1", 7, 1), version("penguins-v2", 7, 2)) :+
+          version("resnet-v1", 8, 1)
       )
     ) shouldBe Seq(
-      "udf" -> ResourcePath(Dataset, "bob@x.org", "penguins", "v1"),
-      "udf" -> ResourcePath(Model, "bob@x.org", "resnet", "v2")
+      Naming("scan", Reads(7, 1, Some("islands/biscoe.csv"))),
+      Naming("lister", Reads(7, 2, None)),
+      Naming("udf", Reads(8, 1, None)),
+      Naming("udf", Reads(7, 1, None))
     )
   }
 
-  it should "name nothing in a setting of another property, whatever its value looks like" in {
-    reads(
+  it should "be the repository each read of an external resource reads, with its file and function, each once" in {
+    named(
       content(
-        operator(
-          "filter",
-          """{"path":"/dataset/bob@x.org/penguins/v1/a.csv",
-            |"options":{"fileName":"/dataset/bob@x.org/penguins/v1/a.csv"},
-            |"fileNames":["/dataset/bob@x.org/penguins/v1/a.csv"],
-            |"code":"open('/dataset/bob@x.org/penguins/v1/a.csv')"}""".stripMargin
+        Seq(operation("count")),
+        Seq(
+          read("tools", "count", "code", "analysis.py", "count_points"),
+          read("tools", "count", "code", "analysis.py", "count_points"),
+          read("tools", "count", "code", "io.py"),
+          read("tools", "count", "code")
         ),
-        operator("listed", """{"fileName":["/dataset/bob@x.org/penguins/v1/a.csv"]}""")
+        repositories = Seq(repository("tools", 21))
+      )
+    ) shouldBe Seq(
+      Naming("count", MadeFrom(21, Some("analysis.py"), Some("count_points"))),
+      Naming("count", MadeFrom(21, Some("io.py"), None)),
+      Naming("count", MadeFrom(21, None, None))
+    )
+  }
+
+  it should "be nothing for a read of a result, a read into no operation, or a read of no node" in {
+    named(
+      content(
+        Seq(operation("scan"), operation("udf")),
+        Seq(
+          read("scan:output-0", "udf", "input-0"),
+          read("penguins-v1", "gone", "setting:fileName", "a.csv"),
+          read("nothing", "udf", "parameter:p")
+        ),
+        versions = Seq(version("penguins-v1", 7, 1)),
+        results = Seq(result("scan"))
       )
     ) shouldBe empty
   }
 
-  it should "name each version once for an operator, with the file the first setting to name it names" in {
-    val version = "/dataset/bob@x.org/penguins/v1"
-    val whole = parameter("p", version, "dataset")
-    reads(
+  it should "be what a disabled operation reads too" in {
+    named(
       content(
-        operator("file first", s"""{"fileName":"$version/a.csv","uiParameters":[$whole]}"""),
-        operator("version first", s"""{"uiParameters":[$whole],"fileName":"$version/a.csv"}"""),
-        udf("twice", parameter("a", version, "dataset"), parameter("b", s"$version/", "dataset"))
+        Seq(operation("off", disabled = true)),
+        Seq(read("penguins-v1", "off", "setting:fileName", "a.csv")),
+        versions = Seq(version("penguins-v1", 7, 1))
       )
-    ) shouldBe Seq(
-      "file first" -> ResourcePath(Dataset, "bob@x.org", "penguins", "v1", Some("a.csv")),
-      "version first" -> ResourcePath(Dataset, "bob@x.org", "penguins", "v1"),
-      "twice" -> ResourcePath(Dataset, "bob@x.org", "penguins", "v1")
-    )
-  }
-
-  "What an operator was made from" should "be each whole entry of its derivedFrom, once, in its order" in {
-    made(
-      content(
-        madeFrom(
-          "count",
-          place(21, "brainglobe_utils/brainmapper/analysis.py", "count_points_per_brain_region"),
-          place(21, "brainglobe_utils/brainmapper/analysis.py", "count_points_per_brain_region"),
-          place(21, "analysis.py", "  "),
-          """{"rid":21.0,"name":"brainglobe-utils","revision":"9f3b2c1","path":"io.py"}""",
-          """{"rid":"21","name":"brainglobe-utils","revision":"9f3b2c1","path":"a.py"}""",
-          """{"rid":2.5,"name":"brainglobe-utils","revision":"9f3b2c1","path":"a.py"}""",
-          """{"rid":21,"name":" ","revision":"9f3b2c1","path":"a.py"}""",
-          """{"rid":21,"name":"brainglobe-utils","path":"a.py"}""",
-          """{"rid":21,"name":"brainglobe-utils","revision":"9f3b2c1"}""",
-          "null",
-          "[]"
-        ),
-        operator("said otherwise", besides = s""","derivedFrom":${place(21, "a.py")}""")
-      )
-    ) shouldBe Seq(
-      "count" -> MadeFrom(
-        21,
-        "9f3b2c1",
-        "brainglobe_utils/brainmapper/analysis.py",
-        Some("count_points_per_brain_region")
-      ),
-      "count" -> MadeFrom(21, "9f3b2c1", "analysis.py", None),
-      "count" -> MadeFrom(21, "9f3b2c1", "io.py", None)
-    )
-  }
-
-  "An operator" should "name what it names whether or not it is disabled, and nothing without an id" in {
-    val disabled = operator(
-      "disabled",
-      """{"fileName":"/dataset/bob@x.org/penguins/v1/a.csv"}""",
-      besides = ""","isDisabled":true"""
-    )
-    val nameless = """{"operatorType":"CSVFileScan","operatorProperties":
-                     |{"fileName":"/dataset/bob@x.org/penguins/v1/a.csv"}}""".stripMargin
-    reads(content(disabled, nameless)) shouldBe
-      Seq("disabled" -> ResourcePath(Dataset, "bob@x.org", "penguins", "v1", Some("a.csv")))
+    ) shouldBe Seq(Naming("off", Reads(7, 1, Some("a.csv"))))
   }
 
   "Content that is not a workflow's" should "name nothing" in {
-    Seq("", "not json", """{"value":"initial"}""", """{"operators":{}}""", "[]", "null")
+    Seq("", "not json", """{"value":"initial"}""", """{"reads":{}}""", "[]", "null")
       .foreach(text => withClue(s"$text: ") { named(text) shouldBe empty })
   }
 
@@ -286,36 +197,38 @@ class WorkflowLineageSpec
       .resource(ctx, ResourceKindEnum.EXTERNAL_RESOURCE, owner.getUid, name)
       .intValue
 
-  "Recording a version" should "write a row for each source an operator names that is there" in {
+  "Recording a version" should "write a row for each source an operation names that is there" in {
     val penguins = ResourceFixtures.dataset(ctx, bob.getUid, "penguins")
     ResourceFixtures.datasetVersion(ctx, penguins, bob.getUid)
     ResourceFixtures.datasetVersion(ctx, penguins, bob.getUid, name = "v2 - by island")
-    // Alice has a dataset of the same name: a path says whose it is.
     val hers = ResourceFixtures.dataset(ctx, alice.getUid, "penguins")
     ResourceFixtures.datasetVersion(ctx, hers, alice.getUid)
     val resnet = ResourceFixtures.model(ctx, bob.getUid, "resnet")
     ResourceFixtures.modelVersion(ctx, resnet, bob.getUid)
     val tools = externalResource(bob, "brainglobe-utils")
     val vid = workflowVersion()
-    val parameters = Seq(
-      parameter("w", "/model/bob@lineage.test/resnet/v1", "model"),
-      parameter("p", "/dataset/bob@lineage.test/penguins/v2 - by island", "dataset")
-    )
-    val places =
-      Seq(place(tools, "analysis.py", "count_points"), place(tools, "io.py", "read_points"))
 
     val written = record(
       ctx,
       vid,
       content(
-        scan("scan", "/dataset/bob@lineage.test/penguins/v1/islands/biscoe.csv"),
-        lister("lister", "/dataset/alice@lineage.test/penguins/v1"),
-        operator(
-          "udf",
-          s"""{"uiParameters":[${parameters.mkString(",")}]}""",
-          s""","derivedFrom":[${places.mkString(",")}]"""
+        Seq(operation("scan"), operation("lister"), operation("udf"), operation("again")),
+        Seq(
+          read("penguins-v1", "scan", "setting:fileName", "islands/biscoe.csv"),
+          read("hers-v1", "lister", "setting:datasetVersionPath"),
+          read("resnet-v1", "udf", "parameter:w"),
+          read("penguins-v2", "udf", "parameter:p"),
+          read("tools", "udf", "code", "analysis.py", "count_points"),
+          read("tools", "udf", "code", "io.py", "read_points"),
+          read("penguins-v1", "again", "setting:fileName", "islands/dream.csv")
         ),
-        scan("again", "/bob@lineage.test/penguins/v1/islands/dream.csv")
+        versions = Seq(
+          version("penguins-v1", penguins, 1),
+          version("penguins-v2", penguins, 2),
+          version("hers-v1", hers, 1),
+          version("resnet-v1", resnet, 1)
+        ),
+        repositories = Seq(repository("tools", tools))
       )
     )
 
@@ -365,48 +278,54 @@ class WorkflowLineageSpec
     rowsOf(ctx, Seq(workflowVersion())) shouldBe empty
   }
 
-  it should "write no row for what names nothing there, or a resource that is no repository" in {
+  it should "write no row for a version that is not there, or a resource that is no repository" in {
     val penguins = ResourceFixtures.dataset(ctx, bob.getUid, "penguins")
     ResourceFixtures.datasetVersion(ctx, penguins, bob.getUid)
-    // Two versions of one name: a path names neither.
-    val twice = ResourceFixtures.dataset(ctx, bob.getUid, "twice")
-    ResourceFixtures.datasetVersion(ctx, twice, bob.getUid, name = "v1")
-    ResourceFixtures.datasetVersion(ctx, twice, bob.getUid, name = "v1")
     val resnet = ResourceFixtures.model(ctx, bob.getUid, "resnet")
     ResourceFixtures.modelVersion(ctx, resnet, bob.getUid)
+    val tools = externalResource(bob, "brainglobe-utils")
+    val gone = penguins + resnet + tools + 1000
     val vid = workflowVersion()
 
     record(
       ctx,
       vid,
       content(
-        scan("nobody", "/dataset/nobody@lineage.test/penguins/v1/a.csv"),
-        scan("no dataset", "/dataset/bob@lineage.test/puffins/v1/a.csv"),
-        scan("no version", "/dataset/bob@lineage.test/penguins/v9/a.csv"),
-        scan("a model", "/dataset/bob@lineage.test/resnet/v1/a.csv"),
-        scan("a dataset", "/model/bob@lineage.test/penguins/v1/a.csv"),
-        scan("cased", "/dataset/Bob@lineage.test/penguins/v1/a.csv"),
-        scan("ambiguous", "/dataset/bob@lineage.test/twice/v1/a.csv"),
-        madeFrom("not a repository", place(penguins, "a.py")),
-        madeFrom("gone", place(penguins + resnet + 1000, "a.py")),
-        scan("x" * 201, "/dataset/bob@lineage.test/penguins/v1/a.csv")
+        Seq("no version", "no dataset", "a repository", "not a repository", "gone", "x" * 201)
+          .map(operation(_)),
+        Seq(
+          read("penguins-v9", "no version", "setting:fileName", "a.csv"),
+          read("gone-v1", "no dataset", "setting:fileName", "a.csv"),
+          read("tools-v1", "a repository", "setting:fileName", "a.csv"),
+          read("penguins-code", "not a repository", "code", "a.py"),
+          read("gone-code", "gone", "code", "a.py"),
+          read("penguins-v1", "x" * 201, "setting:fileName", "a.csv")
+        ),
+        versions = Seq(
+          version("penguins-v9", penguins, 9),
+          version("gone-v1", gone, 1),
+          version("tools-v1", tools, 1),
+          version("penguins-v1", penguins, 1)
+        ),
+        repositories = Seq(repository("penguins-code", penguins), repository("gone-code", gone))
       )
     ) shouldBe 0
     rowsOf(ctx, Seq(vid)) shouldBe empty
   }
 
-  it should "keep a row for each function an operator was made from, and write none twice" in {
+  it should "keep a row for each function an operation was made from, and write none twice" in {
     val tools = externalResource(bob, "brainglobe-utils")
     val vid = workflowVersion()
     val twoFunctions = content(
-      madeFrom(
-        "count",
-        place(tools, "analysis.py", "count_points"),
-        place(tools, "analysis.py", "combine_hemispheres"),
-        // The same function read at another revision is the same row.
-        place(tools, "analysis.py", "count_points").replace("9f3b2c1", "4d5e6f7"),
-        place(tools, "analysis.py")
-      )
+      Seq(operation("count")),
+      Seq(
+        read("tools", "count", "code", "analysis.py", "count_points"),
+        read("tools", "count", "code", "analysis.py", "combine_hemispheres"),
+        // The same function read twice, as of two nodes of one repository, is the same row.
+        read("tools-again", "count", "code", "analysis.py", "count_points"),
+        read("tools", "count", "code", "analysis.py")
+      ),
+      repositories = Seq(repository("tools", tools), repository("tools-again", tools))
     )
 
     record(ctx, vid, twoFunctions) shouldBe 3
@@ -415,7 +334,7 @@ class WorkflowLineageSpec
       (Some("analysis.py"), Some("count_points")),
       (Some("analysis.py"), None)
     )
-    // Written again, as a backfill may, it writes nothing.
+    // Written again, it writes nothing.
     record(ctx, vid, twoFunctions) shouldBe 0
     rowsOf(ctx, Seq(vid)) should have size 3
   }
@@ -426,8 +345,13 @@ class WorkflowLineageSpec
     val tools = externalResource(bob, "brainglobe-utils")
     val vid = workflowVersion()
     val both = content(
-      scan("scan", "/dataset/bob@lineage.test/penguins/v1/a.csv"),
-      madeFrom("count", place(tools, "analysis.py"))
+      Seq(operation("scan"), operation("count")),
+      Seq(
+        read("penguins-v1", "scan", "setting:fileName", "a.csv"),
+        read("tools", "count", "code", "analysis.py")
+      ),
+      versions = Seq(version("penguins-v1", penguins, 1)),
+      repositories = Seq(repository("tools", tools))
     )
     record(ctx, vid, both) shouldBe 2
 
@@ -435,34 +359,5 @@ class WorkflowLineageSpec
     rowsOf(ctx, Seq(vid)).map(_.operatorId) shouldBe Seq("scan")
     ctx.deleteFrom(RESOURCE).where(RESOURCE.KIND.eq(ResourceKindEnum.WORKFLOW)).execute()
     rowsOf(ctx, Seq(vid)) shouldBe empty
-  }
-
-  "Backfilling" should "write the rows of each workflow's newest version that has none, from its content, once" in {
-    val penguins = ResourceFixtures.dataset(ctx, bob.getUid, "penguins")
-    ResourceFixtures.datasetVersion(ctx, penguins, bob.getUid)
-    val reading = content(scan("scan", "/dataset/bob@lineage.test/penguins/v1/a.csv"))
-    def workflow(name: String, content: String, versions: Int): Seq[Integer] = {
-      val wid = ResourceFixtures.workflow(ctx, bob.getUid, name, content = content)
-      (1 to versions).map(_ => ResourceFixtures.workflowVersion(ctx, wid).getVid)
-    }
-    // Saved before versions had rows: its newest version gets them, the one before it none.
-    val Seq(older, newest) = workflow("Saved before", reading, versions = 2)
-    // Saved since: it has its rows already.
-    val Seq(recorded) = workflow("Saved since", reading, versions = 1)
-    record(ctx, recorded, reading) shouldBe 1
-    // Names nothing, names what is not there, or has no version: nothing to write.
-    workflow("Charts", content(operator("chart", """{"title":"Penguins"}""")), versions = 1)
-    workflow("Gone", content(scan("scan", "/dataset/bob@lineage.test/puffins/v1/a.csv")), 1)
-    workflow("Never saved", reading, versions = 0)
-
-    backfill(ctx) shouldBe 1
-
-    rowsOf(ctx, Seq(newest)) shouldBe
-      Seq(Row(newest, "scan", LineageRelationEnum.READS, penguins, Some(1), Some("a.csv"), None))
-    rowsOf(ctx, Seq(older)) shouldBe empty
-    rowsOf(ctx, Seq(recorded)) should have size 1
-    // Again, it finds nothing to write.
-    backfill(ctx) shouldBe 0
-    rowsOf(ctx, Seq(newest)) should have size 1
   }
 }

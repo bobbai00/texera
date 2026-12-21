@@ -47,7 +47,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 }
 import org.apache.texera.dao.jooq.generated.enums.{LineageRelationEnum, ResourceKindEnum}
 import org.apache.texera.dao.jooq.generated.tables.records.ResourceRecord
-import org.apache.texera.resource.{AccessLevel, WorkflowLineage}
+import org.apache.texera.resource.{AccessLevel, WorkflowContents, WorkflowLineage}
 import org.jooq.impl.DSL
 import org.jooq.{Condition, DSLContext, Field, Record, Table}
 
@@ -75,14 +75,14 @@ import scala.util.Try
   * counting the others. A version saved on the way and never executed made nothing, and is not
   * there unless it is its workflow's newest.
   *
-  * What an operator's data flowed into is told by the links of the workflow's current content
-  * between operators that are not disabled. An operator of a version is executed when an execution
-  * of it on the graph kept a result, computed or reused (a row of `operator_port_executions` with
-  * its row count), of the operator or of one its data flowed into. An execution keeps the results
-  * of the operators nothing follows, of those whose results are viewed and of those it reuses, and
-  * lets go of an older execution's result once a newer one by the same user keeps the same port: an
-  * operator whose data reached none of those is not marked, and an execution may be on the graph
-  * with no result.
+  * What an operator's data flowed into is told by the reads of the workflow's current content:
+  * an operation that is not disabled reads the results that others that are not disabled make.
+  * An operator of a version is executed when an execution of it on the graph kept a result,
+  * computed or reused (a row of `operator_port_executions` with its row count), of the operator or
+  * of one its data flowed into. An execution keeps the results of the operators nothing follows,
+  * of those whose results are viewed and of those it reuses, and lets go of an older execution's
+  * result once a newer one by the same user keeps the same port: an operator whose data reached
+  * none of those is not marked, and an execution may be on the graph with no result.
   *
   * A source the caller may not read stays where a version they may read names it, without its
   * name, its versions' names or who made them. A unit is shown only to whoever may see it
@@ -125,7 +125,8 @@ object Lineages {
 
   /**
     * A workflow's current content as the graph reads it: its operators, and the operators that
-    * feed each, by the links between operators that are not disabled, which an execution executes.
+    * feed each, by the results each reads, between operators that are not disabled, which an
+    * execution executes.
     */
   private case class Flow(operators: Map[String, Operator], feeding: Map[String, Set[String]]) {
 
@@ -558,39 +559,31 @@ object Lineages {
         .toMap
 
   /**
-    * A workflow's content as the graph reads it: each operator by its id, where it is among them,
-    * and its name, which is the name it was given, else its type; and what feeds each.
+    * A workflow's content as the graph reads it (WorkflowContents): each operation by its id,
+    * where it is among them, and its name, which is the name it was given, else its operator's
+    * type; and what feeds each, the operations that make the results it reads, of those that are
+    * not disabled.
     */
   private def flowIn(content: String): Flow = {
-    val root = Try(json.readTree(content)).toOption.flatMap(Option(_))
-    def elements(field: String): Seq[JsonNode] =
-      root.map(_.path(field)).filter(_.isArray).map(_.elements().asScala.toSeq).getOrElse(Seq.empty)
-    val operators = elements("operators").zipWithIndex.flatMap {
-      case (operator, position) => text(operator.path("operatorID")).map(_ -> (operator, position))
-    }
-    val enabled = operators.collect {
-      case (id, (operator, _)) if !operator.path("isDisabled").asBoolean(false) => id
-    }.toSet
-    val feeding = elements("links")
-      .flatMap { link =>
-        for {
-          from <- text(link.path("source").path("operatorID"))
-          to <- text(link.path("target").path("operatorID"))
-          if enabled(from) && enabled(to)
-        } yield to -> from
+    val graph = WorkflowContents.graphOf(content)
+    val enabled = graph.operations.filterNot(_.disabled).map(_.id).toSet
+    val makers = graph.makers
+    val feeding = graph.reads
+      .flatMap { read =>
+        makers.get(read.resource).filter(from => enabled(from) && enabled(read.operation)).map {
+          from => read.operation -> from
+        }
       }
       .groupMap(_._1)(_._2)
       .view
       .mapValues(_.toSet)
       .toMap
     Flow(
-      operators.map {
-        case (id, (operator, position)) =>
-          id -> Operator(
+      graph.operations.zipWithIndex.map {
+        case (operation, position) =>
+          operation.id -> Operator(
             position,
-            text(operator.path("customDisplayName"))
-              .orElse(text(operator.path("operatorType")))
-              .getOrElse(id)
+            operation.name.orElse(operation.operatorType).getOrElse(operation.id)
           )
       }.toMap,
       feeding

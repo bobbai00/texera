@@ -139,7 +139,7 @@ object Workflows {
           // Left unset, the column takes its default.
           if (defaultView != null) row.setDefaultView(defaultView)
           row.insert()
-          WorkflowVersionResource.insertVersion(tx, wid, content, previous = None)
+          WorkflowVersionResource.insertVersion(tx, wid, content)
           wid
         }
     }

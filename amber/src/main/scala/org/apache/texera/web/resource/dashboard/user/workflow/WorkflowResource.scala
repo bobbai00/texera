@@ -19,8 +19,6 @@
 
 package org.apache.texera.web.resource.dashboard.user.workflow
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import io.dropwizard.auth.Auth
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.SqlServer
@@ -35,7 +33,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 import org.apache.texera.dao.jooq.generated.enums.{DefaultViewEnum, ResourceKindEnum}
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.resource.ResourceAccess.Reached
-import org.apache.texera.resource.{AccessLevel, ResourceAccess, Resources}
+import org.apache.texera.resource.{AccessLevel, ResourceAccess, Resources, WorkflowContents}
 import org.apache.texera.web.resource.dashboard.Refusals
 import org.apache.texera.web.resource.dashboard.hub.EntityType
 import org.apache.texera.web.resource.dashboard.hub.HubResource.recordCloneAction
@@ -46,7 +44,6 @@ import org.jooq.{Condition, DSLContext, Field}
 
 import java.sql.Timestamp
 import java.util
-import java.util.UUID
 import javax.annotation.security.RolesAllowed
 import javax.servlet.http.HttpServletRequest
 import javax.ws.rs._
@@ -168,34 +165,6 @@ object WorkflowResource {
     if (Workflows.levelOf(wid, user.getUid) < AccessLevel.Write) {
       throw new ForbiddenException(s"You do not have permission to modify workflow $wid")
     }
-
-  /**
-    * Updates operator IDs in the given workflow content by assigning new unique IDs.
-    * Each operator ID in the "operators" section is replaced with a new ID of the form:
-    * "<operatorType>-operator-<UUID>"
-    *
-    * @param workflowContent JSON string representing the workflow, containing operator details.
-    * @return The updated workflow content with new operator IDs.
-    */
-  def assignNewOperatorIds(workflowContent: String): String = {
-    val objectMapper = new ObjectMapper().registerModule(DefaultScalaModule)
-    val operatorIdMap = objectMapper
-      .readValue(workflowContent, classOf[Map[String, List[Map[String, String]]]])("operators")
-      .map(operator => {
-        val oldOperatorId = operator("operatorID")
-        val operatorType = operator("operatorType")
-        // operator id in frontend: operatorSchema.operatorType + "-operator-" + uuid(); // v4 = UUID.randomUUID().toString
-        val newOperatorId = s"$operatorType-operator-${UUID.randomUUID()}"
-        oldOperatorId -> newOperatorId
-      })
-      .toMap
-
-    // replace all old operator ids with new operator ids
-    operatorIdMap.foldLeft(workflowContent) {
-      case (updatedContent, (oldId, newId)) =>
-        updatedContent.replace(oldId, newId)
-    }
-  }
 
   /**
     * The workflows the access rule lists for `uid` that meet `where`, each with its owner, its
@@ -397,9 +366,9 @@ class WorkflowResource(expiry: ExecutionExpiry) {
 
   /**
     * Persists a plain save by updating only what a save is: name, description and content, with
-    * the version that leads back to the content it replaces. One transaction, which holds the
+    * its version ([[WorkflowVersionResource.insertVersion]]). One transaction, which holds the
     * lock on the workflow's resource row from its start: so two saves at once are one after the
-    * other, and each version is the difference from the save before it.
+    * other, and each is compared with the version the save before it left.
     *
     * `is_public` is not written here. Publishing has its own endpoints (/public, /private), and
     * a save payload does not reliably carry the flag. `default_view` is likewise owned by
@@ -414,11 +383,6 @@ class WorkflowResource(expiry: ExecutionExpiry) {
           .where(RESOURCE.RID.eq(workflow.wid))
           .forNoKeyUpdate()
           .fetch()
-        val saved = tx
-          .select(WORKFLOW.CONTENT)
-          .from(WORKFLOW)
-          .where(WORKFLOW.WID.eq(workflow.wid))
-          .fetchOne(WORKFLOW.CONTENT)
         Resources
           .tryUpdate(
             tx,
@@ -427,7 +391,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
             description = Some(Option(workflow.description))
           )
           .toLeft {
-            WorkflowVersionResource.insertVersion(tx, workflow.wid, workflow.content, Some(saved))
+            WorkflowVersionResource.insertVersion(tx, workflow.wid, workflow.content)
             tx.update(WORKFLOW)
               .set(WORKFLOW.CONTENT, workflow.content)
               .where(WORKFLOW.WID.eq(workflow.wid))
@@ -498,7 +462,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
           newUnpublishedWorkflow(
             source.name + "_copy",
             source.description,
-            assignNewOperatorIds(source.content),
+            WorkflowContents.withNewIds(source.content),
             // the default view is part of the copy being taken, so it comes from the same source
             source.defaultView
           ),
@@ -539,7 +503,7 @@ class WorkflowResource(expiry: ExecutionExpiry) {
       newUnpublishedWorkflow(
         source.name + "_clone",
         source.description,
-        assignNewOperatorIds(source.content),
+        WorkflowContents.withNewIds(source.content),
         // a biologist's path is hub -> clone -> use, so the clone keeps the view of what they saw
         source.defaultView
       ),

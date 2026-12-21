@@ -130,8 +130,8 @@ CREATE TYPE computing_unit_node_role_enum AS ENUM ('MASTER', 'WORKER');
 -- Where an external resource is kept.
 DROP TYPE IF EXISTS external_provider_enum CASCADE;
 CREATE TYPE external_provider_enum AS ENUM ('GITHUB');
--- What a row of the lineage says of its workflow version: an operator of it reads the source, a
--- dataset or model version, or was made from the source's code, a repository.
+-- What a row of the lineage says of its workflow version: an operation of it reads the resource,
+-- a dataset or model version, or was made from the resource's code, a repository.
 DROP TYPE IF EXISTS lineage_relation_enum CASCADE;
 CREATE TYPE lineage_relation_enum AS ENUM ('READS', 'MADE_FROM');
 
@@ -264,7 +264,7 @@ CREATE TABLE IF NOT EXISTS workflow
     default_view   default_view_enum NOT NULL DEFAULT 'CANVAS',
     -- resource.is_public is the on/off switch; published_content is the pin. NULL means the public
     -- follows the author's latest content, non-NULL is the frozen copy the public sees instead.
-    -- Materialized rather than reconstructed from workflow_version, whose rows are reverse deltas.
+    -- Kept here rather than looked up in workflow_version, so the public copy is read with the workflow.
     -- published_version_id names the version row holding that copy, which is what the revision panel
     -- marks so the author can restore it.
     published_version_id  INT,
@@ -296,6 +296,8 @@ ALTER TABLE workflow
 -- workflow_version
 -- A weak entity: a version is identified by its workflow and vno, numbered 1, 2, 3... within the
 -- workflow in the order they are made (Versions.next). vid is the key other tables refer to.
+-- content is the whole workflow as that save saved it; a save that only moves nodes changes the
+-- newest version's content instead of making one (WorkflowVersionResource.insertVersion).
 CREATE TABLE IF NOT EXISTS workflow_version
 (
     vid            SERIAL PRIMARY KEY,
@@ -389,19 +391,19 @@ CREATE TABLE IF NOT EXISTS external_resource
 );
 
 -- lineage
--- What each workflow version names: a row for each source an operator of it names, and for each
--- file and function of the source it names. A source is a dataset or model version the operator
--- reads (READS), by the path of a file in it or of the version, or a repository, an external
--- resource, whose code the operator was made from (MADE_FROM, the operator's derivedFrom). The
--- rows are written with the version, from its content, in the same transaction
--- (WorkflowLineage.record); a path that names nothing that is there gives no row. Disabled
--- operators have rows too.
+-- What each workflow version reads: a row for each read of a resource into an operation, from
+-- the version's "reads" edges (design/workflow-graph.md). A read of a dataset or model version is
+-- READS, with the file it reads, if it reads one; a read of an external resource, a repository
+-- whose code the operation was made from, is MADE_FROM, with the file and the function. The rows
+-- are written with the version, from its content, in the same transaction
+-- (WorkflowLineage.record); a read of a version that is not there gives no row. Disabled
+-- operations have rows too.
 --   vid          the workflow version
---   operator_id  the operator that names the source
---   relation     whether it reads the source or was made from it
---   rid          the source
+--   operator_id  the operation the resource is read into
+--   relation     whether it reads the resource or was made from it
+--   rid          the resource
 --   vno          the version of the dataset or model; NULL for a repository
---   file         the file in that version or repository, when the operator names one
+--   file         the file in that version or repository, when the read names one
 --   symbol       the function in the file, for a repository
 CREATE TABLE IF NOT EXISTS lineage
 (

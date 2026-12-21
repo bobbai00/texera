@@ -642,7 +642,46 @@ class WorkflowExecutionsResourceSpec
 
   // ─── new: getNonDownloadableOperatorMap (private — via PrivateMethodTester) ─
 
-  "getNonDownloadableOperatorMap" should "flag operators reading non-downloadable datasets they don't own" in {
+  /**
+    * A workflow's content as the app saves it: its operations, each scan reading a file of the
+    * version it names, and each other operation the results the reads say.
+    *
+    * @param scans the scans, each by its id, with the version it reads, by its ids
+    * @param reads the results read, each as the operation that reads it and the one that makes it
+    */
+  private def readingContent(
+      scans: Seq[(String, (Int, Int))],
+      reads: Seq[(String, String)] = Nil
+  ): String = {
+    val place = """{"x":0,"y":0}"""
+    val versions = scans.map(_._2).distinct.map {
+      case (rid, vno) => s"""{"id":"version-$rid-$vno","rid":$rid,"vno":$vno,"position":$place}"""
+    }
+    val ids = (scans.map(_._1) ++ reads.map(_._1)).distinct
+    val operations = ids.map { id =>
+      s"""{"id":"$id","operatorType":"CSVFileScan","operatorVersion":"1","settings":{},""" +
+        s""""inputPorts":[],"outputPorts":[{"portID":"output-0"}],"position":$place}"""
+    }
+    val results = ids.map { id =>
+      s"""{"id":"$id:output-0","operation":"$id","port":"output-0","kept":false,""" +
+        s""""position":$place}"""
+    }
+    val edges = scans.map {
+      case (id, (rid, vno)) =>
+        s"""{"id":"read-version-$id","resource":"version-$rid-$vno","operation":"$id",""" +
+          """"port":"setting:fileName","file":"data.csv"}"""
+    } ++ reads.map {
+      case (id, from) =>
+        s"""{"id":"read-$from-$id","resource":"$from:output-0","operation":"$id",""" +
+          """"port":"input-0"}"""
+    }
+    s"""{"versions":[${versions.mkString(",")}],"externalResources":[],""" +
+      s""""results":[${results.mkString(",")}],"operations":[${operations.mkString(",")}],""" +
+      s""""reads":[${edges.mkString(",")}],"notes":[],""" +
+      """"settings":{"dataTransferBatchSize":400}}"""
+  }
+
+  "getNonDownloadableOperatorMap" should "flag operations reading non-downloadable datasets they don't own, and those after them" in {
     // Owner of the non-downloadable dataset is a *different* user than testUser.
     val otherUser = new User
     val otherUid = testUserId + 1
@@ -651,35 +690,34 @@ class WorkflowExecutionsResourceSpec
     otherUser.setEmail("owner@example.com")
     userDao.insert(otherUser)
 
-    ResourceFixtures.dataset(
+    val locked = ResourceFixtures.dataset(
       getDSLContext,
       Integer.valueOf(otherUid),
       "LockedDS",
       isDownloadable = false
     )
+    val open = ResourceFixtures.dataset(getDSLContext, Integer.valueOf(otherUid), "OpenDS")
 
-    // Workflow content: scan op A reading the locked dataset, then a downstream op B.
-    val content =
-      """{
-        |  "operators": [
-        |    {"operatorID": "scanA", "operatorProperties": {"fileName": "/dataset/owner@example.com/LockedDS/v1/data.csv"}},
-        |    {"operatorID": "downstreamB", "operatorProperties": {}}
-        |  ],
-        |  "links": [
-        |    {"source": {"operatorID": "scanA"}, "target": {"operatorID": "downstreamB"}}
-        |  ]
-        |}""".stripMargin
-    testWorkflow.setContent(content)
+    // Scan A reads the locked dataset and B reads A's result; scan C reads the open one.
+    testWorkflow.setContent(
+      readingContent(
+        Seq("scanA" -> (locked.intValue, 1), "scanC" -> (open.intValue, 1)),
+        Seq("downstreamB" -> "scanA")
+      )
+    )
     workflowDao.update(testWorkflow)
 
     val privateMethod =
       PrivateMethod[Map[String, Set[(String, String)]]](Symbol("getNonDownloadableOperatorMap"))
     val result = WorkflowExecutionsResource invokePrivate privateMethod(testWorkflowWid, testUser)
 
-    assert(result.contains("scanA"))
-    assert(result("scanA").contains(("owner@example.com", "LockedDS")))
-    // BFS propagates the restriction to the downstream operator.
-    assert(result.contains("downstreamB"))
+    // BFS propagates the restriction to the operation after it.
+    assert(
+      result == Map(
+        "scanA" -> Set(("owner@example.com", "LockedDS")),
+        "downstreamB" -> Set(("owner@example.com", "LockedDS"))
+      )
+    )
   }
 
   it should "return an empty map when the workflow content is unparseable" in {
@@ -692,10 +730,8 @@ class WorkflowExecutionsResourceSpec
     assert(result.isEmpty)
   }
 
-  it should "return an empty map when the workflow has no operators referencing datasets" in {
-    val content =
-      """{"operators": [{"operatorID": "x", "operatorProperties": {}}], "links": []}"""
-    testWorkflow.setContent(content)
+  it should "return an empty map when the workflow has no operations reading datasets" in {
+    testWorkflow.setContent(readingContent(Nil, Seq("x" -> "nothing")))
     workflowDao.update(testWorkflow)
 
     val privateMethod =
@@ -705,24 +741,16 @@ class WorkflowExecutionsResourceSpec
   }
 
   it should "skip restriction when the current user is the dataset owner" in {
-    // The dataset is owned by testUser (test@example.com), and the operator points
-    // to /test@example.com/MyDS/v1/file.csv → no restriction even though
+    // The dataset is owned by testUser, so the scan of it is not restricted even though
     // is_downloadable=false.
-    ResourceFixtures.dataset(
+    val mine = ResourceFixtures.dataset(
       getDSLContext,
       Integer.valueOf(testUserId),
       "MyDS",
       isDownloadable = false
     )
 
-    val content =
-      """{
-        |  "operators": [
-        |    {"operatorID": "scan", "operatorProperties": {"fileName": "/dataset/test@example.com/MyDS/v1/data.csv"}}
-        |  ],
-        |  "links": []
-        |}""".stripMargin
-    testWorkflow.setContent(content)
+    testWorkflow.setContent(readingContent(Seq("scan" -> (mine.intValue, 1))))
     workflowDao.update(testWorkflow)
 
     val privateMethod =
@@ -1734,24 +1762,23 @@ class WorkflowExecutionsResourceSpec
     ownerUid
   }
 
-  private def seedForeignDataset(ownerUid: Integer, name: String, downloadable: Boolean): Unit =
-    ResourceFixtures.dataset(
-      getDSLContext,
-      ownerUid,
-      name,
-      isDownloadable = downloadable
-    )
-
-  private def scanOperator(operatorId: String, datasetName: String): String =
-    s"""{"operatorID": "$operatorId", "operatorProperties": """ +
-      s"""{"fileName": "/dataset/$foreignOwnerEmail/$datasetName/v1/data.csv"}}"""
+  /** A dataset of `ownerUid`'s. @return its rid */
+  private def seedForeignDataset(ownerUid: Integer, name: String, downloadable: Boolean): Int =
+    ResourceFixtures
+      .dataset(
+        getDSLContext,
+        ownerUid,
+        name,
+        isDownloadable = downloadable
+      )
+      .intValue
 
   // Seeds three datasets owned by somebody other than testUser and wires the workflow as
   //
   //   scanA -> LockedDS  (foreign, NOT downloadable) --\
   //                                                     >-- downstreamB
   //   scanC -> LockedDS2 (foreign, NOT downloadable) --/
-  //   scanD -> OpenDS    (foreign, downloadable)         (unrestricted, no links)
+  //   scanD -> OpenDS    (foreign, downloadable)         (unrestricted, its result read by none)
   //
   // scanD is what makes the is_downloadable predicate observable — every other dataset
   // fixture in this file is non-downloadable, so without it "restricted" and "foreign"
@@ -1760,23 +1787,15 @@ class WorkflowExecutionsResourceSpec
   // an overwrite.
   private def seedRestrictedWorkflow(): Unit = {
     val ownerUid = seedForeignDatasetOwner()
-    seedForeignDataset(ownerUid, "LockedDS", downloadable = false)
-    seedForeignDataset(ownerUid, "LockedDS2", downloadable = false)
-    seedForeignDataset(ownerUid, "OpenDS", downloadable = true)
+    val locked = seedForeignDataset(ownerUid, "LockedDS", downloadable = false)
+    val lockedToo = seedForeignDataset(ownerUid, "LockedDS2", downloadable = false)
+    val open = seedForeignDataset(ownerUid, "OpenDS", downloadable = true)
 
     testWorkflow.setContent(
-      s"""{
-         |  "operators": [
-         |    ${scanOperator("scanA", "LockedDS")},
-         |    ${scanOperator("scanC", "LockedDS2")},
-         |    ${scanOperator("scanD", "OpenDS")},
-         |    {"operatorID": "downstreamB", "operatorProperties": {}}
-         |  ],
-         |  "links": [
-         |    {"source": {"operatorID": "scanA"}, "target": {"operatorID": "downstreamB"}},
-         |    {"source": {"operatorID": "scanC"}, "target": {"operatorID": "downstreamB"}}
-         |  ]
-         |}""".stripMargin
+      readingContent(
+        Seq("scanA" -> (locked, 1), "scanC" -> (lockedToo, 1), "scanD" -> (open, 1)),
+        Seq("downstreamB" -> "scanA", "downstreamB" -> "scanC")
+      )
     )
     workflowDao.update(testWorkflow)
   }
@@ -1810,28 +1829,19 @@ class WorkflowExecutionsResourceSpec
     assert(!body.containsKey("scanD"))
   }
 
-  // Loop workflows put a LoopEnd -> LoopStart back edge into exactly the `links` array
-  // this endpoint walks, so a cycle is not hypothetical. Propagation stops once an
-  // operator's restriction set stops growing; without that check the queue cycles
-  // forever and the request thread wedges, so the call is made off-thread and the case
-  // fails on timeout instead of hanging the suite.
-  it should "terminate on a workflow whose links form a cycle" in {
+  // A saved content is not checked as the compiler checks a workflow, so its reads may form a
+  // cycle. Propagation stops once an operation's restriction set stops growing; without that
+  // check the queue cycles forever and the request thread wedges, so the call is made
+  // off-thread and the case fails on timeout instead of hanging the suite.
+  it should "terminate on a workflow whose reads form a cycle" in {
     grantReadAccess()
     val ownerUid = seedForeignDatasetOwner()
-    seedForeignDataset(ownerUid, "CycleDS", downloadable = false)
+    val cycled = seedForeignDataset(ownerUid, "CycleDS", downloadable = false)
     testWorkflow.setContent(
-      s"""{
-         |  "operators": [
-         |    ${scanOperator("scanA", "CycleDS")},
-         |    {"operatorID": "b", "operatorProperties": {}},
-         |    {"operatorID": "c", "operatorProperties": {}}
-         |  ],
-         |  "links": [
-         |    {"source": {"operatorID": "scanA"}, "target": {"operatorID": "b"}},
-         |    {"source": {"operatorID": "b"}, "target": {"operatorID": "c"}},
-         |    {"source": {"operatorID": "c"}, "target": {"operatorID": "scanA"}}
-         |  ]
-         |}""".stripMargin
+      readingContent(
+        Seq("scanA" -> (cycled, 1)),
+        Seq("b" -> "scanA", "c" -> "b", "scanA" -> "c")
+      )
     )
     workflowDao.update(testWorkflow)
 

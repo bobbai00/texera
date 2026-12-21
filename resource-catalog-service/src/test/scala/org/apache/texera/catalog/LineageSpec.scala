@@ -135,19 +135,44 @@ class LineageSpec
 
   private def at(day: Int): Timestamp = Timestamp.valueOf(f"2026-11-$day%02d 10:00:00")
 
-  private def content(operators: String*): String = linked()(operators: _*)
+  /**
+    * An operation of a workflow's content, with what it names: the version and external resource
+    * nodes it reads, and its reads of them.
+    */
+  private case class Operation(
+      id: String,
+      node: String,
+      versions: Seq[String] = Nil,
+      repositories: Seq[String] = Nil,
+      reads: Seq[String] = Nil
+  )
 
-  /** A workflow's content with these operators, and a link for each pair, from the first. */
-  private def linked(links: (String, String)*)(operators: String*): String =
-    s"""{"operators":[${operators.mkString(",")}],"operatorPositions":{},
-       |"links":[${links.zipWithIndex
-      .map {
-        case ((from, to), index) =>
-          s"""{"linkID":"link-$index","source":{"operatorID":"$from","portID":"output-0"},""" +
-            s""""target":{"operatorID":"$to","portID":"input-0"}}"""
-      }
+  private val place = """{"x":0,"y":0}"""
+
+  private def content(operations: Operation*): String = linked()(operations: _*)
+
+  /**
+    * A workflow's content with these operations, a result of each, and for each pair, from the
+    * first, a read of the first's result into the second.
+    */
+  private def linked(links: (String, String)*)(operations: Operation*): String = {
+    val results = operations.map(operation =>
+      s"""{"id":"${operation.id}:output-0","operation":"${operation.id}","port":"output-0",""" +
+        s""""kept":false,"position":$place}"""
+    )
+    val reading = links.map {
+      case (from, to) =>
+        s"""{"id":"read-$from-$to","resource":"$from:output-0","operation":"$to",""" +
+          """"port":"input-0"}"""
+    }
+    s"""{"versions":[${operations.flatMap(_.versions).distinct.mkString(",")}],
+       |"externalResources":[${operations.flatMap(_.repositories).distinct.mkString(",")}],
+       |"results":[${results.mkString(",")}],"operations":[${operations
+      .map(_.node)
       .mkString(",")}],
-       |"commentBoxes":[],"settings":{"dataTransferBatchSize":400}}""".stripMargin
+       |"reads":[${(operations.flatMap(_.reads) ++ reading).mkString(",")}],"notes":[],
+       |"settings":{"dataTransferBatchSize":400}}""".stripMargin
+  }
 
   /** The scan feeds the count, and the count the chart. */
   private val chain = Seq("scan" -> "count", "count" -> "chart")
@@ -155,46 +180,55 @@ class LineageSpec
   private def operator(
       id: String,
       kind: String,
-      properties: String = "{}",
       named: String = null,
-      besides: String = ""
-  ): String =
-    s"""{"operatorID":"$id","operatorType":"$kind","operatorVersion":"1",
-       |"operatorProperties":$properties,"inputPorts":[],"outputPorts":[],"showAdvanced":false""".stripMargin +
-      Option(named).map(name => s""","customDisplayName":"$name"""").getOrElse("") + besides + "}"
+      disabled: Boolean = false
+  ): Operation =
+    Operation(
+      id,
+      s"""{"id":"$id","operatorType":"$kind","operatorVersion":"1","settings":{},
+         |"inputPorts":[{"portID":"input-0"}],"outputPorts":[{"portID":"output-0"}],
+         |"disabled":$disabled,"position":$place""".stripMargin +
+        Option(named).map(name => s""","name":"$name"""").getOrElse("") + "}"
+    )
 
-  /** A scan of a file in a version of a dataset of `owner`'s. */
+  /** A scan of a file in version `vno` of the dataset `dataset`. */
   private def scan(
-      dataset: String,
-      version: String,
-      owner: User = bob,
+      dataset: Int,
+      vno: Int,
       named: String = null,
       id: String = "scan",
-      besides: String = ""
-  ): String =
-    operator(
-      id,
-      "CSVFileScan",
-      s"""{"fileName":"/dataset/${owner.getEmail}/$dataset/$version/islands/biscoe.csv"}""",
-      named,
-      besides
+      disabled: Boolean = false
+  ): Operation = {
+    val version = s"version-$dataset-$vno"
+    operator(id, "CSVFileScan", named, disabled).copy(
+      versions = Seq(s"""{"id":"$version","rid":$dataset,"vno":$vno,"position":$place}"""),
+      reads = Seq(
+        s"""{"id":"read-$version-$id","resource":"$version","operation":"$id",""" +
+          s""""port":"setting:fileName","file":"islands/biscoe.csv"}"""
+      )
     )
+  }
 
   /** A UDF made from a function of a repository. */
-  private def counting(repository: Int): String =
-    operator(
-      "count",
-      "PythonUDFV2",
-      """{"code":"pass"}""",
-      besides = s""","derivedFrom":[{"rid":$repository,"name":"brainglobe-utils",""" +
-        """"revision":"9f3b2c1","path":"analysis.py","symbol":"count_points"}]"""
+  private def counting(repository: Int): Operation = {
+    val node = s"external-resource-$repository"
+    operator("count", "PythonUDFV2").copy(
+      repositories = Seq(
+        s"""{"id":"$node","rid":$repository,"name":"brainglobe-utils","revision":"9f3b2c1",""" +
+          s""""position":$place}"""
+      ),
+      reads = Seq(
+        s"""{"id":"read-$node-count","resource":"$node","operation":"count","port":"code",""" +
+          """"file":"analysis.py","symbol":"count_points"}"""
+      )
     )
+  }
 
-  private def chart(named: String = null): String = operator("chart", "BarChart", named = named)
+  private def chart(named: String = null): Operation = operator("chart", "BarChart", named = named)
 
   /** A version of workflow `wid` with `content`, as a save records it: its rows with it. */
   private def save(wid: Int, content: String, day: Int): Int = {
-    val vid = ResourceFixtures.workflowVersion(ctx, wid, creationTime = at(day)).getVid
+    val vid = ResourceFixtures.workflowVersion(ctx, wid, content, creationTime = at(day)).getVid
     WorkflowLineage.record(ctx, vid, content)
     ctx
       .update(WORKFLOW)
@@ -286,9 +320,9 @@ class LineageSpec
   )
 
   /** The content of the world's workflow's newest version. */
-  private def newest(tools: Int): String =
+  private def newest(penguins: Int, tools: Int): String =
     linked(chain: _*)(
-      scan("penguins", "v2 - by island", named = "Read penguins"),
+      scan(penguins, 2, named = "Read penguins"),
       counting(tools),
       chart("Counts by island")
     )
@@ -316,8 +350,8 @@ class LineageSpec
       .intValue
     val wid = ResourceFixtures.workflow(ctx, bob.getUid, "Penguin counts").intValue
     val first =
-      save(wid, linked(chain: _*)(scan("penguins", "v1"), counting(tools), chart()), day = 3)
-    val second = save(wid, newest(tools), day = 4)
+      save(wid, linked(chain: _*)(scan(penguins, 1), counting(tools), chart()), day = 3)
+    val second = save(wid, newest(penguins, tools), day = 4)
     val run = execution(first, bob, day = 5, unit = Some(unit))
     keep(run, "chart", 3)
     World(penguins, v1.getDvid, v2.getDvid, tools, unit, wid, first, second, run)
@@ -417,7 +451,7 @@ class LineageSpec
   "The lineage of a workflow" should "have its executed versions and its newest, what each reads and was made from, its executions and their results" in {
     val w = world()
     // A newer version: the second, saved on the way and never executed, made nothing.
-    val third = save(w.wid, newest(w.tools), day = 6)
+    val third = save(w.wid, newest(w.penguins, w.tools), day = 6)
     // A version of the penguins that no version of the workflow names is not on it.
     ResourceFixtures.datasetVersion(ctx, w.penguins, bob.getUid, creationTime = at(7))
 
@@ -486,7 +520,7 @@ class LineageSpec
     val v3 = ResourceFixtures.datasetVersion(ctx, w.penguins, bob.getUid, creationTime = at(7))
     // Another workflow read the penguins in a version that was neither executed nor its newest.
     val other = ResourceFixtures.workflow(ctx, bob.getUid, "Old counts").intValue
-    save(other, content(scan("penguins", "v1")), day = 3)
+    save(other, content(scan(w.penguins, 1)), day = 3)
     save(other, content(chart()), day = 4)
 
     val lineage = this.lineage(bob, w.penguins)
@@ -518,8 +552,8 @@ class LineageSpec
     val version = save(
       wid,
       linked("scan" -> "join", "areas" -> "join", "areas" -> "largest")(
-        scan("penguins", "v1"),
-        scan("islands", "v1", id = "areas"),
+        scan(w.penguins, 1),
+        scan(islands, 1, id = "areas"),
         operator("join", "HashJoin"),
         operator("largest", "Limit")
       ),
@@ -624,7 +658,7 @@ class LineageSpec
 
     // Her own workflow that reads them is there.
     val hers = ResourceFixtures.workflow(ctx, alice.getUid, "Her counts").intValue
-    val version = save(hers, content(scan("penguins", "v1", named = "Penguins")), day = 8)
+    val version = save(hers, content(scan(w.penguins, 1, named = "Penguins")), day = 8)
     val seen = this.lineage(alice, w.penguins)
     resourcesIn(seen).map(_._1) shouldBe Seq(w.penguins, hers)
     versionsIn(seen, hers).map(_._2) shouldBe Seq(version)
@@ -690,11 +724,11 @@ class LineageSpec
     val version = save(
       wid,
       linked("scan" -> "filter", "filter" -> "chart", "off" -> "filter")(
-        scan("penguins", "v1"),
+        scan(w.penguins, 1),
         operator("filter", "Filter"),
         chart(),
-        scan("penguins", "v2 - by island", id = "unlinked"),
-        scan("penguins", "v2 - by island", id = "off", besides = ""","isDisabled":true""")
+        scan(w.penguins, 2, id = "unlinked"),
+        scan(w.penguins, 2, id = "off", disabled = true)
       ),
       day = 6
     )

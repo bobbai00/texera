@@ -35,9 +35,8 @@ import scala.jdk.CollectionConverters._
 
 /**
   * The lineage of a workflow version is written where the version is: a new workflow's first
-  * version, each save that changes the content, and the version a workflow made before versions
-  * gets when its newest is asked for, get the rows of what their content names; a save that
-  * changes nothing gets no version and no rows.
+  * version and each save that changes more than the places of its nodes get the rows of what their
+  * content names; a save that changes nothing, or only moves nodes, gets no version and no rows.
   */
 class WorkflowVersionLineageSpec
     extends AnyFlatSpec
@@ -75,13 +74,18 @@ class WorkflowVersionLineageSpec
 
   override protected def afterAll(): Unit = shutdownDB()
 
-  /** A workflow's content with a scan of a file of the given version of the penguins. */
-  private def scanning(version: String, x: Int = 100): String =
-    s"""{"operators":[{"operatorID":"scan","operatorType":"CSVFileScan","operatorVersion":"1",
-       |"operatorProperties":{"fileName":"/dataset/${bob.getEmail}/penguins/$version/a.csv"},
-       |"inputPorts":[],"outputPorts":[],"showAdvanced":false}],
-       |"operatorPositions":{"scan":{"x":$x,"y":100}},"links":[],"commentBoxes":[],
-       |"settings":{"dataTransferBatchSize":400}}""".stripMargin
+  /** A workflow's content with a scan, at `x`, of a file of version `vno` of the penguins. */
+  private def scanning(vno: Int, x: Int = 100): String =
+    s"""{"versions":[{"id":"version-$vno","rid":$penguins,"vno":$vno,"position":{"x":0,"y":0}}],
+       |"externalResources":[],
+       |"results":[{"id":"scan:output-0","operation":"scan","port":"output-0","kept":false,
+       |  "position":{"x":${x + 200},"y":100}}],
+       |"operations":[{"id":"scan","operatorType":"CSVFileScan","operatorVersion":"1",
+       |  "settings":{},"inputPorts":[],"outputPorts":[{"portID":"output-0"}],
+       |  "position":{"x":$x,"y":100}}],
+       |"reads":[{"id":"read-1","resource":"version-$vno","operation":"scan",
+       |  "port":"setting:fileName","file":"a.csv"}],
+       |"notes":[],"settings":{"dataTransferBatchSize":400}}""".stripMargin
 
   /** The workflow's versions, the oldest first. */
   private def vids(wid: Integer): Seq[Integer] =
@@ -105,7 +109,7 @@ class WorkflowVersionLineageSpec
   "A new workflow's version" should "come with the rows of what its content names" in {
     val wid = workflows
       .persistWorkflow(
-        WorkflowEntry(name = "Penguin counts", content = scanning("v1")),
+        WorkflowEntry(name = "Penguin counts", content = scanning(1)),
         new SessionUser(bob)
       )
       .wid
@@ -115,34 +119,17 @@ class WorkflowVersionLineageSpec
   }
 
   "A save" should "write the rows of the version it makes, and none when it makes none" in {
-    val wid = Workflows.create(bob.getUid, "Penguin counts", "", scanning("v1")).toOption.get
+    val wid = Workflows.create(bob.getUid, "Penguin counts", "", scanning(1)).toOption.get
 
-    save(wid, scanning("v2"))
+    save(wid, scanning(2))
     val Seq(first, second) = vids(wid)
     WorkflowLineage.rowsOf(ctx, Seq(first, second)) shouldBe
       Seq(reads(first, 1), reads(second, 2))
 
-    // Saved again unchanged: no version, and no rows.
-    save(wid, scanning("v2"))
+    // Saved again unchanged, or only moved on the canvas: no version, and no rows.
+    save(wid, scanning(2))
+    save(wid, scanning(2, x = 300))
     vids(wid) shouldBe Seq(first, second)
     WorkflowLineage.rowsOf(ctx, Seq(first, second)) should have size 2
-
-    // Moved on the canvas: a version, which names what the one before it named.
-    save(wid, scanning("v2", x = 300))
-    val Seq(_, _, third) = vids(wid)
-    WorkflowLineage.rowsOf(ctx, Seq(third)) shouldBe Seq(reads(third, 2))
-  }
-
-  "A workflow made before versions were" should "get a version, with the rows of what its content names, when its newest is asked for" in {
-    val wid = ResourceFixtures.workflow(ctx, bob.getUid, "Old counts", content = scanning("v2"))
-    vids(wid) shouldBe empty
-
-    val vid = WorkflowVersionResource.getLatestVersion(wid)
-
-    vids(wid) shouldBe Seq(vid)
-    WorkflowLineage.rowsOf(ctx, Seq(vid)) shouldBe Seq(reads(vid, 2))
-    // Asked again, it is the same version, with the same rows.
-    WorkflowVersionResource.getLatestVersion(wid) shouldBe vid
-    WorkflowLineage.rowsOf(ctx, Seq(vid)) should have size 1
   }
 }

@@ -66,7 +66,7 @@ class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false
     WorkflowEntry(
       name = name,
       description = "a workflow",
-      content = """{"operators":[]}""",
+      content = """{"operations":[]}""",
       isPublic = isPublic
     )
 
@@ -79,7 +79,7 @@ class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false
       getDSLContext,
       owner.getUid,
       name,
-      content = """{"operators":[]}""",
+      content = """{"operations":[]}""",
       description = "a workflow",
       isPublic = isPublic
     )
@@ -116,7 +116,7 @@ class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false
 
   it should "let a public workflow carry a frozen copy" in {
     val stored = insertWorkflow("public_may_be_pinned", isPublic = true)
-    stored.setPublishedContent("""{"operators":[]}""")
+    stored.setPublishedContent("""{"operations":[]}""")
     stored.setPublishedName("frozen name")
     stored.setPublishedDescription("frozen description")
     stored.setPublishedDefaultView(DefaultViewEnum.CANVAS)
@@ -130,7 +130,7 @@ class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false
     // The columns are part of what `POST /workflow/create` takes from the request body. A client
     // must not be able to seed a published copy of its own choosing before anything can pin.
     val workflow = newWorkflow("create_cannot_inject", isPublic = false).copy(
-      publishedContent = """{"operators":[],"note":"injected"}""",
+      publishedContent = """{"operations":[],"note":"injected"}""",
       publishedName = "injected_name",
       publishedDescription = "injected_description",
       publishedVersionId = 1,
@@ -149,7 +149,7 @@ class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false
     // The form's definition rides inside the frozen content, so a pin that did not carry the view
     // would leave the public opening a frozen graph under the author's live preference.
     val stored = insertWorkflow("pinned_needs_a_view", isPublic = true)
-    stored.setPublishedContent("""{"operators":[]}""")
+    stored.setPublishedContent("""{"operations":[]}""")
     stored.setPublishedName("frozen name")
 
     a[DataAccessException] should be thrownBy workflowDao.update(stored)
@@ -159,7 +159,7 @@ class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false
     // A pinned copy is what the public sees, and a workflow always has a name, so a frozen copy
     // without one is a half-written pin rather than a legitimate state.
     val stored = insertWorkflow("pinned_needs_a_name", isPublic = true)
-    stored.setPublishedContent("""{"operators":[]}""")
+    stored.setPublishedContent("""{"operations":[]}""")
 
     a[DataAccessException] should be thrownBy workflowDao.update(stored)
   }
@@ -168,7 +168,7 @@ class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false
     // The five columns describe one copy, so they travel together: a path that cleared four of them
     // must not be able to leave the fifth behind, whether the workflow is private or public.
     val leftovers = Seq[(String, Workflow => Unit)](
-      "content" -> (_.setPublishedContent("""{"operators":[]}""")),
+      "content" -> (_.setPublishedContent("""{"operations":[]}""")),
       "name" -> (_.setPublishedName("frozen name")),
       "description" -> (_.setPublishedDescription("frozen description")),
       "version" -> (_.setPublishedVersionId(1)),
@@ -205,7 +205,7 @@ class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false
     WorkflowPublishService.pinLatest(wid)
     val pinned = storedWorkflow(wid)
     pinned.isPublic shouldBe true
-    pinned.publishedContent shouldBe """{"operators":[]}"""
+    pinned.publishedContent shouldBe """{"operations":[]}"""
     pinned.publishedName shouldBe "private_is_never_pinned"
     pinned.publishedDescription shouldBe "a workflow"
     pinned.publishedDefaultView shouldBe DefaultViewEnum.CANVAS
@@ -226,7 +226,7 @@ class PublishedCopySchemaSpec extends DatabaseFlatSpec(cleanupBeforeEach = false
       .wid
 
     val tampered = storedWorkflow(wid).copy(
-      publishedContent = """{"operators":[],"note":"injected"}""",
+      publishedContent = """{"operations":[],"note":"injected"}""",
       publishedName = "injected_name",
       publishedDescription = "injected_description",
       publishedVersionId = 1,

@@ -452,18 +452,4 @@ object FileResolver {
       case _: Exception => false // Invalid URI format
     }
   }
-
-  /**
-    * Extracts the owner email and dataset name from a dataset logical path,
-    * or None if it is not a well-formed dataset path.
-    */
-  def parseDatasetOwnerAndName(path: String): Option[(String, String)] = {
-    if (path == null) {
-      return None
-    }
-    parsePrefixedPath(path).collect {
-      case (ResourceType.Dataset, ownerEmail, datasetName, _, file) if file.nonEmpty =>
-        (ownerEmail, datasetName)
-    }
-  }
 }

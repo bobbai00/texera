@@ -19,7 +19,7 @@
 
 package org.apache.texera.web.service.execution
 
-import org.apache.texera.amber.core.storage.RepositoryVersionResolver
+import org.apache.texera.amber.core.storage.{RepositoryVersionResolver, VersionPathResolver}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.WorkflowContext
 import org.apache.texera.amber.engine.e2e.TestUtils
@@ -33,6 +33,7 @@ import org.apache.texera.common.compiler.{
   PlanToRun,
   UpdateToRun,
   WorkflowCompilationFailed,
+  WorkflowOf,
   WorkflowRefused,
   WorkflowToPlan
 }
@@ -64,6 +65,8 @@ object FixtureCompilingService {
   * execution among them. A failure that is no refusal is a 500 of the service's, which says
   * nothing of what failed.
   *
+  * @param pathsFor        finds the path of each version a workflow reads, for a user: the
+  *                        spec workflows' ([[WorkflowOf.paths]]), unless a spec gives others
   * @param bindingsFor     what a plan is bound to, for a user: the fixtures', unless a spec
   *                        gives others
   * @param repositoriesFor what pins the dataset and model versions a change names, for a
@@ -72,6 +75,7 @@ object FixtureCompilingService {
   *                        itself, unless a spec gives another
   */
 class FixtureCompilingService(
+    pathsFor: Integer => VersionPathResolver = _ => WorkflowOf.paths,
     bindingsFor: Integer => CompileFor.Run = _ => TestUtils.fixtureBindings,
     repositoriesFor: Integer => RepositoryVersionResolver = _ =>
       TestOperators.fixtureRepositoryResolver,
@@ -96,7 +100,11 @@ class FixtureCompilingService(
     if (request.executionId < 1) throw new CompileRefused(400, "The request names no execution.")
     answering {
       val workflow = objectMapper.treeToValue(request.workflow, classOf[WorkflowContent])
-      val plan = WorkflowToPlan.make(workflow, request.target)
+      val plan = WorkflowToPlan.make(
+        workflow,
+        pathsFor(FixtureCompilingService.userOf(authorization)),
+        request.target
+      )
       PlanToRun.make(
         new WorkflowContext(
           WorkflowIdentity(request.workflowId),

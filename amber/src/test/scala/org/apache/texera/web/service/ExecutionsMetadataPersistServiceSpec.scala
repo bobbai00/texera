@@ -85,10 +85,8 @@ class ExecutionsMetadataPersistServiceSpec
       lastModifiedTime = new Timestamp(System.currentTimeMillis())
     )
 
-    // Seed one version explicitly so insertCreatedExecution's getLatestVersion
-    // takes the happy "max(existing)" branch instead of falling into the
-    // back-compat "insert one for you" branch (which would drag in
-    // WorkflowVersionResource.insertNewVersion's diff/aggregate logic).
+    // Seed one version explicitly: insertCreatedExecution runs the workflow's newest version,
+    // and a workflow made here, not by Workflows.create, has none.
     seededVid = ResourceFixtures
       .workflowVersion(getDSLContext, testWid, "{}", new Timestamp(System.currentTimeMillis()))
       .getVid

@@ -77,8 +77,8 @@ class WorkflowPublishSpec
   private val workflowResource = new WorkflowResource()
   private val versionResource = new WorkflowVersionResource()
 
-  private val publishedContent = """{"operators":[],"note":"content_as_published"}"""
-  private val editedContent = """{"operators":[],"note":"content_only_a_draft"}"""
+  private val publishedContent = """{"operations":[],"note":"content_as_published"}"""
+  private val editedContent = """{"operations":[],"note":"content_only_a_draft"}"""
 
   /** The workflow as the database holds it: its own row and its resource row. */
   private def storedWorkflow(wid: Integer): WorkflowEntry =
@@ -439,7 +439,7 @@ class WorkflowPublishSpec
     val wid = createWorkflow("reformat_is_not_an_edit")
     publishPinned(wid)
 
-    edit(wid, """{ "note":"content_as_published",  "operators": [] }""")
+    edit(wid, """{ "note":"content_as_published",  "operations": [] }""")
 
     statusOf(wid).hasUnpublishedChanges shouldBe false
   }
@@ -593,13 +593,13 @@ class WorkflowPublishSpec
     publishPinned(wid)
 
     workflowResource.persistWorkflow(
-      stale.copy(content = """{"operators":[],"note":"from_a_stale_client"}"""),
+      stale.copy(content = """{"operations":[],"note":"from_a_stale_client"}"""),
       ownerSession
     )
 
     // The save went through, and it moved the working copy only.
     val stored = storedWorkflow(wid)
-    stored.content shouldBe """{"operators":[],"note":"from_a_stale_client"}"""
+    stored.content shouldBe """{"operations":[],"note":"from_a_stale_client"}"""
     stored.isPublic shouldBe true
     stored.publishedContent shouldBe publishedContent
   }
@@ -829,7 +829,7 @@ class WorkflowPublishSpec
     grantAccess(wid, PrivilegeEnum.READ)
 
     try {
-      val later = """{"operators":[],"note":"later_still"}"""
+      val later = """{"operations":[],"note":"later_still"}"""
       edit(wid, editedContent)
       workflowResource.retrieveWorkflow(wid, strangerSession).content shouldBe editedContent
       edit(wid, later)
@@ -849,13 +849,13 @@ class WorkflowPublishSpec
   }
 
   it should "not expose the author's edit history to a public viewer" in {
-    // The other way into the working copy. Replaying a version folds deltas back from the author's
-    // *current* content, so a public viewer listing versions and checking one out is handed a draft
+    // The other way into the working copy. The versions saved after the pinned one hold the
+    // author's edits, so a public viewer listing versions and checking one out is handed a draft
     // the pin is holding back -- the one thing the frozen copy exists to prevent.
     val wid = createWorkflow("history_is_not_public")
     publishPinned(wid)
     edit(wid, editedContent)
-    edit(wid, """{"operators":[],"note":"newer_still"}""")
+    edit(wid, """{"operations":[],"note":"newer_still"}""")
 
     val ownerVersions = versionResource.retrieveVersionsOfWorkflow(wid, ownerSession)
     ownerVersions should not be empty
@@ -1078,7 +1078,7 @@ class WorkflowPublishSpec
     publishPinned(wid)
     edit(
       wid,
-      """{"operators":[{"operatorType":"SecretDraftOperator"}],"note":"supersecretdraftword"}"""
+      """{"operations":[{"operatorType":"SecretDraftOperator"}],"note":"supersecretdraftword"}"""
     )
 
     val byKeyword =
@@ -1106,7 +1106,7 @@ class WorkflowPublishSpec
     // public path that a pinned workflow reaches its frozen copy through.
     val wid = createWorkflow("search_finds_unpinned_latest")
     workflowResource.makePublic(wid, ownerSession)
-    edit(wid, """{"operators":[],"note":"unpinnedsearchword"}""")
+    edit(wid, """{"operations":[],"note":"unpinnedsearchword"}""")
 
     searchWids(
       anonymous,
@@ -1117,7 +1117,7 @@ class WorkflowPublishSpec
   it should "still match the author's own workflow on their unpublished edits" in {
     val wid = createWorkflow("search_finds_own_draft")
     publishPinned(wid)
-    edit(wid, """{"operators":[],"note":"myowndraftword"}""")
+    edit(wid, """{"operations":[],"note":"myowndraftword"}""")
 
     searchWids(
       ownerSession,

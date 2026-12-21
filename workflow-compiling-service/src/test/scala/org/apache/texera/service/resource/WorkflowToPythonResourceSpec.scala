@@ -82,7 +82,7 @@ class WorkflowToPythonResourceSpec
 
   // The workflow whose plan is `pojo`, as the editor sends it.
   private def workflowJson(pojo: LogicalPlanPojo): String =
-    objectMapper.writeValueAsString(WorkflowOf.json(WorkflowOf.ofPlan(pojo)))
+    objectMapper.writeValueAsString(WorkflowOf.json(workflowOf(pojo)))
 
   private def postExport(pojo: LogicalPlanPojo, as: User = owner): Response =
     resources
@@ -135,14 +135,14 @@ class WorkflowToPythonResourceSpec
     assertThat(response.getStatus).isEqualTo(200)
   }
 
-  // The panel sends a scan source's file name as the user gave it, and a source can only read
-  // its schema from a resolved URI, so the export resolves the names the way compilation does.
-  // A name that will not resolve, which is what an unfinished workflow has, must not cost the
-  // user the export: the failure is collected and the script is still built.
-  it should "still export a workflow whose scan source names a file that cannot be resolved" in {
+  // A source can only read its schema from a resolved URI, so the export compiles the workflow
+  // the way the editor does. A file that cannot be read, which is what an unfinished workflow
+  // has, must not cost the user the export: the failure is collected and the script is still
+  // built.
+  it should "still export a workflow whose scan source names a file that cannot be read" in {
     val scan = new CSVScanSourceOpDesc()
     scan.setOperatorId("scan")
-    scan.fileName = Some("/nonexistent/never-written.csv")
+    scan.fileName = Some(s"$privateVersionPath/never-written.csv")
     scan.customDelimiter = Some(",")
     scan.hasHeader = true
 
@@ -221,7 +221,7 @@ class WorkflowToPythonResourceSpec
   it should "name each input the script reads under a new name" in {
     val scan = new CSVScanSourceOpDesc()
     scan.setOperatorId("scan")
-    scan.fileName = Some("/nonexistent/Script.py")
+    scan.fileName = Some(s"$privateVersionPath/Script.py")
     val success = exported(LogicalPlanPojo(List(scan), List.empty, List.empty, List.empty))
     assert(success.renamedSources == Seq(RenamedSource("Script.py", "Script-2.py")))
   }
@@ -270,19 +270,25 @@ class WorkflowToPythonResourceSpec
     assertThat(response.getStatus).isEqualTo(401)
   }
 
-  it should "still export a workflow whose scan source file cannot be resolved for the user" in {
-    val privateCsvFilePath = "/dataset/owner@test.com/private_dataset/v1/table.csv"
-    val code = exportedCodeOf(postExport(csvScanPlan(privateCsvFilePath), as = otherUser))
-    assert(code.contains("import pandas as pd"), s"unexpected script: $code")
-    assert(!code.contains(privateDatasetUriPrefix), s"unexpected script: $code")
-    assert(!code.contains(privateDatasetDigest), s"unexpected script: $code")
+  it should "answer why, and no script, for a workflow that reads a version the user may not read" in {
+    val response = postExport(csvScanPlan(s"$privateVersionPath/table.csv"), as = otherUser)
+
+    assertThat(response.getStatus).isEqualTo(200)
+    val body = response.readEntity(classOf[String])
+    assert(
+      objectMapper.readValue(body, classOf[WorkflowToPythonResponse]) ==
+        WorkflowToPythonFailure(notReadable("scan", "setting:fileName", privateDatasetDid)),
+      body
+    )
+    assert(!body.contains(privateDatasetUriPrefix), body)
+    assert(!body.contains(privateDatasetDigest), body)
   }
 
   it should "read the site's settings once for an export, as the editing compile does" in {
     // The export infers a CSV scan's schema under the site's column limit, which its compile
     // reads for the plan.
     val statements = recorder.record {
-      exportedCodeOf(postExport(csvScanPlan("/dataset/owner@test.com/private_dataset/v1/t.csv")))
+      exportedCodeOf(postExport(csvScanPlan(s"$privateVersionPath/t.csv")))
     }
 
     assert(

@@ -150,7 +150,7 @@ class WorkflowCompilationResourceSpec
 
   // The workflow whose plan is `pojo`, as the editor sends it.
   private def workflowJson(pojo: LogicalPlanPojo): ObjectNode =
-    WorkflowOf.json(WorkflowOf.ofPlan(pojo))
+    WorkflowOf.json(workflowOf(pojo))
 
   private def postCompile(pojo: LogicalPlanPojo, as: User = owner): Response =
     postCompileJson(objectMapper.writeValueAsString(workflowJson(pojo)), as)
@@ -260,10 +260,11 @@ class WorkflowCompilationResourceSpec
     )
   }
 
-  it should "answer the scan's error (not HTTP 500) when its file cannot be resolved" in {
+  it should "answer the scan's error (not HTTP 500) when its file cannot be read" in {
+    // The version has no such file: the scan cannot read its columns off it.
     val response = postCompile(
       LogicalPlanPojo(
-        operators = List(csvOp("/does/not/exist/missing.csv")),
+        operators = List(csvOp(s"$privateVersionPath/missing.csv")),
         links = List.empty,
         opsToViewResult = List.empty,
         opsToReuseResult = List.empty
@@ -290,34 +291,38 @@ class WorkflowCompilationResourceSpec
     assert(answer.get("resultSchemas").get(resultOf(scan.operatorIdentifier.id)).isArray, answer)
   }
 
-  it should "answer the scan's error when its file is not readable by the user" in {
-    val scan = csvOp("/dataset/owner@test.com/private_dataset/v1/table.csv")
+  it should "answer 400, naming the read, to a workflow that reads a version the user may not read" in {
+    val scan = csvOp(s"$privateVersionPath/table.csv")
     val response = postCompile(planOf(scan), as = otherUser)
 
-    val answer = answerOf(response)
-    val body = answer.toString
-    assert(answer.get("operatorErrors").has(scan.operatorIdentifier.id), body)
-    val columns = answer.get("resultSchemas").get(resultOf(scan.operatorIdentifier.id))
-    assert(columns == null || columns.isNull, s"expected no columns for the scan's result: $body")
+    val body = response.readEntity(classOf[String])
+    assertThat(response.getStatus).isEqualTo(400)
+    assert(
+      objectMapper.readTree(body).get("message").asText() ==
+        notReadable(scan.operatorIdentifier.id, "setting:fileName", privateDatasetDid),
+      body
+    )
     assert(!body.contains(privateDatasetUriPrefix))
     assert(!body.contains(privateDatasetDigest))
   }
 
-  it should "return the same operator error for an unreadable file as for a missing one" in {
+  it should "refuse a version the user may not read in the same words as one that is not there" in {
     val unreadable = wholeFileScanOp(privateDatasetFilePath)
-    val missingPath = "/dataset/owner@test.com/no_such_dataset/v1/notes.txt"
-    val missing = wholeFileScanOp(missingPath)
+    val missing = wholeFileScanOp(s"$missingVersionPath/notes.txt")
 
-    def errorMessageOf(scan: FileScanSourceOpDesc): String = {
-      val rootNode = objectMapper.readTree(
-        postCompile(planOf(scan), as = otherUser).readEntity(classOf[String])
-      )
-      rootNode.get("operatorErrors").get(scan.operatorIdentifier.id).get("message").asText()
+    def refusalOf(scan: FileScanSourceOpDesc): String = {
+      val response = postCompile(planOf(scan), as = otherUser)
+      assertThat(response.getStatus).isEqualTo(400)
+      objectMapper.readTree(response.readEntity(classOf[String])).get("message").asText()
     }
 
     assert(
-      errorMessageOf(unreadable).replace(privateDatasetFilePath, "<path>")
-        == errorMessageOf(missing).replace(missingPath, "<path>")
+      refusalOf(unreadable) ==
+        notReadable(unreadable.operatorIdentifier.id, "setting:fileName", privateDatasetDid)
+    )
+    assert(
+      refusalOf(missing) ==
+        notReadable(missing.operatorIdentifier.id, "setting:fileName", missingRid)
     )
   }
 
@@ -326,14 +331,15 @@ class WorkflowCompilationResourceSpec
     // user to fix. A database that does not answer says nothing about the file: reported on the
     // scan, the outage would read as the user's mistake.
     val scan = wholeFileScanOp(privateDatasetFilePath)
-    // The database answers the compile's first read, of the site's settings, and none after it.
+    // The database answers the compile's first reads, of the path of the version the scan reads
+    // and of the site's settings, and none after them.
     val answering = getDSLContext.configuration().connectionProvider()
     val reads = new AtomicInteger()
     val unreachable = getDSLContext
       .configuration()
       .derive(new ConnectionProvider {
         override def acquire(): Connection =
-          if (reads.incrementAndGet() == 1) answering.acquire()
+          if (reads.incrementAndGet() <= 2) answering.acquire()
           else throw new SQLException("database unavailable")
         override def release(connection: Connection): Unit = answering.release(connection)
       })
@@ -342,7 +348,7 @@ class WorkflowCompilationResourceSpec
       try postCompile(planOf(scan), as = owner)
       finally SqlServer.getInstance().replaceDSLContext(getDSLContext)
 
-    assert(reads.get() > 1, "the scan's file was not looked up")
+    assert(reads.get() > 2, "the scan's file was not looked up")
     assertThat(response.getStatus).isEqualTo(500)
     val body = response.readEntity(classOf[String])
     assert(!body.contains("operatorErrors"), body)
@@ -360,13 +366,13 @@ class WorkflowCompilationResourceSpec
     assertThat(postCompile(planOf(textOp("north\nsouth"))).getStatus).isEqualTo(200)
   }
 
-  it should "leave a dataset a UDF names to the run, resolving nothing while editing" in {
-    // Only a plan made to run pins a version, refusing one its user cannot read. Were the
-    // edit to resolve it, the user who cannot read it would see an error here.
+  it should "leave the dataset version a UDF reads to the run, pinning nothing while editing" in {
+    // Only a plan made to run pins a version, to its place in the file space. The edit takes
+    // the version's path, which the code is given, and nothing of where the version is.
     val parameter = new UiUDFParameter
     parameter.attribute = new Attribute("DATA", AttributeType.STRING)
     parameter.inputType = "dataset"
-    parameter.value = "/dataset/owner@test.com/private_dataset/v1"
+    parameter.value = privateVersionPath
     val udf = new PythonUDFSourceOpDescV2
     udf.code = """from pytexera import *
         |
@@ -376,7 +382,7 @@ class WorkflowCompilationResourceSpec
         |""".stripMargin
     udf.uiParameters = List(parameter)
 
-    val answer = answerOf(postCompile(planOf(udf), as = otherUser))
+    val answer = answerOf(postCompile(planOf(udf), as = owner))
     val body = answer.toString
 
     assert(answer.get("operatorErrors").isEmpty, s"an error for a version left to the run: $body")
@@ -384,12 +390,12 @@ class WorkflowCompilationResourceSpec
     assert(!body.contains(privateDatasetDigest))
   }
 
-  it should "leave the dataset version a File Lister names to the run, listing nothing while editing" in {
-    // Only a plan made to run lists a version, refusing one its user cannot read. Were the edit
-    // to list it, the user who cannot read it would see an error here, and every edit would ask
-    // the storage for the version's files.
+  it should "leave the dataset version a File Lister reads to the run, listing nothing while editing" in {
+    // Only a plan made to run lists a version, by its run's bindings. The edit takes the
+    // version's path and asks the storage for none of its files: the storage has no folder of
+    // this version, so a listing would be the lister's error here.
     val lister = new FileListerSourceOpDesc
-    lister.datasetVersionPath = "/dataset/owner@test.com/private_dataset/v1"
+    lister.datasetVersionPath = privateVersionPath
     val scan = new FileScanOpDesc
     val plan = LogicalPlanPojo(
       operators = List(lister, scan),
@@ -405,19 +411,9 @@ class WorkflowCompilationResourceSpec
       opsToReuseResult = List.empty
     )
 
-    var response: Response = null
-    val statements = recorder.record { response = postCompile(plan, as = otherUser) }
-
-    val body = answerOf(response).toString
+    val body = answerOf(postCompile(plan, as = owner)).toString
     assert(objectMapper.readTree(body).get("operatorErrors").isEmpty, s"got $body")
-    // Nothing about the dataset was looked up: neither its own tables nor the resource table,
-    // which holds its name and its owner and is where a lookup of it begins.
-    assert(
-      !statements.exists(statement =>
-        statement.sql.contains("dataset") || statement.sql.contains("resource")
-      ),
-      s"statements: ${statements.map(_.sql)}"
-    )
+    assert(!body.contains(privateDatasetPlacePrefix))
     assert(!body.contains(privateDatasetDigest))
   }
 
@@ -457,7 +453,7 @@ class WorkflowCompilationResourceSpec
       recorder
         .record(assertThat(postCompile(plan).getStatus).isEqualTo(200))
         .count(statement => statement.verb == "SELECT" && statement.sql.contains("site_settings"))
-    val privateCsv = "/dataset/owner@test.com/private_dataset/v1/table.csv"
+    val privateCsv = s"$privateVersionPath/table.csv"
 
     assert(
       settingsReads(

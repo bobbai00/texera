@@ -148,7 +148,7 @@ class WorkflowAsResourceSpec
     searchedBy(asAlice) shouldBe Set(wid)
     workflows.retrieveWorkflow(wid, asAlice).readonly shouldBe false
 
-    val changed = """{"operators":[],"note":"by alice"}"""
+    val changed = """{"operations":[],"note":"by alice"}"""
     workflows
       .persistWorkflow(WorkflowEntry(wid, "renamed by alice", "", changed), asAlice)
       .content shouldBe changed
@@ -235,9 +235,9 @@ class WorkflowAsResourceSpec
 
   it should "put the copies it makes there too" in {
     val lab = Resources.create(ctx, ResourceKindEnum.PROJECT, "lab", bob.getUid)
-    // A copy gives every operator a new id, so the original's content lists its operators.
+    // A copy gives every node a new id, so the original's content lists its operations.
     val original =
-      workflows.createWorkflow(named("original", """{"operators":[]}"""), asBob).workflow.wid
+      workflows.createWorkflow(named("original", """{"operations":[]}"""), asBob).workflow.wid
     val copies = workflows.duplicateWorkflow(WorkflowIDs(List(original)), asBob, project = lab)
     copies.map(copy => Resources.find(ctx, copy.workflow.wid).map(_.getProject)) shouldBe List(
       Some(lab)
@@ -353,11 +353,6 @@ class WorkflowAsResourceSpec
     versionNumbersOf(second) shouldBe Seq(1)
     save(first, """{"step":3}""")
     versionNumbersOf(first) shouldBe Seq(1, 2, 3, 4)
-
-    // A version made where the workflow has none is its first.
-    val bare = ResourceFixtures.workflow(ctx, bob.getUid, "no versions")
-    WorkflowVersionResource.getLatestVersion(bare)
-    versionNumbersOf(bare) shouldBe Seq(1)
   }
 
   "An endpoint of workflows" should "not act on a resource of another kind" in {

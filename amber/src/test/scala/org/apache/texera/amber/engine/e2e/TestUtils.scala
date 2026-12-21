@@ -162,12 +162,15 @@ object TestUtils {
   /**
     * The workflow whose plan is `plan` ([[WorkflowOf.ofPlan]]), with `settings`, as a request to
     * create an execution sends it: the document of its room.
+    *
+    * @param versions the versions the paths the plan's operators hold are in, by the path of each
     */
   def sentWorkflow(
       plan: LogicalPlanPojo,
-      settings: WorkflowSettings = WorkflowSettings()
+      settings: WorkflowSettings = WorkflowSettings(),
+      versions: Map[String, (Int, Int)] = WorkflowOf.versions
   ): ObjectNode = {
-    val workflow = WorkflowOf.ofPlan(plan)
+    val workflow = WorkflowOf.ofPlan(plan, versions)
     workflow.getSettings
       .dataTransferBatchSize(settings.dataTransferBatchSize)
       .executionMode(SettingsMode.valueOf(settings.executionMode.name))
