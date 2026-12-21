@@ -18,11 +18,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { ExecutionSnapshot, OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { Attribute } from "@/lib/workflow/compilation";
 import { link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
 import { resourceGraphOf } from "./graph";
-import { type ExecutionShown, type ResultStatus, resultStatusesOf } from "./states";
+import { type ExecutionShown, progressOf, type ResultStatus, resultStatusesOf } from "./states";
 
 const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
 
@@ -150,5 +150,50 @@ describe("resultStatusesOf", () => {
   it("says nothing of an operation that makes no result", () => {
     const graph = resourceGraphOf(workflowContent([{ ...operator("Filter", "sink"), outputPorts: [] }]), schemas);
     expect(resultStatusesOf(graph, { progress: { sink: at("Completed") } })).toEqual({});
+  });
+});
+
+describe("progressOf", () => {
+  const at = (state: string): OperatorProgress => ({ state, inputRows: 10, outputRows: 4 });
+  const execution: Pick<ExecutionSnapshot, "state" | "operators" | "console" | "errors"> = {
+    state: "Running",
+    operators: { scan: at("Completed"), udf: at("Running"), limit: at("Running") },
+    console: {},
+    errors: [],
+  };
+
+  it("says what the engine says of each operator while nothing went wrong", () => {
+    expect(progressOf(execution)).toEqual(execution.operators);
+  });
+
+  it("fails an operator that said it went wrong, which the engine holds at work", () => {
+    const console = {
+      udf: [
+        { kind: "PRINT", title: "", message: "starting" },
+        { kind: "ERROR", title: "ValueError", message: "TEST failure" },
+      ],
+      limit: [{ kind: "PRINT", title: "", message: "fine" }],
+    };
+    expect(progressOf({ ...execution, console })).toEqual({
+      scan: at("Completed"),
+      udf: { ...at("Running"), state: "Failed" },
+      limit: at("Running"),
+    });
+  });
+
+  it("fails an operator a fatal error names", () => {
+    const errors = [{ message: "Cannot cast", operatorId: "limit" }, { message: "About no operator" }];
+    expect(progressOf({ ...execution, state: "Failed", errors }).limit.state).toBe("Failed");
+  });
+
+  it("stops what a stopped execution left at work, and keeps what it finished", () => {
+    expect(progressOf({ ...execution, state: "Killed" })).toEqual({
+      scan: at("Completed"),
+      udf: { ...at("Running"), state: "Killed" },
+      limit: { ...at("Running"), state: "Killed" },
+    });
+    const graph = resourceGraphOf(workflowContent([operator("Limit", "limit")]), schemas);
+    const statuses = resultStatusesOf(graph, { progress: progressOf({ ...execution, state: "Killed" }) });
+    expect(statuses["limit:output-0"].state).toBe("failed");
   });
 });

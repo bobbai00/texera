@@ -23,7 +23,7 @@
 // while it does, kept when its rows are stored, not kept when it was made and nothing stored it, and failed when its
 // operator failed or was stopped. Its outline on the canvas says which (design/session.md).
 
-import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { ExecutionSnapshot, OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { ExecutionState } from "@/lib/execution/protocol";
 import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { ResourceGraph } from "./graph";
@@ -72,6 +72,31 @@ const broken = new Set<string>(["Failed", "Killed", "Terminated"] satisfies Exec
  * HtmlVizOpDesc.scala), as their results show it.
  */
 const pageColumn = "html-content";
+
+/**
+ * What each operator did in an execution, as its graph says it. An operator that said it went wrong failed, though the
+ * engine may still hold it at work: a UDF whose code raised says so in an error line, and the engine holds it, paused,
+ * until the execution is stopped; and an operator a fatal error names is one the execution failed on. Once an
+ * execution failed or was stopped, what it left at work stopped with it, though the engine says no more of it.
+ */
+export function progressOf(
+  execution: Pick<ExecutionSnapshot, "state" | "operators" | "console" | "errors">
+): Record<string, OperatorProgress> {
+  const erred = new Set([
+    ...Object.entries(execution.console)
+      .filter(([, lines]) => lines.some(line => line.kind === "ERROR"))
+      .map(([operatorId]) => operatorId),
+    ...execution.errors.flatMap(error => (error.operatorId === undefined ? [] : [error.operatorId])),
+  ]);
+  const stopped = broken.has(execution.state);
+  return Object.fromEntries(
+    Object.entries(execution.operators).map(([operatorId, progress]) => {
+      if (erred.has(operatorId)) return [operatorId, { ...progress, state: "Failed" }];
+      if (stopped && working.has(progress.state)) return [operatorId, { ...progress, state: execution.state }];
+      return [operatorId, progress];
+    })
+  );
+}
 
 /** Where each result of a graph stands, by its id. */
 export function resultStatusesOf(graph: ResourceGraph, shown: ExecutionShown): Record<string, ResultStatus> {

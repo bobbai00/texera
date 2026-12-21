@@ -54,6 +54,7 @@ import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
 import { can } from "@/lib/resource";
 import { newOperation } from "@/lib/resource-graph/edit";
 import { resourceGraphOf } from "@/lib/resource-graph/graph";
+import { progressOf } from "@/lib/resource-graph/states";
 import type { SignedInUser } from "@/lib/sign-in";
 import { codeLanguage, codeLanguageNames } from "@/lib/workflow/code";
 import type { Operator } from "@/lib/workflow/model";
@@ -136,8 +137,13 @@ function Session({ signedIn, metadata }: { signedIn: SignedInUser; metadata: Ope
   const execution = useExecution(sessionId);
   const executeUpTo = useExecutionUpTo(execution, content, problems);
   const earlier = useEarlierResults(sessionId, content, problems, execution);
+  // An operator that went wrong, or that a stop left at work, is shown failed (progressOf).
   const shown = useMemo(
-    () => ({ ...execution.snapshot, results: { ...execution.snapshot.results, ...earlier } }),
+    () => ({
+      ...execution.snapshot,
+      operators: progressOf(execution.snapshot),
+      results: { ...execution.snapshot.results, ...earlier },
+    }),
     [earlier, execution.snapshot]
   );
   const { client, recorded } = execution;
