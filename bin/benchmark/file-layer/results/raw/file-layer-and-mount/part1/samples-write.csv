@@ -1,0 +1,68 @@
+phase,round,storage,workload,operation,unit,value
+write,1,lakefs,environment,upload a version,ms,70362.307255
+write,1,lakefs,environment,commit,ms,97.461589
+write,1,lakefs,environment,upload one changed file,ms,234.150932
+write,1,lakefs,environment,commit one changed file,ms,73.698459
+write,1,lakefs,environment,bytes added to the bucket by one changed file,bytes,2041233.0
+write,1,lakefs,environment,rows added to LakeFS's database,rows,-465.0
+write,1,lakefs,environment,bucket bytes of the repository,bytes,4.55430116E8
+write,1,lakefs,model,upload a version,ms,12002.791873
+write,1,lakefs,model,commit,ms,59.436065
+write,1,lakefs,dataset,upload a version,ms,55110.413188
+write,1,lakefs,dataset,commit,ms,78.994186
+write,1,s3,environment,upload a version,ms,97031.197631
+write,1,s3,environment,commit,ms,209.452302
+write,1,s3,environment,upload one changed file,ms,66.473312
+write,1,s3,environment,commit one changed file,ms,106.869925
+write,1,s3,environment,bytes added to the bucket by one changed file,bytes,3192531.0
+write,1,s3,environment,bucket bytes of the repository,bytes,4.57732602E8
+write,1,s3,model,upload a version,ms,10743.517212
+write,1,s3,model,commit,ms,8.663177
+write,1,s3,dataset,upload a version,ms,63075.503968
+write,1,s3,dataset,commit,ms,63.858023
+write,2,s3,environment,upload a version,ms,109092.28859
+write,2,s3,environment,commit,ms,87.854263
+write,2,s3,environment,upload one changed file,ms,110.306883
+write,2,s3,environment,commit one changed file,ms,64.247673
+write,2,s3,environment,bytes added to the bucket by one changed file,bytes,3192531.0
+write,2,s3,environment,bucket bytes of the repository,bytes,4.57732602E8
+write,2,s3,model,upload a version,ms,13044.483666
+write,2,s3,model,commit,ms,8.624956
+write,2,s3,dataset,upload a version,ms,95415.8771
+write,2,s3,dataset,commit,ms,84.593695
+write,2,lakefs,environment,upload a version,ms,109019.213201
+write,2,lakefs,environment,commit,ms,122.453608
+write,2,lakefs,environment,upload one changed file,ms,223.574446
+write,2,lakefs,environment,commit one changed file,ms,128.501527
+write,2,lakefs,environment,bytes added to the bucket by one changed file,bytes,2041011.0
+write,2,lakefs,environment,rows added to LakeFS's database,rows,-247.0
+write,2,lakefs,environment,bucket bytes of the repository,bytes,4.55429675E8
+write,2,lakefs,model,upload a version,ms,15669.598751
+write,2,lakefs,model,commit,ms,84.334565
+write,2,lakefs,dataset,upload a version,ms,86734.96518
+write,2,lakefs,dataset,commit,ms,144.973649
+write,3,lakefs,environment,upload a version,ms,112439.247976
+write,3,lakefs,environment,commit,ms,117.785193
+write,3,lakefs,environment,upload one changed file,ms,134.724934
+write,3,lakefs,environment,commit one changed file,ms,103.863651
+write,3,lakefs,environment,bytes added to the bucket by one changed file,bytes,2041038.0
+write,3,lakefs,environment,rows added to LakeFS's database,rows,-294.0
+write,3,lakefs,environment,bucket bytes of the repository,bytes,4.55429759E8
+write,3,lakefs,model,upload a version,ms,16497.305266
+write,3,lakefs,model,commit,ms,73.246344
+write,3,lakefs,dataset,upload a version,ms,84213.061183
+write,3,lakefs,dataset,commit,ms,110.261816
+write,3,lakefs,environment as one archive,upload a version,ms,1256.091914
+write,3,lakefs,environment as one archive,commit,ms,72.395075
+write,3,s3,environment,upload a version,ms,172621.91822
+write,3,s3,environment,commit,ms,87.479908
+write,3,s3,environment,upload one changed file,ms,90.966096
+write,3,s3,environment,commit one changed file,ms,63.462159
+write,3,s3,environment,bytes added to the bucket by one changed file,bytes,3152496.0
+write,3,s3,environment,bucket bytes of the repository,bytes,4.57652532E8
+write,3,s3,model,upload a version,ms,14163.074053
+write,3,s3,model,commit,ms,7.801046
+write,3,s3,dataset,upload a version,ms,94605.849645
+write,3,s3,dataset,commit,ms,60.545581
+write,3,s3,environment as one archive,upload a version,ms,999.084768
+write,3,s3,environment as one archive,commit,ms,7.901316

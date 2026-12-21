@@ -1,0 +1,41 @@
+{
+  "lakefs" : {
+    "env" : {
+      "repo" : "env-default",
+      "v1" : "04baf97368f4f6297e00b546b4923dda0d974ba335d3d8251c56cb27d39b913b",
+      "v2" : "a180b82c768f7936b5658c9b6bf564fba91f766d2d18415bd2e1a287f5f842d0"
+    },
+    "model" : {
+      "repo" : "model-large",
+      "v1" : "d46af3b315008aa8d8bfb34269cebe1f3e201910008dca4da27fbff8619a7305"
+    },
+    "dataset" : {
+      "repo" : "dataset-images",
+      "v1" : "02b8add47262b89f950d4d56fe03888a29d69793109fa11f83449baf6f6618d5"
+    },
+    "archive" : {
+      "repo" : "env-archive",
+      "v1" : "873ff3f286d679acc80eda257531c70d86c8a1cde40b6e59a011d79c755bdb3f"
+    }
+  },
+  "s3" : {
+    "env" : {
+      "repo" : "env-default",
+      "v1" : "b65aa32fe77fce65bf370d37b01d4006e3e1d5bc061d95ab78479439e10f4e17",
+      "v2" : "43ef65491fa7b3cce855d08645458b9a2916953f6f2a32b44d9989dd51eb77bd"
+    },
+    "model" : {
+      "repo" : "model-large",
+      "v1" : "ab4651dbd1b143860787ef661d05ed0240071cfe9161faf79ebf5c6472225906"
+    },
+    "dataset" : {
+      "repo" : "dataset-images",
+      "v1" : "0b08a03addd92e409fbf8b758566c830896611b398afcc003b4a3dc96e569a3a"
+    },
+    "archive" : {
+      "repo" : "env-archive",
+      "v1" : "961e893d2e732cf56c7f3b13d5165b4ec143421fbc6df9f73b85745c5fcf72c0"
+    }
+  },
+  "uid" : 2
+}

@@ -1,0 +1,23 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+venv_s=1.24 pip_install_s=18.97 total_s=20.21 first_udf_s=0.67 udf_ready_s=20.88
+files=13345 symlinks=4 folders=2065 bytes=451356315
+venv_s=1.24 pip_install_s=18.42 total_s=19.66 first_udf_s=0.66 udf_ready_s=20.32
+files=13345 symlinks=4 folders=2065 bytes=451356315
+venv_s=1.22 pip_install_s=17.89 total_s=19.11 first_udf_s=0.63 udf_ready_s=19.74
+files=13345 symlinks=4 folders=2065 bytes=451356315

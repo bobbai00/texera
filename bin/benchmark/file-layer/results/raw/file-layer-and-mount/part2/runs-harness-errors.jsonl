@@ -1,0 +1,4 @@
+{"repeat": 2, "scenario": "start", "candidate": "copy-files", "ok": false, "error": "cannot access local variable 'entry' where it is not associated with a value", "stderr": "", "at": "2026-12-17T19:47:19"}
+{"repeat": 3, "scenario": "start", "candidate": "copy-files", "ok": false, "error": "cannot access local variable 'entry' where it is not associated with a value", "stderr": "", "at": "2026-12-17T19:47:59"}
+{"repeat": 4, "scenario": "start", "candidate": "copy-files", "ok": false, "error": "cannot access local variable 'entry' where it is not associated with a value", "stderr": "", "at": "2026-12-17T19:48:38"}
+{"repeat": 5, "scenario": "start", "candidate": "copy-files", "ok": false, "error": "cannot access local variable 'entry' where it is not associated with a value", "stderr": "", "at": "2026-12-17T19:49:17"}
