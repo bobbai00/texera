@@ -33,7 +33,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 | Step | What it ends in | Status |
 |---|---|---|
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
-| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | not started |
+| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | not started |
 | 4 | An operation is a record: what each run read and made, how, and who asked | not started |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
@@ -68,11 +68,31 @@ A resource can be on a workflow with nothing reading it yet: it is simply a node
 4. An input port is of one of two sorts. A data port reads rows: it takes results, one or many as the operator allows
    (today's input ports). A setting port stands for a setting that names a version, a file of one or the source of
    the code: a scan's file, a UDF parameter that names a version, the repository an operator's code came from. It
-   takes one resource, and the setting is no longer shown in the settings form.
+   takes one resource, and the setting is no longer shown in the settings form. The code port takes one external
+   resource for each file the code was made from, as an operator can say today.
 5. The graph has no cycle: an edit that would make an operation read anything made from its own results is refused.
 6. Each node keeps its place, so that everyone sees the same picture and a change moves nothing else. A node that is
    added is placed beside what it reads.
 7. The notes (today's comment boxes) and the workflow's settings stay as they are.
+
+### In The Contract
+
+The shape is `WorkflowContent` in `api/workflow.tsp`, and every service takes its types from what is generated from
+it. Each id is unique in the content.
+
+| Field | Each holds |
+|---|---|
+| `versions` | `id`, the version's `path` as operators name it (`/dataset/<owner>/<name>/<version>`), `position` |
+| `externalResources` | `id`, the resource's `rid`, its `name` when it was put on, the `revision`, `position` |
+| `results` | `id`, the `operation` and the output `port` that make it (its "makes" edge), whether it is `kept`, `position` |
+| `operations` | `id`, `operatorType`, `operatorVersion`, `name`, `settings`, `inputPorts`, `outputPorts`, `disabled`, `position` |
+| `reads` | `id`, the `resource`, the `operation` and the `port` it is read into, the `file` read, the code's `symbol` |
+| `notes` | `id`, `comments`, `position` |
+| `settings` | `dataTransferBatchSize`, `executionMode` |
+
+A read names its port as the operation has it: a data port by its id (`input-0`), a setting by `setting:<key>`
+(`setting:fileName`), a UDF parameter by `parameter:<name>`, and the code by `code`. A setting that is read needs no
+value in the operation's settings: the compiler fills it in from the read.
 
 ### An Example
 
@@ -116,21 +136,33 @@ The engine's plan (`LogicalPlanPojo`, operators and links) stays as it is, insid
 | A read of an external resource | Nothing: it says where code came from, and step 4 records it |
 | From step 3, a read of a kept result | A read of the stored result |
 
-The compiler refuses a workflow that breaks the rules, naming the node or edge. The compiling service takes a workflow
-and answers for each result node: its columns, or why it cannot be made. The engine, its scheduler and their tests do
-not move. The React app and the agent service stop building plans: `frontend-react/src/lib/workflow/plan.ts` and the
-agent service's plan building go in step 2.
+The compiler is `WorkflowToPlan` in `common/workflow-compiler`. It refuses a workflow that breaks the rules, naming
+the node or edge. The compiling service takes a workflow wherever it took a plan, and its compile for the editor
+(`POST /compile`) answers the columns of each result, and why each operation that does not compile does not. The
+engine, its scheduler and their tests do not move. The React app and the agent service stop building plans:
+`frontend-react/src/lib/workflow/plan.ts` and the agent service's plan building go in step 2.
 
 ## How A Run Is Asked For
 
-The app and the agent ask the same way: they send the workflow as it stands in the room, and the target, which is the
-whole workflow or one result node. The person asking must be able to execute the workflow. The request goes where it
-goes today, to the computing unit's execution socket, with the workflow in place of a plan, and the unit compiles it
-with the one compiler. What comes back is what comes back today, by operation; the app finds each result through the
-"makes" edges.
+The app and the agent ask the same way: they send the workflow as it stands in the room, and the target, which is one
+result node, or none for the whole workflow. The request goes where a plan went: to the Dashboard Service, which
+creates the execution (`POST /api/executions`). The person asking must be able to execute the workflow. The Dashboard
+has the compiling service compile the workflow with the one compiler for that person (`POST /compile/run`), has the
+file service attach the files it reads, and hands the plan to the computing unit, which runs it as it ran a plan
+before. What comes back over the unit's socket is what comes back today, by operation; the app finds each result
+through the result nodes.
 
 The document travels with the request because what runs is then what the person sees, edits not yet saved included,
 and no service has to read the room.
+
+## The Record Of What Ran
+
+What ran must be shown as it was, unsaved edits included, so the document a run sends is kept. From step 4 the
+Dashboard keeps it as a version of the workflow, unless the newest version already holds it, and the execution's
+record points to that version (`workflow_executions.vid`, which today names the newest saved version, whatever
+ran); the workflow's own content, which the room saves, is not changed by a run. A version therefore holds a whole
+document from step 2 on, rather than the patch back from the next one, so that a run's document can be one without
+being the newest. Step 2 makes the request carry the document; step 4 keeps it.
 
 ## Step 1: Back To Workflows
 
@@ -163,12 +195,25 @@ What the Angular app had and the React app does not is listed in `HANDOVER.md`, 
 ## Step 2: The New Workflow
 
 The shape is defined once in the API contract (`api/`), and its generated types are used by the React app, the
-shared-editing service, the agent service and the MCP service. The room's document has the same shape. On it: saving,
-versions (whose diff ignores places), copying (new ids for nodes and edges), export and import, `WorkflowLineage`
-(reads come from the edges), the hub and the lineage pages; the compiler and running through it; the new canvas as the
-only editor, where two people at once add and remove resources, add an operation (what it reads, the operator, its
-settings), draw a "reads" from a resource or a result into an operation's port, remove anything, undo and redo; the
-agent's tools and prompts on the new shape, with today's names; and the 18 example workflows and their loaders.
+shared-editing service, the agent service, the MCP service and the compiler. The room's document has the same shape.
+On it: saving, versions (whole documents, whose diff ignores places), copying (new ids for nodes and edges), export and
+import, `WorkflowLineage` (reads come from the edges), the hub and the lineage pages; the compiler and running through
+it; the new canvas as the only editor, where two people at once add and remove resources, add an operation (what it
+reads, the operator, its settings), draw a "reads" from a resource or a result into an operation's port, remove
+anything, undo and redo; the agent's tools and prompts on the new shape, with today's names; and the 18 example
+workflows and their loaders.
+
+It is built in three parts, each ending with the app working:
+
+| Part | What it ends in |
+|---|---|
+| (a) | The shape in the contract; the compiler; the compiling service and the Dashboard take a workflow where they took a plan; the app, the shared-editing service and the agent send one, made from the document they still hold |
+| (b) | The room holds the new shape, and all that reads or writes it moves with it: the editor (the new canvas alone), saving, versions, copying, export and import, lineage, the hub, the agent's tools and prompts, the examples and their loaders, the end-to-end tests; the old document and the conversions of part (a) go |
+| (c) | The side panels leave the graph room, the public copy of a workflow shows the new canvas, `bin/single-node` serves the React app, and two people build and run the diabetes example on a stack built new |
+
+The agent and the examples read and write the room's document, so they move with it in part (b). Between parts (a)
+and (b) the app and the agent turn the document they hold into the new shape where they send it; that conversion
+holds no resource nodes and goes with the old document.
 
 ## What Is Removed
 
