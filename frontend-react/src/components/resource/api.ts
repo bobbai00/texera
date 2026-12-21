@@ -58,6 +58,7 @@ import {
   listExternalResources,
   listProjects,
   listResources,
+  listSessions,
   moveToProject,
   removeFromProject,
   revokeAccess,
@@ -183,9 +184,12 @@ export type ListedKind = Exclude<ResourceKind, "conversation">;
 
 /**
  * The kinds the Dashboard Service's search finds. Computing units are listed by their own service, and external
- * resources, projects and environments by the catalog, which alone keeps them.
+ * resources, projects, environments and sessions by the catalog, which alone keeps them.
  */
-export type SearchableKind = Exclude<ListedKind, "computing-unit" | "external-resource" | "project" | "environment">;
+export type SearchableKind = Exclude<
+  ListedKind,
+  "computing-unit" | "external-resource" | "project" | "environment" | "session"
+>;
 
 /** The kinds whose resources have versions, of files, which workflows read by their paths (resource-path.ts). */
 export type VersionedKind = ResourcePath["kind"];
@@ -306,6 +310,7 @@ interface ResourcesOfKinds {
   "external-resource": ExternalResource;
   project: Resource;
   environment: Environment;
+  session: Resource;
 }
 
 export type ResourceOf<K extends ListedKind> = ResourcesOfKinds[K];
@@ -397,6 +402,7 @@ export function resourceListQuery<K extends ListedKind>({
       if (kind === "external-resource") return (await listExternal(search, signal)) as ListedResources<ResourceOf<K>>;
       if (kind === "project") return (await listAllProjects(search, signal)) as ListedResources<ResourceOf<K>>;
       if (kind === "environment") return (await listAllEnvironments(search, signal)) as ListedResources<ResourceOf<K>>;
+      if (kind === "session") return (await listAllSessions(search, signal)) as ListedResources<ResourceOf<K>>;
       const listed = await (kind === "computing-unit"
         ? listComputingUnits(search)
         : searchResources(kind, reader, search, start));
@@ -605,6 +611,33 @@ async function listAllProjects(
 }
 
 /**
+ * The sessions the user reaches, with the words asked for, all at once, in the order asked for: their own, those
+ * shared with them, and those in a project shared with them, or, in a project, those in it.
+ */
+async function listAllSessions(
+  { keywords, orderBy, project }: ListSearch,
+  signal?: AbortSignal
+): Promise<ListedResources<Resource>> {
+  const items = await allPages(
+    async cursor =>
+      (
+        await listSessions({
+          query: {
+            ...(keywords && { q: keywords }),
+            ...(project !== undefined && { project }),
+            limit: catalogPageSize,
+            cursor,
+          },
+          signal,
+          throwOnError: true,
+        })
+      ).data
+  );
+  const resources = items.map(session => fromCatalogResource({ ...session, kind: "session" }));
+  return { resources: resources.toSorted(orderings[orderBy]), more: false };
+}
+
+/**
  * The environments the user may use, with the words asked for, all at once, in the order asked for: the ones that come
  * with Texera, their own, and those shared with them, or, in a project, those in it.
  */
@@ -730,6 +763,7 @@ const kindTable: Record<ResourceKind, true> = {
   "external-resource": true,
   project: true,
   environment: true,
+  session: true,
 };
 
 /** Whether the app knows a kind the catalog names. */

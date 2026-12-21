@@ -52,6 +52,7 @@ import {
 } from "./environment";
 import { sizeOf } from "./external-resource";
 import type { MockDb } from "./index";
+import { addSession } from "./workflow";
 
 /** What a chat with the agent adds to its resource (the conversation table). Who owns it and who it is shared with are in db.resources. */
 export interface MockConversation {
@@ -204,7 +205,8 @@ export function catalogHandlers(db: MockDb) {
   function sharedOf(resource: MockResource): { name: string; description?: string | null; creationTime: number } {
     const { type, id } = resource;
     const record =
-      type === "workflow"
+      // A session's name is its draft's, as both are the one resource row (Workflows.joined).
+      type === "workflow" || type === "session"
         ? db.workflows.find(each => each.wid === id)
         : type === "dataset"
           ? db.datasets.find(each => each.did === id)
@@ -832,6 +834,34 @@ export function catalogHandlers(db: MockDb) {
         creationTime: Date.now(),
       });
       return HttpResponse.json(view(projectOf(project.rid)!, user.uid));
+    }),
+
+    // POST /v1/sessions {name, description?} -> the session, which the caller owns, private to them until they share
+    // it, with its empty draft, in the project the Texera-Project header names, if it names one
+    // (SessionsResource.createSession).
+    http.post("/api/v1/sessions", async ({ request }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const asked = (await request.json()) as { name?: string; description?: string } | null;
+      if (!asked) return refusal(400, "Name the session.");
+      const name = named(asked.name ?? "");
+      if (name instanceof Response) return name;
+      const project = projectFor(db, user.uid, "session", projectNamed(request));
+      const notInProject = asRefusal(project);
+      if (notInProject) return notInProject;
+      const draft = addSession(db, {
+        name,
+        description: asked.description?.trim() || null,
+        ownerUid: user.uid,
+        creationTime: Date.now(),
+        ...(typeof project === "number" && { project }),
+      });
+      return HttpResponse.json(
+        view(
+          db.resources.find(each => each.id === draft.wid)!,
+          user.uid
+        )
+      );
     }),
 
     // PUT /v1/{kind}/{rid}/project {project} -> the resource, in that project: its owner's to do, who must be able to

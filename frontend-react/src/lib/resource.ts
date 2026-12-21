@@ -23,8 +23,9 @@
 // shared components in components/resource/ never read a kind's own field names.
 
 /**
- * The kinds of resources, named as the Texera API names them (api/). A chat with the agent is a "conversation", and
- * what Texera refers to that is kept elsewhere, such as a repository on GitHub, an "external-resource".
+ * The kinds of resources, named as the Texera API names them (api/). A chat with the agent is a "conversation", what
+ * Texera refers to that is kept elsewhere, such as a repository on GitHub, an "external-resource", and a graph of
+ * resources that people and agents work on together a "session" (design/session.md).
  */
 export type ResourceKind =
   | "workflow"
@@ -34,7 +35,8 @@ export type ResourceKind =
   | "conversation"
   | "external-resource"
   | "project"
-  | "environment";
+  | "environment"
+  | "session";
 
 /** A resource by its kind and id: all the backend needs to find it. One sequence numbers the ids of every kind. */
 export interface ResourceRef {

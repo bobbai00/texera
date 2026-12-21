@@ -18,11 +18,11 @@
  */
 
 // The Texera API (api/), which the Resource Catalog Service serves under /api/v1: what every kind of resource shares,
-// who each is shared with, the chats with the agent, the external resources with their files, and the Python
-// environments with their versions and builds. Its client is generated from the contract into gen/, which is never
-// edited; this file sets that client up, once, and hands on the calls the app makes. Whatever calls the API imports
-// from here, never from gen/, so that no call is made before the client is set up. A call sends the sign-in's token,
-// and one that fails throws an ApiError, as api() does for every other service.
+// who each is shared with, the chats with the agent, the external resources with their files, the Python
+// environments with their versions and builds, and the sessions. Its client is generated from the contract into gen/,
+// which is never edited; this file sets that client up, once, and hands on the calls the app makes. Whatever calls the
+// API imports from here, never from gen/, so that no call is made before the client is set up. A call sends the
+// sign-in's token, and one that fails throws an ApiError, as api() does for every other service.
 
 import { ApiError } from "@/lib/api-client";
 import type { ResourceKind } from "@/lib/resource";
@@ -68,6 +68,7 @@ export {
   createEnvironment,
   createEnvironmentVersion,
   createProject,
+  createSession,
   deleteConversation,
   deleteEnvironment,
   deleteExternalResource,
@@ -87,6 +88,7 @@ export {
   listExternalResources,
   listProjects,
   listResources,
+  listSessions,
   moveToProject,
   readExternalResourceFile,
   removeFromProject,

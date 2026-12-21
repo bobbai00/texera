@@ -38,6 +38,7 @@ describe("the settings of the deployment", () => {
 
     await screen.findByRole("heading", { name: "Datasets" });
     expect(navigationLinks()).toEqual([
+      "Sessions",
       "Workflows",
       "Datasets",
       "Computing units",

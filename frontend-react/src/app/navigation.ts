@@ -74,6 +74,8 @@ export function navigationFor(
   const yourWork: NavigationGroup = {
     label: "Your work",
     items: [
+      // Where people and agents work together, on what the kinds below hold: first, as the place work starts from.
+      { label: kinds.session.plural, icon: kinds.session.icon, page: kinds.session.listPage },
       {
         label: kinds.workflow.plural,
         icon: kinds.workflow.icon,
