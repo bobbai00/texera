@@ -28,6 +28,7 @@ import {
 import { WorkflowState } from "../workflow-state";
 import { WorkflowSystemMetadata } from "../util/workflow-system-metadata";
 import { getBackendConfig } from "../../api/backend-api";
+import type { CreateExecutionRequest, SyncWaitRequest } from "../../api/execution-api";
 import { env } from "../../config/env";
 import {
   ConsoleMessageType,
@@ -40,7 +41,6 @@ import {
   type WorkflowFatalError,
 } from "../../types/execution";
 import type { OperatorLink, OperatorPredicate } from "../../types/workflow";
-import type { WorkflowContent as SentWorkflow } from "../../api/v1/gen";
 
 // --- fixtures -------------------------------------------------------------
 
@@ -195,9 +195,15 @@ function requestUrls(): string[] {
 }
 
 // The JSON body of the nth request: an execution's create comes first (0), then the wait for it (1).
-function requestBody(callIndex = 0): any {
+function requestBody(callIndex = 0): unknown {
   return JSON.parse((fetchSpy.mock.calls[callIndex][1] as RequestInit).body as string);
 }
+
+// The body of the nth request, which creates an execution.
+const createBody = (callIndex = 0) => requestBody(callIndex) as CreateExecutionRequest;
+
+// The body of the nth request, which waits for an execution.
+const waitBody = (callIndex = 1) => requestBody(callIndex) as SyncWaitRequest;
 
 // The headers of the nth request.
 function requestHeaders(callIndex = 0): Record<string, string> {
@@ -774,8 +780,7 @@ describe("executeAndFormat - execution failures", () => {
 });
 
 /** The ids of the operations a create's workflow executes, and of the results it keeps. */
-function executedOf(body: any): { executed: string[]; kept: string[] } {
-  const workflow = body.workflow as SentWorkflow;
+function executedOf({ workflow }: CreateExecutionRequest): { executed: string[]; kept: string[] } {
   return {
     executed: workflow.operations.filter(operation => operation.disabled !== true).map(operation => operation.id),
     kept: workflow.results.filter(result => result.kept).map(result => result.id),
@@ -799,7 +804,7 @@ describe("executeAndFormat - request construction", () => {
     await executeUpTo(state, makeConfig({ workflowId: 7, computingUnitId: 3 }), "dst");
 
     // The workflow goes to the Dashboard, which has it compiled: the create's body carries it.
-    const body = requestBody();
+    const body = createBody();
     // What is not executed is disabled: the request names no target for the services to cut at.
     expect(body).not.toHaveProperty("target");
     expect(executedOf(body)).toEqual({
@@ -808,7 +813,7 @@ describe("executeAndFormat - request construction", () => {
       kept: ["src:output-0", "src:output-1", "dst:out-0"],
     });
     // The unit answers for each of them.
-    expect(requestBody(1).targetOperatorIds).toEqual(["src", "dst"]);
+    expect(waitBody(1).targetOperatorIds).toEqual(["src", "dst"]);
     expect(body.workflow.reads).toEqual([
       { id: "src.output-1->dst.input-0", resource: "src:output-1", operation: "dst", port: "input-0" },
     ]);
@@ -826,15 +831,15 @@ describe("executeAndFormat - request construction", () => {
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
 
     await executeUpTo(state, makeConfig({ workflowId: 7, computingUnitId: 3, warehouseId: 42 }), "dst");
-    expect(requestBody(0).warehouseId).toBe(42);
+    expect(createBody(0).warehouseId).toBe(42);
     // The unit has the warehouse from the plan the Dashboard handed it.
-    expect("warehouseId" in requestBody(1)).toBe(false);
+    expect("warehouseId" in waitBody(1)).toBe(false);
 
     fetchSpy.mockClear();
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
 
     await executeUpTo(state, makeConfig({ workflowId: 7, computingUnitId: 3 }), "dst");
-    expect("warehouseId" in requestBody(0)).toBe(false);
+    expect("warehouseId" in createBody(0)).toBe(false);
   });
 
   test("executes the whole workflow, not an upstream slice, when no operator is named", async () => {
@@ -855,13 +860,10 @@ describe("executeAndFormat - request construction", () => {
 
     await executeAndFormat(state, makeConfig());
 
-    const body = requestBody();
+    const body = createBody();
     const everyOperator = ["src", "mid", "sink", "orphan"];
     // An operator left out of executions is sent disabled, and is not executed.
-    expect(body.workflow.operations.map((operation: { id: string }) => operation.id)).toEqual([
-      ...everyOperator,
-      "off",
-    ]);
+    expect(body.workflow.operations.map(operation => operation.id)).toEqual([...everyOperator, "off"]);
     expect(executedOf(body).executed).toEqual(everyOperator);
     expect(
       body.workflow.reads.map((read: { resource: string; operation: string }) => `${read.resource}>${read.operation}`)
@@ -874,13 +876,13 @@ describe("executeAndFormat - request construction", () => {
       "sink:out-0",
       "orphan:out-0",
     ]);
-    expect(requestBody(1).targetOperatorIds).toEqual(everyOperator);
+    expect(waitBody(1).targetOperatorIds).toEqual(everyOperator);
 
     // Contrast: a named operator executes only what feeds it.
     fetchSpy.mockClear();
     setFetchResolving(legacyJsonResponse({ success: true, state: "Completed", operators: {} }));
     await executeUpTo(state, makeConfig(), "mid");
-    expect(executedOf(requestBody()).executed).toEqual(["src", "mid"]);
+    expect(executedOf(createBody()).executed).toEqual(["src", "mid"]);
   });
 
   test("executes the operators named and everything they read from, each once, for several operators", async () => {
@@ -898,7 +900,7 @@ describe("executeAndFormat - request construction", () => {
 
     await executeAndFormat(state, makeConfig(), { operatorIds: ["left", "right"] });
 
-    expect(executedOf(requestBody())).toEqual({
+    expect(executedOf(createBody())).toEqual({
       executed: ["src", "left", "right"],
       kept: ["src:out-0", "left:out-0", "right:out-0"],
     });
@@ -983,7 +985,7 @@ describe("executeAndFormat - create, then wait", () => {
 
     const out = await executeUpTo(state, makeConfig(), "dst");
 
-    expect(requestBody(0).computingUnitId).toBe(0);
+    expect(createBody(0).computingUnitId).toBe(0);
     expect(requestUrls()).toEqual([CREATE_URL]);
     expect(out).toBe(
       "[ERROR] Execution failed due to the following error:\nError:\n" +
@@ -1207,7 +1209,7 @@ describe("createExecuteWorkflowTool", () => {
     // Each invocation creates its own execution, then waits for it.
     expect(requestUrls()).toEqual([CREATE_URL, WAIT_URL, CREATE_URL, WAIT_URL]);
     expect(requestBody(0)).toMatchObject({ wid: 42, computingUnitId: 2 });
-    expect(executedOf(requestBody(0)).executed).toEqual(["src", target]);
+    expect(executedOf(createBody(0)).executed).toEqual(["src", target]);
     expect(requestBody(2)).toMatchObject({ wid: 43, computingUnitId: 2 });
     expect(onResult).toHaveBeenCalledTimes(2);
     expect(onResult).toHaveBeenCalledWith(target, expect.anything());
@@ -1307,7 +1309,7 @@ describe("executeAndFormat - an execution for several operators", () => {
     });
     // The result of scan, which they read from, is kept too: the unit answered for it.
     expect(kept.sort()).toEqual(["count", "keep", "scan"]);
-    expect(executedOf(requestBody(0)).executed.sort()).toEqual(["count", "keep", "scan"]);
+    expect(executedOf(createBody(0)).executed.sort()).toEqual(["count", "keep", "scan"]);
   });
 
   test("gives the records of every operator it was for when none are named to show", async () => {
