@@ -22,15 +22,17 @@ import { ws } from "msw";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { earlierWords, ExecutionClient, type OperatorResult } from "@/lib/execution/client";
-import { sentWorkflow } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/graph";
+import type { OperationNode } from "@/lib/workflow/model";
 import { admin } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
+import { addDataset } from "@/testing/mock-api/dataset";
 import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
 import { signInAs } from "@/testing/sign-in";
-import { link, operator, workflowContent } from "@/testing/workflow";
+import { operation, read, readFile, version, workflowContent } from "@/testing/workflow";
 import { ResultView } from "./result-view";
 
 const penguins = {
@@ -45,37 +47,41 @@ const penguins = {
   ],
 };
 
-/** scan -> filter (heavier than the mass) -> limit: the limit's rows are kept as the result. */
+/** The rid of the admin's dataset of penguins, whose version v1 the scan reads: each test adds it anew. */
+let penguinsRid = 0;
+
+/**
+ * A file of the penguins' first version -> scan -> filter -> limit, as it is sent, with these filter and limit: the
+ * limit's rows are kept, as nothing reads them, and the filter's too where it says so.
+ */
+function penguinsWorkflow(filter: OperationNode, limit: OperationNode, keepFilter = false) {
+  const content = workflowContent(
+    [operation("CSVFileScan", "scan"), filter, limit],
+    [readFile("penguins", "scan", "penguins.csv"), read("scan", "filter"), read("filter", "limit")],
+    [version("penguins", penguinsRid, 1)]
+  );
+  const results = content.results.map(each => (keepFilter && each.operation === "filter" ? { ...each, kept: true } : each));
+  return sentWorkflow({ ...content, results });
+}
+
+/** The penguins heavier than the mass, the first five of them. */
 const heavierThan = (mass: string) =>
-  sentWorkflow(
-    workflowContent(
-      [
-        operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
-        operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: mass }] }),
-        operator("Limit", "limit", { limit: 5 }),
-      ],
-      [link("scan", "filter"), link("filter", "limit")]
-    )
+  penguinsWorkflow(
+    operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: mass }] }),
+    operation("Limit", "limit", { limit: 5 })
   );
 
-/** scan -> filter (heavier than 3600), whose result is kept -> limit to the first: two results, of 2 rows and of 1. */
-const bothKept = sentWorkflow(
-  workflowContent(
-    [
-      operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
-      {
-        ...operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
-        viewResult: true,
-      },
-      operator("Limit", "limit", { limit: 1 }),
-    ],
-    [link("scan", "filter"), link("filter", "limit")]
-  )
-);
+/** The penguins heavier than 3600, whose result is kept, and the first of them: two results, of 2 rows and of 1. */
+const bothKept = () =>
+  penguinsWorkflow(
+    operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
+    operation("Limit", "limit", { limit: 1 }),
+    true
+  );
 
 /**
  * The results of what a client follows, as a page shows them: each in a place of its own, as its snapshot says, with
- * the results earlier executions kept for the operators it has none of, and how the execution stands beside them.
+ * the results earlier executions kept for the operations it has none of, and how the execution stands beside them.
  */
 function Watched({
   client,
@@ -134,7 +140,8 @@ const rowsIn = (result: HTMLElement) =>
 
 beforeEach(() => {
   signInAs(admin);
-  db.files["penguins.csv"] = penguins;
+  penguinsRid = addDataset(db, { name: "penguins", versions: [{ name: "v1", files: { "penguins.csv": "" } }] }).did;
+  db.files["/dataset/texera/penguins/v1/penguins.csv"] = penguins;
 });
 
 describe("ResultView", () => {
@@ -149,14 +156,14 @@ describe("ResultView", () => {
     expect(rowsIn(result)).toEqual(["species stringmass integer", "Gentoo5000"]);
   });
 
-  it("is nothing while the execution has no result of its operator", async () => {
+  it("is nothing while the execution has no result of its operation", async () => {
     const client = await connected();
     renderWithProviders(<Watched client={client} />);
 
     expect(screen.getByRole("region", { name: "Result of limit" })).toBeEmptyDOMElement();
   });
 
-  it("shows the rows of each execution, though the one before it kept a result of the same operator", async () => {
+  it("shows the rows of each execution, though the one before it kept a result of the same operation", async () => {
     const client = await connected();
     renderWithProviders(<Watched client={client} />);
     await client.start(heavierThan("3600"));
@@ -170,7 +177,7 @@ describe("ResultView", () => {
     expect(rowsIn(result)).toEqual(["species stringmass integer", "Gentoo5000"]);
   });
 
-  it("shows the result of the operator it is given, of those the execution kept", async () => {
+  it("shows the result of the operation it is given, of those the execution kept", async () => {
     const client = await connected();
     renderWithProviders(
       <Watched
@@ -179,7 +186,7 @@ describe("ResultView", () => {
       />
     );
 
-    await client.start(bothKept);
+    await client.start(bothKept());
 
     const filter = screen.getByRole("region", { name: "Result of filter" });
     expect(await within(filter).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
@@ -215,7 +222,8 @@ describe("ResultView", () => {
     const client = await connected();
     // An execution before the one shown, whose filter kept all three penguins.
     const endedAt = Date.UTC(2026, 10, 18, 10, 0, 12);
-    const before = addExecutionRecord(db, { wid: 1, results: { filter: penguins }, lastUpdateTime: endedAt });
+    const { wid } = db.workflows[0];
+    const before = addExecutionRecord(db, { wid, results: { filter: penguins }, lastUpdateTime: endedAt });
     const earlier = { executionId: before.eid, endedAt };
     renderWithProviders(
       <Watched

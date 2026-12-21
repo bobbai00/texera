@@ -20,23 +20,30 @@
 import { describe, expect, it } from "vitest";
 import history from "@/testing/fixtures/workflow-history.json";
 import { recordsOf } from "@/testing/mock-api/workflow";
-import { link, operator, workflowContent } from "@/testing/workflow";
+import { operation, read, workflowContent } from "@/testing/workflow";
 import { emptyContent, type WorkflowContent } from "./model";
 import { historyOf, stretchesOf, type WorkflowVersion } from "./versions";
 
-const first = workflowContent([operator("CSVFileScan", "scan")]);
-const second = workflowContent([operator("CSVFileScan", "scan"), operator("Limit", "limit")], [link("scan", "limit")]);
-const third = { ...second, operatorPositions: { ...second.operatorPositions, limit: { x: 50, y: 50 } } };
+const first = workflowContent([operation("CSVFileScan", "scan")]);
+const second = workflowContent(
+  [operation("CSVFileScan", "scan"), operation("Limit", "limit")],
+  [read("scan", "limit")]
+);
+const third = workflowContent(
+  [operation("CSVFileScan", "scan"), operation("Limit", "limit", { limit: 10 })],
+  [read("scan", "limit")]
+);
 
 describe("historyOf", () => {
-  it("rebuilds every version, newest first, each as it was saved", () => {
+  it("reads every version, newest first whatever order they are listed in, each as it was saved", () => {
     const saves: [number, WorkflowContent][] = [
       [1000, first],
       [2000, second],
       [3000, third],
     ];
 
-    const { versions, complete } = historyOf(JSON.stringify(third), recordsOf(saves));
+    // The backend lists them newest first; listed the other way round, they are read in the same order.
+    const { versions } = historyOf(recordsOf(saves).toReversed());
 
     expect(versions.map(version => [version.savedAt, version.content])).toEqual([
       [3000, third],
@@ -49,41 +56,37 @@ describe("historyOf", () => {
       [2, 2],
       [1, 1],
     ]);
-    expect(complete).toBe(true);
   });
 
-  it("rebuilds the versions a Texera backend keeps, from its own patches", () => {
-    const { versions, complete } = historyOf(history.content, history.versions);
+  it("reads the versions a Texera backend lists, each the whole workflow that its save saved", () => {
+    const { versions } = historyOf(history.versions);
 
-    expect(complete).toBe(true);
     expect(versions.map(version => version.id)).toEqual([681, 680, 679, 678, 677, 676, 675]);
     expect(versions.map(version => version.number)).toEqual([7, 6, 5, 4, 3, 2, 1]);
-    expect(versions.map(version => version.content.operators.length)).toEqual([5, 5, 4, 3, 2, 1, 0]);
-    expect(versions.map(version => version.content.commentBoxes.length)).toEqual([1, 0, 0, 0, 0, 0, 0]);
+    expect(versions.map(version => version.content.operations.length)).toEqual([5, 5, 4, 3, 2, 1, 0]);
+    // Each operation comes with the one result it makes.
+    expect(versions.map(version => version.content.results.length)).toEqual([5, 5, 4, 3, 2, 1, 0]);
+    expect(versions.map(version => version.content.notes.length)).toEqual([1, 0, 0, 0, 0, 0, 0]);
     // The first version is the workflow as it was made: empty, with the backend's settings.
-    expect(versions.at(-1)?.content).toMatchObject({ operators: [], links: [], settings: emptyContent.settings });
+    expect(versions.at(-1)?.content).toEqual(emptyContent);
   });
 
-  it("keeps the versions it could rebuild when an older patch does not fit", () => {
-    const records = recordsOf([
-      [1000, first],
-      [2000, second],
-      [3000, third],
-    ]);
-    // A patch from another history: it removes an operator that is not there.
-    records[1] = { ...records[1], content: JSON.stringify([{ op: "remove", path: "/operators/7" }]) };
+  it("reads a version saved without some parts of a workflow as having none of them, and one saved empty as empty", () => {
+    const saved = { operations: first.operations, results: first.results, settings: { executionMode: "MATERIALIZED" } };
 
-    const { versions, complete } = historyOf(JSON.stringify(third), records);
+    const [version] = historyOf([{ vId: 9, vNo: 1, creationTime: 1000, content: JSON.stringify(saved) }]).versions;
 
-    expect(versions.map(version => version.savedAt)).toEqual([3000, 2000]);
-    expect(complete).toBe(false);
+    expect(version.content).toEqual({
+      ...emptyContent,
+      operations: first.operations,
+      results: first.results,
+      settings: { ...emptyContent.settings, executionMode: "MATERIALIZED" },
+    });
+    expect(historyOf([{ vId: 9, vNo: 1, creationTime: 1000, content: "" }]).versions[0].content).toEqual(emptyContent);
   });
 
-  it("has only the saved workflow when the backend lists no version, and reads an old workflow's gaps", () => {
-    const { versions } = historyOf(JSON.stringify({ operators: [] }), []);
-
-    expect(versions).toEqual([]);
-    expect(historyOf('{"operators": []}', recordsOf([[1000, first]])).versions[0].content.links).toEqual([]);
+  it("has no versions when the backend lists none", () => {
+    expect(historyOf([])).toEqual({ versions: [] });
   });
 });
 

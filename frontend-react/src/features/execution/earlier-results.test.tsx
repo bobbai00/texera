@@ -24,15 +24,17 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createQueryClient } from "@/app/query-client";
 import type { ExecutionSnapshot, OperatorResult } from "@/lib/execution/client";
+import { sentWorkflow } from "@/lib/workflow/graph";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { sentWorkflow } from "@/lib/workflow/plan";
 import { admin } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
+import { addDataset } from "@/testing/mock-api/dataset";
 import { addExecutionRecord, resultKeys } from "@/testing/mock-api/execution";
+import { versionPathsOf } from "@/testing/mock-api/plan";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
 import { signInAs } from "@/testing/sign-in";
-import { link, operator, workflowContent } from "@/testing/workflow";
+import { operation, read, readFile, version, workflowContent } from "@/testing/workflow";
 import type { SavedResult } from "./api";
 import { earlierResults, useEarlierResults } from "./earlier-results";
 
@@ -45,15 +47,18 @@ const bars = {
   rows: [{ "html-content": "<p>bars</p>" }],
 };
 
-/** A scan that a limit and a chart read from, each on a branch of its own: the limit takes so many rows. */
+/** The rid of the admin's dataset of penguins, whose version v1 the scan reads: each test adds it anew. */
+let penguinsRid = 0;
+
+/**
+ * A scan of a file of the penguins' first version, whose result a limit and a chart read, each on a branch of its own:
+ * the limit takes so many rows.
+ */
 const taking = (limit: number) =>
   workflowContent(
-    [
-      operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
-      operator("Limit", "limit", { limit }),
-      operator("BarChart", "chart"),
-    ],
-    [link("scan", "limit"), link("scan", "chart")]
+    [operation("CSVFileScan", "scan"), operation("Limit", "limit", { limit }), operation("BarChart", "chart")],
+    [readFile("penguins", "scan", "penguins.csv"), read("scan", "limit"), read("scan", "chart")],
+    [version("penguins", penguinsRid, 1)]
   );
 
 describe("earlierResults", () => {
@@ -70,7 +75,7 @@ describe("earlierResults", () => {
     });
   });
 
-  it("leaves out an operator the execution shown has a result of, and a visualization whose page is not read", () => {
+  it("leaves out an operation the execution shown has a result of, and a visualization whose page is not read", () => {
     expect(Object.keys(earlierResults(saved, { limit: {} }, {}))).toEqual([]);
     expect(Object.keys(earlierResults(saved, {}, {}))).toEqual(["limit"]);
   });
@@ -102,7 +107,8 @@ describe("useEarlierResults", () => {
   /** A workflow of the admin's, with an execution of theirs that kept the limit's rows and the chart. */
   function executedOnce(content: WorkflowContent) {
     const { wid } = addWorkflow(db, { name: "Penguins" });
-    const { limit, chart } = resultKeys(sentWorkflow(content));
+    const workflow = sentWorkflow(content);
+    const { limit, chart } = resultKeys(workflow, versionPathsOf(db, workflow));
     const { eid } = addExecutionRecord(db, {
       wid,
       results: { limit: penguins, chart: bars },
@@ -126,10 +132,11 @@ describe("useEarlierResults", () => {
 
   beforeEach(() => {
     signInAs(admin);
-    db.files["penguins.csv"] = penguins;
+    penguinsRid = addDataset(db, { name: "penguins", versions: [{ name: "v1", files: { "penguins.csv": "" } }] }).did;
+    db.files["/dataset/texera/penguins/v1/penguins.csv"] = penguins;
   });
 
-  it("shows, for an operator the execution shown has no result of, the one an earlier execution kept", async () => {
+  it("shows, for an operation the execution shown has no result of, the one an earlier execution kept", async () => {
     const content = taking(2);
     const { wid, eid } = executedOnce(content);
     // The execution shown was of the limit alone: it has no result of the chart, on the other branch.
@@ -149,7 +156,7 @@ describe("useEarlierResults", () => {
     );
   });
 
-  it("shows it no more once the operator has changed, and shows what does not depend on it still", async () => {
+  it("shows it no more once the operation has changed, and shows what does not depend on it still", async () => {
     const { wid } = executedOnce(taking(2));
     const execution = showing({});
     const { result, rerender } = renderHook(
@@ -164,7 +171,7 @@ describe("useEarlierResults", () => {
     await waitFor(() => expect(Object.keys(result.current)).toEqual(["chart"]), { timeout: 3_000 });
   });
 
-  it("shows nothing of an operator that cannot be executed as it is, nor of one that depends on it", async () => {
+  it("shows nothing of an operation that cannot be executed as it is, nor of one that depends on it", async () => {
     const content = taking(2);
     const { wid } = executedOnce(content);
     const execution = showing({});
@@ -177,7 +184,7 @@ describe("useEarlierResults", () => {
     await waitFor(() => expect(Object.keys(result.current)).toEqual(["chart"]));
   });
 
-  it("asks nothing while the execution shown has a result of every operator", async () => {
+  it("asks nothing while the execution shown has a result of every operation", async () => {
     const content = taking(2);
     const { wid } = executedOnce(content);
     const asked = countingLookups();
@@ -198,7 +205,7 @@ describe("useEarlierResults", () => {
     expect(asked.times).toBe(1);
   });
 
-  it("asks about the workflow as it is once it stops changing, and nothing of one with no operators", async () => {
+  it("asks about the workflow as it is once it stops changing, and nothing of one with no operations", async () => {
     const { wid } = executedOnce(taking(2));
     const asked = countingLookups();
     const execution = showing({});
@@ -209,7 +216,7 @@ describe("useEarlierResults", () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(asked.times).toBe(0);
 
-    // Its operators are added: it is asked about with them, and not as it was before.
+    // Its operations are added: it is asked about with them, and not as it was before.
     rerender({ content: taking(2) });
 
     await waitFor(() => expect(Object.keys(result.current).sort()).toEqual(["chart", "limit"]), { timeout: 3_000 });

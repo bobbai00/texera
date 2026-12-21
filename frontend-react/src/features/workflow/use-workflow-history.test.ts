@@ -22,24 +22,27 @@ import { isUnchanged } from "@/lib/workflow/diff";
 import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
 import { historyOf } from "@/lib/workflow/versions";
 import { recordsOf } from "@/testing/mock-api/workflow";
-import { link, operator, workflowContent } from "@/testing/workflow";
+import { operation, read, workflowContent } from "@/testing/workflow";
 import { pastViewOf } from "./use-workflow-history";
 
-// A workflow saved three times: a scan, then a limit after it, then the limit alone moved aside by a filter.
-const first = workflowContent([operator("CSVFileScan", "scan")]);
-const second = workflowContent([operator("CSVFileScan", "scan"), operator("Limit", "limit")], [link("scan", "limit")]);
+// A workflow saved three times: a scan, then a limit that reads its result, then a filter in the limit's place.
+const first = workflowContent([operation("CSVFileScan", "scan")]);
+const second = workflowContent(
+  [operation("CSVFileScan", "scan"), operation("Limit", "limit")],
+  [read("scan", "limit")]
+);
 const third = workflowContent(
-  [operator("CSVFileScan", "scan"), operator("Filter", "filter")],
-  [link("scan", "filter")]
+  [operation("CSVFileScan", "scan"), operation("Filter", "filter")],
+  [read("scan", "filter")]
 );
 const saves: [number, WorkflowContent][] = [
   [1000, first],
   [2000, second],
   [3000, third],
 ];
-const history = historyOf(JSON.stringify(third), recordsOf(saves));
+const history = historyOf(recordsOf(saves));
 
-const ids = (content: WorkflowContent) => content.operators.map(each => each.operatorID).toSorted();
+const ids = (nodes: { id: string }[]) => nodes.map(each => each.id).toSorted();
 
 describe("pastViewOf", () => {
   it("shows the workflow as a version saved it, with nothing marked, when no change is asked for", () => {
@@ -47,21 +50,33 @@ describe("pastViewOf", () => {
 
     expect(view?.shown).toEqual(second);
     expect(isUnchanged(view!.diff)).toBe(true);
+    expect(view?.marks).toEqual({});
   });
 
   it("marks what changed since a version, with what was removed put back to be drawn as removed", () => {
     const view = pastViewOf(history, { version: 3, since: 2 });
 
-    expect(view?.diff.added.map(each => each.operatorID)).toEqual(["filter"]);
-    expect(view?.diff.removed.map(each => each.operatorID)).toEqual(["limit"]);
-    expect(ids(view!.shown)).toEqual(["filter", "limit", "scan"]);
+    expect(ids(view!.diff.added)).toEqual(["filter"]);
+    expect(ids(view!.diff.removed)).toEqual(["limit"]);
+    // The limit is drawn with the result it made and the read of the scan's result it had.
+    expect(ids(view!.shown.operations)).toEqual(["filter", "limit", "scan"]);
+    expect(ids(view!.shown.results)).toEqual(["filter:output-0", "limit:output-0", "scan:output-0"]);
+    expect(ids(view!.shown.reads)).toEqual(["scan->filter:0", "scan->limit:0"]);
+    expect(view?.marks).toMatchObject({
+      filter: "added",
+      "filter:output-0": "added",
+      "scan->filter:0": "added",
+      limit: "removed",
+      "scan->limit:0": "removed",
+    });
+    expect(view?.marks).not.toHaveProperty("scan");
     // A step that saved more than once changed what all its saves changed.
-    expect(pastViewOf(history, { version: 3, since: 1 })?.diff.added.map(each => each.operatorID)).toEqual(["filter"]);
+    expect(ids(pastViewOf(history, { version: 3, since: 1 })!.diff.added)).toEqual(["filter"]);
   });
 
   it("shows nothing in the workflow before its first version, and marks all of the first as added", () => {
     expect(pastViewOf(history, { version: 0 })?.shown).toEqual(emptyContent);
-    expect(pastViewOf(history, { version: 1, since: 0 })?.diff.added.map(each => each.operatorID)).toEqual(["scan"]);
+    expect(ids(pastViewOf(history, { version: 1, since: 0 })!.diff.added)).toEqual(["scan"]);
   });
 
   it("shows nothing of a version the workflow's versions do not hold", () => {

@@ -23,8 +23,8 @@ import { describe, expect, it, vi } from "vitest";
 import { VersionSelect } from "./version-select";
 
 const versions = [
-  { id: 3, name: "v2 - add notes", createdAt: Date.UTC(2026, 10, 14, 12) },
-  { id: 2, name: "v1", createdAt: Date.UTC(2026, 10, 13, 12) },
+  { id: 3, vno: 2, name: "v2 - add notes", createdAt: Date.UTC(2026, 10, 14, 12) },
+  { id: 2, vno: 1, name: "v1", createdAt: Date.UTC(2026, 10, 13, 12) },
 ];
 
 describe("VersionSelect", () => {

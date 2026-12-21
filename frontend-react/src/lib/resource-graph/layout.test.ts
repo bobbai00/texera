@@ -18,16 +18,41 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { Point, WorkflowContent } from "@/lib/workflow/model";
-import { emptyContent } from "@/lib/workflow/model";
-import { inColumns, link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
+import {
+  emptyContent,
+  type Note,
+  type OperationNode,
+  placesOf,
+  type Point,
+  type Read,
+  type VersionNode,
+  type WorkflowContent,
+} from "@/lib/workflow/model";
+import { operation, operatorMetadata, piece, read, readFile, version, workflowContent } from "@/testing/workflow";
 import { type ResourceGraph, resourceGraphOf } from "./graph";
 import { graphSizes, joinedResult, resourceGraphLayout } from "./layout";
 
 const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
 const graphOf = (content: WorkflowContent) => resourceGraphOf(content, schemas);
-const scan = (id: string, file = "/dataset/texera/penguins/v1/penguins.csv") =>
-  operator("CSVFileScan", id, { fileName: file });
+
+/** Versions of three datasets, by their ids in the catalog. */
+const penguins = version("penguins", 7, 1);
+const islands = version("islands", 8, 2);
+const birds = version("birds", 9, 1);
+
+const scan = (id: string) => operation("CSVFileScan", id);
+/** A note with nothing said in it yet, at a place on the canvas. */
+const note = (id: string, x: number, y: number): Note => ({ id, comments: [], position: { x, y } });
+
+/** A workflow of these operations, each at its place on the canvas, these reads, and the versions they read. */
+function placed(
+  operations: OperationNode[],
+  places: Record<string, Point>,
+  reads: Read[],
+  versions: VersionNode[]
+): WorkflowContent {
+  return { ...emptyContent, ...piece(operations, reads, places), versions };
+}
 
 /** A box on the canvas, by its top left corner and its size. */
 interface Box extends Point {
@@ -77,33 +102,47 @@ const workflows: [string, WorkflowContent][] = [
   [
     "a chain",
     workflowContent(
-      [scan("scan"), operator("Filter", "filter"), operator("Limit", "limit")],
-      [link("scan", "filter"), link("filter", "limit")]
+      [scan("scan"), operation("Filter", "filter"), operation("Limit", "limit")],
+      [readFile("penguins", "scan", "penguins.csv"), read("scan", "filter"), read("filter", "limit")],
+      [penguins]
     ),
   ],
   [
     "a join of two scans of one version",
     workflowContent(
-      [scan("left"), scan("right"), operator("HashJoin", "join"), operator("Limit", "limit")],
-      [link("left", "join", 0), link("right", "join", 1), link("join", "limit")]
+      [scan("left"), scan("right"), operation("HashJoin", "join"), operation("Limit", "limit")],
+      [
+        readFile("penguins", "left", "penguins.csv"),
+        readFile("penguins", "right", "penguins.csv"),
+        read("left", "join", 0),
+        read("right", "join", 1),
+        read("join", "limit"),
+      ],
+      [penguins]
     ),
   ],
   [
-    "an operator with two outputs, each read on",
+    "an operation with two outputs, each read on",
     workflowContent(
-      [scan("scan"), operator("Split", "split"), operator("Limit", "train"), operator("Limit", "test")],
-      [link("scan", "split"), link("split", "train", 0, 0), link("split", "test", 0, 1)]
+      [scan("scan"), operation("Split", "split"), operation("Limit", "train"), operation("Limit", "test")],
+      [
+        readFile("penguins", "scan", "penguins.csv"),
+        read("scan", "split"),
+        read("split", "train", 0, 0),
+        read("split", "test", 0, 1),
+      ],
+      [penguins]
     ),
   ],
   [
-    "one dataset read by two operators, and notes",
+    "one version read by two operations, and notes",
     {
-      ...workflowContent([scan("a"), scan("b", "/dataset/texera/penguins/v1/other.csv")]),
-      commentBoxes: [0, 1, 2].map(index => ({
-        commentBoxID: `note${index}`,
-        comments: [],
-        commentBoxPosition: { x: 10 * index, y: 100 },
-      })),
+      ...workflowContent(
+        [scan("a"), scan("b")],
+        [readFile("penguins", "a", "penguins.csv"), readFile("penguins", "b", "other.csv")],
+        [penguins]
+      ),
+      notes: [0, 1, 2].map(index => note(`note${index}`, 10 * index, 100)),
     },
   ],
 ];
@@ -115,7 +154,7 @@ describe("resourceGraphLayout", () => {
 
   it.each(workflows)("places every element of %s, and nothing on anything else, names included", (_, content) => {
     const graph = graphOf(content);
-    const places = resourceGraphLayout(graph);
+    const places = resourceGraphLayout(graph, placesOf(content));
     const ids = [...graph.resources, ...graph.operations, ...graph.notes].map(each => each.id);
 
     expect(Object.keys(places).toSorted()).toEqual(ids.toSorted());
@@ -124,7 +163,7 @@ describe("resourceGraphLayout", () => {
 
   it.each(workflows)("starts %s at the top left corner, with the room of a name over the top row", (_, content) => {
     const graph = graphOf(content);
-    const places = resourceGraphLayout(graph);
+    const places = resourceGraphLayout(graph, placesOf(content));
     const resources = new Set(graph.resources.map(node => node.id));
     // A resource has the room of a name over it, as a mark has its name.
     const boxes = boxesOf(graph, places)
@@ -136,22 +175,19 @@ describe("resourceGraphLayout", () => {
   });
 
   it("runs a line straight from a version to the operation that reads it, and on to the next in the row", () => {
-    const graph = graphOf(workflows[0][1]);
-    const places = resourceGraphLayout(graph);
+    const places = resourceGraphLayout(graphOf(workflows[0][1]));
     const { named, mark, result } = graphSizes;
-    const version = graph.resources.find(node => node.kind === "dataset")!.id;
-    const row = middle(places[version], named.height);
+    const line = middle(places.penguins, named.height);
 
-    expect(middle(places.scan, mark.height)).toBe(row);
-    expect(middle(places["scan:output-0"], result.height)).toBe(row);
-    expect(middle(places.filter, mark.height)).toBe(row);
-    expect(middle(places["limit:output-0"], result.height)).toBe(row);
+    expect(middle(places.scan, mark.height)).toBe(line);
+    expect(middle(places["scan:output-0"], result.height)).toBe(line);
+    expect(middle(places.filter, mark.height)).toBe(line);
+    expect(middle(places["limit:output-0"], result.height)).toBe(line);
   });
 
   it("reads from left to right: each resource after what it is made from, and an operation's mark before its result", () => {
-    const graph = graphOf(workflows[0][1]);
-    const places = resourceGraphLayout(graph);
-    const order = ["/dataset/texera/penguins/v1", "scan", "scan:output-0", "filter", "filter:output-0", "limit"];
+    const places = resourceGraphLayout(graphOf(workflows[0][1]));
+    const order = ["penguins", "scan", "scan:output-0", "filter", "filter:output-0", "limit"];
 
     for (const [before, after] of order.slice(1).map((id, index) => [order[index], id])) {
       expect(places[after].x).toBeGreaterThan(places[before].x);
@@ -162,8 +198,8 @@ describe("resourceGraphLayout", () => {
     const places = resourceGraphLayout(graphOf(workflows[0][1]));
     const { mark, result, stem } = graphSizes;
 
-    for (const operation of ["scan", "filter", "limit"]) {
-      const [at, made] = [places[operation], places[`${operation}:output-0`]];
+    for (const each of ["scan", "filter", "limit"]) {
+      const [at, made] = [places[each], places[`${each}:output-0`]];
       expect(made.x - (at.x + mark.width)).toBe(stem);
       expect(middle(at, mark.height)).toBe(middle(made, result.height));
     }
@@ -180,36 +216,53 @@ describe("resourceGraphLayout", () => {
 
   it.each<[string, WorkflowContent]>([
     [
-      "in the order its links were drawn",
+      "in the order its reads were drawn",
       workflowContent(
-        [scan("left"), scan("right", "/dataset/texera/islands/v2/islands.csv"), operator("HashJoin", "join")],
-        [link("left", "join", 0), link("right", "join", 1)]
+        [scan("left"), scan("right"), operation("HashJoin", "join")],
+        [
+          readFile("penguins", "left", "penguins.csv"),
+          readFile("islands", "right", "islands.csv"),
+          read("left", "join", 0),
+          read("right", "join", 1),
+        ],
+        [penguins, islands]
       ),
     ],
     [
-      "when its links and operators were drawn the other way round",
+      "when its reads and operations were drawn the other way round",
       workflowContent(
-        [scan("right", "/dataset/texera/islands/v2/islands.csv"), scan("left"), operator("HashJoin", "join")],
-        [link("right", "join", 1), link("left", "join", 0)]
+        [scan("right"), scan("left"), operation("HashJoin", "join")],
+        [
+          readFile("islands", "right", "islands.csv"),
+          readFile("penguins", "left", "penguins.csv"),
+          read("right", "join", 1),
+          read("left", "join", 0),
+        ],
+        [islands, penguins]
       ),
     ],
   ])("stands what an operation reads in the order of its ports, from the top, %s", (_, content) => {
     const places = resourceGraphLayout(graphOf(content));
 
     expect(places.left.y).toBeLessThan(places.right.y);
-    expect(places["/dataset/texera/penguins/v1"].y).toBeLessThan(places["/dataset/texera/islands/v2"].y);
+    expect(places.penguins.y).toBeLessThan(places.islands.y);
   });
 
-  it("stands the results an operation reads as their operators stand on the workflow's canvas, before its ports", () => {
+  it("stands the results an operation reads as their operations stand on the workflow's canvas, before its ports", () => {
     // The scan on the join's second port stands over the one on its first, on the workflow's canvas.
-    const content = inColumns(
-      workflowContent(
-        [scan("left"), scan("right", "/dataset/texera/islands/v2/islands.csv"), operator("HashJoin", "join")],
-        [link("left", "join", 0), link("right", "join", 1)]
-      ),
-      { right: [0, 0], left: [0, 1], join: [1, 0] }
+    const content = placed(
+      [scan("left"), scan("right"), operation("HashJoin", "join")],
+      { right: { x: 0, y: 0 }, left: { x: 0, y: 300 }, join: { x: 300, y: 0 } },
+      [
+        readFile("penguins", "left", "penguins.csv"),
+        readFile("islands", "right", "islands.csv"),
+        read("left", "join", 0),
+        read("right", "join", 1),
+      ],
+      [penguins, islands]
     );
-    const places = resourceGraphLayout(graphOf(content), content.operatorPositions);
+
+    const places = resourceGraphLayout(graphOf(content), placesOf(content));
 
     expect(places.right.y).toBeLessThan(places.left.y);
     // Without where they stand, the order of the ports.
@@ -219,9 +272,16 @@ describe("resourceGraphLayout", () => {
 
   it("stands the results of an operation in the order of its output ports, and what reads each in the same order", () => {
     const content = workflowContent(
-      [operator("Limit", "test"), operator("Limit", "train"), scan("scan"), operator("Split", "split")],
-      [link("split", "test", 0, 1), link("split", "train", 0, 0), link("scan", "split")]
+      [operation("Limit", "test"), operation("Limit", "train"), scan("scan"), operation("Split", "split")],
+      [
+        read("split", "test", 0, 1),
+        read("split", "train", 0, 0),
+        readFile("penguins", "scan", "penguins.csv"),
+        read("scan", "split"),
+      ],
+      [penguins]
     );
+
     const places = resourceGraphLayout(graphOf(content));
 
     expect(places["split:output-0"].y).toBeLessThan(places["split:output-1"].y);
@@ -232,15 +292,26 @@ describe("resourceGraphLayout", () => {
     const content = workflowContent(
       [
         scan("a"),
-        scan("b", "/dataset/texera/islands/v2/islands.csv"),
-        scan("c", "/dataset/texera/birds/v1/birds.csv"),
-        operator("HashJoin", "ab"),
-        operator("HashJoin", "ba"),
-        operator("Limit", "limit"),
+        scan("b"),
+        scan("c"),
+        operation("HashJoin", "ab"),
+        operation("HashJoin", "ba"),
+        operation("Limit", "limit"),
       ],
-      [link("a", "ab", 0), link("b", "ab", 1), link("b", "ba", 0), link("a", "ba", 1), link("c", "limit")]
+      [
+        readFile("penguins", "a", "penguins.csv"),
+        readFile("islands", "b", "islands.csv"),
+        readFile("birds", "c", "birds.csv"),
+        read("a", "ab", 0),
+        read("b", "ab", 1),
+        read("b", "ba", 0),
+        read("a", "ba", 1),
+        read("c", "limit"),
+      ],
+      [penguins, islands, birds]
     );
     const graph = graphOf(content);
+
     const places = resourceGraphLayout(graph);
 
     for (const id of [...graph.resources, ...graph.operations].map(each => each.id)) {
@@ -251,41 +322,31 @@ describe("resourceGraphLayout", () => {
     expect(places.a.y).toBeLessThan(places.b.y);
   });
 
-  it("puts the notes under the graph, each under the operation it was nearest to, and none on another", () => {
+  it("puts the notes under the graph, each under the operation it stands nearest to, and none on another", () => {
+    // In a row, 300 apart: the scan at 0, the filter at 300, the limit at 600.
     const content = {
-      ...workflowContent(
-        [scan("scan"), operator("Filter", "filter"), operator("Limit", "limit")],
-        [link("scan", "filter"), link("filter", "limit")]
-      ),
-      commentBoxes: [
-        { commentBoxID: "by-limit", comments: [], commentBoxPosition: { x: 610, y: 120 } },
-        { commentBoxID: "by-filter", comments: [], commentBoxPosition: { x: 300, y: -100 } },
-        { commentBoxID: "also-by-filter", comments: [], commentBoxPosition: { x: 320, y: -100 } },
-      ],
+      ...workflows[0][1],
+      notes: [note("by-limit", 610, 120), note("by-filter", 300, -100), note("also-by-filter", 320, -100)],
     };
     const graph = graphOf(content);
-    const places = resourceGraphLayout(graph);
+
+    const places = resourceGraphLayout(graph, placesOf(content));
+
     const lowest = Math.max(
       ...boxesOf(graph, places)
         .filter(box => !["by-limit", "by-filter", "also-by-filter"].includes(box.id))
         .map(box => box.y + box.height)
     );
-
-    for (const note of ["by-limit", "by-filter", "also-by-filter"]) expect(places[note].y).toBeGreaterThan(lowest);
+    for (const each of ["by-limit", "by-filter", "also-by-filter"]) expect(places[each].y).toBeGreaterThan(lowest);
     expect(places["by-filter"].x).toBe(places.filter.x);
     expect(places["also-by-filter"].x).toBe(places["by-filter"].x + graphSizes.note.width + 32);
     expect(places["by-limit"].x).toBeGreaterThanOrEqual(places.limit.x);
     expect(overlaps(boxesOf(graph, places))).toEqual([]);
   });
 
-  it("puts the notes of a workflow without operators in a row from the left", () => {
-    const graph = graphOf({
-      ...emptyContent,
-      commentBoxes: [
-        { commentBoxID: "a", comments: [], commentBoxPosition: { x: 500, y: 0 } },
-        { commentBoxID: "b", comments: [], commentBoxPosition: { x: 0, y: 0 } },
-      ],
-    });
+  it("puts the notes of a workflow without operations in a row from the left", () => {
+    const graph = graphOf({ ...emptyContent, notes: [note("a", 500, 0), note("b", 0, 0)] });
+
     expect(resourceGraphLayout(graph)).toEqual({ a: { x: 0, y: 0 }, b: { x: graphSizes.note.width + 32, y: 0 } });
   });
 });

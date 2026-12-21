@@ -19,14 +19,16 @@
 
 import { http, HttpResponse, ws } from "msw";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { sentWorkflow } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/graph";
+import type { OperationNode, Read, WorkflowContent } from "@/lib/workflow/model";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
+import { addDataset } from "@/testing/mock-api/dataset";
 import { addComputingUnit } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
 import { signInAs } from "@/testing/sign-in";
-import { link, operator, workflowContent } from "@/testing/workflow";
+import { operation, read, readFile, version, workflowContent } from "@/testing/workflow";
 import { dashboardFollowMs, ExecutionClient, type ExecutionSnapshot } from "./client";
 import type { ExecutionRequest, ExecutionState } from "./protocol";
 
@@ -42,12 +44,30 @@ const penguins = {
   ],
 };
 
-const scan = operator("CSVFileScan", "scan", { fileName: "penguins.csv" });
-const filter = operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] });
-const limit = operator("Limit", "limit", { limit: 5 });
+/** Where the engine finds the file the scan reads: penguins.csv in v1 of the admin's dataset penguins. */
+const penguinsFile = "/dataset/texera/penguins/v1/penguins.csv";
 
-/** scan -> filter (mass > 3600) -> limit: the limit's two rows are kept as the result. */
-const plan = sentWorkflow(workflowContent([scan, filter, limit], [link("scan", "filter"), link("filter", "limit")]));
+const scan = operation("CSVFileScan", "scan");
+const filter = operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] });
+const limit = operation("Limit", "limit", { limit: 5 });
+
+/** The dataset penguins, by its id in the catalog, which the fake backend gives it before each test. */
+let penguinsRid: number;
+
+/**
+ * A workflow of these operations and reads, with the first version of the dataset penguins on it, whose file
+ * penguins.csv the scan reads.
+ */
+function withPenguins(operations: OperationNode[], reads: Read[] = []): WorkflowContent {
+  return workflowContent(
+    operations,
+    [readFile("penguins", "scan", "penguins.csv"), ...reads],
+    [version("penguins", penguinsRid, 1)]
+  );
+}
+
+/** scan -> filter (mass > 3600) -> limit, as the app sends it: the limit's two rows are kept as the result. */
+let workflow: WorkflowContent;
 
 /** The engine's socket, as the test sees it beside the fake engine. MSW keeps the clients of each link it makes. */
 const engine = ws.link(`ws://${window.location.host}/wsapi/workflow-websocket`);
@@ -169,9 +189,14 @@ const latestExecution = () => db.executionRecords.at(-1)!;
 
 beforeEach(() => {
   signInAs(admin);
-  db.files["penguins.csv"] = penguins;
   wid = addWorkflow(db, { name: "Heavy penguins" }).wid;
   cuid = addComputingUnit(db, { name: "Small unit" }).cuid;
+  penguinsRid = addDataset(db, {
+    name: "penguins",
+    versions: [{ name: "v1", files: { "penguins.csv": "species,mass\nAdelie,3750\nGentoo,5000\nChinstrap,3500\n" } }],
+  }).did;
+  db.files[penguinsFile] = penguins;
+  workflow = sentWorkflow(withPenguins([scan, filter, limit], [read("scan", "filter"), read("filter", "limit")]));
 });
 afterEach(() => vi.useRealTimers());
 
@@ -184,7 +209,7 @@ describe("ExecutionClient", () => {
 
   it("is settled once its unit has said all it holds, and not by the state of no execution it is told first", async () => {
     const first = await connect();
-    await first.start(plan);
+    await first.start(workflow);
     await vi.waitFor(() => expect(first.snapshot().state).toBe("Completed"));
     const second = new ExecutionClient(wid, cuid);
     onTestFinished(() => second.close());
@@ -237,7 +262,7 @@ describe("ExecutionClient", () => {
   it("follows an execution to its end: each operator's rows, and the results that were kept", async () => {
     const client = await connect();
 
-    const started = client.start(plan);
+    const started = client.start(workflow);
     expect(client.snapshot().state).toBe("Initializing");
     await started;
 
@@ -279,10 +304,12 @@ describe("ExecutionClient", () => {
         body = await request.clone().json();
       })
     );
-    const content = workflowContent(
-      [{ ...scan, viewResult: true }, filter, limit],
-      [link("scan", "filter"), link("filter", "limit")]
-    );
+    const chain = withPenguins([scan, filter, limit], [read("scan", "filter"), read("filter", "limit")]);
+    // The scan's result is kept: it is kept though the execution goes up to the filter's.
+    const content = {
+      ...chain,
+      results: chain.results.map(result => (result.operation === "scan" ? { ...result, kept: true } : result)),
+    };
     const client = await connect();
 
     await client.start(sentWorkflow(content), undefined, "filter:output-0");
@@ -299,7 +326,7 @@ describe("ExecutionClient", () => {
 
   it("pages through an operator's result", async () => {
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
 
     await expect(client.page("limit", 1, 1)).resolves.toEqual({
@@ -316,7 +343,7 @@ describe("ExecutionClient", () => {
     const why = "The request failed on this computing unit: the lake that keeps the results did not answer.";
     firstPageRefused(why);
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
 
     let failure: unknown;
@@ -333,11 +360,11 @@ describe("ExecutionClient", () => {
     const client = await connect();
     db.files = {};
 
-    await client.start(plan);
+    await client.start(workflow);
 
     expect(client.snapshot().state).toBe("Failed");
     expect(client.snapshot().errors).toEqual([
-      { message: "java.io.FileNotFoundException: penguins.csv", operatorId: "scan" },
+      { message: `java.io.FileNotFoundException: ${penguinsFile}`, operatorId: "scan" },
     ]);
   });
 
@@ -361,25 +388,29 @@ describe("ExecutionClient", () => {
             operatorErrors: {
               limit: compileError("limit", "scala.MatchError: null"),
               udf: compileError("udf", "SyntaxError: invalid syntax"),
-              scan: compileError("scan", "java.io.FileNotFoundException: penguins.csv", "at CSVScanSourceOpExec"),
+              scan: compileError("scan", `java.io.FileNotFoundException: ${penguinsFile}`, "at CSVScanSourceOpExec"),
             },
           },
           { status: 400 }
         )
       )
     );
-    // The plan lists its operators downstream first, as a canvas lists them in the order they were added.
+    // The workflow lists its operations downstream first, as a canvas lists them in the order they were added.
     const backwards = sentWorkflow(
-      workflowContent([limit, filter, scan], [link("scan", "filter"), link("filter", "limit")])
+      withPenguins([limit, filter, scan], [read("scan", "filter"), read("filter", "limit")])
     );
     const client = await connect();
 
     await client.start(backwards);
 
     expect(client.snapshot().state).toBe("Failed");
-    // The plan's operators come first, each after those it reads from; an operator the plan does not have, last.
+    // The workflow's operations come first, each after those whose results it reads; one it does not have, last.
     expect(client.snapshot().errors).toEqual([
-      { message: "java.io.FileNotFoundException: penguins.csv", details: "at CSVScanSourceOpExec", operatorId: "scan" },
+      {
+        message: `java.io.FileNotFoundException: ${penguinsFile}`,
+        details: "at CSVScanSourceOpExec",
+        operatorId: "scan",
+      },
       { message: "scala.MatchError: null", operatorId: "limit" },
       { message: "SyntaxError: invalid syntax", operatorId: "udf" },
     ]);
@@ -389,11 +420,11 @@ describe("ExecutionClient", () => {
     db.warehouses = [{ whid: 4, name: "default" }];
     const client = await connect();
 
-    await client.start(plan);
+    await client.start(workflow);
     expect(client.snapshot().state).toBe("Failed");
     expect(client.snapshot().errors).toEqual([{ message: "A warehouse must be selected for this execution." }]);
 
-    await client.start(plan, 4);
+    await client.start(workflow, 4);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
   });
 
@@ -435,7 +466,7 @@ describe("ExecutionClient", () => {
     const { workflowId = wid, unitId = cuid, message } = setUp();
     const client = await connect(workflowId, unitId);
 
-    await client.start(plan);
+    await client.start(workflow);
 
     expect(client.snapshot()).toMatchObject({ state: "Failed", errors: [{ message }] });
     expect(db.executionRecords).toEqual([]);
@@ -445,7 +476,7 @@ describe("ExecutionClient", () => {
     const client = await connect();
     const message = "The workflow's Data Transfer Batch Size is 0; set it to 1 or more.";
 
-    await client.start({ ...plan, settings: { dataTransferBatchSize: 0 } });
+    await client.start({ ...workflow, settings: { dataTransferBatchSize: 0 } });
 
     expect(client.snapshot()).toMatchObject({ state: "Failed", errors: [{ message }] });
     // Status 4 is failed, as the Dashboard numbers it (Utils.maptoStatusCode).
@@ -459,7 +490,7 @@ describe("ExecutionClient", () => {
     server.use(http.post("/api/executions", () => HttpResponse.json({ code: status, message }, { status })));
     const client = await connect();
 
-    await client.start(plan);
+    await client.start(workflow);
 
     expect(client.snapshot().state).toBe("Failed");
     expect(client.snapshot().errors).toEqual([{ message }]);
@@ -481,7 +512,7 @@ describe("ExecutionClient", () => {
     server.use(http.post("/api/executions", response));
     const client = await connect();
 
-    await client.start(plan);
+    await client.start(workflow);
 
     expect(client.snapshot().state).toBe("Failed");
     expect(client.snapshot().errors).toEqual([{ message }]);
@@ -499,7 +530,7 @@ describe("ExecutionClient", () => {
       })
     );
 
-    await client.start(plan);
+    await client.start(workflow);
 
     expect(client.snapshot()).toMatchObject({ state: "Running", executionId: 4, errors: [], notice: tooSlow });
   });
@@ -508,7 +539,7 @@ describe("ExecutionClient", () => {
     const say = speakForTheEngine();
     server.use(http.post("/api/executions", () => HttpResponse.json({ code: 504, message: tooSlow }, { status: 504 })));
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     expect(client.snapshot()).toMatchObject({ state: "Failed", errors: [{ message: tooSlow }] });
 
     say({ type: "WorkflowStateEvent", state: "Running", executionId: 4 });
@@ -529,7 +560,7 @@ describe("ExecutionClient", () => {
     server.use(http.post("/api/executions", response));
     const client = await connect();
 
-    const started = client.start(plan);
+    const started = client.start(workflow);
     client.kill();
     await started;
 
@@ -550,7 +581,7 @@ describe("ExecutionClient", () => {
     db.executionMs = 60_000;
     const requests = requestsToTheEngine();
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Running"));
     expect(client.snapshot().operators.scan).toEqual({ state: "Running", inputRows: 0, outputRows: 0 });
 
@@ -576,7 +607,7 @@ describe("ExecutionClient", () => {
     server.use(http.post("/api/executions", () => HttpResponse.json({ eid: 42 }, { status: 201 })));
     const client = await connect();
 
-    await client.start(plan);
+    await client.start(workflow);
     expect(client.snapshot()).toMatchObject({ state: "Initializing", executionId: 42 });
     client.pause();
     client.kill();
@@ -592,14 +623,14 @@ describe("ExecutionClient", () => {
   it("stops an execution asked to stop before the service has created it, once it has, and not the one before", async () => {
     const requests = requestsToTheEngine();
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
     const before = latestExecution();
     db.executionMs = 60_000;
     // The service takes its time to create the next execution: the stop is asked for before it answers.
     const answer = heldStarts();
 
-    const started = client.start(plan);
+    const started = client.start(workflow);
     client.kill();
     expect(client.snapshot().state).toBe("Initializing");
     answer();
@@ -616,7 +647,7 @@ describe("ExecutionClient", () => {
     const say = speakForTheEngine();
     const client = await connect();
     const answer = heldStarts();
-    const started = client.start(plan);
+    const started = client.start(workflow);
 
     // What every new socket is told first, as one that opens while the service creates the execution is.
     say({ type: "WorkflowStateEvent", state: "Uninitialized" });
@@ -636,7 +667,7 @@ describe("ExecutionClient", () => {
     const connections = engineConnections();
     const client = await connect();
     const answer = heldStarts();
-    const started = client.start(plan);
+    const started = client.start(workflow);
     client.kill();
     fakeClock();
 
@@ -659,7 +690,7 @@ describe("ExecutionClient", () => {
     const requests = requestsToTheEngine();
     const mine = await connect();
     const theirs = await connect();
-    await mine.start(plan);
+    await mine.start(workflow);
     await vi.waitFor(() => expect(theirs.snapshot().state).toBe("Running"));
 
     theirs.kill();
@@ -670,7 +701,7 @@ describe("ExecutionClient", () => {
 
   it("leaves an execution that has ended as it ended when it is asked to stop", async () => {
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
 
     client.kill();
@@ -684,7 +715,7 @@ describe("ExecutionClient", () => {
   it("tells whoever asked why the unit refused a request, apart from the execution's errors, until a start", async () => {
     const client = await connect();
     const theirs = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
     const other = latestExecution().eid + 1;
 
@@ -694,7 +725,7 @@ describe("ExecutionClient", () => {
     await vi.waitFor(() => expect(client.snapshot().notice).toBe(`Execution ${other} is not running here.`));
     expect(client.snapshot()).toMatchObject({ state: "Completed", errors: [] });
     expect(theirs.snapshot().notice).toBeUndefined();
-    const started = client.start(plan);
+    const started = client.start(workflow);
     expect(client.snapshot().notice).toBeUndefined();
     await started;
   });
@@ -703,11 +734,11 @@ describe("ExecutionClient", () => {
     db.executionMs = 60_000;
     const mine = await connect();
     const theirs = await connect();
-    await mine.start(plan);
+    await mine.start(workflow);
     await vi.waitFor(() => expect(theirs.snapshot().state).toBe("Running"));
     const replaced = latestExecution().eid;
 
-    await mine.start(plan);
+    await mine.start(workflow);
     await vi.waitFor(() => expect(theirs.snapshot().executionId).toBe(latestExecution().eid));
     // They stop the execution they saw last, which the unit no longer holds.
     theirs.kill(replaced);
@@ -722,7 +753,7 @@ describe("ExecutionClient", () => {
       .find(resource => resource.type === "computing-unit" && resource.id === cuid)!
       .grants.push({ uid: reader.uid, privilege: "READ" });
     const mine = await connect();
-    await mine.start(plan);
+    await mine.start(workflow);
     await vi.waitFor(() => expect(mine.snapshot().state).toBe("Running"));
     signInAs(reader);
     const theirs = await connect();
@@ -739,11 +770,11 @@ describe("ExecutionClient", () => {
   it("replaces the workflow's execution that is under way, which is recorded as killed in its place", async () => {
     db.executionMs = 60_000;
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Running"));
     const first = latestExecution();
 
-    await client.start(plan);
+    await client.start(workflow);
 
     await vi.waitFor(() =>
       expect(client.snapshot()).toMatchObject({ state: "Running", executionId: latestExecution().eid })
@@ -756,7 +787,7 @@ describe("ExecutionClient", () => {
     const say = speakForTheEngine();
     const asked = questionsToTheService();
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Running"));
     fakeClock();
 
@@ -787,7 +818,7 @@ describe("ExecutionClient", () => {
       })
     );
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Running"));
     fakeClock();
     say({ type: "WorkflowStateEvent", state: "Uninitialized" });
@@ -822,7 +853,7 @@ describe("ExecutionClient", () => {
       const say = speakForTheEngine();
       const asked = questionsToTheService();
       const client = await connect();
-      await client.start(plan);
+      await client.start(workflow);
       await vi.waitFor(() => expect(client.snapshot().state).toBe("Running"));
       fakeClock();
       say({ type: "WorkflowStateEvent", state: "Uninitialized" });
@@ -851,7 +882,7 @@ describe("ExecutionClient", () => {
     const connections = engineConnections();
     const asked = questionsToTheService();
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Running"));
     fakeClock();
 
@@ -870,7 +901,7 @@ describe("ExecutionClient", () => {
     db.executionMs = 60_000;
     const connections = engineConnections();
     const client = await connect();
-    await client.start(plan);
+    await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Running"));
     fakeClock();
 
@@ -947,7 +978,7 @@ describe("ExecutionClient", () => {
     const mine = await connect();
     const theirs = await connect();
 
-    await mine.start(plan);
+    await mine.start(workflow);
     await vi.waitFor(() => expect(theirs.snapshot().state).toBe("Running"));
 
     const latecomer = await connect();
@@ -963,7 +994,7 @@ describe("ExecutionClient", () => {
     const mine = await connect();
     const say = speakForTheEngine();
     const theirs = await connect();
-    await mine.start(plan);
+    await mine.start(workflow);
     await vi.waitFor(() => expect(theirs.snapshot().state).toBe("Completed"));
     say(printed("limit", "kept 2 rows"));
     await vi.waitFor(() => expect(theirs.snapshot().console).toHaveProperty("limit"));
@@ -971,7 +1002,7 @@ describe("ExecutionClient", () => {
     db.executionMs = 60_000;
 
     // The workflow is executed up to the filter, which takes the place of the execution before on the unit.
-    await mine.start(sentWorkflow(workflowContent([scan, filter], [link("scan", "filter")])));
+    await mine.start(sentWorkflow(withPenguins([scan, filter], [read("scan", "filter")])));
 
     await vi.waitFor(() =>
       expect(theirs.snapshot()).toMatchObject({ state: "Running", executionId: latestExecution().eid })
@@ -1026,7 +1057,7 @@ describe("ExecutionClient", () => {
     const asked = questionsToTheService();
     const client = await connect();
     const answer = heldStarts();
-    const started = client.start(plan);
+    const started = client.start(workflow);
     fakeClock();
 
     // The page is left before the service has created the execution.

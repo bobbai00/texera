@@ -21,9 +21,9 @@ import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ComputingUnit } from "@/components/resource/api";
 import { ExecutionClient, type ExecutionSnapshot } from "@/lib/execution/client";
+import { sentWorkflow } from "@/lib/workflow/graph";
 import type { WorkflowContent } from "@/lib/workflow/model";
-import { sentWorkflow } from "@/lib/workflow/plan";
-import { link, operator, workflowContent } from "@/testing/workflow";
+import { operation, read, readFile, version, workflowContent } from "@/testing/workflow";
 import type { Execution } from "./use-execution";
 import { useExecutionUpTo } from "./use-execution-up-to";
 
@@ -39,14 +39,24 @@ const unit: ComputingUnit = {
   type: "local",
 };
 
-/** scan -> filter -> limit, with the scan marked to keep its result. */
-const content = workflowContent(
-  [
-    { ...operator("CSVFileScan", "scan", { fileName: "penguins.csv" }), viewResult: true },
-    operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
-    operator("Limit", "limit", { limit: 5 }),
-  ],
-  [link("scan", "filter"), link("filter", "limit")]
+/** A workflow with the result of each of these operations kept. */
+const keeping = (workflow: WorkflowContent, ...operations: string[]): WorkflowContent => ({
+  ...workflow,
+  results: workflow.results.map(result => (operations.includes(result.operation) ? { ...result, kept: true } : result)),
+});
+
+/** A file of a version of penguins -> scan -> filter -> limit, with the scan's result kept. */
+const content = keeping(
+  workflowContent(
+    [
+      operation("CSVFileScan", "scan"),
+      operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
+      operation("Limit", "limit", { limit: 5 }),
+    ],
+    [readFile("penguins", "scan", "penguins.csv"), read("scan", "filter"), read("filter", "limit")],
+    [version("penguins", 3, 1)]
+  ),
+  "scan"
 );
 
 interface Setup {
@@ -58,7 +68,7 @@ interface Setup {
   problems?: Record<string, string>;
 }
 
-/** Executing up to an operator of a workflow as the setup says, on a client whose starts are only counted. */
+/** Executing up to an operation of a workflow as the setup says, on a client whose starts are only counted. */
 function executionUpTo({ snapshot = {}, client: withClient, warehouseMissing = false, ...setup }: Setup = {}) {
   const client = new ExecutionClient(7, unit.id);
   const start = vi.spyOn(client, "start").mockResolvedValue(undefined);
@@ -78,7 +88,7 @@ function executionUpTo({ snapshot = {}, client: withClient, warehouseMissing = f
 }
 
 describe("useExecutionUpTo", () => {
-  it("sends the whole workflow with the operator's result as the target", () => {
+  it("sends the whole workflow with the operation's result as the target", () => {
     const { upTo, start } = executionUpTo();
 
     const filter = upTo("filter");
@@ -125,8 +135,21 @@ describe("useExecutionUpTo", () => {
     expect(upTo("filter").problem).toBeUndefined();
   });
 
-  it("executes nothing up to an operator that is left out of executions", () => {
-    const left = { ...content, operators: content.operators.map(each => ({ ...each, isDisabled: true })) };
+  it("sends an operation's first result as the target, of an operation that makes several", () => {
+    const split = workflowContent(
+      [operation("CSVFileScan", "scan"), operation("Split", "split", { k: 80, random: true, seed: 7 })],
+      [readFile("penguins", "scan", "penguins.csv"), read("scan", "split")],
+      [version("penguins", 3, 1)]
+    );
+    const { upTo, start } = executionUpTo({ content: split });
+
+    upTo("split").start();
+
+    expect(start).toHaveBeenCalledExactlyOnceWith(sentWorkflow(split), 4, "split:output-0");
+  });
+
+  it("executes nothing up to an operation that is left out of executions", () => {
+    const left = { ...content, operations: content.operations.map(each => ({ ...each, disabled: true })) };
     const { upTo, start } = executionUpTo({ content: left });
 
     const filter = upTo("filter");
@@ -136,7 +159,22 @@ describe("useExecutionUpTo", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it("says what is wrong with the operator, or with one it needs, and minds no operator it does not need", () => {
+  it("executes nothing up to an operation that makes no result", () => {
+    const madeNothing = { ...content, results: content.results.filter(result => result.operation !== "limit") };
+    const noOutput = {
+      ...madeNothing,
+      operations: madeNothing.operations.map(each => (each.id === "limit" ? { ...each, outputPorts: [] } : each)),
+    };
+    const { upTo, start } = executionUpTo({ content: noOutput });
+
+    const limit = upTo("limit");
+    expect(limit.problem).toBe("It makes no result to execute up to.");
+    limit.start();
+
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("says what is wrong with the operation, or with one it needs, and minds no operation it does not need", () => {
     const { upTo, start } = executionUpTo({
       problems: { filter: "Predicates is not set.", limit: "Limit is not set." },
     });

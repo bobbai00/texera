@@ -17,10 +17,24 @@
  * under the License.
  */
 
-import { operatorSpacing } from "@/lib/workflow/canvas-geometry";
-import { newOperator, type OperatorMetadata, type OperatorSchema } from "@/lib/workflow/operator-schema";
-import type { Link, Operator, Point, WorkflowContent, WorkflowPiece } from "@/lib/workflow/model";
-import { emptyContent } from "@/lib/workflow/model";
+import { resultsMadeBy } from "@/lib/resource-graph/edit";
+import {
+  codePort,
+  emptyContent,
+  type ExternalResourceNode,
+  type Note,
+  type NoteComment,
+  type OperationNode,
+  parameterPort,
+  type Point,
+  type Read,
+  resultIdOf,
+  settingPort,
+  type VersionNode,
+  type WorkflowContent,
+  type WorkflowPiece,
+} from "@/lib/workflow/model";
+import { newOperation, type OperatorMetadata, type OperatorSchema } from "@/lib/workflow/operator-schema";
 import metadata from "./fixtures/operator-metadata.json";
 
 /** Fourteen operator types exactly as a Texera backend describes them, with the whole tree of menu groups. */
@@ -32,57 +46,95 @@ export function schemaOf(operatorType: string): OperatorSchema {
   return schema;
 }
 
-/** A new operator of a type, with an id that reads well in a test, such as "scan". */
-export function operator(operatorType: string, operatorID: string, properties: Record<string, unknown> = {}): Operator {
-  const made = newOperator(schemaOf(operatorType), operatorID);
-  return { ...made, operatorProperties: { ...made.operatorProperties, ...properties } };
+/** A new operation of a type, with an id that reads well in a test, such as "scan", and these settings. */
+export function operation(
+  operatorType: string,
+  id: string,
+  settings: Record<string, unknown> = {},
+  position: Point = { x: 0, y: 0 }
+): OperationNode {
+  const made = newOperation(schemaOf(operatorType), position, id);
+  return { ...made, settings: { ...made.settings, ...settings } };
 }
 
-/** A link from the first output port of one operator to an input port of another. */
-export function link(from: string, to: string, inputPort = 0, outputPort = 0): Link {
+/** A read of the result of an output port of one operation into an input port of another. */
+export function read(from: string, to: string, inputPort = 0, outputPort = 0): Read {
   return {
-    linkID: `${from}->${to}:${inputPort}`,
-    source: { operatorID: from, portID: `output-${outputPort}` },
-    target: { operatorID: to, portID: `input-${inputPort}` },
+    id: `${from}->${to}:${inputPort}`,
+    resource: resultIdOf(from, `output-${outputPort}`),
+    operation: to,
+    port: `input-${inputPort}`,
   };
 }
 
-/** A workflow of these operators, in a row from left to right, and these links. */
-export function workflowContent(operators: Operator[], links: Link[] = []): WorkflowContent {
+/** A version of a dataset or a model on a workflow, by its ids in the catalog. */
+export function version(id: string, rid: number, vno: number, position: Point = { x: -300, y: 0 }): VersionNode {
+  return { id, rid, vno, position };
+}
+
+/** A read of a file of a version into the setting of an operation that names the file it reads. */
+export function readFile(from: string, to: string, file: string, setting = "fileName"): Read {
+  return { id: `${from}->${to}:${setting}`, resource: from, operation: to, port: settingPort(setting), file };
+}
+
+/** A read of a whole version into a parameter of a UDF that takes one, by the parameter's name. */
+export function readParameter(from: string, to: string, parameter: string): Read {
+  return { id: `${from}->${to}:${parameter}`, resource: from, operation: to, port: parameterPort(parameter) };
+}
+
+/** An external resource on a workflow, at a commit, by its id in the catalog and the name it had when put on. */
+export function externalResource(
+  id: string,
+  rid: number,
+  revision: string,
+  name = "brainglobe-utils",
+  position: Point = { x: -300, y: 100 }
+): ExternalResourceNode {
+  return { id, rid, name, revision, position };
+}
+
+/** A read of a file of an external resource into an operation's code, as its code was made from that file. */
+export function readCode(from: string, to: string, file: string, symbol?: string): Read {
   return {
-    ...emptyContent,
-    operators,
-    operatorPositions: Object.fromEntries(
-      operators.map(({ operatorID }, index) => [operatorID, { x: index * 300, y: 0 }])
-    ),
-    links,
+    id: `${from}->${to}:code:${file}`,
+    resource: from,
+    operation: to,
+    port: codePort,
+    file,
+    ...(symbol !== undefined && { symbol }),
   };
+}
+
+/** A note on a workflow, at a place, with these comments. */
+export function note(id: string, position: Point, ...comments: NoteComment[]): Note {
+  return { id, comments, position };
 }
 
 /**
- * The same workflow with its operators where arranging would put them, each in its column and row of the canvas,
- * counted from the top left: [0, 0], then [1, 0] to its right and [0, 1] under it.
+ * A workflow of these operations, in a row from left to right, each with the results it makes, these reads, and the
+ * versions they read, in a column before the row.
  */
-export function inColumns(content: WorkflowContent, places: Record<string, [number, number]>): WorkflowContent {
-  return {
-    ...content,
-    operatorPositions: Object.fromEntries(
-      Object.entries(places).map(([id, [column, row]]) => [
-        id,
-        { x: column * operatorSpacing.column, y: row * operatorSpacing.row },
-      ])
-    ),
-  };
+export function workflowContent(
+  operations: OperationNode[],
+  reads: Read[] = [],
+  versions: VersionNode[] = []
+): WorkflowContent {
+  return { ...emptyContent, ...piece(operations, reads), versions };
 }
 
-/** A piece of a workflow, to add to a document: these operators, each at its place or at the top left, and links. */
-export function piece(operators: Operator[], links: Link[] = [], places: Record<string, Point> = {}): WorkflowPiece {
+/** A piece of a workflow, to add to a document: these operations, each at its place or in the row, and these reads. */
+export function piece(
+  operations: OperationNode[],
+  reads: Read[] = [],
+  places: Record<string, Point> = {}
+): WorkflowPiece {
+  const placed = operations.map((each, index) => ({ ...each, position: places[each.id] ?? { x: index * 300, y: 0 } }));
   return {
-    operators,
-    operatorPositions: Object.fromEntries(
-      operators.map(({ operatorID }) => [operatorID, places[operatorID] ?? { x: 0, y: 0 }])
-    ),
-    links,
-    commentBoxes: [],
+    versions: [],
+    externalResources: [],
+    results: placed.flatMap(resultsMadeBy),
+    operations: placed,
+    reads,
+    notes: [],
   };
 }

@@ -24,12 +24,13 @@ import type { WorkflowContent } from "@/lib/workflow/model";
 import { WorkflowRoom } from "@/lib/workflow/room";
 import { admin, newcomer, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
+import { addDataset } from "@/testing/mock-api/dataset";
 import { addComputingUnit } from "@/testing/mock-api/execution";
 import { askExecutions, startSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
 import { signedInUserFor, signInAs } from "@/testing/sign-in";
-import { link, operator, workflowContent } from "@/testing/workflow";
+import { operation, read as readOf, readFile, version, workflowContent } from "@/testing/workflow";
 import type { Execution, ExecutionResult } from "@/lib/contract/gen/types.gen";
 
 // A workflow's executions are tested as they are used: the service is asked for someone who is not at the canvas,
@@ -47,11 +48,23 @@ const penguins = {
   ],
 };
 
-const scan = operator("CSVFileScan", "scan", { fileName: "penguins.csv" });
-const filter = operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] });
-const limit = operator("Limit", "limit", { limit: 5 });
-/** scan -> filter (mass > 3600) -> limit: two of the three penguins come out. The canvas holds them in another order. */
-const heavy = workflowContent([limit, scan, filter], [link("scan", "filter"), link("filter", "limit")]);
+/** Where the File Service keeps penguins.csv of version v1 of the admin's dataset penguins. */
+const penguinsFile = "/dataset/texera/penguins/v1/penguins.csv";
+
+const scan = operation("CSVFileScan", "scan");
+const filter = operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] });
+const limit = operation("Limit", "limit", { limit: 5 });
+/** A workflow that scans penguins.csv of the version, and reads the scan's result into what `readers` add. */
+const scanned = (
+  rid: number,
+  readers: Parameters<typeof workflowContent>[0],
+  reads: Parameters<typeof workflowContent>[1]
+) =>
+  workflowContent(
+    [...readers, scan],
+    [readFile("penguins", "scan", "penguins.csv"), ...reads],
+    [version("penguins", rid, 1)]
+  );
 
 const bearer = (user: TestUser) => `Bearer ${signedInUserFor(user).token}`;
 const executions = (wid: number) => `/rooms/${wid}/executions`;
@@ -71,14 +84,27 @@ const workflow = (content: WorkflowContent, grants: { uid: number; privilege: "R
 const recorded = (wid: number) => db.executionRecords.filter(record => record.wid === wid);
 
 let cuid: number;
+/** Its id. */
+let dataset: number;
+/**
+ * Version 1 of the penguins -> scan -> filter (mass > 3600) -> limit: two of the three penguins come out. The
+ * workflow holds the operations in another order.
+ */
+let heavy: WorkflowContent;
 
 beforeEach(() => {
-  db.files["penguins.csv"] = penguins;
+  dataset = addDataset(db, {
+    name: "penguins",
+    versions: [{ name: "v1", files: { "penguins.csv": "species,mass\n" } }],
+  }).did;
+  // What the engine reads at the version's path.
+  db.files[penguinsFile] = penguins;
   cuid = addComputingUnit(db, { name: "Small unit" }).cuid;
+  heavy = scanned(dataset, [limit, filter], [readOf("scan", "filter"), readOf("filter", "limit")]);
 });
 
 describe("a workflow's executions", () => {
-  it("executes a workflow, waits for it to end, and tells what each operator did, as the rows go through them", async () => {
+  it("executes a workflow, waits for it to end, and tells what each operation did, as the rows go through them", async () => {
     const wid = workflow(heavy);
 
     const answer = await execute(admin, wid, { computingUnit: cuid });
@@ -111,7 +137,7 @@ describe("a workflow's executions", () => {
     onTestFinished(() => room.leave());
     room.enter();
     await vi.waitFor(() => expect(room.state().entry).toBe("entered"));
-    document.remove({ operators: ["limit"] });
+    document.remove(["limit"]);
 
     const execution = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
 
@@ -174,7 +200,7 @@ describe("a workflow's executions", () => {
     expect(recorded(wid)).toHaveLength(1);
   });
 
-  it("tells what is wrong with each operator of a workflow that does not compile", async () => {
+  it("tells what is wrong with each operation of a workflow that does not compile", async () => {
     db.files = {};
     const wid = workflow(heavy);
 
@@ -187,7 +213,7 @@ describe("a workflow's executions", () => {
     expect(execution.operators[0].error).toBeTruthy();
   });
 
-  it("reads the rows an operator kept, a page at a time", async () => {
+  it("reads the rows an operation kept, a page at a time", async () => {
     const wid = workflow(heavy);
     const { eid } = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
 
@@ -205,9 +231,9 @@ describe("a workflow's executions", () => {
     expect((second.body as ExecutionResult).rows).toEqual([{ species: "Gentoo", mass: 5000 }]);
   });
 
-  it("has no rows to read of a visualization, nor of an operator that kept nothing", async () => {
-    const chart = operator("BarChart", "chart", { fields: "species", value: "mass" });
-    const wid = workflow(workflowContent([scan, chart], [link("scan", "chart")]));
+  it("has no rows to read of a visualization, nor of an operation that kept nothing", async () => {
+    const chart = operation("BarChart", "chart", { fields: "species", value: "mass" });
+    const wid = workflow(scanned(dataset, [chart], [readOf("scan", "chart")]));
     const { eid } = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
 
     expect(await read(admin, wid, `${eid}/operators/chart/result`)).toMatchObject({
@@ -217,6 +243,15 @@ describe("a workflow's executions", () => {
     expect(await read(admin, wid, `${eid}/operators/scan/result`)).toMatchObject({
       status: 404,
       body: { code: "not_found" },
+    });
+  });
+
+  it("passes on why the backend refuses a workflow that reads a version it does not have", async () => {
+    const wid = workflow(scanned(dataset + 100, [], []));
+
+    expect(await execute(admin, wid, { computingUnit: cuid })).toEqual({
+      status: 400,
+      body: { code: "bad_request", message: "Operation scan reads a version that is not there." },
     });
   });
 
@@ -242,7 +277,7 @@ describe("a workflow's executions", () => {
     expect(await read(admin, wid, String(eid), "waitSeconds=soon")).toMatchObject({ status: 400 });
     expect(await execute(admin, workflow(workflowContent([])), { computingUnit: cuid })).toMatchObject({
       status: 400,
-      body: { message: "The workflow has no operator to execute." },
+      body: { message: "The workflow has no operation to execute." },
     });
     // An execution is read under its own workflow only.
     expect(await read(admin, other, String(eid))).toMatchObject({ status: 404, body: { code: "not_found" } });

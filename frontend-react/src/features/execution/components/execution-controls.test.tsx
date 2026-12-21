@@ -21,10 +21,12 @@ import { screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ComputingUnit } from "@/components/resource/api";
 import { ExecutionClient, type ExecutionSnapshot } from "@/lib/execution/client";
+import { sentWorkflow } from "@/lib/workflow/graph";
+import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
 import { admin } from "@/testing/fixtures";
 import { renderWithProviders } from "@/testing/render";
 import { signedInUserFor } from "@/testing/sign-in";
-import { operator, workflowContent } from "@/testing/workflow";
+import { operation, workflowContent } from "@/testing/workflow";
 import type { Execution } from "../use-execution";
 import { ExecutionControls } from "./execution-controls";
 
@@ -40,10 +42,13 @@ const unit: ComputingUnit = {
   type: "local",
 };
 
-const content = workflowContent([operator("Limit", "limit", { limit: 5 })]);
+const limited = workflowContent([operation("Limit", "limit", { limit: 5 }, { x: 40, y: 80 })]);
 
 /** The controls of an execution that is as the snapshot says, on a client whose requests are only counted. */
-function renderControls(snapshot: Partial<ExecutionSnapshot>, { warehouseMissing = false } = {}) {
+function renderControls(
+  snapshot: Partial<ExecutionSnapshot>,
+  { warehouseMissing = false, content = limited }: { warehouseMissing?: boolean; content?: WorkflowContent } = {}
+) {
   const client = new ExecutionClient(7, unit.id);
   const calls = {
     start: vi.spyOn(client, "start").mockResolvedValue(undefined),
@@ -91,7 +96,14 @@ describe("ExecutionControls", () => {
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Execute" }));
 
-    expect(calls.start).toHaveBeenCalledOnce();
+    // The whole workflow is sent, as the services take it: where its nodes stand is not.
+    expect(calls.start).toHaveBeenCalledExactlyOnceWith(sentWorkflow(limited), undefined);
+  });
+
+  it("executes nothing of a workflow with no operations", () => {
+    renderControls({ state: "Completed", executionId: 4 }, { content: emptyContent });
+
+    expect(screen.getByRole("button", { name: "Execute" })).toBeDisabled();
   });
 
   it("executes nothing while the unit cannot be reached, and says so", () => {

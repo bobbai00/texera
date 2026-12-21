@@ -20,14 +20,14 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ExecutionClient } from "@/lib/execution/client";
-import { sentWorkflow } from "@/lib/workflow/plan";
+import { sentWorkflow } from "@/lib/workflow/graph";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
 import { signedInUserFor, signInAs } from "@/testing/sign-in";
-import { operator, workflowContent } from "@/testing/workflow";
+import { operation, workflowContent } from "@/testing/workflow";
 
 const at = (minute: number) => Date.UTC(2026, 10, 18, 10, minute);
 
@@ -103,13 +103,13 @@ describe("the executions page of the administration", () => {
   async function executeSlowly(name: string) {
     db.executionMs = 60_000;
     const unit = addComputingUnit(db, { name: "Small unit" });
-    const workflow = addWorkflow(db, { name, content: workflowContent([operator("Limit", "limit", { limit: 1 })]) });
+    const workflow = addWorkflow(db, { name, content: workflowContent([operation("Limit", "limit", { limit: 1 })]) });
     signInAs(admin);
     const someone = new ExecutionClient(workflow.wid, unit.cuid);
     onTestFinished(() => someone.close());
     someone.connect();
     await waitFor(() => expect(someone.snapshot().connected).toBe(true));
-    const execute = () => someone.start(sentWorkflow(workflowContent([operator("Limit", "limit", { limit: 1 })])));
+    const execute = () => someone.start(sentWorkflow(workflowContent([operation("Limit", "limit", { limit: 1 })])));
     await execute();
     await waitFor(() => expect(db.executions[workflow.wid]?.state).toBe("Running"));
     return { workflow, execute };
@@ -142,7 +142,7 @@ describe("the executions page of the administration", () => {
 
   it("says why the unit did not stop an execution on a unit the administrator may only read", async () => {
     db.executionMs = 60_000;
-    const content = workflowContent([operator("Limit", "limit", { limit: 1 })]);
+    const content = workflowContent([operation("Limit", "limit", { limit: 1 })]);
     const mayRead = [{ uid: admin.uid, privilege: "READ" as const }];
     const unit = addComputingUnit(db, { name: "Their unit", ownerUid: reader.uid, grants: mayRead });
     const workflow = addWorkflow(db, { name: "Theirs", ownerUid: reader.uid, content, grants: mayRead });

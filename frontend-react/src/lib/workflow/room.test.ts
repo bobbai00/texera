@@ -26,7 +26,7 @@ import { cutSharedEditing, startSharedEditing } from "@/testing/mock-api/shared-
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
 import { signInAs } from "@/testing/sign-in";
-import { operator, piece, workflowContent } from "@/testing/workflow";
+import { operation, piece, workflowContent } from "@/testing/workflow";
 import { WorkflowDocument } from "./document";
 import { holderOf } from "./holds";
 import type { WorkflowContent } from "./model";
@@ -55,7 +55,7 @@ async function open(user: TestUser, workflowId: number, beforeEntering?: (room: 
 function sharedWorkflow(privilege: MockPrivilege = "WRITE") {
   return addWorkflow(db, {
     name: "Iris",
-    content: workflowContent([operator("PythonUDFV2", "udf")]),
+    content: workflowContent([operation("PythonUDFV2", "udf")]),
     grants: [{ uid: reader.uid, privilege }],
   });
 }
@@ -163,7 +163,7 @@ describe("WorkflowRoom", () => {
     expect(grace.room.state().me?.editing).toEqual({ operatorId: "udf", since: first });
 
     // Another operator is begun anew.
-    grace.document.add(piece([operator("Limit", "limit")]));
+    grace.document.add(piece([operation("Limit", "limit")]));
     grace.room.edit("limit");
     const second = sinceNow();
     expect(second).toBeGreaterThan(first);
@@ -329,7 +329,7 @@ describe("WorkflowRoom", () => {
     const before = ada.room.state();
     expect(ada.room.state()).toBe(before);
 
-    ada.document.patchOperator("udf", { customDisplayName: "Score" });
+    ada.document.patchOperation("udf", { name: "Score" });
     expect(listener).toHaveBeenCalled();
     expect(ada.room.state()).not.toBe(before);
     expect(ada.room.state().save).toBe("saving");
@@ -348,14 +348,12 @@ describe("WorkflowRoom", () => {
 
     cutSharedEditing();
     await vi.waitFor(() => expect(ada.room.state().offline).toBe(true));
-    ada.document.patchOperator("udf", { customDisplayName: "Typed while offline" });
+    ada.document.patchOperation("udf", { name: "Typed while offline" });
     expect(ada.room.hasUnsent()).toBe(true);
 
     await vi.waitFor(() => expect(ada.room.state().offline).toBe(false), { timeout: 10_000 });
     await vi.waitFor(() =>
-      expect((JSON.parse(workflow.content) as WorkflowContent).operators[0].customDisplayName).toBe(
-        "Typed while offline"
-      )
+      expect((JSON.parse(workflow.content) as WorkflowContent).operations[0].name).toBe("Typed while offline")
     );
     expect(ada.room.state().entry).toBe("entered");
   }, 20_000);
@@ -367,14 +365,14 @@ describe("WorkflowRoom", () => {
     // The room closes behind its last person; the next one to come fills it again from the saved workflow.
     cutSharedEditing();
     await vi.waitFor(() => expect(ada.room.state().offline).toBe(true));
-    ada.document.patchOperator("udf", { customDisplayName: "Typed while offline" });
+    ada.document.patchOperation("udf", { name: "Typed while offline" });
 
     await vi.waitFor(() => expect(ada.room.state().entry).toBe("outdated"), { timeout: 10_000 });
     expect(ada.room.hasUnsent()).toBe(true);
-    expect((JSON.parse(workflow.content) as WorkflowContent).operators[0].customDisplayName).toBe("Python UDF");
+    expect((JSON.parse(workflow.content) as WorkflowContent).operations[0].name).toBe("Python UDF");
 
     // Starting again with an empty document is the way back in.
     const again = await open(admin, workflow.wid);
-    expect(again.document.content().operators[0].customDisplayName).toBe("Python UDF");
+    expect(again.document.content().operations[0].name).toBe("Python UDF");
   }, 20_000);
 });

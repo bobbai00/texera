@@ -74,14 +74,36 @@ function renderSchema(properties: Record<string, object>, initial: Record<string
 }
 
 describe("PropertyForm", () => {
-  it("shows a field for each property, in the backend's order, marking the ones an operator needs", () => {
-    renderForm("CSVFileScan", { fileEncoding: "UTF_8", hasHeader: true });
+  it("shows a field for each setting, in the backend's order, marking the ones an operation needs", () => {
+    const { container } = renderForm("CSVFileScan", { fileEncoding: "UTF_8", hasHeader: true });
 
-    expect(screen.getByLabelText("File *")).toHaveValue("");
     expect(screen.getByRole("combobox", { name: "File Encoding *" })).toHaveTextContent("UTF_8");
     expect(screen.getByLabelText("Limit")).toHaveValue(null);
     expect(screen.getByRole("checkbox", { name: "Header *" })).toBeChecked();
+    expect([...container.querySelectorAll("label")].map(label => label.textContent)).toEqual([
+      "File Encoding *",
+      "Limit",
+      "Offset",
+      "Delimiter",
+      "Header *",
+    ]);
     expect(screen.queryByText("Dummy Property List")).not.toBeInTheDocument();
+  });
+
+  it("leaves out a setting that names a file or a version, which is read into the operation on the canvas", () => {
+    renderForm("CSVFileScan", { fileName: "/dataset/texera/penguins/v1/adelie.csv", hasHeader: true });
+    expect(screen.queryByLabelText("File *")).not.toBeInTheDocument();
+    expect(screen.queryByText("/dataset/texera/penguins/v1/adelie.csv")).not.toBeInTheDocument();
+
+    renderSchema(
+      {
+        datasetVersionPath: { type: "string", title: "Dataset version" },
+        modelName: { type: "string", title: "Model name" },
+      },
+      { datasetVersionPath: "/dataset/texera/penguins/v1" }
+    );
+    expect(screen.queryByLabelText("Dataset version")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Model name" })).toHaveValue("");
   });
 
   it("leaves out a property that is edited somewhere else", () => {
@@ -92,20 +114,27 @@ describe("PropertyForm", () => {
   });
 
   it("reports text, numbers and switches as the values they are, and leaves out what is cleared", async () => {
-    const { user, onChange } = renderForm("CSVFileScan", { fileName: "a", limit: 5, hasHeader: true });
+    const { user, onChange } = renderForm("CSVFileScan", { limit: 5, offset: 1, hasHeader: true });
 
-    await user.type(screen.getByLabelText("File *"), "b");
-    expect(onChange).toHaveBeenLastCalledWith({ fileName: "ab", limit: 5, hasHeader: true });
+    await user.type(screen.getByLabelText("Limit"), "0");
+    expect(onChange).toHaveBeenLastCalledWith({ limit: 50, offset: 1, hasHeader: true });
 
-    await user.clear(screen.getByLabelText("Limit"));
-    expect(onChange).toHaveBeenLastCalledWith({ fileName: "ab", hasHeader: true });
+    await user.clear(screen.getByLabelText("Offset"));
+    expect(onChange).toHaveBeenLastCalledWith({ limit: 50, hasHeader: true });
 
     await user.click(screen.getByRole("checkbox", { name: "Header *" }));
-    expect(onChange).toHaveBeenLastCalledWith({ fileName: "ab", hasHeader: false });
+    expect(onChange).toHaveBeenLastCalledWith({ limit: 50, hasHeader: false });
+  });
 
-    // A property the operator needs stays, as empty text, when its field is emptied.
-    await user.clear(screen.getByLabelText("File *"));
-    expect(onChange).toHaveBeenLastCalledWith({ fileName: "", hasHeader: false });
+  it("keeps a text that an operation needs, as empty text, when its field is emptied", async () => {
+    const values = { attribute: "species", keyword: "Ad", isCaseSensitive: false };
+    const { user, onChange } = renderForm("KeywordSearch", values);
+
+    await user.type(screen.getByLabelText("keywords *"), "elie");
+    expect(onChange).toHaveBeenLastCalledWith({ ...values, keyword: "Adelie" });
+
+    await user.clear(screen.getByLabelText("keywords *"));
+    expect(onChange).toHaveBeenLastCalledWith({ ...values, keyword: "" });
   });
 
   it("edits a list of rows: adds one, fills it from the input's columns, and removes it", async () => {
@@ -150,9 +179,9 @@ describe("PropertyForm", () => {
   });
 
   it("changes nothing when it is disabled", () => {
-    renderForm("CSVFileScan", { fileName: "a", hasHeader: true }, { disabled: true });
+    renderForm("CSVFileScan", { limit: 5, hasHeader: true }, { disabled: true });
 
-    expect(screen.getByLabelText("File *")).toBeDisabled();
+    expect(screen.getByLabelText("Limit")).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "Header *" })).toBeDisabled();
   });
 
@@ -199,33 +228,7 @@ describe("PropertyForm", () => {
     expect(onChange).toHaveBeenLastCalledWith("corners", ["9"]);
   });
 
-  it("edits a dataset's file with the control it is given for it, and as text without one", async () => {
-    const picked = "/dataset/texera/penguins/v1/adelie.csv";
-    const { user, onChange, unmount } = renderForm(
-      "CSVFileScan",
-      { fileName: "" },
-      {
-        controls: {
-          datasetFile: ({ id, value, onChange: pick }) => (
-            <button
-              id={id}
-              onClick={() => pick(picked)}>
-              {value || "Pick a file"}
-            </button>
-          ),
-        },
-      }
-    );
-
-    await user.click(screen.getByRole("button", { name: "File *" }));
-    expect(onChange).toHaveBeenLastCalledWith({ fileName: picked });
-    unmount();
-
-    renderForm("CSVFileScan", { fileName: picked });
-    expect(screen.getByRole("textbox", { name: "File *" })).toHaveValue(picked);
-  });
-
-  it("has the environment a Python operator runs in picked with the control it is given, told what the operator needs", async () => {
+  it("has the environment a Python operation runs in picked with the control it is given, told what the operator needs", async () => {
     // A stand-in for the picker: it says what it was given, and picks environment 7.
     const environment: EnvironmentControl = ({ id, value, required, onChange }) => (
       <button

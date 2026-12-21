@@ -20,7 +20,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExecutionSnapshot, OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { Attribute } from "@/lib/workflow/compilation";
-import { link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
+import { operation, operatorMetadata, read, workflowContent } from "@/testing/workflow";
 import { resourceGraphOf } from "./graph";
 import { type ExecutionShown, progressOf, type ResultStatus, resultStatusesOf } from "./states";
 
@@ -28,7 +28,7 @@ const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operato
 
 /** A scan and a filter after it: the filter's result is the one each case looks at. */
 const chain = resourceGraphOf(
-  workflowContent([operator("CSVFileScan", "scan"), operator("Filter", "filter")], [link("scan", "filter")]),
+  workflowContent([operation("CSVFileScan", "scan"), operation("Filter", "filter")], [read("scan", "filter")]),
   schemas
 );
 const at = (state: string, outputRows = 3): OperatorProgress => ({ state, inputRows: 10, outputRows });
@@ -114,8 +114,8 @@ describe("resultStatusesOf", () => {
     expect(filterResult(shown)).toEqual(expected);
   });
 
-  it("gives each result of an operator with two outputs its state, and rows only to the first, which is read", () => {
-    const graph = resourceGraphOf(workflowContent([operator("Split", "split")]), schemas);
+  it("gives each result of an operation with two outputs its state, and rows only to the first, which is read", () => {
+    const graph = resourceGraphOf(workflowContent([operation("Split", "split")]), schemas);
     const shown: ExecutionShown = {
       progress: { split: at("Completed", 9) },
       results: { split: table(6) },
@@ -140,15 +140,15 @@ describe("resultStatusesOf", () => {
     });
   });
 
-  it("keeps a result of an operator left out of executions planned, whatever is said of the operator", () => {
-    const graph = resourceGraphOf(workflowContent([{ ...operator("Filter", "off"), isDisabled: true }]), schemas);
+  it("keeps a result of an operation left out of executions planned, whatever is said of its operator", () => {
+    const graph = resourceGraphOf(workflowContent([{ ...operation("Filter", "off"), disabled: true }]), schemas);
     expect(resultStatusesOf(graph, { progress: { off: at("Completed") }, results: { off: table(4) } })).toEqual({
       "off:output-0": { state: "planned", visualization: false, earlier: false },
     });
   });
 
   it("says nothing of an operation that makes no result", () => {
-    const graph = resourceGraphOf(workflowContent([{ ...operator("Filter", "sink"), outputPorts: [] }]), schemas);
+    const graph = resourceGraphOf(workflowContent([{ ...operation("Filter", "sink"), outputPorts: [] }]), schemas);
     expect(resultStatusesOf(graph, { progress: { sink: at("Completed") } })).toEqual({});
   });
 });
@@ -192,7 +192,7 @@ describe("progressOf", () => {
       udf: { ...at("Running"), state: "Killed" },
       limit: { ...at("Running"), state: "Killed" },
     });
-    const graph = resourceGraphOf(workflowContent([operator("Limit", "limit")]), schemas);
+    const graph = resourceGraphOf(workflowContent([operation("Limit", "limit")]), schemas);
     const statuses = resultStatusesOf(graph, { progress: progressOf({ ...execution, state: "Killed" }) });
     expect(statuses["limit:output-0"].state).toBe("failed");
   });
