@@ -66,7 +66,7 @@ describe("a session's page", () => {
     const { wid } = addSession(db, { name: "Heavy penguins", content: penguins });
     await openSession(wid);
 
-    const listed = screen.getByRole("complementary", { name: "On this session" });
+    const listed = screen.getByRole("region", { name: "On this session" });
     const read = await within(listed).findByRole("region", { name: "Resources" });
     expect(within(read).getByRole("button", { name: /penguins/ })).toHaveTextContent("Dataset · v1");
     const made = within(listed).getByRole("region", { name: "Results" });
@@ -75,8 +75,25 @@ describe("a session's page", () => {
         .getAllByRole("listitem")
         .map(item => item.textContent)
     ).toEqual([expect.stringContaining("Load penguins"), expect.stringContaining("Heavier ones")]);
-    // The chat comes beside the graph, in a place of its own.
-    expect(screen.getByRole("complementary", { name: "Chat" })).toHaveTextContent("The chat with the agent");
+    // The chat comes beside the graph, in a panel of its own.
+    expect(screen.getByRole("region", { name: "Chat" })).toHaveTextContent("The chat with the agent");
+  });
+
+  it("folds the list and the chat, which stay folded when the page is opened again", async () => {
+    const { wid } = addSession(db, { name: "Heavy penguins", content: penguins });
+    const { user, unmount } = await openSession(wid);
+
+    await user.click(screen.getByRole("button", { name: "Minimize On this session" }));
+    await user.click(screen.getByRole("button", { name: "Minimize Chat" }));
+    expect(screen.queryByRole("region", { name: "On this session" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Chat" })).not.toBeInTheDocument();
+
+    unmount();
+    await openSession(wid);
+    expect(screen.queryByRole("region", { name: "On this session" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "On this session" }));
+    expect(await screen.findByRole("region", { name: "On this session" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Chat" })).not.toBeInTheDocument();
   });
 
   it("shows who is in the session, and each sees the graph change as another changes it", async () => {
@@ -96,7 +113,7 @@ describe("a session's page", () => {
       operators: [{ ...operator("Limit", "limit", { limit: 5 }), customDisplayName: "First five" }],
     });
     grace.document.link(link("filter", "limit"));
-    const made = within(screen.getByRole("complementary", { name: "On this session" })).getByRole("region", {
+    const made = within(screen.getByRole("region", { name: "On this session" })).getByRole("region", {
       name: "Results",
     });
     await waitFor(() => expect(made).toHaveTextContent("First five"));

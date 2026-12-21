@@ -143,11 +143,11 @@ export const TwoPeople: Story = {
     await expect(people).toHaveLength(2);
     await expect(people[0]).toHaveTextContent("Alice (you)");
     await expect(people[1]).toHaveTextContent("Bob");
-    const listed = canvas.getByRole("complementary", { name: "On this session" });
+    const listed = canvas.getByRole("region", { name: "On this session" });
     await expect(within(listed).getByRole("region", { name: "Resources" })).toHaveTextContent("pima-diabetes");
     await expect(within(listed).getByRole("region", { name: "Results" })).toHaveTextContent("52 rows");
     await drawnCanvas(canvasElement, "Resource graph");
-    await expect(canvas.getByRole("complementary", { name: "Chat" })).toBeVisible();
+    await expect(canvas.getByRole("region", { name: "Chat" })).toBeVisible();
   },
 };
 

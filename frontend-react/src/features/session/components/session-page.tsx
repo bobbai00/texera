@@ -18,12 +18,14 @@
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { MessagesSquareIcon } from "lucide-react";
+import { ListIcon, MessagesSquareIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { presenceClassNames } from "@/components/canvas/presence";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { FloatingArea } from "@/components/floating/floating-area";
+import { FloatingPanel } from "@/components/floating/floating-panel";
+import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { PageLink } from "@/components/layout/page-link";
 import { resourceKey, resourceListKey } from "@/components/resource/api";
 import { resourceKinds } from "@/components/resource/kinds";
@@ -47,22 +49,29 @@ export interface SessionPageProps {
   others: Collaborator[];
   /** How what is on the session stands with its room: whether it is saved, and why not, if it is not. */
   saving: { save: SaveState; offline: boolean; problem?: string };
-  /** What is on the session, listed on the left of its graph. */
+  /** What is on the session, listed in a panel docked to the left of its graph. */
   contents: ReactNode;
-  /** The session's graph, which fills the middle of the page. */
+  /** The session's graph, which fills the page under its panels. */
   graph: ReactNode;
-  /** The chat about the session, on the right of its graph. Its place stays, empty, without one. */
+  /**
+   * The chat about the session: a `FloatingPanel` docked to the right of its graph, from another feature. Without one,
+   * a panel there says where it comes.
+   */
   chat?: ReactNode;
   /** Called once the session is deleted, for the page to leave. */
   onDeleted: () => void | Promise<void>;
 }
 
 /**
- * A session's own page: its name and the people in it now on top, what is on it on the left, its graph in the middle,
- * and the chat about it on the right. Whoever may edit it renames it in place, and its owner shares it and deletes it.
+ * A session's own page: its name and the people in it now on top, and under them its graph, with what is on it in a
+ * panel on the left and the chat about it in one on the right. Each panel is minimized, moved and resized as the
+ * editor's are, and stays as the user left it. Whoever may edit the session renames it in place, and its owner shares
+ * it and deletes it.
  */
 export function SessionPage({ session, me, others, saving, contents, graph, chat, onDeleted }: SessionPageProps) {
   const [renaming, setRenaming] = useState(false);
+  const list = useFloatingPanel({ id: "session-contents", dock: "left", size: { width: 288 } });
+  const comingChat = useFloatingPanel({ id: "session-chat", dock: "right", size: { width: 320, height: 240 } });
   const kind = resourceKinds.session;
   const people = me ? [me, ...others] : others;
   return (
@@ -119,29 +128,32 @@ export function SessionPage({ session, me, others, saving, contents, graph, chat
           />
         </div>
       </header>
-      <div className="flex min-h-0 flex-1">
-        <aside
-          aria-label="On this session"
-          className="w-72 shrink-0 overflow-y-auto border-r">
-          {contents}
-        </aside>
-        <FloatingArea
-          className="min-h-0 min-w-0 flex-1"
-          panels={null}>
-          {graph}
-        </FloatingArea>
-        <aside
-          aria-label="Chat"
-          className="flex w-80 shrink-0 flex-col border-l">
-          {chat ?? (
-            <EmptyState
-              icon={MessagesSquareIcon}
-              title="Chat"
-              description="The chat with the agent about this session comes here."
-            />
-          )}
-        </aside>
-      </div>
+      <FloatingArea
+        className="min-h-0 min-w-0 flex-1"
+        panels={
+          <>
+            <FloatingPanel
+              panel={list}
+              title="On this session"
+              icon={ListIcon}>
+              {contents}
+            </FloatingPanel>
+            {chat ?? (
+              <FloatingPanel
+                panel={comingChat}
+                title="Chat"
+                icon={MessagesSquareIcon}>
+                <EmptyState
+                  icon={MessagesSquareIcon}
+                  title="Chat"
+                  description="The chat with the agent about this session comes here."
+                />
+              </FloatingPanel>
+            )}
+          </>
+        }>
+        {graph}
+      </FloatingArea>
     </div>
   );
 }
