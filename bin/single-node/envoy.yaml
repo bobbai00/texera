@@ -189,9 +189,16 @@ static_resources:
                               "@type": type.googleapis.com/envoy.config.route.v3.FilterConfig
                               config: {}
 
-                        # Everything else is the Dashboard service's.
-                        - match: { prefix: / }
-                          route: { cluster: dashboard-service, timeout: 0s, idle_timeout: 60s }
+                        # The room of a workflow being edited: a websocket, silent while no one
+                        # edits, for as long as the page is open.
+                        - match: { path_separated_prefix: /shared-editing }
+                          route: { cluster: shared-editing-service, timeout: 0s, idle_timeout: 86400s }
+
+                        # The React app, and the address itself, which opens it.
+                        - match: { path_separated_prefix: /alpha }
+                          route: { cluster: react-frontend, timeout: 0s, idle_timeout: 60s }
+                        - match: { path: / }
+                          redirect: { path_redirect: /alpha/, response_code: FOUND }
 
   clusters:
     # A computing unit, at the address the access control service answered for its request:
@@ -386,3 +393,33 @@ static_resources:
               - endpoint:
                   address:
                     socket_address: { address: mcp-service, port_value: 9099 }
+    - name: shared-editing-service
+      type: STRICT_DNS
+      connect_timeout: 10s
+      dns_lookup_family: V4_PREFERRED
+      typed_dns_resolver_config:
+        name: envoy.network.dns_resolver.getaddrinfo
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.network.dns_resolver.getaddrinfo.v3.GetAddrInfoDnsResolverConfig
+      load_assignment:
+        cluster_name: shared-editing-service
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: shared-editing-service, port_value: 1235 }
+    - name: react-frontend
+      type: STRICT_DNS
+      connect_timeout: 10s
+      dns_lookup_family: V4_PREFERRED
+      typed_dns_resolver_config:
+        name: envoy.network.dns_resolver.getaddrinfo
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.network.dns_resolver.getaddrinfo.v3.GetAddrInfoDnsResolverConfig
+      load_assignment:
+        cluster_name: react-frontend
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: react-frontend, port_value: 8080 }

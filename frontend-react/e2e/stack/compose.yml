@@ -82,12 +82,7 @@ services:
   dashboard-service: { container_name: texera-react-dashboard-service }
   result-service: { container_name: texera-react-result-service }
   # The unified resource API, /api/v1, which single-node's gateway routes to it.
-  # The catalog hands an execution of a workflow as it stands (POST /api/v1/workflows/{rid}/executions, the MCP tool
-  # execute_workflow) to the shared editing service, which holds the workflow's room.
-  resource-catalog-service:
-    container_name: texera-react-resource-catalog-service
-    environment:
-      SHARED_EDITING_ENDPOINT: "http://shared-editing-service:1235"
+  resource-catalog-service: { container_name: texera-react-resource-catalog-service }
   gateway:
     container_name: texera-react-gateway
     # Reached through `front`, never from the host.
@@ -114,6 +109,13 @@ services:
     container_name: texera-react-shared-editing-service
     build: { context: ../../frontend-react, dockerfile: shared-editing-service/Dockerfile }
     environment: { TEXERA_GATEWAY: "http://dashboard-service:8080" }
+  # The React app behind the gateway, as bin/single-node has it, from this worktree's build.
+  react-frontend:
+    image: nginx:1.30.5-alpine
+    container_name: texera-react-react-frontend
+    volumes:
+      - ../../frontend-react/nginx.conf:/etc/nginx/nginx.conf:ro
+      - { type: bind, source: ../../frontend-react, target: /srv/frontend-react, read_only: true, bind: { create_host_path: false } }
   front:
     image: nginx:1.30.5-alpine
     container_name: texera-react-front
@@ -142,7 +144,6 @@ services:
     image: texera-react-agent-service
     build: { context: ../.., dockerfile: bin/dockerfiles/agent-service.dockerfile }
     environment:
-      SHARED_EDITING_ENDPOINT: "http://shared-editing-service:1235"
       AGENT_MCP_SERVERS: '{"biomcp": {"url": "http://bio-mcp-service:23010/bio-mcp"}}'
   # The Texera MCP Server (mcp-service/), built from the checkout as the agent service is. The agent service reaches
   # it directly, and an MCP client of a user's own through the front and the gateway, at /api/mcp.

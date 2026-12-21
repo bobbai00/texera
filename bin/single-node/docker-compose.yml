@@ -642,6 +642,21 @@ services:
       timeout: 3s
       retries: 10
 
+  # The room of each workflow being edited, which people and agents edit together, and which it
+  # saves: it reaches the other services through the gateway.
+  shared-editing-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io/apache}/texera-shared-editing-service:${IMAGE_TAG:-latest}
+    container_name: shared-editing-service
+    restart: unless-stopped
+    environment:
+      - TEXERA_GATEWAY=http://gateway:8080
+
+  # The React app, its build served at /alpha/: everything it asks for goes through the gateway.
+  react-frontend:
+    image: ${IMAGE_REGISTRY:-ghcr.io/apache}/texera-react-frontend:${IMAGE_TAG:-latest}
+    container_name: react-frontend
+    restart: unless-stopped
+
   # Part 3: the gateway in front of Texera's micro services
   # Envoy, the proxy the Kubernetes deployment runs too, with envoy.yaml saying what Envoy Gateway
   # says there: a request for a service goes to that service, and a computing unit's websocket
@@ -662,6 +677,8 @@ services:
       - result-service
       - resource-catalog-service
       - mcp-service
+      - shared-editing-service
+      - react-frontend
     command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
     volumes:
       - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
