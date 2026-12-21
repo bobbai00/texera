@@ -40,8 +40,9 @@ first time.
 | `api/gen/openapi/` | `tsp compile` | `texera.openapi.yaml`, the contract as OpenAPI 3.0 |
 | `resource-catalog-service/src/gen/java/` | openapi-generator (`jaxrs-spec.yaml`, `templates/jaxrs-spec/`) | JAX-RS interfaces (`org.apache.texera.catalog.api`) and Jackson models (`org.apache.texera.catalog.model`) for the service to implement |
 | the same, `api/Permissions.java` and `api/Kinds.java` | `scripts/generate-tables.ts` | what each operation asks of the caller, and the kinds |
+| `common/workflow-compiler/src/gen/java/` | openapi-generator (the same, with models alone) | Jackson models of a workflow's content (`workflow.tsp`, `org.apache.texera.common.compiler.workflow`), which the workflow compiler reads a workflow with |
 | `frontend-react/src/components/resource/gen/` | `@hey-api/openapi-ts` | types, fetch SDK and TanStack Query options, and `kinds.gen.ts` |
-| `frontend-react/shared-editing-service/gen/` | `@hey-api/openapi-ts` | types alone, for the operations the shared editing service does the work of |
+| `frontend-react/src/lib/contract/gen/` | `@hey-api/openapi-ts` | types alone, for the React app's shared code, which holds a workflow's content, and for the shared editing service, which runs that code and does the work of some operations |
 | `agent-service/src/api/v1/gen/` | `@hey-api/openapi-ts` | types and fetch SDK |
 | `mcp-service/src/gen/` | `@hey-api/openapi-ts` | types and fetch SDK, and `tools.gen.ts`, the MCP tools |
 
@@ -55,6 +56,7 @@ elsewhere) and the bearer token itself, with `client.setConfig`.
 api/
 ├── main.tsp                 # the service: its title, /v1, the extensions the generators read
 ├── common.tsp               # ids, and how a failure is told
+├── workflow.tsp             # a workflow's content: its resources, operations and reads, which no route carries yet
 ├── catalog/
 │   ├── core.tsp             # the kinds, Resource, pages, versions, the Texera-Conversation header
 │   ├── resources.tsp        # the generic routes: /v1/resources, /v1/{kind}

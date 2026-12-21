@@ -34,6 +34,7 @@ import "@typespec/http";
 import "@typespec/openapi";
 import "./common.tsp";
 import "./catalog/main.tsp";
+import "./workflow.tsp";
 
 using Http;
 using OpenAPI;

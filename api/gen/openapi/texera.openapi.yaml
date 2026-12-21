@@ -1983,6 +1983,12 @@ components:
             $ref: '#/components/schemas/ExecutionOperator'
           description: What each operator did so far, for the operators that have started. Where the workflow cannot be executed as it is, the operators that are wrong, each with what is wrong with it.
       description: An execution of a workflow, as it stands when it is read.
+    ExecutionMode:
+      type: string
+      enum:
+        - PIPELINED
+        - MATERIALIZED
+      description: 'How an execution passes rows on: as they come, or once each region is done.'
     ExecutionOperator:
       type: object
       required:
@@ -2126,6 +2132,31 @@ components:
       allOf:
         - $ref: '#/components/schemas/Resource'
       description: "Something kept outside Texera that Texera refers to, pinned at one revision: for now a repository on GitHub. Its name and description are the provider's when it is added."
+    ExternalResourceNode:
+      type: object
+      required:
+        - id
+        - rid
+        - name
+        - revision
+        - position
+      properties:
+        id:
+          type: string
+          description: Its id on the workflow.
+        rid:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The external resource.
+        name:
+          type: string
+          description: Its name when it was put on the workflow.
+        revision:
+          type: string
+          description: The commit it is read at.
+        position:
+          $ref: '#/components/schemas/Point'
+      description: 'An external resource on a workflow, at one revision: a repository whose code operations were made from.'
     ExternalResourcePage:
       type: object
       required:
@@ -2496,12 +2527,146 @@ components:
           additionalProperties: {}
           description: What to keep beside the content.
       description: A message to append.
+    Note:
+      type: object
+      required:
+        - id
+        - comments
+        - position
+      properties:
+        id:
+          type: string
+          description: Its id on the workflow.
+        comments:
+          type: array
+          items:
+            $ref: '#/components/schemas/NoteComment'
+        position:
+          $ref: '#/components/schemas/Point'
+      description: 'A note on a workflow: a thread of comments, at its place.'
+    NoteComment:
+      type: object
+      required:
+        - content
+        - creationTime
+        - creatorName
+        - creatorID
+      properties:
+        content:
+          type: string
+        creationTime:
+          type: string
+          format: date-time
+        creatorName:
+          type: string
+        creatorID:
+          $ref: '#/components/schemas/Uid'
+      description: A comment in a note.
+    OperationNode:
+      type: object
+      required:
+        - id
+        - operatorType
+        - operatorVersion
+        - settings
+        - inputPorts
+        - outputPorts
+        - position
+      properties:
+        id:
+          type: string
+          description: Its id on the workflow, which is also its operator's id in an execution.
+        operatorType:
+          type: string
+        operatorVersion:
+          type: string
+        name:
+          type: string
+          description: The name it goes by on the workflow. Left out, its operator type's name.
+        settings:
+          type: object
+          additionalProperties: {}
+          description: The values of its operator type's settings, as the type's schema describes them. A setting that is a port takes its value from the read into that port instead.
+        inputPorts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Port'
+          description: Its input data ports, which read results, in their order.
+        outputPorts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Port'
+          description: 'Its output ports, in their order: each makes one result.'
+        disabled:
+          type: boolean
+          description: Whether executions leave it out. It stays on the workflow, and so do its results.
+        position:
+          $ref: '#/components/schemas/Point'
+      description: 'An operation: an operator, with its settings and its code, which makes results from what it reads.'
+    Point:
+      type: object
+      required:
+        - x
+        - 'y'
+      properties:
+        x:
+          type: number
+          format: double
+        'y':
+          type: number
+          format: double
+      description: A place on a workflow's canvas.
+    Port:
+      type: object
+      required:
+        - portID
+      properties:
+        portID:
+          type: string
+          description: 'Its side and its place on that side: input-0, output-1.'
+        displayName:
+          type: string
+          description: What the operator type calls it.
+        disallowMultiInputs:
+          type: boolean
+          description: Whether an input port reads one result at most.
+        isDynamicPort:
+          type: boolean
+          description: Whether the port was added to an operation whose operator type allows more.
+      description: One data port of an operation, as its operator type describes it.
     Privilege:
       type: string
       enum:
         - READ
         - WRITE
       description: "What a resource's access list gives a user: to read it, or to read and change it."
+    Read:
+      type: object
+      required:
+        - id
+        - resource
+        - operation
+        - port
+      properties:
+        id:
+          type: string
+          description: Its id on the workflow.
+        resource:
+          type: string
+          description: 'What is read: a version, an external resource or a result, by its id on the workflow.'
+        operation:
+          type: string
+          description: The operation that reads it, by its id.
+        port:
+          type: string
+          description: "The port it is read into. A data port, by its id (input-0), reads results. The other ports stand for a setting, and each takes one resource: setting:<key> is a setting that names a file or a version, such as a scan's file, and parameter:<name> a parameter of a UDF that takes a version. The code port, code, takes one read of an external resource for each file the operation's code was made from."
+        file:
+          type: string
+          description: 'The file that is read: of a version, where the setting names a file; of an external resource, the file the code was made from.'
+        symbol:
+          type: string
+          description: Of the file the code was made from, the function or the class it was made from.
+      description: 'A resource that one input port of an operation reads: a "reads" edge.'
     ReadResource:
       type: object
       required:
@@ -2661,6 +2826,30 @@ components:
           type: string
           description: The type of its values, such as string, integer or double.
       description: A column of a result.
+    ResultNode:
+      type: object
+      required:
+        - id
+        - operation
+        - port
+        - kept
+        - position
+      properties:
+        id:
+          type: string
+          description: Its id on the workflow.
+        operation:
+          type: string
+          description: The operation that makes it, by its id.
+        port:
+          type: string
+          description: The output port that makes it, by the port's id.
+        kept:
+          type: boolean
+          description: Whether an execution keeps it, to be looked at once the execution is over.
+        position:
+          $ref: '#/components/schemas/Point'
+      description: 'What one output port of an operation makes. Each output port of each operation makes one result, which comes and goes with the operation: the operation and the port are its one "makes" edge.'
     Rid:
       type: integer
       format: int32
@@ -2728,6 +2917,22 @@ components:
           type: string
           description: The name the version was given, where it has one.
       description: 'A version of a resource: a state of it that was kept, read again by its number.'
+    VersionNode:
+      type: object
+      required:
+        - id
+        - path
+        - position
+      properties:
+        id:
+          type: string
+          description: Its id on the workflow.
+        path:
+          type: string
+          description: "The version, by the path operators name it with: /dataset/<owner's email>/<dataset's name>/<version's name>, or /model/... for a model's. A read of it names the file it reads."
+        position:
+          $ref: '#/components/schemas/Point'
+      description: A version of a dataset or of a model on a workflow.
     VersionPage:
       type: object
       required:
@@ -2742,6 +2947,58 @@ components:
       type: integer
       format: int32
       description: The number of a version within its resource, starting at 1.
+    WorkflowContent:
+      type: object
+      required:
+        - versions
+        - externalResources
+        - results
+        - operations
+        - reads
+        - notes
+        - settings
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/VersionNode'
+        externalResources:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExternalResourceNode'
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResultNode'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperationNode'
+        reads:
+          type: array
+          items:
+            $ref: '#/components/schemas/Read'
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Note'
+        settings:
+          $ref: '#/components/schemas/WorkflowSettings'
+      description: "A workflow's content: its resources, its operations, what each operation reads, its notes and its settings. Each id is unique in the content."
+    WorkflowSettings:
+      type: object
+      required:
+        - dataTransferBatchSize
+      properties:
+        dataTransferBatchSize:
+          type: integer
+          format: int32
+          description: How many rows go from one operator to the next at once.
+        executionMode:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionMode'
+          description: Left out, the site's default.
+      description: How a workflow is executed.
   securitySchemes:
     BearerAuth:
       type: http

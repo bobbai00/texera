@@ -54,7 +54,7 @@ export default defineConfig([
     "src/routeTree.gen.ts",
     "src/components/ui",
     "src/components/resource/gen",
-    "shared-editing-service/gen",
+    "src/lib/contract/gen",
   ]),
   {
     files: ["**/*.{ts,tsx}"],

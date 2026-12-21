@@ -25,4 +25,6 @@ options:
       - 3.0.0
     output-file: "texera.openapi.yaml"
     file-type: yaml
-    omit-unreachable-types: true
+    # Every type of the contract, a route's or not: a workflow's content (workflow.tsp) is carried by the
+    # services' own routes, and the generators write its types from here.
+    omit-unreachable-types: false

@@ -30,7 +30,7 @@ import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
 import { signedInUserFor, signInAs } from "@/testing/sign-in";
 import { link, operator, workflowContent } from "@/testing/workflow";
-import type { Execution, ExecutionResult } from "./gen/types.gen";
+import type { Execution, ExecutionResult } from "@/lib/contract/gen/types.gen";
 
 // A workflow's executions are tested as they are used: the service is asked for someone who is not at the canvas,
 // and works with the fake backend and its fake engine.

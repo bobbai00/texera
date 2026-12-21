@@ -39,6 +39,11 @@ libraryDependencies ++= Seq(
   "org.scalatest" %% "scalatest" % "3.2.15" % Test
 )
 
+// The models of a workflow's content, generated from the contract (api/workflow.tsp), which the
+// compiler reads a workflow with. They are checked in: `cd api && bun run generate` writes them,
+// and `bun run check-drift` fails when they are stale.
+Compile / unmanagedSourceDirectories += baseDirectory.value / "src" / "gen" / "java"
+
 // Arrow 19's transitive deps (via WorkflowOperator -> WorkflowCore) pull
 // jackson-databind past the 2.18 line that jackson-module-scala is pinned to;
 // force the Jackson core family back so the Scala module can initialize in

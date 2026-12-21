@@ -46,7 +46,7 @@ import type {
   ExecutionOperator,
   ExecutionResult,
   ExecutionState,
-} from "./gen/types.gen";
+} from "@/lib/contract/gen/types.gen";
 import { nameOf } from "@/lib/workflow/diff";
 import { readContent } from "@/lib/workflow/document";
 import type { WorkflowContent } from "@/lib/workflow/model";

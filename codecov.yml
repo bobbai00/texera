@@ -43,7 +43,9 @@ ignore:
   - "**/src_managed/**"          # sbt JOOQ / scalapb-generated sources
   # Generated from the Texera API contract (api/): interfaces, models and clients.
   - "resource-catalog-service/src/gen/**"
+  - "common/workflow-compiler/src/gen/**"
   - "frontend-react/src/components/resource/gen/**"
+  - "frontend-react/src/lib/contract/gen/**"
   - "agent-service/src/api/v1/gen/**"
   - "mcp-service/src/gen/**"
   # Build / install output — never source-of-truth.

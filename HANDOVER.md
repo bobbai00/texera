@@ -882,8 +882,8 @@ for a long call: one call that executes and waits a short while, and one that re
       it, and says how it stands. The result service reads what it kept.
    4. The gateway has one rule for these paths (`routes.yaml`): to the catalog, with 180 seconds to answer where
       Envoy gives 15.
-   5. The service takes the contract's shapes from types generated for it (`shared-editing-service/gen/`, types
-      alone): it may import from the app only what `lib/` holds. `api/README.md` has the steps ("An Operation
+   5. The service takes the contract's shapes from types generated for the app's shared code (`src/lib/contract/gen/`,
+      types alone, since step 2 of the new plan): it may import from the app only what `lib/` holds. `api/README.md` has the steps ("An Operation
       Another Service Does The Work Of").
    6. `http.ts` holds what the room API and the execution API share, and `api.ts` sends a request to the one it is
       for. `upstreamFirst` moved to `lib/workflow/plan.ts`, for the service and the app's execution client alike.

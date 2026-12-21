@@ -428,6 +428,11 @@ export type Execution = {
 };
 
 /**
+ * How an execution passes rows on: as they come, or once each region is done.
+ */
+export type ExecutionMode = 'PIPELINED' | 'MATERIALIZED';
+
+/**
  * What one operator did in an execution, as it was last recorded.
  */
 export type ExecutionOperator = {
@@ -550,6 +555,29 @@ export type ExternalResource = Resource & {
      * How many files it holds at its revision.
      */
     fileCount: number;
+};
+
+/**
+ * An external resource on a workflow, at one revision: a repository whose code operations were made from.
+ */
+export type ExternalResourceNode = {
+    /**
+     * Its id on the workflow.
+     */
+    id: string;
+    /**
+     * The external resource.
+     */
+    rid: Rid;
+    /**
+     * Its name when it was put on the workflow.
+     */
+    name: string;
+    /**
+     * The commit it is read at.
+     */
+    revision: string;
+    position: Point;
 };
 
 /**
@@ -859,9 +887,126 @@ export type NewMessage = {
 };
 
 /**
+ * A note on a workflow: a thread of comments, at its place.
+ */
+export type Note = {
+    /**
+     * Its id on the workflow.
+     */
+    id: string;
+    comments: Array<NoteComment>;
+    position: Point;
+};
+
+/**
+ * A comment in a note.
+ */
+export type NoteComment = {
+    content: string;
+    creationTime: string;
+    creatorName: string;
+    creatorID: Uid;
+};
+
+/**
+ * An operation: an operator, with its settings and its code, which makes results from what it reads.
+ */
+export type OperationNode = {
+    /**
+     * Its id on the workflow, which is also its operator's id in an execution.
+     */
+    id: string;
+    operatorType: string;
+    operatorVersion: string;
+    /**
+     * The name it goes by on the workflow. Left out, its operator type's name.
+     */
+    name?: string;
+    /**
+     * The values of its operator type's settings, as the type's schema describes them. A setting that is a port takes its value from the read into that port instead.
+     */
+    settings: {
+        [key: string]: unknown;
+    };
+    /**
+     * Its input data ports, which read results, in their order.
+     */
+    inputPorts: Array<Port>;
+    /**
+     * Its output ports, in their order: each makes one result.
+     */
+    outputPorts: Array<Port>;
+    /**
+     * Whether executions leave it out. It stays on the workflow, and so do its results.
+     */
+    disabled?: boolean;
+    position: Point;
+};
+
+/**
+ * A place on a workflow's canvas.
+ */
+export type Point = {
+    x: number;
+    y: number;
+};
+
+/**
+ * One data port of an operation, as its operator type describes it.
+ */
+export type Port = {
+    /**
+     * Its side and its place on that side: input-0, output-1.
+     */
+    portID: string;
+    /**
+     * What the operator type calls it.
+     */
+    displayName?: string;
+    /**
+     * Whether an input port reads one result at most.
+     */
+    disallowMultiInputs?: boolean;
+    /**
+     * Whether the port was added to an operation whose operator type allows more.
+     */
+    isDynamicPort?: boolean;
+};
+
+/**
  * What a resource's access list gives a user: to read it, or to read and change it.
  */
 export type Privilege = 'READ' | 'WRITE';
+
+/**
+ * A resource that one input port of an operation reads: a "reads" edge.
+ */
+export type Read = {
+    /**
+     * Its id on the workflow.
+     */
+    id: string;
+    /**
+     * What is read: a version, an external resource or a result, by its id on the workflow.
+     */
+    resource: string;
+    /**
+     * The operation that reads it, by its id.
+     */
+    operation: string;
+    /**
+     * The port it is read into. A data port, by its id (input-0), reads results. The other ports stand for a setting, and each takes one resource: setting:<key> is a setting that names a file or a version, such as a scan's file, and parameter:<name> a parameter of a UDF that takes a version. The code port, code, takes one read of an external resource for each file the operation's code was made from.
+     */
+    port: string;
+    /**
+     * The file that is read: of a version, where the setting names a file; of an external resource, the file the code was made from.
+     */
+    file?: string;
+    /**
+     * Of the file the code was made from, the function or the class it was made from.
+     */
+    symbol?: string;
+};
 
 /**
  * A resource that a conversation read.
@@ -964,6 +1109,29 @@ export type ResultColumn = {
 };
 
 /**
+ * What one output port of an operation makes. Each output port of each operation makes one result, which comes and goes with the operation: the operation and the port are its one "makes" edge.
+ */
+export type ResultNode = {
+    /**
+     * Its id on the workflow.
+     */
+    id: string;
+    /**
+     * The operation that makes it, by its id.
+     */
+    operation: string;
+    /**
+     * The output port that makes it, by the port's id.
+     */
+    port: string;
+    /**
+     * Whether an execution keeps it, to be looked at once the execution is over.
+     */
+    kept: boolean;
+    position: Point;
+};
+
+/**
  * The id of a resource. One sequence numbers the resources of every kind, so a rid names one resource whatever its kind.
  */
 export type Rid = number;
@@ -1030,6 +1198,21 @@ export type Version = {
 };
 
 /**
+ * A version of a dataset or of a model on a workflow.
+ */
+export type VersionNode = {
+    /**
+     * Its id on the workflow.
+     */
+    id: string;
+    /**
+     * The version, by the path operators name it with: /dataset/<owner's email>/<dataset's name>/<version's name>, or /model/... for a model's. A read of it names the file it reads.
+     */
+    path: string;
+    position: Point;
+};
+
+/**
  * The versions of a resource, newest first.
  */
 export type VersionPage = {
@@ -1040,6 +1223,33 @@ export type VersionPage = {
  * The number of a version within its resource, starting at 1.
  */
 export type Vno = number;
+
+/**
+ * A workflow's content: its resources, its operations, what each operation reads, its notes and its settings. Each id is unique in the content.
+ */
+export type WorkflowContent = {
+    versions: Array<VersionNode>;
+    externalResources: Array<ExternalResourceNode>;
+    results: Array<ResultNode>;
+    operations: Array<OperationNode>;
+    reads: Array<Read>;
+    notes: Array<Note>;
+    settings: WorkflowSettings;
+};
+
+/**
+ * How a workflow is executed.
+ */
+export type WorkflowSettings = {
+    /**
+     * How many rows go from one operator to the next at once.
+     */
+    dataTransferBatchSize: number;
+    /**
+     * Left out, the site's default.
+     */
+    executionMode?: ExecutionMode;
+};
 
 /**
  * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.

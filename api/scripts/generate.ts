@@ -20,7 +20,8 @@
 // Generates everything that is derived from the contract:
 //
 //   1. the OpenAPI document, from the TypeSpec source (tsp compile)
-//   2. the server's JAX-RS interfaces and models (openapi-generator, jaxrs-spec.yaml, templates/jaxrs-spec)
+//   2. the server's JAX-RS interfaces and models, and the workflow compiler's models of a workflow's content
+//      (openapi-generator, jaxrs-spec.yaml, templates/jaxrs-spec)
 //   3. the TypeScript client of each consumer (@hey-api/openapi-ts)
 //   4. the tables of kinds, permissions and MCP tools (generate-tables.ts)
 //
@@ -43,13 +44,20 @@ const repository = resolve(api, "..");
 const GENERATED = {
   openapi: "api/gen",
   server: "resource-catalog-service/src/gen",
+  compilerModels: "common/workflow-compiler/src/gen",
   reactClient: "frontend-react/src/components/resource/gen",
-  sharedEditingTypes: "frontend-react/shared-editing-service/gen",
+  contractTypes: "frontend-react/src/lib/contract/gen",
   agentClient: "agent-service/src/api/v1/gen",
   mcpClient: "mcp-service/src/gen",
 } as const;
 
 const OPENAPI_FILE = `${GENERATED.openapi}/openapi/texera.openapi.yaml`;
+
+/** The schema the workflow compiler reads a workflow with (workflow.tsp): it and the schemas it names are its models. */
+const WORKFLOW_CONTENT = "WorkflowContent";
+
+/** The package of the workflow compiler's models, beside its own (org.apache.texera.common.compiler). */
+const COMPILER_MODEL_PACKAGE = "org.apache.texera.common.compiler.workflow";
 
 /** The first line of every generated file, which says that it is generated: here, without the comment's mark. */
 const note = (generator: string) => `Generated from the Texera API contract (api/) by ${generator}. Do not edit.`;
@@ -94,15 +102,60 @@ async function generateOpenApi(stage: string): Promise<void> {
   await sign(join(stage, OPENAPI_FILE), `# ${note("tsp compile")}`);
 }
 
-/** 2. The server's interfaces and models, each file signed in its first line. */
-async function generateServer(stage: string): Promise<void> {
-  const output = join(stage, "resource-catalog-service");
+/** What of the OpenAPI document this script reads: the routes, and the components they and others name. */
+interface OpenApiDocument {
+  paths: Record<string, unknown>;
+  components: Record<string, Record<string, unknown>>;
+}
+
+/**
+ * The schemas that `start` names, wherever under it and through whatever component, and those that they name in turn:
+ * a route names a schema in its body, and in a parameter that is a component of its own.
+ */
+function schemasNamed(document: OpenApiDocument, start: unknown): Set<string> {
+  const found = new Set<string>();
+  const followed = new Set<string>();
+  const pending = [start];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (Array.isArray(value)) pending.push(...(value as unknown[]));
+    else if (typeof value === "object" && value !== null) {
+      for (const [key, inner] of Object.entries(value)) {
+        // "#/components/schemas/Version", "#/components/parameters/Paging.limit"
+        const [, section, name] = key === "$ref" && typeof inner === "string" ? inner.split("/").slice(1) : [];
+        if (section === undefined || name === undefined) pending.push(inner);
+        else if (!followed.has(`${section}/${name}`)) {
+          followed.add(`${section}/${name}`);
+          if (section === "schemas") found.add(name);
+          pending.push(document.components[section]?.[name]);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Runs openapi-generator with jaxrs-spec.yaml, changed as `change` says, into `folder` of the stage, and signs each
+ * file it writes in its first line. It must write Java sources alone.
+ */
+async function generateJava(stage: string, folder: string, change: Record<string, unknown>): Promise<void> {
+  const config = join(stage, `${folder.replaceAll("/", "-")}.openapi-generator.json`);
+  await writeFile(
+    config,
+    JSON.stringify({
+      ...(Bun.YAML.parse(await readFile(join(api, "jaxrs-spec.yaml"), "utf8")) as object),
+      ...change,
+    })
+  );
+  // The module's root: the configuration's sourceFolder, src/gen/java, is within it.
+  const output = join(stage, folder.replace(/\/src\/gen$/, ""));
   await tool("openapi-generator", [
     process.execPath,
     join(api, "node_modules/@openapitools/openapi-generator-cli/main.js"),
     "generate",
     "--config",
-    "jaxrs-spec.yaml",
+    config,
     "--input-spec",
     join(stage, OPENAPI_FILE),
     "--template-dir",
@@ -110,23 +163,46 @@ async function generateServer(stage: string): Promise<void> {
     "--output",
     output,
   ]);
+  await rm(config);
 
-  const sources = join(stage, GENERATED.server);
   const written = await filesUnder(output);
   const outside = written.filter(file => !file.startsWith("src/gen/java/") || !file.endsWith(".java"));
   if (outside.length > 0) throw new Error(`openapi-generator wrote more than Java sources: ${outside.join(", ")}`);
+  const sources = join(stage, folder);
   for (const file of await filesUnder(sources)) await sign(join(sources, file), `// ${note("openapi-generator")}`);
 }
 
 /**
- * 3. One client, three times: the types and the fetch SDK, and for the React app its TanStack Query options too. The
- * shared editing service does the work of a part of the API and calls none of it, so it gets the types alone.
+ * 2. The Java of the contract, each class where it is used: the server's interfaces with the models its routes name,
+ * and the models of a workflow's content, which the workflow compiler reads a workflow with. Neither has the other's.
+ */
+async function generateJavaSources(stage: string): Promise<void> {
+  const document = Bun.YAML.parse(await readFile(join(stage, OPENAPI_FILE), "utf8")) as OpenApiDocument;
+  // A list of models in a configuration file is written with commas.
+  const models = (names: Set<string>) => [...names].sort().join(",");
+  await generateJava(stage, GENERATED.server, {
+    globalProperties: {
+      apis: "",
+      models: models(schemasNamed(document, document.paths)),
+    },
+  });
+  const workflow = schemasNamed(document, document.components.schemas?.[WORKFLOW_CONTENT]).add(WORKFLOW_CONTENT);
+  await generateJava(stage, GENERATED.compilerModels, {
+    modelPackage: COMPILER_MODEL_PACKAGE,
+    globalProperties: { models: models(workflow) },
+  });
+}
+
+/**
+ * 3. One client, four times: the types and the fetch SDK, and for the React app its TanStack Query options too. The
+ * React app's shared code (lib/) gets the types alone: it holds a workflow's content, and the shared editing service,
+ * which runs it too, does the work of a part of the API and calls none of it.
  */
 async function generateClients(stage: string): Promise<void> {
   const sdk = ["@hey-api/typescript", "@hey-api/sdk", "@hey-api/client-fetch"] as const;
   const clients = [
     { folder: GENERATED.reactClient, plugins: [...sdk, "@tanstack/react-query"] as const },
-    { folder: GENERATED.sharedEditingTypes, plugins: ["@hey-api/typescript"] as const },
+    { folder: GENERATED.contractTypes, plugins: ["@hey-api/typescript"] as const },
     { folder: GENERATED.agentClient, plugins: sdk },
     { folder: GENERATED.mcpClient, plugins: sdk },
   ];
@@ -199,7 +275,7 @@ const check = process.argv.includes("--check");
 const stage = await mkdtemp(join(tmpdir(), "texera-api-"));
 try {
   await generateOpenApi(stage);
-  await generateServer(stage);
+  await generateJavaSources(stage);
   await generateClients(stage);
   const counts = await writeTables({ spec: join(stage, OPENAPI_FILE), root: stage });
   const summary = `${counts.operations} operations, ${counts.kinds} kinds, ${counts.tools} MCP tools`;
