@@ -52,7 +52,7 @@ const onset: ResourceReference = {
   framework: "sklearn",
   format: "joblib",
   version: "v1 - fitted",
-  path: "/model/texera/Onset-risk/v1 - fitted",
+  vno: 1,
 };
 const cohort: ResourceReference = {
   kind: "dataset",
@@ -61,7 +61,7 @@ const cohort: ResourceReference = {
   ownerEmail: "texera",
   description: "154 women screened at a clinic",
   version: "v1",
-  path: "/dataset/texera/Screening-cohort/v1",
+  vno: 1,
 };
 
 /** An answer's line that is a link to a resource and nothing more: where the chat draws the resource's card. */

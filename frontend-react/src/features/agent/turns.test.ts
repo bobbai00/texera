@@ -73,8 +73,8 @@ describe("turnsOf", () => {
       step("m1", {
         content: "I'll read the file first.",
         toolCalls: [
-          { toolName: "read_file", toolCallId: "c1", input: { path: "/dataset/a@b/Spots/v1/spots.csv" } },
-          { toolName: "execute_workflow", toolCallId: "c2", input: { operatorIds: ["op1"] } },
+          { toolName: "read_file", toolCallId: "c1", input: { kind: "dataset", rid: 9, vno: 1, file: "spots.csv" } },
+          { toolName: "execute_workflow", toolCallId: "c2", input: { result: "op1" } },
         ],
         toolResults: [{ toolCallId: "c1", output: "spots.csv (2 KB):\na,b" }],
       }),
@@ -98,8 +98,9 @@ describe("turnsOf", () => {
   });
 
   it("says what the agent did in a line each, how each went, and what each tool was given and answered", () => {
-    const read = { path: "/dataset/a@b/Pima/v1/pima.csv" };
-    const batch = { operators: [{ operatorId: "op1", operatorType: "CSVFileScan", summary: "Load the cohort" }] };
+    // A file of a version, by its path in the version: what the line names is the file.
+    const read = { kind: "dataset", rid: 7, vno: 1, file: "cohort/pima.csv" };
+    const batch = { operations: [{ id: "op1", operatorType: "CSVFileScan", name: "Load the cohort" }] };
     const steps = [
       said("m1", "Build it"),
       step("m1", {
@@ -112,7 +113,7 @@ describe("turnsOf", () => {
         toolResults: [{ toolCallId: "c2", output: "[ERROR] Unknown operator type", isError: true }],
       }),
       step("m1", {
-        toolCalls: [{ toolName: "execute_workflow", toolCallId: "c3", input: { operatorIds: ["op1"] } }],
+        toolCalls: [{ toolName: "execute_workflow", toolCallId: "c3", input: { result: "op1" } }],
       }),
     ];
     const [turn] = turnsOf(steps);
@@ -131,7 +132,7 @@ describe("turnsOf", () => {
       },
       {
         id: "c2",
-        label: "Wrote 1 operator",
+        label: "Wrote 1 operation",
         detail: "Load the cohort",
         state: "failed",
         problem: "Unknown operator type",
@@ -144,7 +145,7 @@ describe("turnsOf", () => {
         label: "Executed the workflow",
         detail: "up to op1",
         state: "running",
-        given: laidOut({ operatorIds: ["op1"] }),
+        given: laidOut({ result: "op1" }),
         step: steps[3].id,
       },
     ]);
@@ -156,33 +157,34 @@ describe("turnsOf", () => {
     expect(turnsOf(steps, true)[0].activities.at(-1)?.state).toBe("failed");
   });
 
-  it("says of a batch how many operators it wrote and removed, the version it saved and the execution it started", () => {
+  it("says of a batch how many operations it wrote and how much it deleted, the version it saved and the execution it started", () => {
     const batch = (toolCallId: string, input: Record<string, unknown>, output: unknown = "Done.") => ({
       toolCalls: [{ toolName: "edit_workflow", toolCallId, input }],
       toolResults: [{ toolCallId, output }],
     });
-    const scan = { operatorId: "op1", operatorType: "CSVFileScan", summary: "Load the sales" };
-    const filter = { operatorId: "op2", operatorType: "Filter" };
+    const scan = { id: "op1", operatorType: "CSVFileScan", name: "Load the sales" };
+    const filter = { id: "op2", operatorType: "Filter" };
     const [turn] = turnsOf([
       said("m1", "Which fruit sold best?"),
       step(
         "m1",
         batch(
           "c1",
-          { operators: [scan, filter] },
+          { operations: [scan, filter] },
           { text: "Wrote op1, op2.", workflow: { id: 56, version: 4 }, execution: { id: 91 } }
         )
       ),
-      step("m1", batch("c2", { operators: [filter], delete: ["op7", "op8"] })),
+      // What a batch deletes may be operations, versions and external resources alike.
+      step("m1", batch("c2", { operations: [filter], delete: ["op7", "version-1"] })),
       step("m1", batch("c3", { delete: ["op2"] })),
       step("m1", batch("c4", {})),
     ]);
 
     expect(turn.activities.map(({ label, detail, version, execution }) => [label, detail, version, execution])).toEqual(
       [
-        ["Wrote 2 operators", "Load the sales, Filter", 4, 91],
-        ["Wrote 1 operator, removed 2 operators", "Filter", undefined, undefined],
-        ["Removed 1 operator", "op2", undefined, undefined],
+        ["Wrote 2 operations", "Load the sales, Filter", 4, 91],
+        ["Wrote 1 operation, deleted 2 from the workflow", "Filter", undefined, undefined],
+        ["Deleted 1 from the workflow", "op2", undefined, undefined],
         ["Changed the workflow", undefined, undefined, undefined],
       ]
     );
@@ -193,7 +195,7 @@ describe("turnsOf", () => {
       said("m1", "Read it"),
       step("m1", {
         toolCalls: [
-          { toolName: "read_file", toolCallId: "c1", input: { path: "/dataset/a@b/Pima/v1/pima.csv" } },
+          { toolName: "read_file", toolCallId: "c1", input: { kind: "dataset", rid: 7, vno: 1, file: "pima.csv" } },
           { toolName: "list_resources", toolCallId: "c2", input: { kind: "dataset", query: "y".repeat(7000) } },
           { toolName: "get_workflow", toolCallId: "c3", input: {} },
         ],
@@ -229,15 +231,15 @@ describe("turnsOf", () => {
       call("list_operator_types", "c4"),
       call("get_operator_schema", "c5", { operatorTypes: ["CSVFileScan", "Filter"] }),
       call("edit_workflow", "c6", {
-        operators: [{ operatorId: "op1", operatorType: "CSVFileScan", summary: "Load the cohort" }],
+        operations: [{ id: "op1", operatorType: "CSVFileScan", name: "Load the cohort" }],
         delete: ["op2"],
       }),
-      call("execute_workflow", "c9", { operatorIds: ["op1"] }),
+      call("execute_workflow", "c9", { result: "op1:output-0" }),
       call("execute_workflow", "c9b"),
       call("get_operator_result", "c10", { operatorId: "op1" }),
       call("list_resources", "c11", { kind: "dataset", query: "cohort" }),
       call("describe_resource", "c12", { kind: "model", name: "Onset-risk" }),
-      call("read_file", "c13", { path: "/dataset/a@b/Pima/v1/pima.csv" }),
+      call("read_file", "c13", { kind: "dataset", rid: 7, vno: 1, file: "pima.csv" }),
       call("keep_as_dataset", "c14", { name: "pima-ab12", newName: "Pima" }),
       call("list_computing_units", "c15"),
       call("use_computing_unit", "c16", { computingUnitId: 4 }),
@@ -257,8 +259,8 @@ describe("turnsOf", () => {
       ["Read the workflow", undefined],
       ["Looked up the operator types", undefined],
       ["Read about operator types", "CSVFileScan, Filter"],
-      ["Wrote 1 operator, removed 1 operator", "Load the cohort"],
-      ["Executed the workflow", "up to op1"],
+      ["Wrote 1 operation, deleted 1 from the workflow", "Load the cohort"],
+      ["Executed the workflow", "up to op1:output-0"],
       ["Executed the workflow", undefined],
       ["Read a result", "of op1"],
       ["Looked for datasets", "cohort"],

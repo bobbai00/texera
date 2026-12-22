@@ -276,11 +276,11 @@ const fileOf = (path: unknown) => (typeof path === "string" ? (path.split("/").f
 /** The names a tool was given, in a list: the operator types it asked about. */
 const namesOf = (value: unknown) => (Array.isArray(value) ? value.map(word).filter(Boolean).join(", ") : word(value));
 
-/** The operators a batch writes, as the agent names each: what it is for, or else its type. */
-const writtenOf = (operators: unknown) =>
-  (Array.isArray(operators) ? operators : []).map(each => summaryOf((each ?? {}) as Record<string, unknown>));
+/** The operations a batch writes, as the agent names each: the name it gave it, or else its type. */
+const writtenOf = (operations: unknown) =>
+  (Array.isArray(operations) ? operations : []).map(each => calledOf((each ?? {}) as Record<string, unknown>));
 
-/** So many of something, in words: "1 operator", "4 operators". */
+/** So many of something, in words: "1 operation", "4 operations". */
 const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /**
@@ -297,27 +297,30 @@ const labels: Record<string, (input: Record<string, unknown>, output: unknown) =
       return { label: `Looked for ${input.kind === "model" ? "models" : "datasets"}`, ...(detail && { detail }) };
     },
     describe_resource: input => ({ label: `Read about the ${word(input.kind)}`, detail: word(input.name) }),
-    read_file: input => ({ label: "Read a file", detail: fileOf(input.path) }),
+    // A file of a version, by its path in the version.
+    read_file: input => ({ label: "Read a file", detail: fileOf(input.file) }),
     keep_as_dataset: input => ({ label: "Kept a dataset", detail: word(input.newName) }),
     start_workflow: input => ({ label: "Started a workflow", detail: word(input.name) }),
     get_workflow: () => ({ label: "Read the workflow" }),
     list_operator_types: () => ({ label: "Looked up the operator types" }),
     get_operator_schema: input => ({ label: "Read about operator types", detail: namesOf(input.operatorTypes) }),
-    // One batch: the operators it writes, new or changed, and those it removes.
+    // One batch: the operations it writes, new or changed, and what it deletes, which may be operations, versions and
+    // external resources alike: their ids alone do not say which.
     [editTool]: input => {
-      const written = writtenOf(input.operators);
-      const removed = Array.isArray(input.delete) ? input.delete.length : 0;
+      const written = writtenOf(input.operations);
+      const deleted = Array.isArray(input.delete) ? input.delete.length : 0;
       const label = [
-        written.length > 0 && `Wrote ${counted(written.length, "operator")}`,
-        removed > 0 && `${written.length > 0 ? "removed" : "Removed"} ${counted(removed, "operator")}`,
+        written.length > 0 && `Wrote ${counted(written.length, "operation")}`,
+        deleted > 0 && `${written.length > 0 ? "deleted" : "Deleted"} ${deleted} from the workflow`,
       ]
         .filter(Boolean)
         .join(", ");
       const detail = written.length > 0 ? written.join(", ") : namesOf(input.delete);
       return { label: label || "Changed the workflow", ...(detail && { detail }) };
     },
+    // The whole workflow, or up to one result, by its id or by the id of the operation that makes it.
     [executeTool]: input => {
-      const upTo = namesOf(input.operatorIds);
+      const upTo = word(input.result);
       return { label: "Executed the workflow", ...(upTo && { detail: `up to ${upTo}` }) };
     },
     get_operator_result: input => ({ label: "Read a result", detail: `of ${word(input.operatorId)}` }),
@@ -351,9 +354,9 @@ function readable(toolName: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** What an operator is for, as the agent said when it wrote it, or else its type or its id. */
-function summaryOf({ summary, operatorId, operatorType }: Record<string, unknown>): string {
-  return word(summary) || word(operatorType) || word(operatorId);
+/** What an operation is called, as the agent named it when it wrote it, or else its type or its id. */
+function calledOf({ name, id, operatorType }: Record<string, unknown>): string {
+  return word(name) || word(operatorType) || word(id);
 }
 
 /** The most of what a tool was given or answered that a line opens to: a batch, a file or a result's rows run long. */

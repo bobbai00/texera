@@ -39,7 +39,7 @@ const spots: ResourceReference = {
   ownerEmail: "alice@example.com",
   description: "Cells counted in 12 regions of 40 mouse brains",
   version: "v2",
-  path: "/dataset/alice@example.com/Mouse-brain-spots/v2",
+  vno: 2,
 };
 
 /** Alice's question, and the agent's answer so far: it found the data and read the code that counts the cells. */
@@ -70,7 +70,9 @@ function working(sentAt: number): ChatStep[] {
     // The file is being read: the agent asked for it and has not been told what is in it yet.
     step("s2", {
       content: "Mouse-brain-spots has the counts. I will read how they were made before I compare the regions.",
-      toolCalls: [{ toolName: "read_file", toolCallId: "c2", input: { path: "/repository/analysis.py" } }],
+      toolCalls: [
+        { toolName: "read_file", toolCallId: "c2", input: { kind: "dataset", rid: 4, vno: 1, file: "analysis.py" } },
+      ],
     }),
   ];
 }
@@ -148,7 +150,13 @@ function GrowingChat({ size }: { size: ChatSize }) {
       content: `The file ${at + 1} says how the cells of one more region were counted, and by whom.`,
       timestamp: sentAt,
       isEnd: false,
-      toolCalls: [{ toolName: "read_file", toolCallId: `r${at}`, input: { path: `/repository/region-${at + 1}.py` } }],
+      toolCalls: [
+        {
+          toolName: "read_file",
+          toolCallId: `r${at}`,
+          input: { kind: "dataset", rid: 4, vno: 1, file: `region-${at + 1}.py` },
+        },
+      ],
       toolResults: [{ toolCallId: `r${at}`, output: "import numpy as np" }],
     }));
     return chatOf([...working(sentAt), ...read]);

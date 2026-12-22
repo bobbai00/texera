@@ -19,7 +19,6 @@
 
 import type { ResourceReference } from "@/features/agent/protocol";
 import { createDatasetOfFile } from "@/features/dataset/file-dataset";
-import { resourcePath } from "@/lib/resource-path";
 
 /**
  * A file brought to a chat with the agent becomes a dataset of the user's, which the agent and a workflow read as any
@@ -42,6 +41,6 @@ export async function attachToChat(file: File, project?: number): Promise<Resour
     ownerEmail: owner,
     description,
     version: version.name,
-    path: resourcePath({ kind: "dataset", owner, name, version: version.name }),
+    vno: version.vno,
   };
 }

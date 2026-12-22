@@ -29,15 +29,15 @@ export interface ResourceReference {
   kind: "dataset" | "model";
   id: number;
   name: string;
-  /** The email of its owner, which is part of every path into it. */
+  /** The email of its owner. */
   ownerEmail: string;
   description?: string;
   /** A model's framework and format, where its owner said them. */
   framework?: string;
   format?: string;
-  /** Its newest version, by name, and that version's path: /dataset/<owner>/<name>/<version>, or /model/… */
+  /** Its newest version, by its name and by its number, the vno a workflow reads it by with the resource's id. */
   version?: string;
-  path?: string;
+  vno?: number;
 }
 
 /** Whether two references name the same dataset or model. */

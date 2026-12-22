@@ -57,7 +57,9 @@ function chat(...answer: Partial<ChatStep>[]): ChatStep[] {
 
 /** A step of the agent's that is reading a file: it asked for it, and has not been told what is in it yet. */
 const readingAFile: Partial<ChatStep> = {
-  toolCalls: [{ toolName: "read_file", toolCallId: "c1", input: { path: "/repository/analysis.py" } }],
+  toolCalls: [
+    { toolName: "read_file", toolCallId: "c1", input: { kind: "dataset", rid: 4, vno: 1, file: "analysis.py" } },
+  ],
 };
 
 /** A step of the agent's that read a file, and was told what is in it. */
@@ -232,7 +234,7 @@ describe("ChatThread", () => {
     expect(step).toHaveAttribute("aria-expanded", "true");
     const [given, answered] = within(answer()).getAllByRole("definition");
     expect(partsIn(answer())).toEqual(["Given", "Answered"]);
-    expect(given).toHaveTextContent('"path": "/repository/analysis.py"');
+    expect(given).toHaveTextContent('"file": "analysis.py"');
     expect(answered).toHaveTextContent("import numpy");
 
     fireEvent.click(step);
@@ -246,7 +248,7 @@ describe("ChatThread", () => {
     const step = within(answer()).getByRole("button", { name: /Read a file: analysis\.py/ });
     fireEvent.click(step);
     expect(partsIn(answer())).toEqual(["Given"]);
-    expect(within(answer()).getByRole("definition")).toHaveTextContent('"path": "/repository/analysis.py"');
+    expect(within(answer()).getByRole("definition")).toHaveTextContent('"file": "analysis.py"');
   });
 
   it("offers to replay an answer that is over, beside its steps, and none that is under way", () => {
