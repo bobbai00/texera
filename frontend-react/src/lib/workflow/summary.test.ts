@@ -18,26 +18,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { operator, schemaOf } from "@/testing/workflow";
-import type { JsonSchema, OperatorSchema } from "./operator-schema";
+import { schemaOf } from "@/testing/workflow";
+import type { JsonSchema } from "./operator-schema";
 import { type PropertyField, resolve } from "./property-schema";
-import { changeTexts, type SettingLine, settingLines, settingsText, summaryOf, valueText } from "./summary";
-
-/** The settings of an operator of a type the test fixture has, given these values beside its defaults. */
-const linesOf = (operatorType: string, properties: Record<string, unknown> = {}) =>
-  settingLines(operator(operatorType, operatorType.toLowerCase(), properties), schemaOf(operatorType));
-
-/** The settings of an operator of a type of these properties alone, which the test fixture does not have. */
-function linesOfType(properties: Record<string, JsonSchema>, values: Record<string, unknown>): SettingLine[] {
-  const schema: OperatorSchema = { ...schemaOf("Limit"), operatorType: "Custom", jsonSchema: { properties } };
-  return settingLines({ ...operator("Limit", "custom"), operatorType: "Custom", operatorProperties: values }, schema);
-}
-
-const parameter = (attributeName: string, attributeType: string, value: string, inputType?: string) => ({
-  attribute: { attributeName, attributeType },
-  value,
-  ...(inputType !== undefined && { inputType }),
-});
+import { changeTexts, valueText } from "./summary";
 
 /** A property of an operator type of the test fixture, as a field of its form, and the schema it is read in. */
 function fieldOf(operatorType: string, key: string): [Pick<PropertyField, "key" | "schema">, JsonSchema] {
@@ -46,178 +30,8 @@ function fieldOf(operatorType: string, key: string): [Pick<PropertyField, "key" 
 }
 
 const delimiter = { key: "delimiter", schema: { type: "string", widget: { formlyConfig: { type: "delimiter" } } } };
-const password = {
-  key: "password",
-  schema: { type: "string", widget: { formlyConfig: { templateOptions: { type: "password" } } } },
-};
-
-describe("settingLines", () => {
-  it("says each setting that was set, in the order of the form, under the name the form gives it", () => {
-    expect(
-      linesOf("Aggregate", {
-        groupByKeys: ["noc", "year"],
-        aggregations: [{ aggFunction: "count", "result attribute": "gold_medals" }],
-      })
-    ).toEqual([
-      { key: "aggregations", label: "Aggregations", value: "count gold_medals", short: "count gold_medals" },
-      { key: "groupByKeys", label: "Group By Keys", value: "noc, year", short: "noc, year" },
-    ]);
-  });
-
-  it("names a dataset's file by its name, and leaves out what is left at its default", () => {
-    expect(linesOf("CSVFileScan", { fileName: "/dataset/texera/penguins/v2 - by island/islands/biscoe.csv" })).toEqual([
-      { key: "fileName", label: "File", value: "biscoe.csv", short: "biscoe.csv" },
-    ]);
-  });
-
-  // By the kind of setting that holds the path: a file by its name, and a version as a whole by its resource's name
-  // and its own, whatever follows it; what names no file where a file is read, or no version, by its last part.
-  it.each<[string, string, string]>([
-    ["fileName", "/model/texera/resnet/v3/labels.csv", "labels.csv"],
-    ["fileName", "/texera/penguins/v1/adelie.csv", "adelie.csv"],
-    ["fileName", "penguins.csv", "penguins.csv"],
-    ["fileName", "https://example.com/data/penguins.csv", "penguins.csv"],
-    ["fileName", "/home/user/data.csv", "data.csv"],
-    ["fileName", "C:/data/penguins.csv", "penguins.csv"],
-    ["fileName", "/dataset/texera/penguins/v1", "v1"],
-    ["datasetVersionPath", "/dataset/texera/penguins/v2 - by island", "penguins v2 - by island"],
-    ["datasetVersionPath", "/texera/penguins/v1", "penguins v1"],
-    ["datasetVersionPath", "/dataset/texera/penguins/v1/adelie.csv", "penguins v1"],
-    ["datasetVersionPath", "penguins", "penguins"],
-  ])("reads %s %j as %j", (key, value, words) => {
-    expect(linesOfType({ [key]: { type: "string", title: "Path" } }, { [key]: value })[0]?.value).toBe(words);
-  });
-
-  it("says a number and a switch with their names, so that a bare 15 or no is never shown alone", () => {
-    const lines = linesOf("CSVFileScan", { limit: 15, hasHeader: false });
-
-    expect(lines.map(line => line.short)).toEqual(["Limit 15", "no Header"]);
-    expect(lines.map(line => line.value)).toEqual(["15", "no"]);
-    expect(linesOf("Projection", { isDrop: true })).toEqual([
-      { key: "isDrop", label: "Drop Option", value: "yes", short: "Drop Option" },
-    ]);
-  });
-
-  it("leaves out what is not set, what is the default, a switch that is off, and what is not for people", () => {
-    expect(
-      linesOf("CSVFileScan", { fileName: "", limit: undefined, offset: null, dummyPropertyList: [{ dummyValue: "a" }] })
-    ).toEqual([]);
-    expect(linesOf("Filter", { predicates: [] })).toEqual([]);
-    expect(linesOf("KeywordSearch", { isCaseSensitive: false })).toEqual([]);
-    expect(linesOfType({ strict: { type: "boolean", title: "Strict" } }, { strict: false })).toEqual([]);
-  });
-
-  it("leaves out what the form hides for the values beside it", () => {
-    expect(linesOf("Split", { random: true, seed: 7 })).toEqual([]);
-    expect(linesOf("Split", { random: false, seed: 7 }).map(line => line.short)).toEqual([
-      "no Auto-Generate Seed",
-      "Seed 7",
-    ]);
-  });
-
-  it("reads a list of conditions as a person writes them, without a value that a condition does not take", () => {
-    const [predicates] = linesOf("Filter", {
-      predicates: [
-        { attribute: "medal", condition: "=", value: "Gold" },
-        { attribute: "year", condition: ">", value: "2006" },
-        { attribute: "noc", condition: "is null", value: "left over" },
-      ],
-    });
-
-    expect(predicates.value).toBe("medal = Gold, year > 2006, noc is null");
-  });
-
-  it("says the code of an operator that holds code as code in its language, never the code itself", () => {
-    expect(linesOf("PythonUDFV2", { code: "yield tuple_" })).toEqual([
-      { key: "code", label: "Python script", value: "Python code", short: "Python code" },
-    ]);
-  });
-
-  it("says nothing of code that is left as the template the operator came with, or of no code", () => {
-    expect(linesOf("PythonUDFV2")).toEqual([]);
-    expect(linesOf("PythonUDFV2", { code: "" })).toEqual([]);
-  });
-
-  it("says a UDF's parameters by their names and values, and a version by its resource's name and its own", () => {
-    const parameters = linesOf("PythonUDFV2", {
-      uiParameters: [
-        parameter("count", "integer", "5"),
-        parameter("weights", "string", "/model/texera/resnet/v3", "model"),
-        parameter("note", "string", "/a/b/c", ""),
-        // An input type that names no kind of resource takes no version: its value is text as any other.
-        parameter("key", "string", "/a/b/v1", "credential"),
-        parameter("label", "string", ""),
-        "not a parameter",
-      ],
-    }).find(line => line.key === "uiParameters");
-
-    expect(parameters).toEqual({
-      key: "uiParameters",
-      label: "Parameters",
-      value: "count 5, weights resnet v3, note /a/b/c, key /a/b/v1",
-      short: "count 5, weights resnet v3, note /a/b/c, key /a/b/v1",
-    });
-  });
-
-  it("never shows a password, and names a delimiter that cannot be read as it is", () => {
-    const delimiter = { type: "string", title: "Delimiter", widget: { formlyConfig: { type: "delimiter" } } };
-    const password = {
-      type: "string",
-      title: "Password",
-      widget: { formlyConfig: { templateOptions: { type: "password" } } },
-    };
-
-    expect(
-      linesOfType(
-        { user: { type: "string", title: "User" }, password, delimiter },
-        {
-          user: "ada",
-          password: "secret",
-          delimiter: "\t",
-        }
-      )
-    ).toEqual([
-      { key: "user", label: "User", value: "ada", short: "ada" },
-      { key: "delimiter", label: "Delimiter", value: "Tab", short: "Tab" },
-    ]);
-    expect(linesOfType({ delimiter }, { delimiter: "#" })[0]?.value).toBe("#");
-  });
-
-  it("shortens a long value", () => {
-    const [keyword] = linesOf("KeywordSearch", { keyword: "penguin ".repeat(10) });
-
-    expect(keyword.value).toBe(`${"penguin ".repeat(10).slice(0, 59)}…`);
-    expect(keyword.short).toBe(keyword.value);
-  });
-});
-
-describe("summaryOf", () => {
-  it("is every setting side by side, in the order of the form, for a card to cut where its lines end", () => {
-    const lines = linesOf("Aggregate", {
-      groupByKeys: ["noc"],
-      aggregations: [{ aggFunction: "count", "result attribute": "gold_medals" }],
-    });
-
-    expect(summaryOf(lines)).toBe("count gold_medals · noc");
-    expect(summaryOf([...lines, { key: "more", label: "More", value: "more", short: "more" }])).toBe(
-      "count gold_medals · noc · more"
-    );
-    expect(summaryOf([])).toBe("");
-  });
-});
-
-describe("settingsText", () => {
-  it("is every setting on a line of its own, by its name", () => {
-    const lines = linesOf("Aggregate", {
-      groupByKeys: ["noc"],
-      aggregations: [{ aggFunction: "count", "result attribute": "gold_medals" }],
-    });
-
-    expect(settingsText(lines).split("\n")).toEqual(lines.map(line => `${line.label}: ${line.value}`));
-    expect(settingsText(lines).split("\n")).toHaveLength(2);
-    expect(settingsText([])).toBe("");
-  });
-});
+const passwordSchema = { type: "string", widget: { formlyConfig: { templateOptions: { type: "password" } } } };
+const password = { key: "password", schema: passwordSchema };
 
 describe("valueText", () => {
   it.each<[unknown, string]>([
@@ -241,20 +55,27 @@ describe("valueText", () => {
     }
   );
 
-  it("reads a value as its card says it, where its field is given", () => {
+  it("reads a value by its field, where its field is given", () => {
     expect(valueText("\t", delimiter)).toBe("Tab");
-    expect(valueText("/dataset/texera/penguins/v1/adelie.csv", ...fieldOf("CSVFileScan", "fileName"))).toBe(
-      "adelie.csv"
-    );
+    expect(valueText("#", delimiter)).toBe("#");
     expect(
       valueText([{ attribute: "noc", condition: "is null", value: "left over" }], ...fieldOf("Filter", "predicates"))
     ).toBe("noc is null");
+    expect(
+      valueText([{ aggFunction: "count", "result attribute": "gold_medals" }], ...fieldOf("Aggregate", "aggregations"))
+    ).toBe("count gold_medals");
   });
 
-  it("never shows a password, only whether one is set", () => {
+  it("never shows a password, only whether one is set, and nothing of one in a group of values", () => {
     expect(valueText("secret", password)).toBe("set");
     expect(valueText("", password)).toBe("not set");
     expect(valueText(undefined, password)).toBe("not set");
+
+    const login = {
+      key: "login",
+      schema: { type: "object", properties: { user: { type: "string" }, password: passwordSchema } },
+    };
+    expect(valueText({ user: "ada", password: "secret" }, login)).toBe("ada");
   });
 });
 
@@ -278,14 +99,7 @@ describe("changeTexts", () => {
     expect(changeTexts(before, after)).toEqual(texts);
   });
 
-  it("tells apart the files of one name in two versions, and the rows of a list that read alike", () => {
-    expect(
-      changeTexts(
-        "/dataset/texera/penguins/v1/adelie.csv",
-        "/dataset/texera/penguins/v2/adelie.csv",
-        ...fieldOf("CSVFileScan", "fileName")
-      )
-    ).toEqual(['"/dataset/texera/penguins/v1/adelie.csv"', '"/dataset/texera/penguins/v2/adelie.csv"']);
+  it("tells apart the rows of a list that read alike by its field", () => {
     expect(changeTexts([], [{}], ...fieldOf("Filter", "predicates"))).toEqual(["[]", "[{}]"]);
   });
 

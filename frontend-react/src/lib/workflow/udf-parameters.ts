@@ -33,7 +33,10 @@ export type ParameterType = "string" | "integer" | "long" | "double" | "boolean"
 export interface UdfParameter {
   attribute: { attributeName: string; attributeType: ParameterType };
   value: string;
-  /** A parameter whose value is a version of a resource: then the value is the version's path. */
+  /**
+   * A parameter that takes a version of a resource: it holds no value on the workflow, as the version is read into its
+   * port, and the compiler gives it the version's path.
+   */
   inputType?: "dataset" | "model";
 }
 

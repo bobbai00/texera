@@ -446,7 +446,7 @@ describe("versionListQuery", () => {
   const versionsOf = (...[resource, reader]: Parameters<typeof versionListQuery>) =>
     new QueryClient().fetchQuery(versionListQuery(resource, reader));
 
-  it("lists a dataset's versions newest first, under the key its versions always had", async () => {
+  it("lists a dataset's versions newest first, each with its number, under the key its versions always had", async () => {
     const { did, versions } = addDataset(db, {
       name: "penguins",
       versions: [
@@ -457,8 +457,8 @@ describe("versionListQuery", () => {
     const penguins = { kind: "dataset", id: did } as const;
 
     expect(await versionsOf(penguins)).toEqual([
-      { id: versions[1].dvid, name: "v2 - by island", createdAt: versions[1].creationTime },
-      { id: versions[0].dvid, name: "v1", createdAt: versions[0].creationTime },
+      { id: versions[1].dvid, vno: 2, name: "v2 - by island", createdAt: versions[1].creationTime },
+      { id: versions[0].dvid, vno: 1, name: "v1", createdAt: versions[0].creationTime },
     ]);
     expect(versionListQuery(penguins).queryKey).toEqual([...resourceKey(penguins), "versions"]);
   });
@@ -467,8 +467,8 @@ describe("versionListQuery", () => {
     const { mid, versions } = addModel(db, { name: "resnet", versions: [{ name: "v1" }, { name: "v2" }] });
 
     expect(await versionsOf({ kind: "model", id: mid })).toEqual([
-      { id: versions[1].mvid, name: "v2", createdAt: versions[1].creationTime },
-      { id: versions[0].mvid, name: "v1", createdAt: versions[0].creationTime },
+      { id: versions[1].mvid, vno: 2, name: "v2", createdAt: versions[1].creationTime },
+      { id: versions[0].mvid, vno: 1, name: "v1", createdAt: versions[0].creationTime },
     ]);
   });
 
@@ -483,7 +483,7 @@ describe("versionListQuery", () => {
     const penguins = { kind: "dataset", id: did } as const;
 
     expect(await versionsOf(penguins, "guest")).toEqual([
-      { id: versions[0].dvid, name: "v1", createdAt: versions[0].creationTime },
+      { id: versions[0].dvid, vno: 1, name: "v1", createdAt: versions[0].creationTime },
     ]);
     expect(versionListQuery(penguins, "guest").queryKey.slice(0, 1)).toEqual(publicKey);
   });

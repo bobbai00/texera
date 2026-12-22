@@ -20,7 +20,7 @@
 import { http } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WorkflowDocument } from "@/lib/workflow/document";
-import type { WorkflowContent } from "@/lib/workflow/model";
+import type { OperationNode, Read, WorkflowContent } from "@/lib/workflow/model";
 import { WorkflowRoom } from "@/lib/workflow/room";
 import { admin, newcomer, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
@@ -55,11 +55,7 @@ const scan = operation("CSVFileScan", "scan");
 const filter = operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] });
 const limit = operation("Limit", "limit", { limit: 5 });
 /** A workflow that scans penguins.csv of the version, and reads the scan's result into what `readers` add. */
-const scanned = (
-  rid: number,
-  readers: Parameters<typeof workflowContent>[0],
-  reads: Parameters<typeof workflowContent>[1]
-) =>
+const scanned = (rid: number, readers: OperationNode[], reads: Read[]) =>
   workflowContent(
     [...readers, scan],
     [readFile("penguins", "scan", "penguins.csv"), ...reads],

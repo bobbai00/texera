@@ -18,83 +18,101 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { link, operator, workflowContent } from "@/testing/workflow";
+import {
+  externalResource,
+  note,
+  operation,
+  read,
+  readCode,
+  readFile,
+  version,
+  workflowContent,
+} from "@/testing/workflow";
 import { freshPiece, pieceOf, pieceText, readPiece } from "./clipboard";
-import type { CommentBox, Derivation } from "./model";
+import {
+  emptyContent,
+  emptyPiece,
+  placesOf,
+  type Point,
+  resultIdOf,
+  type WorkflowContent,
+  type WorkflowPiece,
+} from "./model";
 
-const note: CommentBox = {
-  commentBoxID: "note",
-  commentBoxPosition: { x: 50, y: 200 },
-  comments: [
-    { content: "Check the units", creationTime: "2026-11-18T10:00:00.000Z", creatorName: "Ada", creatorID: 1 },
-  ],
-};
-/** What the agent made the Filter of: a function of a repository's file, at a commit. */
-const madeFrom: Derivation[] = [
-  {
-    rid: 21,
-    name: "brainglobe-utils",
-    revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
-    path: "brainglobe_utils/brainmapper/analysis.py",
-    symbol: "calculate_densities",
-  },
-];
-const content = {
+const ada = { content: "Check the units", creationTime: "2026-11-18T10:00:00.000Z", creatorName: "Ada", creatorID: 1 };
+
+/**
+ * A version of the penguins scanned, a UDF that reads the scan's result and whose code was made from a file of a
+ * repository, and a limit after it; beside them, a note.
+ */
+const content: WorkflowContent = {
   ...workflowContent(
+    [operation("CSVFileScan", "scan"), operation("PythonUDFV2", "udf"), operation("Limit", "limit")],
     [
-      operator("CSVFileScan", "scan"),
-      { ...operator("Filter", "filter"), derivedFrom: madeFrom },
-      operator("Limit", "limit"),
+      readFile("penguins", "scan", "penguins.csv"),
+      read("scan", "udf"),
+      readCode("repo", "udf", "analysis.py", "count_points"),
+      read("udf", "limit"),
     ],
-    [link("scan", "filter"), link("filter", "limit")]
+    [version("penguins", 7, 1)]
   ),
-  commentBoxes: [note],
+  externalResources: [externalResource("repo", 21, "9f3b2c1")],
+  notes: [note("note", { x: 50, y: 200 }, ada)],
 };
+
+/** The places of every node of a piece. */
+const places = (piece: WorkflowPiece): Point[] => Object.values(placesOf(piece));
 
 describe("pieceOf", () => {
-  it("takes the selected operators with their places, the links between them, and the selected comment boxes", () => {
-    const piece = pieceOf(content, { operators: ["scan", "filter"], commentBoxes: ["note"] });
+  it("takes the selected nodes, each operation with its results, and every read into a selected operation", () => {
+    const piece = pieceOf(content, ["penguins", "scan", "udf", "note"]);
 
-    expect(piece.operators.map(each => each.operatorID)).toEqual(["scan", "filter"]);
-    expect(piece.operatorPositions).toEqual({ scan: { x: 0, y: 0 }, filter: { x: 300, y: 0 } });
-    // The link to the Limit operator, which is not copied, stays behind.
-    expect(piece.links).toEqual([link("scan", "filter")]);
-    expect(piece.commentBoxes).toEqual([note]);
+    expect(piece.versions).toEqual(content.versions);
+    expect(piece.operations.map(each => each.id)).toEqual(["scan", "udf"]);
+    expect(piece.results.map(each => each.id)).toEqual(["scan:output-0", "udf:output-0"]);
+    // The read of the repository, which is not copied, comes with the UDF that reads it; the read into the limit,
+    // which is not copied either, stays behind.
+    expect(piece.reads.map(each => each.id)).toEqual([
+      "penguins->scan:fileName",
+      "scan->udf:0",
+      "repo->udf:code:analysis.py",
+    ]);
+    expect(piece.externalResources).toEqual([]);
+    expect(piece.notes).toEqual(content.notes);
   });
 
-  it("takes nothing that is not selected", () => {
-    expect(pieceOf(content, {})).toEqual({ operators: [], operatorPositions: {}, links: [], commentBoxes: [] });
+  it("takes nothing that is not selected, and no result without the operation that makes it", () => {
+    expect(pieceOf(content, [])).toEqual(emptyPiece);
+    expect(pieceOf(content, ["scan:output-0", "scan->udf:0"])).toEqual(emptyPiece);
   });
 });
 
 describe("readPiece", () => {
-  it("reads back what pieceText wrote, what an operator was made from too", () => {
-    const piece = pieceOf(content, { operators: ["scan", "filter"] });
+  it("reads back what pieceText wrote", () => {
+    const piece = pieceOf(content, ["penguins", "scan", "udf", "note"]);
 
     expect(readPiece(pieceText(piece))).toEqual(piece);
-    expect(readPiece(pieceText(piece))?.operators[1].derivedFrom).toEqual(madeFrom);
   });
 
   it("reads a piece that leaves out the parts it has none of", () => {
-    const copied = JSON.stringify({
-      operators: [operator("Limit", "limit")],
-      operatorPositions: { limit: { x: 1, y: 2 } },
-    });
+    const [limit] = workflowContent([operation("Limit", "limit")]).operations;
+    const copied = JSON.stringify({ operations: [limit] });
 
-    expect(readPiece(copied)).toEqual({
-      operators: [operator("Limit", "limit")],
-      operatorPositions: { limit: { x: 1, y: 2 } },
-      links: [],
-      commentBoxes: [],
-    });
+    expect(readPiece(copied)).toEqual({ ...emptyPiece, operations: [limit] });
   });
 
   it.each([
     ["text that is not JSON", "select * from iris"],
     ["JSON that is not a piece of a workflow", '{"name": "Iris"}'],
-    ["a piece with nothing in it", '{"operators": [], "commentBoxes": []}'],
-    ["an operator without a type", '{"operators": [{"operatorID": "x"}]}'],
-    ["a link without its ends", '{"operators": [], "links": [{"linkID": "l"}], "commentBoxes": [{}]}'],
+    ["a piece with nothing in it", '{"operations": [], "notes": []}'],
+    [
+      "results alone, which come only with their operations",
+      '{"results": [{"id": "r", "position": {"x": 0, "y": 0}}]}',
+    ],
+    ["a node without a place", '{"operations": [{"id": "x"}]}'],
+    ["a node without an id", '{"versions": [{"position": {"x": 0, "y": 0}}]}'],
+    ["a read without its ends", '{"notes": [{"id": "n", "position": {"x": 0, "y": 0}}], "reads": [{"id": "r"}]}'],
+    ["a part that is not a list", '{"operations": {"id": "x", "position": {"x": 0, "y": 0}}}'],
     ["a list", "[1, 2]"],
   ])("finds no piece in %s", (_, text) => {
     expect(readPiece(text)).toBeUndefined();
@@ -102,52 +120,79 @@ describe("readPiece", () => {
 });
 
 describe("freshPiece", () => {
-  const piece = pieceOf(content, { operators: ["scan", "filter"], commentBoxes: ["note"] });
+  const piece = pieceOf(content, ["penguins", "scan", "udf", "note"]);
 
-  it("gives everything a new id, and the links the new ids of their ends", () => {
+  it("gives every node and read a new id, each result its new operation's, and the reads the new ids of their ends", () => {
     const fresh = freshPiece(piece, content);
 
-    const [scan, filter] = fresh.operators;
-    expect(scan.operatorID).toMatch(/^CSVFileScan-operator-/);
-    expect(filter.operatorID).toMatch(/^Filter-operator-/);
-    expect(scan.operatorProperties).toEqual(piece.operators[0].operatorProperties);
-    expect(fresh.links).toHaveLength(1);
-    expect(fresh.links[0].linkID).not.toBe(piece.links[0].linkID);
-    expect(fresh.links[0].source).toEqual({ operatorID: scan.operatorID, portID: "output-0" });
-    expect(fresh.links[0].target).toEqual({ operatorID: filter.operatorID, portID: "input-0" });
-    expect(fresh.commentBoxes[0].commentBoxID).toMatch(/^commentBox-/);
-    expect(fresh.commentBoxes[0].comments).toEqual(note.comments);
+    const [scan, udf] = fresh.operations;
+    expect(scan.id).toMatch(/^CSVFileScan-operator-/);
+    expect(udf.id).toMatch(/^PythonUDFV2-operator-/);
+    expect(scan.settings).toEqual(piece.operations[0].settings);
+    expect(fresh.results).toEqual([
+      expect.objectContaining({ id: resultIdOf(scan.id, "output-0"), operation: scan.id, port: "output-0" }),
+      expect.objectContaining({ id: resultIdOf(udf.id, "output-0"), operation: udf.id, port: "output-0" }),
+    ]);
+    const [penguins] = fresh.versions;
+    expect(penguins.id).toMatch(/^version-/);
+    expect(penguins).toEqual({ ...content.versions[0], id: penguins.id, position: penguins.position });
+    const [file, result, code] = fresh.reads;
+    for (const each of fresh.reads) expect(each.id).toMatch(/^read-/);
+    expect(file).toEqual({ ...piece.reads[0], id: file.id, resource: penguins.id, operation: scan.id });
+    expect(result).toEqual({
+      ...piece.reads[1],
+      id: result.id,
+      resource: resultIdOf(scan.id, "output-0"),
+      operation: udf.id,
+    });
+    // The repository is not in the piece: the copy reads it where the workflow has it.
+    expect(code).toEqual({ ...piece.reads[2], id: code.id, resource: "repo", operation: udf.id });
+    const [copied] = fresh.notes;
+    expect(copied.id).toMatch(/^note-/);
+    expect(copied).toEqual({ ...content.notes[0], id: copied.id, position: copied.position });
   });
 
-  it("puts the piece's top left corner where it is pasted", () => {
+  it("puts the piece's top left corner where it is pasted, and moves all of it alike", () => {
     const fresh = freshPiece(piece, content, { x: 1000, y: 500 });
 
-    const [scan, filter] = fresh.operators.map(each => fresh.operatorPositions[each.operatorID]);
-    expect(scan).toEqual({ x: 1000, y: 500 });
-    expect(filter).toEqual({ x: 1300, y: 500 });
-    expect(fresh.commentBoxes[0].commentBoxPosition).toEqual({ x: 1050, y: 700 });
+    const [before, after] = [places(piece), places(fresh)];
+    expect(Math.min(...after.map(place => place.x))).toBe(1000);
+    expect(Math.min(...after.map(place => place.y))).toBe(500);
+    const moves = after.map((place, index) => ({ x: place.x - before[index].x, y: place.y - before[index].y }));
+    expect(new Set(moves.map(move => `${move.x},${move.y}`)).size).toBe(1);
   });
 
   it("puts a piece pasted without a place beside where it was copied from, clear of what is there", () => {
     const once = freshPiece(piece, content);
-    const scan = once.operatorPositions[once.operators[0].operatorID];
-    expect(scan).toEqual({ x: 40, y: 40 });
+    expect(once.operations[0].position).toEqual({ x: 40, y: 40 });
 
     // A second paste of the same piece does not land on the first.
-    const withOnce = { ...content, operatorPositions: { ...content.operatorPositions, ...once.operatorPositions } };
+    const withOnce = { ...content, operations: [...content.operations, ...once.operations] };
     const twice = freshPiece(piece, withOnce);
-    expect(twice.operatorPositions[twice.operators[0].operatorID]).toEqual({ x: 80, y: 80 });
+    expect(twice.operations[0].position).toEqual({ x: 80, y: 80 });
   });
 
-  it("keeps what each operator was made from, as a duplicate and a paste are made of the same code", () => {
-    const fresh = freshPiece(piece, content);
+  it("leaves out a read of what is neither in the piece nor on the workflow it is pasted into", () => {
+    const fresh = freshPiece(pieceOf(content, ["scan", "udf"]), emptyContent);
 
-    expect(fresh.operators.map(each => each.derivedFrom)).toEqual([undefined, madeFrom]);
+    // The copy of the UDF still reads the copy of the scan's result; the version and the repository are elsewhere.
+    expect(fresh.reads).toHaveLength(1);
+    expect(fresh.reads[0]).toMatchObject({ resource: resultIdOf(fresh.operations[0].id, "output-0"), port: "input-0" });
   });
 
-  it("leaves out a link one of whose ends is not in the piece", () => {
-    const stray = { ...piece, links: [...piece.links, link("filter", "elsewhere")] };
+  it("leaves out a result whose operation the piece does not hold, and a read into such an operation", () => {
+    const stray: WorkflowPiece = {
+      ...piece,
+      results: [
+        ...piece.results,
+        { id: "limit:output-0", operation: "limit", port: "output-0", kept: false, position: { x: 0, y: 0 } },
+      ],
+      reads: [...piece.reads, read("udf", "limit")],
+    };
 
-    expect(freshPiece(stray, content).links).toHaveLength(1);
+    const fresh = freshPiece(stray, content);
+
+    expect(fresh.results).toHaveLength(2);
+    expect(fresh.reads).toHaveLength(3);
   });
 });
