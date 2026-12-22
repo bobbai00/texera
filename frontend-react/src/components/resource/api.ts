@@ -518,14 +518,37 @@ export function fromVersionAnswer(answer: VersionAnswer): ResourceVersion {
  * nest under the resource's key, so refreshing or forgetting it covers them.
  */
 export function versionListQuery(resource: { kind: VersionedKind; id: number }, reader: Reader = "user") {
-  const { kind, id } = resource;
   return queryOptions({
     queryKey: [...resourceKey(resource, reader), "versions"],
-    queryFn: async () =>
-      (await api<VersionAnswer[]>(`/${kind}/${id}/${reader === "guest" ? "publicVersion" : "version"}/list`))
-        .map(fromVersionAnswer)
-        .sort((a, b) => b.createdAt - a.createdAt),
+    queryFn: () => versionsOf(resource, reader),
   });
+}
+
+/** The versions of a dataset or a model, newest first, as `versionListQuery` asks for them. */
+export async function versionsOf({ kind, id }: { kind: VersionedKind; id: number }, reader: Reader) {
+  return (await api<VersionAnswer[]>(`/${kind}/${id}/${reader === "guest" ? "publicVersion" : "version"}/list`))
+    .map(fromVersionAnswer)
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/**
+ * A public dataset or model, as anyone may read it, signed in or not (DatasetResource.getPublicDataset,
+ * ModelResource.getPublicModel): null where there is none of that kind by that id. One that is not public is refused.
+ */
+export async function publicVersionedResource({
+  kind,
+  id,
+}: {
+  kind: VersionedKind;
+  id: number;
+}): Promise<VersionedResource | null> {
+  try {
+    const answer = await api<DatasetAnswer | ModelAnswer>(`/${kind}/public/${id}`);
+    return "model" in answer ? fromModelAnswer(answer) : fromDatasetAnswer(answer);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 /** How each order sorts resources, for a list that is ordered here and not by the search. */

@@ -307,6 +307,16 @@ export function versionedHandlers<R extends MockVersionedRecord, V extends MockV
       return HttpResponse.json(of.answer(db, found.record, found.user.uid, found.privilege));
     }),
 
+    // GET /{kind}/public/{id}: a public one, to anyone, signed in or not, as no one it is shared with sees it
+    // (DatasetResource.getPublicDataset, ModelResource.getPublicModel). One that is not there is not found; one that is
+    // not public is no one's to see this way.
+    http.get<{ id: string }>(`/api/${kind}/public/:id`, ({ params }) => {
+      const record = of.records(db).find(candidate => of.idOf(candidate) === Number(params.id));
+      if (!record) return errorResponse(404, `${word} not found`);
+      if (!resourceOf(record).isPublic) return errorResponse(403, noAccess);
+      return HttpResponse.json(of.answer(db, record, 0, "NONE"));
+    }),
+
     // DELETE /{kind}/{id}: only its owner may delete it.
     http.delete<{ id: string }>(`/api/${kind}/:id`, ({ request, params }) => {
       const found = authorize(request, Number(params.id), "OWNER");

@@ -24,34 +24,52 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { ResourcePath } from "@/lib/resource-path";
 import type { Reader } from "@/lib/sign-in";
+import { publicVersionedResource, type VersionedKind, versionsOf } from "./api";
 import { getResource, getVersion, kindPath } from "./catalog";
 
 /**
- * The path of a version on a workflow, by its ids: a dataset's or a model's, which the catalog is asked for, the
- * resource first and then the version. It fails for one the reader may not read, and for any other kind.
+ * The path of a version on a workflow, by its ids: a dataset's or a model's. The signed-in user asks the catalog, the
+ * resource first and then the version; a guest, whom the catalog does not answer, asks what anyone may read of a public
+ * dataset or model. It fails for one the reader may not read, and for any other kind.
  */
 export function versionNodeQuery({ rid, vno }: { rid: number; vno: number }, reader: Reader) {
   return queryOptions({
     queryKey: ["versionNode", reader, rid, vno],
-    queryFn: async ({ signal }): Promise<ResourcePath> => {
-      const { data: resource } = await getResource({ path: { rid }, signal, throwOnError: true });
-      const { kind } = resource;
-      if (kind !== "dataset" && kind !== "model")
-        throw new Error(`Resource ${rid} is a ${kind}, which has no versions of files.`);
-      const { data: version } = await getVersion({
-        path: { kind: kindPath(kind), rid, vno },
-        signal,
-        throwOnError: true,
-      });
-      return {
-        kind,
-        owner: resource.owner.email ?? resource.owner.name,
-        name: resource.name,
-        version: version.name ?? `v${vno}`,
-      };
-    },
+    queryFn: ({ signal }) => (reader === "guest" ? publicVersionNode(rid, vno) : versionNode(rid, vno, signal)),
     // A version stays as it was made; a rename of its resource shows when the page is opened again.
     staleTime: Infinity,
     retry: false,
   });
+}
+
+/** A version as the catalog names it to the signed-in user. */
+async function versionNode(rid: number, vno: number, signal: AbortSignal): Promise<ResourcePath> {
+  const { data: resource } = await getResource({ path: { rid }, signal, throwOnError: true });
+  const { kind } = resource;
+  if (kind !== "dataset" && kind !== "model")
+    throw new Error(`Resource ${rid} is a ${kind}, which has no versions of files.`);
+  const { data: version } = await getVersion({ path: { kind: kindPath(kind), rid, vno }, signal, throwOnError: true });
+  return {
+    kind,
+    owner: resource.owner.email ?? resource.owner.name,
+    name: resource.name,
+    version: version.name ?? `v${vno}`,
+  };
+}
+
+/** The kinds of resource whose versions a workflow reads, in the order a guest asks for one by its id. */
+const versionedKinds: readonly VersionedKind[] = ["dataset", "model"];
+
+/**
+ * A public version as anyone may read it: a dataset's, or else a model's, as the catalog's id is the id of each (a
+ * dataset's did and a model's mid are its rid).
+ */
+async function publicVersionNode(rid: number, vno: number): Promise<ResourcePath> {
+  for (const kind of versionedKinds) {
+    const resource = await publicVersionedResource({ kind, id: rid });
+    if (!resource) continue;
+    const version = (await versionsOf({ kind, id: rid }, "guest")).find(each => each.vno === vno);
+    return { kind, owner: resource.owner, name: resource.name, version: version?.name ?? `v${vno}` };
+  }
+  throw new Error(`Resource ${rid} is no public dataset or model.`);
 }
