@@ -19,11 +19,14 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Fragment } from "react";
+import { PageLink } from "@/components/layout/page-link";
+import { resourceKinds } from "@/components/resource/kinds";
 import { versionNodeQuery } from "@/components/resource/version-node";
 import type { Reader } from "@/lib/sign-in";
 import {
   type OperationNode,
   portIndex,
+  portSetting,
   type Read,
   readsInto,
   type VersionNode,
@@ -51,8 +54,10 @@ export function OperationReads({ content, operation, schemas, reader }: Operatio
   if (reads.length === 0) return null;
   const schema = schemas.get(operation.operatorType);
   const labels = new Map(schema ? resourcePortsOf(operation, schema).map(port => [port.port, port.label]) : []);
+  // A setting or a parameter the operation no longer has, as one its code stopped declaring, goes by its key or name.
   const labelOf = (port: string) =>
     labels.get(port) ??
+    portSetting(port) ??
     operation.inputPorts.find(each => each.portID === port)?.displayName ??
     `Input ${portIndex(port).index + 1}`;
   return (
@@ -79,7 +84,10 @@ export function OperationReads({ content, operation, schemas, reader }: Operatio
   );
 }
 
-/** What a read reads, in words: the result of an operation, a version and the file in it, or an external resource. */
+/**
+ * What a read reads, in words: the result of an operation, a version and the file in it, or an external resource and
+ * the file in it that code was made from, which opens there.
+ */
 function ReadName({ content, read, schemas, reader }: Omit<OperationReadsProps, "operation"> & { read: Read }) {
   const result = content.results.find(each => each.id === read.resource);
   if (result) {
@@ -97,7 +105,22 @@ function ReadName({ content, read, schemas, reader }: Omit<OperationReadsProps, 
     );
   }
   const external = content.externalResources.find(each => each.id === read.resource);
-  return external ? <>{`${external.name} · ${external.revision.slice(0, 7)}`}</> : <>Something that is gone</>;
+  if (!external) return <>Something that is gone</>;
+  const named = `${external.name} · ${external.revision.slice(0, 7)}`;
+  if (read.file === undefined) return <>{named}</>;
+  return (
+    <>
+      {named}
+      <span className="text-muted-foreground"> · </span>
+      <PageLink
+        page={resourceKinds["external-resource"].filePage(external.rid, read.file, read.symbol)}
+        title={read.file}
+        className="underline-offset-4 hover:underline">
+        {read.file.slice(read.file.lastIndexOf("/") + 1)}
+        {read.symbol && ` · ${read.symbol}`}
+      </PageLink>
+    </>
+  );
 }
 
 /** A version by the names the catalog gives it, and the file read of it. */

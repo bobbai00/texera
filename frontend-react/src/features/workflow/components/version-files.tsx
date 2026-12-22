@@ -23,7 +23,7 @@ import { FolderOpenIcon } from "lucide-react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { FileTree } from "@/components/files/file-tree";
-import { filePath, filesInOrder } from "@/components/files/files";
+import { filesInOrder, pathFrom } from "@/components/files/files";
 import { versionListQuery } from "@/components/resource/api";
 import { fileTreeQuery } from "@/components/resource/version-files";
 import { versionNodeQuery } from "@/components/resource/version-node";
@@ -33,7 +33,10 @@ import type { VersionNode } from "@/lib/workflow/model";
 export interface VersionFilesProps {
   /** The version on the workflow, by its ids. */
   version: Pick<VersionNode, "rid" | "vno">;
-  /** The path of the file chosen: until one is, the first file is chosen once the files are read. */
+  /**
+   * The file chosen, by its path within the version, as a read names it: "biscoe.csv", or "2024/biscoe.csv". Until one
+   * is, the first file is chosen once the files are read.
+   */
   chosen?: string;
   onChoose: (file: string) => void;
 }
@@ -49,8 +52,11 @@ export function VersionFiles({ version, chosen, onChoose }: VersionFilesProps) {
   const versions = useQuery({ ...versionListQuery(resource), enabled: named.data !== undefined });
   const versionId = versions.data?.find(each => each.name === named.data?.version)?.id;
   const files = useQuery({ ...fileTreeQuery(resource, versionId ?? 0), enabled: versionId !== undefined });
+  // Every path in a version starts with the version's own folder, which a read leaves out: the compiler finds the
+  // folder from the version's ids.
+  const root = files.data?.[0]?.parentDir ?? "";
   const first = files.data && filesInOrder(files.data).at(0);
-  const firstPath = first && filePath(first);
+  const firstPath = first && pathFrom(root, first);
   useEffect(() => {
     if (chosen === undefined && firstPath !== undefined) onChoose(firstPath);
   }, [chosen, firstPath, onChoose]);
@@ -74,8 +80,8 @@ export function VersionFiles({ version, chosen, onChoose }: VersionFilesProps) {
     <FileTree
       aria-label="Files"
       nodes={files.data}
-      chosen={chosen}
-      onChoose={each => onChoose(filePath(each))}
+      chosen={chosen && `${root}/${chosen}`}
+      onChoose={each => onChoose(pathFrom(root, each))}
       className="max-h-32 overflow-y-auto rounded-md border"
     />
   );

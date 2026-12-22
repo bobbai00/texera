@@ -21,6 +21,7 @@ import {
   Background,
   Controls,
   type Edge,
+  type EdgeChange,
   MiniMap,
   type NodeChange,
   ReactFlow,
@@ -255,7 +256,9 @@ function Canvas({
     [graph, statuses, marks, editable, progress]
   );
   // What React Flow knows of a node stays when the workflow changes: its measured size, without which it is not drawn.
-  // What is selected is the page's to say.
+  // What is selected is the page's to say. What a click, or a box drawn around nodes, would select or unselect asks the
+  // page for a selection (see `choose`), and the canvas draws the one the page answers. The page never hears back what
+  // it said itself: if it did, two answers on their way at once would undo each other, by turns, without end.
   const [nodes, setNodes, onNodesChange] = useNodesState<GraphNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const selected = useMemo(() => new Set(selection), [selection]);
@@ -273,25 +276,44 @@ function Canvas({
     setEdges(lines.map(line => ({ ...line, selected: selected.has(line.id) })));
   }, [lines, selected, setEdges]);
 
-  // React Flow reports the selection again whenever this function is a new one, so it is always the same one, and it
-  // tells the page only of a selection that differs from the last.
-  const reported = useRef("");
   const report = useRef(onSelect);
   useEffect(() => {
     report.current = onSelect;
   });
-  const handleSelectionChange = useCallback(
-    ({ nodes: chosen, edges: chosenLines }: { nodes: GraphNode[]; edges: Edge[] }) => {
-      const ids = [...chosen.map(node => node.id), ...chosenLines.map(line => line.id)].filter(
-        id => id !== draftNoteId
-      );
-      const key = ids.toSorted().join();
-      if (key === reported.current) return;
-      reported.current = key;
-      report.current?.(ids);
-    },
-    []
+  // The selection as the page said it last, with what was chosen on the canvas since: React Flow tells what a click
+  // changes of the nodes and of the reads one after the other, before the page answers either.
+  const chosen = useRef<readonly string[]>(selection);
+  useEffect(() => {
+    chosen.current = selection;
+  }, [selection]);
+  /** Asks the page for the selection that what React Flow says was selected or unselected, node by node, makes. */
+  function choose(changes: readonly (NodeChange<GraphNode> | EdgeChange<Edge>)[]) {
+    const next = new Set(chosen.current);
+    for (const change of changes) {
+      if (change.type !== "select" || change.id === draftNoteId) continue;
+      if (change.selected) next.add(change.id);
+      else next.delete(change.id);
+    }
+    if (next.size === chosen.current.length && chosen.current.every(id => next.has(id))) return;
+    const ids = [...next];
+    chosen.current = ids;
+    report.current?.(ids);
+  }
+  // What someone removes is no longer selected, and the page is told so; what is not drawn yet, as what was just pasted,
+  // stays selected until it is.
+  const drawnIds = useMemo(
+    () => new Set([...drawn.map(node => node.id), ...lines.map(line => line.id)]),
+    [drawn, lines]
   );
+  const wereDrawn = useRef(drawnIds);
+  useEffect(() => {
+    const gone = new Set([...wereDrawn.current].filter(id => !drawnIds.has(id)));
+    wereDrawn.current = drawnIds;
+    if (!chosen.current.some(id => gone.has(id))) return;
+    const ids = chosen.current.filter(id => !gone.has(id));
+    chosen.current = ids;
+    report.current?.(ids);
+  }, [drawnIds]);
 
   // What is fitted into view goes in the part of the canvas no docked panel covers, with room around it.
   const padding = useMemo(() => {
@@ -373,6 +395,7 @@ function Canvas({
 
   /** A node that is one unit with another moves with it: an operation with the one result it makes. */
   function handleNodesChange(changes: NodeChange<GraphNode>[]) {
+    choose(changes);
     const moving = new Set(changes.flatMap(change => (change.type === "position" ? [change.id] : [])));
     const along = changes.flatMap((change): NodeChange<GraphNode>[] => {
       const partner = partners.get(change.type === "position" ? change.id : "");
@@ -385,7 +408,12 @@ function Canvas({
       };
       return [{ type: "position", id: partner, position, dragging: change.dragging }];
     });
-    onNodesChange([...changes, ...along]);
+    onNodesChange([...changes.filter(change => change.type !== "select"), ...along]);
+  }
+
+  function handleEdgesChange(changes: EdgeChange<Edge>[]) {
+    choose(changes);
+    onEdgesChange(changes.filter(change => change.type !== "select"));
   }
 
   /** Keeps what was dragged where it was dropped, with what moves with it, by as much as it moved. */
@@ -477,8 +505,7 @@ function Canvas({
               nodes={nodes}
               edges={edges}
               onNodesChange={handleNodesChange}
-              onEdgesChange={onEdgesChange}
-              onSelectionChange={handleSelectionChange}
+              onEdgesChange={handleEdgesChange}
               onNodeDragStop={(_, __, dragged) => handleDragStop(dragged)}
               onConnect={({ source, target: operation }) => editing?.onRead(source, operation)}
               // What is deleted goes through the workflow, which may keep some of it: the canvas draws what it holds.

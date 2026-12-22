@@ -37,7 +37,10 @@ export interface WorkflowEditing extends RoomState {
   room: WorkflowRoom;
   content: WorkflowContent;
   history: History;
-  /** The last change the room took back, and why, as one from the agent that would have closed a cycle. */
+  /**
+   * The last change the room took back since this page entered it, and why, as one from the agent that would have
+   * closed a cycle. One the room took back before is not this page's to say.
+   */
   refused?: RefusedChange;
   /** Each operator type the backend offers, by its name. */
   schemas: Map<string, OperatorSchema>;
@@ -89,8 +92,12 @@ export function useWorkflowEditing(workflowId: number, metadata: OperatorMetadat
   const roomState = useSyncExternalStore(room.subscribe, room.state);
   const content = useSyncExternalStore(document.subscribe, document.content);
   const history = useSyncExternalStore(document.subscribe, document.history);
-  // The last change the room refused, as one from someone else that would have closed a cycle.
-  const refused = useSyncExternalStore(document.subscribe, document.refused);
+  // The last change the room refused, as one from someone else that would have closed a cycle. The room keeps it, so
+  // the page finds it there as it enters: only one refused after that is said here.
+  const lastRefused = useSyncExternalStore(document.subscribe, document.refused);
+  const [entered, setEntered] = useState<{ room: WorkflowRoom; refused?: RefusedChange }>();
+  if (roomState.entry === "entered" && entered?.room !== room) setEntered({ room, refused: lastRefused });
+  const refused = entered?.room === room && lastRefused !== entered.refused ? lastRefused : undefined;
   const schemas = useMemo(() => new Map(metadata.operators.map(schema => [schema.operatorType, schema])), [metadata]);
 
   const invalid = useMemo(() => operatorProblems(content, schemas), [content, schemas]);

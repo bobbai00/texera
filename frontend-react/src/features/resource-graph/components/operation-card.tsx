@@ -39,14 +39,20 @@ export interface OperationCardProps {
  * The card an operation's mark opens, which hangs under the mark, on a dashed stem: the operator, by its picture, its
  * name and its type's, and its settings, to read or, on a page that changes the graph, to change, with a button that
  * removes the operation. It is as large on the screen at any zoom; what it holds scrolls in it. It takes the keyboard
- * when it opens, and Escape in it closes it.
+ * when it opens, unless what it holds took it first, as the first setting of an operation just added does, and Escape
+ * in it closes it. The keys pressed in a list that one of its fields opens are the list's alone.
  */
 export function OperationCard({ name, operatorType, typeName, onClose, onRemove, children }: OperationCardProps) {
   const box = useRef<HTMLElement>(null);
-  useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true });
+  }, []);
   const image = operatorImage(operatorType);
 
   function handleKeyDown(event: KeyboardEvent) {
+    // Such a list lies apart from the card, under the page's body, where the canvas takes Backspace and Delete for
+    // deleting what is selected, as the operation is: the canvas leaves alone only what is pressed in the card itself.
+    if (!(event.target instanceof Node && event.currentTarget.contains(event.target))) event.stopPropagation();
     // An Escape that closed something in the card, such as a list of choices, was that one's.
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();

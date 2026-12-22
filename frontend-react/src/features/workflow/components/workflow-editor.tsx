@@ -196,9 +196,10 @@ export function WorkflowEditor({
   const pointer = useRef<Point>(undefined);
   /**
    * The card this user has open, and whether it was opened only to read, as the card of an operation someone else held
-   * when it was opened is, until it is opened again.
+   * when it was opened is, until it is opened again; and whether it opened for an operation this user just added,
+   * which is there to be set.
    */
-  const [openCard, setOpenCard] = useState<{ opened: GraphOpening; toRead: boolean }>();
+  const [openCard, setOpenCard] = useState<{ opened: GraphOpening; toRead: boolean; added?: boolean }>();
   /**
    * The operation whose code this user opened, from its card: it closes as this user opens another card, and stays
    * open when someone else turns out to hold the card, as no one holds code.
@@ -295,8 +296,8 @@ export function WorkflowEditor({
     content,
     schemas,
     held,
-    // A new operation is there to be set: its card opens with its settings.
-    onAdded: id => open({ kind: "operation", id }),
+    // A new operation is there to be set: its card opens with its first setting ready to type in.
+    onAdded: id => open({ kind: "operation", id }, { added: true }),
     onPut: id => setRevealed([id]),
     onRefused: refuse,
   });
@@ -349,9 +350,9 @@ export function WorkflowEditor({
    * Opening one is this user's own doing, so no one is followed after it, and the code they opened from another card
    * closes. The card of an operation someone else holds opens only to read, and stays so until it is opened again.
    */
-  function open(next: GraphOpening | undefined) {
+  function open(next: GraphOpening | undefined, { added = false } = {}) {
     if (next) goOwnWay();
-    setOpenCard(next && { opened: next, toRead: next.kind === "operation" && held.has(next.id) });
+    setOpenCard(next && { opened: next, toRead: next.kind === "operation" && held.has(next.id), added });
     if (openedCode !== (next?.kind === "operation" ? next.id : undefined)) setOpenedCode(undefined);
   }
 
@@ -583,7 +584,9 @@ export function WorkflowEditor({
           controls={propertyControls}
           disabled={cardToRead}
           codeReadOnly={onlyLooking}
+          focusFirst={openCard?.added === true}
           onProperty={(key, value) => document.setSetting(operation.id, key, value)}
+          onRename={name => document.patchOperation(operation.id, { name })}
           // A version's code is read in its changes, as how it differs.
           onOpenCode={viewing ? undefined : () => openCode(operation.id)}
           {...(operation.id === stepped?.id && { parametersProblem })}
@@ -647,7 +650,8 @@ export function WorkflowEditor({
       empty: "Nothing is on this workflow yet: put a resource on it from the list, or add an operator.",
       editing: changes.editing,
       onAddFrom: changes.addFrom,
-      onRemove: (operationId: string) => changes.editing.onDelete([operationId]),
+      // A card open only to read, as one of an operation someone else holds, removes nothing.
+      ...(!cardToRead && { onRemove: (operationId: string) => changes.editing.onDelete([operationId]) }),
       onRemoveResource: (id: string) => document.remove([id]),
     }),
   };

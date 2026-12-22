@@ -18,9 +18,11 @@
  */
 
 import { CodeIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { codeLanguage, codeLanguageNames, codeProperty } from "@/lib/workflow/code";
 import type { Attribute } from "@/lib/workflow/compilation";
 import type { OperationNode } from "@/lib/workflow/model";
@@ -47,8 +49,15 @@ export interface OperatorPropertiesProps {
    * no one holds, so a card open only to read while someone else edits it still opens its code to type in.
    */
   codeReadOnly?: boolean;
+  /** Whether the first of its settings takes the keyboard as they are shown, as those of an operation just added do. */
+  focusFirst?: boolean;
   /** A setting was given a value, or cleared: then the value is undefined. */
   onProperty: (key: string, value: unknown) => void;
+  /**
+   * The operation was given a name, or its name was cleared: then it is undefined, and the operation goes by its type's
+   * name again. Without it, the name is not offered to change.
+   */
+  onRename?: (name: string | undefined) => void;
   /** The user asks for the operation's code, which is read and written in an editor of its own. Without it, the
    * code is not offered. */
   onOpenCode?: () => void;
@@ -59,8 +68,8 @@ export interface OperatorPropertiesProps {
 }
 
 /**
- * The settings of an operation, as its open card holds them: why it cannot be executed, what it reads, its code, the
- * parameters its code declares, and the form of the rest.
+ * The settings of an operation, as its open card holds them: its name, why it cannot be executed, what it reads, its
+ * code, the parameters its code declares, and the form of the rest.
  */
 export function OperatorProperties({
   operation,
@@ -71,16 +80,37 @@ export function OperatorProperties({
   controls,
   disabled,
   codeReadOnly = disabled,
+  focusFirst = false,
   onProperty,
+  onRename,
   onOpenCode,
   parametersProblem,
   onAddParameter,
 }: OperatorPropertiesProps) {
+  const nameId = useId();
+  const form = useRef<HTMLDivElement>(null);
+  // The card that holds them is told so as it opens, and it stays so while it is open: it gives the keyboard once.
+  useEffect(() => {
+    if (focusFirst) form.current?.querySelector<HTMLElement>("input, textarea, select, button")?.focus();
+  }, [focusFirst]);
   const language = codeLanguage(operation.operatorType);
   const declaresParameters = udfParametersProperty in (schema.jsonSchema.properties ?? {});
 
   return (
     <div className="space-y-4">
+      {onRename && (
+        <Field>
+          <FieldLabel htmlFor={nameId}>Name</FieldLabel>
+          <Input
+            id={nameId}
+            value={operation.name ?? ""}
+            // Without a name of its own, the operation goes by its type's.
+            placeholder={schema.additionalMetadata.userFriendlyName}
+            disabled={disabled}
+            onChange={event => onRename(event.target.value || undefined)}
+          />
+        </Field>
+      )}
       <ErrorAlert error={problem} />
       {reads}
       {language && onOpenCode && (
@@ -101,17 +131,19 @@ export function OperatorProperties({
           onAdd={(name, type) => onAddParameter?.(name, type) ?? "The code cannot be changed here."}
         />
       )}
-      <PropertyForm
-        schema={schema.jsonSchema}
-        values={operation.settings}
-        inputSchemas={inputSchemas}
-        // The code and the parameters it declares each have a place of their own, beside the form.
-        omit={[...(language ? [codeProperty] : []), ...(declaresParameters ? [udfParametersProperty] : [])]}
-        controls={controls}
-        requiredEnvironment={schema.additionalMetadata.requiredEnvironment}
-        disabled={disabled}
-        onChange={onProperty}
-      />
+      <div ref={form}>
+        <PropertyForm
+          schema={schema.jsonSchema}
+          values={operation.settings}
+          inputSchemas={inputSchemas}
+          // The code and the parameters it declares each have a place of their own, beside the form.
+          omit={[...(language ? [codeProperty] : []), ...(declaresParameters ? [udfParametersProperty] : [])]}
+          controls={controls}
+          requiredEnvironment={schema.additionalMetadata.requiredEnvironment}
+          disabled={disabled}
+          onChange={onProperty}
+        />
+      </div>
     </div>
   );
 }
