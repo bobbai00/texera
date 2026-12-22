@@ -48,10 +48,13 @@ class SystemMetadataResourceSpec extends AnyFlatSpec with Matchers {
   behavior of "SystemMetadataResource"
 
   it should "hand back an entry for every operator the workspace can place" in {
-    // Every `LogicalOp` subtype registered for JSON polymorphism is an operator a saved workflow may
-    // reference, so one missing entry is an operator the editor cannot render.
+    // Every `LogicalOp` subtype registered for JSON polymorphism but those the compiler makes is an
+    // operator a saved workflow may reference, so one missing entry is an operator the editor cannot
+    // render.
     response.operators.map(_.operatorType) should contain theSameElementsAs
-      OperatorMetadataGenerator.operatorTypeMap.values.toList
+      OperatorMetadataGenerator.operatorTypeMap.collect {
+        case (opClass, name) if !OperatorMetadataGenerator.compilerMadeTypes(opClass) => name
+      }.toList
     // The comparison above says the two agree, not that either holds anything: these two operators
     // are always registered, so they also rule out an agreeing-but-empty catalogue.
     response.operators.map(_.operatorType) should contain allOf ("CSVFileScan", "Filter")

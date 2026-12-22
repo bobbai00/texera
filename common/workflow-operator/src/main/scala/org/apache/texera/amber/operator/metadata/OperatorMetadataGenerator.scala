@@ -29,6 +29,7 @@ import org.apache.texera.amber.core.state.StateReferencing
 import org.apache.texera.amber.core.workflow.OutputPort.OutputMode
 import org.apache.texera.amber.core.workflow.{InputPort, OutputPort}
 import org.apache.texera.amber.operator.{LogicalOp, RunsInEnvironment}
+import org.apache.texera.amber.operator.source.result.ResultScanSourceOpDesc
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 
 import java.util
@@ -115,6 +116,14 @@ object OperatorMetadataGenerator {
       .map(t => (t.getType.asInstanceOf[Class[_ <: LogicalOp]], t.getName))
       .toMap
   }
+
+  /**
+    * The operator types the compiler makes, which no workflow places: a version of a result read
+    * on a workflow is read by a [[ResultScanSourceOpDesc]] (design/workflow-graph.md, step 3).
+    * The metadata the editor's palette lists leaves them out.
+    */
+  val compilerMadeTypes: Set[Class[_ <: LogicalOp]] = Set(classOf[ResultScanSourceOpDesc])
+
   val allOperatorMetadata: AllOperatorMetadata = generateAllOperatorMetadata()
 
   def generateOperatorJsonSchema(opDescClass: Class[_ <: LogicalOp]): JsonNode = {
@@ -162,7 +171,7 @@ object OperatorMetadataGenerator {
 
   def generateAllOperatorMetadata(): AllOperatorMetadata = {
     AllOperatorMetadata(
-      operatorTypeMap.keys.map(generateOperatorMetadata).toList,
+      operatorTypeMap.keys.filterNot(compilerMadeTypes).map(generateOperatorMetadata).toList,
       OperatorGroupConstants.OperatorGroupOrderList
     )
   }
