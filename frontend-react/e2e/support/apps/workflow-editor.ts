@@ -48,6 +48,8 @@ export class WorkflowEditor {
   readonly alsoEditing: Locator;
   /** The bar that says which version is shown in place of the workflow. */
   readonly versionBar: Locator;
+  /** The choice, on the card of a result the workflow keeps, of which of its versions the card shows. */
+  readonly versionChoice: Locator;
 
   constructor(page: Page) {
     this.page = page;
@@ -63,6 +65,7 @@ export class WorkflowEditor {
     this.result = page.getByRole("region", { name: /^(Earlier result|Result) of / });
     this.alsoEditing = this.toolbar.getByRole("list", { name: "Also editing" });
     this.versionBar = page.getByRole("toolbar", { name: "Version" });
+    this.versionChoice = this.result.getByRole("combobox", { name: "Version" });
   }
 
   /** Opens a workflow's page, on its canvas. */
@@ -221,6 +224,47 @@ export class WorkflowEditor {
     await expect(keep).not.toBeChecked();
     await keep.click();
     await expect(this.page.getByRole("menu")).toBeHidden();
+  }
+
+  /**
+   * Keeps an operation's result from the result's card, which its tile opens on a workflow the user may change, and
+   * leaves the card open.
+   */
+  async keepFromCard(name: string): Promise<void> {
+    await this.showAll();
+    await this.resultTile(name).click();
+    const keep = this.result.getByRole("checkbox", { name: "Keep" });
+    await expect(keep).not.toBeChecked();
+    await keep.click();
+    await expect(keep).toBeChecked();
+  }
+
+  /** Shows a version of the result whose card is open, chosen by its number: "v1". */
+  async chooseVersion(version: string): Promise<void> {
+    await this.versionChoice.click();
+    await this.page.getByRole("option", { name: new RegExp(`^${escaped(version)} · `) }).click();
+    await expect(this.versionChoice).toHaveText(new RegExp(`^${escaped(version)} · `));
+  }
+
+  /**
+   * Puts a version of a result another workflow keeps on this one, from the workspace panel's view of what is on it:
+   * the workflow is found among those the user may open, and the version among the results it keeps. It is named on the
+   * canvas as a version is, by the result's name and its own: "Limit v2".
+   */
+  async putResultVersion(workflow: string, result: string, version: string): Promise<void> {
+    await this.page.getByRole("tablist", { name: "Workspace" }).getByRole("tab", { name: "On this workflow" }).click();
+    await this.page.getByRole("button", { name: "Put a resource on this workflow" }).click();
+    const dialog = this.page.getByRole("dialog", { name: "Put a resource on this workflow" });
+    await dialog.getByRole("tab", { name: "Results" }).click();
+    await dialog.getByRole("searchbox", { name: "Search workflows" }).fill(workflow);
+    await dialog.getByRole("button", { name: new RegExp(`^${escaped(workflow)}`) }).click();
+    await dialog
+      .getByRole("list", { name: `Versions of ${result}` })
+      .getByRole("button")
+      .filter({ has: this.page.getByText(version, { exact: true }) })
+      .click();
+    await expect(dialog).toBeHidden();
+    await expect(this.canvas.getByTitle(new RegExp(`^${escaped(result)} · ${escaped(version)}, kept `))).toBeVisible();
   }
 
   /** Asks the agent about an operation, from the canvas's menu on it: the operation goes with the next message. */

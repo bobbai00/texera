@@ -337,6 +337,27 @@ export class Backend {
   }
 
   /**
+   * Whether the service has closed every execution of a workflow: once it has closed an execution, the execution has
+   * added the versions it computed of the results the workflow keeps.
+   */
+  async executionsClosed({ wid }: Workflow): Promise<boolean> {
+    const listed = (await (await this.api.get(`/api/executions/${wid}`)).json()) as { eId: number }[];
+    const states = await Promise.all(
+      listed.map(
+        async ({ eId }) => (await (await this.api.get(`/api/executions/${eId}/state`)).json()) as { open: boolean }
+      )
+    );
+    return states.every(({ open }) => !open);
+  }
+
+  /** The numbers of the versions of the result a workflow keeps under a name, newest first: none where it keeps none. */
+  async keptVersions({ wid }: Workflow, name: string): Promise<number[]> {
+    const response = await this.api.get(`/api/results/workflows/${wid}/kept`);
+    const kept = (await response.json()) as { name: string; versions: { vno: number }[] }[];
+    return kept.find(result => result.name === name)?.versions.map(({ vno }) => vno) ?? [];
+  }
+
+  /**
    * Lets someone else open a workflow: to look at it ("READ"), or to change it too ("WRITE"). It is shared as every
    * kind of resource is, through the catalog, which knows a person by their id: the account is found by its email.
    */
