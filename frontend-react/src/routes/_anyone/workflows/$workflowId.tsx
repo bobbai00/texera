@@ -96,6 +96,9 @@ const propertyControls = { environment: EnvironmentPicker };
 /** The workflow's canvas, which the editing feature and the public copy are given to draw the workflow with. */
 const graph = (shown: ResourcesShown) => <ResourceGraphCanvas {...shown} />;
 
+/** The workflow's canvas, and the list of what is on it beside the canvas, which the editor is given. */
+const resources = { graph, list: (shown: ResourcesShown) => <ResourceGraphList {...shown} /> };
+
 function WorkflowRoute() {
   const { workflowId } = Route.useParams();
   const signedIn = useSignedInUser();
@@ -213,7 +216,7 @@ function Editor({
         results={shown.results}
         result={result}
         // The workflow's canvas, of what it reads and makes, and the list of what is on it.
-        resources={{ graph, list: shown => <ResourceGraphList {...shown} /> }}
+        resources={resources}
         propertyControls={propertyControls}
         operatorUnavailable={missingEnvironments}
         executeUpTo={executeUpTo}

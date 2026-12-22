@@ -112,8 +112,11 @@ for the layout and the commands.
     comments, code) and the execution's panel.
   - An operation's name is `operatorName` (`lib/workflow/operator-name.ts`). A value is written in a short line by
     `valueText` (`summary.ts`), as in what a version changed; rows are `formatRows` (`lib/format.ts`).
-  - The keys pressed in an open card, and in a list that one of its fields opens, are the card's alone
-    (`operation-card.tsx`); every other handler of keys in the editor asks `typing` and `undoing` (`keys.ts`).
+  - What is pressed, copied, cut, pasted or right-clicked in a card open on the canvas, an operation's or a result's,
+    and in a list that one of its fields opens, is the card's alone, but for undoing and a modifier pressed alone:
+    what it hangs in keeps it from the canvas and the page, and gives the keyboard back to what opened the card once
+    it closes (`under-node.tsx`). Every other handler of keys in the editor asks `typing` and `undoing`
+    (`components/canvas/keys.ts`).
   - Executing up to a result is `useExecutionUpTo` (`features/execution/`), which the route gives the editor: a
     result's play button asks it with the operation and the result's port, and the canvas menu's item with the
     operation alone, for its first result; the result's id is the execution's target.
@@ -145,13 +148,14 @@ for the layout and the commands.
     goes by, and which output of it each result is. Where each result stands in the execution shown is `states.ts`.
     What is added from the canvas, placed beside what it reads so that nothing else moves, is `edit.ts`; `layout.ts`
     lays the whole graph out from left to right, only when someone asks to arrange it. None of them imports React.
-  - React Flow is used only in the canvas (`resource-graph-canvas.tsx`), what it draws (`graph-elements.ts`,
-    `graph-nodes.tsx`) and the pieces of a canvas in `components/canvas/` (`comment-node.tsx`, `under-node.tsx`). A
-    version or an external resource is a capsule (`resource-capsule.tsx`), a result a tile (`result-tile.tsx`), and
-    an operation a mark (`operation-mark.tsx`) whose card hangs under it (`operation-card.tsx`). The canvas reports
-    what is selected and where it was right-clicked; what can be done there is the editor's (`use-canvas-commands.ts`,
-    `canvas-menu.tsx`). A menu item that cannot be chosen for a reason stays where the keyboard goes, and says why
-    under its name.
+  - React Flow is used only in the canvas (`resource-graph-canvas.tsx`, with what it selects, where it looks and the
+    others' pointers: `use-canvas-selection.ts`, `use-canvas-view.ts`, `canvas-pointers.tsx`), what it draws
+    (`graph-elements.ts`, `graph-nodes.tsx`) and the pieces of a canvas in `components/canvas/` (`comment-node.tsx`,
+    `under-node.tsx`). A version or an external resource is a capsule (`resource-capsule.tsx`), a result a tile
+    (`result-tile.tsx`), and an operation a mark (`operation-mark.tsx`) whose card hangs under it
+    (`operation-card.tsx`). The canvas reports what is selected and where it was right-clicked; what can be done there
+    is the editor's (`use-canvas-commands.ts`, `canvas-menu.tsx`). A menu item that cannot be chosen for a reason
+    stays where the keyboard goes, and says why under its name.
   - What the canvas changes, it asks the page for (`GraphChanges`, `use-graph-changes.ts`): putting a resource on the
     workflow (`put-resource.tsx`), adding an operation from a version or a result (`add-operation.tsx`), reading a
     resource into an operation by a line drawn between them, which asks for the port and the file where it must

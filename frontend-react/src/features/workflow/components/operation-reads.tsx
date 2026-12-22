@@ -17,11 +17,13 @@
  * under the License.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { cn } from "cn";
+import { XIcon } from "lucide-react";
 import { Fragment } from "react";
+import { useVersionWords } from "@/components/canvas/use-version-words";
 import { PageLink } from "@/components/layout/page-link";
 import { resourceKinds } from "@/components/resource/kinds";
-import { versionNodeQuery } from "@/components/resource/version-node";
+import { Button } from "@/components/ui/button";
 import type { Reader } from "@/lib/sign-in";
 import {
   type OperationNode,
@@ -42,30 +44,40 @@ export interface OperationReadsProps {
   schemas: Map<string, OperatorSchema>;
   /** Who reads the workflow, among whose resources a version is looked up: the user's, or the public ones. */
   reader: Reader;
+  /**
+   * Removes a read, by its id, as its line's Delete key does on the canvas: offered for each read, on a card that
+   * changes the operation. Without it, nothing is removed here.
+   */
+  onRemove?: (readId: string) => void;
 }
 
 /**
  * What is read into an operation, as its card says it: each read, by the input or the setting it is read into, and
- * what it reads. A setting that names a file or a version is filled from what is read into it, never typed in, so this
- * is where the card says what it holds. Nothing, for an operation that reads nothing.
+ * what it reads, with the button that removes it where that is offered. A setting that names a file or a version is
+ * filled from what is read into it, never typed in, so this is where the card says what it holds. Nothing, for an
+ * operation that reads nothing.
  */
-export function OperationReads({ content, operation, schemas, reader }: OperationReadsProps) {
+export function OperationReads({ content, operation, schemas, reader, onRemove }: OperationReadsProps) {
   const reads = readsInto(content, operation.id);
   if (reads.length === 0) return null;
   const schema = schemas.get(operation.operatorType);
   const labels = new Map(schema ? resourcePortsOf(operation, schema).map(port => [port.port, port.label]) : []);
-  // A setting or a parameter the operation no longer has, as one its code stopped declaring, goes by its key or name.
+  // A setting or a parameter the operation no longer has, as one its code stopped declaring, goes by its key or name,
+  // and an input without a name of its own, as most are, by its number.
   const labelOf = (port: string) =>
     labels.get(port) ??
     portSetting(port) ??
-    operation.inputPorts.find(each => each.portID === port)?.displayName ??
-    `Input ${portIndex(port).index + 1}`;
+    (operation.inputPorts.find(each => each.portID === port)?.displayName || `Input ${portIndex(port).index + 1}`);
   return (
     <section
       aria-label="Reads"
       className="space-y-1">
       <h3 className="text-xs font-medium text-muted-foreground uppercase">Reads</h3>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+      <dl
+        className={cn(
+          "grid items-center gap-x-3 gap-y-1 text-sm",
+          onRemove ? "grid-cols-[auto_minmax(0,1fr)_auto]" : "grid-cols-[auto_minmax(0,1fr)]"
+        )}>
         {reads.map(read => (
           <Fragment key={read.id}>
             <dt className="text-muted-foreground">{labelOf(read.port)}</dt>
@@ -77,6 +89,18 @@ export function OperationReads({ content, operation, schemas, reader }: Operatio
                 reader={reader}
               />
             </dd>
+            {onRemove && (
+              <dd>
+                <RemoveRead
+                  content={content}
+                  read={read}
+                  into={labelOf(read.port)}
+                  schemas={schemas}
+                  reader={reader}
+                  onRemove={() => onRemove(read.id)}
+                />
+              </dd>
+            )}
           </Fragment>
         ))}
       </dl>
@@ -125,11 +149,81 @@ function ReadName({ content, read, schemas, reader }: Omit<OperationReadsProps, 
 
 /** A version by the names the catalog gives it, and the file read of it. */
 export function VersionName({ version, file, reader }: { version: VersionNode; file?: string; reader: Reader }) {
-  const { data: path } = useQuery(versionNodeQuery(version, reader));
+  const words = useVersionWords(version, reader);
   return (
     <>
-      {path ? `${path.name} ${path.version}` : `Version ${version.vno} of resource ${version.rid}`}
+      {words}
       {file && <span className="text-muted-foreground"> · {file}</span>}
     </>
+  );
+}
+
+interface RemoveReadProps extends Pick<OperationReadsProps, "content" | "schemas" | "reader"> {
+  read: Read;
+  /** The input or the setting it reads into, as the card names it. */
+  into: string;
+  onRemove: () => void;
+}
+
+/** The button that removes a read, named by what it reads, and into what. */
+function RemoveRead({ content, read, into, schemas, reader, onRemove }: RemoveReadProps) {
+  const version = content.versions.find(each => each.id === read.resource);
+  if (version) {
+    return (
+      <RemoveVersionRead
+        version={version}
+        file={read.file}
+        into={into}
+        reader={reader}
+        onRemove={onRemove}
+      />
+    );
+  }
+  const result = content.results.find(each => each.id === read.resource);
+  const maker = result && content.operations.find(each => each.id === result.operation);
+  const external = content.externalResources.find(each => each.id === read.resource);
+  const words = result
+    ? `the result of ${maker ? operatorName(maker, schemas) : "an operation"}`
+    : external
+      ? `${read.file === undefined ? "" : `${read.file} of `}${external.name}`
+      : "something that is gone";
+  return (
+    <RemoveButton
+      words={words}
+      into={into}
+      onRemove={onRemove}
+    />
+  );
+}
+
+/** The button that removes the read of a version, named by the names the catalog gives the version. */
+function RemoveVersionRead({
+  version,
+  file,
+  into,
+  reader,
+  onRemove,
+}: Pick<RemoveReadProps, "into" | "reader" | "onRemove"> & { version: VersionNode; file?: string }) {
+  const words = useVersionWords(version, reader);
+  return (
+    <RemoveButton
+      words={file === undefined ? words : `${file} of ${words}`}
+      into={into}
+      onRemove={onRemove}
+    />
+  );
+}
+
+function RemoveButton({ words, into, onRemove }: { words: string; into: string; onRemove: () => void }) {
+  const name = `Remove the read of ${words} into ${into}`;
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      aria-label={name}
+      title={name}
+      onClick={onRemove}>
+      <XIcon />
+    </Button>
   );
 }

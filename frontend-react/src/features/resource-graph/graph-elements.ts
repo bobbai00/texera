@@ -24,6 +24,7 @@ import { type Edge, MarkerType } from "@xyflow/react";
 import type { CSSProperties } from "react";
 import type { CommentNodeType } from "@/components/canvas/comment-node";
 import { earlierWords, type OperatorProgress, type OperatorResult } from "@/lib/execution/client";
+import type { GraphOpening } from "@/lib/resource-graph/canvas";
 import type { Operation, ResourceGraph, ResourceNode, ResultResource } from "@/lib/resource-graph/graph";
 import { joinedResult } from "@/lib/resource-graph/layout";
 import type { ResultStatus } from "@/lib/resource-graph/states";
@@ -32,7 +33,6 @@ import type { Point } from "@/lib/workflow/model";
 import { typeName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
-import type { Opened } from "./components/graph-canvas";
 import type { CapsuleNodeType, MarkNodeType, TileNodeType } from "./components/graph-nodes";
 
 export type GraphNode = CapsuleNodeType | TileNodeType | MarkNodeType | CommentNodeType;
@@ -105,7 +105,7 @@ export function presenceOf(collaborators: Collaborator[]): Record<string, Collab
 
 /** Whether what is open is still on the graph, and still opens. */
 export function stillThere(
-  opened: Opened,
+  opened: GraphOpening,
   graph: ResourceGraph,
   statuses: Record<string, ResultStatus>,
   resultsOpen: boolean,
@@ -226,7 +226,8 @@ function readWords(resource: ResourceNode | undefined, operations: Map<string, O
  * The lines of the canvas: from each resource an operation reads to the operation, and from the operation to each
  * result it makes, with an arrow. The line to a result that is one unit with its operation is the short straight one
  * between them. A line is dashed where it leads to what is only planned: an operation none of whose results was made,
- * and a result not made yet. On a workflow the user may change, a read is selected and removed as its line.
+ * and a result not made yet. On a workflow the user may change, a read is selected and removed as its line, which the
+ * keyboard goes to: Enter or Space selects it there, as React Flow's words for it say, and Delete removes it.
  */
 export function edgesOf(
   { graph, statuses, marks, editable }: Pick<Drawn, "graph" | "statuses" | "marks" | "editable">,
@@ -248,7 +249,7 @@ export function edgesOf(
           ? {
               selectable: true,
               deletable: true,
-              focusable: false,
+              focusable: true,
               reconnectable: false,
               ariaLabel: `${operation.name} reads ${readWords(resources.get(read.resource), operations)}`,
             }

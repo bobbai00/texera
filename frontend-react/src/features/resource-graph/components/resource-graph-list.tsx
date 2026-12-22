@@ -19,6 +19,7 @@
 
 import { LayersIcon, XIcon } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
+import { useVersionWords } from "@/components/canvas/use-version-words";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { Button } from "@/components/ui/button";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
@@ -95,31 +96,30 @@ export function ResourceGraphList({
     <div className="flex flex-col gap-5">
       {named.length > 0 && (
         <Section title="Resources">
-          {named.map(node => {
-            const name = node.kind === "external-resource" ? node.node.name : "this version";
-            return (
-              <li
-                key={node.id}
-                className="relative w-fit">
-                <ResourceCapsule
-                  node={node}
-                  reader={reader}
-                />
-                {/* On the capsule's corner, as a chip's own button to take it away. */}
-                {onRemoveResource && !read.has(node.id) && (
-                  <Button
-                    variant="outline"
-                    size="icon-xs"
-                    aria-label={`Remove ${name}`}
-                    title={`Remove ${name} from this workflow`}
-                    className="absolute -top-2 -right-2 rounded-full bg-card shadow-xs"
-                    onClick={() => onRemoveResource(node.id)}>
-                    <XIcon />
-                  </Button>
-                )}
-              </li>
-            );
-          })}
+          {named.map(node => (
+            <li
+              key={node.id}
+              className="relative w-fit">
+              <ResourceCapsule
+                node={node}
+                reader={reader}
+              />
+              {onRemoveResource &&
+                !read.has(node.id) &&
+                (node.kind === "version" ? (
+                  <RemoveVersion
+                    node={node}
+                    reader={reader}
+                    onRemove={() => onRemoveResource(node.id)}
+                  />
+                ) : (
+                  <Remove
+                    name={node.node.name}
+                    onRemove={() => onRemoveResource(node.id)}
+                  />
+                ))}
+            </li>
+          ))}
         </Section>
       )}
       {made.length > 0 && (
@@ -146,6 +146,32 @@ export function ResourceGraphList({
         </Section>
       )}
     </div>
+  );
+}
+
+/** The button on a capsule's corner that takes what it is off the workflow, as a chip's own button takes it away. */
+function Remove({ name, onRemove }: { name: string; onRemove: () => void }) {
+  return (
+    <Button
+      variant="outline"
+      size="icon-xs"
+      aria-label={`Remove ${name}`}
+      title={`Remove ${name} from this workflow`}
+      className="absolute -top-2 -right-2 rounded-full bg-card shadow-xs"
+      onClick={onRemove}>
+      <XIcon />
+    </Button>
+  );
+}
+
+/** The button that takes a version off the workflow, named by the names the catalog gives the version. */
+function RemoveVersion({ node, reader, onRemove }: { node: VersionResource; reader: Reader; onRemove: () => void }) {
+  const name = useVersionWords(node.node, reader);
+  return (
+    <Remove
+      name={name}
+      onRemove={onRemove}
+    />
   );
 }
 

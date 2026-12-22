@@ -36,8 +36,8 @@ import {
   ContextMenuSeparator,
   ContextMenuShortcut,
 } from "@/components/ui/context-menu";
+import type { CanvasTarget, ExecutionUpTo } from "@/lib/resource-graph/canvas";
 import type { CanvasCommands } from "../use-canvas-commands";
-import type { CanvasTarget, ExecutionUpTo } from "./resources-shown";
 
 export interface CanvasMenuProps {
   target: CanvasTarget;

@@ -18,6 +18,7 @@
  */
 
 import type { ClipboardEvent, KeyboardEvent } from "react";
+import { typing } from "@/components/canvas/keys";
 import { editingNotice } from "@/components/canvas/presence";
 import { freshPiece, pieceOf, pieceText, readPiece } from "@/lib/workflow/clipboard";
 import type { OperationPatch, WorkflowDocument } from "@/lib/workflow/document";
@@ -31,7 +32,6 @@ import {
 } from "@/lib/workflow/model";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
-import { typing } from "./keys";
 
 export interface CanvasCommands {
   copy: () => void;
@@ -91,9 +91,9 @@ interface CanvasCommandsOptions {
 /**
  * What can be done to what is selected on the canvas, from its menu or with the keyboard. The clipboard is the
  * system's, so a piece copied here pastes into another workflow or another tab. What is pressed, copied or pasted in a
- * field is the field's, and in a card open for editing the card's, which keeps it from the canvas. What changes an
- * operation leaves those that someone else is editing as they are, and acts on the rest; where nodes stand and what
- * reads what stay anyone's to change.
+ * field is the field's, and these handlers leave it alone. What is pressed, copied, cut or pasted in a card open on the
+ * canvas never reaches them: the canvas keeps it to the card. What changes an operation leaves those that someone
+ * else is editing as they are, and acts on the rest; where nodes stand and what reads what stay anyone's to change.
  */
 export function useCanvasCommands({
   document,

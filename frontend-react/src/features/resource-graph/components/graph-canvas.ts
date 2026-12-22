@@ -18,33 +18,16 @@
  */
 
 import { createContext, type ReactNode } from "react";
+import type { ExecutionUpTo, GraphOpening } from "@/lib/resource-graph/canvas";
 import type { Reader } from "@/lib/sign-in";
-import type { OperationNode, Point } from "@/lib/workflow/model";
+import type { OperationNode } from "@/lib/workflow/model";
 import type { Collaborator } from "@/lib/workflow/room";
 
-/** What is open on a resource graph, one at a time: a result's card, or an operation's, by its id on the graph. */
-export interface Opened {
-  kind: "result" | "operation";
-  id: string;
-}
-
-/** Executing up to an operation, as a page offers it: why it cannot be done now, or else how to start it. */
-export interface ExecutionUpTo {
-  problem?: string;
-  start: () => void;
-}
-
-/** Where the canvas's menu was opened: the place on the canvas, and whether it was on what is selected. */
-export interface CanvasTarget {
-  at: Point;
-  onSelection: boolean;
-}
-
 /**
- * What a page that changes the graph does on it, as a workflow's does: each, where it is given, is offered on the nodes
- * it is about. Without them, nothing on the graph changes it.
+ * What a page that changes the graph offers on its nodes, as a workflow's does: each, where it is given, is offered on
+ * the nodes it is about. Without them, nothing on the graph changes it.
  */
-export interface GraphChanges {
+export interface NodeActions {
   /** Adds an operation that reads a version or a result, by its id on the graph. */
   onAddFrom?: (id: string) => void;
   /** Removes an operation, by its id, with what it makes and what reads into it. */
@@ -54,12 +37,12 @@ export interface GraphChanges {
 }
 
 /** What every node of a resource graph needs of the canvas, rather than of what it draws. */
-export interface GraphCanvas extends GraphChanges {
+export interface GraphCanvas extends NodeActions {
   /** The layer in front of the canvas that an open card is drawn in, once it is there. */
   front: HTMLElement | null;
-  opened?: Opened;
+  opened?: GraphOpening;
   /** Opens a card, or, without one, closes the one that is open. */
-  onOpen: (opened: Opened | undefined) => void;
+  onOpen: (opened: GraphOpening | undefined) => void;
   /** What the card of a kept result holds, by the operation that makes it: without it, a result does not open. */
   result?: (operationId: string) => ReactNode;
   /** What the card of an operation holds under its name: its settings, to read or to change. */

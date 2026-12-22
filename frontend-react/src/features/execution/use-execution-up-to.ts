@@ -18,17 +18,10 @@
  */
 
 import { useCallback } from "react";
+import type { ExecutionUpTo } from "@/lib/resource-graph/canvas";
 import type { WorkflowContent } from "@/lib/workflow/model";
 import { sentWorkflow, upstreamFirst } from "@/lib/workflow/graph";
 import { type Execution, unitProblem } from "./use-execution";
-
-/** Executing a workflow up to one of its results: why it cannot be done now, or else how to start it. */
-export interface ExecutionUpTo {
-  /** Why the workflow cannot be executed up to the result now. */
-  problem?: string;
-  /** Starts the execution, if it can be started. */
-  start: () => void;
-}
 
 /**
  * Executing the workflow up to a result, as its tile and the canvas's menu offer: the whole workflow is sent, with the

@@ -23,49 +23,13 @@
 
 import type { ReactNode } from "react";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { CanvasTarget, ExecutionUpTo, GraphEditing, GraphOpening, Refusal } from "@/lib/resource-graph/canvas";
+import type { Reader } from "@/lib/sign-in";
 import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { Marks } from "@/lib/workflow/diff";
 import type { OperationNode, Point, WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
-import type { Reader } from "@/lib/sign-in";
 import type { Collaborator } from "@/lib/workflow/room";
-
-/** A card open on the canvas, one at a time: a result's or an operation's, by its id. */
-export interface GraphOpening {
-  kind: "result" | "operation";
-  id: string;
-}
-
-/** Executing the workflow up to an operation, from the feature that executes it: why it cannot now, or how to start. */
-export interface ExecutionUpTo {
-  problem?: string;
-  start: () => void;
-}
-
-/** Where the canvas's menu was opened: the place on the canvas, and whether it was on what is selected. */
-export interface CanvasTarget {
-  at: Point;
-  onSelection: boolean;
-}
-
-/** A change that was refused, and why: the canvas says so until it is closed, or another one comes. */
-export interface Refusal {
-  message: string;
-  /** What tells one refusal from the next, such as when it was: a new one is said anew, even in the same words. */
-  at: number;
-}
-
-/** What changes the workflow from its canvas. */
-export interface GraphEditing {
-  /** Keeps nodes, by their ids, where they were dropped. */
-  onMove: (places: Record<string, Point>) => void;
-  /** Has an operation read a resource, both by their ids, as a line drawn from the one to the other asks. */
-  onRead: (resource: string, operation: string) => void;
-  /** Removes nodes and reads, by their ids, as the Delete key asks for what is selected. */
-  onDelete: (ids: string[]) => void;
-  /** Adds an operation of a type at a place, as one dragged from the menu of operators and dropped there asks. */
-  onAddOperation: (operatorType: string, at: Point) => void;
-}
 
 export interface ResourcesShown {
   content: WorkflowContent;

@@ -29,15 +29,19 @@ export interface CommentNodeData extends Record<string, unknown> {
 
 export type CommentNodeType = Node<CommentNodeData, "comment">;
 
-/** A comment box on the canvas, as a note: who started it, what they said, and how many have replied. */
-export function CommentNode({ data: { comments }, selected }: NodeProps<CommentNodeType>) {
+/**
+ * A comment box on the canvas, as a note: who started it, what they said, and how many have replied. One that can be
+ * selected is a button, which the keyboard goes to: pressing it selects the note, as a click on it does, and so opens
+ * its comments where the page opens them for the note selected.
+ */
+export function CommentNode({ data: { comments }, selected, selectable }: NodeProps<CommentNodeType>) {
   const [first, ...replies] = comments;
-  return (
-    <div
-      className={cn(
-        "w-56 rounded-lg border border-warning/40 bg-warning/10 p-3 text-card-foreground shadow-xs backdrop-blur-sm",
-        selected && "border-ring ring-3 ring-ring/50"
-      )}>
+  const look = cn(
+    "block w-56 rounded-lg border border-warning/40 bg-warning/10 p-3 text-left text-card-foreground shadow-xs backdrop-blur-sm",
+    selected && "border-ring ring-3 ring-ring/50"
+  );
+  const said = (
+    <>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <MessageSquareTextIcon className="size-4 shrink-0 text-warning" />
         <span className="truncate font-medium text-foreground">{first ? first.creatorName : "New comment"}</span>
@@ -48,6 +52,15 @@ export function CommentNode({ data: { comments }, selected }: NodeProps<CommentN
         )}
       </div>
       {first && <p className="mt-1 line-clamp-3 text-sm whitespace-pre-wrap">{first.content}</p>}
-    </div>
+    </>
+  );
+  if (!selectable) return <div className={look}>{said}</div>;
+  return (
+    <button
+      type="button"
+      aria-label={`Open the comment by ${first?.creatorName ?? "nobody"}`}
+      className={cn(look, "outline-none focus-visible:ring-3 focus-visible:ring-ring/50")}>
+      {said}
+    </button>
   );
 }

@@ -17,6 +17,9 @@
  * under the License.
  */
 
+// The keys of a workflow's canvas and of the editor around it, which the features that draw and edit a workflow, and
+// what hangs under a node of the canvas, each ask the same way.
+
 /** What is typed in: a field, a list to choose from, or text that can be edited, as code is. */
 const fields = "input, textarea, select, [contenteditable]";
 

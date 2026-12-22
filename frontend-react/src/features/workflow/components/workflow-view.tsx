@@ -19,12 +19,13 @@
 
 import { type ReactNode, useMemo, useState } from "react";
 import { FloatingArea } from "@/components/floating/floating-area";
+import type { GraphOpening } from "@/lib/resource-graph/canvas";
 import type { Reader } from "@/lib/sign-in";
 import type { OperationNode, WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 import { OperationReads } from "./operation-reads";
 import { OperatorProperties } from "./operator-properties";
-import type { GraphOpening, ResourcesShown } from "./resources-shown";
+import type { ResourcesShown } from "./resources-shown";
 
 export interface WorkflowViewProps {
   content: WorkflowContent;

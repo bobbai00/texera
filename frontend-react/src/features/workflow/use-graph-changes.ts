@@ -18,6 +18,7 @@
  */
 
 import { useState } from "react";
+import type { GraphEditing } from "@/lib/resource-graph/canvas";
 import {
   newOperationPiece,
   operationPieceAt,
@@ -34,7 +35,6 @@ import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
 import { cycleProblem } from "@/lib/workflow/rules";
 import type { PutChoice } from "./components/put-resource";
-import type { GraphEditing } from "./components/resources-shown";
 
 interface GraphChangesOptions {
   document: WorkflowDocument;
@@ -100,8 +100,10 @@ export function useGraphChanges({
   onPut,
   onRefused,
 }: GraphChangesOptions): GraphChanges {
+  /** The resource an operation is being added from, by its id, while its type is chosen. */
   const [addingFrom, setAddingFrom] = useState<string>();
-  const [reading, setReading] = useState<ReadingInto>();
+  /** A line drawn from a resource to an operation, both by their ids, while the port it reads into is chosen. */
+  const [drawn, setDrawn] = useState<{ resource: string; operation: string }>();
 
   /** Adds a piece made of one operation, with its card open, or says why it was refused. */
   function addPiece(piece: WorkflowPiece) {
@@ -110,15 +112,32 @@ export function useGraphChanges({
     else onRefused(problem);
   }
 
-  /** What a resource on the workflow is called, by its id: a version names itself, from the catalog. */
-  function nameOf(id: string): { what: string; version?: VersionNode } {
+  /**
+   * What a resource on the workflow is called, by its id: a version names itself, from the catalog. None for one that
+   * is not on the workflow.
+   */
+  function nameOf(id: string): { what: string; version?: VersionNode } | undefined {
     const version = content.versions.find(each => each.id === id);
     if (version) return { what: "this version", version };
     const external = content.externalResources.find(each => each.id === id);
     if (external) return { what: external.name };
     const result = content.results.find(each => each.id === id);
-    const maker = content.operations.find(each => each.id === result?.operation);
+    if (!result) return undefined;
+    const maker = content.operations.find(each => each.id === result.operation);
     return { what: maker ? `the result of ${operatorName(maker, schemas)}` : "a result" };
+  }
+
+  /**
+   * The read of a line drawn from a resource to an operation, as the workflow has them now: none once either is gone,
+   * or once the operation has no input or setting left free for what is read.
+   */
+  function readingInto(resource: string, operationId: string): ReadingInto | undefined {
+    const operation = content.operations.find(each => each.id === operationId);
+    const named = nameOf(resource);
+    if (!operation || !named) return undefined;
+    const ports = portsToRead(content, schemas.get(operation.operatorType), resource, operation);
+    if (ports.length === 0) return undefined;
+    return { resource, ...named, operation: operationId, operationName: operatorName(operation, schemas), ports };
   }
 
   function drawRead(resource: string, operation: string, port: string, file?: string) {
@@ -136,15 +155,15 @@ export function useGraphChanges({
     onMove: places => document.move(places),
     onRead: (resource, operationId) => {
       const operation = content.operations.find(each => each.id === operationId);
-      if (!operation) return;
+      const named = nameOf(resource);
+      if (!operation || !named) return;
       const cycle = cycleProblem(content, resource, operationId);
       if (cycle !== undefined) return onRefused(cycle);
       const ports = portsToRead(content, schemas.get(operation.operatorType), resource, operation);
-      const named = nameOf(resource);
       const operationName = operatorName(operation, schemas);
       if (ports.length === 0) return onRefused(`${operationName} has no input or setting free to read ${named.what}.`);
       if (ports.length === 1 && !ports[0].file) return drawRead(resource, operationId, ports[0].port);
-      setReading({ resource, ...named, operation: operationId, operationName, ports });
+      setDrawn({ resource, operation: operationId });
     },
     // What someone else holds stays: they change it until they are done. Where nodes stand and what reads what stay
     // anyone's to change.
@@ -155,7 +174,12 @@ export function useGraphChanges({
     },
   };
 
+  // What an operation is added from, and what a drawn line reads, are read from the workflow as it is now. Once someone
+  // removes what either is for, it is given up for good: it does not come back with what an undo brings back.
   const from = addingFrom === undefined ? undefined : addedFrom(content, schemas, addingFrom);
+  if (addingFrom !== undefined && from === undefined) setAddingFrom(undefined);
+  const reading = drawn && readingInto(drawn.resource, drawn.operation);
+  if (drawn && !reading) setDrawn(undefined);
 
   return {
     editing,
@@ -194,11 +218,11 @@ export function useGraphChanges({
     reading,
     read: (port, file) => {
       if (reading) drawRead(reading.resource, reading.operation, port, file);
-      setReading(undefined);
+      setDrawn(undefined);
     },
     cancel: () => {
       setAddingFrom(undefined);
-      setReading(undefined);
+      setDrawn(undefined);
     },
   };
 }

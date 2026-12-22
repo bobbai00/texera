@@ -112,6 +112,19 @@ describe("useGraphChanges", () => {
     expect(result.current.reading).toBeUndefined();
   });
 
+  it("gives up a read that waits for its port once someone removes the operation, even when an undo brings it back", () => {
+    const { document, result } = renderChanges(workflowContent([scan, operation("HashJoin", "join")]));
+    act(() => result.current.editing.onRead("scan:output-0", "join"));
+    expect(result.current.reading).toMatchObject({ resource: "scan:output-0", operation: "join" });
+
+    act(() => document.remove(["join"]));
+    expect(result.current.reading).toBeUndefined();
+
+    act(() => document.undo());
+    expect(document.content().operations.map(each => each.id)).toEqual(["join", "scan"].toSorted());
+    expect(result.current.reading).toBeUndefined();
+  });
+
   it("draws nothing of a read that waits for its port when it is cancelled", () => {
     const { document, result } = renderChanges(workflowContent([scan, operation("HashJoin", "join")]));
 
@@ -237,6 +250,19 @@ describe("useGraphChanges", () => {
       { id: someId, resource: "penguins", operation: added.id, port: "setting:fileName", file: "adelie.csv" },
     ]);
     expect(onAdded).toHaveBeenCalledExactlyOnceWith(added.id);
+  });
+
+  it("gives up adding from a version once someone removes it, even when an undo brings it back", () => {
+    const { document, result } = renderChanges(workflowContent([], [], [penguins]));
+    act(() => result.current.addFrom("penguins"));
+    expect(result.current.adding).toEqual({ version: penguins });
+
+    act(() => document.remove(["penguins"]));
+    expect(result.current.adding).toBeUndefined();
+
+    act(() => document.undo());
+    expect(document.content().versions.map(each => each.id)).toEqual(["penguins"]);
+    expect(result.current.adding).toBeUndefined();
   });
 
   it("adds an operation dropped on the canvas where it was dropped, with a result for each of its outputs", () => {

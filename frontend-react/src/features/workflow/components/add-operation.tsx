@@ -17,9 +17,8 @@
  * under the License.
  */
 
-import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { versionNodeQuery } from "@/components/resource/version-node";
+import { useVersionWords } from "@/components/canvas/use-version-words";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { whyNotFrom } from "@/lib/resource-graph/edit";
 import type { VersionNode } from "@/lib/workflow/model";
@@ -47,16 +46,6 @@ export interface AddOperationProps {
  * begin with, and then the operator, as the editor's menu offers them.
  */
 export function AddOperation({ from, menu, onAdd, onClose }: AddOperationProps) {
-  const named = useQuery({
-    ...versionNodeQuery("version" in from ? from.version : { rid: 0, vno: 0 }, "user"),
-    enabled: "version" in from,
-  });
-  const what =
-    "version" in from
-      ? named.data
-        ? `${named.data.name} ${named.data.version}`
-        : "a version"
-      : `the result of ${from.result}`;
   return (
     <Dialog
       open
@@ -66,7 +55,9 @@ export function AddOperation({ from, menu, onAdd, onClose }: AddOperationProps) 
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add an operation</DialogTitle>
-          <DialogDescription>It reads {what}.</DialogDescription>
+          <DialogDescription>
+            It reads {"version" in from ? <VersionWords version={from.version} /> : `the result of ${from.result}`}.
+          </DialogDescription>
         </DialogHeader>
         {"version" in from ? (
           <FromVersion
@@ -80,6 +71,11 @@ export function AddOperation({ from, menu, onAdd, onClose }: AddOperationProps) 
       </DialogContent>
     </Dialog>
   );
+}
+
+/** A version, by the names the catalog gives it. */
+function VersionWords({ version }: { version: VersionNode }) {
+  return useVersionWords(version, "user");
 }
 
 /** The files of a version, to choose the one the operation reads, and the operators that read a file. */

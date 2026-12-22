@@ -27,6 +27,7 @@ import { PlayIcon, PlusIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useContext, useRef } from "react";
 import { ResultCard } from "@/components/canvas/result-card";
 import { UnderNode } from "@/components/canvas/under-node";
+import { useVersionWords } from "@/components/canvas/use-version-words";
 import { Button } from "@/components/ui/button";
 import type { ExternalResource, Operation, ResultResource, VersionResource } from "@/lib/resource-graph/graph";
 import type { ResultStatus } from "@/lib/resource-graph/states";
@@ -154,12 +155,28 @@ export function CapsuleNode({ data: { resource, mark }, selected }: NodeProps<Ca
         reader={reader}
         className={lookOf(selected, mark)}
       />
-      <Out
-        id={resource.id}
-        what={resource.kind === "version" ? "this version" : resource.node.name}
-        adds={resource.kind === "version"}
-      />
+      {resource.kind === "version" ? (
+        <VersionOut resource={resource} />
+      ) : (
+        <Out
+          id={resource.id}
+          what={resource.node.name}
+          adds={false}
+        />
+      )}
     </Held>
+  );
+}
+
+/** The right edge of a version, which says the version by the names the catalog gives it. */
+function VersionOut({ resource }: { resource: VersionResource }) {
+  const { reader } = useContext(GraphCanvasContext);
+  const what = useVersionWords(resource.node, reader);
+  return (
+    <Out
+      id={resource.id}
+      what={what}
+    />
   );
 }
 
@@ -210,8 +227,9 @@ export function TileNode({
     if (event.key === "Escape" && open) close();
   }
 
-  const called = `${earlier ? "Earlier result" : "Result"} of ${name}${port ? `, ${port}` : ""}`;
-  const execute = `Execute up to ${name}`;
+  const which = `${name}${port ? `, ${port}` : ""}`;
+  const called = `${earlier ? "Earlier result" : "Result"} of ${which}`;
+  const execute = `Execute up to ${which}`;
   return (
     <Held mark={mark}>
       <End type="target" />
@@ -241,14 +259,15 @@ export function TileNode({
       )}
       <Out
         id={id}
-        what={`the result of ${name}${port ? `, ${port}` : ""}`}
+        what={`the result of ${which}`}
       />
       {open && front && (
         <UnderNode
           front={front}
           nodeId={id}
           x={positionAbsoluteX + width / 2}
-          y={positionAbsoluteY + height}>
+          y={positionAbsoluteY + height}
+          opener={tile}>
           <ResultCard
             // A table and a visualization each have their own size.
             key={status.visualization ? "visualization" : "table"}
@@ -332,7 +351,8 @@ export function MarkNode({
           front={front}
           nodeId={id}
           x={positionAbsoluteX + width / 2}
-          y={positionAbsoluteY + height}>
+          y={positionAbsoluteY + height}
+          opener={button}>
           <OperationCard
             name={operation.name}
             operatorType={operation.node.operatorType}

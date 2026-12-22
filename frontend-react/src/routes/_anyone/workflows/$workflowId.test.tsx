@@ -584,6 +584,19 @@ describe("the workflow editor", () => {
     expect(markOf("Python UDF")).toHaveAttribute("title", "Python UDF");
   });
 
+  it("tells the others where this user's pointer is on the canvas, and that it left the canvas", async () => {
+    const { wid } = addPenguinWorkflow();
+    await openEditor(wid);
+    const grace = await coEditor(wid, "Grace");
+    const pointerSeen = () => grace.room.state().collaborators[0]?.pointer;
+
+    fireEvent.pointerMove(canvas(), { clientX: 40, clientY: 20 });
+    await waitFor(() => expect(pointerSeen()).toBeDefined());
+    fireEvent.pointerLeave(canvas());
+
+    await waitFor(() => expect(pointerSeen()).toBeUndefined());
+  });
+
   it("follows someone: selects what they select, opens and closes their code with them, until the user goes their own way", async () => {
     const { wid } = addCodeWorkflow();
     const { user } = await openEditor(wid);
@@ -627,6 +640,21 @@ describe("the workflow editor", () => {
     await waitFor(() => expect(within(card).getByLabelText("Limit *")).toHaveFocus());
     await user.keyboard("7");
     expect(within(card).getByLabelText("Limit *")).toHaveValue(7);
+  });
+
+  it("selects an operation that is added from the menu, which the key on its mark deletes once its card is closed", async () => {
+    const { wid } = addCodeWorkflow();
+    const { user } = await openEditor(wid);
+
+    await user.click(screen.getByRole("tab", { name: "Operators" }));
+    await user.click(screen.getByRole("button", { name: "Limit" }));
+
+    const card = await screen.findByRole("region", { name: "Limit" });
+    await waitFor(() => expect(markOf("Limit").closest(".react-flow__node")).toHaveClass("selected"));
+    await user.click(within(card).getByRole("button", { name: "Close Limit" }));
+    expect(markOf("Limit")).toHaveFocus();
+    await user.keyboard("{Delete}");
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Python UDF"]));
   });
 
   it("does not go back to an operation that was added once following someone ends, nor open its card", async () => {
@@ -1044,6 +1072,10 @@ describe("the canvas's menu, the clipboard and comments", () => {
     await user.keyboard("{Control>}");
     clickOnCanvas(markOf("Limit"));
     await user.keyboard("{/Control}");
+    // What is copied in the card that the click opened is the card's: closing it gives the keyboard back to the
+    // canvas, where what is selected is copied.
+    await user.keyboard("{Escape}");
+    expect(markOf("Limit")).toHaveFocus();
 
     await user.paste(copyFromCanvas());
 
@@ -1132,6 +1164,55 @@ describe("the canvas's menu, the clipboard and comments", () => {
     );
   });
 
+  it("selects a read from the keyboard on its line, and deletes it with the key", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+    const line = within(canvas()).getByRole("group", { name: "Limit reads the result of Filter" });
+
+    line.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(line).toHaveClass("selected"));
+    await user.keyboard("{Delete}");
+
+    await waitFor(() => expect(savedContent(wid).reads.map(each => each.id)).not.toContain("filter->limit:0"));
+    expect(within(canvas()).queryByRole("group", { name: "Limit reads the result of Filter" })).not.toBeInTheDocument();
+  });
+
+  it("takes a read away from the card of the operation that reads it", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+    const card = await openCard("Limit");
+
+    const reads = within(card).getByRole("region", { name: "Reads" });
+    await user.click(
+      within(reads).getByRole("button", { name: "Remove the read of the result of Filter into Input 1" })
+    );
+
+    await waitFor(() => expect(savedContent(wid).reads.map(each => each.id)).not.toContain("filter->limit:0"));
+    expect(within(card).queryByRole("region", { name: "Reads" })).not.toBeInTheDocument();
+  });
+
+  it("opens the thread of a comment from the keyboard", async () => {
+    const workflow = addPenguinWorkflow();
+    const question = note(
+      "note-1",
+      { x: 0, y: 200 },
+      {
+        content: "Is mass in grams?",
+        creationTime: "2026-11-18T09:00:00.000Z",
+        creatorName: "Reader",
+        creatorID: reader.uid,
+      }
+    );
+    workflow.content = JSON.stringify({ ...savedContent(workflow.wid), notes: [question] });
+    const { user } = await openEditor(workflow.wid);
+
+    within(canvas()).getByRole("button", { name: "Open the comment by Reader" }).focus();
+    await user.keyboard("{Enter}");
+
+    expect(await screen.findByRole("region", { name: "Comments" })).toHaveTextContent("Is mass in grams?");
+  });
+
   it("lets the author change and delete their own comment, and no one else's", async () => {
     const workflow = addPenguinWorkflow();
     const question = note(
@@ -1200,6 +1281,43 @@ describe("an operation's card", () => {
     await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
     expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
     expect(screen.getByRole("region", { name: "Filter" })).toBeVisible();
+  });
+
+  it("keeps what is pressed, copied, cut, pasted or right-clicked in it from the canvas, which acts on what is selected", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+    // A piece of the workflow on the clipboard, copied on the canvas.
+    await openCard("Filter");
+    await user.keyboard("{Escape}");
+    const copied = copyFromCanvas();
+    expect(readPiece(copied)).toBeDefined();
+    const card = await openCard("Limit");
+    expect(card).toHaveFocus();
+
+    await user.keyboard("{Control>}d{/Control}{Control>}a{/Control}");
+    expect(copyFromCanvas()).toBe("");
+    copyFromCanvas("cut");
+    await user.paste(copied);
+    // Nothing took the right-click: the browser's own menu opens there, for what is in the card.
+    expect(fireEvent.contextMenu(card)).toBe(true);
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(nodeOf("scan")).not.toHaveClass("selected");
+    expect(card).toBeVisible();
+  });
+
+  it("gives the keyboard to the canvas once its operation is removed from it, where Ctrl+Z brings the operation back", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+    const card = await openCard("Limit");
+
+    await user.click(within(card).getByRole("button", { name: "Remove Limit" }));
+
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter"]));
+    expect(canvas()).toHaveFocus();
+    await user.keyboard("{Control>}z{/Control}");
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]));
   });
 
   it("closes the card of an operation someone else removes, and does not open it when they bring it back", async () => {
@@ -1355,6 +1473,21 @@ describe("an operation someone else is editing", () => {
     expect(savedOperation(wid, "scan")).not.toHaveProperty("disabled", true);
   });
 
+  it("keeps what it reads when the key on its mark deletes what is selected", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+    const grace = await coEditor(wid, "Grace");
+    grace.room.edit("filter");
+    await waitFor(() => withWhom("Filter", "Grace"));
+    const card = await openCard("Filter");
+    await user.click(within(card).getByRole("button", { name: "Close Filter" }));
+
+    await user.keyboard("{Delete}");
+
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(within(canvas()).getByRole("group", { name: "Filter reads the result of CSV File Scan" })).toBeVisible();
+  });
+
   it("opens here to change once whoever was editing it is done, or has left", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
@@ -1391,6 +1524,8 @@ describe("an operation someone else is editing", () => {
 
     await waitFor(() => expect(screen.queryByRole("region", { name: "Limit" })).not.toBeInTheDocument());
     withWhom("Limit", "Grace");
+    // The keyboard that was in the card goes back to the mark that opened it.
+    expect(markOf("Limit")).toHaveFocus();
     await waitFor(() => expect(toldBy(grace)).toBeUndefined());
     // It opens again, to read.
     expect(within(await openCard("Limit")).getByLabelText("Limit *")).toBeDisabled();
@@ -2653,7 +2788,7 @@ describe("putting resources on a workflow, and adding operations that read them"
 
     // Changes made within a moment of each other are one step to undo; this one is apart.
     await new Promise(resolve => setTimeout(resolve, 350));
-    await user.click(within(resources).getByRole("button", { name: "Remove this version" }));
+    await user.click(within(resources).getByRole("button", { name: "Remove NHANES v1" }));
     await waitFor(() => expect(grace.document.content().versions).toEqual([]));
     expect(within(canvas()).queryByTitle("NHANES · v1")).not.toBeInTheDocument();
 
@@ -2674,7 +2809,7 @@ describe("putting resources on a workflow, and adding operations that read them"
     });
     const { user } = await openEditor(wid);
 
-    await user.click(await within(canvas()).findByRole("button", { name: "Add an operation that reads this version" }));
+    await user.click(await within(canvas()).findByRole("button", { name: "Add an operation that reads NHANES v1" }));
     const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
     expect(await within(dialog).findByText("It reads NHANES v1.")).toBeVisible();
     // The first file is chosen to begin with; another is chosen with a click.
@@ -2696,11 +2831,35 @@ describe("putting resources on a workflow, and adding operations that read them"
     expect(await within(within(card).getByRole("region", { name: "Reads" })).findByText(/labs\.csv/)).toBeVisible();
     expect(within(contents()).getByRole("region", { name: "Results" })).toHaveTextContent("CSV File Scan");
     // What an operation reads stays on the workflow while it does.
-    expect(within(contents()).queryByRole("button", { name: "Remove this version" })).not.toBeInTheDocument();
+    expect(within(contents()).queryByRole("button", { name: "Remove NHANES v1" })).not.toBeInTheDocument();
 
     await user.click(within(card).getByRole("button", { name: "Remove CSV File Scan" }));
     await waitFor(() => expect(savedContent(wid).operations).toEqual([]));
-    expect(within(contents()).getByRole("button", { name: "Remove this version" })).toBeVisible();
+    expect(within(contents()).getByRole("button", { name: "Remove NHANES v1" })).toBeVisible();
+  });
+
+  it("keeps a version when Backspace or Delete is pressed in the dialog that adds an operation reading it", async () => {
+    const nhanes = addDataset(db, {
+      name: "NHANES",
+      versions: [{ name: "v1", files: { "exam.csv": "seqn,age\n1,40" } }],
+    });
+    const { wid } = addWorkflow(db, {
+      name: "Heavy penguins",
+      content: { ...emptyContent, versions: [version("nhanes", nhanes.did, 1)] },
+    });
+    const { user } = await openEditor(wid);
+
+    await user.click(await within(canvas()).findByRole("button", { name: "Add an operation that reads NHANES v1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
+    // The click selected the version on the canvas, as a click on a node does.
+    expect(nodeOf("nhanes")).toHaveClass("selected");
+
+    // On a button of the dialog, not in a field, where the keys delete nothing anyway.
+    (await within(dialog).findByRole("button", { name: "exam.csv" })).focus();
+    await user.keyboard("{Backspace}{Delete}");
+
+    expect(dialog).toBeVisible();
+    expect(within(canvas()).getByTitle("NHANES · v1")).toBeVisible();
   });
 
   it("offers the files of the version it names by number, where another version has the same name", async () => {
@@ -2717,7 +2876,9 @@ describe("putting resources on a workflow, and adding operations that read them"
     });
     const { user } = await openEditor(wid);
 
-    await user.click(await within(canvas()).findByRole("button", { name: "Add an operation that reads this version" }));
+    await user.click(
+      await within(canvas()).findByRole("button", { name: "Add an operation that reads NHANES cleaned" })
+    );
     const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
 
     expect(await within(dialog).findByRole("button", { name: "exam.csv" })).toHaveAttribute("aria-current", "true");

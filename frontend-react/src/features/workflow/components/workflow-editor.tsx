@@ -17,47 +17,47 @@
  * under the License.
  */
 
-import { FileCodeIcon, GitCompareArrowsIcon, MessageSquareTextIcon } from "lucide-react";
-import { type KeyboardEvent, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { CollaboratorAvatar } from "@/components/canvas/collaborator-avatar";
+import { GitCompareArrowsIcon } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { typing, undoing } from "@/components/canvas/keys";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { FloatingArea } from "@/components/floating/floating-area";
 import { FloatingPanel } from "@/components/floating/floating-panel";
 import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { PagePending } from "@/components/layout/page";
-import { Button } from "@/components/ui/button";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
-import { formatTime } from "@/lib/format";
-import { codeLanguage, codeLanguageNames } from "@/lib/workflow/code";
+import type { ExecutionUpTo, GraphOpening, Refusal } from "@/lib/resource-graph/canvas";
+import { codeLanguage } from "@/lib/workflow/code";
+import type { PortSchemas } from "@/lib/workflow/compilation";
 import { heldByOthers } from "@/lib/workflow/holds";
-import { newNodeId, type OperationNode, type Point } from "@/lib/workflow/model";
+import type { Point } from "@/lib/workflow/model";
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorMetadata, OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
 import { udfParametersProperty } from "@/lib/workflow/resources";
-import { parameterDeclaration, type ParameterType } from "@/lib/workflow/udf-parameters";
 import type { WorkflowVersion } from "@/lib/workflow/versions";
-import { createWorkflow, type Workflow } from "../api";
-import { typing, undoing } from "../keys";
+import type { Workflow } from "../api";
 import { useCanvasCommands } from "../use-canvas-commands";
+import { useFollowing } from "../use-following";
 import { useGraphChanges } from "../use-graph-changes";
+import { useOperationSettings } from "../use-operation-settings";
 import { useUdfParameters } from "../use-udf-parameters";
+import { useVersionCopy } from "../use-version-copy";
 import type { WorkflowEditing } from "../use-workflow-editing";
 import { type Comparison, type PastView, type PastWorkflow, useWorkflowHistory } from "../use-workflow-history";
 import { useWorkspaceViews } from "../use-workspace-views";
 import type { WorkspaceView } from "../workspace-views";
 import { AddOperation } from "./add-operation";
 import { CanvasMenu } from "./canvas-menu";
-import { CommentThread } from "./comment-thread";
-import { EditorNotice } from "./editor-notice";
+import { CodeWindow } from "./code-window";
+import { CommentsPanel } from "./comments-panel";
+import { EditorNotice, LostChangesNotice, MissingVersionNotice, RestoredNotice } from "./editor-notice";
 import { EditorToolbar } from "./editor-toolbar";
-import { OperationReads } from "./operation-reads";
 import { OperatorMenu } from "./operator-menu";
-import { OperatorProperties } from "./operator-properties";
 import type { PropertyControls } from "./property-form";
 import { PutResource } from "./put-resource";
 import { ReadInto } from "./read-into";
-import type { ExecutionUpTo, GraphOpening, Refusal, ResourcesShown } from "./resources-shown";
+import type { ResourcesShown } from "./resources-shown";
 import { VersionBar } from "./version-bar";
 import { VersionChanges } from "./version-changes";
 import { VersionList } from "./version-list";
@@ -137,13 +137,13 @@ export interface WorkflowEditorProps {
   show?: { operatorId: string };
 }
 
-// The code editor is loaded when someone first opens an operation's code: most workflows are edited without it.
-const CodePanel = lazy(() => import("./code-panel").then(module => ({ default: module.CodePanel })));
-
 const sameIds = (ids: readonly string[], others: readonly string[]) =>
   ids.toSorted().join() === others.toSorted().join();
 const nothing: readonly string[] = [];
 const nothingHeld: ReadonlyMap<string, Collaborator> = new Map();
+/** What the compiling service says of what is only looked at, as a version: no columns arrive, and nothing is wrong. */
+const nothingArrives: PortSchemas = {};
+const nothingWrong: Readonly<Record<string, string>> = {};
 
 /**
  * The workflow editor: the workflow's canvas (design/workflow-graph.md), with panels that float over it. On the canvas
@@ -207,18 +207,7 @@ export function WorkflowEditor({
    */
   const [openedCode, setOpenedCode] = useState<string>();
   /** The person this user follows: the canvas selects what they select, and their code opens when they open it. */
-  const [followedId, setFollowedId] = useState<number>();
-  /** The one the page says to follow, while they are in the room. */
-  const guiding = guide === undefined ? undefined : collaborators.find(each => each.name === guide);
-  /** Whether this user went their own way while the guide was here: they are led again once the guide comes anew. */
-  const [ownWay, setOwnWay] = useState(false);
-  if (!guiding && ownWay) setOwnWay(false);
-  const followed = collaborators.find(each => each.clientId === followedId) ?? (ownWay ? undefined : guiding);
-  /** Follows no one from here on: not whom this user chose to follow, and not the guide while they stay. */
-  function goOwnWay() {
-    setFollowedId(undefined);
-    if (guiding) setOwnWay(true);
-  }
+  const { followed, follow, goOwnWay } = useFollowing(collaborators, guide);
   /** What the canvas is to select and bring into view: what this user pasted or put on it, or a change they asked for. */
   const [revealed, setRevealed] = useState<string[]>();
   /** The operation the page last asked to show, which is shown when another is asked for. */
@@ -242,8 +231,9 @@ export function WorkflowEditor({
   const codeWindow = useFloatingPanel({ id: "workflow-code", dock: "right", size: { width: 560, height: 720 } });
   const rail = useWorkspaceViews([
     "contents",
-    // Nothing is added to a version, nor by someone who may only view the workflow.
-    ...(readonly || version !== undefined ? [] : (["operators"] as const)),
+    // Nothing is added to a version, nor to the workflow as it was at a step of a chat, nor by someone who may only view
+    // the workflow.
+    ...(readonly || version !== undefined || past !== undefined ? [] : (["operators"] as const)),
     "versions",
     ...(executions ? (["executions"] as const) : []),
     "settings",
@@ -253,8 +243,7 @@ export function WorkflowEditor({
   const [comparison, setComparison] = useState<Comparison>("previous");
   /** The version this user restored last, until they have seen that it is restored. */
   const [restored, setRestored] = useState<WorkflowVersion>();
-  const [copying, setCopying] = useState(false);
-  const [copyProblem, setCopyProblem] = useState<Error>();
+  const versionCopy = useVersionCopy(workflow.name, project, onCopied);
   const workflowHistory = useWorkflowHistory({
     workflowId: workflow.id,
     active: (rail.view === "versions" && !workspace.minimized) || version !== undefined || past !== undefined,
@@ -297,8 +286,12 @@ export function WorkflowEditor({
     content,
     schemas,
     held,
-    // A new operation is there to be set: its card opens with its first setting ready to type in.
-    onAdded: id => open({ kind: "operation", id }, { added: true }),
+    // A new operation is selected and brought into view, and is there to be set: its card opens with its first setting
+    // ready to type in.
+    onAdded: id => {
+      setRevealed([id]);
+      open({ kind: "operation", id }, { added: true });
+    },
     onPut: id => setRevealed([id]),
     onRefused: refuse,
   });
@@ -357,14 +350,6 @@ export function WorkflowEditor({
     if (openedCode !== (next?.kind === "operation" ? next.id : undefined)) setOpenedCode(undefined);
   }
 
-  /** A comment as this user makes it now. */
-  const commentOf = (text: string) => ({
-    content: text,
-    creationTime: new Date().toISOString(),
-    creatorName: user.name,
-    creatorID: user.id,
-  });
-
   function handleSelect(ids: string[]) {
     setSelection(ids);
     // What was shown is shown again when it is asked for again, once something else was selected.
@@ -380,27 +365,36 @@ export function WorkflowEditor({
    * Starts following someone, or stops. From then on they say what the canvas shows, not what this user added: this
    * user's card closes, and no card of theirs opens here.
    */
-  function follow(clientId: number | undefined) {
+  function handleFollow(clientId: number | undefined) {
     setRevealed(undefined);
     open(undefined);
-    setFollowedId(clientId);
+    follow(clientId);
   }
 
   /** Opens the code of an operation whose card is open, or closes the code: this user's own doing either way. */
-  function openCode(operationId: string | undefined) {
-    goOwnWay();
-    setOpenedCode(operationId);
-  }
+  const openCode = useCallback(
+    (operationId: string | undefined) => {
+      goOwnWay();
+      setOpenedCode(operationId);
+    },
+    [goOwnWay]
+  );
 
-  /** Declares one more parameter in an operation's code, and says why it could not, if it could not. */
-  function addParameter(operationId: string, name: string, type: ParameterType): string | undefined {
-    const text = document.code(operationId);
-    if (!text) return "The code cannot be changed here.";
-    const declaration = parameterDeclaration(text.toJSON(), name, type);
-    if ("problem" in declaration) return declaration.problem;
-    document.typeCode(operationId, declaration.offset, declaration.text);
-    return undefined;
-  }
+  const operationSettings = useOperationSettings({
+    document,
+    schemas,
+    content: shownContent,
+    inputSchemas: viewing ? nothingArrives : inputSchemas,
+    problems: viewing ? nothingWrong : problems,
+    controls: propertyControls,
+    toRead: cardToRead,
+    codeReadOnly: onlyLooking,
+    focusFirst: openCard?.added === true,
+    // A version's code is read in its changes, as how it differs.
+    onOpenCode: viewing ? undefined : openCode,
+    stepped: stepped?.id,
+    parametersProblem,
+  });
 
   /**
    * Shows a version in place of the workflow, or the workflow again. Looking at a version follows no one, and the
@@ -418,20 +412,6 @@ export function WorkflowEditor({
     document.restore(versionView.version.content);
     setRestored(versionView.version);
     openVersion(undefined);
-  }
-
-  async function copyVersion() {
-    if (!versionView) return;
-    setCopying(true);
-    setCopyProblem(undefined);
-    try {
-      const name = `${workflow.name} (${formatTime(versionView.version.savedAt)})`;
-      onCopied?.(await createWorkflow(name, { content: versionView.version.content, project }));
-    } catch (error) {
-      setCopyProblem(error instanceof Error ? error : new Error(String(error)));
-    } finally {
-      setCopying(false);
-    }
   }
 
   function handleKeyDown(event: KeyboardEvent) {
@@ -472,7 +452,7 @@ export function WorkflowEditor({
           title="What changed"
           icon={GitCompareArrowsIcon}>
           <div className="space-y-4 p-4">
-            <ErrorAlert error={copyProblem} />
+            <ErrorAlert error={versionCopy.problem} />
             <VersionChanges
               diff={versionView.diff}
               schemas={schemas}
@@ -484,121 +464,42 @@ export function WorkflowEditor({
     }
     if (viewing) return null;
     if (selectedNote ?? draftNote) {
-      const close = () => {
-        setDraftNote(undefined);
-        setRevealed([]);
-      };
       return (
-        <FloatingPanel
+        <CommentsPanel
           panel={details}
-          title={selectedNote ? "Comments" : "New comment"}
-          label="Comments"
-          icon={MessageSquareTextIcon}
-          onClose={close}
-          closeLabel="Close the comments">
-          <CommentThread
-            // Another note is another thread: nothing written for one may show in the next.
-            key={selectedNote?.id ?? "draft"}
-            comments={selectedNote?.comments ?? []}
-            userId={user.id}
-            canComment={!readonly}
-            onAdd={text => {
-              if (selectedNote) return document.addComment(selectedNote.id, commentOf(text));
-              if (!draftNote) return;
-              const note = { id: newNodeId("note"), comments: [commentOf(text)], position: draftNote };
-              const refused = document.add({ notes: [note] });
-              if (refused !== undefined) return refuse(refused);
-              setDraftNote(undefined);
-              setRevealed([note.id]);
-            }}
-            onEdit={(comment, text) => selectedNote && document.editComment(selectedNote.id, comment, text)}
-            onRemove={comment => selectedNote && document.removeComment(selectedNote.id, comment)}
-            onClose={close}
-          />
-        </FloatingPanel>
+          note={selectedNote}
+          draft={draftNote}
+          document={document}
+          user={user}
+          readonly={readonly}
+          onClose={() => {
+            setDraftNote(undefined);
+            setRevealed([]);
+          }}
+          onAdded={id => {
+            setDraftNote(undefined);
+            setRevealed([id]);
+          }}
+          onRefused={refuse}
+        />
       );
     }
     if (coded && language && code) {
-      const name = operatorName(coded, schemas);
-      const alsoHere = collaborators.filter(each => each.code === coded.id);
       return (
-        <FloatingPanel
+        <CodeWindow
           panel={codeWindow}
-          title={name}
-          label={`Code of ${name}`}
-          icon={FileCodeIcon}
-          status={`${codeLanguageNames[language]}${readonly ? ", view only" : ""}`}
-          actions={
-            alsoHere.length > 0 && (
-              <ul
-                aria-label="Also in this code"
-                className="mr-1 flex -space-x-1">
-                {alsoHere.map(collaborator => (
-                  <li
-                    key={collaborator.clientId}
-                    className="rounded-full ring-2 ring-background">
-                    <CollaboratorAvatar collaborator={collaborator} />
-                  </li>
-                ))}
-              </ul>
-            )
-          }
+          operation={coded}
+          name={operatorName(coded, schemas)}
+          text={code}
+          language={language}
+          collaborators={collaborators}
+          awareness={room.awareness}
+          readOnly={readonly}
           onClose={() => openCode(undefined)}
-          closeLabel="Close the code">
-          <Suspense fallback={<PagePending />}>
-            <CodePanel
-              // Another operation's code is another editor.
-              key={coded.id}
-              operation={coded}
-              name={name}
-              text={code}
-              language={language}
-              awareness={room.awareness}
-              readOnly={readonly}
-            />
-          </Suspense>
-        </FloatingPanel>
+        />
       );
     }
     return null;
-  }
-
-  /**
-   * What an operation's card holds: what it reads and its settings, to change, or to read in a version, for a reader,
-   * or while someone else edits them, when its code still opens to type in.
-   */
-  function operationSettings(operation: OperationNode): ReactNode {
-    const schema = schemas.get(operation.operatorType);
-    return (
-      schema && (
-        <OperatorProperties
-          operation={operation}
-          schema={schema}
-          inputSchemas={viewing ? [] : (inputSchemas[operation.id] ?? [])}
-          problem={viewing ? undefined : problems[operation.id]}
-          reads={
-            <OperationReads
-              content={shownContent}
-              operation={operation}
-              schemas={schemas}
-              reader="user"
-            />
-          }
-          controls={propertyControls}
-          disabled={cardToRead}
-          codeReadOnly={onlyLooking}
-          focusFirst={openCard?.added === true}
-          onProperty={(key, value) => document.setSetting(operation.id, key, value)}
-          onRename={name => document.patchOperation(operation.id, { name })}
-          // A version's code is read in its changes, as how it differs.
-          onOpenCode={viewing ? undefined : () => openCode(operation.id)}
-          {...(operation.id === stepped?.id && { parametersProblem })}
-          {...(!cardToRead && {
-            onAddParameter: (name: string, type: ParameterType) => addParameter(operation.id, name, type),
-          })}
-        />
-      )
-    );
   }
 
   /** The workflow, or the version shown, as the canvas and the list of what is on it draw it. */
@@ -621,9 +522,10 @@ export function WorkflowEditor({
     refused: viewing ? undefined : refusal,
     onDismissRefusal: () => setRefusal(undefined),
     onSelect: handleSelect,
+    // The others see where this user's pointer is on the canvas, and that it left.
     onPoint: at => {
       pointer.current = at;
-      if (!viewing && at) room.point(at);
+      if (!viewing) room.point(at);
     },
     // A version is looked at, not executed.
     ...(!viewing && { executeUpTo }),
@@ -707,7 +609,7 @@ export function WorkflowEditor({
         offline={offline}
         collaborators={collaborators}
         followed={followed}
-        onFollow={follow}
+        onFollow={handleFollow}
         viewing={versionShown}
         onlyLooking={onlyLooking}
         history={history}
@@ -733,68 +635,31 @@ export function WorkflowEditor({
           view={versionView}
           comparison={comparison}
           canRestore={!readonly}
-          copying={copying}
+          copying={versionCopy.copying}
           onComparison={setComparison}
           onOpen={openVersion}
           onRestore={restore}
-          onCopy={() => void copyVersion()}
+          onCopy={() => void versionCopy.copy(versionView.version)}
           onClose={() => openVersion(undefined)}
         />
       )}
       {version !== undefined && !past && workflowHistory.versions && !versionView && (
-        <EditorNotice
-          role="alert"
-          actions={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => openVersion(undefined)}>
-              Back to the workflow
-            </Button>
-          }>
-          This workflow has no version {version} to show.
-        </EditorNotice>
+        <MissingVersionNotice
+          version={version}
+          onBack={() => openVersion(undefined)}
+        />
       )}
       {restored && !viewing && (
-        <EditorNotice
-          role="status"
-          actions={
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  document.undo();
-                  setRestored(undefined);
-                }}>
-                Undo
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setRestored(undefined)}>
-                Got it
-              </Button>
-            </>
-          }>
-          The version of {formatTime(restored.savedAt)} is restored.
-        </EditorNotice>
+        <RestoredNotice
+          savedAt={restored.savedAt}
+          onUndo={() => {
+            document.undo();
+            setRestored(undefined);
+          }}
+          onDismiss={() => setRestored(undefined)}
+        />
       )}
-      {lostOfflineChanges && (
-        <EditorNotice
-          role="alert"
-          actions={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={acknowledgeLostChanges}>
-              Got it
-            </Button>
-          }>
-          The connection was away for too long, so the workflow was opened again as it is saved. What you changed while
-          offline is not in it.
-        </EditorNotice>
-      )}
+      {lostOfflineChanges && <LostChangesNotice onAcknowledge={acknowledgeLostChanges} />}
       <FloatingArea
         className="min-h-0 flex-1"
         panels={

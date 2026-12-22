@@ -24,6 +24,7 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { versionNodeQuery } from "@/components/resource/version-node";
 import { FloatingArea } from "@/components/floating/floating-area";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { GraphOpening } from "@/lib/resource-graph/canvas";
 import type { NamedVersion } from "@/components/resource/api";
 import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { OperationNode, VersionNode, WorkflowContent } from "@/lib/workflow/model";
@@ -40,7 +41,6 @@ import {
   version,
   workflowContent,
 } from "@/testing/workflow";
-import type { Opened } from "./graph-canvas";
 import { ResourceGraphCanvas, type ResourceGraphCanvasProps } from "./resource-graph-canvas";
 
 const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
@@ -212,7 +212,7 @@ const readLines = (flow: HTMLElement) => lines(flow).filter(line => !line.datase
 
 /** The canvas as a page puts it: in an area panels float over, with the card that is open kept by the page. */
 function CanvasOnAPage(props: Omit<ResourceGraphCanvasProps, "opened" | "onOpen">) {
-  const [opened, setOpened] = useState<Opened>();
+  const [opened, setOpened] = useState<GraphOpening>();
   return (
     <FloatingArea
       className="h-150 w-300 rounded-lg border"
@@ -340,7 +340,7 @@ export const Join: Story = {
 
 /**
  * An operation with two outputs: it stands alone, and two lines leave its mark, one to each of its results, which say
- * which output each is. Each is read on.
+ * which output each is, as the buttons on them do. Each is read on.
  */
 export const TwoOutputs: Story = {
   args: {
@@ -348,6 +348,7 @@ export const TwoOutputs: Story = {
     progress: { scan: done(0, 344), split: done(344, 344), train: done(275, 5), test: done(69, 5) },
     results: { split: rows(275), train: rows(5), test: rows(5) },
     outputSchemas: outputsOf({ scan: 8, split: [8, 8], train: 8, test: 8 }),
+    executeUpTo: () => ({ start: () => undefined }),
   },
   play: async ({ canvasElement }) => {
     const flow = await drawnCanvas(canvasElement);
@@ -365,6 +366,14 @@ export const TwoOutputs: Story = {
     ] as const) {
       const which = within(tile).getByText(port).getBoundingClientRect();
       await expect(which.bottom).toBeLessThanOrEqual(tile.getBoundingClientRect().top + 0.5);
+    }
+    // The workflow is executed up to either result from its own button, which names its output.
+    for (const [id, port] of [
+      ["split:output-0", "Output 1"],
+      ["split:output-1", "Output 2"],
+    ] as const) {
+      const execute = within(nodeOf(flow, id)).getByRole("button", { name: `Execute up to Train and test, ${port}` });
+      await expect(execute).toBeInTheDocument();
     }
     // The two results stand one under the other, in the order of the outputs, in the column after the mark.
     const mark = markOf(flow, "Train and test").getBoundingClientRect();
@@ -467,7 +476,7 @@ export const OperationOpens: Story = {
 export const SelectedAsThePageSays: Story = {
   args: {
     ...Chain.args,
-    editing: { onMove: fn(), onRead: fn(), onDelete: fn() },
+    editing: { onMove: fn(), onRead: fn(), onDelete: fn(), onAddOperation: fn() },
     selection: ["limit"],
     onSelect: fn(),
   },
@@ -542,7 +551,7 @@ export const Changed: Story = {
 
     // Each is hidden until the pointer or the keyboard comes into its node: it is pressed from there.
     const addFromPenguins = within(nodeOf(flow, "penguins")).getByRole("button", {
-      name: "Add an operation that reads this version",
+      name: "Add an operation that reads penguins v1",
     });
     await expect(addFromPenguins).not.toBeVisible();
     const press = async (button: HTMLElement) => {

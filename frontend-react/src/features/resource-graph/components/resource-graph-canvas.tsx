@@ -27,14 +27,9 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
-  useNodesInitialized,
   useNodesState,
   useReactFlow,
-  useStoreApi,
-  ViewportPortal,
 } from "@xyflow/react";
-import { cn } from "cn";
-import { MousePointer2Icon, XIcon } from "lucide-react";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -50,17 +45,16 @@ import {
   useSyncExternalStore,
 } from "react";
 import { CommentNode } from "@/components/canvas/comment-node";
+import { typing } from "@/components/canvas/keys";
 import { operatorDragType } from "@/components/canvas/operator-drag";
-import { presenceClassNames } from "@/components/canvas/presence";
 import { useFloatingInsets } from "@/components/floating/area-context";
 import { FloatingFront } from "@/components/floating/floating-front";
 import type { Insets } from "@/components/floating/geometry";
-import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { CanvasTarget, GraphEditing, GraphOpening, Refusal } from "@/lib/resource-graph/canvas";
 import { resourceGraphOf } from "@/lib/resource-graph/graph";
 import { resultStatusesOf } from "@/lib/resource-graph/states";
-import { firstViewport } from "@/lib/resource-graph/view";
 import type { Reader } from "@/lib/sign-in";
 import { currentTheme, subscribeToTheme } from "@/lib/theme";
 import type { PortSchemas } from "@/lib/workflow/compilation";
@@ -69,29 +63,14 @@ import { type OperationNode, placesOf, type Point, type WorkflowContent } from "
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
 import { draftNoteId, edgesOf, type GraphNode, nodesOf, partnersOf, presenceOf, stillThere } from "../graph-elements";
-import { type CanvasTarget, GraphCanvasContext, type GraphChanges, type Opened } from "./graph-canvas";
+import { useCanvasSelection } from "../use-canvas-selection";
+import { useCanvasView } from "../use-canvas-view";
+import { CanvasPointers } from "./canvas-pointers";
+import { GraphCanvasContext, type NodeActions } from "./graph-canvas";
 import { CapsuleNode, MarkNode, TileNode } from "./graph-nodes";
+import { RefusalNotice } from "./refusal-notice";
 
-/** What changes the workflow from its canvas, on a workflow the user may change. */
-export interface GraphEditing {
-  /** Keeps nodes, by their ids, where they were dropped. */
-  onMove: (places: Record<string, Point>) => void;
-  /** Has an operation read a resource, both by their ids, as a line drawn from the one to the other asks. */
-  onRead: (resource: string, operation: string) => void;
-  /** Removes nodes and reads, by their ids, as the Delete key asks for what is selected. */
-  onDelete: (ids: string[]) => void;
-  /** Adds an operation of a type at a place, as one dragged from the menu of operators and dropped there asks. */
-  onAddOperation?: (operatorType: string, at: Point) => void;
-}
-
-/** A change the canvas says was refused, and why: till it is closed, or another one comes. */
-export interface Refusal {
-  message: string;
-  /** What tells one refusal from the next, such as when it was: a new one is said anew, even in the same words. */
-  at: number;
-}
-
-export interface ResourceGraphCanvasProps extends GraphChanges {
+export interface ResourceGraphCanvasProps extends NodeActions {
   /** The workflow, as it is now: the canvas follows it as anyone changes it. */
   content: WorkflowContent;
   /** Each operator type the backend offers, by its name. */
@@ -113,9 +92,9 @@ export interface ResourceGraphCanvasProps extends GraphChanges {
   /** What the canvas says while nothing is on the workflow. */
   empty?: string;
   /** The card that is open, one at a time: the page's to keep, as it may claim the operation that is open. */
-  opened?: Opened;
+  opened?: GraphOpening;
   /** Opens a card, or, without one, closes the one that is open: without it, no card opens. */
-  onOpen?: (opened: Opened | undefined) => void;
+  onOpen?: (opened: GraphOpening | undefined) => void;
   /** How each node and each read differs from what it is compared with, as when a version is shown. */
   marks?: Marks;
   /** Whether a small map of the whole workflow is shown in a corner, over the canvas. */
@@ -141,19 +120,10 @@ export interface ResourceGraphCanvasProps extends GraphChanges {
 /** What the canvas says while nothing is on a workflow. */
 const nothingYet = "Nothing is on this workflow yet.";
 
-/** The room around the graph when it is fitted into view, past any panel docked over the canvas. In pixels. */
-const fitGap = 64;
-/**
- * The smallest the graph is drawn when the canvas first shows it: a card's name, set at 14 pixels (`text-sm`), is then
- * drawn at about 12, which can still be read. A graph that does not fit at this size opens at it, from its left end.
- */
-const readableZoom = 12 / 14;
 /** The least the canvas draws the graph at: the fit button shows a large graph whole, on a phone's screen too. */
 const smallestZoom = 0.2;
 /** The room between the canvas's own controls and its edge, or a panel docked there. */
 const controlGap = 12;
-/** The room kept between an open card and a panel, when the canvas slides it out from under one. */
-const slideGap = 32;
 /** How often, at most, the others are told where the pointer is. */
 const pointIntervalMs = 50;
 /** How near to an operation's left edge a line has to be let go to end there, in pixels. */
@@ -238,13 +208,22 @@ function Canvas({
   );
   const present = useMemo(() => presenceOf(JSON.parse(presenceKey) as Collaborator[]), [presenceKey]);
 
+  // What the page does on a node, when it is done there, is asked of the page as it is then. So the nodes are drawn again
+  // when what they show changes, not each time the page gives these anew, as it may each time someone's pointer moves.
+  const page = useRef({ onOpen, onAddFrom, onRemove });
+  useLayoutEffect(() => {
+    page.current = { onOpen, onAddFrom, onRemove };
+  });
+  const open = useCallback((card: GraphOpening | undefined) => page.current.onOpen?.(card), []);
+  const addFrom = useCallback((id: string) => page.current.onAddFrom?.(id), []);
+  const remove = useCallback((operationId: string) => page.current.onRemove?.(operationId), []);
+
   // A card closes once what it shows is gone: an operation someone removed, a result the execution shown did not keep.
   const there = asked !== undefined && stillThere(asked, graph, statuses, result !== undefined, settings !== undefined);
   const opened = there ? asked : undefined;
   useEffect(() => {
-    if (asked !== undefined && !there) onOpen?.(undefined);
-  }, [asked, there, onOpen]);
-  const open = useCallback((card: Opened | undefined) => onOpen?.(card), [onOpen]);
+    if (asked !== undefined && !there) open(undefined);
+  }, [asked, there, open]);
   const [front, setFront] = useState<HTMLElement | null>(null);
 
   const drawn = useMemo(
@@ -256,9 +235,7 @@ function Canvas({
     [graph, statuses, marks, editable, progress]
   );
   // What React Flow knows of a node stays when the workflow changes: its measured size, without which it is not drawn.
-  // What is selected is the page's to say. What a click, or a box drawn around nodes, would select or unselect asks the
-  // page for a selection (see `choose`), and the canvas draws the one the page answers. The page never hears back what
-  // it said itself: if it did, two answers on their way at once would undo each other, by turns, without end.
+  // What is selected is the page's to say (`useCanvasSelection`): the canvas draws the selection the page answers.
   const [nodes, setNodes, onNodesChange] = useNodesState<GraphNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const selected = useMemo(() => new Set(selection), [selection]);
@@ -276,122 +253,9 @@ function Canvas({
     setEdges(lines.map(line => ({ ...line, selected: selected.has(line.id) })));
   }, [lines, selected, setEdges]);
 
-  const report = useRef(onSelect);
-  useEffect(() => {
-    report.current = onSelect;
-  });
-  // The selection as the page said it last, with what was chosen on the canvas since: React Flow tells what a click
-  // changes of the nodes and of the reads one after the other, before the page answers either.
-  const chosen = useRef<readonly string[]>(selection);
-  useEffect(() => {
-    chosen.current = selection;
-  }, [selection]);
-  /** Asks the page for the selection that what React Flow says was selected or unselected, node by node, makes. */
-  function choose(changes: readonly (NodeChange<GraphNode> | EdgeChange<Edge>)[]) {
-    const next = new Set(chosen.current);
-    for (const change of changes) {
-      if (change.type !== "select" || change.id === draftNoteId) continue;
-      if (change.selected) next.add(change.id);
-      else next.delete(change.id);
-    }
-    if (next.size === chosen.current.length && chosen.current.every(id => next.has(id))) return;
-    const ids = [...next];
-    chosen.current = ids;
-    report.current?.(ids);
-  }
-  // What someone removes is no longer selected, and the page is told so; what is not drawn yet, as what was just pasted,
-  // stays selected until it is.
-  const drawnIds = useMemo(
-    () => new Set([...drawn.map(node => node.id), ...lines.map(line => line.id)]),
-    [drawn, lines]
-  );
-  const wereDrawn = useRef(drawnIds);
-  useEffect(() => {
-    const gone = new Set([...wereDrawn.current].filter(id => !drawnIds.has(id)));
-    wereDrawn.current = drawnIds;
-    if (!chosen.current.some(id => gone.has(id))) return;
-    const ids = chosen.current.filter(id => !gone.has(id));
-    chosen.current = ids;
-    report.current?.(ids);
-  }, [drawnIds]);
-
-  // What is fitted into view goes in the part of the canvas no docked panel covers, with room around it.
-  const padding = useMemo(() => {
-    const px = (inset: number): `${number}px` => `${inset + fitGap}px`;
-    return { top: px(insets.top), right: px(insets.right), bottom: px(insets.bottom), left: px(insets.left) };
-  }, [insets]);
-  const store = useStoreApi<GraphNode>();
-  const { getViewport, setViewport, getNodes, getNodesBounds, fitView, screenToFlowPosition } =
-    useReactFlow<GraphNode>();
-  // The graph is shown once, as soon as its nodes are measured, before it is painted, between the panels: whole where
-  // its cards can still be read so, and otherwise from its left end, where it is read from, at the size they can. The
-  // fit button shows it whole at any size down to the smallest.
-  const measured = useNodesInitialized();
-  const firstShown = useRef(false);
-  useLayoutEffect(() => {
-    const placed = getNodes();
-    if (firstShown.current || !measured || placed.length === 0) return;
-    firstShown.current = true;
-    const { width, height } = store.getState();
-    const room = {
-      x: insets.left + fitGap,
-      y: insets.top + fitGap,
-      width: width - insets.left - insets.right - 2 * fitGap,
-      height: height - insets.top - insets.bottom - 2 * fitGap,
-    };
-    void setViewport(firstViewport(getNodesBounds(placed), room, readableZoom));
-  }, [measured, getNodes, getNodesBounds, store, insets, setViewport]);
-  /**
-   * Slides the canvas just as far as it must, at the same zoom, for what it draws in a part of the screen, told from
-   * the canvas's top left corner, to be where no docked panel covers it, the slide's gap clear of its edges, or, where
-   * it does not fit there, its top left corner.
-   */
-  const slideIntoView = useCallback(
-    (left: number, top: number, right: number, bottom: number) => {
-      const { width, height } = store.getState();
-      const { x, y, zoom } = getViewport();
-      const shift = (from: number, to: number, start: number, end: number) =>
-        from < start || to - from > end - start ? start - from : to > end ? end - to : 0;
-      const [dx, dy] = [
-        shift(left, right, insets.left + slideGap, width - insets.right - slideGap),
-        shift(top, bottom, insets.top + slideGap, height - insets.bottom - slideGap),
-      ];
-      if (dx !== 0 || dy !== 0) void setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 200 });
-    },
-    [store, getViewport, setViewport, insets]
-  );
-  // A card that opens is brought into view with what opened it: it is drawn in front of the canvas, apart from its
-  // node, and is named by the node.
-  useEffect(() => {
-    const canvas = store.getState().domNode;
-    if (opened === undefined || !canvas || !front) return;
-    const drawnThere = [...canvas.querySelectorAll<HTMLElement>(".react-flow__node"), ...front.children]
-      .filter(each => each instanceof HTMLElement && each.dataset.id === opened.id)
-      .map(each => each.getBoundingClientRect());
-    if (drawnThere.length === 0) return;
-    const from = canvas.getBoundingClientRect();
-    slideIntoView(
-      Math.min(...drawnThere.map(each => each.left)) - from.left,
-      Math.min(...drawnThere.map(each => each.top)) - from.top,
-      Math.max(...drawnThere.map(each => each.right)) - from.left,
-      Math.max(...drawnThere.map(each => each.bottom)) - from.top
-    );
-  }, [opened, front, store, slideIntoView]);
-
-  // What is to be shown becomes what is selected, and is brought into view, whole. Only a change of what is to be shown
-  // does this: a panel that opens or closes after it reselects nothing.
-  const shownKey = shown?.join();
-  const reveal = useRef<(ids: string[]) => void>(undefined);
-  useEffect(() => {
-    reveal.current = ids => {
-      report.current?.(ids);
-      const there = ids.filter(id => places[id] !== undefined);
-      if (there.length > 0) void fitView({ nodes: there.map(id => ({ id })), maxZoom: 1, duration: 300, padding });
-    };
-  });
-  useEffect(() => {
-    if (shownKey !== undefined) reveal.current?.(shownKey === "" ? [] : shownKey.split(","));
-  }, [shownKey]);
+  const { report, isChosen, choose } = useCanvasSelection(selection, onSelect, drawn, lines);
+  const padding = useCanvasView({ insets, opened, front, shown, places, report });
+  const { screenToFlowPosition } = useReactFlow<GraphNode>();
 
   /** A node that is one unit with another moves with it: an operation with the one result it makes. */
   function handleNodesChange(changes: NodeChange<GraphNode>[]) {
@@ -434,23 +298,40 @@ function Canvas({
 
   const [target, setTarget] = useState<CanvasTarget>();
   /** Where an event happened on the canvas, as the workflow keeps places. */
-  const placeOf = (event: { clientX: number; clientY: number }): Point => {
-    const { x, y } = screenToFlowPosition({ x: event.clientX, y: event.clientY });
-    return { x: Math.round(x), y: Math.round(y) };
-  };
-  /** A right-click on a node or a line acts on the selection: on it alone, unless it is selected already. */
-  function openOn(event: MouseEvent, id: string) {
-    if (!selected.has(id)) report.current?.([id]);
-    setTarget({ at: placeOf(event), onSelection: true });
-  }
+  const placeOf = useCallback(
+    (event: { clientX: number; clientY: number }): Point => {
+      const { x, y } = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      return { x: Math.round(x), y: Math.round(y) };
+    },
+    [screenToFlowPosition]
+  );
+  /**
+   * A right-click on a node or a line acts on the selection: on it alone, unless it is selected already. It stays the
+   * same from one drawing of the canvas to the next: React Flow draws every node and line again when it is given anew.
+   */
+  const openOn = useCallback(
+    (event: MouseEvent, { id }: { id: string }) => {
+      if (!isChosen(id)) report([id]);
+      setTarget({ at: placeOf(event), onSelection: true });
+    },
+    [isChosen, report, placeOf]
+  );
 
-  function handleKeyDown(event: KeyboardEvent) {
-    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable]")) return;
-    if (event.key === "Escape") report.current?.([]);
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a" && editable) {
+  /**
+   * The canvas's keys, pressed on the canvas or on a node or a line of it: Escape selects nothing, and on a workflow the
+   * user may change, Ctrl+A selects everything, and Backspace and Delete delete what is selected. Deleting goes through
+   * the workflow, which may keep some of it, and takes only what was selected: not the reads into an operation that
+   * someone else holds and that stays. What is pressed anywhere else, as in a dialog or a panel, is not the canvas's.
+   */
+  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (!(event.target instanceof Node && event.currentTarget.contains(event.target)) || typing(event.target)) return;
+    if (event.key === "Escape") report([]);
+    if (!editing) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
       event.preventDefault();
-      report.current?.([...Object.keys(places), ...content.reads.map(read => read.id)]);
+      report([...Object.keys(places), ...content.reads.map(read => read.id)]);
     }
+    if (event.key === "Backspace" || event.key === "Delete") editing.onDelete([...selection]);
   }
 
   const pointedAt = useRef(0);
@@ -462,11 +343,13 @@ function Canvas({
 
   function handleDrop(event: DragEvent) {
     const operatorType = event.dataTransfer.getData(operatorDragType);
-    if (!operatorType || !editing?.onAddOperation) return;
+    if (!operatorType || !editing) return;
     event.preventDefault();
     editing.onAddOperation(operatorType, placeOf(event));
   }
 
+  const adds = onAddFrom !== undefined;
+  const removes = onRemove !== undefined;
   const canvas = useMemo(
     () => ({
       front,
@@ -476,12 +359,12 @@ function Canvas({
       settings,
       reader,
       present,
-      onAddFrom,
-      onRemove,
+      ...(adds && { onAddFrom: addFrom }),
+      ...(removes && { onRemove: remove }),
       executeUpTo,
       editable,
     }),
-    [front, opened, open, result, settings, reader, present, onAddFrom, onRemove, executeUpTo, editable]
+    [front, opened, open, result, settings, reader, present, adds, addFrom, removes, remove, executeUpTo, editable]
   );
 
   return (
@@ -508,27 +391,22 @@ function Canvas({
               onEdgesChange={handleEdgesChange}
               onNodeDragStop={(_, __, dragged) => handleDragStop(dragged)}
               onConnect={({ source, target: operation }) => editing?.onRead(source, operation)}
-              // What is deleted goes through the workflow, which may keep some of it: the canvas draws what it holds.
-              onBeforeDelete={({ nodes: gone, edges: goneLines }) => {
-                editing?.onDelete([...gone.map(node => node.id), ...goneLines.map(line => line.id)]);
-                return Promise.resolve(false);
-              }}
               nodesDraggable={editable}
               nodesConnectable={editable}
               elementsSelectable={editable}
               nodesFocusable={false}
-              edgesFocusable={false}
               connectOnClick={false}
               connectionRadius={connectionRadius}
-              deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
+              // The canvas deletes by its own keys (`handleKeyDown`): React Flow's would take them anywhere on the page.
+              deleteKeyCode={null}
               // A double click opens nothing more, and zooms nothing.
               zoomOnDoubleClick={false}
               onPaneClick={() => open(undefined)}
-              onNodeContextMenu={(event, node) => openOn(event, node.id)}
-              onEdgeContextMenu={(event, line) => openOn(event, line.id)}
+              onNodeContextMenu={openOn}
+              onEdgeContextMenu={openOn}
               onSelectionContextMenu={event => setTarget({ at: placeOf(event), onSelection: true })}
               onPaneContextMenu={event => {
-                report.current?.([]);
+                report([]);
                 setTarget({ at: placeOf(event), onSelection: false });
               }}
               onKeyDown={handleKeyDown}
@@ -557,27 +435,7 @@ function Canvas({
                   style={{ marginRight: insets.right + controlGap, marginBottom: insets.bottom + 4 * controlGap }}
                 />
               )}
-              {/* Drawn in the canvas's own coordinates, so a pointer is over the same node for everyone. */}
-              <ViewportPortal>
-                {collaborators.map(collaborator =>
-                  collaborator.pointer ? (
-                    <div
-                      key={collaborator.clientId}
-                      role="img"
-                      aria-label={`Pointer of ${collaborator.name}`}
-                      className={cn(
-                        "pointer-events-none absolute top-0 left-0 z-10 flex items-start transition-transform duration-75",
-                        presenceClassNames(collaborator).text
-                      )}
-                      style={{ transform: `translate(${collaborator.pointer.x}px, ${collaborator.pointer.y}px)` }}>
-                      <MousePointer2Icon className="size-4 fill-current" />
-                      <span className={cn("ml-1 rounded-sm px-1 text-xs", presenceClassNames(collaborator).label)}>
-                        {collaborator.name}
-                      </span>
-                    </div>
-                  ) : null
-                )}
-              </ViewportPortal>
+              <CanvasPointers collaborators={collaborators} />
             </ReactFlow>
           </ContextMenuTrigger>
           {menu && target && (
@@ -585,7 +443,7 @@ function Canvas({
               className="w-56"
               // An item that opened something to type in, such as a new comment, keeps the keyboard there.
               onCloseAutoFocus={event => {
-                if (document.activeElement?.closest("input, textarea, [contenteditable]")) event.preventDefault();
+                if (typing(document.activeElement)) event.preventDefault();
               }}>
               {menu(target)}
             </ContextMenuContent>
@@ -597,25 +455,11 @@ function Canvas({
           </p>
         )}
         {refused && (
-          <div
-            className="pointer-events-none absolute inset-x-0 top-3 flex justify-center"
-            style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
-            <p
-              key={refused.at}
-              role="alert"
-              className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-lg border border-destructive/40 bg-card py-1.5 pr-1.5 pl-3 text-sm shadow-md">
-              <span className="min-w-0 flex-1">{refused.message}</span>
-              {onDismissRefusal && (
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Close"
-                  onClick={onDismissRefusal}>
-                  <XIcon />
-                </Button>
-              )}
-            </p>
-          </div>
+          <RefusalNotice
+            refused={refused}
+            insets={insets}
+            onDismiss={onDismissRefusal}
+          />
         )}
         <FloatingFront ref={setFront} />
       </div>
