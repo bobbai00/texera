@@ -22,7 +22,6 @@ package org.apache.texera.web.resource.dashboard.user.workflow
 import io.dropwizard.auth.Auth
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.auth.SessionUser
-import org.apache.texera.common.config.UserSystemConfig
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_VERSION
 import org.apache.texera.dao.jooq.generated.tables.pojos.WorkflowVersion
@@ -68,15 +67,12 @@ object WorkflowVersionResource {
   private def canReadHistory(wid: Integer, uid: Integer): Boolean =
     Workflows.levelOf(wid, uid) >= AccessLevel.Read &&
       (Workflows.reaches(wid, uid) || Workflows.find(wid).forall(_.publishedContent == null))
-  // constant to indicate versions should be aggregated if they are within the specified time limit
-  private final val AGGREGATE_TIME_LIMIT_MILLSEC =
-    UserSystemConfig.workflowVersionCollapseIntervalInMinutes * 60000
 
   /**
     * Records that the workflow's content is now `content`, with the lineage of a new version, what
     * the content names ([[WorkflowLineage.record]]), in one transaction. A workflow without a
-    * version gets its first. After that, a save is a new version only where it differs from the
-    * newest one beyond the places of its nodes ([[WorkflowContents.differBeyondPlaces]]). A save
+    * version gets its first. After that, a save is a new version only where it is more than the
+    * newest one with its nodes moved ([[WorkflowContents.sameButPlaces]]). A save
     * that only moves nodes writes no version: a version is never changed once it is written,
     * because an execution's record names the version that ran (design/workflow-graph.md, "The
     * Record Of What Ran"). The workflow's own content keeps the places as they were last saved.
@@ -84,10 +80,10 @@ object WorkflowVersionResource {
   def insertVersion(ctx: DSLContext, wid: Integer, content: String): Unit = {
     val current = objectMapper.readTree(content)
     SqlServer.withTransaction(ctx) { tx =>
-      val sameBeyondPlaces = newestOf(tx, wid).exists(newest =>
-        !WorkflowContents.differBeyondPlaces(objectMapper.readTree(newest.getContent), current)
+      val onlyMoved = newestOf(tx, wid).exists(newest =>
+        WorkflowContents.sameButPlaces(objectMapper.readTree(newest.getContent), current)
       )
-      if (!sameBeyondPlaces) {
+      if (!onlyMoved) {
         val version = insertNewVersion(tx, wid, content)
         WorkflowLineage.record(tx, version.getVid, current)
       }
@@ -135,67 +131,17 @@ object WorkflowVersionResource {
     version.into(classOf[WorkflowVersion])
   }
 
-  /**
-    * Each version, newest first as `versions` are, with whether it is important: the newest is,
-    * and so is each saved longer than the collapse interval before the important one after it.
-    * The others are collapsed into that one. It is worked out as the versions are listed, not as
-    * they are saved, so that a change to the rule changes nothing stored.
-    */
-  private def encodeVersionImportance(versions: List[WorkflowVersion]): List[VersionEntry] =
-    versions match {
-      case Nil => Nil
-      case newest :: older =>
-        older
-          .foldLeft((List(entryOf(newest, importance = true)), newest.getCreationTime)) {
-            case ((entries, lastImportant), version) =>
-              val important = !isWithinTimeLimit(lastImportant, version.getCreationTime)
-              (
-                entryOf(version, important) :: entries,
-                if (important) version.getCreationTime else lastImportant
-              )
-          }
-          ._1
-          .reverse
-    }
-
-  private def entryOf(version: WorkflowVersion, importance: Boolean): VersionEntry =
-    VersionEntry(
-      version.getVid,
-      version.getVno,
-      version.getCreationTime,
-      version.getContent,
-      importance
-    )
-
-  /**
-    * This function determines whether this version is still within the time range of previous versions
-    *
-    * @param latestTime
-    * @param currentVersionTimestamp
-    * @return
-    */
-  private def isWithinTimeLimit(
-      latestTime: Timestamp,
-      currentVersionTimestamp: Timestamp
-  ): Boolean = {
-    (latestTime.getTime - currentVersionTimestamp.getTime) < AGGREGATE_TIME_LIMIT_MILLSEC
-  }
+  private def entryOf(version: WorkflowVersion): VersionEntry =
+    VersionEntry(version.getVid, version.getVno, version.getCreationTime, version.getContent)
 
   /**
     * A version as the history lists it.
     *
-    * @param vNo        the version's number in its workflow, whose versions are numbered from 1 in
+    * @param vNo     the version's number in its workflow, whose versions are numbered from 1 in
     *                   the order they were saved: what a change to the workflow is told it saved
-    * @param content    the whole content of the workflow the version was saved as, as JSON text
-    * @param importance false is not an important version and true is an important version
+    * @param content the whole content of the workflow the version was saved as, as JSON text
     */
-  case class VersionEntry(
-      vId: Integer,
-      vNo: Integer,
-      creationTime: Timestamp,
-      content: String,
-      importance: Boolean
-  )
+  case class VersionEntry(vId: Integer, vNo: Integer, creationTime: Timestamp, content: String)
 
 }
 
@@ -220,21 +166,20 @@ class WorkflowVersionResource {
     if (!canReadHistory(wid, user.getUid)) {
       List()
     } else {
-      encodeVersionImportance(
-        context
-          .select(
-            WORKFLOW_VERSION.VID,
-            WORKFLOW_VERSION.VNO,
-            WORKFLOW_VERSION.CREATION_TIME,
-            WORKFLOW_VERSION.CONTENT
-          )
-          .from(WORKFLOW_VERSION)
-          .where(WORKFLOW_VERSION.WID.eq(wid))
-          .orderBy(WORKFLOW_VERSION.CREATION_TIME.desc())
-          .fetchInto(classOf[WorkflowVersion])
-          .asScala
-          .toList
-      )
+      context
+        .select(
+          WORKFLOW_VERSION.VID,
+          WORKFLOW_VERSION.VNO,
+          WORKFLOW_VERSION.CREATION_TIME,
+          WORKFLOW_VERSION.CONTENT
+        )
+        .from(WORKFLOW_VERSION)
+        .where(WORKFLOW_VERSION.WID.eq(wid))
+        .orderBy(WORKFLOW_VERSION.CREATION_TIME.desc())
+        .fetchInto(classOf[WorkflowVersion])
+        .asScala
+        .map(entryOf)
+        .toList
     }
   }
 

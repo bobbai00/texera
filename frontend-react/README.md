@@ -311,7 +311,7 @@ was made in, with the way to the chat (`src/components/resource/resource-origin.
 
 The backend keeps each version of a workflow whole, as the save that made it saved it, and never changes a version
 once it is written, so that the record of an execution can name the version that ran. A save that only moves nodes,
-or holds them in another order, makes no version (`WorkflowContents.differBeyondPlaces`; `sameButPlaces` in
+or holds them in another order, makes no version (`WorkflowContents.sameButPlaces`; `sameButPlaces` in
 `src/lib/workflow/diff.ts` for the test backend). What a version changed is worked out by comparing it with the one
 before it (`src/lib/workflow/diff.ts`): resources put on and taken off, operations added, removed and changed setting
 by setting, reads, results kept, places, comments and settings. Looking at a version never touches the workflow: the

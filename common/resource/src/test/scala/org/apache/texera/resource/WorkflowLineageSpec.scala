@@ -19,6 +19,7 @@
 
 package org.apache.texera.resource
 
+import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
 import org.apache.texera.dao.jooq.generated.enums.{
   LineageRelationEnum,
@@ -67,6 +68,8 @@ class WorkflowLineageSpec
 
   override protected def afterAll(): Unit = shutdownDB()
 
+  private val json = new ObjectMapper()
+
   /** A workflow's content with these nodes and reads, as the app saves it. */
   private def content(
       operations: Seq[String],
@@ -74,12 +77,12 @@ class WorkflowLineageSpec
       versions: Seq[String] = Nil,
       repositories: Seq[String] = Nil,
       results: Seq[String] = Nil
-  ): String =
-    s"""{"versions":[${versions.mkString(",")}],
+  ): JsonNode =
+    json.readTree(s"""{"versions":[${versions.mkString(",")}],
        |"externalResources":[${repositories.mkString(",")}],
        |"results":[${results.mkString(",")}],"operations":[${operations.mkString(",")}],
        |"reads":[${reads.mkString(",")}],"notes":[],
-       |"settings":{"dataTransferBatchSize":400}}""".stripMargin
+       |"settings":{"dataTransferBatchSize":400}}""".stripMargin)
 
   private val place = """{"x":0,"y":0}"""
 
@@ -181,8 +184,8 @@ class WorkflowLineageSpec
   }
 
   "Content that is not a workflow's" should "name nothing" in {
-    Seq("", "not json", """{"value":"initial"}""", """{"reads":{}}""", "[]", "null")
-      .foreach(text => withClue(s"$text: ") { named(text) shouldBe empty })
+    Seq("""{"value":"initial"}""", """{"reads":{}}""", "[]", "null")
+      .foreach(text => withClue(s"$text: ") { named(json.readTree(text)) shouldBe empty })
   }
 
   // What a save records.

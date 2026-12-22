@@ -244,7 +244,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
 
 /**
  * Whether two states of a workflow are the same but for where their nodes stand, as the backend tells whether a save
- * makes a version (WorkflowContents.differBeyondPlaces): nodes and reads are matched by their ids, whatever order a list
+ * makes a version (WorkflowContents.sameButPlaces): nodes and reads are matched by their ids, whatever order a list
  * has them in.
  */
 export function sameButPlaces(a: WorkflowContent, b: WorkflowContent): boolean {

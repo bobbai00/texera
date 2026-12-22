@@ -78,8 +78,6 @@ object WorkflowLineage {
     * What the operations of a workflow's content name, read by read, in the order of the reads,
     * each once. A read into an operation the content does not have names nothing.
     */
-  def named(content: String): Seq[Naming] = named(WorkflowContents.graphOf(content))
-
   def named(content: JsonNode): Seq[Naming] = named(WorkflowContents.graphOf(content))
 
   private def named(graph: WorkflowContents.Graph): Seq[Naming] = {
@@ -99,10 +97,6 @@ object WorkflowLineage {
       }
       .distinct
   }
-
-  /** Writes the rows of version `vid` from its content, as JSON text. */
-  def record(ctx: DSLContext, vid: Integer, content: String): Int =
-    record(ctx, vid, named(content))
 
   /**
     * Writes the rows of version `vid`, whose content is `content`: for each operation, each source

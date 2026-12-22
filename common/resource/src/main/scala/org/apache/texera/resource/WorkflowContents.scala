@@ -143,8 +143,8 @@ object WorkflowContents {
 
   /**
     * A copy of a workflow's content with a new id for each node and each read, made as the app
-    * makes ids (frontend-react/src/lib/workflow/model.ts, newNodeId and resultIdOf; an
-    * operation's as newOperatorId does): an operation's is `<operator type>-operator-<UUID>`, a
+    * makes ids (frontend-react/src/lib/workflow/model.ts, newNodeId and resultIdOf, and
+    * operator-schema.ts, newOperationId): an operation's is `<operator type>-operator-<UUID>`, a
     * result's is its operation's new id and its port, `<operation>:<port>`, and every other's is
     * `<kind>-<UUID>`. What names a node moves with it: a result's operation, and a read's
     * resource and operation. A reference to no node of the content is left as it is.
@@ -185,13 +185,13 @@ object WorkflowContents {
   }
 
   /**
-    * Whether two workflows' contents differ in more than the places of their nodes: each node's
+    * Whether two workflows' contents are the same but for the places of their nodes: each node's
     * `position` is left out of both before they are compared, and the nodes and the reads are
     * compared by their ids, whatever order a list has them in. The room keeps them in an order of
     * its own, so a workflow made elsewhere, as an example is, saves them in another.
     */
-  def differBeyondPlaces(one: JsonNode, other: JsonNode): Boolean =
-    comparable(one) != comparable(other)
+  def sameButPlaces(one: JsonNode, other: JsonNode): Boolean =
+    comparable(one) == comparable(other)
 
   private def comparable(content: JsonNode): JsonNode = {
     val copy = content.deepCopy[JsonNode]()

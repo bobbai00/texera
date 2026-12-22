@@ -296,8 +296,8 @@ ALTER TABLE workflow
 -- workflow_version
 -- A weak entity: a version is identified by its workflow and vno, numbered 1, 2, 3... within the
 -- workflow in the order they are made (Versions.next). vid is the key other tables refer to.
--- content is the whole workflow as that save saved it; a save that only moves nodes changes the
--- newest version's content instead of making one (WorkflowVersionResource.insertVersion).
+-- content is the whole workflow as that save saved it, never changed once written; a save that
+-- only moves nodes makes no version (WorkflowVersionResource.insertVersion).
 CREATE TABLE IF NOT EXISTS workflow_version
 (
     vid            SERIAL PRIMARY KEY,

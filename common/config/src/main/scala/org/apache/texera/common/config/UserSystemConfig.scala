@@ -39,8 +39,6 @@ object UserSystemConfig {
   val smtpPassword: String = conf.getString("user-sys.google.smtp.password")
   val emailVerification: Boolean = conf.getBoolean("user-sys.email-verification")
   val projectName: String = conf.getString("user-sys.project-name")
-  val workflowVersionCollapseIntervalInMinutes: Int =
-    conf.getInt("user-sys.version-time-limit-in-minutes")
   val appDomain: Option[String] = {
     val domain = conf.getString("user-sys.domain").trim
     if (domain.isEmpty) {

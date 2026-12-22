@@ -179,7 +179,7 @@ export function workflowHandlers(db: MockDb) {
       if (user instanceof Response) return user;
       const workflow = db.workflows.find(candidate => candidate.wid === Number(params.wid));
       if (!workflow || privilegeOf(db, resourceOf(workflow.wid)!, user.uid) === "NONE") return HttpResponse.json([]);
-      return HttpResponse.json(recordsOf(workflow.saves).map(record => ({ ...record, importance: true })));
+      return HttpResponse.json(recordsOf(workflow.saves));
     }),
 
     // POST /workflow/persist {wid, name, description, content}: saves the three fields, and makes a version when

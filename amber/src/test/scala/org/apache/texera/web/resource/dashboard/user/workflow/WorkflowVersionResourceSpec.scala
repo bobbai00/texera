@@ -28,7 +28,7 @@ import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.{User, Workflow, WorkflowVersion}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach, PrivateMethodTester}
+import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
 import java.sql.Timestamp
 import java.util.UUID
@@ -41,7 +41,6 @@ class WorkflowVersionResourceSpec
     with Matchers
     with BeforeAndAfterAll
     with BeforeAndAfterEach
-    with PrivateMethodTester
     with MockTexeraDB {
 
   private val testWorkflowWid = 2000 + scala.util.Random.nextInt(1000)
@@ -224,8 +223,6 @@ class WorkflowVersionResourceSpec
     listed.map(version => (version.vNo.intValue, version.content)) shouldBe
       List((2, contentOf("b")), (1, contentOf("a")))
     listed.map(_.vId) shouldBe versions().map(_.getVid).reverse
-    // the latest version is always marked important
-    listed.head.importance shouldBe true
   }
 
   it should "return an empty list for a user without read access" in {
@@ -307,51 +304,5 @@ class WorkflowVersionResourceSpec
     )
 
     workflowDao.fetchOneByWid(newWid).getDefaultView shouldBe DefaultViewEnum.CANVAS
-  }
-
-  // ─── version-importance helpers (pure timestamp logic) ─────────────────────
-
-  private val isWithinTimeLimit = PrivateMethod[Boolean](Symbol("isWithinTimeLimit"))
-  private val encodeVersionImportance =
-    PrivateMethod[List[WorkflowVersionResource.VersionEntry]](Symbol("encodeVersionImportance"))
-
-  "isWithinTimeLimit" should "hold for timestamps closer together than the aggregate limit" in {
-    val later = new Timestamp(1_700_000_000_000L)
-    val earlier = new Timestamp(later.getTime - TimeUnit.SECONDS.toMillis(1))
-    (WorkflowVersionResource invokePrivate isWithinTimeLimit(later, earlier)) shouldBe true
-  }
-
-  it should "not hold once the gap exceeds the aggregate limit" in {
-    val later = new Timestamp(1_700_000_000_000L)
-    val earlier = new Timestamp(later.getTime - TimeUnit.DAYS.toMillis(30))
-    (WorkflowVersionResource invokePrivate isWithinTimeLimit(later, earlier)) shouldBe false
-  }
-
-  "encodeVersionImportance" should "mark the latest version important and collapse each saved close before an important one into it" in {
-    val base = 1_700_000_000_000L
-    def version(vid: Int, offsetMillis: Long): WorkflowVersion = {
-      val v = new WorkflowVersion
-      v.setVid(vid)
-      v.setVno(vid + 10)
-      v.setWid(testWorkflowWid)
-      v.setContent(contentOf(s"v$vid"))
-      v.setCreationTime(new Timestamp(base - offsetMillis))
-      v
-    }
-
-    val encoded = WorkflowVersionResource invokePrivate encodeVersionImportance(
-      List(
-        version(4, 0L), // latest
-        version(3, TimeUnit.SECONDS.toMillis(1)), // within the window of the latest
-        version(2, TimeUnit.DAYS.toMillis(30)), // outside it
-        version(1, TimeUnit.DAYS.toMillis(30) + TimeUnit.SECONDS.toMillis(1)) // within the 2nd's
-      )
-    )
-
-    encoded.map(_.vId) shouldBe List(4, 3, 2, 1)
-    encoded.map(_.vNo.intValue) shouldBe List(14, 13, 12, 11)
-    encoded.map(_.content) shouldBe List(4, 3, 2, 1).map(vid => contentOf(s"v$vid"))
-    encoded.map(_.importance) shouldBe List(true, false, true, false)
-    (WorkflowVersionResource invokePrivate encodeVersionImportance(Nil)) shouldBe empty
   }
 }

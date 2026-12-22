@@ -48,7 +48,6 @@ class UserSystemConfigSpec extends AnyFlatSpec with Matchers {
     UserSystemConfig.gmail should not be null
     UserSystemConfig.smtpPassword should not be null
     UserSystemConfig.projectName should not be null
-    UserSystemConfig.workflowVersionCollapseIntervalInMinutes should be >= 0
   }
 
   it should "match the user-system.conf defaults when no env override is set" in {
@@ -71,9 +70,6 @@ class UserSystemConfigSpec extends AnyFlatSpec with Matchers {
     )
     ifUnset("USER_SYS_PROJECT_NAME")(UserSystemConfig.projectName shouldBe "Texera")
     ifUnset("USER_SYS_EMAIL_VERIFICATION")(UserSystemConfig.emailVerification shouldBe false)
-    ifUnset("USER_SYS_VERSION_TIME_LIMIT_IN_MINUTES")(
-      UserSystemConfig.workflowVersionCollapseIntervalInMinutes shouldBe 60
-    )
   }
 
   it should "return None for appDomain when the domain is blank/unset" in {

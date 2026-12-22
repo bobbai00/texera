@@ -145,7 +145,7 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
     }
   }
 
-  "Two workflows" should "differ beyond places only where more than the places of their nodes differ" in {
+  "Two workflows" should "be the same but for places when only their nodes' places differ" in {
     val moved = json.readTree(workflow).deepCopy[ObjectNode]()
     Seq("versions", "externalResources", "results", "operations", "notes").foreach { list =>
       moved.withArray(list).elements().asScala.foreach {
@@ -153,7 +153,7 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
         case _                =>
       }
     }
-    differBeyondPlaces(json.readTree(workflow), moved) shouldBe false
+    sameButPlaces(json.readTree(workflow), moved) shouldBe true
 
     // The room keeps the nodes and the reads in an order of its own: another order is no change.
     val reordered = moved.deepCopy[ObjectNode]()
@@ -162,11 +162,11 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
       reordered.putArray(list).addAll(reversed.asJava)
     }
     reordered.withArray("operations").get(0) should not be moved.withArray("operations").get(0)
-    differBeyondPlaces(json.readTree(workflow), reordered) shouldBe false
+    sameButPlaces(json.readTree(workflow), reordered) shouldBe true
 
     val renamed = moved.deepCopy()
     renamed.withArray("operations").get(1).asInstanceOf[ObjectNode].put("name", "Tally")
-    differBeyondPlaces(json.readTree(workflow), renamed) shouldBe true
+    sameButPlaces(json.readTree(workflow), renamed) shouldBe false
 
     // A setting of an operation named position is no place.
     val set = json.readTree(workflow).deepCopy[ObjectNode]()
@@ -176,7 +176,7 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
       .get("settings")
       .asInstanceOf[ObjectNode]
       .put("position", "top")
-    differBeyondPlaces(json.readTree(workflow), set) shouldBe true
+    sameButPlaces(json.readTree(workflow), set) shouldBe false
   }
 
   private def notesOf(content: String): Seq[String] =

@@ -229,7 +229,7 @@ class LineageSpec
   /** A version of workflow `wid` with `content`, as a save records it: its rows with it. */
   private def save(wid: Int, content: String, day: Int): Int = {
     val vid = ResourceFixtures.workflowVersion(ctx, wid, content, creationTime = at(day)).getVid
-    WorkflowLineage.record(ctx, vid, content)
+    WorkflowLineage.record(ctx, vid, mapper.readTree(content))
     ctx
       .update(WORKFLOW)
       .set(WORKFLOW.CONTENT, content)
