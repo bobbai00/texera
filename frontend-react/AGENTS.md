@@ -53,11 +53,11 @@ for the layout and the commands.
     never with a list of its own. A view is one layout in `resource-views.ts`, made of the parts in
     `resource-item.tsx`: a new view is one more layout and one more line there.
   - What a version that a workflow reads is called is asked of the backend by its ids (`versionNodeQuery`, in
-    `version-node.ts`), and for a guest among what anyone may read. Clicked, it opens a `ResourcePopover`, which
-    looks the resource up by its owner and name only once it is opened (`resourceLookupQuery`) and links to its page
-    at that version. A kind's color, its name and its page at a version or on a file are fields of `kinds.tsx`
-    (`tone`, `singular`, `versionPage`, `filePage`), and the versions of any kind are read through
-    `versionListQuery`.
+    `version-node.ts`), and for a guest among what anyone may read. Clicked, it opens a `ResourcePopover`, which asks
+    for the resource by its id only once it is opened, as the user may open it or, for a guest, as anyone may read it
+    (`versionedResourceQuery`, `publicVersionedResourceQuery`), and links to its page at that version. A kind's color,
+    its name and its page at a version or on a file are fields of `kinds.tsx` (`tone`, `singular`, `versionPage`,
+    `filePage`), and the versions of any kind are read through `versionListQuery`.
   - A person anywhere (an owner, a collaborator, the user in the header) is a `UserAvatar` from `components/`.
   - **`floating/`**: a panel over a canvas is a `FloatingPanel` in a `FloatingArea`, never a panel positioned by hand;
     what lies under the panels makes room for the docked ones through `useFloatingInsets()`. A user's choice kept in

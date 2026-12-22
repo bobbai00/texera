@@ -775,10 +775,11 @@ describe("a public workflow, for whoever it is not shared with", () => {
         [version("penguins", penguinsOfReader.did, 1)]
       ),
     });
-    // Which of the Dashboard Service's two searches the page asks: the one anyone may ask, or the user's.
-    const searched: string[] = [];
-    server.use(http.get("/api/dashboard/:search", ({ params }) => void searched.push(String(params.search))));
-    return { dataset: penguinsOfReader, workflow, searched };
+    // What the page asks of the datasets, by the path it asks: what anyone may read of a public one, or what the user
+    // may open.
+    const asked: string[] = [];
+    server.use(http.get("/api/dataset/*", ({ request }) => void asked.push(new URL(request.url).pathname)));
+    return { dataset: penguinsOfReader, workflow, asked };
   }
 
   /** Opens the version the workflow reads, by its capsule on the canvas, and gives what it says of it. */
@@ -845,7 +846,7 @@ describe("a public workflow, for whoever it is not shared with", () => {
   });
 
   it("shows a guest the version it reads, looked up as anyone may", async () => {
-    const { dataset, workflow, searched } = addWorkflowThatReadsADataset({ isPublic: true });
+    const { dataset, workflow, asked } = addWorkflowThatReadsADataset({ isPublic: true });
     renderApp(`/workflows/${workflow.wid}`);
 
     const details = await openVersion();
@@ -855,11 +856,14 @@ describe("a public workflow, for whoever it is not shared with", () => {
       "href",
       `/datasets/${dataset.did}?version=${dataset.versions[0].dvid}`
     );
-    expect(searched).toEqual(["publicSearch"]);
+    // Only what anyone may read of a public dataset is asked.
+    expect(new Set(asked)).toEqual(
+      new Set([`/api/dataset/public/${dataset.did}`, `/api/dataset/${dataset.did}/publicVersion/list`])
+    );
   });
 
   it("looks the version up among what the user may open, for whoever is signed in: a private one shared with them too", async () => {
-    const { dataset, workflow, searched } = addWorkflowThatReadsADataset({
+    const { dataset, workflow, asked } = addWorkflowThatReadsADataset({
       grants: [{ uid: admin.uid, privilege: "READ" }],
     });
     renderApp(`/workflows/${workflow.wid}`, { signedIn: signedInUserFor(admin) });
@@ -871,7 +875,9 @@ describe("a public workflow, for whoever it is not shared with", () => {
       "href",
       `/datasets/${dataset.did}?version=${dataset.versions[0].dvid}`
     );
-    expect(searched).toEqual(["search"]);
+    expect(new Set(asked)).toEqual(
+      new Set([`/api/dataset/${dataset.did}`, `/api/dataset/${dataset.did}/version/list`])
+    );
   });
 
   it("sends a guest to sign in for a workflow that is not public, and back to it afterwards", async () => {

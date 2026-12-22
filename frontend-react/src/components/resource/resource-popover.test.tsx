@@ -18,22 +18,21 @@
  */
 
 import { screen, waitFor, within } from "@testing-library/react";
-import { delay } from "msw";
 import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vitest";
 import type { NamedVersion } from "@/components/resource/api";
+import type { Reader } from "@/lib/sign-in";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
 import { addModel } from "@/testing/mock-api/model";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
-import type { Reader } from "@/lib/sign-in";
 import { signedInUserFor } from "@/testing/sign-in";
 import { spokenText } from "@/testing/text";
-import { ResourcePopover } from "./resource-popover";
+import { ResourcePopover, type VersionIds } from "./resource-popover";
 
-/** A file of reader's dataset "penguins", as a workflow names it. */
+/** A file of version 1 of reader's dataset "penguins", as the catalog names it. */
 const penguins: NamedVersion = {
   kind: "dataset",
   owner: reader.email,
@@ -41,7 +40,7 @@ const penguins: NamedVersion = {
   version: "v1",
   file: "islands/biscoe.csv",
 };
-/** A version of the admin's model "resnet", as a UDF's parameter names it. */
+/** Version 3 of the admin's model "resnet", as the catalog names it. */
 const resnet: NamedVersion = { kind: "model", owner: admin.email, name: "resnet", version: "v3" };
 
 /** Reader's dataset "penguins", public, with a description and two versions. */
@@ -62,46 +61,57 @@ function addPenguins() {
  * What a version says once what draws it is clicked, here a button that names it, as the admin, who is signed in, opens
  * it, unless a guest does.
  */
-function renderPopover(path: NamedVersion, reader: Reader = "user") {
+function renderPopover(version: VersionIds, named: NamedVersion, reader: Reader = "user") {
   return renderWithProviders(
     <ResourcePopover
-      path={path}
+      version={version}
+      named={named}
       reader={reader}>
-      <button type="button">{`${path.name} ${path.version}`}</button>
+      <button type="button">{`${named.name} ${named.version}`}</button>
     </ResourcePopover>,
     { signedIn: reader === "user" ? signedInUserFor(admin) : undefined }
   );
 }
 
-/** What the opened chip says, each by its name, as a screen reader reads it: [name, value]. */
+/** What the opened version says, each by its name, as a screen reader reads it: [name, value]. */
 const termsOf = (details: HTMLElement) =>
   within(details)
     .queryAllByRole("term")
     .map(term => [term.textContent, spokenText(term.nextElementSibling!)]);
 
-/** The value of what the opened chip says by this name. */
+/** The value of what the opened version says by this name. */
 const valueOf = (details: HTMLElement, name: string) => within(details).getByText(name).nextElementSibling!;
 
-/** Opens the chip of a version by its name and version, and returns what it opens. */
+/** Opens a version by its name and its version's, and returns what it opens. */
 async function open(user: ReturnType<typeof renderPopover>["user"], name: string) {
   await user.click(screen.getByRole("button", { name }));
   return screen.findByRole("dialog", { name: name.split(" ")[0] });
 }
 
+/** Holds the backend's answer for the resource back until `answer` is called, so that a test sees what is shown meanwhile. */
+function holdTheResource() {
+  let answer = () => {};
+  const answered = new Promise<void>(resolve => (answer = resolve));
+  // Once answered, the fake backend answers as ever.
+  server.use(http.get("/api/dataset/:did", async () => void (await answered)));
+  return answer;
+}
+
 describe("ResourcePopover", () => {
   it("asks nothing until it is opened", () => {
-    const searches: Request[] = [];
-    server.use(http.get("/api/dashboard/search", ({ request }) => void searches.push(request)));
+    const asked: Request[] = [];
+    server.use(http.get("/api/dataset/*", ({ request }) => void asked.push(request)));
+    const { did } = addPenguins();
 
-    renderPopover(penguins);
+    renderPopover({ rid: did, vno: 1 }, penguins);
 
     expect(screen.getByRole("button", { name: "penguins v1" })).toBeInTheDocument();
-    expect(searches).toEqual([]);
+    expect(asked).toEqual([]);
   });
 
-  it("opens what its path says and what the backend says of a dataset, with a link to the file in its version", async () => {
+  it("opens what the catalog names and what the backend says of a dataset, with a link to the file in its version", async () => {
     const { did, versions } = addPenguins();
-    const { user } = renderPopover(penguins);
+    const { user } = renderPopover({ rid: did, vno: 1 }, penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -117,19 +127,10 @@ describe("ResourcePopover", () => {
     );
   });
 
-  /** Holds the search's answer back until `answer` is called, so that a test sees what is shown meanwhile. */
-  function holdTheSearch() {
-    let answer = () => {};
-    const answered = new Promise<void>(resolve => (answer = resolve));
-    // Once answered, the fake backend answers as ever.
-    server.use(http.get("/api/dashboard/search", async () => void (await answered)));
-    return answer;
-  }
-
   it("says it is looking while the backend is asked", async () => {
-    addPenguins();
-    const answer = holdTheSearch();
-    const { user } = renderPopover(penguins);
+    const { did } = addPenguins();
+    const answer = holdTheResource();
+    const { user } = renderPopover({ rid: did, vno: 1 }, penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -141,8 +142,8 @@ describe("ResourcePopover", () => {
 
   it("says how the lookup ends where it said it was looking, which a screen reader reads out once it changes", async () => {
     const { did, versions } = addPenguins();
-    const answer = holdTheSearch();
-    const { user } = renderPopover(penguins);
+    const answer = holdTheResource();
+    const { user } = renderPopover({ rid: did, vno: 1 }, penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -160,8 +161,8 @@ describe("ResourcePopover", () => {
   });
 
   it("draws the owner as a person, by their initials beside their email", async () => {
-    addPenguins();
-    const { user } = renderPopover(penguins);
+    const { did } = addPenguins();
+    const { user } = renderPopover({ rid: did, vno: 1 }, penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -170,13 +171,14 @@ describe("ResourcePopover", () => {
     expect(owner.querySelector("[data-slot=avatar]")).toHaveTextContent("R");
   });
 
-  it("spells out the whole path, wrapping what is long rather than cutting it short, as nothing else spells it", async () => {
+  it("spells out what the catalog names it whole, wrapping what is long rather than cutting it short", async () => {
+    const { did } = addPenguins();
     const long = {
       ...penguins,
       name: "palmer-archipelago-penguins-by-island-and-year",
       file: "islands/biscoe/2023/measurements-of-every-adult-penguin.csv",
     };
-    const { user } = renderPopover(long);
+    const { user } = renderPopover({ rid: did, vno: 1 }, long);
 
     const details = await open(user, `${long.name} v1`);
 
@@ -187,14 +189,14 @@ describe("ResourcePopover", () => {
     }
   });
 
-  it("opens what a model was made with and how it is saved, with a link to its page at the version it names", async () => {
+  it("opens what a model was made with and how it is saved, with a link to its page at the version", async () => {
     const { mid, versions } = addModel(db, {
       name: "resnet",
       framework: "PyTorch",
       format: "safetensors",
       versions: [{ name: "v1" }, { name: "v2" }, { name: "v3" }],
     });
-    const { user } = renderPopover(resnet);
+    const { user } = renderPopover({ rid: mid, vno: 3 }, resnet);
 
     const details = await open(user, "resnet v3");
 
@@ -211,32 +213,9 @@ describe("ResourcePopover", () => {
     ]);
   });
 
-  it("says it found nothing the user may read, and offers nothing to open", async () => {
-    addDataset(db, { name: "penguins", ownerUid: reader.uid });
-    const { user } = renderPopover(penguins);
-
-    const details = await open(user, "penguins v1");
-
-    const status = within(details).getByRole("status");
-    await waitFor(() => expect(status).toHaveTextContent("Not found, or you cannot read it."));
-    expect(termsOf(details)).toContainEqual(["Owner", "reader@example.com"]);
-    expect(within(details).queryByRole("link")).not.toBeInTheDocument();
-  });
-
-  it("opens the dataset's page where it has no version of that name any more, and says so", async () => {
-    const { did } = addPenguins();
-    const { user } = renderPopover({ ...penguins, version: "v9" });
-
-    const details = await open(user, "penguins v9");
-
-    const status = within(details).getByRole("status");
-    await waitFor(() => expect(status).toHaveTextContent("It has no version named v9."));
-    expect(within(status).getByRole("link", { name: "Open" })).toHaveAttribute("href", `/datasets/${did}`);
-  });
-
-  it("finds a public one through the search anyone may ask, for a guest", async () => {
+  it("finds a public one as anyone may read it, for a guest, and says when there is none", async () => {
     const { did, versions } = addPenguins();
-    const { user } = renderPopover(penguins, "guest");
+    const { user } = renderPopover({ rid: did, vno: 1 }, penguins, "guest");
 
     const details = await open(user, "penguins v1");
 
@@ -247,13 +226,35 @@ describe("ResourcePopover", () => {
     );
   });
 
+  it("says it found nothing anyone may read, and offers nothing to open", async () => {
+    const { user } = renderPopover({ rid: 999, vno: 1 }, penguins, "guest");
+
+    const details = await open(user, "penguins v1");
+
+    const status = within(details).getByRole("status");
+    await waitFor(() => expect(status).toHaveTextContent("Not found, or you cannot read it."));
+    expect(termsOf(details)).toContainEqual(["Owner", "reader@example.com"]);
+    expect(within(details).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("opens the dataset's page where it has the version no more, and says so", async () => {
+    const { did } = addPenguins();
+    const { user } = renderPopover({ rid: did, vno: 9 }, { ...penguins, version: "v9" });
+
+    const details = await open(user, "penguins v9");
+
+    const status = within(details).getByRole("status");
+    await waitFor(() => expect(status).toHaveTextContent("It has no version 9 any more."));
+    expect(within(status).getByRole("link", { name: "Open" })).toHaveAttribute("href", `/datasets/${did}`);
+  });
+
   it.each([
-    ["the search fails", "/api/dashboard/search", "The search is down"],
+    ["the dataset cannot be read", "/api/dataset/:did", "The catalog is down"],
     ["the versions cannot be listed", "/api/dataset/:did/version/list", "The file space is not mounted"],
   ])("says why when %s", async (_, path, message) => {
-    addPenguins();
+    const { did } = addPenguins();
     server.use(http.get(path, () => HttpResponse.json({ code: 500, message }, { status: 500 })));
-    const { user } = renderPopover(penguins);
+    const { user } = renderPopover({ rid: did, vno: 1 }, penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -261,26 +262,10 @@ describe("ResourcePopover", () => {
     expect(within(details).queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("stops looking once it is closed", async () => {
-    const asked: Request[] = [];
-    server.use(
-      http.get("/api/dashboard/search", async ({ request }) => {
-        asked.push(request);
-        await delay("infinite");
-      })
-    );
-    const { user } = renderPopover(penguins);
-    await open(user, "penguins v1");
-    await waitFor(() => expect(asked).toHaveLength(1));
-
-    await user.keyboard("{Escape}");
-
-    await waitFor(() => expect(asked[0].signal.aborted).toBe(true));
-  });
-
-  it("says why when the search sends an answer that cannot be read", async () => {
-    server.use(http.get("/api/dashboard/search", () => HttpResponse.text("{")));
-    const { user } = renderPopover(penguins);
+  it("says why when the backend sends an answer that cannot be read", async () => {
+    const { did } = addPenguins();
+    server.use(http.get("/api/dataset/:did", () => HttpResponse.text("{")));
+    const { user } = renderPopover({ rid: did, vno: 1 }, penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -288,8 +273,8 @@ describe("ResourcePopover", () => {
   });
 
   it("closes with Escape, and gives the keyboard back to what opened it", async () => {
-    addPenguins();
-    const { user } = renderPopover(penguins);
+    const { did } = addPenguins();
+    const { user } = renderPopover({ rid: did, vno: 1 }, penguins);
     await open(user, "penguins v1");
 
     await user.keyboard("{Escape}");

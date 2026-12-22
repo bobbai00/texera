@@ -68,7 +68,7 @@ import {
 // a guest reads is what anyone may, so it is kept apart, under `publicKey`, and stays when the sign-in changes.
 
 /** The key that every query of one reader starts with. */
-function readerKey(reader: Reader) {
+export function readerKey(reader: Reader) {
   return reader === "guest" ? publicKey : [];
 }
 
@@ -470,33 +470,6 @@ async function searchResources(
 }
 
 /**
- * The dataset or the model that a path names, found by its owner and its name among those whoever reads may open: for
- * the user, their own, the ones shared with them and the public ones; for a guest, the public ones alone. Null where
- * it is none of them. The search is asked for every resource of the kind of the owner's, without words, a page at a
- * time until the name is there: it finds words, not names, and the name is matched exactly, as the server reads a
- * path (FileResolver.scala). It reads no further than a page that brings nothing, whatever the search says of more,
- * and stops asking once whoever asked has gone, as a chip that is closed.
- */
-export function resourceLookupQuery(
-  { kind, owner, name }: Pick<NamedVersion, "kind" | "owner" | "name">,
-  reader: Reader
-) {
-  return queryOptions({
-    queryKey: [...resourceListKey(kind, reader), "named", owner, name],
-    // A dataset, or a model, which says what it was made with and how it is saved.
-    queryFn: async ({ signal }): Promise<VersionedResource | null> => {
-      const search: Search = { keywords: "", orderBy: "NameAsc", visibility: "all", owner };
-      for (let start = 0; ; start += pageSize) {
-        const { resources, more } = await searchResources(kind, reader, search, start, signal);
-        const found = resources.find(resource => resource.name === name && resource.owner === owner);
-        if (found) return { ...found, kind };
-        if (!more || resources.length === 0) return null;
-      }
-    },
-  });
-}
-
-/**
  * A dataset or a model, as the signed-in user sees it, with the chat it was made in, if the catalog says it was made in
  * one. A model says what it was made with and how it is saved, where its owner said. Its versions and their files nest
  * under it in the cache, so refreshing or forgetting it covers them.
@@ -512,6 +485,17 @@ export function versionedResourceQuery(resource: { kind: VersionedKind; id: numb
       ]);
       return { ...("model" in answer ? fromModelAnswer(answer) : fromDatasetAnswer(answer)), ...provenance };
     },
+  });
+}
+
+/**
+ * A public dataset or model, as anyone may read it (publicVersionedResource), kept apart as what a guest reads is: null
+ * where there is none of that kind by that id.
+ */
+export function publicVersionedResourceQuery(resource: { kind: VersionedKind; id: number }) {
+  return queryOptions({
+    queryKey: resourceKey(resource, "guest"),
+    queryFn: () => publicVersionedResource(resource),
   });
 }
 

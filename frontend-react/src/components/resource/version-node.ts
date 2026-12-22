@@ -23,7 +23,7 @@
 
 import { queryOptions } from "@tanstack/react-query";
 import type { Reader } from "@/lib/sign-in";
-import { type NamedVersion, publicVersionedResource, type VersionedKind, versionsOf } from "./api";
+import { type NamedVersion, publicVersionedResource, readerKey, type VersionedKind, versionsOf } from "./api";
 import { getResource, getVersion, kindPath } from "./catalog";
 
 /**
@@ -33,8 +33,8 @@ import { getResource, getVersion, kindPath } from "./catalog";
  */
 export function versionNodeQuery({ rid, vno }: { rid: number; vno: number }, reader: Reader) {
   return queryOptions({
-    queryKey: ["versionNode", reader, rid, vno],
-    queryFn: ({ signal }) => (reader === "guest" ? publicVersionNode(rid, vno) : versionNode(rid, vno, signal)),
+    queryKey: [...readerKey(reader), "versionNode", rid, vno],
+    queryFn: ({ signal }) => (reader === "guest" ? publicNamedVersion(rid, vno) : namedVersion(rid, vno, signal)),
     // A version stays as it was made; a rename of its resource shows when the page is opened again.
     staleTime: Infinity,
     retry: false,
@@ -42,7 +42,7 @@ export function versionNodeQuery({ rid, vno }: { rid: number; vno: number }, rea
 }
 
 /** A version as the catalog names it to the signed-in user. */
-async function versionNode(rid: number, vno: number, signal: AbortSignal): Promise<NamedVersion> {
+async function namedVersion(rid: number, vno: number, signal: AbortSignal): Promise<NamedVersion> {
   const { data: resource } = await getResource({ path: { rid }, signal, throwOnError: true });
   const { kind } = resource;
   if (kind !== "dataset" && kind !== "model")
@@ -63,7 +63,7 @@ const versionedKinds: readonly VersionedKind[] = ["dataset", "model"];
  * A public version as anyone may read it: a dataset's, or else a model's, as the catalog's id is the id of each (a
  * dataset's did and a model's mid are its rid).
  */
-async function publicVersionNode(rid: number, vno: number): Promise<NamedVersion> {
+async function publicNamedVersion(rid: number, vno: number): Promise<NamedVersion> {
   for (const kind of versionedKinds) {
     const resource = await publicVersionedResource({ kind, id: rid });
     if (!resource) continue;

@@ -83,8 +83,8 @@ export function ResourceCapsule({ node, reader = "user", className }: ResourceCa
 
 function VersionCapsule({ node, reader, className }: ResourceCapsuleProps & { node: VersionResource; reader: Reader }) {
   const { rid, vno } = node.node;
-  const { data: path, isError } = useQuery(versionNodeQuery({ rid, vno }, reader));
-  if (!path) {
+  const { data: named, isError } = useQuery(versionNodeQuery({ rid, vno }, reader));
+  if (!named) {
     return (
       <span
         title={`Version ${vno} of resource ${rid}`}
@@ -98,20 +98,21 @@ function VersionCapsule({ node, reader, className }: ResourceCapsuleProps & { no
       </span>
     );
   }
-  const { singular, icon, tone } = resourceKinds[path.kind];
+  const { singular, icon, tone } = resourceKinds[named.kind];
   return (
     <ResourcePopover
-      path={path}
+      version={{ rid, vno }}
+      named={named}
       reader={reader}>
       <button
         type="button"
-        title={`${path.name} · ${path.version}`}
+        title={`${named.name} · ${named.version}`}
         className={cn(capsuleLook, tone?.border, className)}>
         <Said
           icon={icon}
-          disc={cn(discs[path.kind], tone?.text)}
-          name={path.name}
-          which={`${singular} · ${path.version}`}
+          disc={cn(discs[named.kind], tone?.text)}
+          name={named.name}
+          which={`${singular} · ${named.version}`}
         />
       </button>
     </ResourcePopover>

@@ -32,14 +32,27 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { UserAvatar } from "@/components/user-avatar";
-import type { NamedVersion } from "@/components/resource/api";
 import type { Reader } from "@/lib/sign-in";
-import { resourceLookupQuery, type VersionedResource, versionListQuery } from "./api";
+import {
+  type NamedVersion,
+  publicVersionedResourceQuery,
+  type VersionedResource,
+  versionedResourceQuery,
+  versionListQuery,
+} from "./api";
 import { type ResourceKindInfo, resourceKinds, resourcePage } from "./kinds";
 
+/** A version of a dataset or a model by its ids, as a workflow names it. */
+export interface VersionIds {
+  rid: number;
+  vno: number;
+}
+
 export interface ResourcePopoverProps {
-  /** The version that is read, and the file in it, where the path names one. */
-  path: NamedVersion;
+  /** The version that is read, by its ids. */
+  version: VersionIds;
+  /** What the catalog names it, and the file in it that is read, where one is. */
+  named: NamedVersion;
   /** Who opens it, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
   reader?: Reader;
   /** What opens it: a button that draws the resource, as a chip does. */
@@ -47,18 +60,19 @@ export interface ResourcePopoverProps {
 }
 
 /**
- * What a version that something reads says once what draws it is clicked, whatever draws it: what its path says, and
- * what the backend says of the resource, asked only then, with a link to its page, at that version where the page
- * shows one. A chip opens it, and so does a resource on a graph of resources.
+ * What a version that something reads says once what draws it is clicked, whatever draws it: what the catalog names
+ * it, and what the backend says of the resource, asked only then, with a link to its page at that version. A resource
+ * on a graph of resources opens it.
  */
-export function ResourcePopover({ path, reader = "user", children }: ResourcePopoverProps) {
+export function ResourcePopover({ version, named, reader = "user", children }: ResourcePopoverProps) {
   const title = useId();
   return (
     <Popover>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent aria-labelledby={title}>
         <Details
-          path={path}
+          version={version}
+          named={named}
           reader={reader}
           title={title}
         />
@@ -68,13 +82,13 @@ export function ResourcePopover({ path, reader = "user", children }: ResourcePop
 }
 
 /**
- * What an opened chip says: what its path says, whole, which is there at once, and what the backend says of the
- * resource, once it has answered. How the lookup ends is said in one place, there from the moment it is asked, which a
- * screen reader reads out when it changes: what the resource is, and a link to its page, or why there is none.
+ * What an opened version says: what the catalog names it, whole, which is there at once, and what the backend says of
+ * the resource, once it has answered. How the lookup ends is said in one place, there from the moment it is asked,
+ * which a screen reader reads out when it changes: what the resource is, and a link to its page, or why there is none.
  */
-function Details({ path, reader, title }: { path: NamedVersion; reader: Reader; title: string }) {
-  const { singular, icon: Icon, tone }: ResourceKindInfo = resourceKinds[path.kind];
-  const { looking, found, error, line, page } = useLookup(path, reader);
+function Details({ version, named, reader, title }: Omit<ResourcePopoverProps, "children"> & { title: string }) {
+  const { singular, icon: Icon, tone }: ResourceKindInfo = resourceKinds[named.kind];
+  const { looking, found, error, line, page } = useLookup(version, named, reader ?? "user");
   return (
     <>
       <PopoverHeader>
@@ -85,18 +99,18 @@ function Details({ path, reader, title }: { path: NamedVersion; reader: Reader; 
             aria-hidden
             className={cn("size-4 shrink-0", tone?.text)}
           />
-          <span className="min-w-0 wrap-anywhere">{path.name}</span>
+          <span className="min-w-0 wrap-anywhere">{named.name}</span>
         </PopoverTitle>
         <PopoverDescription>
-          {singular} · {path.version}
+          {singular} · {named.version}
         </PopoverDescription>
       </PopoverHeader>
       <dl className="space-y-1">
-        {path.file && <Term name="File">{path.file}</Term>}
+        {named.file && <Term name="File">{named.file}</Term>}
         <Term name="Owner">
           <span className="flex items-center gap-1.5">
-            <UserAvatar name={path.owner} />
-            <span className="min-w-0 wrap-anywhere">{path.owner}</span>
+            <UserAvatar name={named.owner} />
+            <span className="min-w-0 wrap-anywhere">{named.owner}</span>
           </span>
         </Term>
         {found?.framework && <Term name="Framework">{found.framework}</Term>}
@@ -128,7 +142,7 @@ function Details({ path, reader, title }: { path: NamedVersion; reader: Reader; 
   );
 }
 
-/** What the backend says of the resource that a path names. */
+/** What the backend says of the resource of a version. */
 interface Lookup {
   /** Whether it is still being asked. */
   looking: boolean;
@@ -137,8 +151,8 @@ interface Lookup {
   /** Why it could not be asked. */
   error?: Error | null;
   /**
-   * What to say once it has answered, beside what the resource says of itself: that nothing was found, or which
-   * version the resource does not have.
+   * What to say once it has answered, beside what the resource says of itself: that nothing was found, or that the
+   * resource has the version no more.
    */
   line?: string;
   /** The page to open the resource on. */
@@ -146,30 +160,29 @@ interface Lookup {
 }
 
 /**
- * What the backend says of the resource that a path names, asked once its chip is opened: the resource, if the user
- * may read it, with its versions, so that its page opens at the version the path names. While either is asked, it is
- * looking; once both have answered, it says what it found, or why there is nothing to open, or that the resource has
- * no version of that name, whose page then opens at its newest; or what went wrong.
+ * What the backend says of the resource of a version, asked once it is opened: the resource, as the user may read it
+ * or, for a guest, as anyone may, and then its versions, so that its page opens at the version. While either is asked,
+ * it is looking; once both have answered, it says what it found, or why there is nothing to open, or that the resource
+ * has the version no more, whose page then opens at its newest; or what went wrong.
  */
-function useLookup(path: NamedVersion, reader: Reader): Lookup {
-  const { versionPage } = resourceKinds[path.kind];
-  const lookup = useQuery(resourceLookupQuery(path, reader));
+function useLookup({ rid, vno }: VersionIds, { kind, file }: NamedVersion, reader: Reader): Lookup {
+  const { versionPage } = resourceKinds[kind];
+  const resource = { kind, id: rid };
+  const asUser = useQuery({ ...versionedResourceQuery(resource), enabled: reader === "user" });
+  const asGuest = useQuery({ ...publicVersionedResourceQuery(resource), enabled: reader === "guest" });
+  const lookup = reader === "guest" ? asGuest : asUser;
   const found = lookup.data ?? undefined;
-  // Asked once the resource is found; until then nothing is asked, and 0 stands in for its id.
-  const versions = useQuery({
-    ...versionListQuery({ kind: path.kind, id: found?.id ?? 0 }, reader),
-    enabled: found !== undefined,
-  });
+  const versions = useQuery({ ...versionListQuery(resource, reader), enabled: found !== undefined });
   const looking = lookup.isPending || (found !== undefined && versions.isPending);
   const error = lookup.error ?? versions.error;
   if (looking || error) return { looking, found, error };
   if (!found) return { looking, found, line: "Not found, or you cannot read it." };
-  const version = versions.data?.find(each => each.name === path.version);
-  if (!version) return { looking, found, line: `It has no version named ${path.version}.`, page: resourcePage(found) };
-  return { looking, found, page: versionPage(found.id, version.id, path.file) };
+  const version = versions.data?.find(each => each.vno === vno);
+  if (!version) return { looking, found, line: `It has no version ${vno} any more.`, page: resourcePage(found) };
+  return { looking, found, page: versionPage(found.id, version.id, file) };
 }
 
-/** One thing an opened chip says, by its name, whole: what is long takes more lines. */
+/** One thing an opened version says, by its name, whole: what is long takes more lines. */
 function Term({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="flex gap-2">
