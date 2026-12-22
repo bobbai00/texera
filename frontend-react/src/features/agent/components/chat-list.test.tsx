@@ -132,7 +132,8 @@ describe("the navigation's list of chats", () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`/workflows/${wid}`));
     expect(router.state.location.search).toEqual({ chat: building.id });
-    const panel = await screen.findByRole("region", { name: "Agent" });
+    // The editor is loaded on demand and enters the workflow's room first, which can take more than a moment.
+    const panel = await screen.findByRole("region", { name: "Agent" }, { timeout: 5000 });
     expect(await within(panel).findByRole("region", { name: "You said" })).toHaveTextContent(
       "How many neurons are there?"
     );

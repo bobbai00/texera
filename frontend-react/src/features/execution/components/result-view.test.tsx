@@ -60,7 +60,9 @@ function penguinsWorkflow(filter: OperationNode, limit: OperationNode, keepFilte
     [readFile("penguins", "scan", "penguins.csv"), read("scan", "filter"), read("filter", "limit")],
     [version("penguins", penguinsRid, 1)]
   );
-  const results = content.results.map(each => (keepFilter && each.operation === "filter" ? { ...each, kept: true } : each));
+  const results = content.results.map(each =>
+    keepFilter && each.operation === "filter" ? { ...each, kept: true } : each
+  );
   return sentWorkflow({ ...content, results });
 }
 

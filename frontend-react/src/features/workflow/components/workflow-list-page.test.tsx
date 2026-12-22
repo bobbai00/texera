@@ -143,7 +143,8 @@ describe("the workflows page", () => {
     await user.click(await screen.findByRole("link", { name: "Neuron count" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`/workflows/${wid}`));
-    const toolbar = await screen.findByRole("toolbar", { name: "Workflow" });
+    // The editor is loaded on demand and enters the workflow's room first, which can take more than a moment.
+    const toolbar = await screen.findByRole("toolbar", { name: "Workflow" }, { timeout: 5000 });
     expect(toolbar).toHaveTextContent("Shared with you through the chat How many neurons are there?");
     // They may change it, as the chat was shared with them to write in.
     expect(within(toolbar).getByRole("status")).not.toHaveTextContent("View only");

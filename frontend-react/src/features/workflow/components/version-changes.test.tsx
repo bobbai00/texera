@@ -150,10 +150,11 @@ describe("VersionChanges", () => {
     renderChanges(keeping(both, "filter"), keeping(both, "scan"), fixtureSchemas("CSVFileScan", "Filter"));
 
     const results = screen.getByRole("region", { name: "Results" });
-    expect(within(results).getAllByRole("listitem").map(item => item.textContent)).toEqual([
-      "Kept: the result of CSV File Scan",
-      "No longer kept: the result of Filter",
-    ]);
+    expect(
+      within(results)
+        .getAllByRole("listitem")
+        .map(item => item.textContent)
+    ).toEqual(["Kept: the result of CSV File Scan", "No longer kept: the result of Filter"]);
     // Keeping a result changes no operation.
     expect(screen.queryByRole("region", { name: "Changed" })).not.toBeInTheDocument();
   });
@@ -183,7 +184,11 @@ describe("VersionChanges", () => {
 
     const reads = screen.getByRole("region", { name: "Reads" });
     await vi.waitFor(() =>
-      expect(within(reads).getAllByRole("listitem").map(item => item.textContent)).toEqual([
+      expect(
+        within(reads)
+          .getAllByRole("listitem")
+          .map(item => item.textContent)
+      ).toEqual([
         "CSV File Scan reads penguins v1 · biscoe.csv",
         "CSV File Scan no longer reads penguins v1 · adelie.csv",
       ])
@@ -208,11 +213,11 @@ describe("VersionChanges", () => {
 
     const resources = screen.getByRole("region", { name: "Resources" });
     await vi.waitFor(() =>
-      expect(within(resources).getAllByRole("listitem").map(item => item.textContent)).toEqual([
-        "Put on: penguins v2",
-        "Put on: brainglobe-utils · 0123456",
-        "Taken off: penguins v1",
-      ])
+      expect(
+        within(resources)
+          .getAllByRole("listitem")
+          .map(item => item.textContent)
+      ).toEqual(["Put on: penguins v2", "Put on: brainglobe-utils · 0123456", "Taken off: penguins v1"])
     );
 
     // What was put on is shown on the canvas from here; what was taken off is not there to show.
