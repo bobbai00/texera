@@ -69,7 +69,7 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
   "The graph of a workflow" should "be its nodes and its reads, each list in its order" in {
     graphOf(workflow) shouldBe Graph(
       versions = Seq(VersionNode("version-1", 7, 2)),
-      externalResources = Seq(ExternalResourceNode("external-resource-1", 21)),
+      externalResources = Seq(ExternalResourceNode("external-resource-1", 21, Some("9f3b2c1"))),
       results = Seq(
         ResultNode("op-scan:output-0", "op-scan", 0, kept = true),
         ResultNode("op-udf:output-0", "op-udf", 0, kept = false)
@@ -80,10 +80,24 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
         OperationNode("op-udf", Some("PythonUDFV2"), Some("Count"), disabled = true)
       ),
       reads = Seq(
-        Read("read-1", "version-1", "op-scan", Some("islands/biscoe.csv"), None),
-        Read("read-2", "op-scan:output-0", "op-udf", None, None),
-        Read("read-3", "external-resource-1", "op-udf", Some("analysis.py"), Some("count_points")),
-        Read("read-4", "result-version-1", "op-udf", None, None)
+        Read(
+          "read-1",
+          "version-1",
+          "op-scan",
+          "setting:fileName",
+          Some("islands/biscoe.csv"),
+          None
+        ),
+        Read("read-2", "op-scan:output-0", "op-udf", "input-0", None, None),
+        Read(
+          "read-3",
+          "external-resource-1",
+          "op-udf",
+          "code",
+          Some("analysis.py"),
+          Some("count_points")
+        ),
+        Read("read-4", "result-version-1", "op-udf", "input-0", None, None)
       )
     )
     graphOf(workflow).makers shouldBe
@@ -95,14 +109,15 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
       """{"versions":[{"id":"a","rid":7.0,"vno":1},{"id":"b","rid":"7","vno":1},
         |{"id":"c","rid":2.5,"vno":1},{"rid":7,"vno":1},{"id":" ","rid":7,"vno":1},null,"x"],
         |"operations":{"id":"op"},
-        |"reads":[{"id":"r","resource":"a","operation":"op"},{"id":"s","resource":"a"}]}""".stripMargin
+        |"reads":[{"id":"r","resource":"a","operation":"op","port":"input-0"},
+        |{"id":"s","resource":"a","operation":"op"},{"id":"t","resource":"a"}]}""".stripMargin
     ) shouldBe Graph(
       versions = Seq(VersionNode("a", 7, 1)),
       externalResources = Nil,
       results = Nil,
       resultVersions = Nil,
       operations = Nil,
-      reads = Seq(Read("r", "a", "op", None, None))
+      reads = Seq(Read("r", "a", "op", "input-0", None, None))
     )
     Seq("", "not json", "null", "[]", """{"value":"initial"}""").foreach { text =>
       withClue(s"$text: ") { graphOf(text) shouldBe Graph(Nil, Nil, Nil, Nil, Nil, Nil) }
@@ -144,7 +159,7 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
 
   it should "leave a reference to no node as it is, and refuse content that is no workflow's" in {
     val dangling =
-      """{"operations":[],"reads":[{"id":"r","resource":"gone","operation":"op"}]}"""
+      """{"operations":[],"reads":[{"id":"r","resource":"gone","operation":"op","port":"input-0"}]}"""
     graphOf(withNewIds(dangling)).reads.map(read => (read.resource, read.operation)) shouldBe
       Seq(("gone", "op"))
     graphOf(withNewIds("{}")) shouldBe Graph(Nil, Nil, Nil, Nil, Nil, Nil)

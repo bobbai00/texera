@@ -31,9 +31,7 @@ import org.apache.texera.catalog.model.{
   ConversationPage,
   ConversationResources,
   CreateConversation,
-  Message,
   MessagePage,
-  MessageRole,
   ReadResource,
   RecordRead,
   UpdateConversation
@@ -41,9 +39,8 @@ import org.apache.texera.catalog.model.{
 import org.apache.texera.catalog.{Catalog, Conversations}
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
-import org.apache.texera.dao.jooq.generated.tables.records.MessageRecord
 import org.apache.texera.resource.{AccessLevel, Resources}
-import org.jooq.{DSLContext, JSON}
+import org.jooq.DSLContext
 
 import scala.jdk.CollectionConverters._
 
@@ -145,7 +142,9 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
       Option(after).map(_.intValue).getOrElse(0),
       math.min(asked, ConversationsResource.MessagesAtOnce)
     )
-    new MessagePage().items(messages(db, rows).asJava).lastSeq(found.conversation.getMessageCount)
+    new MessagePage()
+      .items(Views.messages(db, rows).asJava)
+      .lastSeq(found.conversation.getMessageCount)
   }
 
   /** Appends messages, all of them or none. @return the appended messages, as stored */
@@ -174,7 +173,7 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
       .getOrElse(
         Conversations.require(db, rid, user.getUid, AccessLevel.Read).conversation.getMessageCount
       )
-    new MessagePage().items(messages(db, stored).asJava).lastSeq(last)
+    new MessagePage().items(Views.messages(db, stored).asJava).lastSeq(last)
   }
 
   /** What the conversation made, and what it read, as far as the caller may see each. */
@@ -233,27 +232,6 @@ class ConversationsResource(@Context request: SecurityContext) extends Conversat
         .messageCount(each.conversation.getMessageCount)
     }
   }
-
-  private def messages(db: DSLContext, rows: Seq[MessageRecord]): Seq[Message] = {
-    val senders = Catalog.people(db, rows.map(_.getSenderUid))
-    rows.map(row =>
-      new Message()
-        .seq(row.getSeq)
-        .role(MessageRole.fromValue(row.getRole))
-        .content(plain(row.getContent))
-        .sender(Option(row.getSenderUid).flatMap(senders.get).map(Views.userRef).orNull)
-        .creationTime(Views.time(row.getCreationTime))
-        // What the app shows with a message is left out when there is none.
-        .meta(
-          Option(row.getMeta)
-            .map(meta => json.readValue(meta.data(), classOf[java.util.Map[String, Object]]))
-            .orNull
-        )
-    )
-  }
-
-  /** What was stored, as the plain values it is answered as. */
-  private def plain(content: JSON): Object = json.readValue(content.data(), classOf[Object])
 }
 
 object ConversationsResource {

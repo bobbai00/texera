@@ -35,6 +35,7 @@ import org.apache.texera.catalog.resource.{
   ExternalResourcesResource,
   ProjectsResource,
   LineagesResource,
+  OperatorExecutionsResource,
   PermissionFilter,
   ResourcesResource,
   UsersResource
@@ -106,6 +107,7 @@ class ResourceCatalogService
     environment.jersey.register(classOf[ProjectsResource])
     environment.jersey.register(classOf[EnvironmentsResource])
     environment.jersey.register(classOf[LineagesResource])
+    environment.jersey.register(classOf[OperatorExecutionsResource])
     environment.jersey.register(classOf[ExecutionsResource])
 
     // The environments that come with Texera, as this release lists them, and the builds of

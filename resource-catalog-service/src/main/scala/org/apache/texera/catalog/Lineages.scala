@@ -173,10 +173,6 @@ object Lineages {
     )
   )
 
-  /** A port as `operator_port_executions` names it (GlobalPortIdentitySerde). */
-  private val PortId =
-    """\(logicalOpId=([^,]+),layerName=([^,]+),portId=([^,]+),isInternal=([^,]+),isInput=([^)]+)\)""".r
-
   private val json = new ObjectMapper()
 
   /** The lineage of `subject` as `uid` sees it, who may read `subject`: the caller checks that. */
@@ -524,7 +520,7 @@ object Lineages {
         .asScala
         .toSeq
         .flatMap { row =>
-          outputPortOf(row.value2()).map {
+          PortIds.outputOf(row.value2()).map {
             case (operatorId, port) =>
               Kept(
                 row.value1().intValue,
@@ -536,13 +532,6 @@ object Lineages {
           }
         }
         .sortBy(result => (result.operatorId, result.port))
-    }
-
-  /** The operator and the output port a port's id names; None for an input or internal port. */
-  private def outputPortOf(globalPortId: String): Option[(String, Int)] =
-    globalPortId match {
-      case PortId(operatorId, _, port, "false", "false") => port.toIntOption.map(operatorId -> _)
-      case _                                             => None
     }
 
   /** The flow of each of the workflows `wids`, as their current content has it. */

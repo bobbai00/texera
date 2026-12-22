@@ -28,3 +28,4 @@ import "./kinds/external-resource.tsp";
 import "./kinds/project.tsp";
 import "./kinds/environment.tsp";
 import "./lineage.tsp";
+import "./operator-executions.tsp";

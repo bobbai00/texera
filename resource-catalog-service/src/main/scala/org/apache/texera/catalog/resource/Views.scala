@@ -19,6 +19,7 @@
 
 package org.apache.texera.catalog.resource
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.ws.rs.core.SecurityContext
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.catalog.Catalog
@@ -26,6 +27,8 @@ import org.apache.texera.catalog.Catalog.Person
 import org.apache.texera.catalog.api.Kinds
 import org.apache.texera.catalog.model.{
   KindPlural,
+  Message,
+  MessageRole,
   Resource,
   ResourceKind,
   ResourceRef,
@@ -33,7 +36,7 @@ import org.apache.texera.catalog.model.{
   AccessLevel => AccessLevelModel
 }
 import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
-import org.apache.texera.dao.jooq.generated.tables.records.ResourceRecord
+import org.apache.texera.dao.jooq.generated.tables.records.{MessageRecord, ResourceRecord}
 import org.apache.texera.resource.AccessLevel
 import org.apache.texera.resource.ResourceAccess.Standing
 import org.jooq.DSLContext
@@ -59,6 +62,10 @@ object KindNames {
 /** Turns what the tables hold into what the contract answers. */
 object Views {
 
+  // What a message holds is read into plain Java values, which keep the order of an object's keys,
+  // and is answered in that order.
+  private val json = new ObjectMapper()
+
   /** The caller, whom the token filter has put in the request's security context. */
   def caller(security: SecurityContext): SessionUser =
     security.getUserPrincipal.asInstanceOf[SessionUser]
@@ -72,6 +79,25 @@ object Views {
 
   /** Whoever no longer has an account, named so that an answer still holds an owner. */
   def gone(uid: Integer): UserRef = new UserRef().uid(uid).name("Former user")
+
+  /** Messages of a conversation as they are stored, each with who sent it. */
+  def messages(ctx: DSLContext, rows: Seq[MessageRecord]): Seq[Message] = {
+    val senders = Catalog.people(ctx, rows.map(_.getSenderUid))
+    rows.map(row =>
+      new Message()
+        .seq(row.getSeq)
+        .role(MessageRole.fromValue(row.getRole))
+        .content(json.readValue(row.getContent.data(), classOf[Object]))
+        .sender(Option(row.getSenderUid).flatMap(senders.get).map(userRef).orNull)
+        .creationTime(time(row.getCreationTime))
+        // What the app shows with a message is left out when there is none.
+        .meta(
+          Option(row.getMeta)
+            .map(meta => json.readValue(meta.data(), classOf[java.util.Map[String, Object]]))
+            .orNull
+        )
+    )
+  }
 
   def resourceRef(resource: ResourceRecord): ResourceRef =
     new ResourceRef()

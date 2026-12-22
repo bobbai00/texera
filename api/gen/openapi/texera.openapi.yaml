@@ -13,6 +13,7 @@ tags:
   - name: Projects
   - name: Environments
   - name: Lineage
+  - name: Operator Executions
 paths:
   /v1/access/evaluation:
     post:
@@ -1027,6 +1028,35 @@ paths:
         description: 'Read an execution of a workflow: its state, why it failed, who started it, and how many rows each operator took in and put out. With waitSeconds it first waits, up to that long, for an execution that is initializing or running to end or to be paused. A paused execution goes on only once someone resumes it in Texera. An operator that counts no rows in may have its result from an earlier execution, which kept it.'
         readOnlyHint: true
       x-texera-permission: read
+  /v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/history:
+    get:
+      operationId: getOperatorExecutionHistory
+      description: 'The history of what an operation made in an execution: its record, then, for each result it read, the record of the operation that made the rows it read, in that execution or in the earlier one whose kept result it reused, and so on, run by run, back to the versions of datasets and models it began from. Each record is there once, before those of what it read. A record the caller may not read, of an execution they did not create of a workflow they were not given access to, is left out, and the read that names it stays. The caller must be able to read the execution asked for.'
+      parameters:
+        - $ref: '#/components/parameters/ExecutionPath.rid'
+        - $ref: '#/components/parameters/ExecutionPath.eid'
+        - name: operatorId
+          in: path
+          required: true
+          description: The operation's id in the workflow.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorExecutionHistory'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Operator Executions
+      x-texera-permission: read
   /v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/result:
     get:
       operationId: readExecutionResult
@@ -1075,6 +1105,31 @@ paths:
         tool: read_execution_result
         description: 'Read rows of the result an operator kept in an execution: its columns, one page of its rows, and how many rows it has in all. An execution keeps the result of each operator that no other operator reads from, and of each operator that is marked on the canvas to keep its result. A visualization has no rows to read: it is looked at in Texera.'
         readOnlyHint: true
+      x-texera-permission: read
+  /v1/workflows/{rid}/operators/{operatorId}/executions:
+    get:
+      operationId: listOperatorExecutions
+      description: 'The executions of an operation of a workflow, newest first, each with what it recorded of the operation: all of them for whoever owns the workflow or was given access to it, and only their own for anyone else who may read it. The words of the chat message an execution answers reach only a caller who may read the chat.'
+      parameters:
+        - $ref: '#/components/parameters/OperatorPath.rid'
+        - $ref: '#/components/parameters/OperatorPath.operatorId'
+        - $ref: '#/components/parameters/Paging.limit'
+        - $ref: '#/components/parameters/Paging.cursor'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorExecutionPage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      tags:
+        - Operator Executions
       x-texera-permission: read
   /v1/{kind}:
     get:
@@ -1424,6 +1479,20 @@ components:
       in: path
       required: true
       description: The rid of the resource.
+      schema:
+        $ref: '#/components/schemas/Rid'
+    OperatorPath.operatorId:
+      name: operatorId
+      in: path
+      required: true
+      description: The operation's id in the workflow.
+      schema:
+        type: string
+    OperatorPath.rid:
+      name: rid
+      in: path
+      required: true
+      description: The rid of the workflow.
       schema:
         $ref: '#/components/schemas/Rid'
     Paging.cursor:
@@ -1983,6 +2052,47 @@ components:
             $ref: '#/components/schemas/ExecutionOperator'
           description: What each operator did so far, for the operators that have started. Where the workflow cannot be executed as it is, the operators that are wrong, each with what is wrong with it.
       description: An execution of a workflow, as it stands when it is read.
+    ExecutionEnvironment:
+      type: object
+      required:
+        - name
+        - vno
+      properties:
+        environment:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The environment, while it is there.
+        name:
+          type: string
+          description: What the environment was called when the execution was created.
+        vno:
+          $ref: '#/components/schemas/Vno'
+        python:
+          type: string
+          description: The Python the build runs, such as 3.12.11, while the build is kept.
+        gpu:
+          type: boolean
+          description: Whether the build was made for GPUs, while it is kept.
+      description: 'What the Python of an operation ran in: a version of an environment, and the build made of it.'
+    ExecutionMessage:
+      type: object
+      required:
+        - conversation
+        - seq
+      properties:
+        conversation:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The chat.
+        seq:
+          type: integer
+          format: int32
+          description: The message's place in the chat, starting at 1.
+        message:
+          allOf:
+            - $ref: '#/components/schemas/Message'
+          description: The message itself, for a caller who may read the chat.
+      description: 'The chat message an execution answers: the agent asked for the execution in a chat, for the person who sent the message.'
     ExecutionMode:
       type: string
       enum:
@@ -2604,6 +2714,205 @@ components:
         position:
           $ref: '#/components/schemas/Point'
       description: 'An operation: an operator, with its settings and its code, which makes results from what it reads.'
+    OperatorExecution:
+      type: object
+      required:
+        - workflow
+        - eid
+        - operatorId
+        - vno
+        - operatorType
+        - operatorVersion
+        - settings
+        - reused
+        - startedAt
+        - reads
+        - outputs
+      properties:
+        workflow:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The workflow.
+        eid:
+          type: integer
+          format: int32
+        operatorId:
+          type: string
+          description: The operation's id in the workflow.
+        vno:
+          allOf:
+            - $ref: '#/components/schemas/Vno'
+          description: The version of the workflow the execution ran, which has the operation as it ran.
+        operatorType:
+          type: string
+          description: The operation's operator type, as it ran.
+        operatorVersion:
+          type: string
+        name:
+          type: string
+          description: The name the operation went by, where it was given one.
+        settings:
+          type: object
+          additionalProperties: {}
+          description: The values of its settings as it ran, its code among them for an operation whose code is written in Texera.
+        reused:
+          type: boolean
+          description: Whether the execution read the result an earlier one kept of the operation instead of computing it.
+        outcome:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionState'
+          description: 'How the operation ended: completed, failed or killed. Absent while the execution is under way, and where how it ended could not be read.'
+        error:
+          type: string
+          description: What the operation failed with, where it failed.
+        startedAt:
+          type: string
+          format: date-time
+          description: When the execution was created.
+        endedAt:
+          type: string
+          format: date-time
+          description: When the execution ended; absent while it is under way.
+        askedBy:
+          allOf:
+            - $ref: '#/components/schemas/UserRef'
+          description: 'Who asked for the execution: a person in Texera, or the person whose chat message the agent answered (askedIn).'
+        askedIn:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionMessage'
+          description: The chat message the execution answers, where the agent asked for it in a chat.
+        approvedBy:
+          allOf:
+            - $ref: '#/components/schemas/UserRef'
+          description: Who approved the execution, where the agent asked for it and someone was asked.
+        computingUnit:
+          allOf:
+            - $ref: '#/components/schemas/ResourceRef'
+          description: The computing unit it was executed on, when the caller may see it.
+        environment:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionEnvironment'
+          description: What its Python ran in, for an operation that runs Python.
+        reads:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperatorRead'
+          description: What it read, in the order of the version's reads.
+        outputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperatorOutput'
+          description: What each of its output ports gave, in the order of the ports.
+      description: 'What an execution recorded of one operation of a workflow: the operation as it ran, whether the execution computed it or reused a result kept before, how it ended, what it read and made, where it ran, and who asked for the execution and who approved it.'
+    OperatorExecutionHistory:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperatorExecution'
+      description: The history of what an operation made in an execution, from its own record back to what it began from.
+    OperatorExecutionPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperatorExecution'
+        nextCursor:
+          type: string
+          description: Where the next page starts, to send back as `cursor`. Absent on the last page.
+      description: One page of a list.
+    OperatorExecutionRef:
+      type: object
+      required:
+        - workflow
+        - eid
+        - operatorId
+      properties:
+        workflow:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The workflow.
+        eid:
+          type: integer
+          format: int32
+        operatorId:
+          type: string
+          description: The operation's id in the workflow.
+      description: An operation of a workflow in one execution.
+    OperatorOutput:
+      type: object
+      required:
+        - node
+        - port
+      properties:
+        node:
+          type: string
+          description: The result, by its id in the version.
+        port:
+          type: integer
+          format: int32
+          description: The output port, counting from 0.
+        rows:
+          type: integer
+          format: int64
+          description: How many rows it has, once it is complete.
+        reusedFrom:
+          type: integer
+          format: int32
+          description: The earlier execution whose kept result this one reused, where it did not compute it.
+        version:
+          allOf:
+            - $ref: '#/components/schemas/Version'
+          description: The version of the kept result it became, where the workflow keeps the result and this execution computed it anew.
+      description: What one output port of an operation gave in an execution.
+    OperatorRead:
+      type: object
+      required:
+        - port
+        - node
+      properties:
+        port:
+          type: string
+          description: 'The port it is read into: a data port by its id (input-0), setting:<key>, parameter:<name> or code.'
+        node:
+          type: string
+          description: 'What is read, by its id in the version: a version of a dataset or a model, an external resource, a result the workflow makes, or a version of a result a workflow keeps.'
+        rid:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The resource read, for all but a result the workflow makes.
+        kind:
+          $ref: '#/components/schemas/ResourceKind'
+        name:
+          type: string
+          description: The resource's name, for one the caller may read.
+        vno:
+          allOf:
+            - $ref: '#/components/schemas/Vno'
+          description: Which version of it, for a dataset, a model or a result a workflow keeps.
+        file:
+          type: string
+          description: 'The file read: of a version, where the setting names a file; of an external resource, the file the code was made from.'
+        symbol:
+          type: string
+          description: 'For code made from an external resource: the function or the class in the file.'
+        revision:
+          type: string
+          description: 'For an external resource: the commit its code was read at.'
+        operation:
+          type: string
+          description: 'For a result the workflow makes: the operation that makes it, by its id.'
+        madeBy:
+          allOf:
+            - $ref: '#/components/schemas/OperatorExecutionRef'
+          description: 'What made the rows read. Of a result the workflow makes: the operation that makes it, in this execution or in the earlier one whose kept result this one reused. Of a version of a result a workflow keeps: the operation of the execution that made the version, while that execution is there.'
+      description: 'What an operation read in an execution: a read of the version of the workflow that ran.'
     Point:
       type: object
       required:

@@ -55,8 +55,11 @@ object WorkflowContents {
   /** A version of a result a workflow keeps, by its ids, which a data port reads (Results). */
   final case class ResultVersionNode(id: String, rid: Int, vno: Int)
 
-  /** An external resource, a repository whose code operations were made from. */
-  final case class ExternalResourceNode(id: String, rid: Int)
+  /**
+    * An external resource, a repository whose code operations were made from, at the commit its
+    * code is read at.
+    */
+  final case class ExternalResourceNode(id: String, rid: Int, revision: Option[String])
 
   /**
     * What an output port of an operation makes: the operation is its "makes" edge.
@@ -78,13 +81,16 @@ object WorkflowContents {
   )
 
   /**
-    * A "reads" edge: what is read, a node by its id, and the operation it is read into, with the
-    * file it names and, for code, the function or the class in it.
+    * A "reads" edge: what is read, a node by its id, and the operation and the port it is read
+    * into, with the file it names and, for code, the function or the class in it.
+    *
+    * @param port a data port by its id (`input-0`), `setting:<key>`, `parameter:<name>` or `code`
     */
   final case class Read(
       id: String,
       resource: String,
       operation: String,
+      port: String,
       file: Option[String],
       symbol: Option[String]
   )
@@ -128,7 +134,7 @@ object WorkflowContents {
         for {
           id <- text(node.get("id"))
           rid <- integerIn(node.get("rid"))
-        } yield ExternalResourceNode(id, rid)
+        } yield ExternalResourceNode(id, rid, text(node.get("revision")))
       },
       results = objectsIn(content, Results).flatMap { node =>
         for {
@@ -159,7 +165,15 @@ object WorkflowContents {
           id <- text(node.get("id"))
           resource <- text(node.get("resource"))
           operation <- text(node.get("operation"))
-        } yield Read(id, resource, operation, text(node.get("file")), text(node.get("symbol")))
+          port <- text(node.get("port"))
+        } yield Read(
+          id,
+          resource,
+          operation,
+          port,
+          text(node.get("file")),
+          text(node.get("symbol"))
+        )
       }
     )
 

@@ -75,6 +75,7 @@ public final class Permissions {
     byOperation.put("getExecution", Permission.READ);
     byOperation.put("getExternalResource", Permission.READ);
     byOperation.put("getLineage", Permission.READ);
+    byOperation.put("getOperatorExecutionHistory", Permission.READ);
     byOperation.put("getResource", Permission.READ);
     byOperation.put("getResourceOfKind", Permission.READ);
     byOperation.put("getVersion", Permission.READ);
@@ -86,6 +87,7 @@ public final class Permissions {
     byOperation.put("listExternalResourceFiles", Permission.READ);
     byOperation.put("listExternalResources", Permission.LIST);
     byOperation.put("listMessages", Permission.READ);
+    byOperation.put("listOperatorExecutions", Permission.READ);
     byOperation.put("listProjects", Permission.LIST);
     byOperation.put("listResources", Permission.LIST);
     byOperation.put("listVersions", Permission.READ);
@@ -141,7 +143,9 @@ public final class Permissions {
     byRoute.put("GET /v1/users/me", Permission.SELF);
     byRoute.put("POST /v1/workflows/{rid}/executions", Permission.READ);
     byRoute.put("GET /v1/workflows/{rid}/executions/{eid}", Permission.READ);
+    byRoute.put("GET /v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/history", Permission.READ);
     byRoute.put("GET /v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/result", Permission.READ);
+    byRoute.put("GET /v1/workflows/{rid}/operators/{operatorId}/executions", Permission.READ);
     byRoute.put("GET /v1/{kind}", Permission.LIST);
     byRoute.put("GET /v1/{kind}/{rid}", Permission.READ);
     byRoute.put("PATCH /v1/{kind}/{rid}", Permission.WRITE);

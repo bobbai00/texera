@@ -428,6 +428,47 @@ export type Execution = {
 };
 
 /**
+ * What the Python of an operation ran in: a version of an environment, and the build made of it.
+ */
+export type ExecutionEnvironment = {
+    /**
+     * The environment, while it is there.
+     */
+    environment?: Rid;
+    /**
+     * What the environment was called when the execution was created.
+     */
+    name: string;
+    vno: Vno;
+    /**
+     * The Python the build runs, such as 3.12.11, while the build is kept.
+     */
+    python?: string;
+    /**
+     * Whether the build was made for GPUs, while it is kept.
+     */
+    gpu?: boolean;
+};
+
+/**
+ * The chat message an execution answers: the agent asked for the execution in a chat, for the person who sent the message.
+ */
+export type ExecutionMessage = {
+    /**
+     * The chat.
+     */
+    conversation: Rid;
+    /**
+     * The message's place in the chat, starting at 1.
+     */
+    seq: number;
+    /**
+     * The message itself, for a caller who may read the chat.
+     */
+    message?: Message;
+};
+
+/**
  * How an execution passes rows on: as they come, or once each region is done.
  */
 export type ExecutionMode = 'PIPELINED' | 'MATERIALIZED';
@@ -944,6 +985,194 @@ export type OperationNode = {
 };
 
 /**
+ * What an execution recorded of one operation of a workflow: the operation as it ran, whether the execution computed it or reused a result kept before, how it ended, what it read and made, where it ran, and who asked for the execution and who approved it.
+ */
+export type OperatorExecution = {
+    /**
+     * The workflow.
+     */
+    workflow: Rid;
+    eid: number;
+    /**
+     * The operation's id in the workflow.
+     */
+    operatorId: string;
+    /**
+     * The version of the workflow the execution ran, which has the operation as it ran.
+     */
+    vno: Vno;
+    /**
+     * The operation's operator type, as it ran.
+     */
+    operatorType: string;
+    operatorVersion: string;
+    /**
+     * The name the operation went by, where it was given one.
+     */
+    name?: string;
+    /**
+     * The values of its settings as it ran, its code among them for an operation whose code is written in Texera.
+     */
+    settings: {
+        [key: string]: unknown;
+    };
+    /**
+     * Whether the execution read the result an earlier one kept of the operation instead of computing it.
+     */
+    reused: boolean;
+    /**
+     * How the operation ended: completed, failed or killed. Absent while the execution is under way, and where how it ended could not be read.
+     */
+    outcome?: ExecutionState;
+    /**
+     * What the operation failed with, where it failed.
+     */
+    error?: string;
+    /**
+     * When the execution was created.
+     */
+    startedAt: string;
+    /**
+     * When the execution ended; absent while it is under way.
+     */
+    endedAt?: string;
+    /**
+     * Who asked for the execution: a person in Texera, or the person whose chat message the agent answered (askedIn).
+     */
+    askedBy?: UserRef;
+    /**
+     * The chat message the execution answers, where the agent asked for it in a chat.
+     */
+    askedIn?: ExecutionMessage;
+    /**
+     * Who approved the execution, where the agent asked for it and someone was asked.
+     */
+    approvedBy?: UserRef;
+    /**
+     * The computing unit it was executed on, when the caller may see it.
+     */
+    computingUnit?: ResourceRef;
+    /**
+     * What its Python ran in, for an operation that runs Python.
+     */
+    environment?: ExecutionEnvironment;
+    /**
+     * What it read, in the order of the version's reads.
+     */
+    reads: Array<OperatorRead>;
+    /**
+     * What each of its output ports gave, in the order of the ports.
+     */
+    outputs: Array<OperatorOutput>;
+};
+
+/**
+ * The history of what an operation made in an execution, from its own record back to what it began from.
+ */
+export type OperatorExecutionHistory = {
+    items: Array<OperatorExecution>;
+};
+
+/**
+ * One page of a list.
+ */
+export type OperatorExecutionPage = {
+    items: Array<OperatorExecution>;
+    /**
+     * Where the next page starts, to send back as `cursor`. Absent on the last page.
+     */
+    nextCursor?: string;
+};
+
+/**
+ * An operation of a workflow in one execution.
+ */
+export type OperatorExecutionRef = {
+    /**
+     * The workflow.
+     */
+    workflow: Rid;
+    eid: number;
+    /**
+     * The operation's id in the workflow.
+     */
+    operatorId: string;
+};
+
+/**
+ * What one output port of an operation gave in an execution.
+ */
+export type OperatorOutput = {
+    /**
+     * The result, by its id in the version.
+     */
+    node: string;
+    /**
+     * The output port, counting from 0.
+     */
+    port: number;
+    /**
+     * How many rows it has, once it is complete.
+     */
+    rows?: number;
+    /**
+     * The earlier execution whose kept result this one reused, where it did not compute it.
+     */
+    reusedFrom?: number;
+    /**
+     * The version of the kept result it became, where the workflow keeps the result and this execution computed it anew.
+     */
+    version?: Version;
+};
+
+/**
+ * What an operation read in an execution: a read of the version of the workflow that ran.
+ */
+export type OperatorRead = {
+    /**
+     * The port it is read into: a data port by its id (input-0), setting:<key>, parameter:<name> or code.
+     */
+    port: string;
+    /**
+     * What is read, by its id in the version: a version of a dataset or a model, an external resource, a result the workflow makes, or a version of a result a workflow keeps.
+     */
+    node: string;
+    /**
+     * The resource read, for all but a result the workflow makes.
+     */
+    rid?: Rid;
+    kind?: ResourceKind;
+    /**
+     * The resource's name, for one the caller may read.
+     */
+    name?: string;
+    /**
+     * Which version of it, for a dataset, a model or a result a workflow keeps.
+     */
+    vno?: Vno;
+    /**
+     * The file read: of a version, where the setting names a file; of an external resource, the file the code was made from.
+     */
+    file?: string;
+    /**
+     * For code made from an external resource: the function or the class in the file.
+     */
+    symbol?: string;
+    /**
+     * For an external resource: the commit its code was read at.
+     */
+    revision?: string;
+    /**
+     * For a result the workflow makes: the operation that makes it, by its id.
+     */
+    operation?: string;
+    /**
+     * What made the rows read. Of a result the workflow makes: the operation that makes it, in this execution or in the earlier one whose kept result this one reused. Of a version of a result a workflow keeps: the operation of the execution that made the version, while that execution is there.
+     */
+    madeBy?: OperatorExecutionRef;
+};
+
+/**
  * A place on a workflow's canvas.
  */
 export type Point = {
@@ -1309,6 +1538,16 @@ export type KindPath = KindPlural;
  * The rid of the resource.
  */
 export type LineagePath = Rid;
+
+/**
+ * The operation's id in the workflow.
+ */
+export type OperatorPathOperatorId = string;
+
+/**
+ * The rid of the workflow.
+ */
+export type OperatorPathRid = Rid;
 
 /**
  * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
@@ -2625,6 +2864,44 @@ export type GetExecutionResponses = {
 
 export type GetExecutionResponse = GetExecutionResponses[keyof GetExecutionResponses];
 
+export type GetOperatorExecutionHistoryData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the workflow.
+         */
+        rid: Rid;
+        /**
+         * The id of the execution.
+         */
+        eid: number;
+        /**
+         * The operation's id in the workflow.
+         */
+        operatorId: string;
+    };
+    query?: never;
+    url: '/v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/history';
+};
+
+export type GetOperatorExecutionHistoryErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetOperatorExecutionHistoryError = GetOperatorExecutionHistoryErrors[keyof GetOperatorExecutionHistoryErrors];
+
+export type GetOperatorExecutionHistoryResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: OperatorExecutionHistory;
+};
+
+export type GetOperatorExecutionHistoryResponse = GetOperatorExecutionHistoryResponses[keyof GetOperatorExecutionHistoryResponses];
+
 export type ReadExecutionResultData = {
     body?: never;
     path: {
@@ -2671,6 +2948,49 @@ export type ReadExecutionResultResponses = {
 };
 
 export type ReadExecutionResultResponse = ReadExecutionResultResponses[keyof ReadExecutionResultResponses];
+
+export type ListOperatorExecutionsData = {
+    body?: never;
+    path: {
+        /**
+         * The rid of the workflow.
+         */
+        rid: Rid;
+        /**
+         * The operation's id in the workflow.
+         */
+        operatorId: string;
+    };
+    query?: {
+        /**
+         * The most items to answer with.
+         */
+        limit?: number;
+        /**
+         * Where the page starts: the `nextCursor` of the page before it. Left out for the first page.
+         */
+        cursor?: string;
+    };
+    url: '/v1/workflows/{rid}/operators/{operatorId}/executions';
+};
+
+export type ListOperatorExecutionsErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListOperatorExecutionsError = ListOperatorExecutionsErrors[keyof ListOperatorExecutionsErrors];
+
+export type ListOperatorExecutionsResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: OperatorExecutionPage;
+};
+
+export type ListOperatorExecutionsResponse = ListOperatorExecutionsResponses[keyof ListOperatorExecutionsResponses];
 
 export type ListResourcesData = {
     body?: never;
