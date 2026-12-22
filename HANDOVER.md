@@ -1503,8 +1503,9 @@ of nodes, resources and operations, and no backward compatibility.
    7. changing a paused operator's settings during an execution (`POST /api/executions/{eid}/updates` on the
       Dashboard, `POST /compile/update` on the compiling service): it still takes a plan, as no app sends it.
 6. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch: the images
-   `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh` on December 21, 2026 at `cfe21565d`
-   (nothing outside `frontend-react/` has changed since), the four services Compose builds from it, and the React app
+   `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh` on December 22, 2026 at the end of step
+   3 (their label names `17a2f1906`, which became `739046726` when formatting fixes were folded into the commits
+   before it), the four services Compose builds from it, and the React app
    from this worktree's `frontend-react/dist`, which the front serves through a bind mount, so a new
    `corepack yarn build` there changes what it serves. Single-node's gateway serves the same `dist` (`react-frontend`).
    The catalog and the agent find the shared editing service by `SHARED_EDITING_ENDPOINT` in `bin/single-node/.env`. On
@@ -1518,7 +1519,17 @@ of nodes, resources and operations, and no backward compatibility.
    which single-node's gateway routes to since `fe9cf65d3`: the gateway opened no port, and every API call answered 502
    until the test stack named it among what the gateway waits for (`96dd1aaaa`). The agent's check on the stack made and
    deleted workflow 58 and chat 59. For step 2's pictures, alice made workflow 60, "TEST public copy for pictures", from
-   41's content outside the project, and made it public.
+   41's content outside the project, and made it public. On December 22, 2026 the database was made new again, as step
+   3 added the tables of results, and everything above was loaded again with the same ids; workflow 60 went with the old
+   database. Workflow 57 on the stack was the same as its file but for the environments the loader fills, so it was put
+   back from the file (`workflow_57.py load`, whose file now has `resultVersions`); a copy of it as it stood is in
+   `.claude/drafts/workflow-graph/step-3/workflow-57-before-step-3.json`. For step 3's pictures, alice made workflow
+   197, "TEST kept results for pictures", from 35's content outside the project, and shared it with bob to edit
+   (an earlier one, 195, was deleted). After the fix of `801b77d69`, only `dashboard-service` was built again
+   (`build-images.sh --only dashboard-service t20/session2`; its label names `801b77d69` with uncommitted changes,
+   which were this note and the design note) and only its container made anew, with the key set as for
+   `stack:up`: `IMAGE_REGISTRY=t20 IMAGE_TAG=session2 docker compose -f bin/single-node/docker-compose.yml -f
+   frontend-react/e2e/stack/compose.yml up -d --no-deps --force-recreate --wait dashboard-service`.
    Before step 1, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
    the app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
 
@@ -1646,6 +1657,78 @@ type-checked and read against the canvas.
 The pictures of two people on one workflow, taken after that check, showed one more bug: a pointer moved quickly was shown to the other person short of where it stopped. `65520ca5a` fixes it, with a room test and a stronger check in `shared-editing.spec.ts`, each failing without the fix. On it, `tsc -b`, `lint` and `format` pass, and so do the unit tests (120 files, 1,581 tests), the storybook tests (16 files, 60) and `corepack yarn test:e2e` with the key: 37 passed and the same 3 were skipped, in 5.6 minutes.
 
 Next: steps 3 to 5 of `design/workflow-graph.md`.
+
+### Where Step 3 Stands
+
+On December 22, 2026, at the user's word ("Start step 3"), this session built step 3 of `design/workflow-graph.md`: a
+result a workflow keeps is a resource of the catalog, with versions. The note's "What Step 3 Has Built" says where each
+piece is. Its commits run from `f8c25a251` to `801b77d69`, with the commit of this note after them, signed and not
+pushed: the fork's branch is still at `8ae867f9a`.
+
+What it does, as the design says:
+
+1. Whoever may edit a workflow keeps a result from the result's card (Keep), or from the canvas's menu on its operation,
+   though not one whose operation someone else is editing. Every result's card opens on such a workflow, so that a
+   result can be kept before it is made.
+2. A kept result is a resource of the kind RESULT, owned by whoever executed its first version, which whoever may read
+   the workflow and every source of a version may read. A run's close adds a version where no version has the key of
+   the result's port, so a change to the operation, or to anything before it, makes the next result a new version, and
+   the old ones stay. The tile shows the version that holds its rows ("v2"); the card lists the versions newest first,
+   with how many rows each holds, who executed it and when, and shows the rows of any.
+3. A run reads a version that has a port's key in place of computing the port, whoever made it. An operation it does
+   not execute says it was reused, never that it made 0 rows. A run of someone's that read a version is found again
+   as theirs, whatever warehouse holds the version's table, so their tile names the version too: the pictures showed
+   that bob's did not, as his run read alice's table, until `801b77d69`.
+4. Another workflow puts a version on from the dialog's Results tab, or its agent does, and reads it into a data port,
+   which the compiler makes a Stored Result operator.
+5. Each output of an operation shows its own rows.
+
+Choices made in step 3, as they stand:
+
+1. An operation a run skipped says "Reused" (title "reused, not executed") where no saved result of it is read: the app
+   never makes up a count. Where the run reads one, its rows are shown.
+2. The version on a tile is the one that holds the rows shown, under the key the output has now, as the Dashboard tells
+   with the saved results (`SavedOperatorResult.version`, from `KeptResults.versionsWith`): a result whose operation
+   changed since the execution shows none. Matching versions to executions in the app was rejected, as an execution
+   that reads a version has another execution's id.
+3. Versions are made at close, up to half a minute after a run ends: the page asks for the execution's state every two
+   seconds until it is closed, then asks again for the saved results and the kept ones.
+4. Keep on the card follows "Execute up to": the canvas asks the page how to keep a result, or why it cannot be changed
+   now (`Keeping`, beside `ExecutionUpTo`).
+5. The card's list starts at the version that holds the rows shown; where none does, at the rows shown ("Shown on the
+   canvas"); where nothing is shown, at the newest version.
+6. The two look questions still stay with the user.
+
+Not done, left as they are:
+
+1. The Python export of a workflow ignores a read of a version of a kept result, and so does lineage.
+2. A result cannot be deleted (405), and has no page of its own; the catalog has no Results page.
+3. A guest sees no name for a version of a result, as no result is public.
+4. The agent reads a version that is on its workflow, but cannot put one on.
+5. The mock API answers the list of a workflow's kept results with none, computes only an operator's first output, and
+   its saved results never name a version.
+6. No end-to-end spec has a second person execute a workflow that keeps a result. The suite's second person, the
+   reader, executes on a unit that the UDF folders spec ends, so a second spec on it would race that one.
+   `KeptResultsSpec` and the pictures (bob's run) cover it.
+
+Checked on December 22, 2026 at `94defdf96`, and still so at `801b77d69`, which changes only Scala: from `frontend-react/`, `tsc -b`, `lint` and `prettier --check .` pass
+(note that `yarn format` is `prettier --check .`: it changes nothing), and so do the unit tests (121 files, 1,610
+tests) and the storybook tests (16 files, 62). Each step 3 commit that touches the app was type-checked and
+format-checked on its own, in a scratch worktree. The agent service's `tsc`, `prettier` on `src/**/*.{ts,tsx,json}`
+and `bun test` (861) pass, so does the MCP server's `tsc`, and `bun run check-drift` in `api/`. The Scala specs of
+what part (c) changed pass: WorkflowCore's `WorkflowResultStoreSpec` (7) and the Dashboard service's specs of results,
+reuse, versions and live updates (264); after `801b77d69`, its specs of saved results and reuse (192) and
+`scalafmtCheck` of the module and its tests. On the test stack, built anew from the branch with a new database,
+`npx playwright test` with the key ran three times. The first had one failure: the put dialog's Models tab did not list
+the model a UDF folders spec had just made, and that spec passed alone. The second passed 38 and skipped 3 (the two
+that need Kubernetes, and the external-resource demo, which skips itself) in 7.1 minutes. The third, after `801b77d69`
+with the Dashboard rebuilt, passed 37 and skipped 2, and the brain-imaging demo failed: the agent asked bob which of
+his two units to execute on before it built anything, so it never showed among the people on the workflow, which the
+demo checks before it answers the question. It passed alone (1.2 minutes), and the external-resource demo, which could
+not run after it, skipped itself alone as before. Bob's second unit, "End-to-end tests", is the one the diabetes demo
+gives each person; both demos check the agent's presence before they answer, a race older than this branch.
+
+Next: steps 4 and 5 of `design/workflow-graph.md`.
 
 ## How To Run And Check
 

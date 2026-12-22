@@ -34,7 +34,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 |---|---|---|
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
 | 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | built, December 21, 2026: part (a) on December 20, parts (b) and (c) on December 21 (`HANDOVER.md`, "Where Step 2 Stands") |
-| 3 | A result is a resource: kept, versioned, read by other workflows, reused | being built, from December 22, 2026 |
+| 3 | A result is a resource: kept, versioned, read by other workflows, reused | built, December 22, 2026: parts (a), (b) and (c) (`HANDOVER.md`, "Where Step 3 Stands") |
 | 4 | An operation is a record: what each run read and made, how, and who asked | not started |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
 
@@ -296,7 +296,7 @@ is put on. The list on the left shows the versions of results a workflow reads a
 |---|---|
 | The kind, its versions and what they were made from | `RESULT` in `resource_kind_enum`; the tables `result`, `result_version` and `result_source` in `sql/texera_ddl.sql` |
 | Who may read a result | `ResourceAccess` in `common/resource` |
-| The kind in the contract, and a version of a result on a workflow | `api/catalog/kinds/result.tsp`; `ResultVersionNode` in `api/workflow.tsp` |
+| The kind in the contract, and a version of a result on a workflow | `result` in `api/catalog/core.tsp`; `ResultVersionNode` in `api/workflow.tsp` |
 | Versions made, reused and kept from being dropped | `KeptResults`, `ExecutionCloser` and `ExecutionExpiry` in the Dashboard Service |
 | A version's rows | the result service, `GET /api/results/kept/<rid>/versions/<vno>/pages` |
 | A read of a version of a result | `WorkflowToPlan`, `ResultScanSourceOpDesc` |
@@ -308,6 +308,27 @@ It is built in three parts, each ending with the app working:
 | (a) | The kind, its versions and who may read it; the Dashboard makes versions and keeps their tables, and runs reuse them; the result service reads a version's rows |
 | (b) | A version of a kept result read on another workflow: the node, the room's rules, the compiler's read of the stored result, the canvas and the dialog's Results tab |
 | (c) | Keep and the versions on the card; the rows of operations a run skips; each output its own; the end-to-end tests, and the stack built anew |
+
+A version is made when the service closes the execution that computed it, which it does up to half a minute after the
+execution ends (`execution-closing.interval-seconds`): the page asks again then, and the tile and the card show it. The
+tile shows the version that holds the rows it shows, under the key the output has now, which the Dashboard tells with
+the saved results (`KeptResults.versionsWith`): a result whose operation changed since the execution shows none. Where no
+version holds the rows shown, the card offers them first, as "Shown on the canvas"; where nothing is shown, it shows the
+newest version.
+
+### What Step 3 Has Built
+
+| Piece | Where |
+|---|---|
+| A result a workflow keeps is a resource of the kind RESULT, with its versions, what each was made from, and who may read it | `result`, `result_version` and `result_source` in `sql/texera_ddl.sql`; `Results` and `ResourceAccess` in `common/resource/`; `api/catalog/core.tsp` |
+| A run's close adds a version of each result the workflow keeps that no version has the key of, and a run reads a version with the key in place of computing the port, from whatever warehouse holds it; a run of the user's that read one is found again as theirs | `KeptResults`, `ExecutionCloser`, `ExecutionCreator` and `ExecutionCatalogAccess` in the Dashboard Service |
+| The results a workflow keeps, each with its versions, and a page of a version, for whoever may read it | `ResultResource` in the result service: `GET /api/results/workflows/<wid>/kept`, `GET /api/results/kept/<rid>/versions/<vno>/pages` |
+| A version of a kept result read on another workflow: the node, the plan's kept tables, and the Stored Result operator that reads one | `ResultVersionNode` in `api/workflow.tsp`; `inputResults` in `PhysicalPlan` (format v8); `ResultScanSourceOpDesc` |
+| A version put on a workflow from the dialog's Results tab, and by the agent | `put-result.tsx` in `frontend-react/src/features/workflow/components/`; the agent's workflow tools |
+| Each output's own rows: the engine's live updates name the port | `ExecutionResultService`, `WebResultUpdateEvent`; `resultOf` in `frontend-react/src/lib/execution/client.ts` |
+| An operation a run skips says it was reused, never 0 rows | `reusedFromCache` in the engine's statistics; `standingWords` in `frontend-react/src/features/resource-graph/result-words.ts` |
+| Keep on a result's card; its version on its tile; its versions on its card, newest first, with the rows of any | `KeepSwitch` in `graph-nodes.tsx` and the canvas's `keeping`; `SavedOperatorResult.version`; `ResultVersions` and `result-pages.tsx` in `frontend-react/src/features/execution/components/` |
+| The end-to-end test: Keep from the card, a version for each change, the versions on the card, a run that reads an older version and adds none, and another workflow that reads one | `frontend-react/e2e/workflow/kept-results.spec.ts` |
 
 ## What Is Removed
 
