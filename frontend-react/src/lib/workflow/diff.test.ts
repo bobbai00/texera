@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from "vitest";
 import { externalResource, note, operation, piece, read, readFile, version, workflowContent } from "@/testing/workflow";
-import { diffContent, isUnchanged, marksOf, sameButPlaces, sameValue, shownWith, summaryOf } from "./diff";
+import { diffContent, isUnchanged, marksOf, sameValue, shownWith, summaryOf } from "./diff";
 import type { WorkflowContent } from "./model";
 
 const scan = operation("CSVFileScan", "scan");
@@ -246,29 +246,6 @@ describe("shownWith and marksOf", () => {
       repo: "added",
       "limit:output-0": "changed",
     });
-  });
-});
-
-describe("sameButPlaces", () => {
-  it("tells two states of a workflow that differ only in where their nodes stand from two that differ in more", () => {
-    const moved = changed(content => {
-      content.operations[0].position = { x: 40, y: 40 };
-      content.versions[0].position = { x: -400, y: 0 };
-    });
-
-    expect(sameButPlaces(before, moved)).toBe(true);
-    expect(sameButPlaces(before, { ...moved, notes: [comment] })).toBe(false);
-  });
-
-  it("matches nodes and reads by their ids, as the room keeps them in an order of its own", () => {
-    const reordered = changed(content => {
-      content.operations.reverse();
-      content.results.reverse();
-      content.reads.reverse();
-    });
-    expect(reordered.operations[0].id).not.toBe(before.operations[0].id);
-
-    expect(sameButPlaces(before, reordered)).toBe(true);
   });
 });
 

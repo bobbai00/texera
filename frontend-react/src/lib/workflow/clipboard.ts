@@ -121,9 +121,10 @@ export function freshPiece(piece: WorkflowPiece, content: WorkflowContent, at?: 
   return {
     versions: piece.versions.map(moved),
     externalResources: piece.externalResources.map(moved),
-    results: piece.results.flatMap(result =>
-      ids.has(result.operation) ? [{ ...moved(result), operation: ids.get(result.operation)! }] : []
-    ),
+    results: piece.results.flatMap(result => {
+      const operation = ids.get(result.operation);
+      return operation ? [{ ...moved(result), operation }] : [];
+    }),
     operations: piece.operations.map(moved),
     reads,
     notes: piece.notes.map(moved),

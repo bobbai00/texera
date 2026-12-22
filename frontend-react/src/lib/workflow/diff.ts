@@ -26,7 +26,6 @@ import type {
   ExternalResourceNode,
   Note,
   OperationNode,
-  Point,
   Read,
   ResultNode,
   VersionNode,
@@ -240,34 +239,6 @@ export function sameValue(a: unknown, b: unknown): boolean {
   }
   const [left, right] = [a as Record<string, unknown>, b as Record<string, unknown>];
   return [...new Set([...Object.keys(left), ...Object.keys(right)])].every(key => sameValue(left[key], right[key]));
-}
-
-/**
- * Whether two states of a workflow are the same but for where their nodes stand, as the backend tells whether a save
- * makes a version (WorkflowContents.sameButPlaces): nodes and reads are matched by their ids, whatever order a list
- * has them in.
- */
-export function sameButPlaces(a: WorkflowContent, b: WorkflowContent): boolean {
-  return sameValue(unplaced(a), unplaced(b));
-}
-
-/** A workflow with every node at the same place and each list in the order of its ids, so that comparing it compares
- * all but places. */
-function unplaced(content: WorkflowContent): WorkflowContent {
-  const origin: Point = { x: 0, y: 0 };
-  const byId = <T extends { id: string }>(nodes: T[]) =>
-    nodes.toSorted((one, other) => (one.id < other.id ? -1 : one.id > other.id ? 1 : 0));
-  const at = <T extends { id: string; position: Point }>(nodes: T[]) =>
-    byId(nodes).map(node => ({ ...node, position: origin }));
-  return {
-    ...content,
-    versions: at(content.versions),
-    externalResources: at(content.externalResources),
-    results: at(content.results),
-    operations: at(content.operations),
-    reads: byId(content.reads),
-    notes: at(content.notes),
-  };
 }
 
 /**
