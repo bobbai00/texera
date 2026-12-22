@@ -135,11 +135,20 @@ object Results {
     * the workflow, else its operator type, and, where the operation makes several results, its
     * output too ("Filter, output 2"). It was made from the workflow and from each version of a
     * dataset or of a model and each external resource read upstream of its operation, through the
-    * results and the operations in between.
+    * results and the operations in between; and, for each version of a result read upstream, from
+    * what that result was made from.
     */
-  def keptAs(wid: Integer, graph: WorkflowContents.Graph): Map[(String, Int), KeptAs] = {
+  def keptAs(
+      ctx: DSLContext,
+      wid: Integer,
+      graph: WorkflowContents.Graph
+  ): Map[(String, Int), KeptAs] = {
     val operations = graph.operations.map(operation => operation.id -> operation).toMap
     val made = graph.results.groupBy(_.operation).view.mapValues(_.size).toMap
+    val resources = resourcesOf(graph)
+    val readResults = graph.resultVersions.map(version => version.id -> Int.box(version.rid)).toMap
+    val sourcesOfRead =
+      readResults.values.toSet.map((rid: Integer) => rid -> sources(ctx, rid)).toMap
     graph.results
       .filter(_.kept)
       .map { result =>
@@ -150,29 +159,37 @@ object Results {
         val name =
           if (made.getOrElse(result.operation, 0) > 1) s"$named, output ${result.port + 1}"
           else named
+        val upstream = upstreamOf(graph, result.operation)
+        val throughResults =
+          upstream.flatMap(readResults.get).flatMap(sourcesOfRead.getOrElse(_, Set.empty))
         (result.operation, result.port) ->
-          KeptAs(result.id, name, upstreamOf(graph, result.operation) + wid)
+          KeptAs(result.id, name, upstream.flatMap(resources.get) ++ throughResults + wid)
       }
       .toMap
   }
 
-  // The versions and the external resources read into `operation` and into every operation
-  // upstream of it, by their rids.
-  private def upstreamOf(graph: WorkflowContents.Graph, operation: String): Set[Integer] = {
+  // The nodes of the versions and the external resources a workflow reads, their rids by their ids.
+  private def resourcesOf(graph: WorkflowContents.Graph): Map[String, Integer] =
+    graph.versions.map(version => version.id -> Int.box(version.rid)).toMap ++
+      graph.externalResources.map(resource => resource.id -> Int.box(resource.rid))
+
+  // The nodes read into `operation` and into every operation upstream of it that are no results
+  // of its workflow, by their ids: the versions, the external resources and the versions of
+  // results.
+  private def upstreamOf(graph: WorkflowContents.Graph, operation: String): Set[String] = {
     val readsInto = graph.reads.groupBy(_.operation)
     val makers = graph.makers
-    val resources: Map[String, Integer] =
-      graph.versions.map(version => version.id -> Int.box(version.rid)).toMap ++
-        graph.externalResources.map(resource => resource.id -> Int.box(resource.rid))
     val visited = mutable.Set.empty[String]
     val pending = mutable.Stack(operation)
-    val found = mutable.Set.empty[Integer]
+    val found = mutable.Set.empty[String]
     while (pending.nonEmpty) {
       val next = pending.pop()
       if (visited.add(next)) {
         readsInto.getOrElse(next, Nil).foreach { read =>
-          resources.get(read.resource).foreach(found += _)
-          makers.get(read.resource).foreach(pending.push)
+          makers.get(read.resource) match {
+            case Some(maker) => pending.push(maker)
+            case None        => found += read.resource
+          }
         }
       }
     }
@@ -255,6 +272,22 @@ object Results {
         .fetch(RESULT_VERSION.RESULT_URI)
         .asScala
         .map(new URI(_))
+        .toSet
+
+  /** Which of `uris`, result tables, a version of a result `uid` may read holds. */
+  def readableBy(ctx: DSLContext, uris: Set[URI], uid: Integer): Set[URI] =
+    if (uris.isEmpty) Set.empty
+    else
+      ctx
+        .select(RESULT_VERSION.RID, RESULT_VERSION.RESULT_URI)
+        .from(RESULT_VERSION)
+        .where(RESULT_VERSION.RESULT_URI.in(uris.map(_.toString).asJava))
+        .fetch()
+        .asScala
+        .filter(row =>
+          ResourceAccess.levelOf(ctx, row.value1, uid, ResourceKindEnum.RESULT) >= AccessLevel.Read
+        )
+        .map(row => new URI(row.value2))
         .toSet
 
   /** What result `rid` was made from: the rids of its sources, its workflow among them. */

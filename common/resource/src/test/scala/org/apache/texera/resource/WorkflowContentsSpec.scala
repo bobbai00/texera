@@ -34,7 +34,8 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
 
   /**
     * A workflow that reads a file of a version into a scan, whose result a UDF made from a
-    * repository's code reads, with a note beside them.
+    * repository's code reads beside a version of a result another workflow keeps, with a note
+    * beside them.
     */
   private val workflow =
     """{
@@ -46,6 +47,7 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
       |   "position":{"x":200,"y":0}},
       |  {"id":"op-udf:output-0","operation":"op-udf","port":"output-0","kept":false,
       |   "position":{"x":600,"y":0}}],
+      |"resultVersions":[{"id":"result-version-1","rid":40,"vno":3,"position":{"x":200,"y":200}}],
       |"operations":[
       |  {"id":"op-scan","operatorType":"CSVFileScan","operatorVersion":"1",
       |   "settings":{"fileEncoding":"UTF_8"},"inputPorts":[],"outputPorts":[{"portID":"output-0"}],
@@ -58,7 +60,8 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
       |   "file":"islands/biscoe.csv"},
       |  {"id":"read-2","resource":"op-scan:output-0","operation":"op-udf","port":"input-0"},
       |  {"id":"read-3","resource":"external-resource-1","operation":"op-udf","port":"code",
-      |   "file":"analysis.py","symbol":"count_points"}],
+      |   "file":"analysis.py","symbol":"count_points"},
+      |  {"id":"read-4","resource":"result-version-1","operation":"op-udf","port":"input-0"}],
       |"notes":[{"id":"note-1","comments":[],"position":{"x":0,"y":400}}],
       |"settings":{"dataTransferBatchSize":400}
       |}""".stripMargin
@@ -71,6 +74,7 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
         ResultNode("op-scan:output-0", "op-scan", 0, kept = true),
         ResultNode("op-udf:output-0", "op-udf", 0, kept = false)
       ),
+      resultVersions = Seq(ResultVersionNode("result-version-1", 40, 3)),
       operations = Seq(
         OperationNode("op-scan", Some("CSVFileScan"), None, disabled = false),
         OperationNode("op-udf", Some("PythonUDFV2"), Some("Count"), disabled = true)
@@ -78,7 +82,8 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
       reads = Seq(
         Read("read-1", "version-1", "op-scan", Some("islands/biscoe.csv"), None),
         Read("read-2", "op-scan:output-0", "op-udf", None, None),
-        Read("read-3", "external-resource-1", "op-udf", Some("analysis.py"), Some("count_points"))
+        Read("read-3", "external-resource-1", "op-udf", Some("analysis.py"), Some("count_points")),
+        Read("read-4", "result-version-1", "op-udf", None, None)
       )
     )
     graphOf(workflow).makers shouldBe
@@ -95,11 +100,12 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
       versions = Seq(VersionNode("a", 7, 1)),
       externalResources = Nil,
       results = Nil,
+      resultVersions = Nil,
       operations = Nil,
       reads = Seq(Read("r", "a", "op", None, None))
     )
     Seq("", "not json", "null", "[]", """{"value":"initial"}""").foreach { text =>
-      withClue(s"$text: ") { graphOf(text) shouldBe Graph(Nil, Nil, Nil, Nil, Nil) }
+      withClue(s"$text: ") { graphOf(text) shouldBe Graph(Nil, Nil, Nil, Nil, Nil, Nil) }
     }
   }
 
@@ -113,8 +119,9 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
     copy.versions.map(_.id).head should fullyMatch regex "version-[0-9a-f-]{36}"
     copy.externalResources.map(_.id).head should fullyMatch regex
       "external-resource-[0-9a-f-]{36}"
+    copy.resultVersions.map(_.id).head should fullyMatch regex "result-version-[0-9a-f-]{36}"
     copy.reads.map(_.id).foreach(_ should fullyMatch regex "read-[0-9a-f-]{36}")
-    copy.reads.map(_.id).distinct should have size 3
+    copy.reads.map(_.id).distinct should have size 4
     notesOf(withNewIds(workflow)).head should fullyMatch regex "note-[0-9a-f-]{36}"
   }
 
@@ -126,7 +133,8 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
     copy.reads.map(read => (read.resource, read.operation)) shouldBe Seq(
       (copy.versions.head.id, scan),
       (s"$scan:output-0", udf),
-      (copy.externalResources.head.id, udf)
+      (copy.externalResources.head.id, udf),
+      (copy.resultVersions.head.id, udf)
     )
     // Without the ids, the copy is the workflow.
     withoutIds(json.readTree(withNewIds(workflow))) shouldBe withoutIds(json.readTree(workflow))
@@ -139,7 +147,7 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
       """{"operations":[],"reads":[{"id":"r","resource":"gone","operation":"op"}]}"""
     graphOf(withNewIds(dangling)).reads.map(read => (read.resource, read.operation)) shouldBe
       Seq(("gone", "op"))
-    graphOf(withNewIds("{}")) shouldBe Graph(Nil, Nil, Nil, Nil, Nil)
+    graphOf(withNewIds("{}")) shouldBe Graph(Nil, Nil, Nil, Nil, Nil, Nil)
     Seq("", "not json", "[]", "null").foreach { text =>
       withClue(s"$text: ") {
         an[IllegalArgumentException] should be thrownBy withNewIds(text)
@@ -187,12 +195,19 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
   // The content with every id and every reference to one taken out.
   private def withoutIds(content: JsonNode): ObjectNode = {
     val copy = content.deepCopy[ObjectNode]()
-    Seq("versions", "externalResources", "results", "operations", "reads", "notes").foreach {
-      list =>
-        copy.withArray(list).elements().asScala.foreach {
-          case node: ObjectNode => Seq("id", "operation", "resource").foreach(node.remove)
-          case _                =>
-        }
+    Seq(
+      "versions",
+      "externalResources",
+      "results",
+      "resultVersions",
+      "operations",
+      "reads",
+      "notes"
+    ).foreach { list =>
+      copy.withArray(list).elements().asScala.foreach {
+        case node: ObjectNode => Seq("id", "operation", "resource").foreach(node.remove)
+        case _                =>
+      }
     }
     copy
   }

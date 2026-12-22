@@ -40,15 +40,20 @@ object WorkflowContents {
   private val Versions = "versions"
   private val ExternalResources = "externalResources"
   private val Results = "results"
+  private val ResultVersions = "resultVersions"
   private val Operations = "operations"
   private val Reads = "reads"
   private val Notes = "notes"
 
   /** The lists of nodes, each of which has a place on the canvas. */
-  private val NodeLists = Seq(Versions, ExternalResources, Results, Operations, Notes)
+  private val NodeLists =
+    Seq(Versions, ExternalResources, Results, ResultVersions, Operations, Notes)
 
   /** A version of a dataset or of a model, by its ids. */
   final case class VersionNode(id: String, rid: Int, vno: Int)
+
+  /** A version of a result a workflow keeps, by its ids, which a data port reads (Results). */
+  final case class ResultVersionNode(id: String, rid: Int, vno: Int)
 
   /** An external resource, a repository whose code operations were made from. */
   final case class ExternalResourceNode(id: String, rid: Int)
@@ -89,6 +94,7 @@ object WorkflowContents {
       versions: Seq[VersionNode],
       externalResources: Seq[ExternalResourceNode],
       results: Seq[ResultNode],
+      resultVersions: Seq[ResultVersionNode],
       operations: Seq[OperationNode],
       reads: Seq[Read]
   ) {
@@ -130,6 +136,13 @@ object WorkflowContents {
           operation <- text(node.get("operation"))
           port <- text(node.get("port")).collect { case OutputPort(place) => place.toInt }
         } yield ResultNode(id, operation, port, node.path("kept").asBoolean(false))
+      },
+      resultVersions = objectsIn(content, ResultVersions).flatMap { node =>
+        for {
+          id <- text(node.get("id"))
+          rid <- integerIn(node.get("rid"))
+          vno <- integerIn(node.get("vno"))
+        } yield ResultVersionNode(id, rid, vno)
       },
       operations = objectsIn(content, Operations).flatMap { node =>
         text(node.get("id")).map(id =>
@@ -173,12 +186,14 @@ object WorkflowContents {
     )
     val resources = results ++
       newIdsIn(workflow, Versions)(_ => newId("version")) ++
-      newIdsIn(workflow, ExternalResources)(_ => newId("external-resource"))
+      newIdsIn(workflow, ExternalResources)(_ => newId("external-resource")) ++
+      newIdsIn(workflow, ResultVersions)(_ => newId("result-version"))
     val ids = Map(
       Operations -> operations,
       Results -> results,
       Versions -> resources,
       ExternalResources -> resources,
+      ResultVersions -> resources,
       Reads -> newIdsIn(workflow, Reads)(_ => newId("read")),
       Notes -> newIdsIn(workflow, Notes)(_ => newId("note"))
     )

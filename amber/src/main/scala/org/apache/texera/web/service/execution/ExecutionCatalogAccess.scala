@@ -22,7 +22,8 @@ package org.apache.texera.web.service.execution
 import org.apache.texera.amber.core.storage.{
   ExecutionNamespace,
   ExecutionTables,
-  IcebergCatalogInstance
+  IcebergCatalogInstance,
+  VFSURIFactory
 }
 import org.apache.texera.amber.util.IcebergUtil
 import org.apache.texera.auth.CatalogTokens
@@ -82,7 +83,8 @@ class ExecutionCatalogAccess(
     * [[ExecutionCatalogAccess.ReuseGrants]] on each table of `reused`.
     *
     * @param reused the results of earlier executions the execution reads, each by the URI of its
-    *               result table, in `warehouse`: it reads that table and the port's state table
+    *               result table, in whichever warehouse it is: it reads that table and the port's
+    *               state table
     * @return the token the execution's catalog requests carry; None on a catalog that is not a
     *         REST one, which takes no token
     * @throws IllegalStateException if a table of `reused` is not there
@@ -111,13 +113,14 @@ class ExecutionCatalogAccess(
       client.grantNamespace(namespaceId, userOf(eid), Grants)
       reused.flatMap(ExecutionTables.tablesOfResult).distinct.foreach { table =>
         val (tableNamespace, tableName) = ExecutionTables.nameOf(table)
-        val tableId = client.tableIdOf(warehouseName, tableNamespace, tableName).getOrElse {
+        val tableWarehouse = warehouseNameOf(VFSURIFactory.decodeURI(table).warehouse)
+        val tableId = client.tableIdOf(tableWarehouse, tableNamespace, tableName).getOrElse {
           throw new IllegalStateException(
             s"Execution $eid reuses a result whose table $tableNamespace.$tableName of " +
-              s"warehouse $warehouseName is not there."
+              s"warehouse $tableWarehouse is not there."
           )
         }
-        client.grantTable(warehouseName, tableId, userOf(eid), ReuseGrants)
+        client.grantTable(tableWarehouse, tableId, userOf(eid), ReuseGrants)
       }
       CatalogTokens.forExecution(eid)
     }

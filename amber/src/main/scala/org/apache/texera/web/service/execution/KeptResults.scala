@@ -229,9 +229,10 @@ object KeptResults {
     * execution of workflow `wid` that user `uid` created, of the same port and the same key,
     * whose rows are counted, whose execution still holds its results, and whose table is that
     * port's in `warehouse`; else the newest version of a result the workflow keeps with the same
-    * key, whose table is that port's in `warehouse`. Another user's rows are never found: they
-    * hold what that user's access to its data read. A version is found whoever made it: the
-    * workflow keeps it for whoever runs it, and a run that has the same key reads the same data.
+    * key, whose table is that port's in whichever warehouse the run that made it wrote into.
+    * Another user's rows are never found: they hold what that user's access to its data read. A
+    * version is found whoever made it: the workflow keeps it for whoever runs it, and a run that
+    * has the same key reads the same data.
     *
     * @param before the execution the results are found for, which reads those of the
     *               executions created before it; None for the user's next one, which reads
@@ -288,7 +289,7 @@ object KeptResults {
             .flatMap(resultOf)
             .collectFirst {
               case KeptResult(eid, _, uri, Some(rowCount))
-                  if isResultOf(uri, wid, port, warehouse) =>
+                  if isResultOf(uri, wid, port) && isIn(uri, warehouse) =>
                 port -> SavedResult(eid, port, uri, rowCount)
             }
       }
@@ -298,9 +299,7 @@ object KeptResults {
       byRow ++ rest.flatMap {
         case (port, hash) =>
           versions.iterator
-            .filter(version =>
-              version.keyHash.contains(hash) && isResultOf(version.uri, wid, port, warehouse)
-            )
+            .filter(version => version.keyHash.contains(hash) && isResultOf(version.uri, wid, port))
             .map(version => version -> VFSURIFactory.decodeURI(version.uri).executionId.id)
             .collectFirst {
               case (version, writer) if before.forall(writer < _) =>
@@ -309,19 +308,18 @@ object KeptResults {
       }
     }
 
-  /** Whether `uri` is the result table of `port` in an execution of `wid`, in `warehouse`. */
-  private def isResultOf(
-      uri: URI,
-      wid: Long,
-      port: GlobalPortIdentity,
-      warehouse: Option[String]
-  ): Boolean =
+  /** Whether `uri` is the result table of `port` in an execution of `wid`. */
+  private def isResultOf(uri: URI, wid: Long, port: GlobalPortIdentity): Boolean =
     Try {
       val named = VFSURIFactory.decodeURI(uri)
-      named.workflowId.id == wid && named.warehouse == warehouse &&
-      named.globalPortId.contains(port) && named.resourceType == VFSResourceType.RESULT &&
+      named.workflowId.id == wid && named.globalPortId.contains(port) &&
+      named.resourceType == VFSResourceType.RESULT &&
       uri == VFSURIFactory.resultURI(VFSURIFactory.portBaseOf(uri))
     }.getOrElse(false)
+
+  /** Whether `uri` is a table of `warehouse`. */
+  private def isIn(uri: URI, warehouse: Option[String]): Boolean =
+    Try(VFSURIFactory.decodeURI(uri).warehouse == warehouse).getOrElse(false)
 
   /**
     * Records the results execution `eid` of workflow `wid` keeps, a row each, in one

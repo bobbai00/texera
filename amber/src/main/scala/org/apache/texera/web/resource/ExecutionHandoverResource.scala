@@ -130,8 +130,8 @@ class ExecutionHandoverResource(
     * Holds `token`, the token a start of the execution of `plan` carries, in this JVM: every
     * catalog request about the execution made here carries it, and the execution's workers are
     * handed it ([[CatalogIdentity]]). So does every request for a saved result the plan reads,
-    * which is asked for as the plan's execution ([[CatalogIdentity.readAs]]): the catalog lets
-    * the token read those tables. An execution keeps the token it was first started with: a
+    * and for a stored result its operators read, which is asked for as the plan's execution
+    * ([[CatalogIdentity.readAs]]): the catalog lets the token read those tables. An execution keeps the token it was first started with: a
     * later start of it, which the unit refuses as already started, changes nothing. A start that
     * carries none is refused where a token is required.
     */
@@ -140,9 +140,10 @@ class ExecutionHandoverResource(
     Option(token).filterNot(_.isBlank) match {
       case Some(held) =>
         if (CatalogIdentity.registered(eid).isEmpty) CatalogIdentity.register(eid, held)
-        plan.context.matchedResults.values
-          .map(saved => VFSURIFactory.decodeURI(VFSURIFactory.resultURI(saved.storageUri)))
-          .map(_.executionId.id)
+        (plan.context.matchedResults.values.map(saved =>
+          VFSURIFactory.resultURI(saved.storageUri)
+        ) ++ plan.plan.inputResults)
+          .map(VFSURIFactory.decodeURI(_).executionId.id)
           .toSet
           .foreach((source: Long) => CatalogIdentity.readAs(source, eid))
         Right(())

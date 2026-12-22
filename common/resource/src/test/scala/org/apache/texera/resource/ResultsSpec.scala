@@ -112,7 +112,7 @@ class ResultsSpec
 
   "What a run makes of the results a workflow keeps" should
     "name each after its operation and trace what it was made from" in {
-    val kept = Results.keptAs(3, WorkflowContents.graphOf(content))
+    val kept = Results.keptAs(ctx, 3, WorkflowContents.graphOf(content))
     kept.keySet shouldBe Set(("scan", 0), ("split", 1), ("plot", 0), ("other", 0))
     kept(("scan", 0)) shouldBe KeptAs("scan:output-0", "Load the spots", Set(3, 7))
     // An operation with no name goes by its operator type; one with several results, by its output.
@@ -120,6 +120,35 @@ class ResultsSpec
     kept(("plot", 0)) shouldBe KeptAs("plot:output-0", "Plot", Set(3, 7, 21))
     // What reads nothing was made from the workflow alone.
     kept(("other", 0)) shouldBe KeptAs("other:output-0", "Elsewhere", Set(3))
+  }
+
+  it should "trace a version of a result read upstream to what that result was made from" in {
+    val other = ResourceFixtures.workflow(ctx, alice.getUid, name = "other")
+    val dataset = ResourceFixtures.dataset(ctx, alice.getUid)
+    val read = Results.keep(
+      ctx,
+      other,
+      KeptAs("count:output-0", "Count", Set(other, dataset)),
+      computed(execution(other, alice), alice, "count", key("k1"))
+    )
+    val reading =
+      s"""{
+         |"versions":[],"externalResources":[],
+         |"results":[
+         |  {"id":"filter:output-0","operation":"filter","port":"output-0","kept":false},
+         |  {"id":"plot:output-0","operation":"plot","port":"output-0","kept":true}],
+         |"resultVersions":[{"id":"result-version-1","rid":${read.rid},"vno":1}],
+         |"operations":[
+         |  {"id":"filter","operatorType":"Filter"},
+         |  {"id":"plot","operatorType":"PythonUDFV2","name":"Plot"}],
+         |"reads":[
+         |  {"id":"read-1","resource":"result-version-1","operation":"filter","port":"input-0"},
+         |  {"id":"read-2","resource":"filter:output-0","operation":"plot","port":"input-0"}],
+         |"notes":[],"settings":{}
+         |}""".stripMargin
+    // Not the result read, whose readers are those who may read what it was made from.
+    Results.keptAs(ctx, 3, WorkflowContents.graphOf(reading)) shouldBe
+      Map(("plot", 0) -> KeptAs("plot:output-0", "Plot", Set(3, other, dataset)))
   }
 
   "Keeping what a run computed" should
@@ -206,5 +235,20 @@ class ResultsSpec
     Results.of(ctx, wid) shouldBe Map("scan:output-0" -> scan.rid, "plot:output-0" -> plot.rid)
     Results.named(ctx, Set(new URI("vfs:///scan"), new URI("vfs:///gone"))) shouldBe
       Set(new URI("vfs:///scan"))
+  }
+
+  it should "say which of their tables a user may read" in {
+    val wid = ResourceFixtures.workflow(ctx, alice.getUid)
+    Results.keep(
+      ctx,
+      wid,
+      KeptAs("scan:output-0", "Scan", Set(wid)),
+      computed(execution(wid, alice), alice, "scan", key("k1"))
+    )
+    val tables = Set(new URI("vfs:///scan"), new URI("vfs:///gone"))
+    Results.readableBy(ctx, tables, alice.getUid) shouldBe Set(new URI("vfs:///scan"))
+    // Bob may read neither the workflow nor the result.
+    Results.readableBy(ctx, tables, bob.getUid) shouldBe empty
+    Results.readableBy(ctx, Set.empty, alice.getUid) shouldBe empty
   }
 }

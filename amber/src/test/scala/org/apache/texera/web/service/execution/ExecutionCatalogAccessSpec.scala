@@ -98,12 +98,20 @@ class ExecutionCatalogAccessSpec extends AnyFlatSpec with Matchers with BeforeAn
 
   private def userOf(eid: Long): String = s"oidc~texera-execution-$eid"
 
-  /** Where execution `eid` stores the result and the state of the port of `operator`. */
-  private def portTablesOf(eid: Long, operator: String = "scan"): (URI, URI) = {
+  /**
+    * Where execution `eid` stores the result and the state of the port of `operator`, in
+    * warehouse `in`.
+    */
+  private def portTablesOf(
+      eid: Long,
+      operator: String = "scan",
+      in: Option[String] = None
+  ): (URI, URI) = {
     val base = VFSURIFactory.createPortBaseURI(
       WorkflowIdentity(9771),
       ExecutionIdentity(eid),
-      GlobalPortIdentity(PhysicalOpIdentity(OperatorIdentity(operator), "main"), PortIdentity())
+      GlobalPortIdentity(PhysicalOpIdentity(OperatorIdentity(operator), "main"), PortIdentity()),
+      in
     )
     (VFSURIFactory.resultURI(base), VFSURIFactory.stateURI(base))
   }
@@ -271,6 +279,30 @@ class ExecutionCatalogAccessSpec extends AnyFlatSpec with Matchers with BeforeAn
       RecordingLakekeeper.idOf(sharedWarehouse, s"execution-$reader")
     )
     lakekeeper.tableGrantsOf(userOf(writer)) shouldBe empty
+  }
+
+  it should "let the execution read a result it reuses in the warehouse that holds it" in {
+    val lakekeeper = new RecordingLakekeeper()
+    val access = new ExecutionCatalogAccess(lakekeeper, rest = true, setup = () => ())
+    val (writer, reader) = (freshEid(), freshEid())
+    // Another user's run, which wrote into that user's warehouse.
+    val elsewhere = "user-9771-1"
+    access.open(writer, Some(elsewhere))
+    val (result, state) = portTablesOf(writer, in = Some(elsewhere))
+    Seq(result, state).foreach(table)
+
+    access.open(reader, None, reused = Seq(result)) shouldBe defined
+
+    val (namespace, resultName) = ExecutionTables.nameOf(result)
+    val stateName = ExecutionTables.nameOf(state)._2
+    lakekeeper.calls.collect { case looked: TableLookedUp => looked } shouldBe Seq(
+      TableLookedUp(elsewhere, namespace, resultName),
+      TableLookedUp(elsewhere, namespace, stateName)
+    )
+    lakekeeper.tableGrantsOf(userOf(reader)) shouldBe Map(
+      RecordingLakekeeper.tableIdOf(elsewhere, namespace, resultName) -> Seq("select"),
+      RecordingLakekeeper.tableIdOf(elsewhere, namespace, stateName) -> Seq("select")
+    )
   }
 
   it should "fail when a table of a result the execution reuses is not there" in {

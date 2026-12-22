@@ -180,17 +180,20 @@ object ExecutionCreator {
 
   /**
     * The plan of an execution as its computing unit is handed it, with the saved results it
-    * reads, and what its operators read of datasets and of models, each by its place in the
-    * file space: the files its scans read
+    * reads, what its operators read of datasets and of models, each by its place in the file
+    * space: the files its scans read
     * ([[org.apache.texera.amber.core.workflow.PhysicalPlan.inputPlaces]]), and the versions the
     * code of its operators reads as folders
-    * ([[org.apache.texera.amber.core.workflow.PhysicalPlan.inputVersions]]).
+    * ([[org.apache.texera.amber.core.workflow.PhysicalPlan.inputVersions]]); and the tables of the
+    * versions of results its operators read
+    * ([[org.apache.texera.amber.core.workflow.PhysicalPlan.inputResults]]).
     */
   private case class Planned(
       text: String,
       read: Seq[SavedResult],
       inputPlaces: Seq[String],
-      inputVersions: Seq[String]
+      inputVersions: Seq[String],
+      inputResults: Seq[URI]
   )
 
   /**
@@ -432,6 +435,7 @@ class ExecutionCreator(
       awaitClosed(earlierClosed, eid)
       val keeps =
         Results.keptAs(
+          SqlServer.getInstance().createDSLContext(),
           Integer.valueOf(Math.toIntExact(wid.id)),
           WorkflowContents.graphOf(checked.workflow)
         )
@@ -456,7 +460,7 @@ class ExecutionCreator(
       )
     }
     val catalogToken = closingOnFailure(eid, warehouse, planNotMade)(
-      access.open(eid.id, warehouse, planned.read.map(_.uri))
+      access.open(eid.id, warehouse, planned.read.map(_.uri) ++ planned.inputResults)
     )
     handOver(eid, checked.computingUnitId, planned.text, uid, warehouse, catalogToken)
     CreateExecutionResponse(eid.id)
@@ -742,6 +746,7 @@ class ExecutionCreator(
           s"workflow ${context.workflowId.id}, asked for execution ${eid.id}'s."
       )
     }
+    requireReadable(compiled.plan.inputResults, uid)
     ExecutionEnvironments.record(eid, compiled.plan)
     context.costHints = hints
     val keys: Map[GlobalPortIdentity, String] =
@@ -802,7 +807,13 @@ class ExecutionCreator(
                 s"${compiled.plan.operators.size} operators."
             )
           }
-          Planned(text, read, compiled.plan.inputPlaces, compiled.plan.inputVersions)
+          Planned(
+            text,
+            read,
+            compiled.plan.inputPlaces,
+            compiled.plan.inputVersions,
+            compiled.plan.inputResults
+          )
         } else {
           logger.info(
             s"A saved result execution ${eid.id} of workflow ${wid.id} was to read was let go " +
@@ -813,6 +824,23 @@ class ExecutionCreator(
       }
     }
     attempt(ReuseAttempts, Set.empty)
+  }
+
+  /**
+    * Fails unless each of `tables`, which the operators of a plan made for `uid` read, is held by a
+    * version of a result `uid` may read: the execution is let read each of them, so this service
+    * checks what the compiling service found.
+    */
+  private def requireReadable(tables: Seq[URI], uid: Int): Unit = {
+    val readable =
+      Results.readableBy(SqlServer.getInstance().createDSLContext(), tables.toSet, uid)
+    val unreadable = tables.filterNot(readable)
+    if (unreadable.nonEmpty) {
+      throw new IllegalStateException(
+        s"The compiling service answered a plan that reads ${unreadable.mkString(", ")}, which " +
+          s"no version of a result user $uid may read holds."
+      )
+    }
   }
 
   /** Why an execution whose plan could not be made is closed, given what failed. */

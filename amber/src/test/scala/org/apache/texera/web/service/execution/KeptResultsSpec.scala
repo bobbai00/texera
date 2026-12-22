@@ -648,8 +648,9 @@ class KeptResultsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll w
     find(wid, otherUid) shouldBe Map(searchPort -> ofVersion)
     // Not for an execution created before the one that wrote it.
     find(wid, otherUid, before = Some(writer)) shouldBe empty
-    // Nor in another warehouse, nor under another key.
-    find(wid, otherUid, in = warehouse) shouldBe empty
+    // Whatever warehouse the execution writes into: the version's table stays where its run
+    // wrote it, and the execution is let read it there. Not under another key.
+    find(wid, otherUid, in = warehouse) shouldBe Map(searchPort -> ofVersion)
     find(wid, otherUid, keys = Map(searchPort -> scanKey)) shouldBe empty
     // A row of the user's own with the key comes first.
     val own = execution(wid, otherUid)

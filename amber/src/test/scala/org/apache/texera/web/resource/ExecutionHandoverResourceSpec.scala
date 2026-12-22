@@ -115,14 +115,16 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
   /**
     * The plan of execution `eid` of workflow `workflow`, as the Dashboard service writes it: one
     * source, which reads `reads` through their links, writing into `warehouse`; with `savedBy`,
-    * it reads what that earlier execution saved of the source in place of executing it.
+    * it reads what that earlier execution saved of the source in place of executing it; with
+    * `storedBy`, it reads too a result that execution of another workflow stored.
     */
   private def planOf(
       eid: Long,
       workflow: Long = wid,
       warehouse: Option[String] = None,
       reads: Seq[InputFile] = Seq.empty,
-      savedBy: Option[Long] = None
+      savedBy: Option[Long] = None,
+      storedBy: Option[Long] = None
   ): String = {
     val context = new WorkflowContext(WorkflowIdentity(workflow), ExecutionIdentity(eid))
     context.warehouse = warehouse
@@ -139,6 +141,18 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
         Some(3L)
       )
     }.toMap
+    val stored = storedBy.toSeq.map { earlier =>
+      VFSURIFactory
+        .resultURI(
+          VFSURIFactory.createPortBaseURI(
+            WorkflowIdentity(workflow + 1),
+            ExecutionIdentity(earlier),
+            port,
+            Some("user-of-another-workflow")
+          )
+        )
+        .toString
+    }
     PhysicalPlanCodec.toJson(
       PhysicalPlanCodec.encode(
         ExecutionPlan(
@@ -147,7 +161,7 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
             Set(
               lines(workflow, eid)
                 .withStorageLocations(warehouse)
-                .withInputs(OperatorInputs(files = reads))
+                .withInputs(OperatorInputs(files = reads, results = stored))
             ),
             Set.empty
           )
@@ -382,6 +396,21 @@ class ExecutionHandoverResourceSpec extends AnyFlatSpec with Matchers {
     try CatalogIdentity.tokenFor(Some(CatalogIdentity.readerOf(source))) shouldBe Some(token)
     finally CatalogIdentity.use(mode)
     // Each of the execution's workers is told, to do the same in its own JVM.
+    WorkerConfig.generateWorkerConfigs(lines(wid, eid)).map(_.reusedExecutions).distinct shouldBe
+      List(Set(source))
+  }
+
+  it should "have the unit ask the catalog for a stored result an operator reads as the plan's execution" in {
+    val (source, eid) = (firstEid + 34, firstEid + 35)
+    val token = s"catalog-token-of-execution-$eid"
+    val service = new EnginelessService()
+    val routes = new Routes(Map(wid -> service), tokenRequired = true)
+
+    assertDone(routes.start(startOf(planOf(eid, storedBy = Some(source)), token = token), caller()))
+
+    CatalogIdentity.registered(source) shouldBe None
+    CatalogIdentity.readBy(eid) shouldBe Set(source)
+    CatalogIdentity.readerOf(source) shouldBe eid
     WorkerConfig.generateWorkerConfigs(lines(wid, eid)).map(_.reusedExecutions).distinct shouldBe
       List(Set(source))
   }
