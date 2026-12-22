@@ -33,16 +33,17 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.slf4j.{Logger, LoggerFactory}
 
-import java.io.ByteArrayInputStream
+import java.io.{ByteArrayInputStream, OutputStream}
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.ByteBuffer
 import java.nio.file.{Files, Paths}
 import java.util.UUID
 import java.util.concurrent.Executors
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.{Await, ExecutionContext, Future}
-import scala.util.Random
+import scala.util.{Random, Using}
 
 /**
   * Times the same workloads on several versioned file storages, on one RustFS and one machine.
@@ -50,16 +51,19 @@ import scala.util.Random
   * TEXERA_VERSIONED_FILE_BENCHMARK_OUT (default target/benchmark.csv).
   * TEXERA_VERSIONED_FILE_BENCHMARK_STORAGES names the storages, as in storage.versioned-file.type
   * (default lakefs,s3). TEXERA_VERSIONED_FILE_BENCHMARK_FILES (default 10,100,1000),
+  * TEXERA_VERSIONED_FILE_BENCHMARK_LARGE_FILE_MIB (default 256),
   * TEXERA_VERSIONED_FILE_BENCHMARK_ROUNDS (default 3) and
-  * TEXERA_VERSIONED_FILE_BENCHMARK_UPLOAD_THREADS (default 8) size it.
+  * TEXERA_VERSIONED_FILE_BENCHMARK_UPLOAD_THREADS (default 8) size it. An empty list of files or
+  * of large files leaves that workload out.
   *
   * A round, for N files of 16 KiB: create a repository, upload the files from several threads
   * (each upload is initiate, one part, complete), list the staged changes, commit, list the
   * version twice, then for up to 200 files read the size, presign, fetch the presigned URL and
   * download; for up to 50 files stage a removal and discard it; read the repository size, commit
-  * one changed file on top, and delete the repository. A second workload uploads, commits and
-  * downloads one 256 MiB file in 16 MiB parts. The storages take turns, each going first in one
-  * round after another, after one warm-up round each.
+  * one changed file on top, and delete the repository. A second workload uploads one large file in
+  * 16 MiB parts, commits it, reads it five times through its presigned URL, as a workflow does,
+  * and downloads it to a temporary file. The storages take turns, each going first in one round
+  * after another, after one warm-up round each.
   */
 class VersionedFileStorageBenchmark
     extends AnyFlatSpec
@@ -71,10 +75,8 @@ class VersionedFileStorageBenchmark
   private val output = Paths.get(
     sys.env.getOrElse("TEXERA_VERSIONED_FILE_BENCHMARK_OUT", "target/benchmark.csv")
   )
-  private val fileCounts = sys.env
-    .get("TEXERA_VERSIONED_FILE_BENCHMARK_FILES")
-    .map(_.split(',').map(_.trim.toInt).toList)
-    .getOrElse(List(10, 100, 1000))
+  private val fileCounts = numbers("TEXERA_VERSIONED_FILE_BENCHMARK_FILES", "10,100,1000")
+  private val largeFileMiB = numbers("TEXERA_VERSIONED_FILE_BENCHMARK_LARGE_FILE_MIB", "256")
   private val rounds =
     sys.env.get("TEXERA_VERSIONED_FILE_BENCHMARK_ROUNDS").map(_.toInt).getOrElse(3)
   private val uploadThreads =
@@ -83,8 +85,11 @@ class VersionedFileStorageBenchmark
   private val SmallFileBytes = 16 * 1024
   private val FilesReadPerRound = 200
   private val FilesRemovedPerRound = 50
-  private val LargeFileBytes = 256 * 1024 * 1024
-  private val LargePartBytes = 16 * 1024 * 1024
+  private val LargePartMiB = 16
+  private val LargeFileReadsPerRound = 5
+
+  private def numbers(variable: String, default: String): List[Int] =
+    sys.env.getOrElse(variable, default).split(',').toList.filter(_.nonEmpty).map(_.trim.toInt)
 
   // The containers are chosen while this class is still being constructed, hence lazy.
   private lazy val storages: List[(String, VersionedFileStorageClient)] =
@@ -136,20 +141,18 @@ class VersionedFileStorageBenchmark
       storage: VersionedFileStorageClient,
       repo: String,
       path: String,
-      bytes: Array[Byte],
-      partBytes: Int
-  ): Unit = {
-    val parts = bytes.grouped(partBytes).toList
-    val handle = storage.initiateMultipartUpload(repo, path, parts.size)
-    val etags = parts.zipWithIndex.map {
-      case (part, index) =>
-        (index + 1) -> storage.uploadPart(
-          handle.uploadId,
-          handle.physicalAddress,
-          index + 1,
-          new ByteArrayInputStream(part),
-          part.length.toLong
-        )
+      parts: Int = 1
+  )(contentOf: Int => Array[Byte]): Unit = {
+    val handle = storage.initiateMultipartUpload(repo, path, parts)
+    val etags = (1 to parts).toList.map { part =>
+      val bytes = contentOf(part)
+      part -> storage.uploadPart(
+        handle.uploadId,
+        handle.physicalAddress,
+        part,
+        new ByteArrayInputStream(bytes),
+        bytes.length.toLong
+      )
     }
     storage.completeMultipartUpload(repo, path, handle.uploadId, etags, handle.physicalAddress)
   }
@@ -191,7 +194,7 @@ class VersionedFileStorageBenchmark
           case (path, bytes) =>
             Future(
               timed(name, workload, "upload one file")(
-                upload(storage, repo, path, bytes, Int.MaxValue)
+                upload(storage, repo, path)(_ => bytes)
               )
             )
         }
@@ -239,24 +242,37 @@ class VersionedFileStorageBenchmark
     timed(name, workload, "repository size")(
       storage.retrieveRepositorySize(repo)
     ) shouldBe files.toLong * SmallFileBytes
-    upload(storage, repo, contents.head._1, Array.fill[Byte](SmallFileBytes)(1), Int.MaxValue)
+    upload(storage, repo, contents.head._1)(_ => Array.fill[Byte](SmallFileBytes)(1))
     timed(name, workload, "commit one change on top")(storage.createCommit(repo, "v2"))
     timed(name, workload, "delete repository")(storage.deleteRepo(repo))
   }
 
-  private def largeFileRound(name: String, storage: VersionedFileStorageClient): Unit = {
-    val workload = "one 256 MiB file"
+  private def largeFileRound(
+      name: String,
+      storage: VersionedFileStorageClient,
+      sizeMiB: Int
+  ): Unit = {
+    val workload = s"one $sizeMiB MiB file"
+    val size = sizeMiB * 1024L * 1024L
     val repo = s"bench-${UUID.randomUUID().toString.take(13)}"
-    val bytes = new Array[Byte](LargeFileBytes)
-    new Random(7).nextBytes(bytes)
+    // Only one part is ever in memory. Its first bytes make every part different.
+    val part = new Array[Byte](LargePartMiB * 1024 * 1024)
+    new Random(7).nextBytes(part)
+
     storage.initRepo(repo)
     timed(name, workload, "upload (16 MiB parts)")(
-      upload(storage, repo, "big.bin", bytes, LargePartBytes)
+      upload(storage, repo, "big.bin", sizeMiB / LargePartMiB) { number =>
+        ByteBuffer.wrap(part).putInt(number).array()
+      }
     )
     val version = timed(name, workload, "commit")(storage.createCommit(repo, "v1"))
-    timed(name, workload, "download")(
-      download(storage, repo, version, "big.bin")
-    ) shouldBe LargeFileBytes.toLong
+    for (_ <- 1 to LargeFileReadsPerRound) {
+      timed(name, workload, "read") {
+        val url = URI.create(storage.getFilePresignedUrl(repo, version, "big.bin")).toURL
+        Using.resource(url.openStream())(_.transferTo(OutputStream.nullOutputStream()))
+      } shouldBe size
+    }
+    timed(name, workload, "download")(download(storage, repo, version, "big.bin")) shouldBe size
     storage.deleteRepo(repo)
   }
 
@@ -278,8 +294,8 @@ class VersionedFileStorageBenchmark
   }
 
   benchmark("handle one large file") {
-    for (round <- 1 to rounds) {
-      inTurns(round).foreach { case (name, storage) => largeFileRound(name, storage) }
+    for (sizeMiB <- largeFileMiB; round <- 1 to rounds) {
+      inTurns(round).foreach { case (name, storage) => largeFileRound(name, storage, sizeMiB) }
     }
   }
 
