@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useMemo, useState } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
@@ -25,6 +25,7 @@ import { requireUser } from "@/app/require-user";
 import { useMainNavigation } from "@/app/use-main-navigation";
 import { useReader, useSignedInUser } from "@/app/use-signed-in-user";
 import { FullPageShell, Shell } from "@/components/layout/shell";
+import { workflowResultsQuery } from "@/components/resource/kept-results";
 import { useWorkingProject } from "@/components/resource/working-project";
 import { publicSettingsQuery } from "@/components/settings/api";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
@@ -35,7 +36,7 @@ import { useMissingEnvironments } from "@/features/environment/use-missing-envir
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
 import { ExecutionPanel } from "@/features/execution/components/execution-panel";
-import { ResultView } from "@/features/execution/components/result-view";
+import { ResultVersions } from "@/features/execution/components/result-versions";
 import { useResultsShown } from "@/features/execution/earlier-results";
 import { useExecution } from "@/features/execution/use-execution";
 import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
@@ -49,6 +50,7 @@ import { useWorkflowEditing } from "@/features/workflow/use-workflow-editing";
 import type { SignedInUser } from "@/lib/sign-in";
 import { progressOf } from "@/lib/resource-graph/states";
 import { getSignedInUser, readerOf } from "@/lib/sign-in";
+import { portIndex } from "@/lib/workflow/model";
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
 
@@ -176,19 +178,37 @@ function Editor({
     () => ({ ...execution.snapshot, operators: progressOf(execution.snapshot), results }),
     [results, execution.snapshot]
   );
-  // What the card of a result holds, which its tile opens on the canvas: the result as the execution shows it.
-  const { client, recorded } = execution;
+  // The results the workflow keeps, with their versions: asked again once the execution shown is closed, as its close
+  // makes the versions of what it kept.
+  const { client, recorded, closed } = execution;
+  const keptResults = workflowResultsQuery(workflowId);
+  const { data: kept } = useQuery({
+    ...keptResults,
+    queryKey: [
+      ...keptResults.queryKey,
+      recorded?.id ?? execution.snapshot.executionId ?? 0,
+      closed ? "closed" : "open",
+    ],
+    placeholderData: keepPreviousData,
+  });
+  // What the card of a result holds, which its tile opens on the canvas: the result as the execution shows it, and the
+  // versions of a result the workflow keeps.
+  const resultNodes = content.results;
   const result = useCallback(
-    (operatorId: string, port: number) => (
-      <ResultView
-        client={client}
-        snapshot={shown}
-        recorded={recorded}
-        operatorId={operatorId}
-        port={port}
-      />
-    ),
-    [client, shown, recorded]
+    (operatorId: string, port: number) => {
+      const node = resultNodes.find(each => each.operation === operatorId && portIndex(each.port).index === port);
+      return (
+        <ResultVersions
+          client={client}
+          snapshot={shown}
+          recorded={recorded}
+          operatorId={operatorId}
+          port={port}
+          kept={kept?.find(each => each.node === node?.id)}
+        />
+      );
+    },
+    [client, shown, recorded, resultNodes, kept]
   );
   // The operator the user asked the agent about from the canvas, which goes with their next message, and the operator a
   // message of the chat is about, which they clicked there to see on the canvas.

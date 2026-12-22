@@ -351,6 +351,22 @@ export async function keptResultPage(
 }
 
 /**
+ * One page of version `vno` of result `rid`, a result a workflow keeps, from the result service, which lets whoever
+ * may read the result read it. Pages count from 1.
+ */
+export async function resultVersionPage(
+  rid: number,
+  vno: number,
+  pageIndex: number,
+  pageSize: number
+): Promise<KeptResultPage> {
+  const page = await api<ResultPageAnswer>(`/results/kept/${rid}/versions/${vno}/pages`, {
+    query: { pageIndex, pageSize },
+  });
+  return { rows: page.table, columns: page.schema, totalRows: page.rowCount };
+}
+
+/**
  * A result that an execution kept, as the result service lists it: which output of which operator it is, and whether
  * it is a visualization.
  */
@@ -396,22 +412,45 @@ export function keptResultsQuery(executionId: number) {
 export type KeptResult = { kind: "table"; totalRows: number } | { kind: "visualization"; html: string };
 
 /**
- * One result an execution kept, as much of it as says what it is: how many rows a table has, which a page of it
- * tells, or a visualization's page of HTML, which is its last row, as its unit sends it.
+ * A kept result, as much of it as says what it is, from the pages `readPage` reads of it: how many rows a table has,
+ * which a page of it tells, or a visualization's page of HTML, which is its last row, as its unit sends it.
  */
+async function keptOf(
+  readPage: (pageIndex: number, pageSize: number) => Promise<KeptResultPage>,
+  visualization: boolean,
+  /** What the result is said to be of, where the visualization has no page. */
+  of: string
+): Promise<KeptResult> {
+  const first = await readPage(1, 1);
+  if (!visualization) return { kind: "table", totalRows: first.totalRows };
+  const { rows } = first.totalRows > 1 ? await readPage(first.totalRows, 1) : first;
+  const html = rows.at(-1)?.["html-content"];
+  if (typeof html !== "string") throw new Error(`The visualization of ${of} has no page to show.`);
+  return { kind: "visualization", html };
+}
+
+/** One result an execution kept, as much of it as says what it is (`keptOf`). */
 export function keptResultQuery(executionId: number, { operatorId, port, visualization }: KeptResultEntry) {
   return queryOptions({
     queryKey: [...keptResultsKey(executionId), operatorId, port],
-    queryFn: async (): Promise<KeptResult> => {
-      const first = await keptResultPage(executionId, operatorId, port, 1, 1);
-      if (!visualization) return { kind: "table", totalRows: first.totalRows };
-      const { rows } =
-        first.totalRows > 1 ? await keptResultPage(executionId, operatorId, port, first.totalRows, 1) : first;
-      const html = rows.at(-1)?.["html-content"];
-      if (typeof html !== "string") throw new Error(`The visualization of ${operatorId} has no page to show.`);
-      return { kind: "visualization", html };
-    },
+    queryFn: () =>
+      keptOf(
+        (pageIndex, pageSize) => keptResultPage(executionId, operatorId, port, pageIndex, pageSize),
+        visualization,
+        operatorId
+      ),
     // A result of an execution that has ended does not change while it is kept.
+    staleTime: Infinity,
+  });
+}
+
+/** Version `vno` of result `rid`, a result a workflow keeps, as much of it as says what it is (`keptOf`). */
+export function resultVersionQuery(rid: number, vno: number, visualization: boolean) {
+  return queryOptions({
+    queryKey: ["resultVersion", rid, vno],
+    queryFn: () =>
+      keptOf((pageIndex, pageSize) => resultVersionPage(rid, vno, pageIndex, pageSize), visualization, `v${vno}`),
+    // A version never changes.
     staleTime: Infinity,
   });
 }

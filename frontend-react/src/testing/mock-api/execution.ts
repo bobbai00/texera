@@ -904,6 +904,17 @@ export function executionHandlers(db: MockDb) {
       return HttpResponse.json({ eid: Math.max(...own.map(each => each.eid)) });
     }),
 
+    // GET /results/workflows/{wid}/kept -> the results the workflow keeps that the user may read, each with its
+    // versions, newest first (ResultResource.getKeptResults). The mock keeps no results as resources: it answers none
+    // to whoever may read the workflow.
+    http.get<{ wid: string }>("/api/results/workflows/:wid/kept", ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const wid = Number(params.wid);
+      if (!mayRead(wid, user.uid)) return errorResponse(403, `You do not have access to workflow ${wid}.`);
+      return HttpResponse.json([]);
+    }),
+
     // GET /results/executions/{eid} -> the results the execution keeps, each with how it was written and no count of
     // its rows, which is not recorded (ResultResource.getResults in result-service/).
     http.get<{ eid: string }>("/api/results/executions/:eid", ({ request, params }) => {
