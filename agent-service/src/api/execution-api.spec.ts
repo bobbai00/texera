@@ -71,6 +71,7 @@ describe("adaptCreateExecutionFailure", () => {
       kept: false,
       position: origin,
     })),
+    resultVersions: [],
     operations: operations.map(([id, operatorType]) => ({
       id,
       operatorType,

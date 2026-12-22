@@ -44,6 +44,7 @@ import {
   placesOf,
   type Read,
   type ResultNode,
+  type ResultVersionNode,
   type VersionNode,
   type WorkflowContent,
   type WorkflowPiece,
@@ -80,6 +81,7 @@ function partsOf(doc: Y.Doc) {
     versions: doc.getMap<Unplaced<VersionNode>>("versions"),
     externalResources: doc.getMap<Unplaced<ExternalResourceNode>>("externalResources"),
     results: doc.getMap<Unplaced<ResultNode>>("results"),
+    resultVersions: doc.getMap<Unplaced<ResultVersionNode>>("resultVersions"),
     /** Each operation as a map, its settings as a map in it, and its code as text in that. */
     operations: doc.getMap<Y.Map<unknown>>("operations"),
     reads: doc.getMap<Read>("reads"),
@@ -105,6 +107,7 @@ export function readContent(doc: Y.Doc): WorkflowContent {
     versions: values(parts.versions).map(placed),
     externalResources: values(parts.externalResources).map(placed),
     results: values(parts.results).map(placed),
+    resultVersions: values(parts.resultVersions).map(placed),
     operations: values(parts.operations as Y.Map<unknown>).map(each => placed(each as Unplaced<OperationNode>)),
     reads: values(parts.reads),
     notes: values(parts.notes as Y.Map<unknown>).map(each => placed(each as Unplaced<Note>)),
@@ -138,6 +141,7 @@ function fill(parts: ReturnType<typeof partsOf>, piece: Partial<WorkflowPiece>):
   for (const node of piece.versions ?? []) parts.versions.set(node.id, withoutPlace(node));
   for (const node of piece.externalResources ?? []) parts.externalResources.set(node.id, withoutPlace(node));
   for (const node of piece.results ?? []) parts.results.set(node.id, withoutPlace(node));
+  for (const node of piece.resultVersions ?? []) parts.resultVersions.set(node.id, withoutPlace(node));
   for (const operation of piece.operations ?? []) parts.operations.set(operation.id, sharedOperation(operation));
   for (const read of piece.reads ?? []) parts.reads.set(read.id, read);
   for (const note of piece.notes ?? []) parts.notes.set(note.id, sharedNote(note));
@@ -163,6 +167,7 @@ export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowCo
     changeEntries(parts.versions, unplaced(base.versions), unplaced(next.versions));
     changeEntries(parts.externalResources, unplaced(base.externalResources), unplaced(next.externalResources));
     changeEntries(parts.results, unplaced(base.results), unplaced(next.results));
+    changeEntries(parts.resultVersions, unplaced(base.resultVersions), unplaced(next.resultVersions));
     changeEntries(parts.reads, byId(base.reads), byId(next.reads));
     changeEntries(parts.positions, placesOf(base), placesOf(next));
     const before = new Map(base.operations.map(operation => [operation.id, operation]));
@@ -254,6 +259,7 @@ function takenBack(before: WorkflowContent, now: WorkflowContent, broken: Broken
     versions: part(before.versions, now.versions),
     externalResources: part(before.externalResources, now.externalResources),
     results: part(before.results, now.results),
+    resultVersions: part(before.resultVersions, now.resultVersions),
     operations: part(before.operations, now.operations),
     reads: part(before.reads, now.reads),
     notes: part(before.notes, now.notes),
@@ -389,6 +395,7 @@ export class WorkflowDocument {
           this.parts.versions,
           this.parts.externalResources,
           this.parts.results,
+          this.parts.resultVersions,
           this.parts.operations,
           this.parts.notes,
         ] as Y.Map<unknown>[]) {
@@ -498,6 +505,7 @@ export class WorkflowDocument {
       restoreMap(plain.versions, unplaced(content.versions));
       restoreMap(plain.externalResources, unplaced(content.externalResources));
       restoreMap(plain.results, unplaced(content.results));
+      restoreMap(plain.resultVersions, unplaced(content.resultVersions));
       restoreMap(plain.reads, byId(content.reads));
       restoreMap(positions, placesOf(content));
       restoreMap(settings, { ...content.settings });

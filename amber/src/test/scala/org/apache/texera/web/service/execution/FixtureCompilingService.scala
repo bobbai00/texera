@@ -19,7 +19,11 @@
 
 package org.apache.texera.web.service.execution
 
-import org.apache.texera.amber.core.storage.{RepositoryVersionResolver, VersionPathResolver}
+import org.apache.texera.amber.core.storage.{
+  RepositoryVersionResolver,
+  ResultTableResolver,
+  VersionPathResolver
+}
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.WorkflowContext
 import org.apache.texera.amber.engine.e2e.TestUtils
@@ -67,6 +71,9 @@ object FixtureCompilingService {
   *
   * @param pathsFor        finds the path of each version a workflow reads, for a user: the
   *                        spec workflows' ([[WorkflowOf.paths]]), unless a spec gives others
+  * @param tablesFor       finds the table of each version of a result a workflow reads, for a
+  *                        user: the catalog's ([[ResultTableResolver.forUser]]), unless a spec
+  *                        gives others
   * @param bindingsFor     what a plan is bound to, for a user: the fixtures', unless a spec
   *                        gives others
   * @param repositoriesFor what pins the dataset and model versions a change names, for a
@@ -76,6 +83,7 @@ object FixtureCompilingService {
   */
 class FixtureCompilingService(
     pathsFor: Integer => VersionPathResolver = _ => WorkflowOf.paths,
+    tablesFor: Integer => ResultTableResolver = ResultTableResolver.forUser,
     bindingsFor: Integer => CompileFor.Run = _ => TestUtils.fixtureBindings,
     repositoriesFor: Integer => RepositoryVersionResolver = _ =>
       TestOperators.fixtureRepositoryResolver,
@@ -103,6 +111,7 @@ class FixtureCompilingService(
       val plan = WorkflowToPlan.make(
         workflow,
         pathsFor(FixtureCompilingService.userOf(authorization)),
+        tablesFor(FixtureCompilingService.userOf(authorization)),
         request.target
       )
       PlanToRun.make(

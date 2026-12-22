@@ -31,7 +31,12 @@ import org.apache.texera.amber.core.executor.{
   OpExecWithCode,
   OperatorInputs
 }
-import org.apache.texera.amber.core.storage.{FileResolver, InputFileLocator, VersionPathResolver}
+import org.apache.texera.amber.core.storage.{
+  FileResolver,
+  InputFileLocator,
+  ResultTableResolver,
+  VersionPathResolver
+}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
@@ -120,7 +125,8 @@ class RunCompilationResourceSpec
       compiles: ExecutorService = pool,
       deadline: FiniteDuration = RunCompilationResource.CompileDeadline,
       onGpu: Boolean => Unit = _ => (),
-      paths: Integer => VersionPathResolver = FileResolver.versionPathsFor
+      paths: Integer => VersionPathResolver = FileResolver.versionPathsFor,
+      tables: Integer => ResultTableResolver = ResultTableResolver.forUser
   ): RunCompilationResource =
     new RunCompilationResource(
       (uid, gpu) => {
@@ -129,6 +135,7 @@ class RunCompilationResourceSpec
       },
       PlanToRun.repositoriesFor,
       paths,
+      tables,
       compiles,
       deadline
     )

@@ -25,7 +25,7 @@ import io.dropwizard.auth.Auth
 import jakarta.annotation.security.RolesAllowed
 import jakarta.ws.rs.core.MediaType
 import jakarta.ws.rs.{BadRequestException, Consumes, POST, Path, Produces}
-import org.apache.texera.amber.core.storage.FileResolver
+import org.apache.texera.amber.core.storage.{FileResolver, ResultTableResolver}
 import org.apache.texera.amber.core.tuple.Attribute
 import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.WorkflowContext
@@ -79,8 +79,13 @@ class WorkflowCompilationResource extends LazyLogging {
       @Auth user: SessionUser
   ): WorkflowCompilationResponse = {
     val (plan, problems) =
-      try WorkflowToPlan.forEditing(workflow, FileResolver.versionPathsFor(user.getUid))
-      catch { case refused: WorkflowRefused => throw new BadRequestException(refused.getMessage) }
+      try {
+        WorkflowToPlan.forEditing(
+          workflow,
+          FileResolver.versionPathsFor(user.getUid),
+          ResultTableResolver.forUser(user.getUid)
+        )
+      } catch { case refused: WorkflowRefused => throw new BadRequestException(refused.getMessage) }
     // A placeholder context: compiling for the editor needs no workflow of the catalog's.
     val compiled = new WorkflowCompiler(
       new WorkflowContext(workflowId = WorkflowIdentity(0)),

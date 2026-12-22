@@ -49,6 +49,7 @@ export function emptyWorkflow(): WorkflowContent {
     versions: [],
     externalResources: [],
     results: [],
+    resultVersions: [],
     operations: [],
     reads: [],
     notes: [],

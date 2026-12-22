@@ -33,7 +33,16 @@ import { db } from "@/testing/mock-api";
 import { askRoom, openRooms, startSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { signedInUserFor, signInAs } from "@/testing/sign-in";
-import { operation, piece, read, readFile, version, workflowContent } from "@/testing/workflow";
+import {
+  operation,
+  piece,
+  read,
+  readFile,
+  readResultVersion,
+  resultVersion,
+  version,
+  workflowContent,
+} from "@/testing/workflow";
 
 // What someone who is not in a workflow's room asks of it over HTTP, as the agent does, is tested as it is used: the
 // service is asked as the user whose token is presented, works with the fake backend, and whoever is in the room
@@ -86,6 +95,7 @@ const plus = (content: WorkflowContent, more: Partial<WorkflowPiece>): WorkflowC
   versions: [...content.versions, ...(more.versions ?? [])],
   externalResources: [...content.externalResources, ...(more.externalResources ?? [])],
   results: [...content.results, ...(more.results ?? [])],
+  resultVersions: [...content.resultVersions, ...(more.resultVersions ?? [])],
   operations: [...content.operations, ...(more.operations ?? [])],
   reads: [...content.reads, ...(more.reads ?? [])],
   notes: [...content.notes, ...(more.notes ?? [])],
@@ -202,6 +212,24 @@ describe("the rooms' API, for someone outside the room", () => {
     expect(ada.document.content().reads).toContainEqual(madeFrom);
     await vi.waitFor(() => expect(savedContent(wid).reads).toContainEqual(madeFrom));
     expect(savedContent(wid).externalResources).toEqual([repository]);
+  });
+
+  it("puts a version of a result another workflow keeps on the workflow, reads it into an input, and saves both", async () => {
+    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: saved });
+    const { document: ada } = await open(admin, wid);
+    const counts = resultVersion("result-version-counts", 81, 2);
+    const union = piece(
+      [operation("Union", "union")],
+      [read("limit", "union"), readResultVersion(counts.id, "union")],
+      { union: { x: 900, y: 0 } }
+    );
+
+    const answer = await change(admin, wid, saved, plus(saved, { ...union, resultVersions: [counts] }));
+
+    expect(answer.status).toBe(200);
+    await vi.waitFor(() => expect(ada.content().resultVersions).toEqual([counts]));
+    expect(ada.content().reads).toContainEqual(readResultVersion(counts.id, "union"));
+    await vi.waitFor(() => expect(savedContent(wid).resultVersions).toEqual([counts]));
   });
 
   it("opens a room nobody is in for a change, saves it, and lets go of the room", async () => {

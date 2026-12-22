@@ -1107,7 +1107,8 @@ class WorkflowResourceSpec
   private def contentWith(id: String, operatorType: String, besides: String = ""): String =
     s"""{"versions":[],"externalResources":[],"results":[{"id":"$id:output-0",""" +
       s""""operation":"$id","port":"output-0","kept":false,"position":{"x":200,"y":0}}],""" +
-      s""""operations":[{"id":"$id","operatorType":"$operatorType","operatorVersion":"1",""" +
+      s""""resultVersions":[],"operations":[{"id":"$id","operatorType":"$operatorType",""" +
+      s""""operatorVersion":"1",""" +
       s""""settings":{},"inputPorts":[],"outputPorts":[{"portID":"output-0"}],""" +
       s""""position":{"x":0,"y":0}}],"reads":[],"notes":[],""" +
       s""""settings":{"dataTransferBatchSize":400}$besides}"""
@@ -1117,8 +1118,8 @@ class WorkflowResourceSpec
 
   /** A workflow's content with nothing on it, as the app saves it. */
   private val emptyContent =
-    """{"versions":[],"externalResources":[],"results":[],"operations":[],"reads":[],""" +
-      """"notes":[],"settings":{"dataTransferBatchSize":400}}"""
+    """{"versions":[],"externalResources":[],"results":[],"resultVersions":[],"operations":[],""" +
+      """"reads":[],"notes":[],"settings":{"dataTransferBatchSize":400}}"""
 
   private def grantAccess(wid: Integer, user: User, privilege: PrivilegeEnum): Unit =
     ResourceFixtures.share(getDSLContext, wid, user.getUid, privilege)

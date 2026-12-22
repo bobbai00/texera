@@ -35,6 +35,7 @@ import jakarta.ws.rs.{
 import org.apache.texera.amber.core.storage.{
   FileResolver,
   RepositoryVersionResolver,
+  ResultTableResolver,
   VersionPathResolver
 }
 import org.apache.texera.amber.core.virtualidentity.{ExecutionIdentity, WorkflowIdentity}
@@ -180,6 +181,8 @@ object RunCompilationResource {
   * @param bindingsFor     what a run's plan is bound to, for a user, on a unit with a GPU or not
   * @param repositoriesFor what pins the dataset and model versions a change names, for a user
   * @param versionPathsFor what finds the paths of the versions a workflow names, for a user
+  * @param resultTablesFor what finds the tables of the versions of results a workflow names, for
+  *                        a user
   */
 @Consumes(Array(MediaType.APPLICATION_JSON))
 @Produces(Array(MediaType.APPLICATION_JSON))
@@ -189,6 +192,7 @@ class RunCompilationResource(
     bindingsFor: (Integer, Boolean) => CompileFor.Run,
     repositoriesFor: Integer => RepositoryVersionResolver,
     versionPathsFor: Integer => VersionPathResolver,
+    resultTablesFor: Integer => ResultTableResolver,
     compiles: ExecutorService,
     compileDeadline: FiniteDuration
 ) extends LazyLogging {
@@ -199,6 +203,7 @@ class RunCompilationResource(
       PlanToRun.bindingsFor,
       PlanToRun.repositoriesFor,
       FileResolver.versionPathsFor,
+      ResultTableResolver.forUser,
       RunCompilationResource.compiles,
       RunCompilationResource.CompileDeadline
     )
@@ -219,6 +224,7 @@ class RunCompilationResource(
         val logicalPlan = WorkflowToPlan.make(
           request.workflow,
           versionPathsFor(uid),
+          resultTablesFor(uid),
           Option(request.target).flatten
         )
         val run = new WorkflowContext(

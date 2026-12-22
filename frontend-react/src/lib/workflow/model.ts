@@ -18,8 +18,8 @@
  */
 
 // A workflow as it is saved, edited and sent (design/workflow-graph.md): a graph of two kinds of nodes. Resources are
-// the versions of datasets and models it reads, the external resources its code was made from, and the results its
-// operations make; operations make results from what they read. A result names the operation and the output port that
+// the versions of datasets and models it reads, the external resources its code was made from, the versions of results
+// workflows keep that it reads, and the results its operations make; operations make results from what they read. A result names the operation and the output port that
 // make it, its "makes" edge, and a read names what an operation reads and the port it reads it into, its "reads" edge.
 // The shape is the contract's (api/workflow.tsp), so nothing is renamed on the way in or out.
 
@@ -29,6 +29,7 @@ import type {
   Point,
   Read,
   ResultNode,
+  ResultVersionNode,
   VersionNode,
   WorkflowContent,
   WorkflowSettings,
@@ -44,13 +45,14 @@ export type {
   Port,
   Read,
   ResultNode,
+  ResultVersionNode,
   VersionNode,
   WorkflowContent,
   WorkflowSettings,
 } from "@/lib/contract/gen";
 
-/** A node of a workflow that an operation reads: a version, an external resource or a result. */
-export type ResourceNode = VersionNode | ExternalResourceNode | ResultNode;
+/** A node of a workflow that an operation reads: a version, an external resource, a version of a result or a result. */
+export type ResourceNode = VersionNode | ExternalResourceNode | ResultVersionNode | ResultNode;
 
 /** Some of a workflow, such as what is copied from it, pasted into it or added to it at once. */
 export type WorkflowPiece = Omit<WorkflowContent, "settings">;
@@ -62,6 +64,7 @@ export const emptyPiece: WorkflowPiece = {
   versions: [],
   externalResources: [],
   results: [],
+  resultVersions: [],
   operations: [],
   reads: [],
   notes: [],
@@ -91,7 +94,7 @@ export function resultIdOf(operation: string, port: string): string {
 }
 
 /** A new id of a node or an edge that is not an operation, which says what it is. Nothing reads it back. */
-export function newNodeId(kind: "version" | "external-resource" | "read" | "note"): string {
+export function newNodeId(kind: "version" | "external-resource" | "result-version" | "read" | "note"): string {
   return `${kind}-${crypto.randomUUID()}`;
 }
 
@@ -116,19 +119,27 @@ export function portSetting(port: string): string | undefined {
 
 /** What kind of node a resource is, by where the workflow keeps it; none for an id it does not have. */
 export function resourceKind(
-  content: Pick<WorkflowContent, "versions" | "externalResources" | "results">,
+  content: Pick<WorkflowContent, "versions" | "externalResources" | "results" | "resultVersions">,
   id: string
-): "version" | "external-resource" | "result" | undefined {
+): "version" | "external-resource" | "result" | "result-version" | undefined {
   if (content.results.some(each => each.id === id)) return "result";
   if (content.versions.some(each => each.id === id)) return "version";
   if (content.externalResources.some(each => each.id === id)) return "external-resource";
+  if (content.resultVersions.some(each => each.id === id)) return "result-version";
   return undefined;
 }
 
 /** Every node of a workflow that has a place, by its id. */
 export function placesOf(content: WorkflowPiece): Record<string, Point> {
   const places: Record<string, Point> = {};
-  for (const part of [content.versions, content.externalResources, content.results, content.operations, content.notes])
+  for (const part of [
+    content.versions,
+    content.externalResources,
+    content.results,
+    content.resultVersions,
+    content.operations,
+    content.notes,
+  ])
     for (const node of part) places[node.id] = node.position;
   return places;
 }

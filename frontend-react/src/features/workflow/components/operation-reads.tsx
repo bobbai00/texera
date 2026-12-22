@@ -20,6 +20,7 @@
 import { cn } from "cn";
 import { XIcon } from "lucide-react";
 import { Fragment } from "react";
+import { useResultVersionWords } from "@/components/canvas/use-result-version-words";
 import { useVersionWords } from "@/components/canvas/use-version-words";
 import { PageLink } from "@/components/layout/page-link";
 import { resourceKinds } from "@/components/resource/kinds";
@@ -31,6 +32,7 @@ import {
   portSetting,
   type Read,
   readsInto,
+  type ResultVersionNode,
   type VersionNode,
   type WorkflowContent,
 } from "@/lib/workflow/model";
@@ -109,14 +111,23 @@ export function OperationReads({ content, operation, schemas, reader, onRemove }
 }
 
 /**
- * What a read reads, in words: the result of an operation, a version and the file in it, or an external resource and
- * the file in it that code was made from, which opens there.
+ * What a read reads, in words: the result of an operation, a version of a result a workflow keeps, a version and the
+ * file in it, or an external resource and the file in it that code was made from, which opens there.
  */
 function ReadName({ content, read, schemas, reader }: Omit<OperationReadsProps, "operation"> & { read: Read }) {
   const result = content.results.find(each => each.id === read.resource);
   if (result) {
     const maker = content.operations.find(each => each.id === result.operation);
     return <>The result of {maker ? operatorName(maker, schemas) : "an operation"}</>;
+  }
+  const kept = content.resultVersions.find(each => each.id === read.resource);
+  if (kept) {
+    return (
+      <ResultVersionName
+        version={kept}
+        reader={reader}
+      />
+    );
   }
   const version = content.versions.find(each => each.id === read.resource);
   if (version) {
@@ -158,6 +169,11 @@ export function VersionName({ version, file, reader }: { version: VersionNode; f
   );
 }
 
+/** A version of a result a workflow keeps, by the names the catalog gives it. */
+export function ResultVersionName({ version, reader }: { version: ResultVersionNode; reader: Reader }) {
+  return <>{useResultVersionWords(version, reader)}</>;
+}
+
 interface RemoveReadProps extends Pick<OperationReadsProps, "content" | "schemas" | "reader"> {
   read: Read;
   /** The input or the setting it reads into, as the card names it. */
@@ -167,6 +183,17 @@ interface RemoveReadProps extends Pick<OperationReadsProps, "content" | "schemas
 
 /** The button that removes a read, named by what it reads, and into what. */
 function RemoveRead({ content, read, into, schemas, reader, onRemove }: RemoveReadProps) {
+  const kept = content.resultVersions.find(each => each.id === read.resource);
+  if (kept) {
+    return (
+      <RemoveResultVersionRead
+        version={kept}
+        into={into}
+        reader={reader}
+        onRemove={onRemove}
+      />
+    );
+  }
   const version = content.versions.find(each => each.id === read.resource);
   if (version) {
     return (
@@ -190,6 +217,22 @@ function RemoveRead({ content, read, into, schemas, reader, onRemove }: RemoveRe
   return (
     <RemoveButton
       words={words}
+      into={into}
+      onRemove={onRemove}
+    />
+  );
+}
+
+/** The button that removes the read of a version of a result, named by the names the catalog gives it. */
+function RemoveResultVersionRead({
+  version,
+  into,
+  reader,
+  onRemove,
+}: Pick<RemoveReadProps, "into" | "reader" | "onRemove"> & { version: ResultVersionNode }) {
+  return (
+    <RemoveButton
+      words={useResultVersionWords(version, reader)}
       into={into}
       onRemove={onRemove}
     />

@@ -295,6 +295,7 @@ export class Backend {
       versions: [],
       externalResources: [],
       results: [],
+      resultVersions: [],
       operations: [],
       reads: [],
       notes: [],

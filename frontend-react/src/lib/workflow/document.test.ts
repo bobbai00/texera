@@ -28,6 +28,8 @@ import {
   readCode,
   readFile,
   readParameter,
+  readResultVersion,
+  resultVersion,
   version,
   workflowContent,
 } from "@/testing/workflow";
@@ -62,6 +64,8 @@ const limit = operation("Limit", "limit", { limit: 10 });
 const penguins = version("penguins", 7, 1);
 const resnet = version("resnet", 9, 3);
 const repo = externalResource("repo", 21, "9f3b2c1");
+/** Version 3 of a result another workflow keeps. */
+const counts = resultVersion("counts", 40, 3);
 /** A UDF whose code declares a parameter that takes the weights of a model. */
 const udf = operation("PythonUDFV2", "udf", {
   [codeProperty]: "yield tuple_\n",
@@ -288,6 +292,20 @@ describe("WorkflowDocument", () => {
       expect(ids(document.content().operations)).toEqual(["adelie", "filter", "limit", "scan", "udf"]);
     });
 
+    it("puts a version of a result on the workflow, reads it into a data port, and takes it off with its reads", () => {
+      const document = pipeline();
+
+      expect(document.add({ resultVersions: [counts] })).toBeUndefined();
+      expect(document.read(readResultVersion("counts", "limit"))).toBeUndefined();
+
+      expect(document.content().resultVersions).toEqual([counts]);
+      expect(ids(document.content().reads)).toContain("counts->limit:0");
+      document.remove(["counts"]);
+      expect(document.content().resultVersions).toEqual([]);
+      expect(ids(document.content().reads)).not.toContain("counts->limit:0");
+      expect(ids(document.content().operations)).toEqual(["filter", "limit", "scan"]);
+    });
+
     it("refuses a node whose id is on the workflow already, says why, and puts nothing on", () => {
       const document = pipeline();
       const before = document.content();
@@ -403,7 +421,7 @@ describe("WorkflowDocument", () => {
       [
         "a version into a data port",
         { id: "penguins->filter:0", resource: "penguins", operation: "filter", port: "input-0" },
-        "Filter reads only results into input 1.",
+        "Filter reads only results and versions of results into input 1.",
       ],
       [
         "a result into a setting",
@@ -703,6 +721,7 @@ describe("WorkflowDocument", () => {
           [penguins]
         ),
         externalResources: [repo],
+        resultVersions: [counts],
         notes: [note("note", { x: 0, y: 300 }, fromAda)],
         settings: { dataTransferBatchSize: 1000 },
       };
@@ -891,6 +910,7 @@ describe("applyChanges", () => {
       ...copy,
       versions: copy.versions.filter(each => each.id !== "resnet"),
       externalResources: [repo],
+      resultVersions: [counts],
     }));
     mine.add({ versions: [version("adelie", 7, 2)] });
 
@@ -898,6 +918,7 @@ describe("applyChanges", () => {
 
     expect(ids(mine.content().versions)).toEqual(["adelie", "penguins"]);
     expect(mine.content().externalResources).toEqual([repo]);
+    expect(mine.content().resultVersions).toEqual([counts]);
   });
 
   it("changes the workflow's settings, and nothing at all when nothing changed", () => {

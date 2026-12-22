@@ -33,7 +33,16 @@ import {
 } from "@/lib/workflow/model";
 import { fileSetting } from "@/lib/workflow/resources";
 import { brokenRules } from "@/lib/workflow/rules";
-import { operation, piece, read, readFile, schemaOf, version, workflowContent } from "@/testing/workflow";
+import {
+  operation,
+  piece,
+  read,
+  readFile,
+  resultVersion,
+  schemaOf,
+  version,
+  workflowContent,
+} from "@/testing/workflow";
 import { newOperationPiece, operationPieceAt, portsToRead, resultsMadeBy, underEverything, whyNotFrom } from "./edit";
 import { columnGap, graphSizes, rowGap } from "./layout";
 
@@ -81,6 +90,7 @@ function withPiece(content: WorkflowContent, added: WorkflowPiece): WorkflowCont
     versions: [...content.versions, ...added.versions],
     externalResources: [...content.externalResources, ...added.externalResources],
     results: [...content.results, ...added.results],
+    resultVersions: [...content.resultVersions, ...added.resultVersions],
     operations: [...content.operations, ...added.operations],
     reads: [...content.reads, ...added.reads],
     notes: [...content.notes, ...added.notes],
@@ -281,7 +291,8 @@ describe("underEverything", () => {
 describe("portsToRead", () => {
   /**
    * A scan that reads a version and one that reads nothing yet, a filter and a chart that read the scan's result, a
-   * join, and a UDF whose code takes a model; a model and an external resource that nothing reads yet.
+   * join, and a UDF whose code takes a model; a model, an external resource and a version of a result another workflow
+   * keeps, which nothing reads yet.
    */
   const content = {
     ...workflowContent(
@@ -297,6 +308,7 @@ describe("portsToRead", () => {
       [penguins, resnet]
     ),
     externalResources: [brainglobe],
+    resultVersions: [resultVersion("counts", 40, 3)],
   };
   const operationOf = (workflow: WorkflowContent, id: string): OperationNode => {
     const found = workflow.operations.find(each => each.id === id);
@@ -322,6 +334,15 @@ describe("portsToRead", () => {
 
   it("offers a result nothing of an operation without inputs", () => {
     expect(portsOf("filter:output-0", "fresh")).toEqual([]);
+  });
+
+  it("offers a version of a result a workflow keeps to each input, as a result, and to no setting or code", () => {
+    expect(portsOf("counts", "join")).toEqual([
+      { port: "input-0", label: "left", file: false },
+      { port: "input-1", label: "right", file: false },
+    ]);
+    expect(portsOf("counts", "fresh")).toEqual([]);
+    expect(portsOf("counts", "udf")).toEqual([{ port: "input-0", label: "Input 1", file: false }]);
   });
 
   it("offers a version to the setting that names a file, with a file to choose, and to a parameter that takes one", () => {

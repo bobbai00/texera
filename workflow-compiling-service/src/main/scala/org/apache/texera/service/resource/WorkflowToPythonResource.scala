@@ -25,7 +25,7 @@ import io.dropwizard.auth.Auth
 import jakarta.annotation.security.RolesAllowed
 import jakarta.ws.rs.core.MediaType
 import jakarta.ws.rs.{Consumes, POST, Path, Produces}
-import org.apache.texera.amber.core.storage.FileResolver
+import org.apache.texera.amber.core.storage.{FileResolver, ResultTableResolver}
 import org.apache.texera.amber.core.tuple.Schema
 import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.{PortIdentity, WorkflowContext}
@@ -84,7 +84,11 @@ class WorkflowToPythonResource extends LazyLogging {
       @Auth user: SessionUser
   ): WorkflowToPythonResponse = {
     try {
-      val logicalPlanPojo = WorkflowToPlan.make(workflow, FileResolver.versionPathsFor(user.getUid))
+      val logicalPlanPojo = WorkflowToPlan.make(
+        workflow,
+        FileResolver.versionPathsFor(user.getUid),
+        ResultTableResolver.forUser(user.getUid)
+      )
       val logicalPlan = LogicalPlan(logicalPlanPojo)
       // Two things come from compiling first. A scan source generates its reader from the
       // schema it reads off the file, and that schema can only be read from a resolved URI,

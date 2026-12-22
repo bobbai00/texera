@@ -28,6 +28,7 @@ import type {
   OperationNode,
   Read,
   ResultNode,
+  ResultVersionNode,
   VersionNode,
   WorkflowContent,
 } from "./model";
@@ -49,7 +50,7 @@ export interface OperationChange {
 }
 
 /** A resource that is put on a workflow: a version or an external resource. */
-export type PutResource = VersionNode | ExternalResourceNode;
+export type PutResource = VersionNode | ExternalResourceNode | ResultVersionNode;
 
 export interface WorkflowDiff {
   /** What was compared: the changes lead from before to after. */
@@ -58,7 +59,7 @@ export interface WorkflowDiff {
   added: OperationNode[];
   removed: OperationNode[];
   changed: OperationChange[];
-  /** The versions and external resources put on the workflow, and those taken off. */
+  /** The versions, the versions of results and the external resources put on the workflow, and those taken off. */
   put: PutResource[];
   takenOff: PutResource[];
   /** The results whose keeping changed, as they are after. */
@@ -89,8 +90,8 @@ export function diffContent(before: WorkflowContent, after: WorkflowContent): Wo
     const fields = valueChanges(ownValues(old), ownValues(operation));
     if (settings.length + fields.length > 0) changed.push({ operation, settings, fields });
   }
-  const beforePut: PutResource[] = [...before.versions, ...before.externalResources];
-  const afterPut: PutResource[] = [...after.versions, ...after.externalResources];
+  const beforePut: PutResource[] = [...before.versions, ...before.externalResources, ...before.resultVersions];
+  const afterPut: PutResource[] = [...after.versions, ...after.externalResources, ...after.resultVersions];
   const beforeResults = byId(before.results);
   const beforeReads = byId(before.reads);
   const afterReads = byId(after.reads);
@@ -169,6 +170,10 @@ export function shownWith(diff: WorkflowDiff): WorkflowContent {
     externalResources: [
       ...after.externalResources.filter(node => !off.has(node.id)),
       ...before.externalResources.filter(node => off.has(node.id)),
+    ],
+    resultVersions: [
+      ...after.resultVersions.filter(node => !off.has(node.id)),
+      ...before.resultVersions.filter(node => off.has(node.id)),
     ],
     results: [...after.results, ...before.results.filter(result => gone.has(result.operation))],
     operations: [...after.operations, ...removed],

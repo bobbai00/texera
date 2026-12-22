@@ -25,6 +25,8 @@ import {
   read,
   readCode,
   readFile,
+  readResultVersion,
+  resultVersion,
   version,
   workflowContent,
 } from "@/testing/workflow";
@@ -48,16 +50,22 @@ import {
 const comment = { content: "Grams?", creationTime: "2026-12-20T10:00:00.000Z", creatorName: "Ada", creatorID: 1 };
 
 /**
- * A version of penguins that a scan reads a file of, a UDF that reads the scan's result and whose code was made from a
- * file of a repository, and a note.
+ * A version of penguins that a scan reads a file of, a UDF that reads the scan's result and a version of a result
+ * another workflow keeps, and whose code was made from a file of a repository, and a note.
  */
 const content = {
   ...workflowContent(
     [operation("CSVFileScan", "scan"), operation("PythonUDFV2", "udf")],
-    [read("scan", "udf"), readFile("penguins", "scan", "penguins.csv"), readCode("repo", "udf", "analysis.py")],
+    [
+      read("scan", "udf"),
+      readFile("penguins", "scan", "penguins.csv"),
+      readCode("repo", "udf", "analysis.py"),
+      readResultVersion("counts", "udf"),
+    ],
     [version("penguins", 7, 1, { x: -300, y: 0 })]
   ),
   externalResources: [externalResource("repo", 21, "9f3b2c1", "brainglobe-utils", { x: -300, y: 100 })],
+  resultVersions: [resultVersion("counts", 40, 3, { x: -300, y: 300 })],
   notes: [note("note", { x: 0, y: 200 }, comment)],
 };
 
@@ -126,10 +134,11 @@ describe("the ports that are not data ports", () => {
 });
 
 describe("resourceKind", () => {
-  it("says whether an id on a workflow is a version, an external resource or a result, and nothing of the rest", () => {
+  it("says whether an id on a workflow is a version, an external resource, a result or a version of one, and nothing of the rest", () => {
     expect(resourceKind(content, "penguins")).toBe("version");
     expect(resourceKind(content, "repo")).toBe("external-resource");
     expect(resourceKind(content, "scan:output-0")).toBe("result");
+    expect(resourceKind(content, "counts")).toBe("result-version");
     expect(resourceKind(content, "scan")).toBeUndefined();
     expect(resourceKind(content, "note")).toBeUndefined();
   });
@@ -142,6 +151,7 @@ describe("placesOf", () => {
       repo: { x: -300, y: 100 },
       "scan:output-0": content.results[0].position,
       "udf:output-0": content.results[1].position,
+      counts: { x: -300, y: 300 },
       scan: { x: 0, y: 0 },
       udf: { x: 300, y: 0 },
       note: { x: 0, y: 200 },
@@ -151,7 +161,11 @@ describe("placesOf", () => {
 
 describe("readsInto", () => {
   it("gives the reads into one operation, in the workflow's order", () => {
-    expect(readsInto(content, "udf")).toEqual([read("scan", "udf"), readCode("repo", "udf", "analysis.py")]);
+    expect(readsInto(content, "udf")).toEqual([
+      read("scan", "udf"),
+      readCode("repo", "udf", "analysis.py"),
+      readResultVersion("counts", "udf"),
+    ]);
     expect(readsInto(content, "scan")).toEqual([readFile("penguins", "scan", "penguins.csv")]);
     expect(readsInto(content, "gone")).toEqual([]);
   });

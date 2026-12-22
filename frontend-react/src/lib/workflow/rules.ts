@@ -68,6 +68,7 @@ const lists = {
   versions: "versions",
   externalResources: "external resources",
   results: "results",
+  resultVersions: "versions of results",
   operations: "operations",
   reads: "reads",
   notes: "notes",
@@ -138,6 +139,7 @@ function idRules(content: WorkflowContent): BrokenRule[] {
     content.versions,
     content.externalResources,
     content.results,
+    content.resultVersions,
     content.operations,
     content.reads,
     content.notes,
@@ -227,7 +229,10 @@ function readRules(content: WorkflowContent, operations: Map<string, OperationNo
   });
 }
 
-/** Why a read cannot be: of what it reads, a result, a version or an external resource, and of where it goes. */
+/**
+ * Why a read cannot be: of what it reads, a result, a version of one, a version of a dataset or a model or an external
+ * resource, and of where it goes.
+ */
 function readProblem(content: WorkflowContent, read: Read, operation: OperationNode | undefined): string | undefined {
   if (!operation) return "Something is read into an operation that is not on the workflow.";
   const name = nameOf(operation);
@@ -238,7 +243,9 @@ function readProblem(content: WorkflowContent, read: Read, operation: OperationN
   const into = portName(operation, read.port);
   switch (kind) {
     case "data":
-      return what === "result" ? undefined : `${name} reads only results into ${into}.`;
+      return what === "result" || what === "result-version"
+        ? undefined
+        : `${name} reads only results and versions of results into ${into}.`;
     case "setting":
       return what === "version" ? undefined : `${name} reads a version of a dataset or a model into ${into}.`;
     case "parameter":
@@ -272,7 +279,12 @@ function arityRules(content: WorkflowContent, operations: Map<string, OperationN
 }
 
 /** What a person calls what a read reads, by the kind of node it is. */
-const thingNames = { result: "result", version: "version", "external-resource": "external resource" } as const;
+const thingNames = {
+  result: "result",
+  "result-version": "version of a result",
+  version: "version",
+  "external-resource": "external resource",
+} as const;
 
 /**
  * An operation reads the same thing into a port once: the same resource, with the same file and symbol. One that

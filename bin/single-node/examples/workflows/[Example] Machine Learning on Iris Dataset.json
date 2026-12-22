@@ -193,6 +193,7 @@
       }
     }
   ],
+  "resultVersions": [],
   "operations": [
     {
       "id": "CSVFileScan-operator-e6f7be3d-492b-4cd1-8d74-dafa9fab94e9",

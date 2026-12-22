@@ -30,6 +30,7 @@ import org.apache.texera.common.compiler.workflow.{
   Port,
   Read,
   ResultNode,
+  ResultVersionNode,
   VersionNode,
   WorkflowContent
 }
@@ -46,6 +47,7 @@ final class WorkflowGraph private (val workflow: WorkflowContent) {
 
   val operations: Seq[OperationNode] = workflow.getOperations.asScala.toSeq
   val results: Seq[ResultNode] = workflow.getResults.asScala.toSeq
+  val resultVersions: Seq[ResultVersionNode] = workflow.getResultVersions.asScala.toSeq
   val reads: Seq[Read] = workflow.getReads.asScala.toSeq
   private val versions: Seq[VersionNode] = workflow.getVersions.asScala.toSeq
   private val externalResources: Seq[ExternalResourceNode] =
@@ -54,6 +56,8 @@ final class WorkflowGraph private (val workflow: WorkflowContent) {
   val operation: Map[String, OperationNode] = operations.map(node => node.getId -> node).toMap
   val result: Map[String, ResultNode] = results.map(node => node.getId -> node).toMap
   val version: Map[String, VersionNode] = versions.map(node => node.getId -> node).toMap
+  val resultVersion: Map[String, ResultVersionNode] =
+    resultVersions.map(node => node.getId -> node).toMap
 
   /** The reads into each operation, by the operation's id, in the workflow's order. */
   val readsInto: Map[String, Seq[Read]] = reads.groupBy(_.getOperation)
@@ -86,6 +90,7 @@ final class WorkflowGraph private (val workflow: WorkflowContent) {
       "a version" -> versions.map(_.getId),
       "an external resource" -> externalResources.map(_.getId),
       "a result" -> results.map(_.getId),
+      "a version of a result" -> resultVersions.map(_.getId),
       "an operation" -> operations.map(_.getId),
       "a read" -> reads.map(_.getId),
       "a note" -> workflow.getNotes.asScala.toSeq.map(_.getId)
@@ -152,18 +157,19 @@ final class WorkflowGraph private (val workflow: WorkflowContent) {
   // A read reads a node of the workflow into a port its operation has, which takes what it reads.
   private def readProblem(read: Read): Option[String] = {
     val (id, what, port) = (read.getId, read.getResource, read.getPort)
+    val has = result.contains(what) || resultVersion.contains(what) || version.contains(what) ||
+      externalResource(what)
     operation.get(read.getOperation) match {
       case None =>
         Some(s"Read $id is into operation ${read.getOperation}, which the workflow does not have.")
-      case Some(_)
-          if !(result.contains(what) || version.contains(what) || externalResource(what)) =>
+      case Some(_) if !has =>
         Some(s"Read $id reads $what, which the workflow does not have.")
       case Some(reader) =>
         val into = s"Read $id reads $what into $port of operation ${reader.getId}"
         kindOfPort(reader, port) match {
           case None => Some(s"$into, which has no such port.")
-          case Some(DataPort) if !result.contains(what) =>
-            Some(s"$into: a data port reads results.")
+          case Some(DataPort) if !(result.contains(what) || resultVersion.contains(what)) =>
+            Some(s"$into: a data port reads results and versions of results.")
           case Some(SettingPort) if !version.contains(what) =>
             Some(s"$into: a setting reads a version of a dataset or of a model.")
           case Some(ParameterPort) if !version.contains(what) =>
@@ -273,6 +279,7 @@ object WorkflowGraph {
       ("versions", "version", workflow.getVersions),
       ("external resources", "external resource", workflow.getExternalResources),
       ("results", "result", workflow.getResults),
+      ("versions of results", "version of a result", workflow.getResultVersions),
       ("operations", "operation", workflow.getOperations),
       ("reads", "read", workflow.getReads),
       ("notes", "note", workflow.getNotes)

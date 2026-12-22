@@ -20,7 +20,7 @@
 package org.apache.texera.common.compiler
 
 import com.fasterxml.jackson.databind.node.ObjectNode
-import org.apache.texera.amber.core.storage.VersionPathResolver
+import org.apache.texera.amber.core.storage.{ResultTable, ResultTableResolver, VersionPathResolver}
 import org.apache.texera.amber.operator.LogicalOp
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.WorkflowGraph.{
@@ -39,6 +39,7 @@ import org.apache.texera.common.compiler.workflow.{
   Port,
   Read,
   ResultNode,
+  ResultVersionNode,
   VersionNode,
   WorkflowContent,
   WorkflowSettings
@@ -115,9 +116,20 @@ object WorkflowOf {
   /** Finds the path of each of [[versions]], for whoever the specs compile for. */
   val paths: VersionPathResolver = pathsOf(versions)
 
+  /** Finds the table of each version of a result in `tables`, by its ids, for whoever the specs compile for. */
+  def tablesOf(tables: Map[(Int, Int), ResultTable]): ResultTableResolver =
+    (rid, vno) => tables.get((rid, vno))
+
+  /** Finds no version of a result: the specs' workflows read none unless a spec gives some. */
+  val tables: ResultTableResolver = tablesOf(Map.empty)
+
   /** A version node `id` of version `vno` of resource `rid`. */
   def version(id: String, ids: (Int, Int)): VersionNode =
     new VersionNode(id, ids._1, ids._2, origin)
+
+  /** A node `id` of version `vno` of the result `rid`. */
+  def resultVersion(id: String, ids: (Int, Int)): ResultVersionNode =
+    new ResultVersionNode(id, ids._1, ids._2, origin)
 
   /** A read of `resource` into port `port` of operation `reader`. */
   def read(resource: String, reader: String, port: String = "input-0"): Read =
@@ -132,7 +144,8 @@ object WorkflowOf {
       reads: Seq[Read] = Nil,
       versions: Seq[VersionNode] = Nil,
       external: Seq[ExternalResourceNode] = Nil,
-      results: Option[Seq[ResultNode]] = None
+      results: Option[Seq[ResultNode]] = None,
+      resultVersions: Seq[ResultVersionNode] = Nil
   ): WorkflowContent =
     new WorkflowContent(
       versions.asJava,
@@ -142,6 +155,7 @@ object WorkflowOf {
           operations.flatMap(node => portsOf(node).map(port => made(node.getId, port = port)))
         )
         .asJava,
+      resultVersions.asJava,
       operations.asJava,
       reads.asJava,
       java.util.List.of(),

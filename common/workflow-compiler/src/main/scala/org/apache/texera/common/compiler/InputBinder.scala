@@ -24,6 +24,7 @@ import org.apache.texera.amber.core.executor.{FileListing, InputFile, OperatorIn
 import org.apache.texera.amber.core.storage.ListedFile
 import org.apache.texera.amber.core.virtualidentity.OperatorIdentity
 import org.apache.texera.amber.operator.source.dataset.FileListerSourceOpDesc
+import org.apache.texera.amber.operator.source.result.ResultScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.ScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.file.FileScanOpDesc
@@ -46,6 +47,8 @@ import scala.collection.mutable.ArrayBuffer
   *    File Listers upstream of it list, through any path of operators, and one with no File
   *    Lister upstream is an error, whatever the compile is for. For a run, it reads the files
   *    listed upstream of it, at the places the listings give.
+  *  - A Stored Result reads the table of a version of a result, which the compiler found for the
+  *    plan's user before ([[WorkflowToPlan]]). For a run, it reads that table.
   *
   * A file of a run is given its place in the file space (design/file-space.md): the folder of
   * the version it is of, and its path there. A plan holds no link to a file and no secret; the
@@ -90,7 +93,13 @@ private[compiler] class InputBinder(
         val upstreamListers = fileListers.map(_.operatorIdentifier).filter(upstream.contains)
         fileScan.operatorIdentifier -> readBy(fileScan, upstreamListers, listings)
     }
-    (scanned ++ listed ++ read).filter(_._2 != OperatorInputs.defaultInstance).toMap
+    val stored = forRun.toSeq.flatMap { _ =>
+      plan.operators.collect {
+        case scan: ResultScanSourceOpDesc =>
+          scan.operatorIdentifier -> OperatorInputs(results = Seq(scan.uri))
+      }
+    }
+    (scanned ++ listed ++ read ++ stored).filter(_._2 != OperatorInputs.defaultInstance).toMap
   }
 
   private def readBy(scan: ScanSourceOpDesc): OperatorInputs =

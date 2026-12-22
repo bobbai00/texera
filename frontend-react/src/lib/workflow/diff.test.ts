@@ -18,7 +18,18 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { externalResource, note, operation, piece, read, readFile, version, workflowContent } from "@/testing/workflow";
+import {
+  externalResource,
+  note,
+  operation,
+  piece,
+  read,
+  readFile,
+  readResultVersion,
+  resultVersion,
+  version,
+  workflowContent,
+} from "@/testing/workflow";
 import { diffContent, isUnchanged, marksOf, sameValue, shownWith, summaryOf } from "./diff";
 import type { WorkflowContent } from "./model";
 
@@ -140,6 +151,19 @@ describe("diffContent", () => {
     expect(summaryOf(diff)).toEqual(["Put on 2 resources", "Took off a resource"]);
   });
 
+  it("finds a version of a result put on, and the read of it, apart from the versions of datasets", () => {
+    const after = changed(content => {
+      content.resultVersions = [resultVersion("counts", 40, 3)];
+      content.reads.push(readResultVersion("counts", "limit", 0));
+    });
+
+    const diff = diffContent(before, after);
+
+    expect(diff.put).toEqual(after.resultVersions);
+    expect(diff.takenOff).toEqual([]);
+    expect(diff.addedReads.map(each => each.id)).toEqual(["counts->limit:0"]);
+  });
+
   it("finds the results whose keeping changed, and a new one that is kept", () => {
     const after = changed(content => {
       keep(content, "filter:output-0");
@@ -246,6 +270,21 @@ describe("shownWith and marksOf", () => {
       repo: "added",
       "limit:output-0": "changed",
     });
+  });
+
+  it("puts a version of a result that was taken off back where it stood, with the reads of it, marked", () => {
+    const counts = resultVersion("counts", 40, 3);
+    const reading = changed(content => {
+      content.resultVersions = [counts];
+      content.reads.push(readResultVersion("counts", "limit", 0));
+    });
+    const diff = diffContent(reading, before);
+
+    const shown = shownWith(diff);
+
+    expect(shown.resultVersions).toEqual([counts]);
+    expect(shown.reads.map(each => each.id)).toContain("counts->limit:0");
+    expect(marksOf(diff)).toEqual({ counts: "removed", "counts->limit:0": "removed" });
   });
 });
 

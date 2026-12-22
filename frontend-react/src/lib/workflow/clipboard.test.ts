@@ -25,6 +25,8 @@ import {
   read,
   readCode,
   readFile,
+  readResultVersion,
+  resultVersion,
   version,
   workflowContent,
 } from "@/testing/workflow";
@@ -150,6 +152,26 @@ describe("freshPiece", () => {
     const [copied] = fresh.notes;
     expect(copied.id).toMatch(/^note-/);
     expect(copied).toEqual({ ...content.notes[0], id: copied.id, position: copied.position });
+  });
+
+  it("gives a version of a result a new id, and the reads of it the new id", () => {
+    const reading: WorkflowContent = {
+      ...content,
+      resultVersions: [resultVersion("counts", 40, 3)],
+      reads: [...content.reads.filter(each => each.operation !== "limit"), readResultVersion("counts", "limit", 0)],
+    };
+    const copied = pieceOf(reading, ["counts", "limit"]);
+    expect(readPiece(pieceText(copied))).toEqual(copied);
+
+    const fresh = freshPiece(copied, reading);
+
+    const [counts] = fresh.resultVersions;
+    expect(counts.id).toMatch(/^result-version-/);
+    expect(counts).toEqual({ ...reading.resultVersions[0], id: counts.id, position: counts.position });
+    const [limit] = fresh.operations;
+    expect(fresh.reads).toEqual([
+      expect.objectContaining({ resource: counts.id, operation: limit.id, port: "input-0" }),
+    ]);
   });
 
   it("puts the piece's top left corner where it is pasted, and moves all of it alike", () => {

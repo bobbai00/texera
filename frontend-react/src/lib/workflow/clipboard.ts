@@ -46,6 +46,7 @@ export function pieceOf(content: WorkflowContent, ids: readonly string[]): Workf
     versions: content.versions.filter(node => chosen.has(node.id)),
     externalResources: content.externalResources.filter(node => chosen.has(node.id)),
     results: content.results.filter(result => taken.has(result.operation)),
+    resultVersions: content.resultVersions.filter(node => chosen.has(node.id)),
     operations,
     reads: content.reads.filter(read => taken.has(read.operation)),
     notes: content.notes.filter(note => chosen.has(note.id)),
@@ -71,17 +72,21 @@ export function readPiece(text: string): WorkflowPiece | undefined {
     const value = read[key] ?? [];
     return Array.isArray(value) && value.every(is) ? value : undefined;
   };
-  const [versions, externalResources, results, operations, notes] = (
-    ["versions", "externalResources", "results", "operations", "notes"] as const
+  const [versions, externalResources, results, resultVersions, operations, notes] = (
+    ["versions", "externalResources", "results", "resultVersions", "operations", "notes"] as const
   ).map(key => part(key, isNode));
   const reads = part("reads", isRead);
-  if (!versions || !externalResources || !results || !operations || !notes || !reads) return undefined;
-  if (operations.length + versions.length + externalResources.length + notes.length === 0) return undefined;
+  if (!versions || !externalResources || !results || !resultVersions || !operations || !notes || !reads) {
+    return undefined;
+  }
+  const nodes = operations.length + versions.length + externalResources.length + resultVersions.length + notes.length;
+  if (nodes === 0) return undefined;
   // What each node is beyond its id and its place, adding it checks (rules.ts).
   return {
     versions: versions as WorkflowPiece["versions"],
     externalResources: externalResources as WorkflowPiece["externalResources"],
     results: results as WorkflowPiece["results"],
+    resultVersions: resultVersions as WorkflowPiece["resultVersions"],
     operations: operations as WorkflowPiece["operations"],
     reads: reads as WorkflowPiece["reads"],
     notes: notes as WorkflowPiece["notes"],
@@ -104,6 +109,7 @@ export function freshPiece(piece: WorkflowPiece, content: WorkflowContent, at?: 
   }
   for (const node of piece.versions) ids.set(node.id, newNodeId("version"));
   for (const node of piece.externalResources) ids.set(node.id, newNodeId("external-resource"));
+  for (const node of piece.resultVersions) ids.set(node.id, newNodeId("result-version"));
   for (const note of piece.notes) ids.set(note.id, newNodeId("note"));
   const there = new Set(Object.keys(placesOf(content)));
   const places = Object.values(placesOf(piece));
@@ -125,6 +131,7 @@ export function freshPiece(piece: WorkflowPiece, content: WorkflowContent, at?: 
       const operation = ids.get(result.operation);
       return operation ? [{ ...moved(result), operation }] : [];
     }),
+    resultVersions: piece.resultVersions.map(moved),
     operations: piece.operations.map(moved),
     reads,
     notes: piece.notes.map(moved),

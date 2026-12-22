@@ -219,6 +219,7 @@ export function nodesOf({ graph, places, statuses, results, schemas, marks, edit
 function readWords(resource: ResourceNode | undefined, operations: Map<string, Operation>): string {
   if (resource?.kind === "external-resource") return resource.node.name;
   if (resource?.kind === "result") return `the result of ${operations.get(resource.operation)?.name ?? "an operation"}`;
+  if (resource?.kind === "result-version") return `version ${resource.node.vno} of a kept result`;
   return "a version";
 }
 

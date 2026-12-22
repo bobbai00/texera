@@ -79,7 +79,13 @@ export function WorkflowMenu({ name, content, readonly, onArrange, map, onMapCha
         <DropdownMenuContent align="end">
           {!readonly && (
             <DropdownMenuItem
-              disabled={content.operations.length + content.versions.length + content.externalResources.length === 0}
+              disabled={
+                content.operations.length +
+                  content.versions.length +
+                  content.externalResources.length +
+                  content.resultVersions.length ===
+                0
+              }
               onSelect={onArrange}>
               <LayoutGridIcon />
               Arrange the workflow

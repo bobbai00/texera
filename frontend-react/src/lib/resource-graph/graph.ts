@@ -28,6 +28,7 @@ import {
   type OperationNode,
   portIndex,
   type Read,
+  type ResultVersionNode,
   resultsOf,
   type VersionNode,
   type WorkflowContent,
@@ -49,6 +50,13 @@ export interface ExternalResource {
   node: ExternalResourceNode;
 }
 
+/** A version of a result a workflow keeps, by its ids: the catalog says what the result is called. */
+export interface ResultVersionResource {
+  kind: "result-version";
+  id: string;
+  node: ResultVersionNode;
+}
+
 /** What one output port of an operation makes. */
 export interface ResultResource {
   kind: "result";
@@ -65,7 +73,7 @@ export interface ResultResource {
 }
 
 /** A resource on the graph: a node that operations read. */
-export type ResourceNode = VersionResource | ExternalResource | ResultResource;
+export type ResourceNode = VersionResource | ExternalResource | ResultVersionResource | ResultResource;
 
 /** How results are made: an operation, as an edge from everything it reads to each result it makes. */
 export interface Operation {
@@ -82,7 +90,10 @@ export interface Operation {
 }
 
 export interface ResourceGraph {
-  /** Each resource once: the versions, the external resources, then the results, each in the workflow's order. */
+  /**
+   * Each resource once: the versions, the external resources, the versions of results, then the results, each in the
+   * workflow's order.
+   */
   resources: ResourceNode[];
   /** Each operation once, in the workflow's order. */
   operations: Operation[];
@@ -118,6 +129,7 @@ export function resourceGraphOf(content: WorkflowContent, schemas: Map<string, O
     resources: [
       ...content.versions.map((node): VersionResource => ({ kind: "version", id: node.id, node })),
       ...content.externalResources.map((node): ExternalResource => ({ kind: "external-resource", id: node.id, node })),
+      ...content.resultVersions.map((node): ResultVersionResource => ({ kind: "result-version", id: node.id, node })),
       ...results,
     ],
     operations,

@@ -121,6 +121,8 @@ export function useGraphChanges({
     if (version) return { what: "this version", version };
     const external = content.externalResources.find(each => each.id === id);
     if (external) return { what: external.name };
+    const kept = content.resultVersions.find(each => each.id === id);
+    if (kept) return { what: `version ${kept.vno} of a kept result` };
     const result = content.results.find(each => each.id === id);
     if (!result) return undefined;
     const maker = content.operations.find(each => each.id === result.operation);
@@ -227,10 +229,15 @@ export function useGraphChanges({
   };
 }
 
-/** What an operation is added from, by its id on the canvas: a version, or a result, named by what made it. */
+/**
+ * What an operation is added from, by its id on the canvas: a version, or a result, named by what made it, or a version
+ * of a result a workflow keeps, which is read as a result is.
+ */
 function addedFrom(content: WorkflowContent, schemas: Map<string, OperatorSchema>, id: string): AddingFrom | undefined {
   const version = content.versions.find(each => each.id === id);
   if (version) return { version };
+  const kept = content.resultVersions.find(each => each.id === id);
+  if (kept) return { result: `version ${kept.vno} of a kept result` };
   const result = content.results.find(each => each.id === id);
   if (!result) return undefined;
   const maker = content.operations.find(each => each.id === result.operation);

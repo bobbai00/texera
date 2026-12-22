@@ -32,6 +32,7 @@ import {
   type Point,
   type Read,
   resultIdOf,
+  type ResultVersionNode,
   settingPort,
   type VersionNode,
   type WorkflowContent,
@@ -95,6 +96,21 @@ export function readParameter(from: string, to: string, parameter: string): Read
 }
 
 /** An external resource on a workflow, at a commit, by its id in the catalog and the name it had when put on. */
+/** A read of a version of a result a workflow keeps into an input port of an operation, as a result is read. */
+export function readResultVersion(from: string, to: string, inputPort = 0): Read {
+  return { id: `${from}->${to}:${inputPort}`, resource: from, operation: to, port: `input-${inputPort}` };
+}
+
+/** A version of a result a workflow keeps, by its ids, which a data port reads. */
+export function resultVersion(
+  id: string,
+  rid: number,
+  vno: number,
+  position: Point = { x: -300, y: 200 }
+): ResultVersionNode {
+  return { id, rid, vno, position };
+}
+
 export function externalResource(
   id: string,
   rid: number,
@@ -145,6 +161,7 @@ export function piece(
     versions: [],
     externalResources: [],
     results: placed.flatMap(resultsMadeBy),
+    resultVersions: [],
     operations: placed,
     reads,
     notes: [],
@@ -162,6 +179,7 @@ export function arranged(content: WorkflowContent): WorkflowContent {
     versions: placed(content.versions),
     externalResources: placed(content.externalResources),
     results: placed(content.results),
+    resultVersions: placed(content.resultVersions),
     operations: placed(content.operations),
     notes: placed(content.notes),
   };

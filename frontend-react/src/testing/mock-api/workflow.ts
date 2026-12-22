@@ -288,6 +288,7 @@ function unplaced(content: WorkflowContent): WorkflowContent {
     versions: at(content.versions),
     externalResources: at(content.externalResources),
     results: at(content.results),
+    resultVersions: at(content.resultVersions),
     operations: at(content.operations),
     reads: byId(content.reads),
     notes: at(content.notes),

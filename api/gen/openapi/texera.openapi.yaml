@@ -2654,13 +2654,13 @@ components:
           description: Its id on the workflow.
         resource:
           type: string
-          description: 'What is read: a version, an external resource or a result, by its id on the workflow.'
+          description: 'What is read: a version, an external resource, a result or a version of a result, by its id on the workflow.'
         operation:
           type: string
           description: The operation that reads it, by its id.
         port:
           type: string
-          description: "The port it is read into. A data port, by its id (input-0), reads results. The other ports stand for a setting, and each takes one resource: setting:<key> is a setting that names a file or a version, such as a scan's file, and parameter:<name> a parameter of a UDF that takes a version. The code port, code, takes one read of an external resource for each file the operation's code was made from."
+          description: "The port it is read into. A data port, by its id (input-0), reads results and versions of results. The other ports stand for a setting, and each takes one resource: setting:<key> is a setting that names a file or a version, such as a scan's file, and parameter:<name> a parameter of a UDF that takes a version. The code port, code, takes one read of an external resource for each file the operation's code was made from."
         file:
           type: string
           description: 'The file that is read: of a version, where the setting names a file; of an external resource, the file the code was made from.'
@@ -2855,6 +2855,28 @@ components:
         position:
           $ref: '#/components/schemas/Point'
       description: 'What one output port of an operation makes. Each output port of each operation makes one result, which comes and goes with the operation: the operation and the port are its one "makes" edge.'
+    ResultVersionNode:
+      type: object
+      required:
+        - id
+        - rid
+        - vno
+        - position
+      properties:
+        id:
+          type: string
+          description: Its id on the workflow.
+        rid:
+          allOf:
+            - $ref: '#/components/schemas/Rid'
+          description: The result.
+        vno:
+          allOf:
+            - $ref: '#/components/schemas/Vno'
+          description: The version's number among the result's versions.
+        position:
+          $ref: '#/components/schemas/Point'
+      description: A version of a result another workflow keeps, or this one, on a workflow. It names the version by its ids; the compiler reads the table the version holds, and a data port reads it as it reads a result made on the workflow.
     Rid:
       type: integer
       format: int32
@@ -2964,6 +2986,7 @@ components:
         - versions
         - externalResources
         - results
+        - resultVersions
         - operations
         - reads
         - notes
@@ -2981,6 +3004,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ResultNode'
+        resultVersions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResultVersionNode'
         operations:
           type: array
           items:

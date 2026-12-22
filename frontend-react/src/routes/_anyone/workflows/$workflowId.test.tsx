@@ -738,7 +738,9 @@ describe("a change the room refuses", () => {
     // Grace's change reaches the room as it is, as from a canvas that did not check it.
     applyChanges(grace.document.doc, before, versionIntoInput(before));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Filter reads only results into input 1.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Filter reads only results and versions of results into input 1."
+    );
     await waitFor(() => expect(grace.document.content().reads).toEqual(before.reads));
     expect(canvas().querySelector('.react-flow__edge[data-id="penguins->filter:0"]')).not.toBeInTheDocument();
   });
@@ -759,7 +761,9 @@ describe("a change the room refuses", () => {
     expect(await screen.findByRole("button", { name: "Follow Grace" })).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect((await askForChanges(wid, versionIntoInput)).status).toBe(409);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Filter reads only results into input 1.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Filter reads only results and versions of results into input 1."
+    );
   });
 });
 

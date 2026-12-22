@@ -19,11 +19,17 @@
 
 import { LayersIcon, XIcon } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
+import { useResultVersionWords } from "@/components/canvas/use-result-version-words";
 import { useVersionWords } from "@/components/canvas/use-version-words";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { Button } from "@/components/ui/button";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
-import { type ExternalResource, resourceGraphOf, type VersionResource } from "@/lib/resource-graph/graph";
+import {
+  type ExternalResource,
+  resourceGraphOf,
+  type ResultVersionResource,
+  type VersionResource,
+} from "@/lib/resource-graph/graph";
 import { resultStatusesOf } from "@/lib/resource-graph/states";
 import type { Reader } from "@/lib/sign-in";
 import type { PortSchemas } from "@/lib/workflow/compilation";
@@ -46,8 +52,8 @@ export interface ResourceGraphListProps {
   /** Who opens a version, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
   reader?: Reader;
   /**
-   * Takes a version or an external resource off the workflow, by its id there: offered for each that no operation
-   * reads. Without it, nothing is taken off here.
+   * Takes a version, a version of a result or an external resource off the workflow, by its id there: offered for each
+   * that no operation reads. Without it, nothing is taken off here.
    */
   onRemoveResource?: (id: string) => void;
 }
@@ -78,7 +84,7 @@ export function ResourceGraphList({
     const [first, second] = [places[a.id], places[b.id]];
     return first && second ? first.x - second.x || first.y - second.y : 0;
   });
-  const named = inReadingOrder.filter((node): node is VersionResource | ExternalResource => node.kind !== "result");
+  const named = inReadingOrder.flatMap(node => (node.kind === "result" ? [] : [node]));
   const made = inReadingOrder.flatMap(node => (node.kind === "result" ? [node] : []));
   if (named.length === 0 && made.length === 0) {
     return (
@@ -104,20 +110,13 @@ export function ResourceGraphList({
                 node={node}
                 reader={reader}
               />
-              {onRemoveResource &&
-                !read.has(node.id) &&
-                (node.kind === "version" ? (
-                  <RemoveVersion
-                    node={node}
-                    reader={reader}
-                    onRemove={() => onRemoveResource(node.id)}
-                  />
-                ) : (
-                  <Remove
-                    name={node.node.name}
-                    onRemove={() => onRemoveResource(node.id)}
-                  />
-                ))}
+              {onRemoveResource && !read.has(node.id) && (
+                <RemoveResource
+                  node={node}
+                  reader={reader}
+                  onRemove={() => onRemoveResource(node.id)}
+                />
+              )}
             </li>
           ))}
         </Section>
@@ -164,12 +163,60 @@ function Remove({ name, onRemove }: { name: string; onRemove: () => void }) {
   );
 }
 
+interface RemoveResourceProps<T> {
+  node: T;
+  reader: Reader;
+  onRemove: () => void;
+}
+
+/** The button that takes a resource off the workflow, named as the resource is: by the catalog's names, or its own. */
+function RemoveResource({
+  node,
+  reader,
+  onRemove,
+}: RemoveResourceProps<VersionResource | ResultVersionResource | ExternalResource>) {
+  switch (node.kind) {
+    case "version":
+      return (
+        <RemoveVersion
+          node={node}
+          reader={reader}
+          onRemove={onRemove}
+        />
+      );
+    case "result-version":
+      return (
+        <RemoveResultVersion
+          node={node}
+          reader={reader}
+          onRemove={onRemove}
+        />
+      );
+    case "external-resource":
+      return (
+        <Remove
+          name={node.node.name}
+          onRemove={onRemove}
+        />
+      );
+  }
+}
+
 /** The button that takes a version off the workflow, named by the names the catalog gives the version. */
-function RemoveVersion({ node, reader, onRemove }: { node: VersionResource; reader: Reader; onRemove: () => void }) {
-  const name = useVersionWords(node.node, reader);
+function RemoveVersion({ node, reader, onRemove }: RemoveResourceProps<VersionResource>) {
   return (
     <Remove
-      name={name}
+      name={useVersionWords(node.node, reader)}
+      onRemove={onRemove}
+    />
+  );
+}
+
+/** The button that takes a version of a result off the workflow, named by the names the catalog gives it. */
+function RemoveResultVersion({ node, reader, onRemove }: RemoveResourceProps<ResultVersionResource>) {
+  return (
+    <Remove
+      name={useResultVersionWords(node.node, reader)}
       onRemove={onRemove}
     />
   );

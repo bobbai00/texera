@@ -22,9 +22,10 @@ package org.apache.texera.common.compiler
 import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.databind.{DeserializationFeature, JsonNode, ObjectReader}
 import com.fasterxml.jackson.databind.node.ObjectNode
-import org.apache.texera.amber.core.storage.VersionPathResolver
+import org.apache.texera.amber.core.storage.{ResultTableResolver, VersionPathResolver}
 import org.apache.texera.amber.core.workflow.{ExecutionMode, PortIdentity, WorkflowSettings}
 import org.apache.texera.amber.operator.LogicalOp
+import org.apache.texera.amber.operator.source.result.ResultScanSourceOpDesc
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.common.compiler.WorkflowGraph.{
   DataPort,
@@ -40,7 +41,13 @@ import org.apache.texera.common.compiler.WorkflowGraph.{
   takesVersion
 }
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
-import org.apache.texera.common.compiler.workflow.{OperationNode, Read, ResultNode, WorkflowContent}
+import org.apache.texera.common.compiler.workflow.{
+  OperationNode,
+  Read,
+  ResultNode,
+  ResultVersionNode,
+  WorkflowContent
+}
 
 import scala.collection.mutable
 
@@ -50,8 +57,11 @@ import scala.collection.mutable
   * same id, with its settings and those its setting ports read filled in; each result that such
   * an operation reads through a data port becomes a link from the output port that makes it; and
   * an operation whose result is kept has its output viewed. A version is named by its ids, and
-  * its path, which the operators take, is found for whoever the workflow is compiled for. A read
-  * of an external resource says where code came from, and puts nothing in the plan.
+  * its path, which the operators take, is found for whoever the workflow is compiled for. A
+  * version of a result, which a data port reads, becomes an operator of the same id that reads
+  * the table the version holds ([[ResultScanSourceOpDesc]]), found for whoever the workflow is
+  * compiled for, and a link from it. A read of an external resource says where code came from,
+  * and puts nothing in the plan.
   *
   * Every file an operation reads is read through a read of a version, so a setting that names a
   * file or a version, and a UDF's parameter that takes a version, hold no path of their own: the
@@ -78,6 +88,8 @@ object WorkflowToPlan {
     * version its user may not read, does not keep it from running.
     *
     * @param paths  finds the path of each version the workflow reads, for whoever it is compiled for
+    * @param tables finds the table of each version of a result the workflow reads, for whoever it
+    *               is compiled for
     * @param target the id of the result to execute up to; None for the whole workflow
     * @throws WorkflowRefused if the workflow breaks a rule of its shape, if the target is no
     *                         result of an operation that is executed, or if an operation the run
@@ -86,6 +98,7 @@ object WorkflowToPlan {
   def make(
       workflow: WorkflowContent,
       paths: VersionPathResolver,
+      tables: ResultTableResolver,
       target: Option[String] = None
   ): LogicalPlanPojo = {
     val graph = WorkflowGraph.of(workflow)
@@ -101,7 +114,7 @@ object WorkflowToPlan {
     }
     val needed = maker.fold(ids)(upstreamOf(graph, ids, _))
     val (operators, problems) =
-      operatorsOf(executed.filter(node => needed(node.getId)), graph, paths)
+      operatorsOf(executed.filter(node => needed(node.getId)), graph, paths, tables)
     problems.headOption.foreach { case (_, problem) => refuse(problem) }
     planOf(graph, operators, maker)
   }
@@ -109,31 +122,76 @@ object WorkflowToPlan {
   /**
     * The plan of `workflow` as the editor compiles it, of each operation that is not disabled and
     * can be made an operator, with why each other one cannot: it holds a value where a version is
-    * read into it instead, it reads a version its user may not read, or its settings are not an
-    * operator's. Those are left out of the plan, which is compiled all the same.
+    * read into it instead, it reads a version or a version of a result its user may not read, or
+    * its settings are not an operator's. Those are left out of the plan, which is compiled all the
+    * same.
     *
     * @return the plan, and the problem of each operation left out of it, by the operation's id
     * @throws WorkflowRefused if the workflow breaks a rule of its shape
     */
   def forEditing(
       workflow: WorkflowContent,
-      paths: VersionPathResolver
+      paths: VersionPathResolver,
+      tables: ResultTableResolver
   ): (LogicalPlanPojo, Map[String, String]) = {
     val graph = WorkflowGraph.of(workflow)
-    val (operators, problems) = operatorsOf(graph.operations.filterNot(isDisabled), graph, paths)
+    val (operators, problems) =
+      operatorsOf(graph.operations.filterNot(isDisabled), graph, paths, tables)
     (planOf(graph, operators, None), problems.toMap)
   }
 
-  // The operators of `nodes`, and the problem of each node that cannot be made one, in order.
+  // The operators of `nodes`, with those that read the versions of results they read, and the
+  // problem of each node that cannot be made one, in order.
   private def operatorsOf(
       nodes: Seq[OperationNode],
       graph: WorkflowGraph,
-      paths: VersionPathResolver
+      paths: VersionPathResolver,
+      tables: ResultTableResolver
   ): (Seq[LogicalOp], Seq[(String, String)]) = {
-    val (problems, operators) =
-      nodes.partitionMap(node => operatorOf(node, graph, paths).left.map(node.getId -> _))
-    (operators, problems)
+    val (problems, made) = nodes.partitionMap { node =>
+      operatorOf(node, graph, paths)
+        .flatMap(operator => scansOf(node, graph, tables).map(operator +: _))
+        .left
+        .map(node.getId -> _)
+    }
+    (made.flatten.distinctBy(_.operatorIdentifier), problems)
   }
+
+  // The operators that read the versions of results `node` reads through its data ports, each
+  // with the id of the version's node; or why one cannot be read.
+  private def scansOf(
+      node: OperationNode,
+      graph: WorkflowGraph,
+      tables: ResultTableResolver
+  ): Either[String, Seq[LogicalOp]] = {
+    val read = graph.readsInto.getOrElse(node.getId, Nil).flatMap { read =>
+      graph.resultVersion.get(read.getResource).map(read -> _)
+    }
+    read.foldLeft[Either[String, Seq[LogicalOp]]](Right(Nil)) {
+      case (scans, (read, version)) =>
+        scans.flatMap(made => scanOf(read, version, tables).map(made :+ _))
+    }
+  }
+
+  // The operator that reads the table version `version` of a result holds, which `read` reads.
+  private def scanOf(
+      read: Read,
+      version: ResultVersionNode,
+      tables: ResultTableResolver
+  ): Either[String, LogicalOp] =
+    tables
+      .resolve(version.getRid, version.getVno)
+      .toRight(
+        s"Read ${read.getId} is of version ${version.getVno} of result ${version.getRid}, " +
+          "which does not exist or which you may not read."
+      )
+      .map { table =>
+        val scan = new ResultScanSourceOpDesc
+        scan.setOperatorId(version.getId)
+        scan.uri = table.uri.toString
+        scan.columns = table.schema.attributes
+        scan
+      }
 
   // The plan of `operators`: the links between them, and the results it views, those kept and the
   // target's maker's.
@@ -207,21 +265,30 @@ object WorkflowToPlan {
   private def isDisabled(node: OperationNode): Boolean =
     java.lang.Boolean.TRUE == node.getDisabled
 
-  // A read of a result into a data port: a link from the port that makes the result.
-  private def linkOf(read: Read, graph: WorkflowGraph): Option[LogicalLink] =
-    graph.result
+  // A read of a result into a data port: a link from the port that makes the result. A read of a
+  // version of a result: a link from the operator that reads the version's table, which has the
+  // id of the version's node.
+  private def linkOf(read: Read, graph: WorkflowGraph): Option[LogicalLink] = {
+    val from = graph.result
       .get(read.getResource)
+      .map(made => (made.getOperation, outputPortOf(made)))
+      .orElse(
+        graph.resultVersion.get(read.getResource).map(version => (version.getId, PortIdentity(0)))
+      )
+    from
       .filter { _ =>
         kindOfPort(graph.operation(read.getOperation), read.getPort).contains(DataPort)
       }
-      .map { made =>
-        new LogicalLink(
-          made.getOperation,
-          outputPortOf(made),
-          read.getOperation,
-          PortIdentity(placeOf(read.getPort, "input").getOrElse(0))
-        )
+      .map {
+        case (operator, port) =>
+          new LogicalLink(
+            operator,
+            port,
+            read.getOperation,
+            PortIdentity(placeOf(read.getPort, "input").getOrElse(0))
+          )
       }
+  }
 
   /**
     * The logical operator of `node`: its settings, with what its setting ports read in their

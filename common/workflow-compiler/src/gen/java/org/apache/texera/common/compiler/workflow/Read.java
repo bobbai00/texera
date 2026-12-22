@@ -58,7 +58,7 @@ public class Read   {
   }
 
   /**
-   * What is read: a version, an external resource or a result, by its id on the workflow.
+   * What is read: a version, an external resource, a result or a version of a result, by its id on the workflow.
    **/
   public Read resource(String resource) {
     this.resource = resource;
@@ -96,7 +96,7 @@ public class Read   {
   }
 
   /**
-   * The port it is read into. A data port, by its id (input-0), reads results. The other ports stand for a setting, and each takes one resource: setting:&lt;key&gt; is a setting that names a file or a version, such as a scan&#39;s file, and parameter:&lt;name&gt; a parameter of a UDF that takes a version. The code port, code, takes one read of an external resource for each file the operation&#39;s code was made from.
+   * The port it is read into. A data port, by its id (input-0), reads results and versions of results. The other ports stand for a setting, and each takes one resource: setting:&lt;key&gt; is a setting that names a file or a version, such as a scan&#39;s file, and parameter:&lt;name&gt; a parameter of a UDF that takes a version. The code port, code, takes one read of an external resource for each file the operation&#39;s code was made from.
    **/
   public Read port(String port) {
     this.port = port;

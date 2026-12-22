@@ -66,11 +66,11 @@ _mk_jwt() {
 }
 
 # A workflow's content (api/workflow.tsp) with nothing on it.
-EMPTY_WORKFLOW='{"versions":[],"externalResources":[],"results":[],"operations":[],"reads":[],"notes":[],"settings":{"dataTransferBatchSize":400}}'
+EMPTY_WORKFLOW='{"versions":[],"externalResources":[],"results":[],"resultVersions":[],"operations":[],"reads":[],"notes":[],"settings":{"dataTransferBatchSize":400}}'
 
 # A workflow that reads a file of the newest version of the dataset
 # iris-species, which it names by the dataset's name until it is loaded.
-DATASET_WORKFLOW_CONTENT='{"versions":[{"id":"version-1","rid":"{{rid:dataset:iris-species}}","vno":"{{vno:dataset:iris-species}}","position":{"x":0,"y":0}}],"externalResources":[],"results":[{"id":"scan:output-0","operation":"scan","port":"output-0","kept":true,"position":{"x":300,"y":0}}],"operations":[{"id":"scan","operatorType":"CSVFileScan","operatorVersion":"N/A","settings":{},"inputPorts":[],"outputPorts":[{"portID":"output-0"}],"position":{"x":200,"y":0}}],"reads":[{"id":"read-1","resource":"version-1","operation":"scan","port":"setting:fileName","file":"Iris.csv"}],"notes":[],"settings":{"dataTransferBatchSize":400}}'
+DATASET_WORKFLOW_CONTENT='{"versions":[{"id":"version-1","rid":"{{rid:dataset:iris-species}}","vno":"{{vno:dataset:iris-species}}","position":{"x":0,"y":0}}],"externalResources":[],"results":[{"id":"scan:output-0","operation":"scan","port":"output-0","kept":true,"position":{"x":300,"y":0}}],"resultVersions":[],"operations":[{"id":"scan","operatorType":"CSVFileScan","operatorVersion":"N/A","settings":{},"inputPorts":[],"outputPorts":[{"portID":"output-0"}],"position":{"x":200,"y":0}}],"reads":[{"id":"read-1","resource":"version-1","operation":"scan","port":"setting:fileName","file":"Iris.csv"}],"notes":[],"settings":{"dataTransferBatchSize":400}}'
 
 # One isolated run of the loader: a scratch tree with one dataset and one
 # workflow, a stub curl on PATH, and the loader copied in so that its

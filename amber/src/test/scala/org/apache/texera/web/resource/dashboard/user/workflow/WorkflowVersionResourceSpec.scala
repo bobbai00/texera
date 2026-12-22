@@ -130,6 +130,7 @@ class WorkflowVersionResourceSpec
        |"externalResources":[],
        |"results":[{"id":"op-scan:output-0","operation":"op-scan","port":"output-0","kept":false,
        |  "position":{"x":${x + 200},"y":0}}],
+       |"resultVersions":[],
        |"operations":[{"id":"op-scan","operatorType":"CSVFileScan","operatorVersion":"1",
        |  "name":"$name","settings":{"fileEncoding":"UTF_8"},"inputPorts":[],
        |  "outputPorts":[{"portID":"output-0"}],"position":{"x":$x,"y":0}}],

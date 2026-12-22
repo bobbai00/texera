@@ -26,6 +26,8 @@ import {
   readCode,
   readFile,
   readParameter,
+  readResultVersion,
+  resultVersion,
   version,
   versionParameter,
   workflowContent,
@@ -71,6 +73,7 @@ const adding = (parts: Partial<WorkflowContent>): WorkflowContent => ({
   ...workflow,
   versions: [...workflow.versions, ...(parts.versions ?? [])],
   results: [...workflow.results, ...(parts.results ?? [])],
+  resultVersions: [...workflow.resultVersions, ...(parts.resultVersions ?? [])],
   operations: [...workflow.operations, ...(parts.operations ?? [])],
   reads: [...workflow.reads, ...(parts.reads ?? [])],
   notes: [...workflow.notes, ...(parts.notes ?? [])],
@@ -128,8 +131,37 @@ describe("brokenRules", () => {
     expect(wordsOf(many)).toEqual([]);
   });
 
+  it("lets an input read a version of a result a workflow keeps, as it reads a result", () => {
+    const reading = adding({
+      resultVersions: [resultVersion("counts", 40, 3)],
+      operations: [operation("Union", "union")],
+      results: [{ id: "union:output-0", operation: "union", port: "output-0", kept: false, position: { x: 0, y: 0 } }],
+      reads: [read("scan", "union"), readResultVersion("counts", "union")],
+    });
+
+    expect(wordsOf(reading)).toEqual([]);
+  });
+
   it.each<[string, () => WorkflowContent]>([
     ["Something on the workflow has no id.", () => adding({ notes: [note("", { x: 0, y: 0 })] })],
+    ["Two things on the workflow are penguins.", () => adding({ resultVersions: [resultVersion("penguins", 40, 3)] })],
+    [
+      "CSV File Scan reads a version of a dataset or a model into its setting fileName.",
+      () => ({
+        ...adding({ resultVersions: [resultVersion("counts", 40, 3)] }),
+        reads: workflow.reads.map(each =>
+          each.id === "penguins->scan:fileName" ? { ...each, resource: "counts" } : each
+        ),
+      }),
+    ],
+    [
+      "Filter reads that version of a result into input 1 already.",
+      () =>
+        adding({
+          resultVersions: [resultVersion("counts", 40, 3)],
+          reads: [readResultVersion("counts", "filter"), { ...readResultVersion("counts", "filter"), id: "again" }],
+        }),
+    ],
     ["Two things on the workflow are penguins.", () => adding({ notes: [note("penguins", { x: 0, y: 0 })] })],
     [
       "Two things on the workflow are scan->filter:0.",
@@ -179,8 +211,14 @@ describe("brokenRules", () => {
     ],
     ["Filter has no port input-1.", () => changingRead("scan->filter:0", { port: "input-1" })],
     ["Filter has no port output-0.", () => changingRead("scan->filter:0", { port: "output-0" })],
-    ["Filter reads only results into input 1.", () => changingRead("scan->filter:0", { resource: "penguins" })],
-    ["Hash Join reads only results into its input left.", () => changingRead("scan->join:0", { resource: "repo" })],
+    [
+      "Filter reads only results and versions of results into input 1.",
+      () => changingRead("scan->filter:0", { resource: "penguins" }),
+    ],
+    [
+      "Hash Join reads only results and versions of results into its input left.",
+      () => changingRead("scan->join:0", { resource: "repo" }),
+    ],
     [
       "CSV File Scan reads a version of a dataset or a model into its setting fileName.",
       () => changingRead("penguins->scan:fileName", { resource: "repo" }),
@@ -259,7 +297,7 @@ describe("brokenRules", () => {
         ...named,
         reads: named.reads.map(each => (each.id === "scan->join:0" ? { ...each, resource: "penguins" } : each)),
       })
-    ).toEqual(["HashJoin reads only results into its input left."]);
+    ).toEqual(["HashJoin reads only results and versions of results into its input left."]);
   });
 
   it("says every rule a workflow breaks, each once", () => {

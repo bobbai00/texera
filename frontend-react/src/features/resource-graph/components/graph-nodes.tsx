@@ -27,9 +27,16 @@ import { PlayIcon, PlusIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useContext, useRef } from "react";
 import { ResultCard } from "@/components/canvas/result-card";
 import { UnderNode } from "@/components/canvas/under-node";
+import { useResultVersionWords } from "@/components/canvas/use-result-version-words";
 import { useVersionWords } from "@/components/canvas/use-version-words";
 import { Button } from "@/components/ui/button";
-import type { ExternalResource, Operation, ResultResource, VersionResource } from "@/lib/resource-graph/graph";
+import type {
+  ExternalResource,
+  Operation,
+  ResultResource,
+  ResultVersionResource,
+  VersionResource,
+} from "@/lib/resource-graph/graph";
 import type { ResultStatus } from "@/lib/resource-graph/states";
 import type { Mark } from "@/lib/workflow/diff";
 import { resultWords } from "../result-words";
@@ -135,7 +142,7 @@ function Out({ id, what, adds = true }: { id: string; what: string; adds?: boole
 }
 
 export interface CapsuleNodeData extends Record<string, unknown> {
-  resource: VersionResource | ExternalResource;
+  resource: VersionResource | ExternalResource | ResultVersionResource;
   /** How a version shown changed it. */
   mark?: Mark;
 }
@@ -143,8 +150,9 @@ export interface CapsuleNodeData extends Record<string, unknown> {
 export type CapsuleNodeType = Node<CapsuleNodeData, "capsule">;
 
 /**
- * A version of a dataset or of a model, or an external resource, that operations read: lines leave its right edge.
- * An operation that reads a file of a version is added from there.
+ * A version of a dataset or of a model, a version of a result a workflow keeps, or an external resource, that
+ * operations read: lines leave its right edge. An operation that reads a file of a version, or one that reads a version
+ * of a result, is added from there.
  */
 export function CapsuleNode({ data: { resource, mark }, selected }: NodeProps<CapsuleNodeType>) {
   const { reader } = useContext(GraphCanvasContext);
@@ -157,6 +165,8 @@ export function CapsuleNode({ data: { resource, mark }, selected }: NodeProps<Ca
       />
       {resource.kind === "version" ? (
         <VersionOut resource={resource} />
+      ) : resource.kind === "result-version" ? (
+        <ResultVersionOut resource={resource} />
       ) : (
         <Out
           id={resource.id}
@@ -176,6 +186,17 @@ function VersionOut({ resource }: { resource: VersionResource }) {
     <Out
       id={resource.id}
       what={what}
+    />
+  );
+}
+
+/** The right edge of a version of a result, which says it by the names the catalog gives it. */
+function ResultVersionOut({ resource }: { resource: ResultVersionResource }) {
+  const { reader } = useContext(GraphCanvasContext);
+  return (
+    <Out
+      id={resource.id}
+      what={useResultVersionWords(resource.node, reader)}
     />
   );
 }

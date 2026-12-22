@@ -38,6 +38,7 @@ import org.apache.texera.amber.operator.keywordSearch.KeywordSearchOpDesc
 import org.apache.texera.amber.operator.limit.LimitOpDesc
 import org.apache.texera.amber.operator.metadata.OperatorMetadataGenerator
 import org.apache.texera.amber.operator.source.dataset.FileListerSourceOpDesc
+import org.apache.texera.amber.operator.source.result.ResultScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.file.FileScanOpDesc
 import org.apache.texera.amber.operator.source.scan.text.TextInputSourceOpDesc
@@ -670,6 +671,23 @@ class InputBinderSpec extends AnyFlatSpec {
         assert(inputs.values.count(_.csvParserMaxColumns.isDefined) == 2)
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Stored results
+  // ---------------------------------------------------------------------------
+
+  it should "name the table each Stored Result reads, for a plan made to run only" in {
+    val table = "vfs:///wid/5/eid/3/globalportid/count-main-0_output/result"
+    val stored = named(new ResultScanSourceOpDesc, "kept")
+    stored.uri = table
+    val plan = LogicalPlan(List(stored, named(keyword(), "search")), List.empty)
+    val nothingResolved: ScanFileResolver = fileName => fail(s"asked to resolve $fileName")
+
+    val made = inputsOf(plan, files = nothingResolved, run = Some((locatesNothing, listsNothing)))
+    assert(made == Map(OperatorIdentity("kept") -> OperatorInputs(results = Seq(table))))
+    // A plan to edit reads no table.
+    assert(inputsOf(plan, files = nothingResolved).isEmpty)
   }
 
   // ---------------------------------------------------------------------------

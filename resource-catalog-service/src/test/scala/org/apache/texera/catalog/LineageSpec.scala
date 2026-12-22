@@ -167,7 +167,7 @@ class LineageSpec
     }
     s"""{"versions":[${operations.flatMap(_.versions).distinct.mkString(",")}],
        |"externalResources":[${operations.flatMap(_.repositories).distinct.mkString(",")}],
-       |"results":[${results.mkString(",")}],"operations":[${operations
+       |"results":[${results.mkString(",")}],"resultVersions":[],"operations":[${operations
       .map(_.node)
       .mkString(",")}],
        |"reads":[${(operations.flatMap(_.reads) ++ reading).mkString(",")}],"notes":[],

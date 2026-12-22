@@ -28,7 +28,16 @@ import {
   type Read,
   type WorkflowContent,
 } from "@/lib/workflow/model";
-import { operation, operatorMetadata, read, readFile, version, workflowContent } from "@/testing/workflow";
+import {
+  operation,
+  operatorMetadata,
+  read,
+  readFile,
+  readResultVersion,
+  resultVersion,
+  version,
+  workflowContent,
+} from "@/testing/workflow";
 import { type ResourceGraph, resourceGraphOf } from "./graph";
 
 const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
@@ -260,16 +269,26 @@ describe("resourceGraphOf", () => {
     expect(second.reads).toEqual([reads[1], reads[2]]);
   });
 
-  it("keeps each version by its ids in the catalog, and each external resource with its name and commit", () => {
+  it("keeps each version by its ids in the catalog, each external resource with its name and commit, and each version of a result", () => {
+    const counts = resultVersion("counts", 40, 3);
     const content = {
-      ...workflowContent([scan("scan")], [readFile("penguins", "scan", "a.csv")], [penguins]),
+      ...workflowContent(
+        [scan("scan"), operation("Filter", "filter")],
+        [readFile("penguins", "scan", "a.csv"), readResultVersion("counts", "filter")],
+        [penguins]
+      ),
       externalResources: [brainglobe],
+      resultVersions: [counts],
     };
 
-    expect(resourceGraphOf(content, schemas).resources.filter(node => node.kind !== "result")).toEqual([
+    const graph = resourceGraphOf(content, schemas);
+
+    expect(graph.resources.filter(node => node.kind !== "result")).toEqual([
       { kind: "version", id: "penguins", node: penguins },
       { kind: "external-resource", id: "brainglobe", node: brainglobe },
+      { kind: "result-version", id: "counts", node: counts },
     ]);
+    expect(graph.operations.find(each => each.id === "filter")?.reads.map(each => each.resource)).toEqual(["counts"]);
   });
 
   it("says what an operation makes in the order of its outputs, whatever order the workflow keeps its results in", () => {

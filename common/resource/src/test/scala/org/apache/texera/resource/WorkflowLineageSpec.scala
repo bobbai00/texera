@@ -80,7 +80,8 @@ class WorkflowLineageSpec
   ): JsonNode =
     json.readTree(s"""{"versions":[${versions.mkString(",")}],
        |"externalResources":[${repositories.mkString(",")}],
-       |"results":[${results.mkString(",")}],"operations":[${operations.mkString(",")}],
+       |"results":[${results.mkString(",")}],"resultVersions":[],
+       |"operations":[${operations.mkString(",")}],
        |"reads":[${reads.mkString(",")}],"notes":[],
        |"settings":{"dataTransferBatchSize":400}}""".stripMargin)
 

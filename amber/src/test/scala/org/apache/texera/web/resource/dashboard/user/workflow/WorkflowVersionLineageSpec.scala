@@ -80,6 +80,7 @@ class WorkflowVersionLineageSpec
        |"externalResources":[],
        |"results":[{"id":"scan:output-0","operation":"scan","port":"output-0","kept":false,
        |  "position":{"x":${x + 200},"y":100}}],
+       |"resultVersions":[],
        |"operations":[{"id":"scan","operatorType":"CSVFileScan","operatorVersion":"1",
        |  "settings":{},"inputPorts":[],"outputPorts":[{"portID":"output-0"}],
        |  "position":{"x":$x,"y":100}}],

@@ -65,6 +65,7 @@
         }
       }
     ],
+    "resultVersions": [],
     "operations": [
       {
         "id": "op1",

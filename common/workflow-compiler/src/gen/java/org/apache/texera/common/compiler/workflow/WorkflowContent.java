@@ -9,6 +9,7 @@ import org.apache.texera.common.compiler.workflow.Note;
 import org.apache.texera.common.compiler.workflow.OperationNode;
 import org.apache.texera.common.compiler.workflow.Read;
 import org.apache.texera.common.compiler.workflow.ResultNode;
+import org.apache.texera.common.compiler.workflow.ResultVersionNode;
 import org.apache.texera.common.compiler.workflow.VersionNode;
 import org.apache.texera.common.compiler.workflow.WorkflowSettings;
 
@@ -28,6 +29,7 @@ public class WorkflowContent   {
   private List<VersionNode> versions = new ArrayList<>();
   private List<ExternalResourceNode> externalResources = new ArrayList<>();
   private List<ResultNode> results = new ArrayList<>();
+  private List<ResultVersionNode> resultVersions = new ArrayList<>();
   private List<OperationNode> operations = new ArrayList<>();
   private List<Read> reads = new ArrayList<>();
   private List<Note> notes = new ArrayList<>();
@@ -41,6 +43,7 @@ public class WorkflowContent   {
     @JsonProperty(required = true, value = "versions") List<VersionNode> versions,
     @JsonProperty(required = true, value = "externalResources") List<ExternalResourceNode> externalResources,
     @JsonProperty(required = true, value = "results") List<ResultNode> results,
+    @JsonProperty(required = true, value = "resultVersions") List<ResultVersionNode> resultVersions,
     @JsonProperty(required = true, value = "operations") List<OperationNode> operations,
     @JsonProperty(required = true, value = "reads") List<Read> reads,
     @JsonProperty(required = true, value = "notes") List<Note> notes,
@@ -49,6 +52,7 @@ public class WorkflowContent   {
     this.versions = versions;
     this.externalResources = externalResources;
     this.results = results;
+    this.resultVersions = resultVersions;
     this.operations = operations;
     this.reads = reads;
     this.notes = notes;
@@ -153,6 +157,40 @@ public class WorkflowContent   {
   public WorkflowContent removeResultsItem(ResultNode resultsItem) {
     if (resultsItem != null && this.results != null) {
       this.results.remove(resultsItem);
+    }
+
+    return this;
+  }
+  /**
+   **/
+  public WorkflowContent resultVersions(List<ResultVersionNode> resultVersions) {
+    this.resultVersions = resultVersions;
+    return this;
+  }
+
+  
+  @JsonProperty(required = true, value = "resultVersions")
+  public List<ResultVersionNode> getResultVersions() {
+    return resultVersions;
+  }
+
+  @JsonProperty(required = true, value = "resultVersions")
+  public void setResultVersions(List<ResultVersionNode> resultVersions) {
+    this.resultVersions = resultVersions;
+  }
+
+  public WorkflowContent addResultVersionsItem(ResultVersionNode resultVersionsItem) {
+    if (this.resultVersions == null) {
+      this.resultVersions = new ArrayList<>();
+    }
+
+    this.resultVersions.add(resultVersionsItem);
+    return this;
+  }
+
+  public WorkflowContent removeResultVersionsItem(ResultVersionNode resultVersionsItem) {
+    if (resultVersionsItem != null && this.resultVersions != null) {
+      this.resultVersions.remove(resultVersionsItem);
     }
 
     return this;
@@ -290,6 +328,7 @@ public class WorkflowContent   {
     return Objects.equals(this.versions, workflowContent.versions) &&
         Objects.equals(this.externalResources, workflowContent.externalResources) &&
         Objects.equals(this.results, workflowContent.results) &&
+        Objects.equals(this.resultVersions, workflowContent.resultVersions) &&
         Objects.equals(this.operations, workflowContent.operations) &&
         Objects.equals(this.reads, workflowContent.reads) &&
         Objects.equals(this.notes, workflowContent.notes) &&
@@ -298,7 +337,7 @@ public class WorkflowContent   {
 
   @Override
   public int hashCode() {
-    return Objects.hash(versions, externalResources, results, operations, reads, notes, settings);
+    return Objects.hash(versions, externalResources, results, resultVersions, operations, reads, notes, settings);
   }
 
   @Override
@@ -309,6 +348,7 @@ public class WorkflowContent   {
     sb.append("    versions: ").append(toIndentedString(versions)).append("\n");
     sb.append("    externalResources: ").append(toIndentedString(externalResources)).append("\n");
     sb.append("    results: ").append(toIndentedString(results)).append("\n");
+    sb.append("    resultVersions: ").append(toIndentedString(resultVersions)).append("\n");
     sb.append("    operations: ").append(toIndentedString(operations)).append("\n");
     sb.append("    reads: ").append(toIndentedString(reads)).append("\n");
     sb.append("    notes: ").append(toIndentedString(notes)).append("\n");

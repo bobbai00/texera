@@ -136,6 +136,7 @@ export function sentWorkflow(content: WorkflowContent): WorkflowContent {
     versions: atOrigin(content.versions),
     externalResources: atOrigin(content.externalResources),
     results: atOrigin(content.results),
+    resultVersions: atOrigin(content.resultVersions),
     operations: atOrigin(content.operations),
     reads: content.reads,
     notes: [],

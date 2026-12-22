@@ -39,7 +39,10 @@ import { newOperation, type OperatorSchema } from "@/lib/workflow/operator-schem
 import { fileSetting, resourcePortsOf, takesOne } from "@/lib/workflow/resources";
 import { columnGap, graphSizes, rowGap } from "./layout";
 
-/** What an operation is added from: a result, or a file of a version, by their ids on the workflow. */
+/**
+ * What an operation is added from: a result, or a version of one, read as a result is, or a file of a version, by their
+ * ids on the workflow.
+ */
 export type AddedFrom = { result: string } | { version: string; file: string };
 
 /** Why an operator of a type cannot read what an operation is added from; none where it can. */
@@ -58,7 +61,14 @@ function sizeOf(content: WorkflowContent, id: string): { width: number; height: 
 
 /** Every node's box on the canvas. */
 function boxesOf(content: WorkflowContent) {
-  return [content.versions, content.externalResources, content.results, content.operations, content.notes]
+  return [
+    content.versions,
+    content.externalResources,
+    content.results,
+    content.resultVersions,
+    content.operations,
+    content.notes,
+  ]
     .flat()
     .map(node => ({ ...node.position, ...sizeOf(content, node.id) }));
 }
@@ -86,7 +96,9 @@ export function resultsMadeBy(operation: OperationNode): ResultNode[] {
  * lie on something.
  */
 function operationPlace(content: WorkflowContent, schema: OperatorSchema, after?: string): Point {
-  const before = [content.versions, content.externalResources, content.results].flat().find(node => node.id === after);
+  const before = [content.versions, content.externalResources, content.results, content.resultVersions]
+    .flat()
+    .find(node => node.id === after);
   const { mark, result } = graphSizes;
   let place: Point;
   if (before) {
@@ -172,8 +184,8 @@ export interface PortToRead {
 }
 
 /**
- * The ports of an operation that a resource on the workflow can be read into now (rule 4): a result into an input, a
- * version into a setting or a parameter that takes one, and an external resource into the code. A port that takes one
+ * The ports of an operation that a resource on the workflow can be read into now (rule 4): a result, or a version of
+ * one, into an input, a version into a setting or a parameter that takes one, and an external resource into the code. A port that takes one
  * resource and reads one already is left out, and so is one that reads this resource whole already, as a port reads
  * each thing once (rule 2); one that reads a file of it may read another. None, for what the operation cannot read.
  */
@@ -191,7 +203,7 @@ export function portsToRead(
         read.port === port && (takesOne(operation, port) || (read.resource === resource && read.file === undefined))
     );
   const ports =
-    kind === "result"
+    kind === "result" || kind === "result-version"
       ? operation.inputPorts.map((port, index) => ({
           port: port.portID,
           label: port.displayName || `Input ${index + 1}`,

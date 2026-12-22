@@ -19,9 +19,12 @@
 
 package org.apache.texera.common.compiler
 
+import org.apache.texera.amber.core.storage.ResultTable
+import org.apache.texera.amber.core.tuple.{AttributeType, Schema}
 import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.{ExecutionMode, PortIdentity, WorkflowContext}
 import org.apache.texera.amber.operator.source.dataset.FileListerSourceOpDesc
+import org.apache.texera.amber.operator.source.result.ResultScanSourceOpDesc
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.udf.python.PythonUDFOpDescV2
 import org.apache.texera.amber.operator.{FixtureInputs, TestOperators}
@@ -38,11 +41,25 @@ import org.apache.texera.common.compiler.workflow.{
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import java.net.URI
 import scala.jdk.CollectionConverters.{ListHasAsScala, MapHasAsJava, SeqHasAsJava}
 
 class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
 
-  import WorkflowOf.{disk, egfr, made, nhanes, operation, origin, paths, read, version}
+  import WorkflowOf.{
+    disk,
+    egfr,
+    made,
+    nhanes,
+    operation,
+    origin,
+    paths,
+    read,
+    resultVersion,
+    tables,
+    tablesOf,
+    version
+  }
 
   /** The version that stands for the local disk, whose files the scans read. */
   private val onDisk = version("disk", disk)
@@ -70,6 +87,20 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       Seq(onDisk)
     )
 
+  /** The table version 2 of result 17 holds, which the specs' user may read. */
+  private val keptTable = ResultTable(
+    new URI("vfs:///wid/5/eid/3/globalportid/count-main-0_output/result"),
+    Schema().add("Region", AttributeType.STRING).add("count", AttributeType.LONG)
+  )
+
+  /** search and search-2, each reading version 2 of result 17. */
+  private def readingKept(): WorkflowContent =
+    WorkflowOf(
+      Seq(search("search"), search("search-2")),
+      Seq(read("kept", "search"), read("kept", "search-2")),
+      resultVersions = Seq(resultVersion("kept", (17, 2)))
+    )
+
   /** A parameter `name` of a UDF, of the input type `inputType`, with the value `value`. */
   private def parameter(name: String, inputType: String, value: String = ""): Object =
     Map[String, Object](
@@ -86,10 +117,10 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
   }
 
   private def refused(sent: WorkflowContent, target: Option[String] = None): String =
-    intercept[WorkflowRefused](WorkflowToPlan.make(sent, paths, target)).getMessage
+    intercept[WorkflowRefused](WorkflowToPlan.make(sent, paths, tables, target)).getMessage
 
   "WorkflowToPlan.make" should "make one operator of each operation, with its id, settings and ports" in {
-    val plan = WorkflowToPlan.make(chain(), paths)
+    val plan = WorkflowToPlan.make(chain(), paths, tables)
 
     plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search", "search-2")
     plan.operators.head shouldBe a[CSVScanSourceOpDesc]
@@ -103,12 +134,12 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     val extra = chain()
     extra.getOperations.get(1).getSettings.put("noSuchSetting", "kept nowhere")
 
-    WorkflowToPlan.make(extra, paths).operators.map(_.operatorIdentifier.id) shouldBe
+    WorkflowToPlan.make(extra, paths, tables).operators.map(_.operatorIdentifier.id) shouldBe
       List("scan", "search", "search-2")
   }
 
   it should "link the port that makes a result to each data port that reads it" in {
-    WorkflowToPlan.make(chain(), paths).links shouldBe List(
+    WorkflowToPlan.make(chain(), paths, tables).links shouldBe List(
       new LogicalLink("scan", PortIdentity(), "search", PortIdentity()),
       new LogicalLink("search", PortIdentity(), "search-2", PortIdentity())
     )
@@ -121,7 +152,8 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
         Seq(scan(), join),
         Seq(read("scan:output-0", "join", "input-0"), read("scan:output-0", "join", "input-1"))
       ),
-      paths
+      paths,
+      tables
     )
 
     plan.links shouldBe List(
@@ -130,11 +162,32 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     )
   }
 
+  it should "read a version of a result with an operator that reads its table, linked to each port that reads it" in {
+    val plan = WorkflowToPlan.make(readingKept(), paths, tablesOf(Map((17, 2) -> keptTable)))
+
+    plan.operators.map(_.operatorIdentifier.id) shouldBe List("search", "kept", "search-2")
+    val scan = plan.operators(1).asInstanceOf[ResultScanSourceOpDesc]
+    (scan.uri, scan.columns) shouldBe ((keptTable.uri.toString, keptTable.schema.attributes))
+    plan.links shouldBe List(
+      new LogicalLink("kept", PortIdentity(), "search", PortIdentity()),
+      new LogicalLink("kept", PortIdentity(), "search-2", PortIdentity())
+    )
+    plan.opsToViewResult shouldBe Nil
+  }
+
+  it should "refuse a version of a result that is not there or that its user may not read, naming the read" in {
+    intercept[WorkflowRefused](
+      WorkflowToPlan.make(readingKept(), paths, tables)
+    ).getMessage shouldBe
+      "Read kept->search:input-0 is of version 2 of result 17, which does not exist or which you " +
+        "may not read."
+  }
+
   it should "view the output of each operation whose result is kept" in {
     val kept = chain()
     kept.setResults(List(made("scan"), made("search", kept = true), made("search-2")).asJava)
 
-    WorkflowToPlan.make(kept, paths).opsToViewResult shouldBe List("search")
+    WorkflowToPlan.make(kept, paths, tables).opsToViewResult shouldBe List("search")
   }
 
   it should "fill a setting from the version it reads, with the file the read names" in {
@@ -145,7 +198,8 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
         Seq(read("nhanes", "scan", "setting:fileName")._file("exam/2017.csv")),
         Seq(nhanesV1)
       ),
-      paths
+      paths,
+      tables
     )
 
     plan.operators.head.asInstanceOf[CSVScanSourceOpDesc].fileName shouldBe
@@ -170,7 +224,8 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
         Seq(read("sales", "lister", "setting:datasetVersionPath")),
         Seq(version("sales", (1, 1)))
       ),
-      paths
+      paths,
+      tables
     )
 
     plan.operators.head.asInstanceOf[FileListerSourceOpDesc].datasetVersionPath shouldBe
@@ -189,7 +244,8 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
         ),
         Seq(onDisk, version("egfr", egfr), version("nhanes", nhanes))
       ),
-      paths
+      paths,
+      tables
     )
 
     val parameters = plan.operators(1).asInstanceOf[PythonUDFOpDescV2].uiParameters
@@ -236,7 +292,8 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
         Seq(scanned(), read("scan:output-0", "udf"), read("nhanes", "udf", "parameter:data")),
         Seq(onDisk, version("nhanes", nhanes))
       ),
-      paths
+      paths,
+      tables
     )
 
     plan.operators.head.asInstanceOf[CSVScanSourceOpDesc].fileName shouldBe
@@ -256,18 +313,19 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
         chain().getVersions.asScala.toSeq,
         Seq(repository)
       ),
-      paths
+      paths,
+      tables
     )
 
     objectMapper.writeValueAsString(withCode) shouldBe objectMapper.writeValueAsString(
-      WorkflowToPlan.make(chain(), paths)
+      WorkflowToPlan.make(chain(), paths, tables)
     )
   }
 
   it should "leave out a disabled operation and the links to and from it" in {
     val off = chain()
     off.getOperations.get(1).setDisabled(true)
-    val plan = WorkflowToPlan.make(off, paths)
+    val plan = WorkflowToPlan.make(off, paths, tables)
 
     plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search-2")
     plan.links shouldBe Nil
@@ -278,7 +336,7 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     kept.setResults(
       List(made("scan", kept = true), made("search"), made("search-2", kept = true)).asJava
     )
-    val plan = WorkflowToPlan.make(kept, paths, Some("search:output-0"))
+    val plan = WorkflowToPlan.make(kept, paths, tables, Some("search:output-0"))
 
     plan.operators.map(_.operatorIdentifier.id) shouldBe List("scan", "search")
     plan.opsToViewResult shouldBe List("scan", "search")
@@ -293,7 +351,7 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     )
 
     WorkflowToPlan
-      .make(withHidden, paths, Some("search:output-0"))
+      .make(withHidden, paths, tables, Some("search:output-0"))
       .operators
       .map(
         _.operatorIdentifier.id
@@ -376,7 +434,7 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       withReads(read("scan:output-0", "search", "input-1")) ->
         "Read scan:output-0->search:input-1 reads scan:output-0 into input-1 of operation search, which has no such port.",
       withReads(read("v", "search")) ->
-        "Read v->search:input-0 reads v into input-0 of operation search: a data port reads results.",
+        "Read v->search:input-0 reads v into input-0 of operation search: a data port reads results and versions of results.",
       withReads(read("scan:output-0", "scan", "setting:fileName")) ->
         ("Read scan:output-0->scan:setting:fileName reads scan:output-0 into setting:fileName of " +
           "operation scan: a setting reads a version of a dataset or of a model."),
@@ -431,7 +489,7 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     )
 
     val compiled =
-      new WorkflowCompiler(context, bindings).compile(WorkflowToPlan.make(chain(), paths))
+      new WorkflowCompiler(context, bindings).compile(WorkflowToPlan.make(chain(), paths, tables))
 
     compiled.operatorIdToError shouldBe empty
     compiled.operatorIdToOutputSchemas(OperatorIdentity("search-2"))(
@@ -450,7 +508,7 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       Seq(onDisk, version("secret", (99, 2)))
     )
 
-    val (plan, problems) = WorkflowToPlan.forEditing(content, paths)
+    val (plan, problems) = WorkflowToPlan.forEditing(content, paths, tables)
 
     problems shouldBe Map(
       "hidden" -> ("Read secret->hidden:setting:fileName is of version 2 of resource 99, which " +
@@ -465,9 +523,25 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       List("scan" -> "search", "search" -> "search-2")
   }
 
+  it should "leave out what reads a version of a result its user may not read, saying why" in {
+    val content = WorkflowOf(
+      Seq(search("search"), search("search-2"), search("apart")),
+      Seq(read("kept", "search"), read("kept", "search-2")),
+      resultVersions = Seq(resultVersion("kept", (17, 2)))
+    )
+
+    val (plan, problems) = WorkflowToPlan.forEditing(content, paths, tables)
+
+    problems.keySet shouldBe Set("search", "search-2")
+    problems("search-2") shouldBe "Read kept->search-2:input-0 is of version 2 of result 17, " +
+      "which does not exist or which you may not read."
+    plan.operators.map(_.operatorIdentifier.id) shouldBe List("apart")
+    plan.links shouldBe Nil
+  }
+
   it should "refuse a workflow that breaks a rule of its shape" in {
     intercept[WorkflowRefused](
-      WorkflowToPlan.forEditing(WorkflowOf(Seq(scan()), results = Some(Nil)), paths)
+      WorkflowToPlan.forEditing(WorkflowOf(Seq(scan()), results = Some(Nil)), paths, tables)
     ).getMessage shouldBe "Output port output-0 of operation scan makes no result."
   }
 

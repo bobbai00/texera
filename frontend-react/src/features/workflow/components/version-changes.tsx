@@ -36,7 +36,7 @@ import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import { fieldLabel, type PropertyField, resolve } from "@/lib/workflow/property-schema";
 import { changeTexts, valueText } from "@/lib/workflow/summary";
-import { VersionName } from "./operation-reads";
+import { ResultVersionName, VersionName } from "./operation-reads";
 
 export interface VersionChangesProps {
   diff: WorkflowDiff;
@@ -78,16 +78,18 @@ export function VersionChanges({ diff, schemas, onShow }: VersionChangesProps) {
   };
   const results = [...diff.after.results, ...diff.before.results];
   const resultNamed = (result: Pick<ResultNode, "operation">) => `the result of ${operationNamed(result.operation)}`;
-  /** What a read reads, in words: a result, a version, or an external resource. */
+  const keptIds = new Set([...diff.after.resultVersions, ...diff.before.resultVersions].map(each => each.id));
+  /** What a read reads, in words: a result, a version of one, a version, or an external resource. */
   const readNamed = (read: Read): ReactNode => {
     const result = results.find(each => each.id === read.resource);
     if (result) return resultNamed(result);
     const resource = [diff.after, diff.before]
-      .flatMap(content => [...content.versions, ...content.externalResources])
+      .flatMap(content => [...content.versions, ...content.externalResources, ...content.resultVersions])
       .find(each => each.id === read.resource);
     return resource ? (
       <ResourceName
         resource={resource}
+        kept={keptIds.has(resource.id)}
         file={read.file}
       />
     ) : (
@@ -143,13 +145,20 @@ export function VersionChanges({ diff, schemas, onShow }: VersionChangesProps) {
               <ShowButton
                 id={resource.id}
                 onShow={onShow}>
-                <ResourceName resource={resource} />
+                <ResourceName
+                  resource={resource}
+                  kept={keptIds.has(resource.id)}
+                />
               </ShowButton>
             </li>
           )),
           ...takenOff.map(resource => (
             <li key={`-${resource.id}`}>
-              Taken off: <ResourceName resource={resource} />
+              Taken off:{" "}
+              <ResourceName
+                resource={resource}
+                kept={keptIds.has(resource.id)}
+              />
             </li>
           )),
         ]}
@@ -204,8 +213,19 @@ export function VersionChanges({ diff, schemas, onShow }: VersionChangesProps) {
   );
 }
 
-/** A resource put on a workflow, by its name: a version by the catalog's, and an external resource at its commit. */
-function ResourceName({ resource, file }: { resource: PutResource; file?: string }) {
+/**
+ * A resource put on a workflow, by its name: a version, or a version of a result a workflow keeps (`kept`), by the
+ * catalog's, and an external resource at its commit.
+ */
+function ResourceName({ resource, kept, file }: { resource: PutResource; kept: boolean; file?: string }) {
+  if (kept && "vno" in resource) {
+    return (
+      <ResultVersionName
+        version={resource}
+        reader="user"
+      />
+    );
+  }
   return "vno" in resource ? (
     <VersionName
       version={resource}

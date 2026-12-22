@@ -987,7 +987,7 @@ export type Read = {
      */
     id: string;
     /**
-     * What is read: a version, an external resource or a result, by its id on the workflow.
+     * What is read: a version, an external resource, a result or a version of a result, by its id on the workflow.
      */
     resource: string;
     /**
@@ -995,7 +995,7 @@ export type Read = {
      */
     operation: string;
     /**
-     * The port it is read into. A data port, by its id (input-0), reads results. The other ports stand for a setting, and each takes one resource: setting:<key> is a setting that names a file or a version, such as a scan's file, and parameter:<name> a parameter of a UDF that takes a version. The code port, code, takes one read of an external resource for each file the operation's code was made from.
+     * The port it is read into. A data port, by its id (input-0), reads results and versions of results. The other ports stand for a setting, and each takes one resource: setting:<key> is a setting that names a file or a version, such as a scan's file, and parameter:<name> a parameter of a UDF that takes a version. The code port, code, takes one read of an external resource for each file the operation's code was made from.
      */
     port: string;
     /**
@@ -1132,6 +1132,25 @@ export type ResultNode = {
 };
 
 /**
+ * A version of a result another workflow keeps, or this one, on a workflow. It names the version by its ids; the compiler reads the table the version holds, and a data port reads it as it reads a result made on the workflow.
+ */
+export type ResultVersionNode = {
+    /**
+     * Its id on the workflow.
+     */
+    id: string;
+    /**
+     * The result.
+     */
+    rid: Rid;
+    /**
+     * The version's number among the result's versions.
+     */
+    vno: Vno;
+    position: Point;
+};
+
+/**
  * The id of a resource. One sequence numbers the resources of every kind, so a rid names one resource whatever its kind.
  */
 export type Rid = number;
@@ -1235,6 +1254,7 @@ export type WorkflowContent = {
     versions: Array<VersionNode>;
     externalResources: Array<ExternalResourceNode>;
     results: Array<ResultNode>;
+    resultVersions: Array<ResultVersionNode>;
     operations: Array<OperationNode>;
     reads: Array<Read>;
     notes: Array<Note>;
