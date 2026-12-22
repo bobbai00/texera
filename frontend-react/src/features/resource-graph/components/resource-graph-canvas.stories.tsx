@@ -19,10 +19,13 @@
 
 import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
+import { ShapesIcon, SparklesIcon } from "lucide-react";
 import { useState } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { versionNodeQuery } from "@/components/resource/version-node";
 import { FloatingArea } from "@/components/floating/floating-area";
+import { FloatingPanel } from "@/components/floating/floating-panel";
+import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { GraphOpening } from "@/lib/resource-graph/canvas";
 import type { NamedVersion } from "@/components/resource/api";
@@ -224,6 +227,59 @@ function CanvasOnAPage(props: Omit<ResourceGraphCanvasProps, "opened" | "onOpen"
       />
     </FloatingArea>
   );
+}
+
+/**
+ * The canvas between two panels docked over it, as on a laptop: what they leave of it is narrower than a card, and just
+ * wider than the third of it under which the canvas makes no room for them.
+ */
+function CanvasBetweenPanels({
+  adding,
+  ...props
+}: Omit<ResourceGraphCanvasProps, "opened" | "onOpen"> & { adding?: Adding }) {
+  const [opened, setOpened] = useState<GraphOpening>();
+  const [content, setContent] = useState(props.content);
+  const operators = useFloatingPanel({ id: "story-operators", dock: "left", size: { width: 280 } });
+  const agent = useFloatingPanel({ id: "story-agent", dock: "right", size: { width: 400 } });
+  return (
+    <FloatingArea
+      className="h-150 w-270 rounded-lg border"
+      panels={
+        <>
+          <FloatingPanel
+            panel={operators}
+            title="Operators"
+            icon={ShapesIcon}>
+            <p className="p-3">Every operator, in its groups.</p>
+          </FloatingPanel>
+          <FloatingPanel
+            panel={agent}
+            title="Agent"
+            icon={SparklesIcon}>
+            <p className="p-3">The chat with the agent.</p>
+          </FloatingPanel>
+        </>
+      }>
+      <ResourceGraphCanvas
+        {...props}
+        content={content}
+        opened={opened}
+        onOpen={setOpened}
+        {...(adding && {
+          onAddFrom: () => {
+            setContent(adding.content);
+            setOpened({ kind: "operation", id: adding.operation });
+          },
+        })}
+      />
+    </FloatingArea>
+  );
+}
+
+/** What adding an operation from a node makes of the workflow, as a page adds one with its card open: by its id. */
+interface Adding {
+  content: WorkflowContent;
+  operation: string;
 }
 
 /** Puts what the catalog says of each version in the story's cache, so no capsule asks the backend. */
@@ -468,6 +524,67 @@ export const OperationOpens: Story = {
     await expect(within(canvasElement).getByRole("region", { name: "Result of First five" })).toBeVisible();
   },
 };
+
+/**
+ * Between panels that leave less of the canvas than a card is wide, an operation's card is drawn as wide as what they
+ * leave, and slid there: none of it is under a panel, where its button that closes it would be out of reach.
+ */
+export const CardBetweenPanels: Story = {
+  args: Chain.args,
+  render: args => <CanvasBetweenPanels {...args} />,
+  play: async ({ canvasElement }) => {
+    const flow = await drawnCanvas(canvasElement);
+    await userEvent.click(markOf(flow, "Heavier ones"));
+
+    await expectCardBetweenPanels(canvasElement, "Heavier ones");
+  },
+};
+
+/**
+ * The card of an operation that is added with its card open is slid between the panels once the canvas has drawn the
+ * operation, which is only after the card opened.
+ */
+export const AddedCardBetweenPanels: Story = {
+  args: Chain.args,
+  render: args => (
+    <CanvasBetweenPanels
+      {...args}
+      adding={{
+        content: arranged(
+          workflowContent(
+            [...chain.operations, named(operation("Distinct", "distinct"), "Distinct")],
+            [...chain.reads, read("limit", "distinct")],
+            chain.versions
+          )
+        ),
+        operation: "distinct",
+      }}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const flow = await drawnCanvas(canvasElement);
+    const add = within(flow).getByRole("button", { name: "Add an operation that reads the result of First five" });
+    // Shown, as the pointer over its node shows it.
+    add.focus();
+    await userEvent.click(add);
+
+    await expectCardBetweenPanels(canvasElement, "Distinct");
+  },
+};
+
+/** An operation's card is wholly between the panels, and its button that closes it is not covered. */
+async function expectCardBetweenPanels(canvasElement: HTMLElement, name: string) {
+  const card = await within(canvasElement).findByRole("region", { name });
+  const [left, right] = ["Operators", "Agent"].map(title =>
+    within(canvasElement).getByRole("region", { name: title }).getBoundingClientRect()
+  );
+  // Slid there from under the panel on the right, where it opened.
+  await waitFor(() => expect(card.getBoundingClientRect().right).toBeLessThanOrEqual(right.left));
+  await expect(card.getBoundingClientRect().left).toBeGreaterThanOrEqual(left.right);
+  const close = within(card).getByRole("button", { name: `Close ${name}` });
+  const { x, y, width, height } = close.getBoundingClientRect();
+  await expect(document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button")).toBe(close);
+}
 
 /**
  * What is selected is the page's to say: the canvas draws what the page selected, which is no news to the page, and a

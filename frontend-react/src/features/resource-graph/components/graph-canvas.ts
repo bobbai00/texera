@@ -40,6 +40,8 @@ export interface NodeActions {
 export interface GraphCanvas extends NodeActions {
   /** The layer in front of the canvas that an open card is drawn in, once it is there. */
   front: HTMLElement | null;
+  /** How wide an open card is drawn at most, in pixels on the screen: none of it is left under a docked panel. */
+  cardRoom?: number;
   opened?: GraphOpening;
   /** Opens a card, or, without one, closes the one that is open. */
   onOpen: (opened: GraphOpening | undefined) => void;

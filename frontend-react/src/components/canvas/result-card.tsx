@@ -149,7 +149,7 @@ export function ResultCard({ title, amount, kind, onClose, children }: ResultCar
       ref={box}
       tabIndex={-1}
       aria-label={title}
-      className="nokey relative flex max-h-svh max-w-screen cursor-default flex-col rounded-xl border border-primary bg-popover text-popover-foreground shadow-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="nokey relative flex max-h-svh max-w-full cursor-default flex-col rounded-xl border border-primary bg-popover text-popover-foreground shadow-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       style={size}
       onKeyDown={handleKeyDown}>
       <span

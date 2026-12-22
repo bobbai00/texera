@@ -256,7 +256,7 @@ function Canvas({
   useHandlesMeasured();
 
   const { report, isChosen, choose } = useCanvasSelection(selection, onSelect, drawn, lines);
-  const padding = useCanvasView({ insets, opened, front, shown, places, report });
+  const { padding, cardRoom } = useCanvasView({ insets, opened, front, shown, places, report });
   const { screenToFlowPosition } = useReactFlow<GraphNode>();
 
   /** A node that is one unit with another moves with it: an operation with the one result it makes. */
@@ -355,6 +355,7 @@ function Canvas({
   const canvas = useMemo(
     () => ({
       front,
+      cardRoom,
       opened,
       onOpen: open,
       result,
@@ -366,7 +367,22 @@ function Canvas({
       executeUpTo,
       editable,
     }),
-    [front, opened, open, result, settings, reader, present, adds, addFrom, removes, remove, executeUpTo, editable]
+    [
+      front,
+      cardRoom,
+      opened,
+      open,
+      result,
+      settings,
+      reader,
+      present,
+      adds,
+      addFrom,
+      removes,
+      remove,
+      executeUpTo,
+      editable,
+    ]
   );
 
   return (

@@ -62,7 +62,7 @@ export function OperationCard({ name, operatorType, typeName, onClose, onRemove,
       ref={box}
       tabIndex={-1}
       aria-label={name}
-      className="nokey relative flex max-h-112 w-96 max-w-screen cursor-default flex-col rounded-xl border border-primary bg-popover text-popover-foreground shadow-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="nokey relative flex max-h-112 w-96 max-w-full cursor-default flex-col rounded-xl border border-primary bg-popover text-popover-foreground shadow-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       onKeyDown={handleKeyDown}>
       <span
         aria-hidden

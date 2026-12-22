@@ -212,7 +212,7 @@ export function TileNode({
   width = 0,
   height = 0,
 }: NodeProps<TileNodeType>) {
-  const { front, opened, onOpen, result: shows, executeUpTo } = useContext(GraphCanvasContext);
+  const { front, cardRoom, opened, onOpen, result: shows, executeUpTo } = useContext(GraphCanvasContext);
   const tile = useRef<HTMLButtonElement>(null);
   const upTo = executeUpTo?.(result.operation, result.portID);
   const openable = opens && shows !== undefined;
@@ -264,6 +264,7 @@ export function TileNode({
       {open && front && (
         <UnderNode
           front={front}
+          room={cardRoom}
           nodeId={id}
           x={positionAbsoluteX + width / 2}
           y={positionAbsoluteY + height}
@@ -309,7 +310,7 @@ export function MarkNode({
   width = 0,
   height = 0,
 }: NodeProps<MarkNodeType>) {
-  const { front, opened, onOpen, settings, present, onRemove, editable } = useContext(GraphCanvasContext);
+  const { front, cardRoom, opened, onOpen, settings, present, onRemove, editable } = useContext(GraphCanvasContext);
   const button = useRef<HTMLButtonElement>(null);
   const open = settings !== undefined && opened?.kind === "operation" && opened.id === id;
 
@@ -349,6 +350,7 @@ export function MarkNode({
       {open && front && (
         <UnderNode
           front={front}
+          room={cardRoom}
           nodeId={id}
           x={positionAbsoluteX + width / 2}
           y={positionAbsoluteY + height}

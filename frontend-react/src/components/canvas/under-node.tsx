@@ -42,6 +42,8 @@ export interface UnderNodeProps {
   y: number;
   /** What opened it on the node, which the keyboard goes back to once it is gone. */
   opener: RefObject<HTMLElement | null>;
+  /** The widest it is drawn, in pixels on the screen: what it holds is as wide as it would be, or as this. */
+  room?: number;
   children: ReactNode;
 }
 
@@ -63,7 +65,7 @@ const modifiers = new Set(["Control", "Meta", "Shift", "Alt"]);
  * however it went, the keyboard goes back to what opened it, or, where that is gone too, as with an operation that was
  * removed, to the canvas.
  */
-export function UnderNode({ front, nodeId, x, y, opener, children }: UnderNodeProps) {
+export function UnderNode({ front, nodeId, x, y, opener, room, children }: UnderNodeProps) {
   const viewport = useViewport();
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -85,7 +87,7 @@ export function UnderNode({ front, nodeId, x, y, opener, children }: UnderNodePr
       ref={box}
       data-id={nodeId}
       className="pointer-events-auto absolute top-0 left-0"
-      style={{ transform: `translate(${left}px, ${top}px) translate(-50%, 0)` }}
+      style={{ transform: `translate(${left}px, ${top}px) translate(-50%, 0)`, maxWidth: room }}
       onKeyDown={(event: KeyboardEvent) => {
         if (!undoing(event) && !modifiers.has(event.key)) event.stopPropagation();
       }}
