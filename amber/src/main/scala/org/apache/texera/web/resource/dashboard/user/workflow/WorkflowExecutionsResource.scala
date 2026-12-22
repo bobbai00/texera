@@ -20,7 +20,7 @@
 package org.apache.texera.web.resource.dashboard.user.workflow
 
 import io.dropwizard.auth.Auth
-import org.apache.texera.amber.core.storage.{Datasets, RuntimeStatisticsStore, WarehouseReadGuard}
+import org.apache.texera.amber.core.storage.{RuntimeStatisticsStore, WarehouseReadGuard}
 import org.apache.texera.amber.core.virtualidentity._
 import org.apache.texera.amber.engine.architecture.logreplay.{ReplayDestination, ReplayLogRecord}
 import org.apache.texera.amber.engine.common.Utils.{maptoStatusCode, stringToAggregatedState}
@@ -30,8 +30,8 @@ import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
 import org.apache.texera.dao.jooq.generated.tables.daos.WorkflowExecutionsDao
-import org.apache.texera.dao.jooq.generated.tables.pojos.{WorkflowExecutions, User => UserPojo}
-import org.apache.texera.resource.{AccessLevel, WorkflowContents}
+import org.apache.texera.dao.jooq.generated.tables.pojos.WorkflowExecutions
+import org.apache.texera.resource.AccessLevel
 import org.apache.texera.web.model.http.request.result.ResultExportRequest
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowExecutionsResource._
 import org.apache.texera.web.service.ResultExportService
@@ -90,79 +90,6 @@ object WorkflowExecutionsResource {
         throw new ForbiddenException("No sufficient access privilege.")
       }
     }
-  }
-
-  /**
-    * Computes which operations of a workflow are restricted due to dataset access controls.
-    *
-    * An operation that reads a version of a dataset that may not be downloaded and that another
-    * user owns is restricted, and so is every operation that reads what it makes, through the
-    * results between them, as far as they go.
-    *
-    * @param wid The workflow ID
-    * @param currentUser The current user making the export request
-    * @return Map of operation ID -> Set of (ownerEmail, datasetName) tuples that block its export
-    */
-  private def getNonDownloadableOperatorMap(
-      wid: Int,
-      currentUser: UserPojo
-  ): Map[String, Set[(String, String)]] = {
-    val graph = WorkflowContents.graphOf(
-      Option(
-        context.select(WORKFLOW.CONTENT).from(WORKFLOW).where(WORKFLOW.WID.eq(wid)).fetchOne()
-      ).map(_.value1()).getOrElse("")
-    )
-    // Each operation that reads a version of a resource, with the resource.
-    val datasetOf = graph.versions.map(version => version.id -> version.rid).toMap
-    val reading = graph.reads.flatMap(read => datasetOf.get(read.resource).map(read.operation -> _))
-    if (reading.isEmpty) {
-      return Map.empty
-    }
-
-    // Of those resources, the datasets that may not be downloaded and that another user owns.
-    val nonDownloadableDatasets = context
-      .select(RESOURCE.RID, USER.EMAIL, RESOURCE.NAME)
-      .from(Datasets.joined)
-      .join(USER)
-      .on(RESOURCE.OWNER_UID.eq(USER.UID))
-      .where(RESOURCE.RID.in(reading.map(_._2).distinct.map(Int.box).asJava))
-      .and(DATASET.IS_DOWNLOADABLE.eq(false))
-      .and(RESOURCE.OWNER_UID.ne(currentUser.getUid))
-      .fetch()
-      .asScala
-      .map(record => record.value1().intValue -> (record.value2(), record.value3()))
-      .toMap
-
-    // Each operation, with the operations that read what it makes.
-    val makers = graph.makers
-    val adjacency = graph.reads
-      .flatMap(read => makers.get(read.resource).map(_ -> read.operation))
-      .groupMap(_._1)(_._2)
-
-    // BFS to propagate restrictions
-    val restrictionMap = mutable.Map.empty[String, Set[(String, String)]]
-    val queue = mutable.Queue.empty[(String, Set[(String, String)])]
-
-    reading.foreach {
-      case (operationId, rid) =>
-        nonDownloadableDatasets
-          .get(rid)
-          .foreach(dataset => queue.enqueue(operationId -> Set(dataset)))
-    }
-
-    while (queue.nonEmpty) {
-      val (currentOperatorId, datasetSet) = queue.dequeue()
-      val existing = restrictionMap.getOrElse(currentOperatorId, Set.empty)
-      val merged = existing ++ datasetSet
-      if (merged != existing) {
-        restrictionMap.update(currentOperatorId, merged)
-        adjacency
-          .get(currentOperatorId)
-          .foreach(_.foreach(nextOperator => queue.enqueue(nextOperator -> merged)))
-      }
-    }
-
-    restrictionMap.toMap
   }
 
   /**
@@ -631,37 +558,6 @@ class WorkflowExecutionsResource(openStatuses: OpenExecutionStatuses) {
     val execution = getExecutionById(request.eId)
     execution.setName(request.executionName)
     executionsDao.update(execution)
-  }
-
-  /**
-    * Returns which operators are restricted from export due to dataset access controls.
-    * This endpoint allows the frontend to check restrictions before attempting export.
-    *
-    * @param wid The workflow ID to check
-    * @param user The authenticated user
-    * @return JSON map of operator ID -> array of {ownerEmail, datasetName} that block its export
-    */
-  @GET
-  @Path("/{wid}/result/downloadability")
-  @Produces(Array(MediaType.APPLICATION_JSON))
-  @RolesAllowed(Array("REGULAR", "ADMIN"))
-  def getWorkflowResultDownloadability(
-      @PathParam("wid") wid: Integer,
-      @Auth user: SessionUser
-  ): Response = {
-    validateUserCanAccessWorkflow(user.getUser.getUid, wid)
-
-    val datasetRestrictions = getNonDownloadableOperatorMap(wid, user.user)
-
-    // Convert to frontend-friendly format: Map[operatorId -> Array[datasetLabel]]
-    val restrictionMap = datasetRestrictions.map {
-      case (operatorId, datasets) =>
-        operatorId -> datasets.map {
-          case (ownerEmail, datasetName) => s"$datasetName ($ownerEmail)"
-        }.toArray
-    }.asJava
-
-    Response.ok(restrictionMap).build()
   }
 
   /**
